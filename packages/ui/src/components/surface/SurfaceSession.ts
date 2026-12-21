@@ -1,3 +1,4 @@
+import { fingerprint } from "./SurfaceDigest.js";
 import { useState, useSyncExternalStore } from "react";
 import {
   applySurfaceState,
@@ -11,7 +12,7 @@ import { tryGetVeloomClient } from "../../services/VeloomClient.js";
 export type SurfaceLocation = { owner: SurfaceOwner; slot: number; quick?: boolean };
 export interface SurfaceBridge {
   location?: SurfaceLocation;
-  prefill?: (draft: string) => void | boolean;
+  prefill?: (draft: string) => void | boolean | Promise<void | boolean>;
   draftKey?: string;
   quick?: boolean;
   referenceScope?: (editing: boolean) => string | undefined;
@@ -26,12 +27,6 @@ type Snapshot = {
 };
 const sessions = new Map<string, SurfaceSession>();
 
-async function fingerprint(code: string) {
-  const bytes = new TextEncoder().encode(code);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-}
-
 class SurfaceSession {
   private listeners = new Set<() => void>();
   private snapshot: Snapshot;
@@ -44,6 +39,8 @@ class SurfaceSession {
   private writing = false;
   private dirty = false;
   private loading = false;
+  private loadFailed = false;
+  private saveFailed = false;
   private readonly client = tryGetVeloomClient()?.surface;
   constructor(
     private key: string,
@@ -95,6 +92,7 @@ class SurfaceSession {
         canShare: record.canShare,
       });
     } catch {
+      this.loadFailed = true;
       this.publish({ status: "failed", canShare: false });
     } finally {
       this.loading = false;
@@ -109,7 +107,9 @@ class SurfaceSession {
     if (!this.location) return true;
     if (!this.request || !this.client || !this.snapshot.canShare) return false;
     try {
-      return (await this.client.state(this.request)).canShare;
+      const result = await this.client.state(this.request);
+      if (!result.canShare) this.publish({ canShare: false });
+      return result.canShare;
     } catch {
       return false;
     }
@@ -122,7 +122,7 @@ class SurfaceSession {
     const snapshot = surfaceSnapshot(this.plan, state);
     const changed =
       JSON.stringify(snapshot) !== JSON.stringify(surfaceSnapshot(this.plan, this.snapshot.state));
-    const persist = this.location && this.snapshot.status !== "failed" && changed;
+    const persist = Boolean(this.location && !this.loadFailed && (changed || this.saveFailed));
     this.publish({ state, ...(persist ? { status: "pending" } : {}) });
     if (persist) {
       this.dirty = true;
@@ -136,14 +136,24 @@ class SurfaceSession {
     if (this.writing || !this.dirty || !this.request || !this.client) return;
     this.dirty = false;
     this.writing = true;
+    const request = this.request;
+    const client = this.client;
+    const resync = this.saveFailed;
     const changes = surfaceSnapshot(this.plan, this.snapshot.state);
-    void this.client
-      .state({ ...this.request, save: { changes, revision: this.revision } })
+    void (async () => {
+      if (resync) {
+        const latest = await client.state(request);
+        this.revision = latest.revision;
+      }
+      return client.state({ ...request, save: { changes, revision: this.revision } });
+    })()
       .then((result) => {
+        this.saveFailed = false;
         this.revision = result.revision;
         this.publish({ status: this.dirty ? "pending" : "ready", canShare: result.canShare });
       })
       .catch(() => {
+        this.saveFailed = true;
         this.dirty = false;
         this.publish({ status: "failed", canShare: false });
       })

@@ -14,6 +14,7 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
 import { loomiSurface } from "./surface/LoomiSurface.js";
+import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { LoomiAvatar } from "./LoomiAvatar.js";
@@ -38,6 +39,8 @@ export function LoomiDialog() {
   const [pendingPermissions, setPendingPermissions] = useState<PermissionRequestPayload[]>([]);
   const [pendingElicitations, setPendingElicitations] = useState<ElicitationRequestPayload[]>([]);
   const drafts = useLoomiDrafts(context?.project?.id);
+  const chatKeyRef = useRef(drafts.chatKey);
+  chatKeyRef.current = drafts.chatKey;
   const visible = useRef(true);
   const pinnedRef = useRef(false);
   const speechActiveRef = useRef(false);
@@ -154,6 +157,10 @@ export function LoomiDialog() {
       loadSeqRef.current++;
       resumed.current = undefined;
       visit.current++;
+      for (const domain of ["work", "personal"] as const) {
+        const scope = loomiScope(chatKeyRef.current, domain);
+        removeReferences(scope, references(scope));
+      }
       setExecution(undefined);
       setQuestion("");
       setReply(undefined);
@@ -444,21 +451,29 @@ export function LoomiDialog() {
               </button>
             )}
             {reply?.risk && <span className={common.warning}>可能含敏感信息。{reply.risk}</span>}
-            {reply?.text && (
-              <div className={common.turn} aria-label={`${loomiName} 回复`}>
-                <div className={common.bubble}>
-                  <MarkdownView
-                    passive
-                    content={reply.text}
-                    surface={
-                      reply.turnId && reply.domain
-                        ? loomiSurface(agent, reply.turnId, reply.domain)
-                        : undefined
-                    }
-                  />
-                </div>
-              </div>
-            )}
+            {reply?.text &&
+              (() => {
+                const surface =
+                  reply.turnId && reply.domain ? loomiSurface(agent, reply.turnId, reply.domain) : undefined;
+                const splitRichCards = Boolean(
+                  surface &&
+                    /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:veloom-ui|veloom-app|veloom-chart|evercalc-chart)\b/i.test(
+                      reply.text
+                    )
+                );
+                return (
+                  <div className={common.turn} aria-label={`${loomiName} 回复`}>
+                    <div className={splitRichCards ? common.turnContent : common.bubble}>
+                      <MarkdownView
+                        passive
+                        content={reply.text}
+                        proseGroupClassName={splitRichCards ? common.bubble : undefined}
+                        surface={surface}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             {reply?.target && (
               <div className={styles.jumpRow}>
                 <button

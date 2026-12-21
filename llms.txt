@@ -20,7 +20,9 @@ Knowledge workers and developers deal with fragmented context across local proje
 
 ## Key Technical Capabilities
 
-- **Proactive Personal Assistant (Loomi / Loom Lite v2)**: Dedicated proactive stream + `⌥Space` floating quick capture + composite work cards wired to the right-pane inspector + full tool/skill parity with regular chat.
+- **Proactive Personal Assistant (Loomi / Loom Lite v2)**: Dedicated proactive stream + `⌥Space` floating quick capture + composite work cards wired to the right-pane inspector + full tool/skill parity with regular chat + FTS5 timeline search (`⌘F` / `⌘K`) & zero-LLM offline Markdown/Word/PDF brief export.
+- **Veloom Surface (LoomSurface — Inline Intelligent UI & Offline Sandbox)**: Declarative interactive panels (`veloom-ui`: sliders, checklists, parameter-linked 18-type charts, and 7 structured Loomi suggestion widgets) with local SQLite state persistence (`surface_states`), bidirectional right-pane sync, and permission-checked parameter reference staging, plus opaque-origin offline CSP sandboxed apps (`veloom-app://sandbox/`) with host-confirmed fail-closed draft prefill.
+- **Everyday Workflow Upgrades**: Inline selection quote follow-up & verified excerpt saving (`Quote` / `Create Todo` / `Save to Loomi`), reusable personal prompt templates (`/tpl` expansion & CRUD), and zero-LLM offline exports that render saved panel snapshots while stripping private inputs and unchecked reply drafts.
 - **Vendor-Neutral Multi-Engine Support**: Runs official local CLIs over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct model APIs (DeepSeek, OpenAI-compatible, Anthropic, Gemini).
 - **Safe Visually Monitored Computer Use**: Optional standalone plugin (`veloom.tool.computer-use`, 0 MB core bloat) powered by open-source MIT `@deepseek-ai/dsh`; background Accessibility/UIA first, compact PiP live monitor, protocol-level per-app approval, password-manager hard blocks, and `⌘⇧Esc` global kill switch.
 - **Local Space & Multi-Format Office Canvas**: In-place preview and lossless editing for Markdown, interactive MindMaps (`.vmap`), code (CodeMirror 6), PDF, `.docx`, `.xlsx`, `.pptx`, plus optional local LibreOffice layout rendering.
@@ -35,5 +37,6 @@ Knowledge workers and developers deal with fragmented context across local proje
 - [Proactive Context Loom Architecture (Loom Lite v2)](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomProactiveArchitecture.md)
 - [Loomi Shared Execution & Adaptive Material Reading](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomiAgentArchitecture.md)
 - [Loomi Parity & Safe Visual Computer Use](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomiParityAndComputerUse.md)
+- [Desktop Experience Roadmap](https://github.com/BayMaax-0527/Veloom/blob/main/docs/DesktopExperienceRoadmap.md)
 - [Engineering Iron Rules](https://github.com/BayMaax-0527/Veloom/blob/main/AGENTS.md)
 - [Roadmap & TODO](https://github.com/BayMaax-0527/Veloom/blob/main/docs/TODO.md)

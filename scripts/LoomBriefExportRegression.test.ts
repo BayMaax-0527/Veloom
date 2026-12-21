@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { parseSurfaceReply } from "../packages/shared/src/surface/SurfaceProtocol.js";
+import { surfaceRecord } from "../apps/desktop/src/SurfaceStorage.js";
 import assert from "node:assert/strict";
 import { cp, lstat, mkdir, readFile, readdir } from "node:fs/promises";
 import { registerHooks } from "node:module";
@@ -50,9 +54,12 @@ registerHooks({
   globalThis as { __veloomBriefExportDialogMock?: () => typeof nextDialogResult }
 ).__veloomBriefExportDialogMock = () => nextDialogResult;
 
-const { exportLoomiBriefInteractive, exportLoomiBriefToDirectory, previewLoomiBriefExport } = await import(
-  "../apps/desktop/src/LoomiBriefExport.js"
-);
+const {
+  resolveBriefExportBundle,
+  exportLoomiBriefInteractive,
+  exportLoomiBriefToDirectory,
+  previewLoomiBriefExport,
+} = await import("../apps/desktop/src/LoomiBriefExport.js");
 const { buildIsolatedPdfHtml } = await import("../apps/desktop/src/IsolatedPdfPrint.js");
 const { exportOrigin, exportOrigins, recordExportOrigin, retainExportOrigin } = await import(
   "../apps/desktop/src/CoreExportOrigins.js"
@@ -322,7 +329,9 @@ test("B4-02 zero-LLM offline export produces verified Markdown (+portable 2x PNG
   await cp(join(exportDir, mdFile.relativePath), join(portableCopyDir, basename(mdFile.relativePath)));
   const assetParentDir = pngFile.relativePath.split("/")[0]!;
   await cp(join(exportDir, assetParentDir), join(portableCopyDir, assetParentDir), { recursive: true });
-  const movedPngBytes = await readFile(join(portableCopyDir, ...imgMatch[1]!.split("/")));
+  const movedPngBytes = await readFile(
+    join(portableCopyDir, ...imgMatch[1]!.split("/").map(decodeURIComponent))
+  );
   const dims = readPngDimensions(movedPngBytes);
   assert.ok(
     dims.width >= 1280 && dims.height >= 400,
@@ -537,4 +546,268 @@ test("B4-02 zero-LLM offline export produces verified Markdown (+portable 2x PNG
   assert.equal(revokedRes.status, "failed");
   assert.deepEqual(await readdir(revokedDir), [], "Revoked export must write zero files");
   assert.equal(networkCalls, 0, "Entire export regression suite must make zero network/LLM calls");
+});
+
+test("Loomi surface exports use saved controls, never include private values, executable content or unchecked drafts", async (t) => {
+  const lite = new LoomLiteDb(join(isolatedRoot(t), "loom-lite.db"));
+  t.after(() => lite.close());
+  const db = lite.db;
+  const text = JSON.stringify({
+    root: "panel",
+    state: { done: false, tasks: [], note: "PRIVATE_DEFAULT", hidden: "HIDDEN_FIELD" },
+    elements: {
+      panel: {
+        type: "Card",
+        props: { title: "云杉 F62 建议" },
+        children: ["todo", "check", "count", "input", "echo", "action", "draft", "table", "event", "doc"],
+      },
+      todo: { type: "LoomiTodo", props: { title: "核对纸样", bind: "/done" } },
+      check: {
+        type: "Checklist",
+        props: { items: [{ id: "maintenance", label: "复核维护期" }], bind: "/tasks" },
+      },
+      count: {
+        type: "Text",
+        props: { content: { $concat: ["已勾选 ", { $count: { $state: "/tasks" } }, " 项"] } },
+      },
+      input: { type: "Input", props: { label: "备注", bind: "/note" } },
+      echo: { type: "Text", props: { content: { $state: "/note" } } },
+      action: {
+        type: "Button",
+        props: { label: "追问", onClick: { type: "prefill", text: "ACTION_PAYLOAD" } },
+      },
+      draft: { type: "LoomiDraft", props: { title: "回信标题", body: "已看到样品，稍后核对。" } },
+      table: {
+        type: "LoomiDataTable",
+        props: { title: "报价表", columns: [{ key: "amount", label: "金额" }], rows: [{ amount: "80元" }] },
+      },
+      event: { type: "LoomiEvent", props: { title: "报价会", time: "10:00", location: "云杉厅" } },
+      doc: { type: "LoomiArtifact", props: { title: "文稿", body: "演练文稿内容" } },
+    },
+  });
+  const add = db.prepare(
+    "INSERT INTO agent_turns(turn_id,domain,role,content_md,created_at) VALUES(?,'work',?,?,?)"
+  );
+  const now = new Date(2026, 11, 21, 12).getTime();
+  const fence = "~~~veloom-ui\n" + text + "\n~~~";
+  const body = fence + "\n\n```veloom-app\n<script>APP_SCRIPT</script>\n```\n\n```js\nconst keep = 1;\n```";
+  add.run("prompt", "user", "请按下面示例回答\n" + body, now);
+  add.run("f62", "assistant_reply", body, now + 1);
+  add.run("quoted", "user", "\n\n````markdown\n" + fence + "\n````", now + 3);
+  add.run(
+    "indent",
+    "user",
+    fence
+      .split("\n")
+      .map((line) => "    " + line)
+      .join("\n"),
+    now + 4
+  );
+  add.run(
+    "bad",
+    "assistant_reply",
+    "```veloom-ui\nBROKEN_SURFACE\n```\n\n```veloom-ui\nUNCLOSED_SURFACE",
+    now + 2
+  );
+  const scope = { mode: "turn" as const, turnId: "f62" };
+  const initial = previewLoomiBriefExport(db, { scope });
+  assert.ok(initial.ok);
+  assert.equal(initial.title, "云杉 F62 建议");
+  assert.equal(initial.counts.replyDrafts, 1);
+  assert.equal(initial.counts.tables, 1);
+  assert.equal(initial.counts.artifacts, 1);
+  assert.equal(initial.counts.events, 1);
+  assert.equal(initial.items.find((x) => x.kind === "reply_draft")?.defaultSelected, false);
+  const digest = createHash("sha256")
+    .update(JSON.stringify(parseSurfaceReply(text).plan.source))
+    .digest("hex");
+  surfaceRecord(
+    db,
+    {
+      owner: { kind: "loomi", turnId: "f62", domain: "work" },
+      slot: 0,
+      digest,
+      save: { revision: 0, changes: { done: true, tasks: ["maintenance"], note: "PRIVATE_EDIT" } },
+    },
+    "loomi"
+  );
+  const preview = previewLoomiBriefExport(db, { scope });
+  assert.ok(preview.ok);
+  assert.notEqual(preview.versionDigest, initial.versionDigest);
+  const deps = { db, record: async () => {} };
+  const folder = isolatedRoot(t);
+  const include = { ...DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE, events: false, artifacts: false, tables: false };
+  const stale = await exportLoomiBriefToDirectory(
+    deps,
+    { scope, include, format: "markdown", versionDigest: initial.versionDigest },
+    folder
+  );
+  assert.equal(stale.status, "failed");
+  assert.deepEqual(await readdir(folder), []);
+  const daily = { mode: "compiled_daily" as const, date: "2026-12-21" };
+  const all = previewLoomiBriefExport(db, { scope: daily });
+  assert.ok(all.ok);
+  assert.equal(all.counts.replyDrafts, 1);
+  for (const format of ["markdown", "docx", "pdf"] as const) {
+    let html = "";
+    const result = await exportLoomiBriefToDirectory(
+      {
+        ...deps,
+        renderPdf: async (input) => {
+          html = input;
+          return Buffer.from("%PDF-1.7\n%%EOF");
+        },
+      },
+      { scope: daily, include, format, versionDigest: all.versionDigest },
+      folder
+    );
+    assert.equal(result.status, "written", result.error);
+    const bytes = await readFile(join(folder, result.writtenFiles[0]!.relativePath));
+    const document =
+      format === "pdf"
+        ? html
+        : format === "docx"
+          ? await (await JSZip.loadAsync(bytes)).file("word/document.xml")!.async("string")
+          : bytes.toString();
+    assert.match(document, /本地已保存/);
+    assert.match(document, /已勾选 1 项/);
+    assert.match(document, /已勾选.*复核维护期/);
+    assert.match(document, /本地已完成.*核对纸样/);
+    assert.match(document, /const keep/);
+    assert.doesNotMatch(
+      document,
+      /LoomiDraft|已看到样品|回信标题|PRIVATE_|HIDDEN_FIELD|ACTION_PAYLOAD|APP_SCRIPT|BROKEN_SURFACE|UNCLOSED_SURFACE|veloom-ui|云杉厅|80元|演练文稿内容/
+    );
+  }
+  const opt = await exportLoomiBriefToDirectory(
+    deps,
+    {
+      scope,
+      format: "markdown",
+      include: { ...DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE, replyDrafts: true },
+      versionDigest: preview.versionDigest,
+    },
+    folder
+  );
+  assert.equal(opt.status, "written");
+  const md = await readFile(join(folder, opt.writtenFiles[0]!.relativePath), "utf8");
+  assert.match(md, /【未发送】回信标题/);
+  assert.match(md, /已看到样品/);
+  assert.match(md, /云杉厅/);
+  assert.match(md, /演练文稿内容/);
+  assert.match(md, /80元/);
+  db.prepare("UPDATE agent_turns SET content_md=? WHERE turn_id='f62'").run(body.replace("云杉", "松塔"));
+  const updated = resolveBriefExportBundle(db, scope);
+  assert.ok(updated.ok);
+  assert.notEqual(updated.bundle.versionDigest, preview.versionDigest);
+  assert.match(updated.bundle.bodies[0]!.markdown, /初始状态/);
+  assert.match(updated.bundle.bodies[0]!.markdown, /已勾选 0 项/);
+});
+
+test("compiled charts deduplicate equal data and keep same-title variants with portable CommonMark links", async (t) => {
+  const lite = new LoomLiteDb(join(isolatedRoot(t), "loom-lite.db"));
+  t.after(() => lite.close());
+  const db = lite.db;
+  seedExportFixture(lite);
+  db.prepare("UPDATE originals SET locator='request:internalToken'").run();
+  const orig = resolveBriefExportBundle(db, { mode: "brief", turnId: "digest:work:2026-05-15" });
+  assert.ok(orig.ok);
+  assert.equal(orig.bundle.sources[0]?.locator, "");
+  assert.ok(orig.bundle.sources[0]?.when);
+  const add = db.prepare(
+    "INSERT INTO agent_turns(turn_id,domain,role,content_md,created_at) VALUES(?,'work',?,?,?)"
+  );
+  for (const [i, n] of [120, 120, 180].entries()) {
+    const chart = {
+      title: "季度图",
+      definition: { type: "bar", xField: "name", yFields: [{ field: "amount" }] },
+      rows: [{ name: "一期", amount: n }],
+    };
+    add.run(
+      "e" + i,
+      i === 0 ? "user" : "assistant_reply",
+      "云杉 E61 # (报价) 50%\n```veloom-chart\n" + JSON.stringify(chart) + "\n```",
+      new Date(2026, 11, 21, 12, i).getTime()
+    );
+  }
+  const scope = { mode: "compiled_daily" as const, date: "2026-12-21" };
+  const preview = previewLoomiBriefExport(db, { scope });
+  assert.ok(preview.ok);
+  assert.equal(preview.counts.charts, 2);
+  const folder = isolatedRoot(t);
+  const result = await exportLoomiBriefToDirectory(
+    { db, record: async () => {} },
+    {
+      scope,
+      versionDigest: preview.versionDigest,
+      format: "markdown",
+      include: DEFAULT_LOOM_BRIEF_EXPORT_INCLUDE,
+    },
+    folder
+  );
+  assert.equal(result.status, "written");
+  assert.equal(result.writtenFiles.filter((f) => f.kind === "image").length, 2);
+  const md = await readFile(
+    join(folder, result.writtenFiles.find((f) => f.kind === "document")!.relativePath),
+    "utf8"
+  );
+  const images = fromMarkdown(md).children.flatMap((node) =>
+    node.type === "paragraph" ? node.children.filter((child) => child.type === "image") : []
+  );
+  assert.equal(images.length, 2);
+  for (const img of images) {
+    assert.match(img.url, /%20/);
+    assert.ok(readPngDimensions(await readFile(join(folder, decodeURIComponent(img.url)))).width > 0);
+  }
+});
+
+test("a panel-only draft cannot supply the document title and only the active tab is exported", (t) => {
+  const lite = new LoomLiteDb(join(isolatedRoot(t), "loom-lite.db"));
+  t.after(() => lite.close());
+  const db = lite.db;
+  const add = db.prepare(
+    "INSERT INTO agent_turns(turn_id,domain,role,content_md,created_at) VALUES(?,'work','assistant_reply',?,?)"
+  );
+  const draft = { type: "LoomiDraft", props: { title: "非公开标题", body: "非公开草稿" } };
+  const wrap = (panel: unknown) => "```veloom-ui\n" + JSON.stringify(panel) + "\n```";
+  add.run("draft", wrap({ root: "d", elements: { d: draft } }), 1);
+  const only = resolveBriefExportBundle(db, { mode: "turn", turnId: "draft" });
+  assert.ok(only.ok);
+  assert.equal(only.bundle.replyDrafts.length, 1);
+  assert.doesNotMatch(only.bundle.title + JSON.stringify(only.bundle.bodies), /非公开/);
+  const code = wrap({
+    root: "tabs",
+    state: { tab: "a", price: 120 },
+    elements: {
+      tabs: {
+        type: "Tabs",
+        props: {
+          bind: "/tab",
+          items: [
+            { id: "a", label: "报价" },
+            { id: "b", label: "备选" },
+          ],
+        },
+        children: ["visible", "d"],
+      },
+      d: draft,
+      visible: { type: "Grid", props: { cols: 2 }, children: ["price", "chart"] },
+      price: { type: "Slider", props: { label: "金额", min: 0, max: 300, bind: "/price" } },
+      chart: {
+        type: "VeloomChart",
+        props: {
+          title: "试算",
+          definition: { type: "bar", xField: "name", yFields: [{ field: "amount" }] },
+          rows: [{ name: "当前", amount: { $state: "/price" } }],
+        },
+      },
+    },
+  });
+  add.run("tabs", code, 2);
+  const tabs = resolveBriefExportBundle(db, { mode: "turn", turnId: "tabs" });
+  assert.ok(tabs.ok);
+  assert.equal(tabs.bundle.replyDrafts.length, 0);
+  assert.equal(tabs.bundle.charts[0]?.block.data.rows[0]?.amount, 120);
+  assert.match(tabs.bundle.bodies[0]!.markdown, /金额 · 120/);
+  assert.doesNotMatch(JSON.stringify(tabs.bundle), /非公开/);
 });

@@ -1,6 +1,6 @@
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import type { LiteRequest, LiteSearchResult, LiteTurn, LiteView } from "@veloom/shared/LoomLite";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useProactiveAgent } from "../app/UseProactiveAgent.js";
 import { createMockVeloomClient, installMockVeloomClient } from "../services/VeloomClient.js";
@@ -200,6 +200,7 @@ describe("B4-01 ProactiveAgentView timeline search & historical positioning", ()
     fireEvent.keyDown(timeline, { key: "f", metaKey: true });
     const searchBox = await screen.findByTestId("loomi-timeline-search");
     expect(searchBox).toBeTruthy();
+    expect(searchBox.getAttribute("data-has-face")).toBe("true");
 
     // Wait for search results
     await waitFor(() => expect(screen.getByText("星海采购对比")).toBeTruthy());
@@ -229,11 +230,162 @@ describe("B4-01 ProactiveAgentView timeline search & historical positioning", ()
     expect(screen.getByTestId("loomi-timeline-search")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("loomi-timeline-search")).toBeNull());
+    // Once search closes, history banner takes over Loomi face clearance
+    expect(screen.getByTestId("loomi-history-banner").getAttribute("data-has-face")).toBe("true");
 
     // Clicking "回到最新" restores latest timeline
     fireEvent.click(screen.getByText("有 4 条新消息 · 回到最新"));
     await waitFor(() => expect(screen.queryByTestId("loomi-history-banner")).toBeNull());
     expect(screen.getByText("最新简报内容")).toBeTruthy();
+  });
+
+  it("keeps empty-query pagination stable across controller refreshes and discards stale dates", async () => {
+    let finish!: (view: LiteView) => void;
+    const pending = new Promise<LiteView>((resolve) => {
+      finish = resolve;
+    });
+    const page = (id: string, more = false): LiteView => ({
+      turns: [],
+      cards: [],
+      work: [],
+      gaps: [],
+      search: {
+        hits: [
+          {
+            id,
+            kind: "turn",
+            targetId: id,
+            turnId: id,
+            domain: "work",
+            createdAt: 10,
+            title: id,
+            subtitle: "",
+            snippet: "",
+            hasDeliverables: false,
+          },
+        ],
+        indexing: {
+          complete: true,
+          indexedTurns: 25,
+          totalTurns: 25,
+          indexedCards: 0,
+          totalCards: 0,
+          pendingDirty: 0,
+        },
+        nextCursor: more ? { createdAt: 10, id } : undefined,
+      },
+    });
+    const searches = vi.fn(async (req: Extract<LiteRequest, { op: "search" }>) => {
+      if (req.date === "2026-12-17") return pending;
+      if (req.date) return page(req.date);
+      return req.cursor ? page("第二页") : page("第一页", true);
+    });
+    const mock = createMockVeloomClient();
+    mock.loom2.core.lite = async (req) =>
+      req.op === "search"
+        ? searches(req)
+        : {
+            turns: [
+              {
+                id: "latest",
+                role: "assistant_reply",
+                text: "最近的记录",
+                createdAt: 10,
+                domain: "work",
+                unread: false,
+              },
+            ],
+            cards: [],
+            work: [],
+            gaps: [],
+          };
+    installMockVeloomClient(mock);
+    const host = render(<Harness />);
+    const timeline = await screen.findByRole("log");
+    timeline.focus();
+    fireEvent.keyDown(timeline, { key: "f", metaKey: true });
+    await screen.findByText("第一页");
+    host.rerender(<Harness />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(searches).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("加载更多结果"));
+    await screen.findByText("第二页");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "ArrowDown" });
+    host.rerender(<Harness />);
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("第二页");
+    const date = document.querySelector('input[type="date"]')!;
+    fireEvent.change(date, { target: { value: "2026-12-17" } });
+    await waitFor(() => expect(searches).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText("第二页")).toBeNull();
+    fireEvent.change(date, { target: { value: "2026-12-21" } });
+    await screen.findByText("2026-12-21");
+    await act(async () => finish(page("已过期")));
+    expect(screen.queryByText("已过期")).toBeNull();
+    expect(searches).toHaveBeenCalledTimes(4);
+    expect(searches.mock.calls[3]![0].cursor).toBeUndefined();
+  });
+
+  it("counts arrivals in an anchored window once and resets on returning to latest", async () => {
+    const makeTurn = (id: string, createdAt: number): LiteTurn => ({
+      id,
+      createdAt,
+      domain: "work",
+      role: "assistant_reply",
+      unread: false,
+      text: id,
+    });
+    let turns = [makeTurn("旧报价", 1), makeTurn("先前回复", 2)];
+    let outside = 0;
+    const mock = createMockVeloomClient();
+    mock.loom2.core.lite = async (req) => ({
+      turns,
+      cards: [],
+      work: [],
+      gaps: [],
+      ...(req.op === "view" && req.aroundTurnId
+        ? {
+            window: {
+              mode: "around" as const,
+              anchorFound: true,
+              anchorTurnId: req.aroundTurnId,
+              hasOlder: false,
+              hasNewer: outside > 0,
+              newerCount: outside,
+            },
+          }
+        : {}),
+    });
+    installMockVeloomClient(mock);
+    const { result } = renderHook(() => useProactiveAgent(true, 0));
+    await act(async () => {
+      await result.current.jumpToTurn({ turnId: "旧报价" });
+    });
+    expect(result.current.view?.window?.newerCount).toBe(0);
+    turns = [...turns, makeTurn("演练结束", 2)];
+    await act(async () => {
+      await result.current.refresh();
+      await result.current.refresh();
+    });
+    expect(result.current.view?.window?.newerCount).toBe(1);
+    expect(result.current.highlightedTurnId).toBe("旧报价");
+    outside = 1;
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.view?.window?.newerCount).toBe(2);
+    turns = turns.slice(0, 2);
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.view?.window?.newerCount).toBe(1);
+    outside = 0;
+    await act(async () => {
+      await result.current.returnToLatest();
+    });
+    expect(result.current.view?.window).toBeUndefined();
   });
 
   it("shows indexing progress banner and never reports 'no results' while batched migration is incomplete", async () => {

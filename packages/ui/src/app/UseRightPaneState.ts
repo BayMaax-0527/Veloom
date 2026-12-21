@@ -103,8 +103,9 @@ export function useRightPaneHandlers(opts: {
       location?: ArtifactPreviewRequest["location"]
     ) => {
       if (!(await setNavTab("chat"))) return;
+      const normalizedLocation = location ? { owner: location.owner, slot: location.slot } : undefined;
       setShowRightPane(true);
-      setRequestedArtifact({ lang, code, title, location, seq: Date.now() });
+      setRequestedArtifact({ lang, code, title, location: normalizedLocation, seq: Date.now() });
     },
     [setNavTab, setShowRightPane, setRequestedArtifact]
   );

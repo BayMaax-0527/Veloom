@@ -110,6 +110,11 @@ app.once("browser-window-created", (_, win) => {
         assert.equal(await read('document.querySelector("input[type=range]").value'), "200");
         await click('[aria-label="在右栏打开面板"]');
         await until('document.querySelectorAll("input[type=range]").length===6');
+        // Clicking open-in-workbench again must deduplicate the Surface tab and hide the dead left-edge Send-to-AI pill
+        const tabCountBefore = await read('document.querySelectorAll(".rp-tab").length');
+        await click('[aria-label="在右栏打开面板"]');
+        assert.equal(await read('document.querySelectorAll(".rp-tab").length'), tabCountBefore);
+        assert.equal(await read('!!document.querySelector(".rp-send-ai-btn")'), false);
         const values = () => read('Array.from(document.querySelectorAll("input[type=range]"),el=>el.value)');
         assert.deepEqual(await values(), ["200", "3.5", "15", "200", "3.5", "15"]);
         await set(3, 250);
@@ -117,7 +122,11 @@ app.once("browser-window-created", (_, win) => {
         console.log("synced", await values());
         await until(reference + '?.innerText.includes("250")');
         await shot("DesktopSide");
-        await button("引用到草稿");
+        // Verify right-workbench panel itself provides working "引用到草稿" action
+        await read(
+          'Array.from(document.querySelectorAll(".right-pane button")).find(b=>b.textContent.trim()==="引用到草稿")?.click()'
+        );
+        await wait(160);
         assert.equal(await read("!!" + reference), false);
         console.log("drafts", await read('Array.from(document.querySelectorAll("textarea"),t=>t.value)'));
         await until(
@@ -186,6 +195,45 @@ app.once("browser-window-created", (_, win) => {
         await until('document.querySelector("[aria-label=选择范围，当前为个人]")!==null');
         console.log("Loomi draft", await read('document.querySelector("#agent-input").value'));
         await shot("DesktopLoomi");
+        const originalDraft = await read('document.querySelector("#agent-input").value');
+        await button("运行");
+        await until('document.body.innerText.includes("核对样品需要几步？")');
+        await shot("LoomiAppRequest");
+        assert.equal(await read('document.querySelector("#agent-input").value'), originalDraft);
+        await button("填入草稿");
+        await until('document.querySelector("#agent-input").value.includes("核对样品需要几步？")');
+        assert.equal(
+          await read('document.querySelector("#agent-input").value'),
+          originalDraft + "\n离线应用建议的追问：核对样品需要几步？"
+        );
+        await shot("LoomiAppDraft");
+        await button("停止");
+        await read(`document.querySelector("#agent-input").focus();
+          window.dispatchEvent(new KeyboardEvent("keydown",{key:"f",metaKey:true}))`);
+        const list = 'document.querySelectorAll("[data-testid=loomi-timeline-search] [role=option]")';
+        await until(list + ".length===20");
+        await button("加载更多结果");
+        await until(list + ".length>=24");
+        await read(`(()=>{
+          const date=document.querySelector('[data-testid=loomi-timeline-search] input[type=date]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(date,${JSON.stringify(process.env.VELOOM_ARCHIVE_DATE)});
+          date.dispatchEvent(new Event("input",{bubbles:true}));
+        })()`);
+        await until(
+          list + `.length===20 && Array.from(` + list + `).every(item=>item.innerText.includes("归档记录"))`
+        );
+        await button("加载更多结果");
+        await until(list + ".length===23");
+        await read(list + "[22].scrollIntoView({block:'nearest'})");
+        await shot("LoomiSearchPage");
+        await button("今天");
+        await until("Array.from(" + list + ').some(item=>item.innerText.includes("本地试算清单"))');
+        assert.equal(
+          await read("Array.from(" + list + ').some(item=>item.innerText.includes("归档记录"))'),
+          false
+        );
+        await shot("LoomiSearchToday");
+        await click('[data-testid=loomi-timeline-search] button[aria-label="关闭搜索"]');
       }
       await until('document.querySelector("[role=log] [data-veloom-surface] input[type=checkbox]").checked');
       console.log("loomi mixed content and checklist", step);

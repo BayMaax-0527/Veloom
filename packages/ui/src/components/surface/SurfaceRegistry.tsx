@@ -1,19 +1,34 @@
-import { Children, createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { JSONUIProvider, Renderer, type ComponentRenderProps } from "@json-render/react";
 import { diffLines } from "diff";
 import {
   createWidgetResolver,
+  formatSurfaceUnit,
   shareableSurfaceState,
   type SurfacePlan,
   type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Info } from "lucide-react";
+import { Badge } from "../../primitives/Badge.js";
 import { Button } from "../../primitives/Button.js";
 import { Input } from "../../primitives/Input.js";
 import { Switch } from "../../primitives/Switch.js";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../primitives/Tabs.js";
 import { SurfaceChart, SurfaceSuggestion } from "./SurfaceWidgets.js";
 import type { SurfaceBridge } from "./SurfaceSession.js";
-import styles from "./Surface.module.css";
+import shellStyles from "./Surface.module.css";
+import styles from "./SurfacePrimitives.module.css";
 
 interface Runtime {
   plan: SurfacePlan;
@@ -21,51 +36,81 @@ interface Runtime {
   update: (patch?: SurfaceState) => void;
   ask?: (prompt: string) => void;
   bridge: SurfaceBridge;
+  hoistRootCard?: boolean;
 }
 const Context = createContext<(Runtime & { publishable: SurfaceState }) | null>(null);
 
 function NumberField({
+  id,
   label,
   value,
   placeholder,
   change,
 }: {
+  id: string;
   label: string;
   value: number;
   placeholder?: string;
   change: (n: number) => void;
 }) {
-  const [empty, setEmpty] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<{ base: number; text: string } | null>(null);
+  const display = draft && draft.base === value ? draft.text : String(value);
+  useEffect(() => {
+    setDraft((prev) => (prev && prev.base !== value ? null : prev));
+    const el = inputRef.current;
+    if (el && el.validity?.badInput && (!draft || draft.base !== value)) {
+      el.value = String(value);
+    }
+  }, [value, draft]);
   return (
     <Input
+      ref={inputRef}
+      id={id}
       aria-label={label}
       type="number"
       step="any"
       size="sm"
-      value={empty ? "" : value}
+      value={display}
       autoComplete="off"
       placeholder={placeholder}
-      onBlur={() => setEmpty(false)}
+      onBlur={() => {
+        if (inputRef.current?.validity?.badInput) {
+          inputRef.current.value = String(value);
+        }
+        setDraft(null);
+      }}
       onChange={(event) => {
-        const next = event.target.valueAsNumber;
-        setEmpty(!Number.isFinite(next));
-        if (Number.isFinite(next)) change(next);
+        const raw = event.target.value;
+        if (raw === "" && event.target.validity?.badInput) return;
+        if (raw.trim() === "") {
+          setDraft({ base: value, text: "" });
+          return;
+        }
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          setDraft({ base: parsed, text: raw });
+          change(parsed);
+        } else {
+          setDraft({ base: value, text: raw });
+        }
       }}
     />
   );
 }
 
 function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
+  const controlId = useId();
   const ctx = useContext(Context);
   const raw = ctx?.plan.source.elements[element.props.id];
   const resolve = useMemo(() => raw && createWidgetResolver(raw), [raw]);
   if (!ctx || !raw || !resolve) return null;
-  const { state, update, ask, bridge } = ctx;
+  const { state, update, ask, bridge, hoistRootCard, plan } = ctx;
   const widget = resolve(state, ctx.publishable);
   if (!widget)
     return (
       <div className={styles.stack}>
-        <div className={styles.error} role="status">
+        <div className={shellStyles.errorInline} role="status">
           {raw.type} 的参数无法显示
         </div>
         {children}
@@ -78,10 +123,14 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
   switch (widget.type) {
     case "Card": {
       const { title, subtitle, badge, collapsible } = widget.props;
+      const isRoot = element.props.id === plan.tree.root;
+      if (isRoot && hoistRootCard && !collapsible) {
+        return <div className={styles.stack}>{children}</div>;
+      }
       const heading = (
         <>
           {title && <strong className={styles.title}>{title}</strong>}
-          {badge && <span className={styles.badge}>{badge}</span>}
+          {badge && <span className={shellStyles.tag}>{badge}</span>}
         </>
       );
       const body = (
@@ -91,12 +140,15 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
         </>
       );
       return collapsible ? (
-        <details className={styles.card} open>
-          <summary>{heading}</summary>
-          {body}
+        <details data-tone={tone} className={styles.card} open>
+          <summary className={styles.summary}>
+            <span className={styles.summaryMain}>{heading}</span>
+            <ChevronRight size={15} strokeWidth={1.75} className={styles.chevron} aria-hidden="true" />
+          </summary>
+          <div className={styles.cardBody}>{body}</div>
         </details>
       ) : (
-        <div data-tone={tone} className={styles.card}>
+        <div data-tone={tone} className={`${styles.card}${isRoot ? "" : ` ${styles.cardInset}`}`}>
           {(title || badge) && <div className={styles.row}>{heading}</div>}
           {body}
         </div>
@@ -140,52 +192,90 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       );
     case "Badge":
       return (
-        <span data-tone={tone} className={styles.badge}>
+        <Badge tone={tone ?? "neutral"} size="md" data-tone={tone}>
           {widget.props.label}
-        </span>
+        </Badge>
       );
-    case "Callout":
+    case "Callout": {
+      const CalloutIcon =
+        tone === "warn"
+          ? AlertTriangle
+          : tone === "danger"
+            ? AlertCircle
+            : tone === "success"
+              ? CheckCircle2
+              : Info;
       return (
         <div data-tone={tone} className={styles.callout}>
-          {widget.props.title && <strong>{widget.props.title}</strong>}
-          <div>{widget.props.body}</div>
+          <CalloutIcon size={14} strokeWidth={1.75} className={styles.calloutIcon} aria-hidden="true" />
+          <div className={styles.calloutBody}>
+            {widget.props.title && <strong className={styles.calloutTitle}>{widget.props.title}</strong>}
+            <div>{widget.props.body}</div>
+          </div>
         </div>
       );
+    }
     case "Steps": {
       const { steps, activeBind } = widget.props;
       return (
-        <ol className={styles.steps}>
-          {steps.map((s, i) => (
-            <li key={i} aria-current={activeBind && state[activeBind.slice(1)] === i ? "step" : undefined}>
-              <strong>{s.title}</strong> {s.status}
-              <div>{s.detail}</div>
-            </li>
-          ))}
+        <ol className={styles.sublist}>
+          {steps.map((s, i) => {
+            const isCurrent = Boolean(activeBind && state[activeBind.slice(1)] === i);
+            return (
+              <li
+                key={i}
+                className={`${styles.subitem} ${styles.stepItem}`}
+                aria-current={isCurrent ? "step" : undefined}
+              >
+                <span className={styles.stepNum} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <div className={styles.subMain}>
+                  <div className={styles.subTitleRow}>
+                    <strong className={styles.subTitle}>{s.title}</strong>
+                    {s.status && (
+                      <span className={`${shellStyles.tag} ${isCurrent ? shellStyles.tagAccent : ""}`}>
+                        {isCurrent && <span className={shellStyles.statusDot} />}
+                        {s.status}
+                      </span>
+                    )}
+                  </div>
+                  {s.detail && <div className={styles.stepDetail}>{s.detail}</div>}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       );
     }
     case "DiffView": {
       const { before, after, mode } = widget.props;
       return (
-        <div className={styles.diff} data-mode={mode}>
+        <div className={styles.diffBox} data-mode={mode}>
           {mode === "split" ? (
             <>
-              <del>{before}</del>
-              <ins>{after}</ins>
+              <del className={styles.diffDel}>{before}</del>
+              <ins className={styles.diffAdd}>{after}</ins>
             </>
           ) : (
             (diffLines(before, after, { maxEditLength: 500 })?.map((line, i) =>
               line.added ? (
-                <ins key={i}>{line.value}</ins>
+                <ins key={i} className={styles.diffAdd}>
+                  {line.value}
+                </ins>
               ) : line.removed ? (
-                <del key={i}>{line.value}</del>
+                <del key={i} className={styles.diffDel}>
+                  {line.value}
+                </del>
               ) : (
-                <span key={i}>{line.value}</span>
+                <span key={i} className={styles.diffCtx}>
+                  {line.value}
+                </span>
               )
             ) ?? (
               <>
-                <del>{before}</del>
-                <ins>{after}</ins>
+                <del className={styles.diffDel}>{before}</del>
+                <ins className={styles.diffAdd}>{after}</ins>
               </>
             ))
           )}
@@ -214,14 +304,13 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
     }
     case "Slider": {
       const { label, min, max, step, unit } = widget.props;
+      const num = Number(value);
+      const pct = max > min ? Math.max(0, Math.min(100, ((num - min) / (max - min)) * 100)) : 0;
       return (
-        <label className={styles.control}>
+        <label className={styles.control} style={{ "--vl-range-pct": `${pct}%` } as CSSProperties}>
           <span>
             {label}
-            <b>
-              {String(value)}
-              {unit}
-            </b>
+            <b>{formatSurfaceUnit(value, unit)}</b>
           </span>
           <input
             aria-label={label}
@@ -229,7 +318,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
             min={min}
             max={max}
             step={step}
-            value={Number(value)}
+            value={num}
             onChange={(e) => update({ [field]: e.target.valueAsNumber })}
           />
         </label>
@@ -239,13 +328,16 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       return (
         <div className={styles.row}>
           <Switch
+            id={controlId}
             size="sm"
             aria-label={widget.props.label}
             checked={value === true}
             onCheckedChange={(checked) => update({ [field]: checked })}
           />
-          <span>{widget.props.label}</span>
-          <small>{widget.props.description}</small>
+          <label htmlFor={controlId} className={styles.switchLabel}>
+            {widget.props.label}
+          </label>
+          {widget.props.description && <small>{widget.props.description}</small>}
         </div>
       );
     case "Select":
@@ -265,9 +357,10 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       const { type, label, placeholder } = widget.props;
       return (
         <div className={styles.control}>
-          {label}
+          <label htmlFor={controlId}>{label}</label>
           {type === "number" ? (
             <NumberField
+              id={controlId}
               label={label}
               value={Number(value)}
               placeholder={placeholder}
@@ -275,6 +368,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
             />
           ) : (
             <Input
+              id={controlId}
               aria-label={label}
               type="text"
               size="sm"
@@ -292,22 +386,36 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
     case "Checklist": {
       const checked = Array.isArray(value) ? value : [];
       return (
-        <div className={styles.stack} data-gap="sm">
-          {widget.props.items.map((it) => (
-            <label className={styles.row} key={it.id}>
-              <input
-                type="checkbox"
-                checked={checked.includes(it.id)}
-                onChange={(e) =>
-                  update({
-                    [field]: e.target.checked ? [...checked, it.id] : checked.filter((x) => x !== it.id),
-                  })
-                }
-              />
-              {it.label}
-              <small>{it.meta}</small>
-            </label>
-          ))}
+        <div className={styles.sublist}>
+          {widget.props.items.map((it) => {
+            const isChecked = checked.includes(it.id);
+            return (
+              <label
+                className={`${styles.subitem} ${styles.subitemCheck}${isChecked ? ` ${styles.subitemDone}` : ""}`}
+                key={it.id}
+              >
+                <span className={styles.checkWrap}>
+                  <input
+                    type="checkbox"
+                    className={styles.checkInput}
+                    checked={isChecked}
+                    onChange={(e) =>
+                      update({
+                        [field]: e.target.checked ? [...checked, it.id] : checked.filter((x) => x !== it.id),
+                      })
+                    }
+                  />
+                  <span className={styles.checkCircle} aria-hidden="true">
+                    <Check size={11} strokeWidth={2.6} />
+                  </span>
+                </span>
+                <span className={styles.subMain}>
+                  <span className={styles.subTitle}>{it.label}</span>
+                  {it.meta && <small className={styles.subMeta}>{it.meta}</small>}
+                </span>
+              </label>
+            );
+          })}
         </div>
       );
     }

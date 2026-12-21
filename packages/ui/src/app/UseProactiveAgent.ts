@@ -64,6 +64,9 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   const writing = useRef(false);
   const windowAnchorRef = useRef<AgentTurnTarget | null>(null);
   windowAnchorRef.current = windowAnchor;
+  // The host already counts permitted turns beyond the window. If it reached
+  // the live edge at entry, later replies can also arrive inside the window.
+  const historyEdge = useRef<{ time: number; ids: Set<string> } | null>(null);
   const pendingJumpRef = useRef<AgentTurnTarget | null>(null);
 
   const refresh = useCallback(async () => {
@@ -76,6 +79,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       );
       if (token !== generation.current) return;
       if (anchor && next.window?.anchorFound === false) {
+        historyEdge.current = null;
+        windowAnchorRef.current = null;
         setWindowAnchor(null);
         setHighlightedTurnId(null);
         const latest = await getVeloomClient().loom2.core.lite({ op: "view", limit });
@@ -84,7 +89,14 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         setError("所查看的历史记录已不可用，已返回最新动态");
         return;
       }
-      setView(next);
+      const edge = historyEdge.current;
+      if (anchor && next.window && edge) {
+        const arrived = next.turns.filter(
+          (turn) => turn.createdAt >= edge.time && !edge.ids.has(turn.id)
+        ).length;
+        const newerCount = (next.window.newerCount ?? 0) + arrived;
+        setView({ ...next, window: { ...next.window, newerCount, hasNewer: newerCount > 0 } });
+      } else setView(next);
       setError("");
     } catch (e) {
       if (token !== generation.current) return;
@@ -114,6 +126,12 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
           const prev = windowAnchorRef.current;
           setOriginStack((stack) => [...stack.slice(-9), prev ?? "latest"]);
         }
+        const tail = next.turns.at(-1);
+        historyEdge.current =
+          tail && !next.window?.hasNewer
+            ? { time: tail.createdAt, ids: new Set(next.turns.map((turn) => turn.id)) }
+            : null;
+        windowAnchorRef.current = target;
         setWindowAnchor(target);
         setHighlightedTurnId(target.turnId);
         setView(next);
@@ -137,6 +155,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   );
 
   const returnToLatest = useCallback(async () => {
+    historyEdge.current = null;
     setWindowAnchor(null);
     setHighlightedTurnId(null);
     setOriginStack([]);
@@ -221,6 +240,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       const token = ++generation.current;
       setPending(request.op);
       if (request.op === "chat") {
+        historyEdge.current = null;
         setWindowAnchor(null);
         windowAnchorRef.current = null;
         setHighlightedTurnId(null);

@@ -117,6 +117,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       inlineAiStatusByFile={inlineAiStatusByFile}
       onInlineAiRewrite={actions.handleRunInlineAiRewrite}
       onOpenInlineAiReply={actions.handleOpenInlineAiReply}
+      allowChatTodo={loom.loomEnabled}
       onAskAiForSelection={async (prompt, reference) => {
         if (reference?.kind === "loom_note") {
           const current = () =>

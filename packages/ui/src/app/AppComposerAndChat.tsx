@@ -238,7 +238,11 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
             if (app.activeSessionRef.current !== activeSession?.id) return false;
             (inline ? app.setQuickInput : app.setInput)((prev) => (prev ? prev + "\n" + text : text));
             requestAnimationFrame(() =>
-              document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+              document
+                .querySelector<HTMLTextAreaElement>(
+                  inline ? "#vl-quick-conversation .composer-textarea" : ".vl-main .composer-textarea"
+                )
+                ?.focus()
             );
           },
           allowChatTodo: loom.loomEnabled,

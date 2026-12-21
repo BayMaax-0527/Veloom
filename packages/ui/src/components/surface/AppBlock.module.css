@@ -1,48 +1,301 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  .app,
-  .request {
-    display: grid;
-    gap: 12px;
-    grid-template-columns: minmax(0, 1fr);
-    margin-block: 12px;
-    padding: 12px;
-    border: 1px solid var(--vl-border);
-    border-radius: var(--vl-radius-md);
+  /* ── Unified Loomi 3-Zone Skeleton for Offline Sandboxed App Cards ── */
+  .app {
+    --vl-corner-shape: round;
+    display: flex;
+    flex-direction: column;
+    margin-block: var(--vl-space-3);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-lg);
+    corner-shape: round;
     color: var(--vl-ink);
-    background: var(--vl-surface);
+    background: var(--vl-loomi-card-bg);
+    box-shadow: var(--vl-loomi-card-shadow);
+    overflow: hidden;
     overflow-wrap: anywhere;
     font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
+    transition:
+      border-color var(--vl-duration-normal) ease,
+      box-shadow var(--vl-duration-normal) ease;
+  }
+  .app:hover {
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-loomi-card-shadow-hover);
+  }
+  .app[data-embedded="true"] {
+    margin-block: 0;
+  }
+
+  /* ── Zone 1: Header ── */
+  .head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px 10px;
+    min-width: 0;
+  }
+  .icon {
+    width: var(--vl-control-md);
+    height: var(--vl-control-md);
+    border-radius: var(--vl-radius-sm);
+    display: grid;
+    place-items: center;
+    flex: none;
+    background: var(--vl-loomi-purple-soft);
+    color: var(--vl-loomi-purple-ink);
+  }
+  .headMain {
+    flex: 1;
+    min-width: 0;
+  }
+  .title {
+    display: block;
+    font-size: var(--vl-text-md);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1.45;
+    color: var(--vl-ink);
+  }
+  .metaRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: var(--vl-control-xs);
+    padding: 0 8px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    white-space: nowrap;
+  }
+  .tagPurple {
+    background: var(--vl-loomi-purple-soft);
+    color: var(--vl-loomi-purple-ink);
+  }
+  .tagSuccess {
+    background: var(--vl-loomi-green-soft);
+    color: var(--vl-loomi-green-ink);
+  }
+  .tagTeal {
+    background: var(--vl-loomi-teal-soft);
+    color: var(--vl-loomi-teal-ink);
+  }
+  .statusDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    corner-shape: round;
+    background: currentColor;
+    flex: none;
+  }
+  .headTools {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+    margin: -2px -4px 0 0;
+  }
+  .iconBtn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: transparent;
+    color: var(--vl-muted);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .iconBtn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .iconBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+  .iconBtn[aria-pressed="true"] {
+    background: var(--vl-loomi-purple-soft);
+    color: var(--vl-loomi-purple-ink);
+  }
+
+  /* ── Zone 2: HTML Stage Body (Aligned with LoomiArtifactCard .htmlStage) ── */
+  .body {
+    padding: 0 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+  }
+  .stage {
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-inset);
+    overflow: hidden;
+  }
+  .stageChrome {
+    height: 26px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+  .stageNotice {
+    padding: 10px 12px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    line-height: 1.55;
   }
   .app iframe {
+    display: block;
     border: none;
     width: 100%;
     min-height: 120px;
     max-height: 640px;
+    background: var(--vl-loomi-card-bg);
   }
-  .app small,
-  .row {
-    color: var(--vl-ink-2);
-    font-size: var(--vl-text-xs);
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .row strong {
-    margin-inline-end: auto;
-    color: var(--vl-ink);
-  }
-  .app pre,
-  .request > div:first-of-type {
+  .app pre {
+    margin: 0;
+    padding: var(--vl-space-3);
     max-height: 280px;
     overflow: auto;
     white-space: pre-wrap;
+    background: var(--vl-code-bg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-sm);
+    font-family: var(--mono);
+    font-size: var(--vl-code-font-size);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink);
   }
   .request {
-    background: var(--vl-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    padding: 10px 12px;
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-loomi-blue-border);
+    background: var(--vl-loomi-blue-soft);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-xs);
+  }
+  .requestTitle {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-loomi-blue-ink);
+  }
+  .requestBody {
+    max-height: 280px;
+    overflow: auto;
+    white-space: pre-wrap;
+    color: var(--vl-ink);
+  }
+  .requestActions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  /* ── Zone 3: Tinted Split Footer ── */
+  .foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: 8px 14px;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-loomi-card-foot-bg);
+    flex-wrap: wrap;
+  }
+  .footLeft,
+  .footRight {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .footHint {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+  .btn {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease,
+      color var(--vl-duration-fast) ease;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btnSoft {
+    background: var(--vl-loomi-card-bg);
+    border-color: var(--vl-border-l2);
+    color: var(--vl-ink);
+  }
+  .btnSoft:hover:not(:disabled) {
+    background: var(--vl-hover-solid);
+    border-color: var(--vl-border-strong);
+  }
+  .btnPrimary {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+  }
+  .btnPrimary:hover:not(:disabled) {
+    background: var(--primary-bg-hover);
+    color: var(--primary-fg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .app,
+    .iconBtn,
+    .btn {
+      transition: none;
+    }
   }
 }

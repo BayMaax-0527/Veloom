@@ -50,7 +50,11 @@ interface RightWorkbenchTabBodyProps {
     prompt: string;
   }) => Promise<{ requestId: string; sessionId: string } | null>;
   onOpenInlineAiReply?: (filePath: string) => void;
-  onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
+  onAskAiForSelection: (
+    promptText: string,
+    reference?: PromptAttachment
+  ) => void | boolean | Promise<void | boolean>;
+  allowChatTodo?: boolean;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
@@ -104,6 +108,7 @@ export function RightWorkbenchTabBody({
   onInlineAiRewrite,
   onOpenInlineAiReply,
   onAskAiForSelection,
+  allowChatTodo,
   onAttachFileToChat,
   onAttachImageToChat,
   onOpenInSpace,
@@ -282,11 +287,13 @@ export function RightWorkbenchTabBody({
           return (
             <ArtifactPreviewTab
               key={tab.id}
+              tabId={tab.id}
               lang={tab.lang}
               location={tab.location}
               code={tab.code}
               title={tab.title}
               active={isTabActive}
+              allowChatTodo={allowChatTodo}
               onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
               onSendToChat={onAskAiForSelection}
             />

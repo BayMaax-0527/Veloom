@@ -68,7 +68,11 @@ interface RightWorkbenchPaneProps {
     prompt: string;
   }) => Promise<{ requestId: string; sessionId: string } | null>;
   onOpenInlineAiReply?: (filePath: string) => void;
-  onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
+  onAskAiForSelection: (
+    promptText: string,
+    reference?: PromptAttachment
+  ) => void | boolean | Promise<void | boolean>;
+  allowChatTodo?: boolean;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
@@ -107,6 +111,7 @@ export function RightWorkbenchPane({
   onInlineAiRewrite,
   onOpenInlineAiReply,
   onAskAiForSelection,
+  allowChatTodo,
   onAttachFileToChat,
   onAttachImageToChat,
   onOpenInSpace,
@@ -358,26 +363,41 @@ export function RightWorkbenchPane({
     onConsumeRequestedFile?.();
   }, [requestedFilePath, requestedFileLine, projectRoot, openFileInTab, onConsumeRequestedFile]);
 
-  // Open live HTML/SVG code artifact preview requested from chat code block
+  // Open live HTML/SVG/Surface code artifact preview requested from chat code block
   useEffect(() => {
     if (!requestedArtifact) return;
-    const id = `artifact:${requestedArtifact.seq}`;
+    const isSurfaceArtifact =
+      requestedArtifact.lang === "veloom-ui" || requestedArtifact.lang === "veloom-app";
+    const normalizedLocation = requestedArtifact.location
+      ? { owner: requestedArtifact.location.owner, slot: requestedArtifact.location.slot }
+      : undefined;
+    const id =
+      isSurfaceArtifact && normalizedLocation
+        ? `artifact:${requestedArtifact.lang}:${JSON.stringify([normalizedLocation.owner, normalizedLocation.slot])}`
+        : `artifact:${requestedArtifact.seq}`;
     const title =
       requestedArtifact.title ||
-      (requestedArtifact.lang === "veloom-chart"
-        ? "图表预览"
-        : requestedArtifact.lang === "svg"
-          ? "SVG 预览"
-          : "HTML 原型预览");
+      (requestedArtifact.lang === "veloom-ui"
+        ? "交互面板"
+        : requestedArtifact.lang === "veloom-app"
+          ? "离线应用"
+          : requestedArtifact.lang === "veloom-chart"
+            ? "图表预览"
+            : requestedArtifact.lang === "svg"
+              ? "SVG 预览"
+              : "HTML 原型预览");
     const nextTab: RightTabItem = {
       id,
       kind: "artifact",
       lang: requestedArtifact.lang,
       code: requestedArtifact.code,
-      location: requestedArtifact.location,
+      location: normalizedLocation,
       title,
     };
     setTabs((prev) => {
+      if (prev.some((t) => t.id === id)) {
+        return prev.map((t) => (t.id === id ? nextTab : t));
+      }
       if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
       return [...prev, nextTab];
     });
@@ -660,6 +680,7 @@ export function RightWorkbenchPane({
             onInlineAiRewrite={onInlineAiRewrite}
             onOpenInlineAiReply={onOpenInlineAiReply}
             onAskAiForSelection={onAskAiForSelection}
+            allowChatTodo={allowChatTodo}
             onAttachFileToChat={onAttachFileToChat}
             onAttachImageToChat={onAttachImageToChat}
             onOpenInSpace={onOpenInSpace}

@@ -76,6 +76,9 @@ export interface LoomiProps {
   onRefresh(): Promise<unknown>;
 }
 
+const MIXED_CARD_FENCE_RE =
+  /(?:^|\n)[ \t]*(?:`{3,}|~{3,})[ \t]*(?:veloom-ui|veloom-app|veloom-chart|evercalc-chart)\b/i;
+
 function Timeline({
   agent,
   turns,
@@ -269,24 +272,28 @@ function Timeline({
                     {turn.text}
                   </div>
                 ) : (
-                  <div
-                    className={styles.bubble}
-                    data-quotable-source="loomi_turn"
-                    data-quote-id={turn.id}
-                    data-quote-domain={turn.domain}
-                    data-quote-title={loomiName}
-                    data-quote-version={turnQuoteVersion}
-                  >
-                    <MarkdownView
-                      passive
-                      content={turn.text}
-                      surface={
-                        turn.role === "assistant_reply"
-                          ? loomiSurface(agent, turn.id, turn.domain)
-                          : undefined
-                      }
-                    />
-                  </div>
+                  (() => {
+                    const surface =
+                      turn.role === "assistant_reply" ? loomiSurface(agent, turn.id, turn.domain) : undefined;
+                    const splitRichCards = Boolean(surface && MIXED_CARD_FENCE_RE.test(turn.text));
+                    return (
+                      <div
+                        className={splitRichCards ? styles.turnContent : styles.bubble}
+                        data-quotable-source="loomi_turn"
+                        data-quote-id={turn.id}
+                        data-quote-domain={turn.domain}
+                        data-quote-title={loomiName}
+                        data-quote-version={turnQuoteVersion}
+                      >
+                        <MarkdownView
+                          passive
+                          content={turn.text}
+                          proseGroupClassName={splitRichCards ? styles.bubble : undefined}
+                          surface={surface}
+                        />
+                      </div>
+                    );
+                  })()
                 ))}
               {turn.role === "user" && !!turn.attachments?.length && (
                 <small className={styles.meta}>{turn.attachments.map((a) => a.name).join(" · ")}</small>
@@ -600,6 +607,7 @@ export function ProactiveAgentView(props: LoomiProps) {
       {agent.searchOpen && (
         <LoomiTimelineSearchBar
           agent={agent}
+          hasFace={!empty}
           onClose={() => {
             agent.setSearchOpen(false);
             pageRef.current?.querySelector<HTMLElement>("[role='log']")?.focus();
@@ -610,15 +618,31 @@ export function ProactiveAgentView(props: LoomiProps) {
         />
       )}
       {isHistorical && (
-        <div role="status" className={styles.historyBanner} data-testid="loomi-history-banner">
-          <span>{t("loom.search.viewingHistory")}</span>
+        <div
+          role="status"
+          className={styles.historyBanner}
+          data-has-face={(!empty && !agent.searchOpen) || undefined}
+          data-testid="loomi-history-banner"
+        >
+          <span className={styles.historyStatus}>
+            <span className={styles.historyDot} aria-hidden="true" />
+            <span>{t("loom.search.viewingHistory")}</span>
+          </span>
           <div className={styles.historyBannerActions}>
             {agent.canReturnOrigin && (
-              <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToOrigin()}>
+              <button
+                type="button"
+                className={`${styles.historyBtn} ${styles.historyBtnSoft}`}
+                onClick={() => void agent.returnToOrigin()}
+              >
                 {t("loom.search.returnOrigin")}
               </button>
             )}
-            <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToLatest()}>
+            <button
+              type="button"
+              className={`${styles.historyBtn} ${styles.historyBtnAccent}`}
+              onClick={() => void agent.returnToLatest()}
+            >
               {newerCount > 0
                 ? t("loom.search.returnLatestWithCount", { count: newerCount })
                 : t("loom.search.returnLatest")}
@@ -627,7 +651,11 @@ export function ProactiveAgentView(props: LoomiProps) {
         </div>
       )}
       {issue && (
-        <div role="alert" className={styles.alert} data-has-face={!empty || undefined}>
+        <div
+          role="alert"
+          className={styles.alert}
+          data-has-face={(!empty && !agent.searchOpen && !isHistorical) || undefined}
+        >
           <span>{issue}</span>
           <Button
             variant="ghost"

@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-20 · **当前基线**：`Loomi & Loom Lite v2 + Computer Use Live Monitor + 插件中继治理 + 18 类数据图表 + 全项目深度审计 6 波次修复闭环`
-> **权威文档**：[架构与安全总纲](architecture.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-22 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验一阶段升级（检索/划词/离线导出/模板）+ Computer Use Live Monitor + 全量审计与实测修复闭环`
+> **权威文档**：[架构与安全总纲](architecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -43,6 +43,7 @@
 
 ## 三、已完成里程碑归档
 
+- [x] **Veloom Surface（LoomSurface）与桌面体验一阶段升级及实测修复闭环（2026-12-22）**：上线对话与 Loomi 共用的声明式交互面板（`veloom-ui`，含 7 类 `Loomi*` 建议卡、参数联动 18 类图表、SQLite 状态持久化、右栏双向同步与安全参数引用溢出提示）与离线 CSP 沙箱应用（`veloom-app://sandbox/`，含主题令牌同步、零权重默认控件样式及 fail-closed `canShare` 追问填入复核）；按 [DesktopExperienceRoadmap.md](DesktopExperienceRoadmap.md) 落地第一阶段全部 4 项能力（B4-01 FTS5 历史检索与精确定位及防抖竞态/到达计数稳定化、B3-02 划词引用追问与核验转存、B4-02 零 LLM 离线 Markdown/Word/PDF 导出含面板已保存快照与草稿隔离、B3-04 提示词模板 CRUD 与 `/tpl` 展开）；完成 Loomi 三区卡片视觉对齐、导出弹层重构、混合回复气泡/卡片分离、npm 11 Electron 二进制与 Linux `chrome-sandbox` 启动预检，并通过 `test:surface`、`visual:baseline`（20 场景 / 78 几何断言）、`test:ui`（202 项）、`test:e2e` 与 `test:audit` 全量回归。
 - [x] **全项目深度审计与 6 波次全量修复优化闭环（2026-12-20）**：针对 6 P0 / 25 P1 / 22 P2 缺陷、21 项断链、22 项逻辑问题及架构性能债分 6 波次全量清零并补充 [FullProjectAuditRemediationRegression.test.ts](../scripts/FullProjectAuditRemediationRegression.test.ts) 与 [AuditRemediationUi.test.tsx](../packages/ui/src/components/AuditRemediationUi.test.tsx) 专项回归；覆盖 CUA 审批绕过、Windows PowerShell 弯引号注入、`inspectLocalPaths` 越权、备份密钥/外键/FTS5 恢复、Zip Bomb 与符号链接逃逸、18 类图表 XLSX 对齐、Loom Lite 调度与交付竞态、前端深链/审批回滚/首屏预加载瘦身、macOS entitlements + PDF.js 资源 + 跨平台图标封包、`package-lock.json` 官方源回归、全套守卫加固及 11 个超长模块领域拆分。
 - [x] **插件运行时统一整改、桌面审批中继闭环与 18 类数据图表插件（2026-12-20，main @ d01bdb7）**：全量打通 ACP CLI 与直连 API 外部 MCP 桌面审批中继（消除绕过路径并支持工作区路径/符号链接/权限预检）、引擎作用域隔离（`engineScope`）、本机 MCP/HTTP 探测与托管 CLI 路径解析、Loomi 后台来源与工作区工具隔离及市场安装参数校验；上线 `veloom.tool.charts` 18 类专业统计与业务分析图表插件（支持 GitHub 远端 SHA-256 校验安装、对话内联交互卡片、`.vchart` 空间/右栏画布预览及 Word/PPT 2x 高清图表直出），并重绘离线语音与数据图表无底框透明矢量图标；完成全量 14 项工程回归、GitHub Actions 跨平台 CI（Ubuntu + Windows）及隔离 Electron 真机端到端验收。
 - [x] **VEL-LOOMI-01 / VEL-LOOMI-02 · Loomi 事件触发、条件复核与持续委托内核升级**：分离[条件复核](../packages/context-loom/src/lite/LoomReview.ts)与[通知投递](../packages/context-loom/src/lite/LoomSchedule.ts)，保留合并唤醒期间中间版本与事件额度防重（见[LoomProactiveArchitecture.md](LoomProactiveArchitecture.md)、[LoomReassessmentRegression.test.ts](../scripts/LoomReassessmentRegression.test.ts)、[LoomEventQuotaRegression.test.ts](../scripts/LoomEventQuotaRegression.test.ts)）。

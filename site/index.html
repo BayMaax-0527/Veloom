@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Veloom — 开源本地优先的多源信息整理与主动式桌面 AI Agent 工作台</title>
   <meta name="description" content="Veloom 是一款开源本地优先桌面 AI Agent 工作台：从插件、MCP、本地文件夹、Office/PDF、邮箱与日历统一获取信息，在本地 SQLite 整理、归纳与关联上下文，推演并生成待办，预制实施方案、文件修订 Diff 与回复草稿，人工审阅后受控执行。" />
-  <meta name="keywords" content="Veloom, AI Agent, 开源 AI Agent, 多源信息整理, MCP, Agent Skills, 本地文件夹, 自动生成待办, 方案草稿, 主动助理, Loomi, ACP, Computer Use, 本地优先, Electron" />
+  <meta name="keywords" content="Veloom, AI Agent, 开源 AI Agent, 多源信息整理, MCP, Agent Skills, 本地文件夹, 自动生成待办, 方案草稿, 主动助理, Loomi, LoomSurface, Veloom Surface, Intelligent UI, ACP, Computer Use, 本地优先, Electron" />
   <link rel="canonical" href="https://baymaax-0527.github.io/Veloom/" />
   <link rel="alternate" hreflang="zh-CN" href="https://baymaax-0527.github.io/Veloom/" />
   <link rel="alternate" hreflang="en" href="https://baymaax-0527.github.io/Veloom/en/" />
@@ -59,6 +59,8 @@
           "本地 SQLite + FTS5 证据化整理、归纳与跨源关联记忆",
           "主动助理 Loomi 推演进展、风险并生成待办与行动建议",
           "按待办预制决策方案、Markdown/Office 原地 Diff 与外发草稿，右栏审阅签发",
+          "Veloom Surface（LoomSurface）：对话与 Loomi 内嵌声明式交互面板、参数联动图表与离线 CSP 沙箱应用",
+          "桌面体验升级：FTS5 历史轮次全文检索定位、划词引用追问、零 LLM 离线导出（Markdown/Word/PDF）与提示词模板",
           "中立接入 ACP 官方 CLI（Codex / Claude Code / Antigravity 等）与直连模型 API",
           "独立插件化安全 Computer Use 与项目级 Cron 定时任务"
         ],
@@ -299,6 +301,24 @@
         </div>
 
         <div class="spec-list">
+          <article class="spec-row">
+            <div>
+              <h3>Veloom Surface（LoomSurface）与桌面体验升级</h3>
+              <p class="spec-sub">内嵌交互面板 · 离线沙箱应用 · 检索、划词与离线导出</p>
+            </div>
+            <div class="spec-body">
+              <p>在常规对话与 Loomi 回复中原生渲染声明式交互面板（<code>veloom-ui</code>：滑块试算、清单、参数联动 18 类图表与 7 类 Loomi 建议卡）及严格离线的沙箱应用（<code>veloom-app://sandbox/</code>），状态持久化到本机 SQLite 并支持右栏双向同步与带权限复核的参数引用追问。</p>
+              <div class="spec-bullets">
+                <span class="tag">LoomSurface 交互面板</span>
+                <span class="tag">离线 CSP 沙箱应用</span>
+                <span class="tag">FTS5 历史检索定位（⌘F / ⌘K）</span>
+                <span class="tag">划词引用追问与转存</span>
+                <span class="tag">零 LLM 导出 MD / DOCX / PDF</span>
+                <span class="tag">/tpl 提示词模板</span>
+              </div>
+            </div>
+          </article>
+
           <article class="spec-row">
             <div>
               <h3>中立多引擎调度</h3>

@@ -18,6 +18,8 @@ import {
   resolveWidget,
   applySurfaceState,
   buildSurfaceStateDiff,
+  formatSurfaceUnit,
+  surfaceSnapshot,
 } from "../packages/shared/src/surface/SurfaceProtocol.js";
 import {
   surfacePrefix,
@@ -247,4 +249,32 @@ test("unrelated edits reuse validated series and conditional fields are reevalua
   const state = { flag: false, a: "old", b: "other" };
   assert.deepEqual(conditional(state, state)?.props, { content: "other" });
   assert.deepEqual(conditional({ ...state, flag: true, a: "new" }, state)?.props, { content: "new" });
+});
+test("Button setState standalone action bindings allow only declared values, persist in snapshots, and formatSurfaceUnit spaces non-symbols", () => {
+  const plan = parseSurfaceSpec(
+    JSON.stringify({
+      root: "stack",
+      state: { preset: "base" },
+      elements: {
+        stack: { type: "Stack", children: ["btnPro", "btnMissing"] },
+        btnPro: {
+          type: "Button",
+          props: { label: "激进方案", onClick: { type: "setState", bind: "/preset", value: "pro" } },
+        },
+        btnMissing: {
+          type: "Button",
+          props: { label: "无效字段", onClick: { type: "setState", bind: "/unknownField", value: 1 } },
+        },
+      },
+    })
+  );
+  assert.equal(resolveWidget(plan.source.elements.btnMissing!, plan.source.state), null);
+  const next = applySurfaceState(plan, plan.source.state, { preset: "pro" });
+  assert.deepEqual(next, { preset: "pro" });
+  assert.deepEqual(surfaceSnapshot(plan, next), { preset: "pro" });
+  // Undeclared arbitrary value must be rejected
+  assert.deepEqual(applySurfaceState(plan, plan.source.state, { preset: "injected" }), { preset: "base" });
+  assert.equal(formatSurfaceUnit(200, " 万"), "200 万");
+  assert.equal(formatSurfaceUnit(3.5, "%"), "3.5%");
+  assert.equal(formatSurfaceUnit(15, "年"), "15 年");
 });

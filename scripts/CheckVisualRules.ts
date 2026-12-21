@@ -278,6 +278,9 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "light", fg: "--vl-danger", bg: "--vl-danger-soft", minRatio: 4.5 },
     { theme: "light", fg: "--vl-muted", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "light", fg: "--vl-on-modal-switch", bg: "--vl-modal-switch-on", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-danger", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-success-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-warning-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
     // Dark theme AA checks
     { theme: "dark", fg: "--vl-ink", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-ink", bg: "--vl-side", minRatio: 4.5 },
@@ -298,6 +301,9 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "dark", fg: "--vl-warning-ink", bg: "--vl-warn-soft", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-tooltip-fg", bg: "--vl-tooltip-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-on-modal-switch", bg: "--vl-modal-switch-on", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-danger", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-success-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-warning-ink", bg: "--vl-loomi-card-inset", minRatio: 4.5 },
   ];
 
   const results: ContrastCheckResult[] = [];

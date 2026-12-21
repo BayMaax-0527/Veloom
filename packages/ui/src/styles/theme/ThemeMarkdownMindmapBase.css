@@ -68,17 +68,17 @@
   margin: 16px 0 8px;
 }
 
-.vl-markdown p {
+.vl-markdown p:not([data-veloom-surface] *) {
   margin: 12px 0;
 }
 
-.vl-markdown ul,
-.vl-markdown ol {
+.vl-markdown ul:not([data-veloom-surface] *),
+.vl-markdown ol:not([data-veloom-surface] *) {
   margin: 12px 0;
   padding-left: 20px;
 }
 
-.vl-markdown li {
+.vl-markdown li:not([data-veloom-surface] *) {
   margin: 4px 0;
 }
 
