@@ -26,6 +26,8 @@ import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurn
 import { ComputerUseAuthCard, isComputerUsePermissionRequest } from "../components/ComputerUseAuthCard.js";
 import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
+import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
+import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 
@@ -64,6 +66,13 @@ export interface AppChatTimelineProps {
   onDistillToLoom: (content: string, title: string) => void;
   onOpenLoomDoc?: (docId: string) => void;
   onCreateTodoFromMessage?: (content: string, title: string, domainScope: "work" | "personal") => void;
+  defaultQuoteDomain?: "work" | "personal";
+  onQuoteFollowUp?: (quotes: SelectionQuotePayload[]) => void;
+  onSaveQuote?: (
+    quote: SelectionQuotePayload,
+    target: SelectionQuoteSaveTarget,
+    domain: "work" | "personal"
+  ) => Promise<void> | void;
   onPermissionDecision: (optionId: string | null) => void;
   onElicitationDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
   onOpenExternalUrl: (url: string) => Promise<boolean> | void;
@@ -104,6 +113,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onDistillToLoom,
     onOpenLoomDoc,
     onCreateTodoFromMessage,
+    defaultQuoteDomain,
+    onQuoteFollowUp,
+    onSaveQuote,
     onPermissionDecision,
     onElicitationDecision,
     onOpenExternalUrl,
@@ -212,6 +224,15 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
             setFindMatchedMsgId(null);
           }}
           onJumpToMessage={handleJumpToSearchMatch}
+        />
+      )}
+      {onQuoteFollowUp && (
+        <SelectionActionPopover
+          containerRef={chatScrollRef}
+          defaultDomain={defaultQuoteDomain}
+          disabled={isStreaming}
+          onQuoteFollowUp={onQuoteFollowUp}
+          onSaveQuote={onSaveQuote}
         />
       )}
       <div className="chat-scroll" ref={chatScrollRef} onScroll={onScroll}>
@@ -436,6 +457,11 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               >
                 <MessageTimeline
                   blocks={getRenderableBlocks(m)}
+                  quotable={
+                    m.role === "assistant" && m.sessionId === activeSession?.id
+                      ? { sessionId: m.sessionId, messageId: m.id, title: getProviderLabel(m.providerId) }
+                      : undefined
+                  }
                   surface={
                     m.role === "assistant" && m.sessionId === activeSession?.id
                       ? { ...props.surface, messageId: m.id, sessionId: m.sessionId }

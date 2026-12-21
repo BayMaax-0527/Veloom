@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { BrowserWindow, dialog, session, shell } from "electron";
+import { dialog, shell } from "electron";
 import { z } from "zod";
 import { chooseChatAttachmentPaths } from "./ChatAttachmentPicker.js";
 import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
@@ -440,58 +439,13 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     if (res.canceled || !res.filePath) {
       return { ok: false, canceled: true };
     }
-    const partitionName = `veloom-pdf-export-${randomUUID()}`;
-    const pdfSession = session.fromPartition(partitionName);
-    pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-    pdfSession.setPermissionCheckHandler(() => false);
-    pdfSession.webRequest.onBeforeRequest((details, callback) => {
-      const url = details.url || "";
-      callback({ cancel: !(url.startsWith("data:") || url === "about:blank") });
-    });
-    const win = new BrowserWindow({
-      show: false,
-      width: 960,
-      height: 1200,
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        javascript: false,
-        webSecurity: true,
-        allowRunningInsecureContent: false,
-        partition: partitionName,
-      },
-    });
     try {
-      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      win.webContents.on("will-navigate", (event) => event.preventDefault());
-      win.webContents.on("will-redirect", (event) => event.preventDefault());
-      const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;">`;
-      const rawHtml = String(params.html ?? "");
-      let injectedHead = false;
-      const isolatedHtml = rawHtml.replace(/<!--[\s\S]*?-->|<head\b[^>]*>/gi, (match) => {
-        if (injectedHead || match.startsWith("<!--")) return match;
-        injectedHead = true;
-        return `${match}${cspTag}`;
-      });
-      const finalHtml = injectedHead
-        ? isolatedHtml
-        : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${rawHtml}</body></html>`;
-      await win.loadURL(
-        `data:text/html;charset=utf-8;base64,${Buffer.from(finalHtml, "utf8").toString("base64")}`
-      );
-      const pdfBytes = await win.webContents.printToPDF({
-        printBackground: true,
-        pageSize: "A4",
-        margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
-      });
+      const { printHtmlToPdfBuffer } = await import("./IsolatedPdfPrint.js");
+      const pdfBytes = await printHtmlToPdfBuffer(String(params.html ?? ""));
       await writeFile(res.filePath, pdfBytes);
       return { ok: true, savedPath: res.filePath };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      if (!win.isDestroyed()) win.destroy();
-      await pdfSession.clearStorageData().catch(() => {});
     }
   });
 

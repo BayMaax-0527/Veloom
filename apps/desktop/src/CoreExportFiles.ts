@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { trashBackupPath } from "./BackupTrash.js";
 import { exportOrigin, type RecordExport } from "./CoreExportOrigins.js";
@@ -8,7 +8,7 @@ import { exportPrefix, type ExportIssue } from "../../../packages/shared/src/Loo
 
 /** A label must never be interpreted as a path. Room for prefix, collision suffix and extension
  * is reserved in bytes, not JavaScript code units. */
-function stem(title: string) {
+export function sanitizeExportStem(title: string, includePrefix = true) {
   const clean = title
     .normalize("NFC")
     .replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, " ")
@@ -17,10 +17,11 @@ function stem(title: string) {
     .replace(/^\.+/, "");
   let name = "";
   for (const char of clean) {
-    if (Buffer.byteLength(name + char) > 176) break;
+    if (Buffer.byteLength(name + char) > 160) break;
     name += char;
   }
-  return exportPrefix + (name.replace(/[. ]+$/, "").trim() || "未命名文档");
+  const safe = name.replace(/[. ]+$/, "").trim() || "未命名文档";
+  return includePrefix ? exportPrefix + safe : safe;
 }
 
 type Target = { dev: bigint; ino: bigint };
@@ -52,21 +53,23 @@ export async function exportFolder(value: string) {
         return false;
       }
     },
-    name(title: string) {
-      const base = stem(title);
-      const counter = next.get(base) ?? 1;
-      next.set(base, counter + 1);
-      return base + (counter > 1 ? "（" + counter + "）" : "") + ".md";
+    name(title: string, ext = ".md", includePrefix = true) {
+      const normalizedExt = ext.startsWith(".") ? ext : "." + ext;
+      const base = sanitizeExportStem(title, includePrefix);
+      const key = `${base}${normalizedExt}`;
+      const counter = next.get(key) ?? 1;
+      next.set(key, counter + 1);
+      return base + (counter > 1 ? "（" + counter + "）" : "") + normalizedExt;
     },
   };
 }
 
-type Directory = Awaited<ReturnType<typeof exportFolder>>;
-type Result =
-  | { status: "written"; file: string; sha256: string }
+export type ExportDirectory = Awaited<ReturnType<typeof exportFolder>>;
+export type ExportWriteResult =
+  | { status: "written"; file: string; sha256: string; bytes: number }
   | { status: "failed"; issue: ExportIssue; file?: string };
 
-async function intact(dir: Directory, path: string, handle: FileHandle, born: Target, length: number) {
+async function intact(dir: ExportDirectory, path: string, handle: FileHandle, born: Target, length: number) {
   const current = await handle.stat({ bigint: true });
   const entry = await info(path);
   return (
@@ -91,21 +94,53 @@ const exclusive =
   (constants.O_NOFOLLOW ?? 0) |
   (constants.O_NONBLOCK ?? 0);
 
+/** Creates or opens a verified non-symlink subdirectory inside an exportFolder for sibling Markdown assets. */
+export async function exportSubdir(
+  parent: ExportDirectory,
+  folderName: string
+): Promise<{
+  dir: ExportDirectory;
+  subdirName: string;
+}> {
+  if (!(await parent.current())) throw new Error("导出文件夹已变更");
+  const base = sanitizeExportStem(folderName, false);
+  for (let i = 1; i <= 256; i++) {
+    const candidateName = i === 1 ? base : `${base}_${i}`;
+    const candidatePath = join(parent.folder, candidateName);
+    try {
+      await mkdir(candidatePath, { mode: 0o700 });
+      const dir = await exportFolder(candidatePath);
+      if (dir.folder !== resolve(parent.folder, candidateName)) {
+        throw new Error("资源目录路径异常");
+      }
+      return { dir, subdirName: candidateName };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error("无法创建随文资源目录");
+}
+
 /** Never truncate, rename over, follow or remove a pre-existing object. After an I/O fault
  * we cannot assume a pathname still belongs to us, so report the unverified copy explicitly. */
-export async function writeMarkdown(
-  dir: Directory,
-  title: string,
-  markdown: string,
+export async function writeExportBinary(
+  dir: ExportDirectory,
+  opts: {
+    title: string;
+    ext: string;
+    bytes: Buffer;
+    includePrefix?: boolean;
+  },
   allowed: () => boolean,
   record: RecordExport
-): Promise<Result> {
-  const bytes = Buffer.from(markdown, "utf8");
+): Promise<ExportWriteResult> {
+  const { title, ext, bytes, includePrefix = true } = opts;
   const failed = { status: "failed" as const, issue: "destination" as const };
   for (let i = 0; i < 1024; i++) {
     if (!(await dir.current())) return failed;
     if (!allowed()) return { status: "failed", issue: "changed" };
-    const file = dir.name(title);
+    const file = dir.name(title, ext, includePrefix);
     const path = join(dir.folder, file);
     let handle: FileHandle;
     try {
@@ -176,7 +211,27 @@ export async function writeMarkdown(
         await handle.close().catch(() => {});
       }
     }
-    return { status: "written", file, sha256: createHash("sha256").update(bytes).digest("hex") };
+    return {
+      status: "written",
+      file,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    };
   }
   return failed;
+}
+
+export async function writeMarkdown(
+  dir: ExportDirectory,
+  title: string,
+  markdown: string,
+  allowed: () => boolean,
+  record: RecordExport
+): Promise<ExportWriteResult> {
+  return writeExportBinary(
+    dir,
+    { title, ext: ".md", bytes: Buffer.from(markdown, "utf8"), includePrefix: true },
+    allowed,
+    record
+  );
 }

@@ -192,6 +192,50 @@ export interface LiteGrant {
   detail: string;
   until: number;
 }
+export interface LiteSearchCursor {
+  createdAt: number;
+  id: string;
+}
+export interface LiteSearchIndexStatus {
+  complete: boolean;
+  indexedTurns: number;
+  totalTurns: number;
+  indexedCards: number;
+  totalCards: number;
+  pendingDirty: number;
+}
+export interface LiteSearchHit {
+  id: string;
+  kind: "turn" | "card" | "fact";
+  targetId: string;
+  domain: LiteDomain;
+  createdAt: number;
+  title: string;
+  subtitle: string;
+  snippet?: string;
+  turnId?: string;
+  cardId?: string;
+  workId?: string;
+  productId?: string;
+  productKind?: "table" | "artifact" | "event" | "reply_draft" | "file_plan" | "advice" | "confirm";
+  productTitle?: string;
+  hasDeliverables: boolean;
+  statusBadge?: string;
+  cardState?: LiteCardView["state"];
+}
+export interface LiteSearchResult {
+  hits: LiteSearchHit[];
+  nextCursor?: LiteSearchCursor;
+  indexing: LiteSearchIndexStatus;
+}
+export interface LiteWindowState {
+  mode: "latest" | "around";
+  anchorTurnId?: string;
+  anchorFound?: boolean;
+  hasOlder?: boolean;
+  hasNewer?: boolean;
+  newerCount?: number;
+}
 export interface LiteView {
   grants?: LiteGrant[];
   preview?: LiteProductPreview;
@@ -202,6 +246,8 @@ export interface LiteView {
   work: LiteWorkView[];
   gaps: string[];
   more?: boolean;
+  search?: LiteSearchResult;
+  window?: LiteWindowState;
 }
 export type LiteRequest =
   | {
@@ -215,7 +261,16 @@ export type LiteRequest =
   | { op: "saveProduct"; cardId: string; productId: string; revision: number }
   | { op: "stop"; requestId: string }
   | ({ op: "revokeGrant" } & Pick<LiteGrant, "kind" | "id" | "domain">)
-  | { op: "view"; limit?: number }
+  | { op: "view"; limit?: number; aroundTurnId?: string; before?: number; after?: number }
+  | {
+      op: "search";
+      query?: string;
+      domain?: LiteDomain | "all";
+      date?: string;
+      deliverablesOnly?: boolean;
+      limit?: number;
+      cursor?: LiteSearchCursor;
+    }
   | { op: "read"; turnIds: string[] }
   | { op: "create"; requestId: string; title: string; paths?: string[]; dueAt?: number; domain?: LiteDomain }
   | {

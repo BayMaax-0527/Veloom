@@ -1,0 +1,102 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px 4px;
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-left: 3px solid var(--vl-accent);
+    background: var(--vl-subtle);
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+  }
+
+  .sourceTitle {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .toggleBtn,
+  .removeBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink-2);
+    cursor: pointer;
+    font-size: var(--vl-text-xs);
+  }
+
+  .toggleBtn {
+    height: 22px;
+    padding: 0 6px;
+  }
+
+  .removeBtn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+  }
+
+  .toggleBtn:hover,
+  .removeBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .excerpt {
+    margin: 0;
+    font-family: inherit;
+    font-size: var(--vl-text-xs);
+    line-height: 1.45;
+    color: var(--vl-ink-2);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .excerptExpanded {
+    -webkit-line-clamp: unset;
+    max-height: 160px;
+    overflow-y: auto;
+  }
+}

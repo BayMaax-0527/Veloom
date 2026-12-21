@@ -77,7 +77,14 @@ function factsForCards(db: DatabaseSync, cards: Card[]) {
   }
   return result;
 }
-export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100): LiteView {
+export type RawTurnRow = LiteTurn & { citations_json: string; execution_json?: string };
+
+export function hydrateLiteViewFromTurnRows(
+  db: DatabaseSync,
+  enabled: boolean,
+  turnRows: RawTurnRow[],
+  more: boolean
+): LiteView {
   const cache = new Map<string, LiteCitation>();
   const cite = (domain: LiteDomain, r: LiteCitation): LiteCitation => {
     const cacheKey = JSON.stringify([domain, r.originalId, r.quote]);
@@ -117,14 +124,7 @@ export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100): LiteV
     })
   );
   if (!enabled) return { work, turns: [], cards: [], gaps: [] };
-  const records = db
-    .prepare(
-      "SELECT turn_id id,domain,role,content_md text,created_at createdAt,unread,citations_json,execution_json FROM agent_turns ORDER BY created_at DESC,rowid DESC LIMIT ?"
-    )
-    .all(limit + 1) as unknown as (LiteTurn & { citations_json: string; execution_json?: string })[];
-  const turns = records
-    .slice(0, limit)
-    .reverse()
+  const turns = turnRows
     .filter((t) => permitted(db, t, false))
     .map(({ citations_json: _, execution_json, ...t }) => {
       let run: { requestId?: string; attachments?: LiteTurn["attachments"] } | null = null;
@@ -209,5 +209,15 @@ export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100): LiteV
     )
     .all()
     .map((r) => String(r.last_gap_note));
-  return { work, turns, cards, gaps, more: records.length > limit };
+  return { work, turns, cards, gaps, more };
+}
+
+export function viewLoom(db: DatabaseSync, enabled: boolean, limit = 100): LiteView {
+  if (!enabled) return hydrateLiteViewFromTurnRows(db, false, [], false);
+  const records = db
+    .prepare(
+      "SELECT turn_id id,domain,role,content_md text,created_at createdAt,unread,citations_json,execution_json FROM agent_turns ORDER BY created_at DESC,rowid DESC LIMIT ?"
+    )
+    .all(limit + 1) as unknown as RawTurnRow[];
+  return hydrateLiteViewFromTurnRows(db, true, records.slice(0, limit).reverse(), records.length > limit);
 }

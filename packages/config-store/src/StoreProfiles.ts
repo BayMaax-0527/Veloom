@@ -224,6 +224,12 @@ export function setAppPreferencesOp(
       loomiAppearance: patch.loomiAppearance
         ? normalizeLoomiAppearance(patch.loomiAppearance, normalizeLoomiAppearance(current.loomiAppearance))
         : current.loomiAppearance,
+      ...(patch.promptTemplates !== undefined
+        ? {
+            promptTemplates: patch.promptTemplates,
+            promptTemplatesCustomized: patch.promptTemplatesCustomized ?? true,
+          }
+        : {}),
       cliOverrides: nextCliOverrides,
     });
     const change = prepare?.(merged);

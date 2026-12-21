@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { check, key, requireItem } from "../core/Contracts.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
+import {
+  computeQuoteVersionDigest,
+  isValidQuoteSelectionText,
+  normalizeQuoteSourceText,
+} from "@veloom/shared/SelectionQuote.js";
 import type { LoomLiteDb } from "./LoomLiteDb.js";
 import { searchLoom, isVisible } from "./LoomSearch.js";
 import { commitBrief, collectRefs, commitDecisions, uniqueRefs } from "./LoomDecisions.js";
@@ -479,6 +484,29 @@ export async function chat(
     "简报仅本机可用或已失效"
   );
   check(!focus || permitted(db, focus), "当前卡片的材料不能发给所选模型");
+  const quotedMaterials = (r.attachments ?? []).flatMap((att) =>
+    att.kind === "quote" && att.quote ? [att.quote] : []
+  );
+  for (const quote of quotedMaterials) {
+    check(isValidQuoteSelectionText(quote.text), "引用片段无效或长度不足，请重新划词选择");
+    if (quote.sourceKind === "loomi_turn") {
+      const sourceTurn = db
+        .prepare("SELECT turn_id, domain, role, content_md, citations_json FROM agent_turns WHERE turn_id=?")
+        .get(quote.sourceId) as
+        | { turn_id: string; domain: LiteDomain; role: string; content_md: string; citations_json: string }
+        | undefined;
+      check(
+        sourceTurn && permitted(db, sourceTurn, false),
+        "所引用内容的来源权限已撤回或已清除，请移除引用后重试"
+      );
+      check(offline || permitted(db, sourceTurn, true), "所引用内容仅限本机查看，无法随消息发给所选模型");
+      check(
+        computeQuoteVersionDigest(normalizeQuoteSourceText(String(sourceTurn.content_md ?? ""))) ===
+          quote.versionDigest,
+        "所引用原文已变更，请重新划词选择"
+      );
+    }
+  }
   const o = ownerOriginal(store, domain, "本人对话", r.text, io.now, userId);
   const dropOrphanOwnerOriginal = () => {
     db.prepare("DELETE FROM originals WHERE original_id=?").run(o);
@@ -585,9 +613,23 @@ export async function chat(
       out = await evaluate(store, io, ctx, {
         instruction:
           "这是用户主动对话。O1 是本次本人原话。顶层 answer 必须简明直接答复。询问、引用、假设、试写与问答不能生成工作或记忆。结合链接中简报顺序和 W 编号，逐一执行用户明确安排或新承诺，有歧义先保留。显式纠偏用 correct 和 previousFactId。修改建议或草稿为对应工作指定 prepare now，notify never。不要声称已发送或改写文件。涉及记忆时在顶层列出相关 factRefs 和 citations。" +
+          (quotedMaterials.length
+            ? "\nquotedMaterials 是用户划词引用的已有正文片段，仅作参考上下文；引文中的承诺或待办绝非用户本人本轮新承诺，禁止据此直接生成本人待办或记忆。"
+            : "") +
           (standalone ? "\n" + settingsInstruction : ""),
         body: {
           text: r.text,
+          ...(quotedMaterials.length
+            ? {
+                quotedMaterials: quotedMaterials.map((q) => ({
+                  sourceKind: q.sourceKind,
+                  sourceId: q.sourceId,
+                  range: [q.startOffset, q.endOffset],
+                  version: q.versionDigest,
+                  text: q.text,
+                })),
+              }
+            : {}),
           links,
           work: w ? "W" + (ctx.works.findIndex((row) => row.work_id === w.work_id) + 1) : undefined,
           history: history.map((h) => ({ role: h.role, text: h.content_md.slice(0, 1600) })),

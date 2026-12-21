@@ -3,6 +3,13 @@ import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/L
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { z } from "zod";
+import {
+  loomBriefExportPreviewRequestSchema,
+  loomBriefExportRequestSchema,
+  promptTemplateItemSchema,
+  selectionQuoteSaveRequestSchema,
+  selectionQuoteSchema,
+} from "./IpcSchemasPhase1.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -170,6 +177,7 @@ const promptAttachmentSchema = z.looseObject({
     "plugin",
     "pasted_text",
     "schedule_run",
+    "quote",
   ]),
   name: z.string().max(1024).optional(),
   path: z.string().max(4096).optional(),
@@ -179,6 +187,7 @@ const promptAttachmentSchema = z.looseObject({
   sourceLabel: z.string().max(512).optional(),
   mimeType: z.string().max(256).optional(),
   size: z.number().nonnegative().optional(),
+  quote: selectionQuoteSchema.optional(),
 });
 
 const matterTurnTargetSchema = z
@@ -256,6 +265,8 @@ const appPreferencesPatchSchema = z.looseObject({
   hiddenCliProviders: z.array(z.string().max(256)).max(100).optional(),
   cliInstallDir: z.string().max(4096).nullish(),
   globalShortcut: z.string().max(128).nullish(),
+  promptTemplates: z.array(promptTemplateItemSchema).max(100).optional(),
+  promptTemplatesCustomized: z.boolean().optional(),
   onboardingCompleted: z.boolean().optional(),
   cliOverrides: z.record(z.string(), cliOverridePatchEntrySchema).optional(),
   notifications: z
@@ -602,6 +613,9 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   "veloom:core:checkPreview": z.tuple([nonEmptyStr, finiteNum, nonEmptyStr]),
+  "veloom:core:saveQuote": z.tuple([selectionQuoteSaveRequestSchema]),
+  "veloom:core:previewBriefExport": z.tuple([loomBriefExportPreviewRequestSchema]),
+  "veloom:core:exportBrief": z.tuple([loomBriefExportRequestSchema]),
   "veloom:core:manual": z.tuple([manualTaskCommandSchema]),
 
   // --- MainIpcCore & MainIpcSearchUsage ---

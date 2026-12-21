@@ -17,16 +17,30 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
+import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { computeNextQuickBarExpanded, detectAtTrigger, detectSlashTrigger } from "./ComposerHelpers.js";
+import {
+  computeNextQuickBarExpanded,
+  detectAtTrigger,
+  detectSlashTrigger,
+  extractExplicitSelectionFromAttachments,
+  normalizeSlashCommandKey,
+  resolveDirectTemplateEnter,
+  type TemplateUndoSnapshot,
+} from "./ComposerHelpers.js";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 import { SpeechInlineOverlays, SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
 import styles from "./LoomiComposer.module.css";
-import { LoomiComposerMenu, type LoomiComposerMenuItem } from "./LoomiComposerMenu.js";
+import {
+  buildLoomiComposerMenuItems,
+  LoomiComposerMenu,
+  type LoomiComposerMenuItem,
+} from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
+import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 
 type Drafts = ReturnType<typeof useLoomiDrafts> &
   Pick<AgentController, "setError" | "pending"> &
@@ -36,7 +50,10 @@ type Conversation = Drafts &
     Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter" | "product" | "focus">
   > &
   Pick<AgentController, "run">;
-type ComposerProps = Pick<LoomiProps, "enterKeyMode" | "defaultDomain" | "project" | "loomiAppearance"> & {
+type ComposerProps = Pick<
+  LoomiProps,
+  "enterKeyMode" | "defaultDomain" | "project" | "loomiAppearance" | "promptTemplates"
+> & {
   agent: Conversation;
   enabled: boolean;
   readsRecords?: boolean;
@@ -111,6 +128,7 @@ export function LoomiComposer({
   defaultProviderId,
   defaultModelId,
   skills: propSkills,
+  promptTemplates = [],
   listProjectFiles,
   unavailable,
   defaultDomain,
@@ -126,6 +144,7 @@ export function LoomiComposer({
   const client = useVeloomClient();
   const { quickInbox } = client;
   const area = useRef<HTMLTextAreaElement>(null);
+  const templateUndoRef = useRef<TemplateUndoSnapshot | null>(null);
   const { saving, setSaving, locked } = agent;
   const [reading, setReading] = useState(0);
   const [submittingChatKey, setSubmittingChatKey] = useState<string | null>(null);
@@ -245,55 +264,71 @@ export function LoomiComposer({
       active = false;
     };
   }, [slashMenuOpen, propSkills, project?.path, client.extensions]);
+  const compatibleSkills = useMemo(() => {
+    const source = propSkills ?? loadedSkills;
+    return source.filter((skill) =>
+      isPluginCompatibleWithEngine(
+        skill.engineScope,
+        model.choice?.providerId || defaultProviderId || "unknown"
+      )
+    );
+  }, [propSkills, loadedSkills, model.choice?.providerId, defaultProviderId]);
+
+  const loomiConflictKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const sk of compatibleSkills) {
+      const k = normalizeSlashCommandKey(sk.name);
+      if (k) keys.add(k);
+    }
+    return keys;
+  }, [compatibleSkills]);
+
   const menuKind: "file" | "skill" | null = atTrigger ? "file" : slashTrigger ? "skill" : null;
-  const menuItems = useMemo<LoomiComposerMenuItem[]>(() => {
-    if (atTrigger) {
-      const q = atTrigger.query.trim().toLowerCase();
-      return projectFiles
-        .filter((f) => !q || f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((f) => ({
-          id: `file:${f.relativePath}`,
-          kind: "file",
-          label: f.name,
-          subtitle: f.relativePath,
-          insertText: `@${f.relativePath} `,
-        }));
-    }
-    if (slashTrigger) {
-      const q = slashTrigger.query.trim().toLowerCase();
-      const source = propSkills ?? loadedSkills;
-      return source
-        .filter((skill) =>
-          isPluginCompatibleWithEngine(
-            skill.engineScope,
-            model.choice?.providerId || defaultProviderId || "unknown"
-          )
-        )
-        .filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((s) => ({
-          id: `skill:${s.name}`,
-          kind: "skill",
-          label: `/${s.name}`,
-          subtitle: s.description,
-          insertText: `/${s.name} `,
-        }));
-    }
-    return [];
-  }, [
-    atTrigger,
-    slashTrigger,
-    projectFiles,
-    propSkills,
-    loadedSkills,
-    model.choice?.providerId,
-    defaultProviderId,
-  ]);
+  const menuItems = useMemo<LoomiComposerMenuItem[]>(
+    () =>
+      buildLoomiComposerMenuItems({
+        atTrigger,
+        slashTrigger,
+        projectFiles,
+        compatibleSkills,
+        promptTemplates,
+        conflictKeys: loomiConflictKeys,
+      }),
+    [atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, loomiConflictKeys]
+  );
   useEffect(() => {
     setMenuIndex(0);
   }, [menuKind, atTrigger?.query, slashTrigger?.query]);
+
+  function expandTemplateIntoDraft(template: PromptTemplateItem, trailingText: string) {
+    const expanded = expandPromptTemplate(template, {
+      trailingText,
+      projectName: project?.name ?? null,
+      explicitSelection: extractExplicitSelectionFromAttachments(attachments),
+    });
+    templateUndoRef.current = {
+      scopeKey: key,
+      expandedText: expanded.text,
+      previousText: input,
+      previousCaret: caretPos,
+    };
+    setInput(expanded.text);
+    setCaretPos(expanded.selectionStart);
+    setMenuDismissed(true);
+    requestAnimationFrame(() => {
+      const el = area.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(expanded.selectionStart, expanded.selectionEnd);
+      }
+    });
+  }
+
   function applyMenuItem(item: LoomiComposerMenuItem) {
+    if (item.kind === "template" && item.template && slashTrigger) {
+      expandTemplateIntoDraft(item.template, input.slice(caretPos));
+      return;
+    }
     let nextText = input;
     let nextCaret = caretPos;
     if (atTrigger) {
@@ -546,6 +581,15 @@ export function LoomiComposer({
         }}
       >
         {chat && !submittingChat && <SurfaceReferenceBar scope={loomiScope(key, domain)} />}
+        {chat && !submittingChat && (
+          <SelectionQuoteBar
+            items={attachments.flatMap((a) => (a.kind === "quote" ? [{ id: a.id, quote: a.quote }] : []))}
+            disabled={busy}
+            onRemove={(id) =>
+              agent.edit(key, (prev) => ({ attachments: prev.attachments.filter((a) => a.id !== id) }))
+            }
+          />
+        )}
         {menuKind && menuItems.length > 0 && (
           <LoomiComposerMenu
             kind={menuKind}
@@ -599,10 +643,11 @@ export function LoomiComposer({
             {model.hint && <span>{model.hint}</span>}
           </div>
         )}
-        {!submittingChat && attachments.length > 0 && (
+        {!submittingChat && attachments.some((item) => item.kind !== "quote") && (
           <div className={styles.files}>
             {chat && <span>本轮使用{project && !focused ? " · " + project.name : ""}</span>}
             {attachments.map((item) => {
+              if (item.kind === "quote") return null;
               if (item.kind === "image")
                 return (
                   <button
@@ -651,7 +696,7 @@ export function LoomiComposer({
                 </div>
               );
             })}
-            {chat && attachments.length > 0 && (
+            {chat && attachments.some((item) => item.kind !== "quote") && (
               <>
                 {agent.create && !images.length && (
                   <button type="button" disabled={busy} onClick={() => transfer("todo")}>
@@ -714,6 +759,24 @@ export function LoomiComposer({
               setInput(e.target.value);
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+                const snap = templateUndoRef.current;
+                if (snap && snap.scopeKey === key && input === snap.expandedText) {
+                  e.preventDefault();
+                  templateUndoRef.current = null;
+                  setInput(snap.previousText);
+                  setCaretPos(snap.previousCaret);
+                  requestAnimationFrame(() => {
+                    const el = area.current;
+                    if (el) {
+                      el.focus();
+                      el.setSelectionRange(snap.previousCaret, snap.previousCaret);
+                    }
+                  });
+                  return;
+                }
+              }
               if (menuKind && menuItems.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -725,7 +788,7 @@ export function LoomiComposer({
                   setMenuIndex((idx) => (idx - 1 + menuItems.length) % menuItems.length);
                   return;
                 }
-                if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" || e.key === "Tab") {
                   e.preventDefault();
                   const chosen = menuItems[menuIndex];
                   if (chosen) applyMenuItem(chosen);
@@ -737,9 +800,29 @@ export function LoomiComposer({
                   return;
                 }
               }
+              if (chat && e.key === "Enter" && !e.shiftKey && !e.altKey) {
+                const direct = resolveDirectTemplateEnter(input, promptTemplates, loomiConflictKeys);
+                if (direct.kind === "expand") {
+                  e.preventDefault();
+                  expandTemplateIntoDraft(direct.template, direct.trailing);
+                  return;
+                }
+                if (direct.kind === "conflict") {
+                  e.preventDefault();
+                  setMenuDismissed(false);
+                  setCaretPos(direct.tokenEnd);
+                  requestAnimationFrame(() => {
+                    const el = area.current;
+                    if (el) {
+                      el.focus();
+                      el.setSelectionRange(direct.tokenEnd, direct.tokenEnd);
+                    }
+                  });
+                  return;
+                }
+              }
               if (
                 e.key === "Enter" &&
-                !e.nativeEvent.isComposing &&
                 !e.shiftKey &&
                 !e.altKey &&
                 (enterKeyMode === "enter" || e.metaKey || e.ctrlKey)

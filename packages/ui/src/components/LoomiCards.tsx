@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteState, LiteTurn, LiteWorkView } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   Clock3,
   Copy,
+  FileDown,
   FileSpreadsheet,
   FileText,
   GitBranch,
@@ -54,10 +56,12 @@ function MultiBriefCard({
   cards,
   agent,
   turn,
+  onExportBrief,
 }: {
   cards: LiteCardView[];
   agent: AgentController;
   turn: LiteTurn;
+  onExportBrief?: (turn: LiteTurn) => void;
 }) {
   const [filter, setFilter] = useState<BriefFilter>("all");
   const rows = cards.map((card, index) => {
@@ -241,6 +245,12 @@ function MultiBriefCard({
           <span className={styles.footHint}>点击任意条目查看详情与依据</span>
         </div>
         <div className={styles.footRight}>
+          {onExportBrief && (
+            <button type="button" className={styles.btn} onClick={() => onExportBrief(turn)}>
+              <FileDown size={13} />
+              {t("export.brief")}
+            </button>
+          )}
           <button
             type="button"
             className={`${styles.btn} ${styles.btnAccent}`}
@@ -741,12 +751,15 @@ export function LoomiTurnCards({
   cards,
   agent,
   turn,
+  onExportBrief,
 }: {
   cards: LiteCardView[];
   agent: AgentController;
   turn: LiteTurn;
+  onExportBrief?: (turn: LiteTurn) => void;
 }) {
   if (!cards.length) return null;
-  if (cards.length > 1) return <MultiBriefCard cards={cards} agent={agent} turn={turn} />;
+  if (cards.length > 1)
+    return <MultiBriefCard cards={cards} agent={agent} turn={turn} onExportBrief={onExportBrief} />;
   return <SingleTurnCard card={cards[0]} agent={agent} reply={turn.text} />;
 }

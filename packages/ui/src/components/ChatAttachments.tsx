@@ -52,6 +52,7 @@ export function attachmentExtLabel(name: string): string {
 }
 
 export function attachmentCategory(att: PromptAttachment): string {
+  if (att.kind === "quote") return "conversation";
   if (att.kind === "pasted_text") return "text";
   if (att.kind === "loom_note") return "loom";
   if (att.kind === "rule") return "rule";
@@ -155,6 +156,10 @@ export function historyLabels(message: MessageRecord): MessageRecord {
 }
 
 export function attachmentMetaText(att: PromptAttachment): string {
+  if (att.kind === "quote") {
+    const chars = att.quote?.text.length ?? att.previewText?.length ?? 0;
+    return chars > 0 ? `划词引文 · ${chars} 字` : "划词引文";
+  }
   if (att.kind === "schedule_run") return att.sourceLabel || "定时产出";
   if (att.fileIdentity === "missing") return "文件失效，请重新选择";
   const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";

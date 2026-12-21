@@ -23,6 +23,11 @@ import {
   publishAlarms,
 } from "@veloom/context-loom/lite/LoomSchedule";
 import { viewLoom, visibleWork } from "@veloom/context-loom/lite/LoomView";
+import {
+  searchLoomHistory,
+  viewLoomAroundTurn,
+  type LiteTurnSearchQuery,
+} from "@veloom/context-loom/lite/LoomTurnSearch";
 import { getWork, steps, saveSteps, permitted, type Work } from "@veloom/context-loom/lite/LoomWork";
 import { base, command, type TaskOperation } from "@veloom/context-loom/core/TaskContract";
 import {
@@ -226,6 +231,25 @@ export class LiteAssistant {
   searchLite(query: string, enabled: boolean) {
     return searchLiteRecords(this.store.db, enabled, query);
   }
+  searchTurns(options: LiteTurnSearchQuery, enabled: boolean) {
+    if (!enabled || !this.store.db.isOpen) {
+      return {
+        hits: [],
+        indexing: {
+          complete: true,
+          indexedTurns: 0,
+          totalTurns: 0,
+          indexedCards: 0,
+          totalCards: 0,
+          pendingDirty: 0,
+        },
+      };
+    }
+    return searchLoomHistory(this.store.db, options);
+  }
+  viewAroundTurn(turnId: string, enabled: boolean, options?: { before?: number; after?: number }) {
+    return viewLoomAroundTurn(this.store.db, enabled, turnId, options);
+  }
   legacy(raw: TaskOperation, enabled: boolean) {
     const r = command.parse(raw);
     const db = this.store.db,
@@ -376,15 +400,38 @@ export class LiteAssistant {
     const { store } = this;
     syncLiteSources(store, access);
     this.models = foregroundModels(access);
-    const view = (limit?: number) => ({
-      ...viewLoom(store.db, access.enabled, limit),
+    const view = (limit?: number, around?: { turnId: string; before?: number; after?: number }) => ({
+      ...(around
+        ? this.viewAroundTurn(around.turnId, access.enabled, { before: around.before, after: around.after })
+        : viewLoom(store.db, access.enabled, limit)),
       ...(access.enabled && !popup
         ? { grants: activeGrants(store, access.auth, this.delivery?.delegations) }
         : {}),
       ...this.state(popup),
     });
-    if (r.op === "view" || r.op === "stop" || r.op === "revokeGrant")
-      return view(r.op === "view" ? r.limit : undefined);
+    if (r.op === "search") {
+      check(!popup, "请在主窗口搜索历史动态");
+      const search = this.searchTurns(
+        {
+          query: r.query,
+          domain: r.domain ?? "all",
+          date: r.date,
+          deliverablesOnly: r.deliverablesOnly,
+          limit: r.limit,
+          cursor: r.cursor,
+          includeOrphanCards: true,
+          includeFacts: false,
+          maskSensitive: true,
+        },
+        access.enabled
+      );
+      return { turns: [], cards: [], work: [], gaps: [], search };
+    }
+    if (r.op === "view" || r.op === "stop" || r.op === "revokeGrant") {
+      return r.op === "view" && r.aroundTurnId
+        ? view(r.limit, { turnId: r.aroundTurnId, before: r.before, after: r.after })
+        : view(r.op === "view" ? r.limit : undefined);
+    }
     if (r.op === "previewProduct") {
       check(access.enabled && !popup, "请在主窗口打开成果");
       const preview = await handleProduct(this.rt, store, r, access);

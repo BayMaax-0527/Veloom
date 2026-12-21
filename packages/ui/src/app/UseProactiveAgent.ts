@@ -1,4 +1,12 @@
-import type { LiteTurn, LiteDomain, LiteRequest, LiteView, LiteWorkView } from "@veloom/shared/LoomLite";
+import type {
+  LiteDomain,
+  LiteRequest,
+  LiteSearchCursor,
+  LiteSearchResult,
+  LiteTurn,
+  LiteView,
+  LiteWorkView,
+} from "@veloom/shared/LoomLite";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
@@ -11,6 +19,21 @@ export type AgentSelection = {
   productId?: string;
   basis?: boolean;
   inWorkbench?: boolean;
+};
+export type AgentTurnTarget = {
+  turnId: string;
+  cardId?: string;
+  workId?: string;
+  productId?: string;
+  query?: string;
+};
+export type AgentSearchParams = {
+  query?: string;
+  domain?: LiteDomain | "all";
+  date?: string;
+  deliverablesOnly?: boolean;
+  limit?: number;
+  cursor?: LiteSearchCursor;
 };
 export type AgentController = ReturnType<typeof useProactiveAgent>;
 export function unfinished(work: LiteWorkView) {
@@ -28,18 +51,39 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   const [selection, select] = useState<AgentSelection>();
   const [limit, setLimit] = useState(60);
   const [brief, setBrief] = useState<{ id: string; cardIds: string[] }>();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [windowAnchor, setWindowAnchor] = useState<AgentTurnTarget | null>(null);
+  const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
+  const [originStack, setOriginStack] = useState<Array<"latest" | AgentTurnTarget>>([]);
 
   const visible = useRef(active);
   const createRequest = useRef<{ key: string; id: string } | null>(null);
   const stoppedRequests = useRef(new Set<string>());
   const generation = useRef(0);
+  const searchSeq = useRef(0);
   const writing = useRef(false);
+  const windowAnchorRef = useRef<AgentTurnTarget | null>(null);
+  windowAnchorRef.current = windowAnchor;
+  const pendingJumpRef = useRef<AgentTurnTarget | null>(null);
+
   const refresh = useCallback(async () => {
     if (!visible.current) return;
     const token = ++generation.current;
+    const anchor = windowAnchorRef.current;
     try {
-      const next = await getVeloomClient().loom2.core.lite({ op: "view", limit });
+      const next = await getVeloomClient().loom2.core.lite(
+        anchor ? { op: "view", aroundTurnId: anchor.turnId, before: 30, after: 30 } : { op: "view", limit }
+      );
       if (token !== generation.current) return;
+      if (anchor && next.window?.anchorFound === false) {
+        setWindowAnchor(null);
+        setHighlightedTurnId(null);
+        const latest = await getVeloomClient().loom2.core.lite({ op: "view", limit });
+        if (token !== generation.current) return;
+        setView(latest);
+        setError("所查看的历史记录已不可用，已返回最新动态");
+        return;
+      }
       setView(next);
       setError("");
     } catch (e) {
@@ -47,6 +91,101 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       setError(formatIpcError(e, "暂时无法读取动态"));
     }
   }, [limit]);
+
+  const jumpToTurn = useCallback(
+    async (target: AgentTurnTarget, opts?: { recordOrigin?: boolean }): Promise<{ found: boolean }> => {
+      if (!visible.current) {
+        pendingJumpRef.current = target;
+        return { found: true };
+      }
+      const token = ++generation.current;
+      try {
+        const next = await getVeloomClient().loom2.core.lite({
+          op: "view",
+          aroundTurnId: target.turnId,
+          before: 30,
+          after: 30,
+        });
+        if (token !== generation.current) return { found: false };
+        if (next.window?.anchorFound === false) {
+          return { found: false };
+        }
+        if (opts?.recordOrigin !== false) {
+          const prev = windowAnchorRef.current;
+          setOriginStack((stack) => [...stack.slice(-9), prev ?? "latest"]);
+        }
+        setWindowAnchor(target);
+        setHighlightedTurnId(target.turnId);
+        setView(next);
+        setError("");
+        if (target.cardId || target.workId || target.productId) {
+          select({
+            cardId: target.cardId,
+            workId: target.workId,
+            productId: target.productId,
+          });
+        }
+        return { found: true };
+      } catch (e) {
+        if (token === generation.current) {
+          setError(formatIpcError(e, "无法定位该历史记录"));
+        }
+        return { found: false };
+      }
+    },
+    []
+  );
+
+  const returnToLatest = useCallback(async () => {
+    setWindowAnchor(null);
+    setHighlightedTurnId(null);
+    setOriginStack([]);
+    windowAnchorRef.current = null;
+    await refresh();
+  }, [refresh]);
+
+  const returnToOrigin = useCallback(async () => {
+    const prev = originStack[originStack.length - 1];
+    if (!prev || prev === "latest") {
+      await returnToLatest();
+      return;
+    }
+    setOriginStack((stack) => stack.slice(0, -1));
+    await jumpToTurn(prev, { recordOrigin: false });
+  }, [originStack, returnToLatest, jumpToTurn]);
+
+  const searchTimeline = useCallback(async (params: AgentSearchParams): Promise<LiteSearchResult | null> => {
+    const seq = ++searchSeq.current;
+    try {
+      const res = await getVeloomClient().loom2.core.lite({
+        op: "search",
+        query: params.query,
+        domain: params.domain,
+        date: params.date,
+        deliverablesOnly: params.deliverablesOnly,
+        limit: params.limit,
+        cursor: params.cursor,
+      });
+      if (seq !== searchSeq.current) return null;
+      return (
+        res.search ?? {
+          hits: [],
+          indexing: {
+            complete: true,
+            indexedTurns: 0,
+            totalTurns: 0,
+            indexedCards: 0,
+            totalCards: 0,
+            pendingDirty: 0,
+          },
+        }
+      );
+    } catch {
+      if (seq !== searchSeq.current) return null;
+      return null;
+    }
+  }, []);
+
   const lastSignal = useRef(refreshSignal);
   useEffect(() => {
     if (lastSignal.current !== refreshSignal && visible.current) void refresh();
@@ -60,7 +199,13 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       setBrief(undefined);
       return;
     }
-    void refresh();
+    if (pendingJumpRef.current) {
+      const queued = pendingJumpRef.current;
+      pendingJumpRef.current = null;
+      void jumpToTurn(queued);
+    } else {
+      void refresh();
+    }
     const resume = () => void refresh();
     window.addEventListener("focus", resume);
     return () => {
@@ -68,7 +213,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       generation.current++;
       window.removeEventListener("focus", resume);
     };
-  }, [active, refresh]);
+  }, [active, refresh, jumpToTurn]);
   const run = useCallback(
     async (request: LiteRequest) => {
       if (writing.current || !visible.current) return false;
@@ -76,6 +221,10 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       const token = ++generation.current;
       setPending(request.op);
       if (request.op === "chat") {
+        setWindowAnchor(null);
+        windowAnchorRef.current = null;
+        setHighlightedTurnId(null);
+        setOriginStack([]);
         setPendingChat({
           text: request.text,
           requestId: request.requestId,
@@ -100,7 +249,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
           }
         }
         // An onUpdated event during an IPC round trip can supersede its snapshot.
-        if (token === generation.current && limit === 60) setView(next);
+        if (token === generation.current && limit === 60 && !windowAnchorRef.current) setView(next);
         else if (visible.current) await refresh();
         return true;
       } catch (e) {
@@ -211,6 +360,16 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     refresh,
     brief,
     setBrief,
+    searchOpen,
+    setSearchOpen,
+    searchTimeline,
+    jumpToTurn,
+    returnToLatest,
+    returnToOrigin,
+    canReturnOrigin: originStack.length > 0,
+    windowAnchor,
+    highlightedTurnId,
+    clearHighlight: () => setHighlightedTurnId(null),
     ...drafts,
     canLoad: limit < 5000,
     loadMore: () => setLimit((n) => Math.min(n + 60, 5000)),

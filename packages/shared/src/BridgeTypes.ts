@@ -563,6 +563,7 @@ export interface VeloomApi {
       pendingPermissions?: PermissionRequestPayload[];
       pendingElicitations?: ElicitationRequestPayload[];
       skills?: Array<Pick<SkillInfo, "name" | "description" | "engineScope">>;
+      promptTemplates?: import("./PromptTemplates.js").PromptTemplateItem[];
       defaultProviderId?: string | null;
       defaultModelId?: string | null;
       readsRecords?: boolean;

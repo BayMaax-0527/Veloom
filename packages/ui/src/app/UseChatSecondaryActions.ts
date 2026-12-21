@@ -13,7 +13,7 @@ import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
-import type { AgentSelection } from "./UseProactiveAgent.js";
+import type { AgentSelection, AgentTurnTarget } from "./UseProactiveAgent.js";
 
 export interface UseChatSecondaryActionsParams {
   navTab: AppNavTab;
@@ -58,6 +58,7 @@ export interface UseChatSecondaryActionsParams {
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   focusTodoAction: (actionId: string) => void;
   focusLoomSelection?: (target?: AgentSelection) => void;
+  focusLoomTurn?: (target: AgentTurnTarget) => Promise<{ found: boolean }>;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   flashSessionToast: (msg: string) => void;
 }
@@ -333,8 +334,30 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         setLoomHighlightedAnchorId(item.anchorId ?? null);
         setLoomDocReturnTarget?.("list");
         setLoomSubView(item.targetId.startsWith("track:") ? "matters" : "docs");
+        const turnId =
+          item.turnId || (item.targetId.startsWith("turn:") ? item.targetId.slice("turn:".length) : "");
+        if (turnId && params.focusLoomTurn) {
+          const res = await params.focusLoomTurn({
+            turnId,
+            cardId: item.cardId,
+            workId: item.workId,
+            productId: item.productId,
+            query,
+          });
+          if (!res.found) {
+            flashSessionToast("该记录的来源权限已撤回或内容已清除");
+            return;
+          }
+          if (item.cardId || item.productId || item.workId) {
+            setShowRightPane(true);
+          }
+          return;
+        }
         if (item.targetId.startsWith("card:")) {
-          params.focusLoomSelection?.({ cardId: item.targetId.slice("card:".length) });
+          params.focusLoomSelection?.({
+            cardId: item.targetId.slice("card:".length),
+            productId: item.productId,
+          });
           setShowRightPane(true);
         } else if (!item.targetId.startsWith("fact:") && !item.targetId.startsWith("turn:")) {
           focusTodoAction(item.targetId);
