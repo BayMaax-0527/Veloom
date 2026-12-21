@@ -245,6 +245,7 @@ export function RightWorkbenchTabBody({
               projectRoot={projectRoot}
               active={isTabActive}
               initialSubTab={tab.initialSubTab}
+              subTabSeq={tab.subTabSeq}
               fileChangedSignal={fileChangedSignal}
               drafts={pendingDrafts}
               onOpenFile={(filePath, line) => {

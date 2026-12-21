@@ -591,7 +591,7 @@ export function LoomiScope({
 
           {!enabled ? (
             <div className={styles.disabledHint}>
-              开启后即可在此一键勾选允许 Loomi 读取的项目、速记与账号。
+              开启后即可在此一键勾选允许 {loomiName} 读取的项目、速记与账号。
             </div>
           ) : (
             <fieldset className={styles.details} disabled={locked}>
@@ -674,7 +674,7 @@ export function LoomiScope({
                         type="button"
                         className={styles.microTag}
                         data-lit="true"
-                        aria-label="Loomi 记录读取范围"
+                        aria-label={`${loomiName} 记录读取范围`}
                         data-tooltip="点击切换附件读取方式（仅文字 / 本机识字 / 模型识图）"
                         onClick={() => {
                           const cur = form.captureAttachments ?? "text";
@@ -700,7 +700,7 @@ export function LoomiScope({
                 <div className={styles.row} data-on={Boolean(form.autoProjectChats) || undefined}>
                   <div
                     className={styles.rowLead}
-                    title="自动纳入已授权项目中开启了 Loomi 引用的对话（仅读取你输入的文字）"
+                    title={`自动纳入已授权项目中开启了 ${loomiName} 引用的对话（仅读取你输入的文字）`}
                   >
                     <MessagesSquare size={15} className={styles.rowIcon} aria-hidden />
                     <span className={styles.rowTitle}>项目内对话</span>

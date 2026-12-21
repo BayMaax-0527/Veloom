@@ -287,11 +287,49 @@ export function installGlobalCapsuleGlide(root: Document | HTMLElement = documen
   const rootEl = root instanceof Document ? root.documentElement : root;
   if (rootEl) scanSubtree(rootEl);
 
+  let pendingRaf = 0;
+  const pendingAdded = new Set<Node>();
+  const pendingAnimate = new Set<HTMLElement>();
+  const pendingChildList = new Set<HTMLElement>();
+  const isIgnoredHighFreqSubtree = (node: Node | null): boolean => {
+    const el = node instanceof HTMLElement ? node : node?.parentElement;
+    return Boolean(el?.closest(".vl-markdown, .xterm, .cm-content"));
+  };
+  const flushMutations = () => {
+    pendingRaf = 0;
+    if (disposed) return;
+    if (pendingAdded.size > 0) {
+      const nodes = Array.from(pendingAdded);
+      pendingAdded.clear();
+      for (const node of nodes) {
+        if (node.isConnected) scanSubtree(node);
+      }
+    }
+    const animate = Array.from(pendingAnimate);
+    pendingAnimate.clear();
+    const childList = Array.from(pendingChildList);
+    pendingChildList.clear();
+    const animatedSet = new Set(animate);
+    for (const container of animate) {
+      if (container.isConnected) syncContainer(container, true);
+    }
+    for (const container of childList) {
+      if (!animatedSet.has(container) && container.isConnected) {
+        syncContainer(container, true);
+      }
+    }
+  };
+  const scheduleFlush = () => {
+    if (!pendingRaf && !disposed) {
+      pendingRaf = requestAnimationFrame(flushMutations);
+    }
+  };
+
   const mutationObserver = new MutationObserver((records) => {
-    const animateTargets = new Set<HTMLElement>();
-    const childListTargets = new Set<HTMLElement>();
+    let dirty = false;
 
     for (const record of records) {
+      if (isIgnoredHighFreqSubtree(record.target)) continue;
       if (record.type === "attributes") {
         const target = record.target;
         if (target instanceof HTMLElement) {
@@ -304,9 +342,12 @@ export function installGlobalCapsuleGlide(root: Document | HTMLElement = documen
           const parent = target.parentElement;
           if (parent && isEligibleCapsuleContainer(parent)) {
             if (!tracked.has(parent)) trackContainer(parent);
-            animateTargets.add(parent);
+            pendingAnimate.add(parent);
+            dirty = true;
           } else if (record.attributeName === "class" && isEligibleCapsuleContainer(target)) {
             trackContainer(target);
+            pendingAnimate.add(target);
+            dirty = true;
           }
         }
       } else if (record.type === "childList") {
@@ -314,23 +355,20 @@ export function installGlobalCapsuleGlide(root: Document | HTMLElement = documen
           pruneSubtree(removed);
         }
         for (const added of Array.from(record.addedNodes)) {
-          scanSubtree(added);
+          if (added instanceof HTMLElement && !isIgnoredHighFreqSubtree(added)) {
+            pendingAdded.add(added);
+            dirty = true;
+          }
         }
         if (record.target instanceof HTMLElement && isEligibleCapsuleContainer(record.target)) {
           if (!tracked.has(record.target)) trackContainer(record.target);
-          childListTargets.add(record.target);
+          pendingChildList.add(record.target);
+          dirty = true;
         }
       }
     }
 
-    for (const container of animateTargets) {
-      syncContainer(container, true);
-    }
-    for (const container of childListTargets) {
-      if (!animateTargets.has(container)) {
-        syncContainer(container, true);
-      }
-    }
+    if (dirty) scheduleFlush();
   });
 
   if (rootEl) {
@@ -352,6 +390,7 @@ export function installGlobalCapsuleGlide(root: Document | HTMLElement = documen
 
   return () => {
     disposed = true;
+    if (pendingRaf) cancelAnimationFrame(pendingRaf);
     mutationObserver.disconnect();
     resizeObserver?.disconnect();
     if (rafSyncId !== null && typeof window !== "undefined") {

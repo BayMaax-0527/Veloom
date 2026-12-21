@@ -196,10 +196,11 @@ export function LoomiComposer({
     () => (chat && !menuDismissed && !atTrigger ? detectSlashTrigger(input, caretPos) : null),
     [chat, menuDismissed, atTrigger, input, caretPos]
   );
+  const atMenuOpen = Boolean(atTrigger);
+  const slashMenuOpen = Boolean(slashTrigger);
   useEffect(() => {
-    if (!atTrigger || !project) return;
+    if (!atMenuOpen || !project) return;
     if (filesLoadedForRef.current === project.path) return;
-    filesLoadedForRef.current = project.path;
     let active = true;
     const loader = listProjectFiles
       ? listProjectFiles()
@@ -211,26 +212,29 @@ export function LoomiComposer({
         );
     void Promise.resolve(loader)
       .then((list) => {
-        if (active && Array.isArray(list)) setProjectFiles(list);
+        if (active && Array.isArray(list)) {
+          filesLoadedForRef.current = project.path;
+          setProjectFiles(list);
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [atTrigger, project, listProjectFiles, client.files]);
+  }, [atMenuOpen, project, listProjectFiles, client.files]);
   useEffect(() => {
-    if (!slashTrigger) return;
+    if (!slashMenuOpen) return;
     if (propSkills) {
       setLoadedSkills(propSkills);
       return;
     }
     const keyScope = project?.path ?? "__global__";
     if (skillsLoadedForRef.current === keyScope) return;
-    skillsLoadedForRef.current = keyScope;
     let active = true;
     void Promise.resolve(client.extensions?.listSkills?.(project?.path))
       .then((list) => {
         if (active && Array.isArray(list)) {
+          skillsLoadedForRef.current = keyScope;
           setLoadedSkills(list);
         }
       })
@@ -238,7 +242,7 @@ export function LoomiComposer({
     return () => {
       active = false;
     };
-  }, [slashTrigger, propSkills, project?.path, client.extensions]);
+  }, [slashMenuOpen, propSkills, project?.path, client.extensions]);
   const menuKind: "file" | "skill" | null = atTrigger ? "file" : slashTrigger ? "skill" : null;
   const menuItems = useMemo<LoomiComposerMenuItem[]>(() => {
     if (atTrigger) {

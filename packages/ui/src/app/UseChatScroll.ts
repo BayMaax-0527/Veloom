@@ -91,9 +91,11 @@ export function useChatScroll(params: {
     messageTarget?.sessionId,
   ]);
 
+  const hasTimeline = messages.length > 0 || isStreaming;
+
   // Keep viewport glued to bottom when post-mount assets (images, code blocks) expand content height
   useLayoutEffect(() => {
-    if (navTab !== "chat") return;
+    if (navTab !== "chat" || !hasTimeline) return;
     const el = chatScrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let rafId = 0;
@@ -112,7 +114,7 @@ export function useChatScroll(params: {
       if (rafId) cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [navTab, activeSessionId, messageTarget?.sessionId]);
+  }, [navTab, activeSessionId, messageTarget?.sessionId, hasTimeline]);
 
   function handleChatScroll() {
     const el = chatScrollRef.current;

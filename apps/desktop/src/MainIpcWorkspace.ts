@@ -394,7 +394,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       }
       return { ok: false };
     },
-    { argsSchema: z.tuple([z.string()]) }
+    { argsSchema: z.tuple([z.string()]), scope: "main-or-loomi" }
   );
 
   handle(

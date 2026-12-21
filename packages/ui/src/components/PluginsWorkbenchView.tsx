@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Compass, Sparkles } from "lucide-react";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {
-  LoomProfile,
   MarketplaceCatalogResponse,
   MarketplacePluginItem,
-  McpServerConfig,
   PluginAuthProbeResult,
   PluginManifest,
   ProjectRecord,
@@ -55,7 +53,6 @@ interface PluginsWorkbenchViewProps {
     error?: string;
   }>;
   plugins: PluginManifest[];
-  mcpServers: McpServerConfig[];
   skills: SkillInfo[];
   installedEntries: InstalledPluginEntry[];
   authProbes: Record<string, PluginAuthProbeResult>;
@@ -68,12 +65,7 @@ interface PluginsWorkbenchViewProps {
   activeEngineLabel: string;
   engineFilterOnlyCurrent: boolean;
   onToggleEngineFilter: (onlyCurrent: boolean) => void;
-  onOpenLoom: () => void;
-  activeLoom?: LoomProfile | null;
-  onPickLoomDir?: () => Promise<boolean>;
-  onRebuildLoomIndex?: () => Promise<boolean>;
   confirmDisableLoom?: () => boolean | Promise<boolean>;
-  onJumpToSchedules: () => void;
   onRunPromptInChat: (prompt: string) => void;
 }
 
@@ -87,7 +79,6 @@ export function PluginsWorkbenchView({
   onRefreshCatalog,
   onLoadMoreCatalog,
   plugins,
-  mcpServers: _mcpServers,
   skills,
   installedEntries,
   authProbes,
@@ -100,12 +91,7 @@ export function PluginsWorkbenchView({
   activeEngineLabel,
   engineFilterOnlyCurrent,
   onToggleEngineFilter,
-  onOpenLoom,
-  activeLoom,
-  onPickLoomDir,
-  onRebuildLoomIndex,
   confirmDisableLoom,
-  onJumpToSchedules,
   onRunPromptInChat,
 }: PluginsWorkbenchViewProps) {
   const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
@@ -832,15 +818,7 @@ export function PluginsWorkbenchView({
           checkingAuth={checkingAuth}
           loggingInKey={loggingInKey}
           busyKeys={busyKeys}
-          plugins={plugins}
-          project={project}
-          providers={providers}
           latestViewRef={latestView}
-          activeLoom={activeLoom}
-          onOpenLoom={onOpenLoom}
-          onPickLoomDir={onPickLoomDir}
-          onRebuildLoomIndex={onRebuildLoomIndex}
-          onJumpToSchedules={onJumpToSchedules}
           onRunPromptInChat={onRunPromptInChat}
           onSearchOpenMarket={(displayName) => {
             setSelectedSourceId("mcp-registry");

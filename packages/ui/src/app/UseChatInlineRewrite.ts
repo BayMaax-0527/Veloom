@@ -46,6 +46,7 @@ export async function runInlineAiRewriteAction(
   let sessionId = ctx.activeSessionId;
   const ref = buildProjectReference(ctx.activeProject, inputPayload.filePath);
   const sentAttachments = ref ? [ref] : [];
+  let optimisticUserId: string | null = null;
   try {
     if (!sessionId) {
       const created = await window.veloom.sessions.create(projectId, ctx.draftProviderId);
@@ -76,8 +77,9 @@ export async function runInlineAiRewriteAction(
       ctx.setSendingKey(sessionId);
     }
 
+    optimisticUserId = `local-${Date.now()}`;
     const optimisticUser: MessageRecord = {
-      id: `local-${Date.now()}`,
+      id: optimisticUserId,
       sessionId,
       role: "user",
       content: inputPayload.prompt,
@@ -113,6 +115,10 @@ export async function runInlineAiRewriteAction(
     }
     return { requestId, sessionId };
   } catch (error) {
+    if (optimisticUserId && ctx.activeSessionRef.current === sessionId) {
+      const dropId = optimisticUserId;
+      ctx.setMessages((prev) => prev.filter((m) => m.id !== dropId));
+    }
     ctx.setInlineAiTasksByFile((prev) => {
       const cur = prev[inputPayload.filePath];
       if (!cur || cur.requestId !== requestId) return prev;

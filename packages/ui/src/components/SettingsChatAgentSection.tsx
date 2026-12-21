@@ -218,7 +218,19 @@ export function SettingsChatAgentSection({
               aria-label="默认模型"
               disabled={loadingDefaultCfg || !defaultProviderCfg?.models.length}
               value={preferences.defaultModelId ?? ""}
-              onChange={(e) => void onUpdatePreferences({ defaultModelId: e.target.value || null })}
+              onChange={(e) => {
+                const nextModelId = e.target.value || null;
+                const nextLevels = thoughtLevelsForModel(defaultProviderCfg, nextModelId);
+                const keepThoughtLevel =
+                  preferences.defaultThoughtLevel &&
+                  nextLevels.some((lvl) => lvl.value === preferences.defaultThoughtLevel);
+                void onUpdatePreferences({
+                  defaultModelId: nextModelId,
+                  ...(preferences.defaultThoughtLevel && !keepThoughtLevel
+                    ? { defaultThoughtLevel: null }
+                    : {}),
+                });
+              }}
             >
               <option value="">
                 {defaultProviderCfg?.currentModelId

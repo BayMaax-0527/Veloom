@@ -161,10 +161,23 @@ export function RightBrowserTab({
   const [capturing, setCapturing] = useState(false);
   const toast = useFloatingToast();
 
-  // Persistent history
+  // Persistent history synced across concurrent browser tabs
   const [history, setHistory] = useState<BrowserHistoryItem[]>(() => loadHistory());
   const [openPopover, setOpenPopover] = useState<"history" | null>(null);
   const [historyFilter, setHistoryFilter] = useState("");
+
+  useEffect(() => {
+    const syncFromStorage = () => setHistory(loadHistory());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === HISTORY_KEY) syncFromStorage();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("veloom:browser-history-updated", syncFromStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("veloom:browser-history-updated", syncFromStorage);
+    };
+  }, []);
 
   function flashToast(msg: string) {
     toast.show(msg);
@@ -172,17 +185,17 @@ export function RightBrowserTab({
 
   function recordHistoryVisit(url: string, title?: string) {
     if (!url || !/^https?:\/\//i.test(url)) return;
-    setHistory((prev) => {
-      const nextItem: BrowserHistoryItem = {
-        url,
-        title: title?.trim() || getHostLabel(url),
-        visitedAt: new Date().toISOString(),
-      };
-      const filtered = prev.filter((item) => item.url !== url);
-      const next = [nextItem, ...filtered].slice(0, MAX_HISTORY);
-      saveHistory(next);
-      return next;
-    });
+    const latest = loadHistory();
+    const nextItem: BrowserHistoryItem = {
+      url,
+      title: title?.trim() || getHostLabel(url),
+      visitedAt: new Date().toISOString(),
+    };
+    const filtered = latest.filter((item) => item.url !== url);
+    const next = [nextItem, ...filtered].slice(0, MAX_HISTORY);
+    saveHistory(next);
+    setHistory(next);
+    window.dispatchEvent(new Event("veloom:browser-history-updated"));
   }
 
   // Close history popover on outside click, Escape, or focus moving into webview / outside window

@@ -222,8 +222,14 @@ export function OnboardingWizard({
             !preferences?.loomBackgroundDeferred &&
             readyProviders.length > 0 &&
             (includeWorkspace || selection.projectIds.length > 0);
-        } else if (loaded?.enabled) {
-          await veloom.loom2.core.setEnabled(false);
+        } else {
+          const trimmedOwner = ownerName.trim();
+          if (loaded && trimmedOwner && trimmedOwner !== (loaded.selection.name ?? "").trim()) {
+            await veloom.loom2.core.configure({ ...loaded.selection, name: trimmedOwner }, loaded.revision);
+          }
+          if (loaded?.enabled) {
+            await veloom.loom2.core.setEnabled(false);
+          }
         }
       }
       if (current === generation.current) {

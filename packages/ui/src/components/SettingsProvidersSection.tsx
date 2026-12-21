@@ -50,6 +50,7 @@ const QUICK_START_VENDOR_IDS = [
 
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
+  navSeq?: number;
   repairProfileId?: string;
   onCredentialsSaved?: () => void;
   loomi?: LoomiSettings;
@@ -63,6 +64,7 @@ interface SettingsProvidersSectionProps {
 
 export function SettingsProvidersSection({
   initialTab = "acp",
+  navSeq,
   repairProfileId,
   onCredentialsSaved,
   project = null,
@@ -87,7 +89,7 @@ export function SettingsProvidersSection({
 
   useEffect(() => {
     setSubTab(initialTab);
-  }, [initialTab]);
+  }, [initialTab, navSeq]);
 
   const visibleProviders = providers.filter((p) => !p.hidden);
   const visibleAcpProviders = visibleProviders.filter((p) => p.kind !== "api");

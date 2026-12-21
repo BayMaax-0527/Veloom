@@ -39,6 +39,7 @@ interface SettingsModalProps {
   providersTab?: ProvidersSubTab;
   repairProfileId?: string;
   dataTab?: SettingsDataTab;
+  navSeq?: number;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
@@ -100,6 +101,7 @@ export function SettingsModal({
   providersTab,
   repairProfileId,
   dataTab,
+  navSeq,
   loomRequestedDate,
   loomState,
   loomRefreshSignal,
@@ -124,7 +126,7 @@ export function SettingsModal({
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
-  }, [section, loomRequestedDate, providersTab, dataTab]);
+  }, [section, loomRequestedDate, providersTab, dataTab, navSeq]);
 
   useLayoutEffect(() => {
     if (!open) setSearchQuery("");
@@ -182,12 +184,16 @@ export function SettingsModal({
             }
           }}
           onPointerDownOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (
+              (e.target as HTMLElement | null)?.closest('.vl-picker-popover, [data-vl-popover-portal="true"]')
+            ) {
               e.preventDefault();
             }
           }}
           onInteractOutside={(e) => {
-            if ((e.target as HTMLElement | null)?.closest(".vl-picker-popover")) {
+            if (
+              (e.target as HTMLElement | null)?.closest('.vl-picker-popover, [data-vl-popover-portal="true"]')
+            ) {
               e.preventDefault();
             }
           }}
@@ -324,6 +330,7 @@ export function SettingsModal({
                 repairProfileId={repairProfileId}
                 onCredentialsSaved={repairProfileId ? () => onOpenChange(false) : undefined}
                 dataTab={dataTab}
+                navSeq={navSeq}
                 loomRequestedDate={loomRequestedDate}
                 loomState={loomState}
                 loomRefreshSignal={loomRefreshSignal}

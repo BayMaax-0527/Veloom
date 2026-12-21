@@ -1,5 +1,5 @@
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ExternalLink, HelpCircle } from "lucide-react";
 import type {
   ElicitationContentValue,
@@ -213,6 +213,14 @@ export function ElicitationCard({
 
   const parsedUrl = useMemo(() => inspectDisplayUrl(request.url), [request.url]);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   async function submitDecision(decision: ElicitationDecisionPayload) {
     if (submitting) return;
     setSubmitting(true);
@@ -220,8 +228,11 @@ export function ElicitationCard({
     try {
       await onDecision(request.requestId, decision);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "提交失败，请重试");
-      setSubmitting(false);
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : "提交失败，请重试");
+      }
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 

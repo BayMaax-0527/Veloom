@@ -199,6 +199,16 @@ export function OfficeDocPreview({
     );
   }
 
+  if (data.kind === "pdf") {
+    return (
+      <div className={`office-wrap${compact ? " compact" : ""}`}>
+        <div className="space-empty">
+          {data.warnings?.length ? data.warnings.join(" ") : "无法加载该 PDF 预览内容。"}
+        </div>
+      </div>
+    );
+  }
+
   // Word (.docx / .doc) Structured Reading Sheet with Paragraph / Table / Phrase Anchor
   if (data.kind === "word") {
     const blocks = data.wordBlocks ?? [];

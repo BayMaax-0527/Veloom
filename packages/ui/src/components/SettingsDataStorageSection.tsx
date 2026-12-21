@@ -25,6 +25,7 @@ import type { SettingsDataTab } from "./SettingsSectionMeta.js";
 
 interface SettingsDataStorageSectionProps {
   initialTab?: SettingsDataTab;
+  navSeq?: number;
   requestedDate?: string;
   refreshSignal?: number;
   preferences: AppPreferences;
@@ -44,6 +45,7 @@ function formatBytes(bytes: number): string {
 
 export function SettingsDataStorageSection({
   initialTab = "storage",
+  navSeq,
   preferences,
   onUpdatePreferences,
   project,
@@ -62,7 +64,7 @@ export function SettingsDataStorageSection({
 
   useEffect(() => {
     setDataTab(requestedDate ? "storage" : initialTab);
-  }, [initialTab, requestedDate]);
+  }, [initialTab, requestedDate, navSeq]);
 
   const autoBackup = preferences.autoBackup ?? {
     enabled: false,

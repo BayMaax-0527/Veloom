@@ -65,7 +65,6 @@ const render = (messages: MessageRecord[], live = false) =>
       pendingElicitation: null,
       pendingPermission: null,
       isStreaming: live,
-      sessionToast: null,
       errorText: null,
       showJumpBottom: false,
       messageTargetId: null,

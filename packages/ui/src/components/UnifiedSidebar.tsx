@@ -48,6 +48,7 @@ export interface UnifiedSidebarProps {
   sessions: SessionRecord[];
   activeSessionId: string | null;
   streamingSessionId: string | null;
+  streamingSessionIds?: ReadonlySet<string>;
   organization: ConversationOrganization;
   searchQuery: string;
   onSelectNavTab: (tab: AppNavTab) => void;
@@ -604,7 +605,9 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
 
                         {section.rows.map((item) => {
                           const isSelected = navTab === "chat" && item.id === activeSessionId;
-                          const isRunning = item.id === streamingSessionId;
+                          const isRunning = props.streamingSessionIds
+                            ? props.streamingSessionIds.has(item.id)
+                            : item.id === streamingSessionId;
                           const menuOpen = openRowMenuId === item.id;
                           return (
                             <div

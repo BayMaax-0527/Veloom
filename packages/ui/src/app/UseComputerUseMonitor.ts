@@ -11,17 +11,21 @@ export function useComputerUseMonitor(): ComputerUseMonitorSnapshot {
 
   useEffect(() => {
     let active = true;
+    let receivedPush = false;
     const cua = client?.computerUse;
     if (!cua) return;
+    const unsubscribe = cua.onMonitorSnapshot?.((next) => {
+      if (active && next) {
+        receivedPush = true;
+        setSnapshot(next);
+      }
+    });
     void cua
       .getMonitorSnapshot?.()
       .then((initial) => {
-        if (active && initial) setSnapshot(initial);
+        if (active && !receivedPush && initial) setSnapshot(initial);
       })
       .catch(() => {});
-    const unsubscribe = cua.onMonitorSnapshot?.((next) => {
-      if (active && next) setSnapshot(next);
-    });
     return () => {
       active = false;
       unsubscribe?.();

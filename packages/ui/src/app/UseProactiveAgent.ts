@@ -56,8 +56,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     visible.current = active;
     if (!active) {
       setView(undefined);
-      setPendingChat(undefined);
-      select(undefined);
+      if (!writing.current) setPendingChat(undefined);
       setBrief(undefined);
       return;
     }

@@ -299,7 +299,7 @@ function SpreadsheetGrid({
     return <div className="sheet-empty">空表格文件</div>;
   }
 
-  const colCount = sheet.rows[0]?.length ?? 0;
+  const colCount = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
   const matchedBodyRows = Math.max(0, displayedRows.length - (hasHeader ? 1 : 0));
   const totalBodyRows = Math.max(0, sheet.totalRows - (hasHeader ? 1 : 0));
 

@@ -245,7 +245,7 @@ export function useSpeechRecorder({
       const take = forceAll && queue.length < CHUNK_SAMPLES ? queue.length : CHUNK_SAMPLES;
       const chunk = new Int16Array(queue.splice(0, take));
       const b64 = int16ToBase64(chunk);
-      void window.veloom.speech.pushAudioChunk(sessionId, b64);
+      void window.veloom.speech.pushAudioChunk(sessionId, b64).catch(() => {});
     }
   }, []);
 

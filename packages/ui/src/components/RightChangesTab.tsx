@@ -29,6 +29,7 @@ interface RightChangesTabProps {
   projectRoot: string | null;
   active: boolean;
   initialSubTab?: "git" | "drafts";
+  subTabSeq?: number;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   drafts: CanvasDraftRecord[];
   onOpenFile: (filePath: string, line?: number) => void;
@@ -139,6 +140,7 @@ export function RightChangesTab({
   projectRoot,
   active,
   initialSubTab = "git",
+  subTabSeq,
   fileChangedSignal,
   drafts,
   onOpenFile,
@@ -150,7 +152,7 @@ export function RightChangesTab({
   const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
   useEffect(() => {
     setSubTab(initialSubTab);
-  }, [initialSubTab]);
+  }, [initialSubTab, subTabSeq]);
   const [status, setStatus] = useState<GitStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<{ file: GitFileChange; staged: boolean } | null>(null);
@@ -185,6 +187,13 @@ export function RightChangesTab({
     } finally {
       if (statusSeqRef.current === seq) setLoading(false);
     }
+  }, [projectRoot]);
+
+  useEffect(() => {
+    diffSeqRef.current += 1;
+    setSelectedFile(null);
+    setDiffData(null);
+    setDiffLoading(false);
   }, [projectRoot]);
 
   useEffect(() => {
@@ -297,9 +306,9 @@ export function RightChangesTab({
       title: `撤销「${file.relativePath}」的改动？`,
       description:
         file.status === "untracked"
-          ? "该文件为未跟踪新文件，撤销将永久删除该文件。"
+          ? "该文件为未跟踪新文件，撤销将把它移入系统废纸篓。"
           : "工作区对该文件的未暂存修改将被还原为上次提交内容，无法恢复。",
-      confirmLabel: file.status === "untracked" ? "删除文件" : "确认撤销",
+      confirmLabel: file.status === "untracked" ? "移入废纸篓" : "确认撤销",
       tone: "danger",
     });
     if (!confirmed) return;

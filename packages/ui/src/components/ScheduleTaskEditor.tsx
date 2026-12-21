@@ -519,8 +519,15 @@ function ActiveTaskEditor({
                     value={modelId}
                     disabled={!config?.models.length}
                     onChange={(event) => {
+                      const nextModelId = event.target.value;
                       engineChosen.current = true;
-                      setModelId(event.target.value);
+                      setModelId(nextModelId);
+                      if (thoughtLevel) {
+                        const nextLevels = thoughtLevelsForModel(config, nextModelId);
+                        if (!nextLevels.some((option) => option.value === thoughtLevel)) {
+                          setThoughtLevel("");
+                        }
+                      }
                     }}
                   >
                     <option value="">使用引擎默认模型</option>

@@ -41,6 +41,30 @@ interface PositionedMark {
 const POPOVER_WIDTH = 384;
 const POPOVER_EST_HEIGHT = 248;
 
+const manualHighlightsByInstance = new Map<symbol, Range[]>();
+const aiHighlightsByInstance = new Map<symbol, Range[]>();
+
+function syncSharedHighlights(token: symbol, manualRanges: Range[], aiRanges: Range[]) {
+  if (manualRanges.length > 0) manualHighlightsByInstance.set(token, manualRanges);
+  else manualHighlightsByInstance.delete(token);
+  if (aiRanges.length > 0) aiHighlightsByInstance.set(token, aiRanges);
+  else aiHighlightsByInstance.delete(token);
+
+  if (!globalThis.CSS?.highlights || typeof Highlight === "undefined") return;
+  const allManual = Array.from(manualHighlightsByInstance.values()).flat();
+  if (allManual.length > 0) {
+    CSS.highlights.set("veloom-revision", new Highlight(...allManual));
+  } else {
+    CSS.highlights.delete("veloom-revision");
+  }
+  const allAi = Array.from(aiHighlightsByInstance.values()).flat();
+  if (allAi.length > 0) {
+    CSS.highlights.set("veloom-ai-proposal", new Highlight(...allAi));
+  } else {
+    CSS.highlights.delete("veloom-ai-proposal");
+  }
+}
+
 function computePopoverPos(anchorLeft: number, anchorTop: number): { left: number; top: number } {
   const margin = 12;
   const maxLeft = Math.max(margin, window.innerWidth - POPOVER_WIDTH - margin);
@@ -401,6 +425,7 @@ export function RevisionReviewLayer({
 
   // Compute DOM highlight ranges & margin marker positions inside .vl-mdx-page
   useEffect(() => {
+    const instanceToken = Symbol("revision-review-layer");
     const host = hostRef.current;
     if (!host) return;
     const scroller =
@@ -413,8 +438,7 @@ export function RevisionReviewLayer({
       host.querySelector<HTMLElement>(".cm-content");
     if (!scroller || !page) {
       setMarks([]);
-      globalThis.CSS?.highlights?.delete("veloom-revision");
-      globalThis.CSS?.highlights?.delete("veloom-ai-proposal");
+      syncSharedHighlights(instanceToken, [], []);
       return;
     }
 
@@ -464,21 +488,9 @@ export function RevisionReviewLayer({
         }
       }
 
-      if (globalThis.CSS?.highlights && typeof Highlight !== "undefined") {
-        const manualRanges = Array.from(drawnManualRanges.values()).flat();
-        if (manualRanges.length > 0) {
-          CSS.highlights.set("veloom-revision", new Highlight(...manualRanges));
-        } else {
-          CSS.highlights.delete("veloom-revision");
-        }
-
-        const aiRanges = Array.from(drawnAiRanges.values()).flat();
-        if (aiRanges.length > 0) {
-          CSS.highlights.set("veloom-ai-proposal", new Highlight(...aiRanges));
-        } else {
-          CSS.highlights.delete("veloom-ai-proposal");
-        }
-      }
+      const manualRanges = Array.from(drawnManualRanges.values()).flat();
+      const aiRanges = Array.from(drawnAiRanges.values()).flat();
+      syncSharedHighlights(instanceToken, manualRanges, aiRanges);
 
       const next = [...grouped.values()].sort((a, b) => a.top - b.top);
       setMarks(next);
@@ -531,8 +543,7 @@ export function RevisionReviewLayer({
       ro.disconnect();
       mo.disconnect();
       page.removeEventListener("click", onTextClick);
-      globalThis.CSS?.highlights?.delete("veloom-revision");
-      globalThis.CSS?.highlights?.delete("veloom-ai-proposal");
+      syncSharedHighlights(instanceToken, [], []);
     };
   }, [hostRef, body, viewMode, revisionActive, revisions, aiDrafts]);
 

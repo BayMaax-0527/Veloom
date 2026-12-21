@@ -1,6 +1,11 @@
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronRight, Monitor, Moon, Sparkles, Sun } from "lucide-react";
-import type { AppPreferences, AppPreferencesPatch, ThemePreference } from "../../../shared/src/Types.js";
+import {
+  getLoomiDisplayName,
+  type AppPreferences,
+  type AppPreferencesPatch,
+  type ThemePreference,
+} from "../../../shared/src/Types.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 interface SettingsGeneralSectionProps {
@@ -11,16 +16,18 @@ interface SettingsGeneralSectionProps {
   onReopenOnboarding?: () => void;
 }
 
-const SHORTCUT_CHEATSHEET = [
-  { label: "全局搜索与命令", keys: "⌘K" },
-  { label: "项目文件全文搜索", keys: "⌘⇧F" },
-  { label: "新建对话", keys: "⌘N" },
-  { label: "切换右侧工作台", keys: "⌘\\" },
-  { label: "Loomi 对话小窗", keys: "⌥Space" },
-  { label: "对话内搜索", keys: "⌘F" },
-  { label: "打开应用设置", keys: "⌘," },
-  { label: "主导航快速切换", keys: "⌘1~5" },
-];
+function buildShortcutCheatsheet(loomiName: string, loomiShortcutLabel: string) {
+  return [
+    { label: "全局搜索与命令", keys: "⌘K" },
+    { label: "项目文件全文搜索", keys: "⌘⇧F" },
+    { label: "新建对话", keys: "⌘N" },
+    { label: "切换右侧工作台", keys: "⌘\\" },
+    { label: `${loomiName} 对话小窗`, keys: loomiShortcutLabel },
+    { label: "对话内搜索", keys: "⌘F" },
+    { label: "打开应用设置", keys: "⌘," },
+    { label: "主导航快速切换", keys: "⌘1~5" },
+  ];
+}
 
 export function SettingsGeneralSection({
   themePreference,
@@ -29,9 +36,11 @@ export function SettingsGeneralSection({
   onUpdatePreferences,
   onReopenOnboarding,
 }: SettingsGeneralSectionProps) {
+  const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
+  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel);
   const shortcutSummary = preferences.globalShortcut
-    ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 Loomi`
+    ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 ${loomiName}`
     : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
 
   return (
@@ -138,7 +147,7 @@ export function SettingsGeneralSection({
               <p>
                 {preferences.closeBehavior === "tray"
                   ? "最小化到菜单栏后，定时任务和进行中的更新可继续运行"
-                  : "关闭主窗口时直接退出 Veloom（Loomi 独立后台可在「Loomi」页单独控制）"}
+                  : `关闭主窗口时直接退出 Veloom（${loomiName} 独立后台可在「${loomiName}」页单独控制）`}
               </p>
             </div>
             <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
@@ -218,14 +227,14 @@ export function SettingsGeneralSection({
                 <span className="vl-setting-label">全部键盘快捷键</span>
                 <span className="vl-disclosure-summary-sub">{shortcutSummary}</span>
               </div>
-              <span className="pill-tag">{SHORTCUT_CHEATSHEET.length} 项</span>
+              <span className="pill-tag">{shortcutCheatsheet.length} 项</span>
               <ChevronRight size={14} />
             </summary>
             <div className="vl-shortcut-grid">
-              {SHORTCUT_CHEATSHEET.map((item) => (
+              {shortcutCheatsheet.map((item) => (
                 <div className="vl-shortcut-item" key={item.label}>
                   <span>{item.label}</span>
-                  <kbd>{item.label === "Loomi 对话小窗" ? loomiShortcutLabel : item.keys}</kbd>
+                  <kbd>{item.keys}</kbd>
                 </div>
               ))}
             </div>
@@ -235,7 +244,7 @@ export function SettingsGeneralSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">欢迎引导向导</div>
-                <p>重新体验引擎接入、工作区偏好与 Loomi 形象挑选</p>
+                <p>重新体验引擎接入、工作区偏好与 {loomiName} 形象挑选</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={13} />

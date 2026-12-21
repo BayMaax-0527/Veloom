@@ -274,6 +274,8 @@ export function MessageTimeline({
       >
         <MarkdownView
           content={block.text}
+          isStreaming={Boolean(isStreaming && isLast && !inProcessGroup)}
+          projectRoot={projectRoot ?? undefined}
           trailingCursor={Boolean(isStreaming && isLast && !inProcessGroup)}
           onOpenLocalFile={onOpenLocalFile}
           onOpenWebUrl={onOpenWebUrl}

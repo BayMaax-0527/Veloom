@@ -475,7 +475,8 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             backLabel="返回表格视图"
             onBack={() => {
-              void flushAllAutoSaves("space").finally(() => {
+              void flushAllAutoSaves("space").then((flushed) => {
+                if (!flushed) return;
                 setCsvSourceState(null);
                 void onReloadFromDisk();
               });

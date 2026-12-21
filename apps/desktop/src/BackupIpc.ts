@@ -207,6 +207,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
         componentStack: payload.componentStack?.slice(0, 800),
       });
       return { ok: true };
-    }
+    },
+    { scope: "main-or-loomi" }
   );
 }

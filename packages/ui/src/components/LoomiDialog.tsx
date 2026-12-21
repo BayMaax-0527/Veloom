@@ -430,7 +430,10 @@ export function LoomiDialog() {
                 onDecision={(reqId, decision) =>
                   respondPopupElicitation(activeElicit.sessionId, reqId, decision)
                 }
-                onOpenExternalUrl={async () => false}
+                onOpenExternalUrl={async (url) => {
+                  const res = await window.veloom?.files?.openExternalUrl?.(url);
+                  return Boolean(res?.ok);
+                }}
               />
             )}
             {execution?.waitingForInput && !activePerm && !activeElicit && (

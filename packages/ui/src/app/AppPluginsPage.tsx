@@ -3,7 +3,7 @@ import { PluginsWorkbenchView } from "../components/PluginsWorkbenchView.js";
 import type { AppState } from "./UseAppState.js";
 
 export function AppPluginsPage({ app }: { app: AppState }) {
-  const { ext, loom, nav, activeProject, providers, currentProviderId, activeEngineLabel } = app;
+  const { ext, nav, activeProject, providers, currentProviderId, activeEngineLabel } = app;
   return (
     <>
       {ext.extensionError && (
@@ -16,7 +16,6 @@ export function AppPluginsPage({ app }: { app: AppState }) {
       )}
       <PluginsWorkbenchView
         key={nav.pluginNavigation}
-        activeLoom={loom.activeLoomProfile}
         confirmDisableLoom={saveBeforeLoomScopeChange}
         activeView={nav.pluginsNavView}
         onSelectView={(view) =>
@@ -29,7 +28,6 @@ export function AppPluginsPage({ app }: { app: AppState }) {
         onRefreshCatalog={ext.catalog.refresh}
         onLoadMoreCatalog={ext.catalog.loadMore}
         plugins={ext.plugins}
-        mcpServers={ext.mcpServers}
         skills={ext.skills}
         installedEntries={ext.installedPluginEntries}
         authProbes={ext.pluginAuthProbes}
@@ -47,8 +45,6 @@ export function AppPluginsPage({ app }: { app: AppState }) {
         activeEngineLabel={activeEngineLabel}
         engineFilterOnlyCurrent={ext.engineFilterOnlyCurrent}
         onToggleEngineFilter={ext.setEngineFilterOnlyCurrent}
-        onOpenLoom={() => nav.setNavTab("loom")}
-        onJumpToSchedules={() => nav.setNavTab("schedules")}
         onRunPromptInChat={(prompt) => nav.moveToChat(prompt)}
       />
     </>

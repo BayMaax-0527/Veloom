@@ -71,10 +71,13 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (!(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      if (targetEl?.closest(".xterm")) return;
+      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         onTogglePalette();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+      } else if (!e.shiftKey && !e.altKey && e.key === ",") {
         e.preventDefault();
         onToggleSettings();
       }
@@ -85,30 +88,50 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
 
   const handleUpdatePreferences = useCallback(
     async (patch: AppPreferencesPatch) => {
+      let prevAppearance: AppPreferences["loomiAppearance"] | undefined;
       if (patch.loomiAppearance) {
         const appearancePatch = patch.loomiAppearance;
-        setPreferences((prev) => ({
-          ...prev,
-          loomiAppearance: normalizeLoomiAppearance(
-            appearancePatch,
-            normalizeLoomiAppearance(prev.loomiAppearance)
-          ),
-        }));
+        setPreferences((prev) => {
+          prevAppearance = prev.loomiAppearance;
+          return {
+            ...prev,
+            loomiAppearance: normalizeLoomiAppearance(
+              appearancePatch,
+              normalizeLoomiAppearance(prev.loomiAppearance)
+            ),
+          };
+        });
       }
-      const saved = await veloom.settings.setPreferences(patch);
-      setPreferences(saved);
-      return saved;
+      try {
+        const saved = await veloom.settings.setPreferences(patch);
+        setPreferences(saved);
+        return saved;
+      } catch (err) {
+        if (patch.loomiAppearance) {
+          setPreferences((cur) => ({ ...cur, loomiAppearance: prevAppearance }));
+        }
+        throw err;
+      }
     },
     [veloom]
   );
 
   const handleChangeThemePreference = useCallback(
     (next: ThemePreference) => {
-      setPreferences((prev) => ({ ...prev, theme: next }));
+      let prevTheme: ThemePreference | null = null;
+      setPreferences((prev) => {
+        prevTheme = prev.theme;
+        return { ...prev, theme: next };
+      });
       void veloom.settings
         .setPreferences({ theme: next })
         .then(setPreferences)
-        .catch(() => {});
+        .catch(() => {
+          if (prevTheme) {
+            const rollback = prevTheme;
+            setPreferences((cur) => (cur.theme === next ? { ...cur, theme: rollback } : cur));
+          }
+        });
     },
     [veloom]
   );

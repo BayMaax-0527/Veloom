@@ -630,6 +630,8 @@ contextBridge.exposeInMainWorld(
         loomiPopup: api.loomiPopup,
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
+        files: { openExternalUrl: api.files.openExternalUrl },
+        diagnostics: api.diagnostics,
       }
     : api
 );

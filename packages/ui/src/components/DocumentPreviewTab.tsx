@@ -143,9 +143,10 @@ function DocumentPreviewFile({
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(
-    async (discardLocalDraft = false) => {
+    async (discardLocalDraft = false): Promise<boolean> => {
       const sequence = ++loadSequence.current;
-      const replaceEditor = discardLocalDraft && (isMap || isChart || isTextEditable);
+      const replaceEditor =
+        discardLocalDraft && (isMap || isChart || isTextEditable || (isSheet && isCsvOrTsv && csvSourceMode));
       if (replaceEditor) {
         reloadingRef.current = true;
         setDiskReloadPending(true);
@@ -157,7 +158,7 @@ function DocumentPreviewFile({
       try {
         if (isMap || isChart || isTextEditable) {
           const res = await window.veloom.files.readText(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           if (replaceEditor) {
             clearEditorDraft(entry.path, isMap ? "map" : "md");
             setEditorGeneration(++diskGeneration.current);
@@ -172,7 +173,7 @@ function DocumentPreviewFile({
           setImageData(null);
         } else if (isSheet) {
           const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setSpreadsheetData(data);
           if (isCsvOrTsv) {
             const snap = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
@@ -191,13 +192,13 @@ function DocumentPreviewFile({
           setImageData(null);
         } else if (isOffice) {
           const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setOfficeData(data);
           setSpreadsheetData(null);
           setImageData(null);
         } else if (isImage) {
           const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setImageData(data);
           setSpreadsheetData(null);
           setOfficeData(null);
@@ -210,11 +211,13 @@ function DocumentPreviewFile({
             `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
           );
         }
+        return true;
       } catch (err) {
-        if (sequence !== loadSequence.current) return;
+        if (sequence !== loadSequence.current) return false;
         const message = err instanceof Error ? err.message : String(err);
         if (replaceEditor) toast.error(`读取失败：${message}`);
         else setErrorText(message);
+        return false;
       } finally {
         if (sequence === loadSequence.current) {
           reloadingRef.current = false;
@@ -229,6 +232,7 @@ function DocumentPreviewFile({
       entry.relativePath,
       isImage,
       isCsvOrTsv,
+      csvSourceMode,
       isMap,
       isChart,
       isOffice,
@@ -309,8 +313,8 @@ function DocumentPreviewFile({
       setExternalConflict(true);
       return;
     }
-    void loadContent().then(() => {
-      toast.info("已同步外部文件更新");
+    void loadContent().then((ok) => {
+      if (ok) toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal, entry.path, dirty, loadContent, toast]);
 
