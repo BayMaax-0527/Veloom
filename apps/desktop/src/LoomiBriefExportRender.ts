@@ -1,10 +1,5 @@
 import { rasterizeVeloomChartToPng, type RasterizedVeloomChartPng } from "@veloom/shared/ChartRasterizer.js";
-import {
-  EVERCALC_COMPAT_FENCE_LANG,
-  VELOOM_CHART_FENCE_LANG,
-  parseVeloomChartBlock,
-  type VeloomChartBlock,
-} from "@veloom/shared/charts/ChartSchema.js";
+import type { VeloomChartBlock } from "@veloom/shared/charts/ChartSchema.js";
 import { hasCredential } from "@veloom/shared/LibraryAccess.js";
 import type { LoomBriefExportInclude, LoomBriefExportMode } from "@veloom/shared/LoomBriefExportTypes.js";
 import {
@@ -47,9 +42,14 @@ export interface ExportableEvent {
   id: string;
   title: string;
   startAt: string;
-  endAt: string;
+  endAt?: string;
+  note?: string;
   location?: string;
   attendees?: string[];
+}
+
+function eventTime(event: ExportableEvent) {
+  return [event.startAt, event.endAt].filter(Boolean).join(" – ");
 }
 
 export interface ExportableSource {
@@ -102,6 +102,9 @@ export function sanitizeExportText(raw: string): { text: string; redactedCount: 
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   let inPrivateKey = false;
+  // A copied example may sit inside a Markdown code sample or an indented
+  // block. GFM then treats the inner fence as literal text, not a panel.
+  let literalFence = "";
   for (const line of lines) {
     if (/-----BEGIN (?:[A-Z\d ]+ )?PRIVATE KEY-----/i.test(line)) {
       inPrivateKey = true;
@@ -115,8 +118,16 @@ export function sanitizeExportText(raw: string): { text: string; redactedCount: 
       }
       continue;
     }
-    let clean = redactSensitiveText(line);
-    if (clean !== line) redactedCount += 1;
+    if (literalFence) {
+      const close = line.trim();
+      if (close.startsWith(literalFence) && close === literalFence[0].repeat(close.length)) literalFence = "";
+      continue;
+    }
+    const marker = /(?<![`~])(`{3,}|~{3,})[ \t]*veloom-(?:ui|app)\b/i.exec(line);
+    if (marker) literalFence = marker[1];
+    const visible = marker ? line.slice(0, marker.index) + "[已省略交互源码]" : line;
+    let clean = redactSensitiveText(visible);
+    if (clean !== visible) redactedCount += 1;
     if (hasCredential(clean)) {
       redactedCount += 1;
       clean = "[已过滤敏感凭据行]";
@@ -125,56 +136,6 @@ export function sanitizeExportText(raw: string): { text: string; redactedCount: 
     out.push(clean);
   }
   return { text: out.join("\n"), redactedCount };
-}
-
-export function extractChartsFromMarkdown(
-  markdown: string,
-  idPrefix: string
-): { cleanedMarkdown: string; charts: ExportableChart[] } {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  const kept: string[] = [];
-  const charts: ExportableChart[] = [];
-  let inFence = false;
-  let fenceLang = "";
-  let fenceLines: string[] = [];
-
-  for (const line of lines) {
-    const match = /^```([A-Za-z0-9_-]*)/.exec(line.trim());
-    if (match) {
-      if (inFence) {
-        const cleanLang = fenceLang.trim().toLowerCase();
-        const isChart = cleanLang === VELOOM_CHART_FENCE_LANG || cleanLang === EVERCALC_COMPAT_FENCE_LANG;
-        const rawBlock = fenceLines.join("\n");
-        const parsed = isChart ? parseVeloomChartBlock(rawBlock) : null;
-        if (parsed) {
-          charts.push({
-            id: `${idPrefix}:chart:${charts.length + 1}`,
-            title: parsed.title || `图表 ${charts.length + 1}`,
-            block: parsed,
-          });
-        } else {
-          kept.push("```" + fenceLang, ...fenceLines, "```");
-        }
-        inFence = false;
-        fenceLang = "";
-        fenceLines = [];
-      } else {
-        inFence = true;
-        fenceLang = match[1] ?? "";
-        fenceLines = [];
-      }
-      continue;
-    }
-    if (inFence) {
-      fenceLines.push(line);
-    } else {
-      kept.push(line);
-    }
-  }
-  if (inFence) {
-    kept.push("```" + fenceLang, ...fenceLines);
-  }
-  return { cleanedMarkdown: kept.join("\n").trim(), charts };
 }
 
 export function filterExportBundle(
@@ -281,7 +242,11 @@ export function renderBriefMarkdown(
     lines.push("## 图表与数据", "");
     for (const { item, relativeImagePath } of chartAssets) {
       lines.push(`### ${item.chart.title}`, "");
-      lines.push(`![${item.png.alt.replace(/[[\]]/g, "")}](${relativeImagePath})`, "");
+      const url = relativeImagePath
+        .split("/")
+        .map((part) => encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29"))
+        .join("/");
+      lines.push(`![${item.png.alt.replace(/[[\]\\\r\n]/g, "")}](${url})`, "");
       if (item.dataHeaders.length > 0 && item.dataRows.length > 0) {
         lines.push(renderMdTable(item.dataHeaders, item.dataRows), "");
       }
@@ -299,7 +264,8 @@ export function renderBriefMarkdown(
     lines.push("## 日程安排", "");
     for (const ev of filtered.events) {
       const detail = [
-        `${ev.startAt} – ${ev.endAt}`,
+        eventTime(ev),
+        ev.note,
         ev.location ? `地点：${ev.location}` : "",
         ev.attendees?.length ? `参与人：${ev.attendees.join("、")}` : "",
       ]
@@ -411,7 +377,8 @@ export async function renderBriefDocxBuffer(
       level: 1,
       bullets: filtered.events.map((ev) =>
         [
-          `${ev.title}（${ev.startAt} – ${ev.endAt}）`,
+          `${ev.title}（${eventTime(ev)}）`,
+          ev.note,
           ev.location ? `地点：${ev.location}` : "",
           ev.attendees?.length ? `参与人：${ev.attendees.join("、")}` : "",
         ]
@@ -663,7 +630,8 @@ export function renderBriefPdfHtml(
     parts.push("<h2>日程安排</h2><ul>");
     for (const ev of filtered.events) {
       const detail = [
-        `${ev.startAt} – ${ev.endAt}`,
+        eventTime(ev),
+        ev.note,
         ev.location ? `地点：${ev.location}` : "",
         ev.attendees?.length ? `参与人：${ev.attendees.join("、")}` : "",
       ]
@@ -706,7 +674,7 @@ export function renderBriefPdfHtml(
     ul, ol { margin: 6px 0 10px; padding-left: 20px; }
     li { margin: 3px 0; }
     code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; background: #f4f4f5; color: #1e40af; padding: 1px 4px; border-radius: 3px; }
-    pre { margin: 8px 0 12px; padding: 10px 12px; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 6px; overflow-x: auto; break-inside: avoid; }
+    pre { margin: 8px 0 12px; padding: 10px 12px; background: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
     pre code { background: transparent; color: #18181b; padding: 0; }
     .meta { font-size: 12px; color: #52525b; padding: 8px 10px; background: #f4f4f5; border-radius: 6px; margin-bottom: 14px; }
     blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #2563eb; background: #f8fafc; color: #334155; }

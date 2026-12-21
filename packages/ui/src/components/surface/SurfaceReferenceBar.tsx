@@ -1,13 +1,19 @@
 import { useSyncExternalStore } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
-import { references, removeReferences, subscribeReferences } from "./SurfaceReferences.js";
+import { referenceNotice, references, removeReferences, subscribeReferences } from "./SurfaceReferences.js";
 import styles from "./SurfaceReferenceBar.module.css";
 
 export function SurfaceReferenceBar({ scope }: { scope: string }) {
   const items = useSyncExternalStore(subscribeReferences, () => references(scope));
   if (!items.length) return null;
+  const notice = referenceNotice(items);
   return (
     <div className={styles.bar} role="group" aria-label="随下条消息发送的面板参数" data-surface-references="">
+      {notice && (
+        <div className={styles.notice} role="status">
+          {notice}
+        </div>
+      )}
       {items.map((item) => (
         <div key={item.id} className={styles.item}>
           <SlidersHorizontal size={14} aria-hidden="true" />

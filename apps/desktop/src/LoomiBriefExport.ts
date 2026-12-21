@@ -15,8 +15,8 @@ import type {
 import type { LiteDomain, LiteFacets } from "@veloom/shared/LoomLite.js";
 import { exportFolder, exportSubdir, sanitizeExportStem, writeExportBinary } from "./CoreExportFiles.js";
 import type { RecordExport } from "./CoreExportOrigins.js";
+import { extractBriefContent } from "./LoomiBriefContent.js";
 import {
-  extractChartsFromMarkdown,
   filterExportBundle,
   rasterizeExportCharts,
   renderBriefDocxBuffer,
@@ -46,6 +46,7 @@ interface OriginalRow {
   original_id: string;
   title: string;
   locator: string;
+  origin_class: string;
   occurred_at: number;
   domain: LiteDomain;
 }
@@ -172,6 +173,15 @@ export function resolveBriefExportBundle(
   const versionTokens: string[] = [];
   let redactedCredentialsCount = 0;
 
+  const content = {
+    charts,
+    tables,
+    artifacts,
+    events,
+    replyDrafts,
+    versionTokens,
+    chartKeys: isCompiledDaily ? new Set<string>() : undefined,
+  };
   const domains = new Set<LiteDomain>();
   const cardsStmt = db.prepare(
     "SELECT * FROM work_cards WHERE turn_id=? AND card_state NOT IN ('dismissed','prepared') ORDER BY created_at ASC, rowid ASC"
@@ -179,25 +189,36 @@ export function resolveBriefExportBundle(
 
   for (const turn of turnRows) {
     domains.add(turn.domain);
-    const rawBody = String(turn.content_md ?? "").trim();
-    versionTokens.push(`turn:${turn.turn_id}:${turn.created_at}:${rawBody.length}:${turn.citations_json}`);
+    const rawBody = String(turn.content_md ?? "");
+    versionTokens.push(
+      JSON.stringify([
+        turn.turn_id,
+        turn.domain,
+        turn.role,
+        turn.created_at,
+        createHash("sha256").update(rawBody).digest("hex"),
+        turn.citations_json,
+      ])
+    );
     for (const ref of refsOf(turn)) {
       if (ref.originalId) sourceIds.add(ref.originalId);
     }
 
     if (rawBody) {
-      const sanitized = sanitizeExportText(rawBody);
-      redactedCredentialsCount += sanitized.redactedCount;
-      const extracted = extractChartsFromMarkdown(sanitized.text, `turn:${turn.turn_id}`);
-      charts.push(...extracted.charts);
-      if (extracted.cleanedMarkdown) {
+      const owner =
+        turn.role === "assistant_reply"
+          ? { kind: "loomi" as const, turnId: turn.turn_id, domain: turn.domain }
+          : undefined;
+      const extracted = extractBriefContent(db, rawBody, `turn:${turn.turn_id}`, content, owner);
+      redactedCredentialsCount += extracted.redactedCount;
+      if (extracted.text.trim()) {
         bodies.push({
           id: `body:${turn.turn_id}`,
           turnId: turn.turn_id,
           createdAt: turn.created_at,
           roleLabel: roleDisplayLabel(turn.role, turn.turn_id),
-          title: firstHeadingOrLine(extracted.cleanedMarkdown) || roleDisplayLabel(turn.role, turn.turn_id),
-          markdown: extracted.cleanedMarkdown,
+          title: firstHeadingOrLine(extracted.text) || roleDisplayLabel(turn.role, turn.turn_id),
+          markdown: extracted.text.trim(),
         });
       }
     }
@@ -246,16 +267,14 @@ export function resolveBriefExportBundle(
           const inlineText = art.content?.trim();
           if (!inlineText) continue;
           const safeTitle = sanitizeExportText(art.title || card.title);
-          const safeBody = sanitizeExportText(inlineText);
-          redactedCredentialsCount += safeTitle.redactedCount + safeBody.redactedCount;
-          const extracted = extractChartsFromMarkdown(safeBody.text, `art:${card.card_id}:${art.id}`);
-          charts.push(...extracted.charts);
-          if (extracted.cleanedMarkdown) {
+          const extracted = extractBriefContent(db, inlineText, `art:${card.card_id}:${art.id}`, content);
+          redactedCredentialsCount += safeTitle.redactedCount + extracted.redactedCount;
+          if (extracted.text) {
             artifacts.push({
               id: `artifact:${card.card_id}:${art.id}`,
               title: safeTitle.text || "文稿成果",
               kind: art.kind || "document",
-              content: extracted.cleanedMarkdown,
+              content: extracted.text,
             });
           }
         }
@@ -300,7 +319,7 @@ export function resolveBriefExportBundle(
   const sources: ExportableSource[] = [];
   if (sourceIds.size > 0) {
     const origStmt = db.prepare(
-      `SELECT o.original_id, o.title, o.locator, o.occurred_at, o.domain
+      `SELECT o.original_id, o.title, o.locator, o.origin_class, o.occurred_at, o.domain
        FROM originals o
        JOIN sources_cursor s USING(source_id)
        WHERE o.original_id=? AND o.active=1 AND s.collection_state!='removed'`
@@ -309,7 +328,10 @@ export function resolveBriefExportBundle(
       const orig = origStmt.get(originalId) as OriginalRow | undefined;
       if (!orig) continue;
       const safeTitle = sanitizeExportText(orig.title || "原始依据");
-      const safeLocator = sanitizeExportText(orig.locator || "");
+      const locator = orig.locator || "";
+      const safeLocator = sanitizeExportText(
+        orig.origin_class === "owner" || locator.startsWith("request:") ? "" : locator
+      );
       redactedCredentialsCount += safeTitle.redactedCount + safeLocator.redactedCount;
       sources.push({
         id: `source:${orig.original_id}`,
@@ -338,7 +360,7 @@ export function resolveBriefExportBundle(
       : bodies[0]?.title || tables[0]?.title || artifacts[0]?.title || "Loomi 成果导出";
 
   const versionDigest = createHash("sha256")
-    .update(JSON.stringify({ scope, versionTokens, sourceIds: [...sourceIds].sort() }))
+    .update(JSON.stringify({ scope, versionTokens, sources }))
     .digest("hex");
 
   const domain: "work" | "personal" | "mixed" = domains.size === 1 ? [...domains][0]! : "mixed";

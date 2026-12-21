@@ -1,7 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { CalendarDays, Check, Clipboard, FileText, ListTodo, NotebookPen, Table2 } from "lucide-react";
 import type { Widget, SurfaceState } from "@veloom/shared/surface/SurfaceProtocol.js";
-import { prepareVeloomChartBlock } from "@veloom/shared/ChartEngine.js";
+import { prepareSurfaceChart } from "@veloom/shared/surface/SurfaceChart.js";
 import { Button } from "../../primitives/Button.js";
 import { Input } from "../../primitives/Input.js";
 import { VeloomChartCard } from "../charts/VeloomChartCard.js";
@@ -20,21 +20,7 @@ export function SurfaceChart({
   const deferred = useDeferredValue(data);
   const chart = useMemo(() => {
     try {
-      const block =
-        "block" in deferred
-          ? deferred.block
-          : "seriesExpr" in deferred
-            ? {
-                title: deferred.title,
-                definition: {
-                  type: deferred.chartType,
-                  xField: "year",
-                  yFields: [{ field: "amount", label: "金额（万）" }],
-                },
-                rows: deferred.seriesExpr,
-              }
-            : deferred;
-      return prepareVeloomChartBlock(block);
+      return prepareSurfaceChart(deferred);
     } catch {
       return null;
     }

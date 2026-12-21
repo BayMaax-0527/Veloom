@@ -265,6 +265,57 @@ describe("Veloom Surface", () => {
     expect(edit).not.toHaveBeenCalled();
     expect(setError).toHaveBeenCalledOnce();
   });
+  it("checks the Loomi source at acceptance and only fills an editable draft", async () => {
+    const app = vi.fn(async () => "veloom-app://sandbox/01234567-0123-0123-0123-012345678901");
+    const state = vi.fn(async (_r: SurfaceRequest) => ({ canShare: true, revision: 0, changes: {} }));
+    setVeloomClient(createMockVeloomClient({ surface: { app, state } }));
+    const prefill = vi.fn();
+    const loomi = { kind: "loomi" as const, turnId: "u68", domain: "work" as const };
+    const { container } = render(
+      <MarkdownView
+        passive
+        surface={{ owner: loomi, allowApp: true, prefill }}
+        content={"```veloom-app\n<button>追问</button>\n```"}
+      />,
+      { container: document.createElement("div") }
+    );
+    const screen = within(container);
+    const ask = async () => {
+      fireEvent.click(await screen.findByText("运行"));
+      const frame = (await screen.findByTitle("应用预览")) as HTMLIFrameElement;
+      // The DOM test environment cannot navigate the custom sandbox scheme.
+      Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          origin: "null",
+          data: { type: "ask", text: "样品核对需要几步？" },
+        })
+      );
+      await screen.findByText("应用请求");
+    };
+    await ask();
+    fireEvent.click(screen.getByText("忽略"));
+    expect(prefill).not.toHaveBeenCalled();
+    expect(state).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("停止"));
+    await ask();
+    state.mockResolvedValueOnce({ canShare: false, revision: 0, changes: {} });
+    fireEvent.click(screen.getByText("填入草稿"));
+    await screen.findByText(/仅可在本机使用/);
+    expect(prefill).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("停止"));
+    await ask();
+    fireEvent.click(screen.getByText("填入草稿"));
+    await waitFor(() => expect(prefill).toHaveBeenCalledWith("离线应用建议的追问：样品核对需要几步？"));
+    expect(state.mock.calls[1]?.[0]).toEqual({
+      owner: loomi,
+      slot: 0,
+      digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(prefill).toHaveBeenCalledOnce();
+  });
   it("never starts a script on render, history replay, unclosed input or passive Markdown", async () => {
     const app = vi.fn(async () => "veloom-app://sandbox/01234567-0123-0123-0123-012345678901");
     setVeloomClient(createMockVeloomClient({ surface: { app } }));
@@ -384,13 +435,17 @@ describe("参数引用", () => {
       "收益试算 · 本金 211",
       "收益试算 · 本金 212",
     ]);
+    expect(screen.getByText(/最多引用 2 个面板.*收益试算 · 本金 210/)).toBeTruthy();
     const queued = references(scope);
     fireEvent.click(screen.getByLabelText(/取消引用 .*211/));
     expect(references(scope)).toHaveLength(1);
+    expect(screen.queryByText(/最多引用/)).toBeNull();
     adjust("333");
     const sent = await withReferences("继续", queued);
     expect(sent).toContain("211");
     expect(sent).not.toContain("333");
+    expect(sent).not.toContain("210");
+    expect(sent).not.toContain("最多引用");
     expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(200);
   });
   it("源数据仅限本机或草稿范围冲突时不附加参数", async () => {

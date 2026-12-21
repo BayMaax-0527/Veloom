@@ -40,11 +40,14 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
     inputRef.current?.select();
   }, []);
 
+  const { searchTimeline } = agent;
+  const request = useRef(0);
   const runSearch = useCallback(
     async (cursor?: LiteSearchResult["nextCursor"]) => {
+      const current = ++request.current;
       setLoading(true);
       setRevokedNotice("");
-      const res = await agent.searchTimeline({
+      const res = await searchTimeline({
         query: query.trim() || undefined,
         domain,
         date: date || undefined,
@@ -52,10 +55,13 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
         limit: 20,
         cursor,
       });
+      if (current !== request.current) return;
       setLoading(false);
-      if (!res) return;
+      if (!res) {
+        setRevokedNotice("搜索暂时不可用，请重试。");
+        return;
+      }
       setResult(res);
-      setListCollapsed(false);
       if (cursor) {
         setHits((prev) => {
           const seen = new Set(prev.map((h) => h.id));
@@ -66,23 +72,33 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
         setActiveIndex(0);
       }
     },
-    [agent, query, domain, date, deliverablesOnly]
+    [searchTimeline, query, domain, date, deliverablesOnly]
   );
 
   useEffect(() => {
+    setHits([]);
+    setResult(null);
+    setLoading(true);
+    setRevokedNotice("");
+    setListCollapsed(false);
+    setActiveIndex(0);
     const timer = window.setTimeout(
       () => {
         void runSearch();
       },
       query ? 120 : 0
     );
-    return () => window.clearTimeout(timer);
+    return () => {
+      ++request.current;
+      window.clearTimeout(timer);
+    };
   }, [runSearch, query]);
 
   const handleOpenHit = useCallback(
     async (hit: LiteSearchHit) => {
       setRevokedNotice("");
       if (hit.turnId) {
+        const current = request.current;
         const jump = await agent.jumpToTurn({
           turnId: hit.turnId,
           cardId: hit.cardId,
@@ -90,7 +106,9 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
           productId: hit.productId,
           query: query.trim() || undefined,
         });
+        if (current !== request.current) return;
         if (!jump.found) {
+          setActiveIndex(0);
           setHits((prev) => prev.filter((item) => item.id !== hit.id));
           setRevokedNotice(t("loom.search.revoked"));
           return;
@@ -115,6 +133,8 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
   );
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape" && event.target !== inputRef.current) return;
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown" && !listCollapsed && hits.length > 0) {
       event.preventDefault();
       setActiveIndex((idx) => (idx + 1) % hits.length);
@@ -125,7 +145,7 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
       setActiveIndex((idx) => (idx - 1 + hits.length) % hits.length);
       return;
     }
-    if (event.key === "Enter" && !event.nativeEvent.isComposing && !listCollapsed && hits.length > 0) {
+    if (event.key === "Enter" && !listCollapsed && hits.length > 0) {
       event.preventDefault();
       const target = hits[activeIndex];
       if (target) void handleOpenHit(target);
@@ -279,7 +299,7 @@ export function LoomiTimelineSearchBar({ agent, onClose, onOpenRightPane }: Loom
               </button>
             ))}
 
-            {!loading && hits.length === 0 && !indexingIncomplete && (
+            {!loading && !revokedNotice && hits.length === 0 && !indexingIncomplete && (
               <div className={styles.empty}>{t("loom.search.empty")}</div>
             )}
 

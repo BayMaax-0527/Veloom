@@ -12,6 +12,9 @@ export type SurfaceReference = {
 };
 const drafts = new Map<string, readonly SurfaceReference[]>();
 const empty: readonly SurfaceReference[] = [];
+const limit = 2;
+const omissions = new WeakMap<readonly SurfaceReference[], string>();
+export const referenceNotice = (items: readonly SurfaceReference[]) => omissions.get(items);
 const listeners = new Set<() => void>();
 export const chatScope = (sessionId: string, quick = false) => JSON.stringify(["chat", sessionId, quick]);
 export const loomiScope = (key: string, domain: string) => JSON.stringify(["loomi", key, domain]);
@@ -23,8 +26,19 @@ export function subscribeReferences(fn: () => void) {
   };
 }
 function replace(scope: string, next: readonly SurfaceReference[]) {
+  const previous = references(scope);
   drafts.delete(scope);
-  if (next.length) drafts.set(scope, next.slice(-2));
+  if (next.length) {
+    const kept = next.slice(-limit);
+    const dropped = next.slice(0, -limit);
+    const notice = dropped.length
+      ? "最多引用 " + limit + " 个面板，已移除「" + dropped.map((item) => item.summary).join("」「") + "」"
+      : kept.length === limit
+        ? referenceNotice(previous)
+        : undefined;
+    if (notice) omissions.set(kept, notice);
+    drafts.set(scope, kept);
+  }
   if (drafts.size > 40) drafts.delete(drafts.keys().next().value!);
   for (const fn of listeners) fn();
 }

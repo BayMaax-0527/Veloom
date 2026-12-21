@@ -44,11 +44,12 @@ export function SurfaceEntry({
           <SurfaceCard code={code} bridge={bridge} expand={expand} />
         ) : (
           <AppBlock
-            key={JSON.stringify(bridge.location) + code}
+            key={JSON.stringify([bridge.location, bridge.draftKey]) + code}
             code={code}
             expand={expand}
             active={active}
-            prefill={bridge.location?.owner.kind === "loomi" ? undefined : bridge.prefill}
+            location={bridge.location}
+            prefill={bridge.prefill}
           />
         )}
       </Suspense>

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "../../primitives/Button.js";
 import { getVeloomClient } from "../../services/VeloomClient.js";
+import type { SurfaceBridge } from "./SurfaceSession.js";
+import { fingerprint } from "./SurfaceDigest.js";
 import styles from "./AppBlock.module.css";
 
 const intentSchema = z.strictObject({ type: z.enum(["ask", "copy", "expand"]), text: z.string().max(1500) });
@@ -30,12 +32,16 @@ export default function AppBlock({
   active,
   expand,
   prefill,
+  location,
 }: {
   code: string;
   active: boolean;
   expand?: (title: string) => void;
-  prefill?: (text: string) => void;
+  prefill?: SurfaceBridge["prefill"];
+  location?: SurfaceBridge["location"];
 }) {
+  const latestPrefill = useRef(prefill);
+  latestPrefill.current = prefill;
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState("");
   const [source, setSource] = useState(false);
@@ -79,13 +85,13 @@ export default function AppBlock({
         });
         return;
       }
-      if (
-        Date.now() - lastRequest.current < 1000 ||
-        (data.type === "expand" && !expand) ||
-        (data.type === "ask" && !prefill)
-      )
-        return;
+      if (Date.now() - lastRequest.current < 1000 || (data.type === "expand" && !expand)) return;
       lastRequest.current = Date.now();
+      if (data.type === "ask" && !prefill) {
+        setStatus("当前视图无法填入草稿，请在原回复中操作。");
+        return;
+      }
+      setStatus("");
       setIntent((previous) => previous ?? data);
     };
     const observer = new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null));
@@ -123,8 +129,27 @@ export default function AppBlock({
       } catch {
         setStatus("无法写入剪贴板");
       }
-    } else if (intent.type === "ask") prefill?.("离线应用建议的追问：" + intent.text);
-    else expand?.("离线应用");
+    } else if (intent.type === "ask") {
+      const current = version.current;
+      if (location?.owner.kind === "loomi") {
+        const { owner, slot } = location;
+        try {
+          const digest = await fingerprint(code);
+          const record = await getVeloomClient().surface.state({ owner, slot, digest });
+          if (current !== version.current) return;
+          if (!record.canShare) {
+            setStatus("当前回复仅可在本机使用，未填入草稿。");
+            return;
+          }
+        } catch {
+          if (current === version.current) setStatus("无法验证原回复权限，未填入草稿。");
+          return;
+        }
+      }
+      const fill = latestPrefill.current;
+      if (!fill || fill("离线应用建议的追问：" + intent.text) === false)
+        setStatus("当前草稿不可用，请核对所属范围。");
+    } else expand?.("离线应用");
   };
   const download = () => {
     const a = document.createElement("a");
