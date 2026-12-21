@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://baymaax-0527.github.io/Veloom/sitemap.xml

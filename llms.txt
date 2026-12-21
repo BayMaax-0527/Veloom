@@ -1,0 +1,39 @@
+# Veloom
+
+> Open-source, local-first desktop AI Agent workbench that gathers information from multiple sources (local folders, Office/PDF files, MCP servers, Agent Skills, workspace plugins/CLIs, email, and calendar), organizes and connects cross-source context in local SQLite, infers action items and todos, and proactively pre-drafts proposals, verified file diffs, reply drafts, and recommendations for human review.
+
+- Repository: https://github.com/BayMaax-0527/Veloom
+- Website: https://baymaax-0527.github.io/Veloom/
+- License: AGPL-3.0-only
+- Runtime: Electron + Node.js >= 24 (`node:sqlite`), React 19, 100% TypeScript (ESM)
+- Primary Platforms: macOS, Windows, Linux
+
+## Problem Veloom Solves
+
+Knowledge workers and developers deal with fragmented context across local project directories, spreadsheets/docs, email threads, calendars, team chat apps (DingTalk, Feishu/Lark, WeCom), and external MCP tools. Veloom provides a single vendor-neutral local desktop workbench that:
+
+1. **Ingests multi-source context read-only**: Local folders (Markdown, code, PDF, `.docx`, `.xlsx`, `.pptx`), local stdio & remote HTTP/SSE MCP servers (with PKCE OAuth), standard Agent Skills (`SKILL.md`), official workspace CLIs (DingTalk `dws`, Feishu `@larksuite/cli`, WeCom `@wecom/cli`), bundled read-only Mail (IMAP/SMTP) and system Calendar connectors, plus chat & quick captures (`⌥Space`).
+2. **Organizes, synthesizes, and correlates context locally**: Persists incremental original excerpts in local SQLite (`WAL + trigram FTS5`), linking updates by source, thread, timeline, and 3-tier privacy boundaries (`full` vs `local_only`). Every summary cites traceable originals and supports conversational correction.
+3. **Infers progress, risks, and todos**: Proactive assistant **Loomi** evaluates incoming updates to detect new work, deadlines, blockers, or budget/policy conflicts, consolidating each matter into a single composite work card instead of noisy alerts.
+4. **Pre-drafts proposals, file revisions, and replies**: Generates decision options and recommendations, independently verified local Markdown/Office file diffs (`.docx`, `.xlsx`, `.pptx`), and recipient-specific email/message reply drafts inside a side-by-side right-pane workbench.
+5. **Executes only after human review**: Read-only by default; every external send, file write, or guarded desktop automation action requires explicit approval and a single-use `permit()`.
+
+## Key Technical Capabilities
+
+- **Proactive Personal Assistant (Loomi / Loom Lite v2)**: Dedicated proactive stream + `⌥Space` floating quick capture + composite work cards wired to the right-pane inspector + full tool/skill parity with regular chat.
+- **Vendor-Neutral Multi-Engine Support**: Runs official local CLIs over ACP (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, OpenCode) alongside direct model APIs (DeepSeek, OpenAI-compatible, Anthropic, Gemini).
+- **Safe Visually Monitored Computer Use**: Optional standalone plugin (`veloom.tool.computer-use`, 0 MB core bloat) powered by open-source MIT `@deepseek-ai/dsh`; background Accessibility/UIA first, compact PiP live monitor, protocol-level per-app approval, password-manager hard blocks, and `⌘⇧Esc` global kill switch.
+- **Local Space & Multi-Format Office Canvas**: In-place preview and lossless editing for Markdown, interactive MindMaps (`.vmap`), code (CodeMirror 6), PDF, `.docx`, `.xlsx`, `.pptx`, plus optional local LibreOffice layout rendering.
+- **Unified Plugin Workbench & Cron Schedules**: Manages Agent Skills (`~/.agents`, `~/.claude`, `~/.codex`, `~/.gemini`), local/remote MCP, curated plugins (offline SenseVoice speech input, Computer Use, LibreOffice, DingTalk, Feishu, WeCom), and project-level Cron schedules.
+- **Security & Privacy Guardrails**: Zero cloud accounts, OS keychain encryption (`safeStorage`), `local_only` privacy fence blocking external cloud model access, single-use `permit()` delivery gates, SSRF pinning, and AST-enforced OS-Trash-only deletion (zero permanent deletes).
+
+## Key Documentation Links
+
+- [README (Chinese)](https://github.com/BayMaax-0527/Veloom/blob/main/README.md)
+- [README (English)](https://github.com/BayMaax-0527/Veloom/blob/main/README_EN.md)
+- [System Architecture](https://github.com/BayMaax-0527/Veloom/blob/main/docs/architecture.md)
+- [Proactive Context Loom Architecture (Loom Lite v2)](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomProactiveArchitecture.md)
+- [Loomi Shared Execution & Adaptive Material Reading](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomiAgentArchitecture.md)
+- [Loomi Parity & Safe Visual Computer Use](https://github.com/BayMaax-0527/Veloom/blob/main/docs/LoomiParityAndComputerUse.md)
+- [Engineering Iron Rules](https://github.com/BayMaax-0527/Veloom/blob/main/AGENTS.md)
+- [Roadmap & TODO](https://github.com/BayMaax-0527/Veloom/blob/main/docs/TODO.md)
