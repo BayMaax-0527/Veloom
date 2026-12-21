@@ -447,7 +447,7 @@ test("P1-8, L1-1 & L1-2: Shell deny wrappers, spaced CLI paths, symlink escape, 
   const secretDir = join(root, "secret");
   mkdirSync(trustedDir, { recursive: true });
   mkdirSync(secretDir, { recursive: true });
-  symlinkSync(secretDir, join(trustedDir, "escape-link"));
+  symlinkSync(secretDir, join(trustedDir, "escape-link"), process.platform === "win32" ? "junction" : "dir");
   const escaped = await isPathInsideTrustedExternalDirs(join(trustedDir, "escape-link", "nonexistent.txt"), [
     trustedDir,
   ]);
