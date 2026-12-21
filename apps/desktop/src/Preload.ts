@@ -146,12 +146,13 @@ const api: VeloomApi = {
     inspectLocalPaths: (rawPaths: string[], projectRoot?: string | null) =>
       ipcRenderer.invoke("veloom:files:inspectLocalPaths", rawPaths, projectRoot ?? null),
     resolveDroppedFiles: async (files: File[], projectRoot?: string | null, extraPaths?: string[]) => {
-      const hostPathSet = new Set<string>();
+      const nativePathSet = new Set<string>();
+      const extraPathSet = new Set<string>();
       const warnings: string[] = [];
       const fallbackImages: PromptAttachment[] = [];
       for (const raw of extraPaths ?? []) {
         if (typeof raw === "string" && raw.trim()) {
-          hostPathSet.add(raw.trim());
+          extraPathSet.add(raw.trim());
         }
       }
       for (const file of Array.from(files ?? [])) {
@@ -162,7 +163,8 @@ const api: VeloomApi = {
           hostPath = "";
         }
         if (hostPath) {
-          hostPathSet.add(hostPath);
+          nativePathSet.add(hostPath);
+          extraPathSet.delete(hostPath);
           continue;
         }
         if (file.type && /^image\/(png|jpeg|webp|gif)$/i.test(file.type)) {
@@ -190,22 +192,34 @@ const api: VeloomApi = {
               dataBase64,
             });
           }
-        } else if (hostPathSet.size === 0) {
+        } else if (nativePathSet.size === 0 && extraPathSet.size === 0) {
           warnings.push(`无法获取「${file.name || "文件"}」的本地路径，请从文件管理器重新拖入或使用“+”添加`);
         }
       }
-      const hostPaths = Array.from(hostPathSet);
-      if (hostPaths.length === 0) {
-        return { attachments: fallbackImages, warnings };
+      const attachments: PromptAttachment[] = [];
+      const nativePaths = Array.from(nativePathSet);
+      if (nativePaths.length > 0) {
+        const inspectedNative = (await ipcRenderer.invoke(
+          "veloom:files:inspectNativeDrop",
+          nativePaths,
+          projectRoot ?? null
+        )) as LocalAttachmentIntakeResult;
+        attachments.push(...inspectedNative.attachments);
+        warnings.push(...inspectedNative.warnings);
       }
-      const inspected = (await ipcRenderer.invoke(
-        "veloom:files:inspectLocalPaths",
-        hostPaths,
-        projectRoot ?? null
-      )) as LocalAttachmentIntakeResult;
+      const projectPaths = Array.from(extraPathSet);
+      if (projectPaths.length > 0) {
+        const inspectedProject = (await ipcRenderer.invoke(
+          "veloom:files:inspectLocalPaths",
+          projectPaths,
+          projectRoot ?? null
+        )) as LocalAttachmentIntakeResult;
+        attachments.push(...inspectedProject.attachments);
+        warnings.push(...inspectedProject.warnings);
+      }
       return {
-        attachments: [...inspected.attachments, ...fallbackImages],
-        warnings: [...inspected.warnings, ...warnings],
+        attachments: [...attachments, ...fallbackImages],
+        warnings,
       };
     },
     searchContent: (projectRoot: string, query: string, opts) =>
@@ -292,8 +306,15 @@ const api: VeloomApi = {
       expected
         ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
         : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
-    retryFromMessage: (sessionId: string, messageId: string, editedText?: string) =>
-      ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
+    retryFromMessage: (
+      sessionId: string,
+      messageId: string,
+      editedText?: string,
+      expected?: MatterTurnTarget
+    ) =>
+      expected
+        ? ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText, expected)
+        : ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
@@ -440,12 +461,20 @@ const api: VeloomApi = {
       await ipcRenderer.invoke("veloom:core:manual", { op: "delete", actionId });
       return { deleted: true };
     },
-    completeActionManually: async (_projectId, actionId) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", { op: "complete", actionId }),
+    completeActionManually: async (_projectId, actionId, note) => ({
+      action: await ipcRenderer.invoke("veloom:core:manual", {
+        op: "complete",
+        actionId,
+        ...(typeof note === "string" && note.trim() ? { note: note.trim() } : {}),
+      }),
       clearedBlockingEdgeIds: [],
     }),
-    dismissAction: async (_projectId, { actionId }) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", { op: "dismiss", actionId }),
+    dismissAction: async (_projectId, { actionId, suppressCategory }) => ({
+      action: await ipcRenderer.invoke("veloom:core:manual", {
+        op: "dismiss",
+        actionId,
+        ...(suppressCategory ? { suppressCategory: true } : {}),
+      }),
       createdRule: null,
     }),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {
@@ -601,6 +630,8 @@ contextBridge.exposeInMainWorld(
         loomiPopup: api.loomiPopup,
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,
+        files: { openExternalUrl: api.files.openExternalUrl },
+        diagnostics: api.diagnostics,
       }
     : api
 );

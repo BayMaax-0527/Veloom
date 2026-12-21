@@ -60,13 +60,41 @@ function clearIdleTimer(entry: ScopeQueueEntry): void {
   }
 }
 
+async function evictIdleEntry(
+  rt: MainRuntime,
+  pool: PoolState,
+  key: string,
+  entry: ScopeQueueEntry
+): Promise<void> {
+  if (pool.scopes.get(key) !== entry || entry.activeCount > 0) return;
+  clearIdleTimer(entry);
+  let releaseEvict!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseEvict = resolve;
+  });
+  const previous = entry.tail;
+  entry.tail = previous.then(() => gate);
+  try {
+    await previous;
+    if (pool.scopes.get(key) !== entry || entry.activeCount > 0) return;
+    rt.apiSessionApprovedPermissions.delete(key);
+    await disposeSessionMcpPool(key).catch(() => {});
+    await closeLiveSession(rt, key).catch(() => {});
+    if (pool.scopes.get(key) === entry && entry.activeCount === 0) {
+      pool.scopes.delete(key);
+    }
+  } finally {
+    releaseEvict();
+  }
+}
+
 async function evictOverflowSessions(rt: MainRuntime, keepSessionKey: string): Promise<void> {
   const pool = getPool(rt);
-  const idleKeys: Array<{ key: string; lastUsedAt: number }> = [];
+  const idleKeys: Array<{ key: string; lastUsedAt: number; entry: ScopeQueueEntry }> = [];
   for (const [key, entry] of pool.scopes) {
     if (key === keepSessionKey || entry.activeCount > 0) continue;
     if (rt.liveSessions.has(key)) {
-      idleKeys.push({ key, lastUsedAt: entry.lastUsedAt });
+      idleKeys.push({ key, lastUsedAt: entry.lastUsedAt, entry });
     }
   }
   const activeOrKept = Array.from(rt.liveSessions.keys()).filter(
@@ -78,12 +106,7 @@ async function evictOverflowSessions(rt: MainRuntime, keepSessionKey: string): P
   idleKeys.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
   const toEvict = idleKeys.slice(0, idleKeys.length - maxIdleAllowed);
   for (const item of toEvict) {
-    const scopeEntry = pool.scopes.get(item.key);
-    if (scopeEntry) clearIdleTimer(scopeEntry);
-    pool.scopes.delete(item.key);
-    rt.apiSessionApprovedPermissions.delete(item.key);
-    await disposeSessionMcpPool(item.key).catch(() => {});
-    await closeLiveSession(rt, item.key).catch(() => {});
+    await evictIdleEntry(rt, pool, item.key, item.entry);
   }
 }
 
@@ -144,21 +167,48 @@ export async function runInLoomiScopePool<T>(
     entry.lastUsedAt = Date.now();
     releaseTurn();
     if (entry.activeCount === 0) {
-      if (rt.liveSessions.has(loomSessionKey)) {
+      const hasSessionState =
+        rt.liveSessions.has(loomSessionKey) || rt.apiSessionApprovedPermissions.has(loomSessionKey);
+      if (hasSessionState) {
         const currentEntry = entry;
         currentEntry.idleTimer = setTimeout(() => {
           currentEntry.idleTimer = null;
-          if (currentEntry.activeCount > 0) return;
-          pool.scopes.delete(loomSessionKey);
-          rt.apiSessionApprovedPermissions.delete(loomSessionKey);
-          void disposeSessionMcpPool(loomSessionKey).catch(() => {});
-          void closeLiveSession(rt, loomSessionKey).catch(() => {});
+          void evictIdleEntry(rt, pool, loomSessionKey, currentEntry);
         }, pool.idleTimeoutMs);
         currentEntry.idleTimer.unref?.();
-      } else {
+      } else if (pool.scopes.get(loomSessionKey) === entry) {
         pool.scopes.delete(loomSessionKey);
       }
     }
+  }
+}
+
+/** Schedules idle cleanup for Direct-API scope approval caches without blocking concurrent turns. */
+export function touchLoomiApiScope(rt: MainRuntime, loomSessionKey: string): void {
+  const pool = getPool(rt);
+  let entry = pool.scopes.get(loomSessionKey);
+  if (!entry) {
+    if (!rt.apiSessionApprovedPermissions.has(loomSessionKey)) return;
+    entry = {
+      tail: Promise.resolve(),
+      activeCount: 0,
+      idleTimer: null,
+      lastUsedAt: Date.now(),
+    };
+    pool.scopes.set(loomSessionKey, entry);
+  }
+  entry.lastUsedAt = Date.now();
+  if (entry.activeCount > 0) return;
+  clearIdleTimer(entry);
+  if (rt.liveSessions.has(loomSessionKey) || rt.apiSessionApprovedPermissions.has(loomSessionKey)) {
+    const currentEntry = entry;
+    currentEntry.idleTimer = setTimeout(() => {
+      currentEntry.idleTimer = null;
+      void evictIdleEntry(rt, pool, loomSessionKey, currentEntry);
+    }, pool.idleTimeoutMs);
+    currentEntry.idleTimer.unref?.();
+  } else if (pool.scopes.get(loomSessionKey) === entry) {
+    pool.scopes.delete(loomSessionKey);
   }
 }
 

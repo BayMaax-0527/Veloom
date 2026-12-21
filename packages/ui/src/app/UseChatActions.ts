@@ -127,6 +127,7 @@ export interface UseChatActionsParams {
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   focusTodoAction: (actionId: string) => void;
+  focusLoomSelection?: (target?: import("./UseProactiveAgent.js").AgentSelection) => void;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
@@ -434,10 +435,14 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftModelId(modelId);
       return;
     }
-    const res = await window.veloom.sessions.updateConfig(activeSessionId, { modelId });
-    setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-    if (res.config) {
-      setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+    try {
+      const res = await window.veloom.sessions.updateConfig(activeSessionId, { modelId });
+      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+      if (res.config) {
+        setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+      }
+    } catch (error) {
+      flashSessionToast(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -447,10 +452,14 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftThoughtLevel(thoughtLevel);
       return;
     }
-    const res = await window.veloom.sessions.updateConfig(activeSessionId, { thoughtLevel });
-    setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-    if (res.config) {
-      setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+    try {
+      const res = await window.veloom.sessions.updateConfig(activeSessionId, { thoughtLevel });
+      setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
+      if (res.config) {
+        setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
+      }
+    } catch (error) {
+      flashSessionToast(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -742,6 +751,7 @@ export function useChatActions(params: UseChatActionsParams) {
     openInboxDate,
     setLoomSubView,
     focusTodoAction,
+    focusLoomSelection: params.focusLoomSelection,
     setTodoFilter,
     flashSessionToast,
   });

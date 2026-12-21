@@ -41,7 +41,6 @@ export interface AppChatTimelineProps {
   cuaMonitor?: ComputerUseMonitorSnapshot;
   isStreaming: boolean;
   loomEnabled: boolean;
-  sessionToast: string | null;
   errorText: string | null;
   showJumpBottom: boolean;
   messageTargetId: string | null;
@@ -82,7 +81,6 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     cuaMonitor,
     isStreaming,
     loomEnabled,
-    sessionToast,
     errorText,
     showJumpBottom,
     messageTargetId,

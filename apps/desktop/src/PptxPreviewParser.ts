@@ -1,11 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type JSZip from "jszip";
 import {
   loadBoundedOfficeZip,
+  MAX_OFFICE_ARCHIVE_BYTES,
   readBoundedZipText,
   type ZipByteTracker,
-} from "../../../packages/shared/src/SafeOfficeZip.js";
-import type { PptBlockPreview, PptSlidePreview } from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/SafeOfficeZip.js";
+import type { PptBlockPreview, PptSlidePreview } from "@veloom/shared/Types.js";
 import {
   composeGroupTransform,
   getPlaceholderKey,
@@ -428,6 +429,10 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
   aspectRatio: number;
   warnings: string[];
 }> {
+  const info = await stat(filePath);
+  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
+    throw new Error("PowerPoint 文件体积超出 32 MB 预览安全上限");
+  }
   const buf = await readFile(filePath);
   const zip = await loadBoundedOfficeZip(buf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };

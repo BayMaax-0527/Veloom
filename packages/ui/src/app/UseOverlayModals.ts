@@ -20,6 +20,7 @@ export function useOverlayModals() {
     if (!settingsOpen) setRepairProfileId(undefined);
   }, [settingsOpen]);
   const [settingsDataTab, setSettingsDataTab] = useState<SettingsDataTab>("storage");
+  const [settingsNavSeq, setSettingsNavSeq] = useState(0);
   const [scopeRequest, requestScope] = useState(0);
   const [settingsLoomDate, setSettingsLoomDate] = useState<string | undefined>(undefined);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -33,6 +34,7 @@ export function useOverlayModals() {
     if (opts?.providersTab) setSettingsProvidersTab(opts.providersTab);
     if (opts?.dataTab) setSettingsDataTab(opts.dataTab);
     setSettingsLoomDate(opts?.loomDate);
+    setSettingsNavSeq((n) => n + 1);
   }, []);
 
   const openSettings = useCallback(
@@ -79,6 +81,7 @@ export function useOverlayModals() {
     settingsProvidersTab,
     repairProfileId,
     settingsDataTab,
+    settingsNavSeq,
     scopeRequest,
     requestScope,
     settingsLoomDate,

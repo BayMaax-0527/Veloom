@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { app, dialog } from "electron";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
+import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
@@ -90,6 +90,10 @@ export function registerBackupIpc(rt: MainRuntime): void {
         filters: [{ name: "Veloom 备份包", extensions: ["zip"] }],
       });
       if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
+      const fileInfo = await stat(picked.filePaths[0]);
+      if (fileInfo.size > 256 * 1024 * 1024) {
+        return { ok: false, restoredFiles: 0, error: "备份 ZIP 文件体积超过 256 MB 安全上限" };
+      }
       const buf = await readFile(picked.filePaths[0]);
       const res = await restoreSanitizedBackupBuffer(
         { zipBuffer: buf, dataDir: rt.dataDir, core: rt.loomCore },
@@ -203,6 +207,7 @@ export function registerBackupIpc(rt: MainRuntime): void {
         componentStack: payload.componentStack?.slice(0, 800),
       });
       return { ok: true };
-    }
+    },
+    { scope: "main-or-loomi" }
   );
 }

@@ -379,11 +379,18 @@ export class SpeechInstaller {
           });
           out.off("error", onStreamError);
         } catch (err) {
+          await reader.cancel().catch(() => {});
           out.off("error", onStreamError);
           out.destroy();
           await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw err;
+        } finally {
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore already released lock
+          }
         }
 
         if (params.expectedSha256Hex && hash) {

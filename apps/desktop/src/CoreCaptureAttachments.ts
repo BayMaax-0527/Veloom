@@ -83,7 +83,7 @@ export class CaptureAttachments {
     const pdf = rel.endsWith(".pdf");
     if (officeTypes.test(rel)) {
       try {
-        const extracted = await readOfficeText(rel, bytes, signal);
+        const extracted = await readOfficeText(rel, bytes, signal, { skipPdfOcr: true });
         // If a PDF yielded only a tiny watermark/empty text (<40 chars), fall through to OCR
         if (!pdf || extracted.text.trim().length >= 40) return extracted;
       } catch (error) {

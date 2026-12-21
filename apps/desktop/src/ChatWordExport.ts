@@ -59,12 +59,16 @@ export async function generateChatWord(
   wholeSession: boolean
 ): Promise<Buffer> {
   const sections: DocxSectionSpec[] = [];
+  const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+  const customCodexHome = rt.cachedPreferences.runtimeEnv?.customVars?.CODEX_HOME?.trim() || undefined;
   const loadImages = (items: PromptAttachment[]) =>
     project
       ? restoreChatImageAttachments(items, {
           projectRoot: project.path,
           authorizedLocalPaths: rt.authorizedChatLocalPaths,
           assertInsideProject: (path, root) => assertInsideProject(rt, path, root),
+          dataDir: rt.dataDir,
+          protectedFilePatterns: policy?.protectedFilePatterns,
         })
       : Promise.resolve(items);
   for (const message of messages) {
@@ -97,9 +101,10 @@ export async function generateChatWord(
       const localCandidate = block.localPath || block.relativePath || "";
       if (!image.dataBase64 && localCandidate) {
         if (block.storageScope === "cli_temp" && block.localPath) {
-          const cliLoaded = await readCliScreenshotDataUrl(block.localPath, { dataDir: rt.dataDir }).catch(
-            () => null
-          );
+          const cliLoaded = await readCliScreenshotDataUrl(block.localPath, {
+            dataDir: rt.dataDir,
+            codexHome: customCodexHome,
+          }).catch(() => null);
           if (cliLoaded?.dataUrl) {
             image.dataBase64 = cliLoaded.dataUrl.replace(/^data:[^,]*;base64,/i, "");
             image.mimeType = cliLoaded.mimeType;

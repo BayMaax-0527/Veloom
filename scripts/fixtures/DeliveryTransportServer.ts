@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { createSecureContext, TLSSocket, type SecureContext } from "node:tls";
+import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 import { deliveryServices } from "./DeliveryServices.js";
 
 export type Scenario =
@@ -30,12 +31,12 @@ export interface TransportSetup {
   smtp: number;
 }
 
-// Neither keys nor private key material in a command argument or a file. The isolated
-// client process temporarily trusts only the public fixture certificate in addition
-// to its normal roots. The calling test process and OS trust store remain unchanged.
-export function certificate(root: string, name: string, includeIp = true) {
+// The isolated client process temporarily trusts only the public fixture certificate in addition
+// to its normal roots. The ephemeral private key file is mode 0600, wiped and trashed immediately.
+export async function certificate(root: string, name: string, includeIp = true) {
   const configuration = join(root, name + ".cnf"),
-    cert = join(root, name + ".pem");
+    cert = join(root, name + ".pem"),
+    keyFile = join(root, name + ".key.tmp");
   writeFileSync(
     configuration,
     [
@@ -56,17 +57,32 @@ export function certificate(root: string, name: string, includeIp = true) {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const key = Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" }));
   try {
+    writeFileSync(keyFile, key, { mode: 0o600, flag: "wx" });
     const output = spawnSync(
       "openssl",
-      ["req", "-new", "-x509", "-days", "1", "-sha256", "-key", "/dev/stdin", "-config", configuration],
-      { cwd: root, input: key, timeout: 10000 }
+      ["req", "-new", "-x509", "-days", "1", "-sha256", "-key", keyFile, "-config", configuration],
+      { cwd: root, timeout: 10000 }
     );
-    if (output.status !== 0) throw new Error("无法生成临时回环证书，请检查 OpenSSL");
+    if (output.status !== 0) {
+      throw new Error(
+        `无法生成临时回环证书，请检查 OpenSSL: ${Buffer.from(output.stderr ?? "")
+          .toString("utf8")
+          .trim()}`
+      );
+    }
     const leaf = new X509Certificate(output.stdout);
     if (!leaf.checkHost("localhost") || !leaf.checkPrivateKey(privateKey)) throw new Error("回环证书不匹配");
     writeFileSync(cert, leaf.toString(), { mode: 0o600, flag: "wx" });
     return { cert, context: createSecureContext({ cert: leaf.toString(), key }) };
   } finally {
+    if (existsSync(keyFile)) {
+      try {
+        writeFileSync(keyFile, Buffer.alloc(key.length), { mode: 0o600 });
+        await moveToSystemTrash(keyFile);
+      } catch {
+        // best-effort cleanup inside test tempdir
+      }
+    }
     key.fill(0);
   }
 }

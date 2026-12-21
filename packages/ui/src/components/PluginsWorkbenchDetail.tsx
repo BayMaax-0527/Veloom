@@ -26,13 +26,9 @@ import {
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
-  type LoomProfile,
   type MarketplacePluginItem,
   type PluginAuthProbeResult,
   type PluginAuthState,
-  type PluginManifest,
-  type ProjectRecord,
-  type ProviderInfo,
   type SpeechInstallProgress,
   type SpeechRuntimeStatus,
 } from "@veloom/shared";
@@ -58,15 +54,7 @@ export interface PluginsWorkbenchDetailProps {
   checkingAuth: ReadonlyMap<string, PluginAuthProbeResult | null>;
   loggingInKey: string | null;
   busyKeys: ReadonlySet<string>;
-  plugins: PluginManifest[];
-  project: ProjectRecord | null;
-  providers: ProviderInfo[];
   latestViewRef: React.RefObject<PluginsNavView>;
-  activeLoom?: LoomProfile | null;
-  onOpenLoom: () => void;
-  onPickLoomDir?: () => Promise<boolean>;
-  onRebuildLoomIndex?: () => Promise<boolean>;
-  onJumpToSchedules: () => void;
   onRunPromptInChat: (prompt: string) => void;
   onSearchOpenMarket: (displayName: string) => void;
   onOpenManualMcp: (displayName: string) => void;
@@ -98,15 +86,7 @@ export function PluginsWorkbenchDetail({
   checkingAuth,
   loggingInKey,
   busyKeys,
-  plugins: _plugins,
-  project: _project,
-  providers: _providers,
   latestViewRef,
-  activeLoom: _activeLoom,
-  onOpenLoom: _onOpenLoom,
-  onPickLoomDir: _onPickLoomDir,
-  onRebuildLoomIndex: _onRebuildLoomIndex,
-  onJumpToSchedules: _onJumpToSchedules,
   onRunPromptInChat,
   onSearchOpenMarket,
   onOpenManualMcp,

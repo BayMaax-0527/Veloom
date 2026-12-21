@@ -314,8 +314,7 @@ test("D an authorization lost between exclusive create and the first byte leaves
   let count = 0;
   const result = await writeMarkdown(folder, "敏感标题", "正文", () => ++count < 2, record);
   assert.equal(result.status, "failed");
-  if (process.platform === "darwin") assert.deepEqual(await readdir(root), []);
-  else assert.equal(result.issue, "unverified"); // No desktop trash provider in bare Node outside macOS.
+  assert.deepEqual(await readdir(root), []);
 });
 
 test("D canceling after a concurrent file replacement cannot recycle another writer's file", async (t) => {

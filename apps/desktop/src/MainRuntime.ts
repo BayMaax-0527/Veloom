@@ -102,6 +102,7 @@ export interface LiveSessionEntry {
   client: AcpGatewaySession;
   configState: ProviderConfigState;
   inTurn: boolean;
+  pendingCloseAfterTurn?: boolean;
   loomInjected: boolean;
   handoffInjected: boolean;
   customInstructionsInjected: boolean;

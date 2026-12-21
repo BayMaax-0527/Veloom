@@ -182,23 +182,27 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
             const cb = linkCallbacksRef.current.onOpenLocalFile;
             if (!cb) return;
             const trimmed = rawPath.trim();
-            if (trimmed.startsWith("/")) {
-              cb(trimmed);
+            if (trimmed.startsWith("/") || /^[A-Za-z]:[\\/]/.test(trimmed)) {
+              cb(trimmed.replaceAll("\\", "/"));
               return;
             }
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
-            const baseDir = docPath ? docPath.replace(/\/[^/]+$/, "") : rootDir?.replace(/\/+$/, "") || "";
+            const normDoc = docPath?.replaceAll("\\", "/");
+            const normRoot = rootDir?.replaceAll("\\", "/");
+            const baseDir = normDoc ? normDoc.replace(/\/[^/]+$/, "") : normRoot?.replace(/\/+$/, "") || "";
             if (!baseDir) {
               cb(trimmed);
               return;
             }
+            const isWinDrive = /^[A-Za-z]:(?:\/|$)/.test(baseDir);
             const stack: string[] = [];
-            for (const seg of `${baseDir}/${trimmed}`.split("/")) {
+            for (const seg of `${baseDir}/${trimmed.replaceAll("\\", "/")}`.split("/")) {
               if (!seg || seg === ".") continue;
-              if (seg === "..") stack.pop();
-              else stack.push(seg);
+              if (seg === "..") {
+                if (stack.length > (isWinDrive ? 1 : 0)) stack.pop();
+              } else stack.push(seg);
             }
-            cb(`/${stack.join("/")}`);
+            cb(isWinDrive ? stack.join("/") : `/${stack.join("/")}`);
           },
         }),
       []

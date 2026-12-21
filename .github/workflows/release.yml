@@ -55,7 +55,7 @@ jobs:
       matrix:
         include:
           - target: macos
-            os: macos-15
+            os: macos-latest
             arch: arm64
           - target: windows
             os: windows-latest
@@ -100,8 +100,12 @@ jobs:
             STRICT_FLAG="--strict"
           fi
           node --import tsx scripts/VerifyReleaseEnv.ts --target "${{ matrix.target }}" $STRICT_FLAG
+      - run: npm run check:rules
+      - run: npm run check:supply-chain
       - run: npm run build
       - run: npm run check:bundle
+      - run: npm run test:ui
+      - run: npm run test:loom-eval
       - name: Package desktop bundle (${{ matrix.target }}-${{ matrix.arch }})
         shell: bash
         run: |

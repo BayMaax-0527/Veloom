@@ -79,6 +79,9 @@ export class ActionMandates {
       .all(now)
       .map((r) => JSON.parse(String(r.data)) as Mandate);
   }
+  hasUnrevoked(id: string) {
+    return Boolean(this.db.prepare("SELECT 1 FROM mandates WHERE id=? AND data<>''").get(id));
+  }
   register(m: Mandate) {
     this.db
       .prepare("INSERT INTO mandates VALUES (?,?,?)")

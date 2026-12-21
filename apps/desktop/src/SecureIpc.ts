@@ -43,12 +43,12 @@ function isWindowMainFrame(
   const wc = win.webContents;
   if (!wc) return false;
   if (!(event.sender === wc && event.senderFrame === wc.mainFrame)) return false;
-  const frameUrl = typeof event.senderFrame?.url === "string" ? event.senderFrame.url : "";
-  if (frameUrl) {
+  const rawFrameUrl = event.senderFrame?.url;
+  if (typeof rawFrameUrl === "string") {
     const allowedEntryFileUrl = rt.appRoot
       ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
       : null;
-    if (!isAllowedMainWindowUrl(frameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
+    if (!isAllowedMainWindowUrl(rawFrameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
   }
   return true;
 }

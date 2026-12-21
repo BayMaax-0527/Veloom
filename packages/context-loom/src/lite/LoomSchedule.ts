@@ -222,7 +222,8 @@ function observations(db: DatabaseSync, domain: LiteDomain, at: number, digest =
   const selected: Card[] = [];
   for (const row of rows) {
     if (stoppedAlert(db, row)) continue;
-    if (digest ? activeEvidence(db, row) : permitted(db, row, false)) selected.push(row);
+    const hasCitations = refsOf(row).length > 0;
+    if (digest ? activeEvidence(db, row) : permitted(db, row, hasCitations)) selected.push(row);
     if (selected.length === limit) break;
   }
   return selected;
@@ -390,7 +391,7 @@ export function publishObservation(
     advice: { summary: text },
     quietOverride: quietOverride || undefined,
     alertWindow: window,
-    alertGroup: previous ? group : undefined,
+    alertGroup: group,
   };
   const card = {
     domain,
@@ -497,7 +498,10 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
     s.checkAt = s.notifyAt = s.alarmAt = undefined;
     saveSteps(db, w, s);
   }
-  const published = publish(store, io) + publishObservations(store, io);
+  // Deliver time-critical personal alarms immediately before model preparation, then prepare
+  // due work so newly published turns carry their prepared card instead of an empty placeholder.
+  let published = io.localAlarmClock || io.quiet ? 0 : publishAlarms(store, io.now);
+  if (published) io.onChange?.();
   for (const w of dueWork(db, io.now, io.digestTime)) {
     const s = steps(w);
     if (
@@ -523,5 +527,6 @@ export async function runSchedule(store: LoomLiteDb, io: LiteIO, issues: string[
       saveSteps(db, live, current);
     }
   }
+  published += publish(store, io) + publishObservations(store, io);
   return published;
 }

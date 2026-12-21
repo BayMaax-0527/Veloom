@@ -221,6 +221,7 @@ export function matchScopedMcpPermissionRequest(
 ): boolean {
   const call = request.toolCall;
   if (Array.isArray(call.locations) && call.locations.length > 0) return false;
+  if (call.kind === "delete" || call.kind === "move") return false;
   const rawInput =
     call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput)
       ? (call.rawInput as Record<string, unknown>)
@@ -235,7 +236,17 @@ export function matchScopedMcpPermissionRequest(
     return rawServer === serverName && Boolean(rawTool) && allowedTools.has(rawTool);
   }
 
+  // Without an explicit MCP server field in rawInput, never auto-approve edit calls;
+  // for execute calls, require an explicit server-prefixed MCP wire title (never bare tool name).
+  if (call.kind === "edit") return false;
+
   const titleStr = (call.title ?? "").trim();
+  const hasServerPrefix =
+    titleStr.startsWith(`mcp__${serverName}__`) ||
+    titleStr.startsWith(`${serverName}/`) ||
+    titleStr.startsWith(`${serverName}:`);
+  if (call.kind === "execute" && !hasServerPrefix) return false;
+
   const extractedFromTitle = titleStr.startsWith(`mcp__${serverName}__`)
     ? titleStr.slice(`mcp__${serverName}__`.length)
     : titleStr.startsWith(`${serverName}/`)
@@ -244,7 +255,7 @@ export function matchScopedMcpPermissionRequest(
         ? titleStr.slice(`${serverName}:`.length)
         : titleStr;
   return (
-    (Boolean(rawTool) && allowedTools.has(rawTool)) ||
+    (!call.kind || call.kind !== "execute" ? Boolean(rawTool) && allowedTools.has(rawTool) : false) ||
     (Boolean(extractedFromTitle) && allowedTools.has(extractedFromTitle))
   );
 }

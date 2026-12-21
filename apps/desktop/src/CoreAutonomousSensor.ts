@@ -670,15 +670,22 @@ export async function runAutonomousCliCollection(params: {
     cached.commands.length
   ) {
     const replayed: PlannedReadCommand[] = [];
+    let consentRevoked = false;
     for (const entry of cached.commands) {
       const argv = materializeArgv(entry.argvTemplate, from, until);
       const read = authorizedRead(reads, commandBase, argv, from, until);
       if (read && !isMetaInspectionCommand(argv, profileFlag)) {
-        params.checkEffects?.([...(read.effects ?? []), ...entry.effects]);
+        try {
+          params.checkEffects?.([...(read.effects ?? []), ...entry.effects]);
+        } catch {
+          planCache!.delete(binding.source);
+          consentRevoked = true;
+          break;
+        }
         replayed.push({ argv, template: read.argvTemplate, purpose: entry.purpose, effects: entry.effects });
       }
     }
-    if (replayed.length === cached.commands.length) {
+    if (!consentRevoked && replayed.length === cached.commands.length) {
       const { batchSucceeded, batchGaps } = await executeBatch(replayed.slice(0, MAX_AUTONOMOUS_COMMANDS));
       if (batchGaps.length === 0 && batchSucceeded.length > 0) {
         cached.expiresAt = Date.now() + AUTONOMOUS_PLAN_CACHE_TTL_MS;

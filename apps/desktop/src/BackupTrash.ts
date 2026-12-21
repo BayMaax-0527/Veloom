@@ -4,11 +4,7 @@ import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 /** Refuse destructive fallbacks. Callers keep their private staging area if the system cannot recycle it. */
 export async function trashBackupPath(path: string) {
   if (process.versions.electron) return (await import("electron")).shell.trashItem(path);
-  if (process.platform === "darwin") {
-    await moveToSystemTrash(path);
-    return;
-  }
-  throw new Error("当前环境没有可用的系统废纸篓");
+  await moveToSystemTrash(path);
 }
 
 /** Only for files created by an unsuccessful restore, after closing SQLite. */

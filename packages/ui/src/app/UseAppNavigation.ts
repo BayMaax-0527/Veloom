@@ -31,7 +31,10 @@ import { movedPath, movedRelative, useProjectPathChange } from "./ProjectPathCha
 import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
 
 export interface UseAppNavigationParams {
-  agent?: Pick<import("./UseProactiveAgent.js").AgentController, "selection" | "focus" | "setFilter">;
+  agent?: Pick<
+    import("./UseProactiveAgent.js").AgentController,
+    "selection" | "filter" | "focus" | "setFilter"
+  >;
   navTab: AppNavTab;
   selectTab: React.Dispatch<React.SetStateAction<AppNavTab>>;
   projects: ProjectRecord[];
@@ -345,6 +348,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     taskId: selectedScheduleTaskId,
     pluginView: pluginsNavView,
     catalogQuery: marketplaceQuery,
+    agentSelection: params.agent?.selection,
+    agentFilter: params.agent?.filter,
   };
 
   function recordVisit() {
@@ -571,6 +576,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       params.setLoomHighlightedAnchorId?.(destination.loomHighlightedAnchorId ?? null);
       params.restoreLoomFocus?.(destination.loomFocusedCoreId ?? null);
       params.setLoomDocReturnTarget?.(destination.loomDocReturnTarget ?? "graph");
+      if (params.agent) {
+        params.agent.setFilter(destination.agentFilter ?? "all");
+        params.agent.focus(destination.agentSelection);
+      }
       if (destination.loomId && destination.loomId !== activeLoomProfileId) {
         void handleSelectLoom(destination.loomId, destination.loomFile, false);
       } else if (destination.loomId && destination.loomFile !== loomSelectedFile) {

@@ -20,8 +20,10 @@ export const command = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("update"), actionId: id, ...editable }),
   z.strictObject({ op: z.literal("domain"), actionId: id, domainScope }),
   z.strictObject({ op: z.literal("snooze"), actionId: id, until: date }),
+  z.strictObject({ op: z.literal("complete"), actionId: id, note: z.string().max(12000).optional() }),
+  z.strictObject({ op: z.literal("dismiss"), actionId: id, suppressCategory: z.boolean().optional() }),
   z.strictObject({
-    op: z.enum(["complete", "reopen", "delete", "dismiss", "view", "pin", "unpin"]),
+    op: z.enum(["reopen", "delete", "view", "pin", "unpin"]),
     actionId: id,
   }),
   z.strictObject({ op: z.literal("dismissCloseHint"), actionId: id, hint: z.string().max(600) }),

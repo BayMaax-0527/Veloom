@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
+import { LoomLiteDb } from "../packages/context-loom/src/lite/LoomLiteDb.js";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 
 export interface ScalePerfConfig {
@@ -20,10 +21,12 @@ export interface ScalePerfReport {
   loomRecordCount: number;
   seedMessagesMs: number;
   seedLoomMs: number;
+  seedLoomLiteMs: number;
   searchMessagesP50Ms: number;
   searchMessagesP95Ms: number;
   listSessionMessagesP95Ms: number;
   loomLookupP95Ms: number;
+  loomLiteLookupP95Ms: number;
   heapDeltaMiB: number;
   violations: string[];
 }
@@ -182,14 +185,82 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
       coreDb.close();
     }
 
+    // 3. Active LoomLiteDb v2 scale benchmark (originals + narrative_facts + FTS5 trigram lookup)
+    const liteDb = new LoomLiteDb(join(scratchRoot, "loom-lite.sqlite"));
+    let seedLoomLiteMs = 0;
+    const loomLiteSamples: number[] = [];
+
+    try {
+      const liteSeedStart = performance.now();
+      const half = Math.max(1, Math.floor(loomRecordCount / 2));
+      liteDb.tx(() => {
+        const insertSource = liteDb.db.prepare(
+          "INSERT OR IGNORE INTO sources_cursor (source_id, category, domain, collection_state) VALUES (?, 'project', 'work', 'active')"
+        );
+        for (let s = 0; s < 8; s++) insertSource.run(`project:bench-${s}`);
+        const insertOrig = liteDb.db.prepare(
+          "INSERT INTO originals (original_id, source_id, domain, external_object, version_stamp, origin_class, title, locator, raw_text, occurred_at, observed_at, active) VALUES (?, ?, 'work', ?, ?, 'direct', ?, ?, ?, ?, ?, 1)"
+        );
+        const insertFact = liteDb.db.prepare(
+          "INSERT INTO narrative_facts (fact_id, domain, fact_kind, basis_kind, topic_key, narrative, tags_text, valid_from, created_at) VALUES (?, 'work', 'decision', 'evidence', ?, ?, ?, ?, ?)"
+        );
+        for (let i = 0; i < half; i++) {
+          const source = `project:bench-${i % 8}`;
+          const ts = 1_765_000_000 + i;
+          const marker = i % 29 === 0 ? "quarterly_release_milestone" : "weekly_sync_note";
+          insertOrig.run(
+            `lite-orig-${i}`,
+            source,
+            `docs/LiteSpec${i}.md`,
+            `v1-${i}`,
+            `Lite Spec ${i}`,
+            `${source}/docs/LiteSpec${i}.md`,
+            `Original record #${i} [${marker}] verifying Loom Lite v2 FTS5 trigram throughput.`,
+            ts,
+            ts
+          );
+          insertFact.run(
+            `lite-fact-${i}`,
+            `topic-${i % 40}`,
+            `Decision #${i} [${marker}] captured from ${source} for active work tracking.`,
+            marker,
+            ts,
+            ts
+          );
+        }
+      });
+      seedLoomLiteMs = Math.round((performance.now() - liteSeedStart) * 100) / 100;
+
+      const ftsStmt = liteDb.db.prepare(
+        "SELECT f.fact_id FROM facts_fts JOIN narrative_facts f ON f.rowid = facts_fts.rowid WHERE facts_fts MATCH ? AND f.invalid_at IS NULL LIMIT 25"
+      );
+      const origStmt = liteDb.db.prepare(
+        "SELECT original_id FROM originals WHERE source_id=? AND active=1 ORDER BY occurred_at DESC LIMIT 40"
+      );
+      for (let k = 0; k < listIterations; k++) {
+        const source = `project:bench-${k % 8}`;
+        const t0 = performance.now();
+        const facts = ftsStmt.all('"quarterly_release_milestone"') as Array<{ fact_id: string }>;
+        const origs = origStmt.all(source) as Array<{ original_id: string }>;
+        loomLiteSamples.push(performance.now() - t0);
+        if (facts.length === 0 || origs.length === 0) {
+          throw new Error(`Expected LoomLiteDb hits for ${source}`);
+        }
+      }
+    } finally {
+      liteDb.close();
+    }
+
     searchSamples.sort((a, b) => a - b);
     listSamples.sort((a, b) => a - b);
     loomSamples.sort((a, b) => a - b);
+    loomLiteSamples.sort((a, b) => a - b);
 
     const searchMessagesP50Ms = percentile(searchSamples, 50);
     const searchMessagesP95Ms = percentile(searchSamples, 95);
     const listSessionMessagesP95Ms = percentile(listSamples, 95);
     const loomLookupP95Ms = percentile(loomSamples, 95);
+    const loomLiteLookupP95Ms = percentile(loomLiteSamples, 95);
     const heapAfter = process.memoryUsage().heapUsed;
     const heapDeltaMiB = Math.round(Math.max(0, (heapAfter - heapBefore) / (1024 * 1024)) * 100) / 100;
 
@@ -203,6 +274,11 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
     if (loomLookupP95Ms > MAX_LOOM_LOOKUP_P95_MS) {
       violations.push(`Loom indexed lookup P95 ${loomLookupP95Ms}ms exceeds ${MAX_LOOM_LOOKUP_P95_MS}ms`);
     }
+    if (loomLiteLookupP95Ms > MAX_LOOM_LOOKUP_P95_MS) {
+      violations.push(
+        `LoomLiteDb FTS+index lookup P95 ${loomLiteLookupP95Ms}ms exceeds ${MAX_LOOM_LOOKUP_P95_MS}ms`
+      );
+    }
     if (heapDeltaMiB > MAX_HEAP_DELTA_MIB) {
       violations.push(`Heap delta ${heapDeltaMiB} MiB exceeds ${MAX_HEAP_DELTA_MIB} MiB`);
     }
@@ -212,10 +288,12 @@ export async function runScalePerfBenchmark(config: ScalePerfConfig = {}): Promi
       loomRecordCount,
       seedMessagesMs,
       seedLoomMs,
+      seedLoomLiteMs,
       searchMessagesP50Ms,
       searchMessagesP95Ms,
       listSessionMessagesP95Ms,
       loomLookupP95Ms,
+      loomLiteLookupP95Ms,
       heapDeltaMiB,
       violations,
     };

@@ -213,7 +213,7 @@ export function createTaskRun(
     if (
       !current ||
       current.retiredReason ||
-      scheduleBlockReason(task) ||
+      scheduleBlockReason(current) ||
       pendingUntil != null ||
       (scheduledAt &&
         (!current.enabled ||
@@ -223,7 +223,7 @@ export function createTaskRun(
       return null;
     }
     if (
-      db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(task.id)
+      db.prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND status = 'running'").get(current.id)
     ) {
       return null;
     }
@@ -231,7 +231,7 @@ export function createTaskRun(
       scheduledAt &&
       db
         .prepare("SELECT 1 FROM scheduled_task_runs WHERE task_id = ? AND scheduled_at = ?")
-        .get(task.id, scheduledAt)
+        .get(current.id, scheduledAt)
     ) {
       // Slot was already recorded (e.g. after backup restore rolled back last_scheduled_at); advance watermark safely
       db.prepare(
@@ -241,7 +241,7 @@ export function createTaskRun(
            ELSE last_scheduled_at
          END
          WHERE id = ?`
-      ).run(scheduledAt, scheduledAt, task.id);
+      ).run(scheduledAt, scheduledAt, current.id);
       return null;
     }
     const id = randomUUID();
@@ -250,12 +250,12 @@ export function createTaskRun(
       `INSERT INTO scheduled_task_runs
        (id, task_id, project_id, provider_id, status, started_at, scheduled_at, summary)
        VALUES (?, ?, ?, ?, 'running', ?, ?, '正在执行…')`
-    ).run(id, task.id, task.projectId, task.providerId, now, scheduledAt);
+    ).run(id, current.id, current.projectId, current.providerId, now, scheduledAt);
     db.prepare(
       `UPDATE scheduled_tasks SET last_run_at = ?, last_run_status = 'running',
        last_scheduled_at = COALESCE(?, last_scheduled_at)
        WHERE id = ?`
-    ).run(now, scheduledAt, task.id);
+    ).run(now, scheduledAt, current.id);
     return getTaskRun(db, id);
   });
 }

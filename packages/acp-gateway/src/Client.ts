@@ -556,6 +556,7 @@ export class AcpGatewaySession {
         timer = setTimeout(() => reject(new Error(`${label} timed out`)), clampedMs);
       }
     });
+    request.catch(() => {});
     try {
       return await Promise.race([interrupted, request]);
     } finally {
@@ -694,6 +695,7 @@ export class AcpGatewaySession {
       if (turnSignal.aborted) onAbort();
       else turnSignal.addEventListener("abort", onAbort, { once: true });
     });
+    req.catch(() => {});
     try {
       return await Promise.race([req, cancelled]);
     } finally {

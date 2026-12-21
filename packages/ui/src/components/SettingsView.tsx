@@ -41,6 +41,7 @@ interface Props {
   section: SettingsSection;
   providersTab?: ProvidersSubTab;
   dataTab?: SettingsDataTab;
+  navSeq?: number;
   loomRequestedDate?: string;
   loomState?: CoreState | null;
   loomRefreshSignal?: number;
@@ -65,6 +66,7 @@ export function SettingsView({
   repairProfileId,
   onCredentialsSaved,
   dataTab = "storage",
+  navSeq,
   loomRequestedDate,
   loomState = null,
   loomRefreshSignal = 0,
@@ -89,12 +91,13 @@ export function SettingsView({
     [toast]
   );
 
+  const loomiDisplayName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomi = useLoomiSettings(
     section === "loomi" || section === "providers",
     loomState,
     onRefreshLoom,
     handleNotice,
-    getLoomiDisplayName(preferences.loomiAppearance)
+    loomiDisplayName
   );
 
   const updateChatPreferences = async (patch: AppPreferencesPatch) => {
@@ -153,6 +156,7 @@ export function SettingsView({
             loomi={loomi}
             project={project}
             initialTab={providersTab}
+            navSeq={navSeq}
             repairProfileId={repairProfileId}
             onCredentialsSaved={onCredentialsSaved}
             preferences={preferences}
@@ -165,6 +169,7 @@ export function SettingsView({
 
         {section === "security" && (
           <SettingsSecuritySection
+            loomiName={loomiDisplayName}
             onOpenLoomi={onNavigateSection ? () => onNavigateSection("loomi") : undefined}
             onNotice={handleNotice}
           />
@@ -181,6 +186,7 @@ export function SettingsView({
         {section === "data" && (
           <SettingsDataStorageSection
             initialTab={dataTab}
+            navSeq={navSeq}
             requestedDate={loomRequestedDate}
             refreshSignal={loomRefreshSignal}
             preferences={preferences}

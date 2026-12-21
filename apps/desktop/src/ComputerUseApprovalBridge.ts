@@ -156,17 +156,19 @@ export function evaluateComputerUseTargetPolicy(params: {
     };
   }
 
-  // 3. System security settings & payment/banking apps: NEVER auto-allow; force once-only high-risk confirmation.
+  // 3. Explicit user denylist always takes precedence (including over high-risk prompt rules).
+  const saved = params.appRules.find((r) => r.appKey === appKey);
+  if (saved?.decision === "always_deny") {
+    return { decision: "deny", reason: `你已在权限设置中禁止操控「${appName}」。` };
+  }
+
+  // 4. System security settings & payment/banking apps: NEVER auto-allow; force once-only high-risk confirmation.
   const highRisk = HIGH_RISK_CONFIRM_ONCE_APPS.some((tok) => hay.includes(tok));
   if (highRisk) {
     return { decision: "prompt", highRiskOnceOnly: true, appName, appKey };
   }
 
-  // 4. User persistent per-app allowlist/denylist stored in Veloom (revocable in Settings -> 权限与安全).
-  const saved = params.appRules.find((r) => r.appKey === appKey);
-  if (saved?.decision === "always_deny") {
-    return { decision: "deny", reason: `你已在权限设置中禁止操控「${appName}」。` };
-  }
+  // 5. User persistent per-app allowlist stored in Veloom (revocable in Settings -> 权限与安全).
   if (saved?.decision === "always_allow") {
     return { decision: "allow_session", reason: `命中已保存的应用白名单「${appName}」` };
   }
@@ -214,6 +216,7 @@ export interface ComputerUseBridgeHost {
   readonly token: string;
   readonly killSwitch: ComputerUseKillSwitch;
   readonly monitorHub: ComputerUseMonitorHub;
+  resetActiveProxies(reason?: string): void;
   close(): Promise<void>;
 }
 
@@ -247,6 +250,11 @@ export async function clearComputerUseAppGrantState(rt: MainRuntime, appKeyOrNam
     set.delete(`cua_app::${normalized}`);
   }
   getComputerUseMonitorHub(rt)?.dropSessionGrantLocal(normalized);
+  const hostPromise = hostByRuntime.get(rt);
+  if (hostPromise) {
+    const host = await hostPromise.catch(() => null);
+    host?.resetActiveProxies(`revoke:${normalized}`);
+  }
   await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
 }
 
@@ -491,6 +499,9 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
+      const isGenericAppName =
+        verdict.appName === "桌面应用" || verdict.appKey === normalizeAppKey("桌面应用");
+      const forceOnceOnly = verdict.highRiskOnceOnly || parsed.isPointerConsent || isGenericAppName;
       const permKey = `cua_app::${verdict.appKey}`;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
@@ -500,7 +511,9 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         : `允许桌面操控「${verdict.appName}」`;
       const summary = verdict.highRiskOnceOnly
         ? `${parsed.actionSummary}\n注意：该应用属于系统安全或支付高敏范围，仅允许本次授权，不可记住为始终允许。`
-        : `${parsed.actionSummary}\n（授权后可在「设置 → 权限与安全」随时撤销）`;
+        : isGenericAppName || parsed.isPointerConsent
+          ? `${parsed.actionSummary}\n注意：本次操作仅允许单次授权，不自动保存为长期白名单。`
+          : `${parsed.actionSummary}\n（若选择“本会话记住”将同步保存至应用白名单，可在「设置 → 权限与安全」随时撤销）`;
 
       monitorHub.onPendingAuth(eventSessionId, {
         sessionId: eventSessionId,
@@ -519,7 +532,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           title,
           summary,
           permKey,
-          onceOnly: verdict.highRiskOnceOnly || parsed.isPointerConsent,
+          onceOnly: forceOnceOnly,
         },
         turnSignal,
         poolSessionId
@@ -531,13 +544,10 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
-      // If user clicked "本会话记住", also persist to Veloom's revocable per-app allowlist.
+      // If user clicked "本会话记住", also persist to Veloom's revocable per-app allowlist (never generic fallback).
       const afterApproved = rt.apiSessionApprovedPermissions.get(poolSessionId);
       const remembered =
-        !verdict.highRiskOnceOnly &&
-        !parsed.isPointerConsent &&
-        !beforeApproved.has(permKey) &&
-        Boolean(afterApproved?.has(permKey));
+        !forceOnceOnly && !beforeApproved.has(permKey) && Boolean(afterApproved?.has(permKey));
       if (remembered) {
         await upsertComputerUseAppRule(rt.dataDir, verdict.appName, "always_allow").catch(() => {});
       }
@@ -547,9 +557,14 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         verdict.appKey,
         verdict.appName,
         true,
-        verdict.highRiskOnceOnly || parsed.isPointerConsent ? "once" : remembered ? "always" : "session"
+        forceOnceOnly ? "once" : remembered ? "always" : "session"
       );
-      send({ id: msg.id, ok: true, decision: "Allow for this session" });
+      send({
+        id: msg.id,
+        ok: true,
+        decision: "Allow for this session",
+        onceOnly: forceOnceOnly,
+      });
     }
   }
 
@@ -570,6 +585,18 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     token,
     killSwitch,
     monitorHub,
+    resetActiveProxies(reason?: string) {
+      const payload = `${JSON.stringify({ type: "reset", reason: reason || "revoke" })}\n`;
+      for (const sock of activeSockets) {
+        if (!sock.destroyed) {
+          try {
+            sock.write(payload);
+          } catch {
+            // ignore broken proxy socket
+          }
+        }
+      }
+    },
     async close() {
       if (rt.onComputerUseTurnEnded === handleTurnEnded) {
         rt.onComputerUseTurnEnded = undefined;

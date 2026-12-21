@@ -18,22 +18,76 @@ export interface SupplyChainReport {
  * Restricted / strong-copyleft license tokens forbidden in Veloom's desktop distribution
  * unless a dual-licensed package also offers a permissive option (MIT/Apache-2.0/BSD/ISC/MPL-2.0/LGPL-dynamic).
  */
-const FORBIDDEN_STANDALONE_LICENSE_RE = /\b(?:AGPL|SSPL|BUSL|BSL-1\.1|Commons[\s-]*Clause|CPAL|EUPL)\b/i;
-const STRONG_GPL_TOKEN_RE = /(?:^|[^L])GPL(?:-|\b)/i;
-const PERMISSIVE_ALTERNATIVE_RE =
-  /\b(?:MIT|ISC|Apache-2\.0|BSD-2-Clause|BSD-3-Clause|0BSD|BlueOak-1\.0\.0|CC0-1\.0|Unlicense|WTFPL|Python-2\.0|Artistic-2\.0|Zlib)\b/i;
+const FORBIDDEN_LICENSE_ATOM_RE =
+  /^(?:AGPL|SSPL|BUSL|BSL-1\.1|Commons[\s-]*Clause|CPAL|EUPL|UNLICENSED|GPL)(?:[-+.]|$)/i;
+const STRONG_GPL_ATOM_RE = /(?:^|[^L])GPL(?:-|\b)/i;
+
+function tokenizeSpdx(expr: string): string[] {
+  const tokens: string[] = [];
+  const re = /\(|\)|\bAND\b|\bOR\b|[^\s()]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(expr)) !== null) {
+    tokens.push(m[0]!);
+  }
+  return tokens;
+}
+
+function isSingleLicenseTokenAcceptable(token: string): boolean {
+  const clean = token.trim().replace(/^["']|["']$/g, "");
+  if (!clean) return true;
+  if (/^UNLICENSED$/i.test(clean)) return false;
+  if (FORBIDDEN_LICENSE_ATOM_RE.test(clean)) return false;
+  if (STRONG_GPL_ATOM_RE.test(clean)) return false;
+  return true;
+}
 
 export function isLicenseAcceptable(rawLicense: string): boolean {
   const trimmed = rawLicense.trim();
   if (!trimmed) return true;
-  if (FORBIDDEN_STANDALONE_LICENSE_RE.test(trimmed)) {
-    return PERMISSIVE_ALTERNATIVE_RE.test(trimmed) && /\bOR\b/i.test(trimmed);
+  // Normalize space-separated compounds like "Commons Clause" into single atom before tokenizing
+  const normalized = trimmed.replace(/\bCommons\s+Clause\b/gi, "Commons-Clause");
+  const tokens = tokenizeSpdx(normalized);
+  if (tokens.length === 0) return true;
+  let pos = 0;
+
+  function parseOr(): boolean {
+    let acc = parseAnd();
+    while (pos < tokens.length && /^OR$/i.test(tokens[pos]!)) {
+      pos++;
+      const rhs = parseAnd();
+      acc = acc || rhs;
+    }
+    return acc;
   }
-  if (STRONG_GPL_TOKEN_RE.test(trimmed)) {
-    // Allow dual-licensed packages such as "(MIT OR GPL-3.0-or-later)"
-    return PERMISSIVE_ALTERNATIVE_RE.test(trimmed);
+
+  function parseAnd(): boolean {
+    let acc = parsePrimary();
+    while (pos < tokens.length && /^AND$/i.test(tokens[pos]!)) {
+      pos++;
+      const rhs = parsePrimary();
+      acc = acc && rhs;
+    }
+    return acc;
   }
-  return true;
+
+  function parsePrimary(): boolean {
+    const tok = tokens[pos];
+    if (!tok) return true;
+    if (tok === "(") {
+      pos++;
+      const inner = parseOr();
+      if (tokens[pos] === ")") pos++;
+      return inner;
+    }
+    pos++;
+    // Handle `WITH <exception>` modifier without treating WITH as a separate failing atom
+    if (pos < tokens.length && /^WITH$/i.test(tokens[pos]!)) {
+      pos += 2;
+    }
+    return isSingleLicenseTokenAcceptable(tok);
+  }
+
+  return parseOr();
 }
 
 export function checkSupplyChain(repoRoot: string): SupplyChainReport {
@@ -63,6 +117,7 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
         resolved?: string;
         integrity?: string;
         link?: boolean;
+        inBundle?: boolean;
         license?: string | { type?: string } | Array<{ type?: string }>;
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
@@ -113,14 +168,20 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
           subject: pkgKey,
           detail: `依赖下载地址必须使用 HTTPS（实际: ${meta.resolved}）`,
         });
-      }
-      if (!meta.integrity || !/^(?:sha512|sha384|sha256)-/.test(meta.integrity)) {
+      } else if (!meta.resolved.startsWith("https://registry.npmjs.org/")) {
         violations.push({
           category: "lockfile-integrity",
           subject: pkgKey,
-          detail: "缺少强哈希 integrity 校验字段（须为 sha256/sha384/sha512）",
+          detail: `依赖下载地址必须指向官方源 https://registry.npmjs.org/（实际: ${meta.resolved}）`,
         });
       }
+    }
+    if (!meta.inBundle && (!meta.integrity || !/^(?:sha512|sha384|sha256)-/.test(meta.integrity))) {
+      violations.push({
+        category: "lockfile-integrity",
+        subject: pkgKey,
+        detail: "缺少强哈希 integrity 校验字段（须为 sha256/sha384/sha512）",
+      });
     }
 
     let licenseStr = "";
@@ -160,6 +221,13 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
           detail: "GitHub Actions 工作流缺少顶层最小权限声明 `permissions:`",
         });
       }
+      if (/^\s*permissions:\s*write-all\b/m.test(content)) {
+        violations.push({
+          category: "workflow-security",
+          subject: rel,
+          detail: "禁止声明宽泛权限 `permissions: write-all`，须按需声明最小权限",
+        });
+      }
       if (/^\s*pull_request_target\s*:/m.test(content)) {
         violations.push({
           category: "workflow-security",
@@ -172,7 +240,7 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
         if (ref.startsWith("./")) continue;
         const atIdx = ref.lastIndexOf("@");
         const tag = atIdx >= 0 ? ref.slice(atIdx + 1) : "";
-        if (!tag || /^(?:main|master|HEAD|latest)$/i.test(tag)) {
+        if (!tag || /^(?:main|master|HEAD|latest|refs\/heads\/.+)$/i.test(tag)) {
           violations.push({
             category: "workflow-security",
             subject: rel,

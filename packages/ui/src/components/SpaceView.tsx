@@ -624,6 +624,7 @@ export function SpaceView({
     moving,
     selectedPaths: selection.paths,
     hiddenPaths: selection.hidden,
+    knownEntries: [...dirEntries, ...allProjectFiles],
     setCreateModal,
     setCreateName,
     setRenameTarget,

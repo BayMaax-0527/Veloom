@@ -48,12 +48,14 @@ export function SettingsCliAuthPanel({
   const [deviceCode, setDeviceCode] = useState<string | null>(null);
   const [supportsInput, setSupportsInput] = useState(false);
   const [ptyMode, setPtyMode] = useState(false);
-  const [terminalChunks, setTerminalChunks] = useState<string[]>([]);
+  const [terminalChunks, setTerminalChunks] = useState<Array<{ id: number; data: string }>>([]);
   const [replyInput, setReplyInput] = useState("");
   const [logs, setLogs] = useState("");
   const [checking, setChecking] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const sessionRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const chunkSeqRef = useRef(0);
   const logRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
@@ -85,8 +87,8 @@ export function SettingsCliAuthPanel({
       if (ev.deviceCode) setDeviceCode(ev.deviceCode);
       if (ev.ptyMode) setPtyMode(true);
       if (ev.terminalChunk) {
-        const chunk = ev.terminalChunk;
-        setTerminalChunks((prev) => (prev.length >= 400 ? [...prev.slice(-300), chunk] : [...prev, chunk]));
+        const entry = { id: ++chunkSeqRef.current, data: ev.terminalChunk };
+        setTerminalChunks((prev) => (prev.length >= 400 ? [...prev.slice(-300), entry] : [...prev, entry]));
       }
       if (ev.logChunk) {
         setLogs((prev) => `${prev}${ev.logChunk}`.slice(-6000));
@@ -125,7 +127,9 @@ export function SettingsCliAuthPanel({
   }, [autoStart, providerId]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       const sid = sessionRef.current;
       if (sid && typeof window.veloom?.providers?.cancelCliAuth === "function") {
         sessionRef.current = null;
@@ -144,10 +148,17 @@ export function SettingsCliAuthPanel({
     setAuthUrl(null);
     setDeviceCode(null);
     setPtyMode(false);
+    chunkSeqRef.current = 0;
     setTerminalChunks([]);
     setLogs("");
     try {
       const res = await window.veloom.providers.startCliAuth(providerId);
+      if (!mountedRef.current) {
+        if (res.ok && res.sessionId && typeof window.veloom?.providers?.cancelCliAuth === "function") {
+          void window.veloom.providers.cancelCliAuth(res.sessionId).catch(() => {});
+        }
+        return;
+      }
       if (!res.ok) {
         setPhase("error");
         setStatusMessage(res.error || "无法启动官方登录流程");
@@ -170,9 +181,11 @@ export function SettingsCliAuthPanel({
         setSessionId(null);
         return;
       }
+      sessionRef.current = res.sessionId ?? null;
       setSessionId(res.sessionId ?? null);
       if (res.message) setStatusMessage(res.message);
     } catch (err) {
+      if (!mountedRef.current) return;
       setPhase("error");
       setStatusMessage(err instanceof Error ? err.message : String(err));
     }

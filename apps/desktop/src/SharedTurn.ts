@@ -26,6 +26,7 @@ import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
 import { buildManagedComputerUseMcpServer } from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import {
+  closeLiveSession,
   electronFetch,
   emitStage,
   markAppWritten,
@@ -102,6 +103,7 @@ export async function openDirectWorkspace({
     draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
+    proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     authorize: async (permission, connectorSignal) => {
       const granted =
         managed &&
@@ -314,5 +316,9 @@ export async function executeNative({
     entry.inTurn = false;
     entry.activeDocumentScopes = undefined;
     if (file) await writeStateJson(file, { paths: [], scopes: {} }).catch(() => entry.client.close());
+    if (entry.pendingCloseAfterTurn) {
+      entry.pendingCloseAfterTurn = false;
+      void closeLiveSession(rt, sessionId).catch(() => {});
+    }
   }
 }

@@ -57,13 +57,21 @@ test("sanitizePrepareInput preserves pointer/key cues and strictly redacts raw t
 });
 
 test("ComputerUseObserverEntry forwards cua/operation-submit, cua/operation-prepare, and finished over local bridge socket", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "vl-cua-obs-test-"));
-  t.after(async () => {
-    await moveToSystemTrash(dir);
-  });
-  const sockPath = join(dir, "obs.sock");
+  const dir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-cua-obs-test-"));
+  if (dir) {
+    t.after(async () => {
+      await moveToSystemTrash(dir);
+    });
+  }
+  const sockPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\veloom-cua-obs-test-${process.pid}-${Date.now()}`
+      : join(dir!, "obs.sock");
   const received: Array<Record<string, unknown>> = [];
+  const sockets = new Set<import("node:net").Socket>();
   const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     let buf = "";
     socket.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -76,7 +84,10 @@ test("ComputerUseObserverEntry forwards cua/operation-submit, cua/operation-prep
     });
   });
   await new Promise<void>((resolve) => server.listen(sockPath, resolve));
-  t.after(() => server.close());
+  t.after(async () => {
+    for (const s of sockets) s.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
 
   const prevEnv = {
     ep: process.env.VELOOM_CUA_BRIDGE_ENDPOINT,

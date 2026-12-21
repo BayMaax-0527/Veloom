@@ -173,7 +173,7 @@ export class WorkerSupervisor {
     const task = (async () => {
       try {
         await this.restartFn();
-        if (this.state !== "restarting") return;
+        if (this.state !== "restarting" && this.state !== "running") return;
         this.state = "running";
         this.totalRestarts += 1;
         this.lastFault = null;

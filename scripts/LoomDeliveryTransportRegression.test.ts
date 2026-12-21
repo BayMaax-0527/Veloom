@@ -43,9 +43,9 @@ async function client(setup: TransportSetup, publicCert: string) {
 
 test("delivery encrypted loopback only", async (t) => {
   const root = isolatedRoot(t);
-  const local = certificate(root, "local"),
-    other = certificate(root, "untrusted");
-  const dnsOnly = certificate(root, "dnsonly", false);
+  const local = await certificate(root, "local"),
+    other = await certificate(root, "untrusted");
+  const dnsOnly = await certificate(root, "dnsonly", false);
   for (const file of readdirSync(root)) {
     assert.match(file, /\.(?:cnf|pem)$/);
     assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /PRIVATE KEY/);

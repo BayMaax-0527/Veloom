@@ -51,6 +51,7 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
     veloomLogger.error("process", "未捕获的 Promise Rejection", { error: reason });
   });
 
+  let lastUncaughtDialogAt = 0;
   process.on("uncaughtException", (error, origin) => {
     const summary = `[${origin}] ${formatErrorSummary(error)}`;
     appendRuntimeDiagnostic("error", "uncaughtException", summary);
@@ -62,6 +63,34 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
 
     if (process.env.VELOOM_SMOKE_TEST === "1") {
       app.exit(1);
+      return;
+    }
+
+    const now = Date.now();
+    if (
+      now - lastUncaughtDialogAt > 60_000 &&
+      app.isReady?.() &&
+      rt.mainWindow &&
+      !rt.mainWindow.isDestroyed()
+    ) {
+      lastUncaughtDialogAt = now;
+      void dialog
+        .showMessageBox(rt.mainWindow, {
+          type: "warning",
+          title: "Veloom 检测到主进程异常",
+          message: "主进程遇到未预期异常，建议保存当前文档后重启 Veloom。",
+          detail: summary.slice(0, 320),
+          buttons: ["继续运行", "立即重启"],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        .then(({ response }) => {
+          if (response === 1) {
+            app.relaunch();
+            app.quit();
+          }
+        })
+        .catch(() => {});
     }
   });
 }

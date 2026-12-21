@@ -1,4 +1,3 @@
-import { mailAddress } from "@veloom/context-loom/lite/ActionAddress";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -118,7 +117,7 @@ export class ActionDelivery extends DesktopDelivery {
         }
         const { sender } = mandateMail(db, scope.auth, domain, grant.from);
         const account = remote(await rt.configStore.listMailAccountsWithSecrets(), scope, sender);
-        check(mailAddress(account.email) === mailAddress(grant.from), "发件地址与授权账号不符");
+        check(account.email.toLowerCase() === grant.from.toLowerCase(), "发件地址与授权账号不符");
         return mailRoute(account, sender);
       },
       (m, route, until, verify) => this.dispatchDelegation(m, route, until, verify),

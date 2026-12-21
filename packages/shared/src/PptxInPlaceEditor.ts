@@ -1,7 +1,12 @@
-import { randomUUID } from "node:crypto";
-import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
+import {
+  appendXmlRelationship,
+  decodeXmlEntities,
+  encodeXmlText,
+  writeBufferAtomically,
+} from "./OfficeXmlHelpers.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_ARCHIVE_BYTES,
@@ -48,32 +53,6 @@ export interface PptxInPlaceEditResult {
   slideCount: number;
   changedSlides: number[];
   warnings: string[];
-}
-
-function safeFromCodePoint(code: number, fallback: string): string {
-  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
-  return String.fromCodePoint(code);
-}
-
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => safeFromCodePoint(parseInt(hex, 16), m))
-    .replace(/&#(\d+);/g, (m, dec) => safeFromCodePoint(parseInt(dec, 10), m))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-function encodeXmlText(text: string): string {
-  return String(text ?? "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 function readXmlAttr(tagText: string, attrName: string): string | null {
@@ -313,31 +292,6 @@ function updateSlideXmlTitleAndBullets(slideXml: string, nextTitle?: string, nex
   return out;
 }
 
-async function writeBufferAtomically(
-  targetPath: string,
-  data: Buffer,
-  recheck?: () => Promise<void>
-): Promise<void> {
-  const existingMode = await stat(targetPath)
-    .then((s) => s.mode & 0o777)
-    .catch(() => 0o600);
-  const tmpPath = join(dirname(targetPath), ".veloom-tmp-" + randomUUID().slice(0, 8) + extname(targetPath));
-  try {
-    const fh = await open(tmpPath, "wx", existingMode);
-    try {
-      await fh.writeFile(data);
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await recheck?.();
-    await rename(tmpPath, targetPath);
-  } catch (err) {
-    await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
-    throw err;
-  }
-}
-
 export async function editPptxInPlace(
   filePath: string,
   ops: PptxEditOp[],
@@ -489,13 +443,13 @@ export async function editPptxBuffer(
       const usedRelIds = new Set(Array.from(slideRels.matchAll(/Id="(rId\d+)"/g), (m) => m[1]));
       let nextRelIdx = 2;
       while (usedRelIds.has("rId" + nextRelIdx)) nextRelIdx += 1;
-      slideRels = slideRels.replace(
-        /<\/Relationships>/,
+      slideRels = appendXmlRelationship(
+        slideRels,
         '<Relationship Id="rId' +
           nextRelIdx +
           '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide' +
           nextN +
-          '.xml"/></Relationships>'
+          '.xml"/>'
       );
       writeZipXml(relsPath, slideRels);
       writeZipXml(
@@ -584,10 +538,10 @@ export async function editPptxBuffer(
 
     if (rawOp.op === "update_slide") {
       const slideNo = Math.floor(Number(rawOp.slideNumber));
-      const target = orderedSlides[slideNo - 1];
+      const target = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
       if (!target) {
         throw new Error(
-          "幻灯片页码超出范围：第 " + slideNo + " 页（当前共 " + orderedSlides.length + " 页）"
+          "幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页（当前共 " + orderedSlides.length + " 页）"
         );
       }
       const xml = await readZipXml(target.slidePath);
@@ -640,13 +594,13 @@ export async function editPptxBuffer(
         await ensureSlideNotes(newSlidePath, rawOp.notes);
       }
 
-      presRelsXml = presRelsXml.replace(
-        /<\/Relationships>/,
+      presRelsXml = appendXmlRelationship(
+        presRelsXml,
         '<Relationship Id="' +
           newRId +
           '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide' +
           nextFileNum +
-          '.xml"/></Relationships>'
+          '.xml"/>'
       );
       if (!contentTypesXml.includes("/" + newSlidePath)) {
         contentTypesXml = contentTypesXml.replace(
@@ -659,7 +613,7 @@ export async function editPptxBuffer(
 
       const rawAfter = typeof rawOp.afterSlideNumber === "number" ? rawOp.afterSlideNumber : rawOp.afterSlide;
       const insertIdx =
-        typeof rawAfter === "number"
+        typeof rawAfter === "number" && Number.isFinite(rawAfter)
           ? Math.max(0, Math.min(orderedSlides.length, Math.floor(rawAfter)))
           : orderedSlides.length;
       orderedSlides.splice(insertIdx, 0, { rId: newRId, sldId: newSldId, slidePath: newSlidePath });
@@ -677,9 +631,9 @@ export async function editPptxBuffer(
       if (orderedSlides.length <= 1) {
         throw new Error("演示文稿至少需保留 1 页幻灯片，无法删除最后一页");
       }
-      if (slideNo < 1 || slideNo > orderedSlides.length) {
+      if (!Number.isInteger(slideNo) || slideNo < 1 || slideNo > orderedSlides.length) {
         throw new Error(
-          "幻灯片页码超出范围：第 " + slideNo + " 页（当前共 " + orderedSlides.length + " 页）"
+          "幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页（当前共 " + orderedSlides.length + " 页）"
         );
       }
       const [removed] = orderedSlides.splice(slideNo - 1, 1);

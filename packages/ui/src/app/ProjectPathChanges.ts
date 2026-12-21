@@ -1,5 +1,5 @@
 import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { extractLowerExt } from "../../../shared/src/AttachmentTypes.js";
 
@@ -20,12 +20,15 @@ export function publishProjectPathChange(change: ProjectPathChange) {
 }
 
 export function useProjectPathChange(listener: Listener) {
+  const listenerRef = useRef(listener);
+  listenerRef.current = listener;
   useLayoutEffect(() => {
-    listeners.add(listener);
+    const stable: Listener = (change) => listenerRef.current(change);
+    listeners.add(stable);
     return () => {
-      listeners.delete(listener);
+      listeners.delete(stable);
     };
-  }, [listener]);
+  }, []);
 }
 
 export function movedPath(path: string, change: ProjectPathChange): string {

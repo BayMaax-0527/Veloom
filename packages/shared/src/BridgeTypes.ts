@@ -306,7 +306,8 @@ export interface VeloomApi {
     retryFromMessage: (
       sessionId: string,
       messageId: string,
-      editedText?: string
+      editedText?: string,
+      expected?: MatterTurnTarget
     ) => Promise<{ ok: boolean; error?: string }>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;

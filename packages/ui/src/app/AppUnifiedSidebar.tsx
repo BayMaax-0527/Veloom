@@ -5,8 +5,14 @@ import type {
   SessionRecord,
   LoomiAppearanceConfig,
 } from "../../../shared/src/Types.js";
+import { pushFloatingToast } from "../components/FloatingToast.js";
 import { UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
+
+function reportSidebarError(action: string, error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  pushFloatingToast(`${action}失败：${detail}`, { tone: "error" });
+}
 
 export interface AppUnifiedSidebarProps {
   navTab: AppNavTab;
@@ -21,6 +27,7 @@ export interface AppUnifiedSidebarProps {
   sessions: SessionRecord[];
   activeSessionId: string | null;
   streamingSessionId: string | null;
+  streamingSessionIds?: ReadonlySet<string>;
   organization: ConversationOrganization;
   searchQuery: string;
   onSelectNavTab: (tab: AppNavTab) => void;
@@ -53,6 +60,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     sessions,
     activeSessionId,
     streamingSessionId,
+    streamingSessionIds,
     organization,
     searchQuery,
     onSelectNavTab,
@@ -84,6 +92,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       sessions={sessions}
       activeSessionId={activeSessionId}
       streamingSessionId={streamingSessionId}
+      streamingSessionIds={streamingSessionIds}
       organization={organization}
       searchQuery={searchQuery}
       onSelectNavTab={onSelectNavTab}
@@ -97,52 +106,92 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onOpenUsage={onOpenUsage}
       onOpenSettings={onOpenSettings}
       onRenameSession={async (id, title) => {
-        const updated = await window.veloom.sessions.rename(id, title);
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        try {
+          const updated = await window.veloom.sessions.rename(id, title);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        } catch (error) {
+          reportSidebarError("重命名对话", error);
+        }
       }}
       onTogglePin={async (id, pinned) => {
-        const updated = await window.veloom.sessions.setPinned(id, pinned);
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        try {
+          const updated = await window.veloom.sessions.setPinned(id, pinned);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        } catch (error) {
+          reportSidebarError(pinned ? "置顶对话" : "取消置顶", error);
+        }
       }}
       onToggleArchive={async (id, archived) => {
-        const updated = await window.veloom.sessions.setArchived(id, archived);
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        try {
+          const updated = await window.veloom.sessions.setArchived(id, archived);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        } catch (error) {
+          reportSidebarError(archived ? "归档对话" : "取消归档", error);
+        }
       }}
       onMoveToGroup={async (id, groupId) => {
-        const updated = await window.veloom.sessions.moveToGroup(id, groupId);
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        try {
+          const updated = await window.veloom.sessions.moveToGroup(id, groupId);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        } catch (error) {
+          reportSidebarError("移动分组", error);
+        }
       }}
       onDeleteSession={async (id) => {
-        await window.veloom.sessions.delete(id);
-        const fallbackId = sessions.find((s) => s.id !== id)?.id ?? null;
-        setSessions((prev) => prev.filter((s) => s.id !== id));
-        if (activeSessionId === id) setActiveSessionId(fallbackId);
+        try {
+          await window.veloom.sessions.delete(id);
+          const fallbackId = sessions.find((s) => s.id !== id)?.id ?? null;
+          setSessions((prev) => prev.filter((s) => s.id !== id));
+          if (activeSessionId === id) setActiveSessionId(fallbackId);
+        } catch (error) {
+          reportSidebarError("删除对话", error);
+        }
       }}
       onReorderSession={async (sourceId, targetId) => {
         if (!activeProjectId) return;
-        const list = await window.veloom.sessions.reorder(activeProjectId, sourceId, targetId);
-        setSessions(list);
+        try {
+          const list = await window.veloom.sessions.reorder(activeProjectId, sourceId, targetId);
+          setSessions(list);
+        } catch (error) {
+          reportSidebarError("调整对话顺序", error);
+        }
       }}
       onUpdateOrganization={async (patch) => {
         if (!activeProjectId) return;
-        const next = await window.veloom.sessions.updateOrganization(activeProjectId, patch);
-        setOrganization(next);
+        try {
+          const next = await window.veloom.sessions.updateOrganization(activeProjectId, patch);
+          setOrganization(next);
+        } catch (error) {
+          reportSidebarError("更新列表设置", error);
+        }
       }}
       onCreateGroup={async (name) => {
         if (!activeProjectId) return;
-        const next = await window.veloom.sessions.createGroup(activeProjectId, name);
-        setOrganization(next);
+        try {
+          const next = await window.veloom.sessions.createGroup(activeProjectId, name);
+          setOrganization(next);
+        } catch (error) {
+          reportSidebarError("创建分组", error);
+        }
       }}
       onRenameGroup={async (groupId, name) => {
         if (!activeProjectId) return;
-        const next = await window.veloom.sessions.renameGroup(activeProjectId, groupId, name);
-        setOrganization(next);
+        try {
+          const next = await window.veloom.sessions.renameGroup(activeProjectId, groupId, name);
+          setOrganization(next);
+        } catch (error) {
+          reportSidebarError("重命名分组", error);
+        }
       }}
       onRemoveGroup={async (groupId) => {
         if (!activeProjectId) return;
-        const next = await window.veloom.sessions.removeGroup(activeProjectId, groupId);
-        setOrganization(next);
-        await refreshSessions();
+        try {
+          const next = await window.veloom.sessions.removeGroup(activeProjectId, groupId);
+          setOrganization(next);
+          await refreshSessions();
+        } catch (error) {
+          reportSidebarError("删除分组", error);
+        }
       }}
     />
   );

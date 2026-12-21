@@ -1,16 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { shell } from "electron";
-import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
-import {
-  assertSafeArchiveDownloadUrl,
-  atomicReplaceSymlink,
-  safeExtractTarGzArchive,
-  safeExtractZipArchive,
-} from "./SafeArchiveExtract.js";
 import {
   CURATED_CLI_RECIPES,
   buildCuratedWithRegistryEnrichment,
@@ -21,7 +14,8 @@ import {
   readCachedAcpRegistry,
   stripAnsiAndControls,
   type DynamicCliAgentRecipe,
-} from "../../../packages/acp-gateway/src/Index.js";
+} from "@veloom/acp-gateway";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type {
   CliCatalogItem,
   CliCatalogResponse,
@@ -30,10 +24,36 @@ import type {
   CliInstallRequest,
   CliOverrideConfig,
   ProviderInfo,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
+import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import {
+  assertSafeArchiveDownloadUrl,
+  atomicReplaceSymlink,
+  safeExtractTarGzArchive,
+  safeExtractZipArchive,
+} from "./SafeArchiveExtract.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv, electronFetch } from "./MainRuntimeEnv.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
+
+const SAFE_CLI_PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const SAFE_PACKAGE_ARG_RE = /^[a-zA-Z0-9@][a-zA-Z0-9@._/:+-]{0,213}$/;
+
+export function assertSafeCliPackageArg(pkg: string, label: string): string {
+  const trimmed = pkg.trim();
+  if (!trimmed || trimmed.startsWith("-") || !SAFE_PACKAGE_ARG_RE.test(trimmed) || trimmed.includes("..")) {
+    throw new Error(`非法的 ${label} 包名：${pkg}`);
+  }
+  return trimmed;
+}
+
+export function assertSafeCliProviderId(providerId: string): string {
+  const trimmed = providerId.trim();
+  if (!SAFE_CLI_PROVIDER_ID_RE.test(trimmed)) {
+    throw new Error(`非法的 CLI 代理标识：${providerId}`);
+  }
+  return trimmed;
+}
 
 interface RunningInstall {
   child?: ChildProcess;
@@ -341,9 +361,9 @@ export class CliAgentInstaller {
       });
 
       if (option.kind === "npm_global" || option.kind === "npm_dir") {
-        const pkgs = [option.packageName, option.adapterPackage].filter((p): p is string =>
-          Boolean(p?.trim())
-        );
+        const pkgs = [option.packageName, option.adapterPackage]
+          .filter((p): p is string => Boolean(p?.trim()))
+          .map((p) => assertSafeCliPackageArg(p, "npm"));
         if (pkgs.length === 0) throw new Error("缺少 npm 包名");
         if (customDir) {
           await mkdir(customDir, { recursive: true });
@@ -385,9 +405,10 @@ export class CliAgentInstaller {
         }
         overridePatch.npxPackage = option.packageName;
       } else if (option.kind === "brew") {
+        const brewPkg = assertSafeCliPackageArg(option.packageName || providerId, "Homebrew");
         const brewArgs = option.commandPreview.includes("--cask")
-          ? ["install", "--cask", option.packageName || providerId]
-          : ["install", option.packageName || providerId];
+          ? ["install", "--cask", brewPkg]
+          : ["install", brewPkg];
         this.onEvent({
           providerId,
           phase: "installing",
@@ -445,13 +466,14 @@ export class CliAgentInstaller {
         }
       } else if (option.kind === "uvx") {
         if (!option.packageName) throw new Error("缺少 uvx 包名");
+        const uvPkg = assertSafeCliPackageArg(option.packageName, "uvx");
         this.onEvent({
           providerId,
           phase: "installing",
-          message: `正在执行 uv tool install ${option.packageName}…`,
+          message: `正在执行 uv tool install ${uvPkg}…`,
         });
-        await this.runSpawned(providerId, entry, "uv", ["tool", "install", option.packageName], env);
-        overridePatch.uvxPackage = option.packageName;
+        await this.runSpawned(providerId, entry, "uv", ["tool", "install", uvPkg], env);
+        overridePatch.uvxPackage = uvPkg;
       }
 
       if (entry.canceled) {
@@ -479,17 +501,18 @@ export class CliAgentInstaller {
     env: Record<string, string | undefined>,
     overridePatch: CliOverrideConfig
   ): Promise<void> {
+    const safeAdapterPkg = assertSafeCliPackageArg(adapterPackage, "npm");
     this.onEvent({
       providerId,
       phase: "adapter",
-      message: `正在补齐官方 ACP 适配器 ${adapterPackage}…`,
+      message: `正在补齐官方 ACP 适配器 ${safeAdapterPkg}…`,
     });
     try {
       await this.runSpawned(
         providerId,
         entry,
         "npm",
-        ["install", "-g", "--no-audit", "--no-fund", adapterPackage],
+        ["install", "-g", "--no-audit", "--no-fund", safeAdapterPkg],
         env
       );
     } catch {
@@ -500,7 +523,7 @@ export class CliAgentInstaller {
         providerId,
         entry,
         "npm",
-        ["install", "--prefix", fallbackDir, "--no-audit", "--no-fund", adapterPackage],
+        ["install", "--prefix", fallbackDir, "--no-audit", "--no-fund", safeAdapterPkg],
         env
       );
       overridePatch.installDir = fallbackDir;
@@ -514,10 +537,20 @@ export class CliAgentInstaller {
     linkIntoLocalBin: boolean,
     signal: AbortSignal
   ): Promise<string> {
-    const targetDir = join(baseTargetDir, providerId);
+    const safeProviderId = assertSafeCliProviderId(providerId);
+    const resolvedBase = resolve(baseTargetDir);
+    const targetDir = resolve(resolvedBase, safeProviderId);
+    if (!isContainedPath(targetDir, resolvedBase) || targetDir === resolvedBase) {
+      throw new Error(`安装目标目录越界：${safeProviderId}`);
+    }
     await mkdir(targetDir, { recursive: true });
+    const realBase = await realpath(resolvedBase);
+    const realTargetDir = await realpath(targetDir);
+    if (!isContainedPath(realTargetDir, realBase) || realTargetDir === realBase) {
+      throw new Error(`安装目标目录符号链接越界：${safeProviderId}`);
+    }
     this.onEvent({
-      providerId,
+      providerId: safeProviderId,
       phase: "installing",
       message: `正在下载官方预编译包…`,
     });
@@ -532,18 +565,23 @@ export class CliAgentInstaller {
       throw new Error("下载的预编译包内容异常（非二进制归档）");
     }
     const actualSha = createHash("sha256").update(buf).digest("hex").toLowerCase();
-    if (option.binarySha256) {
-      const expectedSha = option.binarySha256.trim().toLowerCase();
+    const expectedSha = option.binarySha256?.trim().toLowerCase() ?? "";
+    if (expectedSha) {
+      if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+        throw new Error("预编译包 SHA-256 摘要格式无效");
+      }
       if (actualSha !== expectedSha) {
         throw new Error(
           `SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`
         );
       }
       this.onEvent({
-        providerId,
+        providerId: safeProviderId,
         phase: "installing",
         logChunk: `SHA-256 校验通过 (${actualSha.slice(0, 16)}…)\n`,
       });
+    } else if (!getCuratedCliRecipe(safeProviderId)) {
+      throw new Error("动态注册表预编译包缺少 SHA-256 校验值，已拒绝安装以保障安全");
     }
 
     const urlPath = new URL(safeArchiveUrl).pathname.toLowerCase();
@@ -552,28 +590,40 @@ export class CliAgentInstaller {
       : urlPath.endsWith(".tar.gz") || urlPath.endsWith(".tgz")
         ? ".tar.gz"
         : "";
-    const archivePath = join(targetDir, `archive${archiveExt || ".bin"}`);
+    const archivePath = join(realTargetDir, `archive${archiveExt || ".bin"}`);
     await writeFile(archivePath, buf);
 
     this.onEvent({
-      providerId,
+      providerId: safeProviderId,
       phase: "installing",
       message: "正在解压并配置可执行文件…",
     });
 
     if (archiveExt === ".zip") {
-      await safeExtractZipArchive(archivePath, targetDir);
+      await safeExtractZipArchive(archivePath, realTargetDir);
       await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     } else if (archiveExt === ".tar.gz") {
-      await safeExtractTarGzArchive(archivePath, targetDir, { mergeIntoDest: true });
+      await safeExtractTarGzArchive(archivePath, realTargetDir, { mergeIntoDest: true });
       await unlink(archivePath).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
 
-    const cleanCmd = option.binaryCmd!.replace(/^\.\//, "");
-    const directCandidate = join(targetDir, cleanCmd);
+    const cleanCmd = option.binaryCmd!.trim().replace(/^\.\//, "");
+    if (
+      !cleanCmd ||
+      isAbsolute(cleanCmd) ||
+      cleanCmd.startsWith("\\") ||
+      /^[a-zA-Z]:/.test(cleanCmd) ||
+      cleanCmd.split(/[/\\]/).some((seg) => seg === ".." || seg === "")
+    ) {
+      throw new Error(`非法的预编译可执行路径：${option.binaryCmd}`);
+    }
+    const directCandidate = resolve(realTargetDir, cleanCmd);
+    if (!isContainedPath(directCandidate, realTargetDir)) {
+      throw new Error(`预编译可执行路径越界：${option.binaryCmd}`);
+    }
     let resolvedBin = (await this.isExistingFilePath(directCandidate))
       ? directCandidate
-      : await this.findFileByName(targetDir, basename(cleanCmd));
+      : await this.findFileByName(realTargetDir, basename(cleanCmd));
     if (!resolvedBin) {
       if (!archiveExt) {
         resolvedBin = archivePath;
@@ -581,16 +631,24 @@ export class CliAgentInstaller {
         throw new Error(`解压后未找到可执行文件：${cleanCmd}`);
       }
     }
-    await chmod(resolvedBin, 0o755).catch(() => {});
+    const realResolvedBin = await realpath(resolvedBin);
+    if (!isContainedPath(realResolvedBin, realTargetDir)) {
+      throw new Error(`可执行文件符号链接越界：${option.binaryCmd}`);
+    }
+    const safeBinName = basename(realResolvedBin);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(safeBinName)) {
+      throw new Error(`非法的预编译可执行文件名：${safeBinName}`);
+    }
+    await chmod(realResolvedBin, 0o755).catch(() => {});
 
     if (linkIntoLocalBin) {
       const localBinDir = join(homedir(), ".local", "bin");
       await mkdir(localBinDir, { recursive: true }).catch(() => {});
-      const linkPath = join(localBinDir, basename(resolvedBin));
-      await atomicReplaceSymlink(resolvedBin, linkPath);
+      const linkPath = join(localBinDir, safeBinName);
+      await atomicReplaceSymlink(realResolvedBin, linkPath);
     }
 
-    return resolvedBin;
+    return realResolvedBin;
   }
 
   private async isExistingFilePath(filePath: string): Promise<boolean> {

@@ -114,53 +114,61 @@ export function PluginsWorkbenchDialogs({
     e.preventDefault();
     const cleanName = newMcpName.trim();
     if (!cleanName) return;
-    const id = crypto.randomUUID();
-    await window.veloom.extensions.upsertMcpServer({
-      id,
-      name: cleanName,
-      transport: newMcpTransport,
-      url: newMcpTransport === "http" ? newMcpUrl.trim() : undefined,
-      headers: newMcpTransport === "http" ? parseKeyValueLines(newMcpHeaders, ":") : undefined,
-      command: newMcpTransport === "stdio" ? newMcpCommand.trim() : undefined,
-      args: newMcpTransport === "stdio" ? readArgs(newMcpArgs) : undefined,
-      env: newMcpTransport === "stdio" ? parseKeyValueLines(newMcpEnv, "=") : undefined,
-      enabled: true,
-    });
-    onMcpModalOpenChange(false);
-    setNewMcpName("");
-    setNewMcpUrl("");
-    setNewMcpHeaders("");
-    setNewMcpCommand("");
-    setNewMcpArgs("");
-    setNewMcpEnv("");
-    await onReloadExtensions();
-    showNotice(`已新增 MCP 服务「${cleanName}」。`);
+    try {
+      const id = crypto.randomUUID();
+      await window.veloom.extensions.upsertMcpServer({
+        id,
+        name: cleanName,
+        transport: newMcpTransport,
+        url: newMcpTransport === "http" ? newMcpUrl.trim() : undefined,
+        headers: newMcpTransport === "http" ? parseKeyValueLines(newMcpHeaders, ":") : undefined,
+        command: newMcpTransport === "stdio" ? newMcpCommand.trim() : undefined,
+        args: newMcpTransport === "stdio" ? readArgs(newMcpArgs) : undefined,
+        env: newMcpTransport === "stdio" ? parseKeyValueLines(newMcpEnv, "=") : undefined,
+        enabled: true,
+      });
+      onMcpModalOpenChange(false);
+      setNewMcpName("");
+      setNewMcpUrl("");
+      setNewMcpHeaders("");
+      setNewMcpCommand("");
+      setNewMcpArgs("");
+      setNewMcpEnv("");
+      await onReloadExtensions();
+      showNotice(`已新增 MCP 服务「${cleanName}」。`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "新增 MCP 服务失败", "error");
+    }
   }
 
   async function handleCreateCliModal(e: React.FormEvent) {
     e.preventDefault();
     if (!newCliName.trim() || !newCliCommand.trim()) return;
-    const res = await window.veloom.extensions.createCliPlugin({
-      name: newCliName.trim(),
-      command: newCliCommand.trim(),
-      versionArgs: readArgs(newCliVersionArgs),
-      description: newCliDesc.trim() || `本机 CLI 工具（${newCliCommand.trim()}）`,
-      instructions: newCliInstructions.trim() || undefined,
-    });
-    if (!res.ok) {
-      showNotice(res.error || "登记本机 CLI 失败", "error");
-      return;
+    try {
+      const res = await window.veloom.extensions.createCliPlugin({
+        name: newCliName.trim(),
+        command: newCliCommand.trim(),
+        versionArgs: readArgs(newCliVersionArgs),
+        description: newCliDesc.trim() || `本机 CLI 工具（${newCliCommand.trim()}）`,
+        instructions: newCliInstructions.trim() || undefined,
+      });
+      if (!res.ok) {
+        showNotice(res.error || "登记本机 CLI 失败", "error");
+        return;
+      }
+      const createdName = newCliName.trim();
+      onCliModalOpenChange(false);
+      setNewCliName("");
+      setNewCliCommand("");
+      setNewCliVersionArgs('["--version"]');
+      setNewCliDesc("");
+      setNewCliInstructions("");
+      setNewCliProbe(null);
+      await onReloadExtensions();
+      showNotice(`已登记本机 CLI 插件「${createdName}」。`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "登记本机 CLI 失败", "error");
     }
-    const createdName = newCliName.trim();
-    onCliModalOpenChange(false);
-    setNewCliName("");
-    setNewCliCommand("");
-    setNewCliVersionArgs('["--version"]');
-    setNewCliDesc("");
-    setNewCliInstructions("");
-    setNewCliProbe(null);
-    await onReloadExtensions();
-    showNotice(`已登记本机 CLI 插件「${createdName}」。`);
   }
 
   return (

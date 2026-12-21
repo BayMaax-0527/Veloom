@@ -103,6 +103,13 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2023",
     chunkSizeWarningLimit: 900,
+    modulePreload: {
+      resolveDependencies: (_filename, deps) =>
+        deps.filter(
+          (dep) =>
+            !dep.includes("vendor-flow") && !dep.includes("vendor-pdf") && !dep.includes("vendor-terminal")
+        ),
+    },
     rollupOptions: {
       output: {
         manualChunks: resolveManualChunk,

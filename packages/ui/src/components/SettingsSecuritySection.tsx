@@ -98,6 +98,7 @@ function detectSecurityPreset(policy: PermissionPolicy | null): SecurityPresetId
 }
 
 interface SettingsSecuritySectionProps {
+  loomiName?: string;
   onOpenLoomi?: () => void;
   onNotice: (message: string | null) => void;
 }
@@ -195,7 +196,11 @@ function RuleTagEditor({
   );
 }
 
-export function SettingsSecuritySection({ onOpenLoomi, onNotice }: SettingsSecuritySectionProps) {
+export function SettingsSecuritySection({
+  loomiName = "Loomi",
+  onOpenLoomi,
+  onNotice,
+}: SettingsSecuritySectionProps) {
   const [policy, setPolicy] = useState<PermissionPolicy | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -540,11 +545,13 @@ export function SettingsSecuritySection({ onOpenLoomi, onNotice }: SettingsSecur
           {onOpenLoomi && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">Loomi 外发保护与草稿边界</div>
-                <p>控制是否完全禁止 Loomi 外发消息和邮件，可在「Loomi」页面集中调整</p>
+                <div className="vl-setting-label">{loomiName} 外发保护与草稿边界</div>
+                <p>
+                  控制是否完全禁止 {loomiName} 外发消息和邮件，可在「{loomiName}」页面集中调整
+                </p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenLoomi}>
-                <span>前往 Loomi 设置</span>
+                <span>前往 {loomiName} 设置</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>

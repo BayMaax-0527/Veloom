@@ -44,7 +44,14 @@ export function isAllowedMainWindowUrl(
       if (allowedEntryFileUrl) {
         try {
           const expected = new URL(allowedEntryFileUrl);
-          return expected.protocol === "file:" && parsed.pathname === expected.pathname;
+          if (expected.protocol !== "file:") return false;
+          const isWinFilePath =
+            process.platform === "win32" ||
+            /^\/[A-Za-z]:\//.test(parsed.pathname) ||
+            /^\/[A-Za-z]:\//.test(expected.pathname);
+          return isWinFilePath
+            ? parsed.pathname.toLowerCase() === expected.pathname.toLowerCase()
+            : parsed.pathname === expected.pathname;
         } catch {
           return false;
         }

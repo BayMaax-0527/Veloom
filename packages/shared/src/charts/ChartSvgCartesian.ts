@@ -231,10 +231,22 @@ export function renderCartesianChartBody(
       `<text x="${padL + plotW / 2}" y="${height - 5}" fill="${paint.muted}" font-size="10.5" text-anchor="middle">${escapeSvgXml(xTitle)}</text>`
     );
 
+    const scatterRampVals =
+      definition.colorMeaning === "magnitude" || definition.colorMeaning === "deviation"
+        ? validPts.flatMap((r) => (typeof r.colorValue === "number" ? [r.colorValue] : []))
+        : [];
+    const scatterRamp = scatterRampVals.length
+      ? chartColorScale(
+          [Math.min(...scatterRampVals), Math.max(...scatterRampVals)],
+          definition.colorMeaning === "deviation" ? definition.center : undefined,
+          scheme
+        )
+      : undefined;
+
     validPts.forEach((pt, idx) => {
       const px = sx(pt.xNumeric!);
       const py = sy(pt.y!);
-      const col = pickRowColor(pt);
+      const col = pickRowColor(pt, scatterRamp);
       const shape = markers[pt.category] ?? "circle";
       els.push(renderSvgMarkerShape(shape, px, py, 5.2, col, paint.surface, 1.5, 0.9));
       const xFormatted = chartRichNumberFormat(

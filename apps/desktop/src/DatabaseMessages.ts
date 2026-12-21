@@ -63,7 +63,15 @@ export function getMessageAttachmentsForPromptRow(
   if (!items.some((item) => item.kind === "image" && !item.dataBase64)) return items;
   const row = db.prepare("SELECT image_payloads_json FROM messages WHERE id = ?").get(message.id);
   if (typeof row?.image_payloads_json !== "string") return items;
-  const large: Record<number, string> = JSON.parse(row.image_payloads_json);
+  let large: Record<number, string> = {};
+  try {
+    const parsed = JSON.parse(row.image_payloads_json) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      large = parsed as Record<number, string>;
+    }
+  } catch {
+    return items;
+  }
   return items.map((item, i) => (typeof large[i] === "string" ? { ...item, dataBase64: large[i] } : item));
 }
 
@@ -152,6 +160,15 @@ export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRe
     } catch {
       attachments = undefined;
     }
+    let toolCalls: ToolCallItem[] = [];
+    try {
+      const parsed = JSON.parse((r.tool_calls_json as string) || "[]") as ToolCallItem[];
+      if (Array.isArray(parsed)) {
+        toolCalls = parsed;
+      }
+    } catch {
+      toolCalls = [];
+    }
     return {
       id: r.id as string,
       originMessageId: r.origin_message_id ?? undefined,
@@ -159,7 +176,7 @@ export function listMessagesRows(db: DatabaseSync, sessionId: string): MessageRe
       role: r.role as MessageRecord["role"],
       content: (r.content as string) ?? "",
       thought: (r.thought as string) ?? "",
-      toolCalls: JSON.parse((r.tool_calls_json as string) || "[]") as ToolCallItem[],
+      toolCalls,
       blocks,
       attachments,
       providerId: (r.provider_id as ProviderId | null) ?? null,
@@ -306,14 +323,16 @@ export function searchMessagesRows(
   };
 
   let hits: MessageSearchHit[] = [];
+  let ftsHandled = false;
   if (fts.available && (!fts.usesTrigram || trimmed.length >= 3)) {
     try {
       hits = findMatches(true);
+      ftsHandled = fts.usesTrigram && trimmed.length >= 3;
     } catch {
       // A database without a working FTS index can still use literal substring matching.
     }
   }
-  if (hits.length >= limit) return hits;
+  if (ftsHandled || hits.length >= limit) return hits;
   const indexedSessions = new Set(hits.map((hit) => hit.sessionId));
   const additional = findMatches(false).filter((hit) => !indexedSessions.has(hit.sessionId));
   return hits
@@ -347,6 +366,22 @@ export function replaceSessionMessagesWithCompactionRows(
       const splitIdx = Math.max(0, all.length - keepCount);
       toRemove = all.slice(0, splitIdx);
       kept = all.slice(splitIdx);
+    }
+
+    if (toRemove.length === 0) {
+      return {
+        compactedCount: 0,
+        summaryMessage: all[0] ?? {
+          id: "",
+          sessionId,
+          role: "system",
+          content: "",
+          thought: "",
+          toolCalls: [],
+          providerId: null,
+          createdAt: new Date().toISOString(),
+        },
+      };
     }
 
     const delStmt = db.prepare("DELETE FROM messages WHERE id = ?");

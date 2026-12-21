@@ -162,15 +162,32 @@ async function dispatchRpc(msg) {
       });
     }
   } catch (err) {
-    sendMessage({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        isError: true,
-        content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
-      },
-    });
+    const message = err instanceof Error ? err.message : String(err);
+    if (method === "tools/call") {
+      sendMessage({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: message }],
+        },
+      });
+    } else {
+      sendMessage({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32603, message },
+      });
+    }
   }
+}
+
+function sendParseError() {
+  sendMessage({
+    jsonrpc: "2.0",
+    id: null,
+    error: { code: -32700, message: "Parse error: invalid JSON" },
+  });
 }
 
 function drainBuffer() {
@@ -188,14 +205,14 @@ function drainBuffer() {
       if (readBuf.length < frameEnd) return;
       const body = readBuf.subarray(sepIdx + 4, frameEnd).toString("utf8");
       readBuf = readBuf.subarray(frameEnd);
-      try { void dispatchRpc(JSON.parse(body)); } catch {}
+      try { void dispatchRpc(JSON.parse(body)); } catch { sendParseError(); }
     } else {
       const nlIdx = readBuf.indexOf(0x0a);
       if (nlIdx < 0) return;
       const line = readBuf.subarray(0, nlIdx).toString("utf8").trim();
       readBuf = readBuf.subarray(nlIdx + 1);
       if (!line) continue;
-      try { void dispatchRpc(JSON.parse(line)); } catch {}
+      try { void dispatchRpc(JSON.parse(line)); } catch { sendParseError(); }
     }
   }
 }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -49,9 +49,14 @@ function resolveFallbackLockDir(): string {
 
 function resolveStableLockDirCandidates(): string[] {
   const candidates: string[] = [];
+  const explicit = process.env.VELOOM_LOCK_DIR?.trim();
+  if (explicit) candidates.push(explicit);
   try {
     const osHome = userInfo().homedir;
-    if (osHome) candidates.push(join(osHome, ".veloom", "locks"));
+    if (osHome) {
+      const c = join(osHome, ".veloom", "locks");
+      if (!candidates.includes(c)) candidates.push(c);
+    }
   } catch {
     // Ignore user database lookup error.
   }
@@ -60,13 +65,32 @@ function resolveStableLockDirCandidates(): string[] {
     const candidate = join(envHome, ".veloom", "locks");
     if (!candidates.includes(candidate)) candidates.push(candidate);
   }
-  candidates.push(resolveFallbackLockDir());
+  const fallback = resolveFallbackLockDir();
+  if (!candidates.includes(fallback)) candidates.push(fallback);
   return candidates;
+}
+
+async function ensureVerifiedLockDir(candidate: string): Promise<void> {
+  await mkdir(candidate, { recursive: true, mode: 0o700 });
+  const info = await lstat(candidate);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    const err = new Error(`锁目录不安全（非真实目录）：${candidate}`) as NodeJS.ErrnoException;
+    err.code = "EPERM";
+    throw err;
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    const uid = process.getuid();
+    if (typeof info.uid === "number" && info.uid !== uid) {
+      const err = new Error(`锁目录属主不匹配：${candidate}`) as NodeJS.ErrnoException;
+      err.code = "EPERM";
+      throw err;
+    }
+  }
 }
 
 /**
  * Cross-process advisory lock keyed by canonical target path, stored under the user's
- * stable lock directory (~/.veloom/locks, or TMPDIR-independent /tmp/veloom-locks-<uid>
+ * stable lock directory (~/.veloom/locks, or verified TMPDIR-independent /tmp/veloom-locks-<uid>
  * when ~/.veloom is sandboxed) so stripped-env MCP child processes share the exact
  * same lock file while user project/git folders are never polluted.
  */
@@ -75,7 +99,7 @@ export async function withPathWriteLock<T>(canonicalPath: string, write: () => P
   let lastErr: unknown;
   for (const candidate of resolveStableLockDirCandidates()) {
     try {
-      await mkdir(candidate, { recursive: true, mode: 0o700 });
+      await ensureVerifiedLockDir(candidate);
       lockDir = candidate;
       lastErr = undefined;
       break;

@@ -449,15 +449,44 @@ export function buildCuratedWithRegistryEnrichment(
   const curatedIconUrls = new Map<string, string>();
   const dynamicRecipes: DynamicCliAgentRecipe[] = [];
 
+  const isSafeRegistryId = (id: string) => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id);
+  const isSafePackageSpec = (pkg: string) => {
+    const trimmed = pkg.trim();
+    if (!trimmed || trimmed.startsWith("-") || trimmed.length > 214) return false;
+    return /^[a-zA-Z0-9@][a-zA-Z0-9@._/:+-]*$/.test(trimmed) && !trimmed.includes("..");
+  };
+  const isSafeBinaryCmd = (cmd: string) => {
+    const clean = cmd.trim().replace(/^\.\//, "");
+    if (!clean || clean.startsWith("/") || clean.startsWith("\\") || /^[a-zA-Z]:/.test(clean)) return false;
+    return !clean.split(/[/\\]/).some((seg) => seg === ".." || seg === "");
+  };
+  const isSafeHttpsUrl = (url: string) => {
+    try {
+      return new URL(url).protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+
   for (const agent of registryAgents) {
     if (!agent || typeof agent.id !== "string" || !agent.id.trim()) continue;
     const rawId = agent.id.trim();
+    if (!isSafeRegistryId(rawId)) continue;
     if (RETIRED_ACP_REGISTRY_IDS.has(rawId.toLowerCase())) continue;
     const matchedCuratedId = aliasToCuratedId.get(rawId.toLowerCase());
     const isLegacyEntry = isLegacyOrArchivedRegistryAgent(agent);
-    const binTarget = agent.distribution?.binary?.[platformKey];
-    const npxSpec = agent.distribution?.npx;
-    const uvxSpec = agent.distribution?.uvx;
+    const rawBinTarget = agent.distribution?.binary?.[platformKey];
+    const binTarget =
+      rawBinTarget?.archive &&
+      rawBinTarget?.cmd &&
+      isSafeHttpsUrl(rawBinTarget.archive) &&
+      isSafeBinaryCmd(rawBinTarget.cmd)
+        ? rawBinTarget
+        : undefined;
+    const rawNpxSpec = agent.distribution?.npx;
+    const npxSpec = rawNpxSpec?.package && isSafePackageSpec(rawNpxSpec.package) ? rawNpxSpec : undefined;
+    const rawUvxSpec = agent.distribution?.uvx;
+    const uvxSpec = rawUvxSpec?.package && isSafePackageSpec(rawUvxSpec.package) ? rawUvxSpec : undefined;
     const iconUrl = sanitizeRegistryIconUrl(agent.icon);
 
     if (matchedCuratedId) {
@@ -496,15 +525,17 @@ export function buildCuratedWithRegistryEnrichment(
     const installOptions: CliInstallOption[] = [];
     if (npxSpec?.package) {
       const pkgBase = stripNpmPackageVersion(npxSpec.package);
-      installOptions.push({
-        id: `${rawId}-npm`,
-        label: "npm 官方包（推荐）",
-        kind: "npm_global",
-        commandPreview: `npm install -g ${pkgBase}`,
-        supportsCustomDir: true,
-        defaultSelected: true,
-        packageName: pkgBase,
-      });
+      if (isSafePackageSpec(pkgBase)) {
+        installOptions.push({
+          id: `${rawId}-npm`,
+          label: "npm 官方包（推荐）",
+          kind: "npm_global",
+          commandPreview: `npm install -g ${pkgBase}`,
+          supportsCustomDir: true,
+          defaultSelected: true,
+          packageName: pkgBase,
+        });
+      }
     }
     if (binTarget?.archive && binTarget?.cmd) {
       installOptions.push({

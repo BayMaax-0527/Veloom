@@ -19,6 +19,7 @@ export interface SpaceFileMutationsInput {
   moving: boolean;
   selectedPaths: string[];
   hiddenPaths: Set<string>;
+  knownEntries?: ReadonlyArray<FileEntry>;
   setCreateModal: (v: "folder" | "markdown" | "mindmap" | null) => void;
   setCreateName: (v: string) => void;
   setRenameTarget: (v: FileEntry | null) => void;
@@ -48,6 +49,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     moving,
     selectedPaths,
     hiddenPaths,
+    knownEntries,
     setCreateModal,
     setCreateName,
     setRenameTarget,
@@ -196,8 +198,16 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
       // Remove completed sources before broadcasting the new paths to selection listeners.
       clearSelected(new Set(res.moved.map((item) => item.from)));
-      for (const { from, to } of res.moved)
-        publishProjectPathChange({ root: projectRoot, from, to, directory: true });
+      const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
+      for (const { from, to } of res.moved) {
+        const entry = entryByPath.get(from);
+        publishProjectPathChange({
+          root: projectRoot,
+          from,
+          to,
+          directory: entry ? entry.isDirectory : true,
+        });
+      }
       if (res.error) {
         const destinations = res.moved.map((item) => item.to.slice(projectRoot.length + 1)).join("、");
         setStatusMessage(`已移动 ${res.moved.length} 项（${destinations}）。其余项目移动中断：${res.error}`);

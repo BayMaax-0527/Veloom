@@ -67,13 +67,14 @@ async function pinnedDirectBinaryGet(
     const isHttps = targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
     const family = isIP(pinnedAddress) === 6 ? 6 : 4;
+    const sniHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
     const req = reqFn(
       targetUrl,
       {
         method: "GET",
         headers,
         family,
-        ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
+        ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
         lookup: ((
           _hostname: string,
           opts: { all?: boolean } | number | undefined,
@@ -94,7 +95,7 @@ async function pinnedDirectBinaryGet(
           if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
           else if (typeof v === "string") respHeaders.set(k, v);
         }
-        if (status >= 300 && status < 400) {
+        if (status < 200 || status >= 300) {
           res.resume();
           resolve({ status, headers: respHeaders, body: Buffer.alloc(0) });
           return;

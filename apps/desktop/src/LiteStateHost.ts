@@ -12,7 +12,9 @@ import {
   unique,
 } from "@veloom/context-loom/core/Contracts";
 import { CoreDatabase } from "@veloom/context-loom/core/Database";
+import { publicEntry } from "@veloom/context-loom/core/Delivery";
 import { deliveryGuards, restoreDeliveryGuards } from "@veloom/context-loom/core/DeliveryGuards";
+import { forgetInTransaction, sourceImpact, type ClearImpact } from "@veloom/context-loom/core/Forget";
 import { verifiedModels } from "@veloom/context-loom/core/ModelScope";
 import {
   controlPulse,
@@ -104,12 +106,26 @@ export class LiteStateHost {
 
   private retiredDeliveries(): DeliveryReceipt[] {
     const list: DeliveryReceipt[] = [];
+    const cutoff = Date.now() - 31 * DAY_MS;
     for (const row of this.db.sql.prepare("SELECT value FROM meta WHERE id GLOB 'delivery:*'").all()) {
       try {
-        const parsed = JSON.parse(String(row.value)) as DeliveryReceipt;
-        if (parsed && typeof parsed.ticket === "string" && typeof parsed.status === "string") {
-          list.push(parsed);
+        const parsed = JSON.parse(String(row.value)) as Partial<Parameters<typeof publicEntry>[0]>;
+        if (!parsed || typeof parsed.ticket !== "string" || typeof parsed.status !== "string") {
+          continue;
         }
+        const updatedAtMs = typeof parsed.updatedAt === "string" ? Date.parse(parsed.updatedAt) : NaN;
+        if (Number.isFinite(updatedAtMs) && updatedAtMs < cutoff) continue;
+        const normalized = {
+          ...parsed,
+          ticket: parsed.ticket,
+          status: parsed.status,
+          kind: parsed.kind ?? "draft",
+          item: parsed.item ?? { id: "", revision: 0, proposal: "" },
+          notBefore: parsed.notBefore ?? "",
+          expiresAt: parsed.expiresAt ?? "",
+          updatedAt: parsed.updatedAt ?? "",
+        } as Parameters<typeof publicEntry>[0];
+        list.push(publicEntry(normalized));
       } catch {
         /* ignore malformed legacy row */
       }
@@ -156,8 +172,12 @@ export class LiteStateHost {
           this.db.set("auth", { ...next, revision: old.revision + 1 });
           resetPulse(this.db, Date.now(), old);
         }
+        return "已恢复备份中的记忆，保留本机已有记录。历史内容可检索、供推演参考。外部访问和执行仍需有效授权。";
       }
-      return "已恢复备份中的记忆，保留本机已有记录。历史内容可检索、供推演参考。外部访问和执行仍需有效授权。";
+      const hadLegacyMatters = (data.entries?.length ?? 0) > 0 || (data.library?.length ?? 0) > 0;
+      return hadLegacyMatters
+        ? "该备份来自旧版脉络格式，不含精简版脉络快照：已恢复待办与防重复执行记录，保留本机当前脉络状态与授权；旧版历史事项未导入。"
+        : "已恢复备份中的待办与安全防重记录，保留本机当前脉络授权与状态。";
     });
   }
 
@@ -247,42 +267,20 @@ export class LiteStateHost {
       case "impact": {
         const sources = args[0] as string[];
         const revision = args[1] as number;
-        const auth = this.db.auth;
-        check(auth.revision === revision, "该来源的授权已改变");
-        return {
-          revision,
-          sources,
-          originals: 0,
-          matters: 0,
-          versions: 0,
-          notes: 0,
-          withheld: 0,
-          library: { documents: 0, versions: 0, withheld: { documents: 0, versions: 0 } },
-          seal: hash("lite-impact", auth, sources),
-        } as Awaited<ReturnType<WireApi[K]>>;
+        const saveTo = args[2] as string | undefined;
+        const expectedSeal = args[3] as string | undefined;
+        return sourceImpact(this.db, sources, revision, saveTo, expectedSeal) as Awaited<
+          ReturnType<WireApi[K]>
+        >;
       }
       case "forget": {
         const next = args[0] as Authorization;
-        const impact = args[1] as { revision: number; sources: string[]; seal: string };
+        const impact = args[1] as ClearImpact;
         const now = Date.now();
         this.db.tx(() => {
           const old = this.db.auth;
-          check(
-            old.revision === impact.revision && hash("lite-impact", old, impact.sources) === impact.seal,
-            "确认期间资料已有变化，请重新检查"
-          );
           const removed = old.bindings.filter((b) => impact.sources.includes(b.source));
-          const first = removed[0];
-          if (first) {
-            const cid = clearIdentity(first);
-            this.db.set(CLEAR_PREFIX + cid, { at: now, until: now + 30 * DAY_MS });
-            if (first.category === "cli" || first.category === "mcp") {
-              this.db.set("taskClearedAt:" + cid, now);
-            }
-            if (first.category === "capture") {
-              this.db.set("captureClearedAt", now);
-            }
-          }
+          forgetInTransaction(this.db, removed, impact, now);
           const models = verifiedModels(next);
           this.db.set("auth", {
             selection: selectionSchema.parse(next.selection),

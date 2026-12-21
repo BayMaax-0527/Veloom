@@ -141,7 +141,12 @@ async function cachedBlocks(file: SearchFile): Promise<SearchBlock[]> {
     const info = await stat(file.path);
     if (!info.isFile() || !info.size || info.size > MAX_INDEXABLE_BYTES) return [];
     const existing = textCache.get(file.path);
-    if (existing?.mtimeMs === info.mtimeMs && existing.size === info.size) return existing.blocks;
+    if (existing?.mtimeMs === info.mtimeMs && existing.size === info.size) {
+      // Refresh insertion order for true LRU eviction.
+      textCache.delete(file.path);
+      textCache.set(file.path, existing);
+      return existing.blocks;
+    }
     const blocks = await readBlocks(file);
     const weight = blocks.reduce((sum, block) => sum + 160 + block.text.length * 2, 0);
     const replaced = textCache.get(file.path);

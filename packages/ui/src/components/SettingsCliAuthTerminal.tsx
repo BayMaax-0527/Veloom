@@ -5,8 +5,13 @@ import { useEffect, useRef } from "react";
 import "../styles/vendor/VendorXterm.css";
 import styles from "./SettingsCliAuthTerminal.module.css";
 
+interface SettingsCliAuthTerminalChunk {
+  id: number;
+  data: string;
+}
+
 interface SettingsCliAuthTerminalProps {
-  chunks: readonly string[];
+  chunks: readonly SettingsCliAuthTerminalChunk[];
   active: boolean;
   onData: (data: string) => void;
   onResize: (cols: number, rows: number) => void;
@@ -35,7 +40,7 @@ export default function SettingsCliAuthTerminal({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const writtenCountRef = useRef(0);
+  const lastWrittenIdRef = useRef(0);
   const onDataRef = useRef(onData);
   const onResizeRef = useRef(onResize);
   onDataRef.current = onData;
@@ -58,7 +63,7 @@ export default function SettingsCliAuthTerminal({
     term.open(host);
     termRef.current = term;
     fitRef.current = fit;
-    writtenCountRef.current = 0;
+    lastWrittenIdRef.current = 0;
 
     const syncSize = () => {
       if (host.clientWidth < 40 || host.clientHeight < 40) return;
@@ -100,22 +105,30 @@ export default function SettingsCliAuthTerminal({
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
-      writtenCountRef.current = 0;
+      lastWrittenIdRef.current = 0;
     };
   }, []);
 
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    if (chunks.length < writtenCountRef.current) {
+    if (chunks.length === 0) {
+      if (lastWrittenIdRef.current > 0) {
+        term.reset();
+        lastWrittenIdRef.current = 0;
+      }
+      return;
+    }
+    const lastChunk = chunks[chunks.length - 1];
+    if (lastChunk && lastChunk.id < lastWrittenIdRef.current) {
       term.reset();
-      writtenCountRef.current = 0;
+      lastWrittenIdRef.current = 0;
     }
-    for (let i = writtenCountRef.current; i < chunks.length; i += 1) {
-      const chunk = chunks[i];
-      if (chunk) term.write(chunk);
+    for (const chunk of chunks) {
+      if (chunk.id <= lastWrittenIdRef.current) continue;
+      if (chunk.data) term.write(chunk.data);
+      lastWrittenIdRef.current = chunk.id;
     }
-    writtenCountRef.current = chunks.length;
   }, [chunks]);
 
   useEffect(() => {

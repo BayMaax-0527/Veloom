@@ -1,6 +1,4 @@
-import { scheduleBlockReason } from "./TaskPermissions.js";
 import { randomUUID } from "node:crypto";
-
 import type * as acp from "@agentclientprotocol/sdk";
 import {
   AcpGatewaySession,
@@ -8,22 +6,19 @@ import {
   extractApiProfileId,
   extractProviderConfigState,
   isApiProviderId,
-} from "../../../packages/acp-gateway/src/Index.js";
-import { projectCanvasFile } from "../../../packages/shared/src/CanvasState.js";
-import type {
-  ProviderConfigState,
-  ProviderId,
-  ScheduledTaskRecord,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/acp-gateway";
+import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
+import type { ProviderConfigState, ProviderId, ScheduledTaskRecord } from "@veloom/shared/Types.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
-import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import {
   emptyProviderConfig,
   engineSpawnEnv,
-  type MainRuntime,
   type LiveSessionEntry,
+  type MainRuntime,
 } from "./MainRuntime.js";
+import { detectNativeCuaFromHandshake, recordNativeCuaSignal } from "./NativeCuaDetector.js";
 import { mergeInteractiveMcpServersWithOfficialPrecedence } from "./StdioMcpPathResolver.js";
+import { scheduleBlockReason } from "./TaskPermissions.js";
 
 export async function buildMcpServersForSession(
   rt: MainRuntime,
@@ -33,11 +28,15 @@ export async function buildMcpServersForSession(
   vendorLaunch?: {
     extraMcpServers?: acp.McpServer[];
     authorizationFile?: string;
+    loomToolsEnabled?: boolean;
   }
 ): Promise<acp.McpServer[]> {
-  const taskOfficeWrites = Boolean(
-    task?.permissions.nativeAgent && task.permissions.projectWrites && !scheduleBlockReason(task)
-  );
+  const taskNativeAllowed = Boolean(task?.permissions.nativeAgent && !scheduleBlockReason(task));
+  const taskOfficeWrites = Boolean(taskNativeAllowed && task?.permissions.projectWrites);
+  const loomToolsEnabled =
+    vendorLaunch?.loomToolsEnabled !== undefined
+      ? Boolean(vendorLaunch.loomToolsEnabled && officeApprovalEndpoint)
+      : Boolean(officeApprovalEndpoint);
   const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
   const workspaceEnv = [
     { name: "ELECTRON_RUN_AS_NODE", value: "1" },
@@ -48,7 +47,7 @@ export async function buildMcpServersForSession(
       value: taskOfficeWrites ? "task" : officeApprovalEndpoint && !task ? "interactive" : "disabled",
     },
     { name: "VELOOM_OFFICE_APPROVAL_SOCKET", value: officeApprovalEndpoint ?? "" },
-    { name: "VELOOM_LOOM_TOOLS", value: officeApprovalEndpoint ? (task ? "read" : "chat") : "" },
+    { name: "VELOOM_LOOM_TOOLS", value: loomToolsEnabled ? (task ? "read" : "chat") : "" },
     {
       name: "VELOOM_CANVAS_STATE_FILE",
       value:
@@ -74,7 +73,7 @@ export async function buildMcpServersForSession(
       : []),
   ];
   const baseServers: acp.McpServer[] =
-    !task || taskOfficeWrites || !!officeApprovalEndpoint
+    !task || taskNativeAllowed || !!officeApprovalEndpoint
       ? [
           {
             name: task ? `veloom-ws-${randomUUID().slice(0, 12)}` : "veloom-workspace",

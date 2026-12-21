@@ -287,6 +287,11 @@ export async function handleProduct(
     await current();
     const bytes = await readFile(file);
     check(createHash("sha256").update(bytes).digest("hex") === digest, "文件已变化，请重新打开");
+    const existing = await lstat(choice.filePath).catch(() => null);
+    if (existing) {
+      check(existing.isFile() && !existing.isSymbolicLink(), "目标路径不是可覆盖的普通文件");
+      await shell.trashItem(choice.filePath);
+    }
     await writeFile(choice.filePath, bytes, { flag: "wx", mode: 0o600 });
   }
 }

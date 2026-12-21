@@ -1,11 +1,27 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, symlink } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import JSZip from "jszip";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 
 const execFileAsync = promisify(execFile);
+const MAX_ARCHIVE_ENTRIES = 10_000;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
 
 /**
  * Validates that an archive download URL uses HTTPS (allowing loopback HTTP only when
@@ -47,9 +63,15 @@ function assertCleanEntryPath(rawEntry: string): void {
 
 async function verifyExtractedTreeNoSymlinkEscape(rootDir: string): Promise<void> {
   const realRoot = await realpath(rootDir);
+  let entryCount = 0;
+  let totalBytes = 0;
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
+      entryCount += 1;
+      if (entryCount > MAX_ARCHIVE_ENTRIES) {
+        throw new Error(`安全拦截：压缩包解压条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
+      }
       const full = join(dir, entry.name);
       const info = await lstat(full);
       if (info.isSymbolicLink()) {
@@ -65,6 +87,12 @@ async function verifyExtractedTreeNoSymlinkEscape(rootDir: string): Promise<void
       }
       if (!info.isFile() && !info.isDirectory()) {
         throw new Error(`安全拦截：压缩包包含非常规特殊文件条目（${entry.name}）`);
+      }
+      if (info.isFile()) {
+        totalBytes += info.size;
+        if (totalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+          throw new Error("安全拦截：压缩包解压总体积超过 512 MB 上限");
+        }
       }
       if (info.isDirectory()) {
         await walk(full);
@@ -88,8 +116,12 @@ export async function safeExtractTarGzArchive(
     execFileAsync("tar", ["-tzf", tgzPath], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }),
     execFileAsync("tar", ["-tvzf", tgzPath], { timeout: 30_000, maxBuffer: 12 * 1024 * 1024 }),
   ]);
-  for (const line of namesOut.split(/\r?\n/)) {
-    if (line.trim()) assertCleanEntryPath(line);
+  const nameLines = namesOut.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (nameLines.length > MAX_ARCHIVE_ENTRIES) {
+    throw new Error(`安全拦截：TAR 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
+  }
+  for (const line of nameLines) {
+    assertCleanEntryPath(line);
   }
   for (const rawLine of verboseOut.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
@@ -131,33 +163,86 @@ export async function safeExtractTarGzArchive(
   }
 }
 
-/**
- * Safely extracts a `.zip` archive into an isolated staging directory after rejecting
- * path traversal and symlink entries (`unzip -Z -l`), then merges verified files into `destDir`.
- */
-export async function safeExtractZipArchive(zipPath: string, destDir: string): Promise<void> {
-  const [{ stdout: namesOut }, { stdout: detailOut }] = await Promise.all([
-    execFileAsync("unzip", ["-Z1", zipPath], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }),
-    execFileAsync("unzip", ["-Z", "-l", zipPath], { timeout: 20_000, maxBuffer: 12 * 1024 * 1024 }),
-  ]);
-  for (const line of namesOut.split(/\r?\n/)) {
-    if (line.trim()) assertCleanEntryPath(line);
+async function extractZipViaJsZip(zipPath: string, stageDir: string): Promise<void> {
+  const raw = await readFile(zipPath);
+  const zip = await JSZip.loadAsync(raw, { checkCRC32: true });
+  const entries = Object.values(zip.files);
+  if (entries.length > MAX_ARCHIVE_ENTRIES) {
+    throw new Error(`安全拦截：ZIP 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
   }
-  for (const rawLine of detailOut.split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    if (/^l[rwx-]{9}\b/.test(trimmed)) {
-      throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${trimmed.slice(0, 120)}）`);
+  let totalBytes = 0;
+  for (const entry of entries) {
+    assertCleanEntryPath(entry.unsafeOriginalName || entry.name);
+    if (typeof entry.unixPermissions === "number" && (entry.unixPermissions & 0o170000) === 0o120000) {
+      throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${entry.name}）`);
+    }
+    const cleanRel = entry.name.replaceAll("\\", "/").replace(/^\/+/, "");
+    if (!cleanRel) continue;
+    const outPath = resolve(stageDir, cleanRel);
+    const rel = relative(stageDir, outPath);
+    if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) {
+      throw new Error(`安全拦截：ZIP 条目路径越界（${entry.name}）`);
+    }
+    if (entry.dir) {
+      await mkdir(outPath, { recursive: true });
+      continue;
+    }
+    await mkdir(dirname(outPath), { recursive: true });
+    const buf = await entry.async("nodebuffer");
+    totalBytes += buf.byteLength;
+    if (totalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+      throw new Error("安全拦截：ZIP 安装包解压总体积超过 512 MB 上限");
+    }
+    await writeFile(outPath, buf);
+    if (
+      process.platform !== "win32" &&
+      typeof entry.unixPermissions === "number" &&
+      entry.unixPermissions & 0o111
+    ) {
+      await chmod(outPath, 0o755).catch(() => {});
     }
   }
+}
 
+/**
+ * Safely extracts a `.zip` archive into an isolated staging directory after rejecting
+ * path traversal and symlink entries, then merges verified files into `destDir`.
+ */
+export async function safeExtractZipArchive(zipPath: string, destDir: string): Promise<void> {
   const parentDir = dirname(resolve(destDir));
   await mkdir(parentDir, { recursive: true });
   const stageDir = await mkdtemp(join(parentDir, ".veloom-stage-zip-"));
   try {
-    await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], {
-      timeout: 60_000,
-      maxBuffer: 8 * 1024 * 1024,
-    });
+    let usedNativeUnzip = false;
+    if (process.platform !== "win32") {
+      try {
+        const [{ stdout: namesOut }, { stdout: detailOut }] = await Promise.all([
+          execFileAsync("unzip", ["-Z1", zipPath], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }),
+          execFileAsync("unzip", ["-Z", "-l", zipPath], { timeout: 20_000, maxBuffer: 12 * 1024 * 1024 }),
+        ]);
+        const nameLines = namesOut.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        if (nameLines.length > MAX_ARCHIVE_ENTRIES) {
+          throw new Error(`安全拦截：ZIP 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
+        }
+        for (const line of nameLines) assertCleanEntryPath(line);
+        for (const rawLine of detailOut.split(/\r?\n/)) {
+          const trimmed = rawLine.trim();
+          if (/^l[rwxstST-]{9}\b/.test(trimmed)) {
+            throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${trimmed.slice(0, 120)}）`);
+          }
+        }
+        await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], {
+          timeout: 60_000,
+          maxBuffer: 8 * 1024 * 1024,
+        });
+        usedNativeUnzip = true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      }
+    }
+    if (!usedNativeUnzip) {
+      await extractZipViaJsZip(zipPath, stageDir);
+    }
     await verifyExtractedTreeNoSymlinkEscape(stageDir);
     await mkdir(destDir, { recursive: true });
     const items = await readdir(stageDir);
@@ -182,7 +267,8 @@ export async function atomicReplaceSymlink(targetPath: string, linkPath: string)
   try {
     await symlink(targetPath, tmpLink);
     await rename(tmpLink, linkPath);
-  } catch {
+  } catch (err) {
     await rm(tmpLink, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+    throw err;
   }
 }

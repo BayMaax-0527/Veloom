@@ -78,7 +78,10 @@ export function AppModalsHost({ app }: { app: AppState }) {
   const loomiAppearance = prefs.preferences.loomiAppearance;
   const loomiName = getLoomiDisplayName(loomiAppearance);
 
+  const defaultTodoDomain = prefs.preferences.agent?.defaultTodoDomain ?? "work";
+
   const paletteActions = useMemo<PaletteAction[]>(() => {
+    if (!paletteOpen) return [];
     const base = buildCommandPaletteActions({
       theme: prefs.theme,
       loomiName,
@@ -91,6 +94,21 @@ export function AppModalsHost({ app }: { app: AppState }) {
     });
 
     const quickUtilityActions: PaletteAction[] = [
+      {
+        id: "quick-create-todo",
+        label: `新建${defaultTodoDomain === "personal" ? "个人" : "工作"}待办（${loomiName}）`,
+        subtitle: `打开 ${loomiName} 工作台并按默认归属域（${defaultTodoDomain === "personal" ? "个人事务" : "工作事项"}）新建待办`,
+        keywords: `${loomiName} loomi todo task create new 新建 待办 事项 任务`,
+        icon: "todo",
+        group: "快捷动作",
+        onRun: () => {
+          void nav.setNavTab("loom").then((ok) => {
+            if (!ok) return;
+            app.agent.setFilter("owner_todo");
+            app.agent.focus(undefined);
+          });
+        },
+      },
       {
         id: "toggle-loom-ref",
         label: loomRefOn ? `关闭当前会话的 ${loomiName} 引用` : `开启当前会话的 ${loomiName} 引用`,
@@ -228,6 +246,9 @@ export function AppModalsHost({ app }: { app: AppState }) {
       ...engineSwitchActions,
     ];
   }, [
+    paletteOpen,
+    defaultTodoDomain,
+    app.agent,
     actions,
     activeProjectId,
     activeSessionId,
@@ -388,6 +409,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         providersTab={settingsProvidersTab}
         repairProfileId={app.repairProfileId}
         dataTab={settingsDataTab}
+        navSeq={app.settingsNavSeq}
         loomRequestedDate={settingsLoomDate}
         loomState={loom.loom2Snapshot}
         loomRefreshSignal={loom.loom2RefreshSignal}

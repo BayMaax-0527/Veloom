@@ -176,7 +176,6 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
     activeProject,
     activeSession,
     messages,
-    sessionToast,
     errorText,
     messageTarget,
     activeLiveTurn,
@@ -208,7 +207,6 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         cuaMonitor={app.cuaMonitor}
         isStreaming={isStreaming}
         loomEnabled={loom.loomEnabled}
-        sessionToast={sessionToast}
         errorText={errorText}
         showJumpBottom={scroll.showJumpBottom}
         messageTargetId={messageTarget?.id ?? null}
@@ -231,7 +229,17 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onOpenLoomDoc={(docId) => {
           loom.setLoomSubView("docs");
           loom.setLoomSelectedDocId(docId);
-          nav.setNavTab("loom");
+          void nav.setNavTab("loom").then((ok) => {
+            if (!ok) return;
+            if (docId.startsWith("card:")) {
+              app.agent.focus({ cardId: docId.slice("card:".length) });
+            } else if (docId && !docId.startsWith("fact:") && !docId.startsWith("turn:")) {
+              app.agent.focusWork(docId);
+            } else {
+              app.agent.focus(undefined);
+            }
+            app.setShowRightPane(true);
+          });
         }}
         onCreateTodoFromMessage={(content, title, domain) =>
           void loom.handleCreateTodoFromMessage(content, title, domain)
@@ -253,8 +261,10 @@ export function AppChatMainStage({ app }: { app: AppState }) {
     if (target.kind === "plugins") {
       nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
     } else {
-      loom.setLoomSubView("situation");
-      nav.setNavTab("loom");
+      void nav.setNavTab("loom").then((ok) => {
+        if (!ok) return;
+        app.requestScope((v) => v + 1);
+      });
     }
   };
 

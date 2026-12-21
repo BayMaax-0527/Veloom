@@ -118,17 +118,22 @@ export function invalidateProbe(probe: Probe, failure: string) {
 export function requireTraceConsent(
   probe: Probe,
   grant: ConnectorReadGrant,
-  effects?: ConnectorReadEffect[]
+  effects?: ConnectorReadEffect[],
+  persistOnReject = true
 ) {
-  probe.effects = [...new Set([...probe.effects, ...(effects ?? [])])];
+  const merged = [...new Set([...probe.effects, ...(effects ?? [])])];
+  if (persistOnReject) {
+    probe.effects = merged;
+  }
   ensure(
-    !probe.effects.includes("markRead") || grant.readEffects?.includes("markRead"),
+    !merged.includes("markRead") || grant.readEffects?.includes("markRead"),
     "此读取可能把消息标为已读或产生已读回执，已停读。可在设置中单独允许此工具的读取影响"
   );
   ensure(
-    !probe.effects.includes("accessLog") || grant.readEffects?.includes("accessLog"),
+    !merged.includes("accessLog") || grant.readEffects?.includes("accessLog"),
     "此读取可能留下他人可见的访问记录，已停读。可在设置中单独允许此工具的读取影响"
   );
+  probe.effects = merged;
 }
 
 // A malformed page can still help the model identify the changed schema. Never send field values,

@@ -86,17 +86,20 @@ export function resolveMindMapImageAbsPath(
   if (/^(?:data:|https?:|veloom-media:|blob:)/i.test(trimmed)) return null;
   const clean = trimmed.split(/[?#]/)[0] || "";
   if (!clean || clean.includes("\\") || clean.startsWith("/")) return null;
-  const normRoot = projectRoot.replace(/\/+$/, "");
+  const normRoot = projectRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+  const isWinDrive = /^[A-Za-z]:(?:\/|$)/.test(normRoot);
   const preferDocDir = clean.startsWith("./") || clean.startsWith("../");
-  const baseDir = preferDocDir && filePath ? filePath.replace(/\/[^/]+$/, "") : normRoot;
+  const normFile = filePath?.replaceAll("\\", "/");
+  const baseDir = preferDocDir && normFile ? normFile.replace(/\/[^/]+$/, "") : normRoot;
   const combined = `${baseDir}/${clean}`.split("/");
   const stack: string[] = [];
   for (const seg of combined) {
     if (!seg || seg === ".") continue;
-    if (seg === "..") stack.pop();
-    else stack.push(seg);
+    if (seg === "..") {
+      if (stack.length > (isWinDrive ? 1 : 0)) stack.pop();
+    } else stack.push(seg);
   }
-  const resolved = `/${stack.join("/")}`;
+  const resolved = isWinDrive ? stack.join("/") : `/${stack.join("/")}`;
   if (resolved !== normRoot && !resolved.startsWith(`${normRoot}/`)) return null;
   return resolved;
 }

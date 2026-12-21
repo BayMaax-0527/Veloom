@@ -19,7 +19,12 @@ import { type MainRuntime, closeLiveSession, extractAcpPromptUsage, electronFetc
 import type { Access } from "./CoreAccess.js";
 import type { ChatInput, ForegroundRun } from "./LoomiRuns.js";
 import { ensureLiveSession, requestDirectPermission } from "./MainAcpSession.js";
-import { isLocalOnlyModelEndpoint, runInLoomiScopePool, loomiScopeSessionKey } from "./LoomiSessionPool.js";
+import {
+  isLocalOnlyModelEndpoint,
+  runInLoomiScopePool,
+  loomiScopeSessionKey,
+  touchLoomiApiScope,
+} from "./LoomiSessionPool.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import {
   executeNative,
@@ -239,7 +244,6 @@ export async function executeLoomi(
         model: modelId,
       });
       run.update("正在连接模型");
-      const unbindDirectPool = run.bindSession(loomSessionKey);
       const { toolset, systemParts } = await openDirectWorkspace({
         providerId: model.providerId,
         ...common,
@@ -253,7 +257,7 @@ export async function executeLoomi(
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const result = await executeDirect(rt, model, profile, {
-          chatSessionKey: loomSessionKey,
+          chatSessionKey: run.sessionId,
           systemPrompt: [...systemParts, instructions].join("\n\n"),
           messages: [apiPrompt(blocks)],
           tools: [...toolset.tools, presentTool],
@@ -329,8 +333,8 @@ export async function executeLoomi(
         if ((!written.length && !submitted) || signal.aborted) throw e;
         notices.push("总结未完成，已保留生成的成果");
       } finally {
-        unbindDirectPool();
         await toolset.dispose().catch(() => {});
+        touchLoomiApiScope(rt, loomSessionKey);
       }
     } else {
       await runInLoomiScopePool(rt, loomSessionKey, signal, async () => {

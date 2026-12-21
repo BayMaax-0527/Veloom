@@ -13,6 +13,7 @@ import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
+import type { AgentSelection } from "./UseProactiveAgent.js";
 
 export interface UseChatSecondaryActionsParams {
   navTab: AppNavTab;
@@ -56,6 +57,7 @@ export interface UseChatSecondaryActionsParams {
   openInboxDate: (date: string) => void;
   setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   focusTodoAction: (actionId: string) => void;
+  focusLoomSelection?: (target?: AgentSelection) => void;
   setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   flashSessionToast: (msg: string) => void;
 }
@@ -192,21 +194,28 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handleCompactSession() {
     if (!activeSessionId || isStreaming || compactingSession) return;
+    const targetSessionId = activeSessionId;
     setCompactingSession(true);
     setErrorText(null);
     try {
-      const res = await window.veloom.sessions.compact(activeSessionId);
+      const res = await window.veloom.sessions.compact(targetSessionId);
+      if (activeSessionRef.current !== targetSessionId) return;
       if (!res.ok) {
         setErrorText(res.error || "压缩上下文失败");
         return;
       }
-      const nextMsgs = await window.veloom.sessions.getMessages(activeSessionId);
+      const nextMsgs = await window.veloom.sessions.getMessages(targetSessionId);
+      if (activeSessionRef.current !== targetSessionId) return;
       setMessages(nextMsgs);
       flashSessionToast(
         "extractiveFallback" in res && res.extractiveFallback
           ? `已将 ${res.compactedCount} 条历史消息整理为原文摘录摘要（未检测到可用模型，未做语义改写）`
           : `已将 ${res.compactedCount} 条历史消息压缩为精简摘要`
       );
+    } catch (err) {
+      if (activeSessionRef.current === targetSessionId) {
+        setErrorText(err instanceof Error ? err.message : "压缩上下文失败");
+      }
     } finally {
       setCompactingSession(false);
     }
@@ -310,6 +319,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (!(await setNavTab("loom"))) return;
       setTodoFilter("all");
       focusTodoAction(item.targetId);
+      setShowRightPane(true);
       return;
     }
     if (item.kind === "quick_inbox") {
@@ -323,6 +333,15 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         setLoomHighlightedAnchorId(item.anchorId ?? null);
         setLoomDocReturnTarget?.("list");
         setLoomSubView(item.targetId.startsWith("track:") ? "matters" : "docs");
+        if (item.targetId.startsWith("card:")) {
+          params.focusLoomSelection?.({ cardId: item.targetId.slice("card:".length) });
+          setShowRightPane(true);
+        } else if (!item.targetId.startsWith("fact:") && !item.targetId.startsWith("turn:")) {
+          focusTodoAction(item.targetId);
+          setShowRightPane(true);
+        } else {
+          params.focusLoomSelection?.(undefined);
+        }
         return;
       }
       await handleSelectLoomFile(item.targetId);
@@ -331,7 +350,15 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   async function handlePermissionDecision(optionId: string | null) {
     if (!pendingPermission) return;
-    const { requestId, sessionId } = pendingPermission;
+    const itemToResolve = pendingPermission;
+    const { requestId, sessionId } = itemToResolve;
+    const restoreItem = () => {
+      setPendingPermissionsBySession((prev) => {
+        const queue = prev[sessionId] ?? [];
+        if (queue.some((item) => item.requestId === requestId)) return prev;
+        return { ...prev, [sessionId]: [itemToResolve, ...queue] };
+      });
+    };
     setPendingPermissionsBySession((prev) => {
       const queue = prev[sessionId];
       if (!queue) return prev;
@@ -341,7 +368,16 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       else next[sessionId] = remaining;
       return next;
     });
-    await window.veloom.chat.respondPermission(requestId, optionId);
+    try {
+      const res = await window.veloom.chat.respondPermission(requestId, optionId);
+      if (res && typeof res === "object" && "ok" in res && !res.ok) {
+        restoreItem();
+        setErrorText("提交审批结果失败，请重试");
+      }
+    } catch (err) {
+      restoreItem();
+      setErrorText(err instanceof Error ? err.message : "提交审批结果失败，请重试");
+    }
   }
 
   async function handleAttachMediaAssetToChat(entry: FileEntry) {

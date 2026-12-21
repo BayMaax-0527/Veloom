@@ -253,6 +253,18 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
     };
   }, [pointerCue]);
 
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!hasContent || isDismissed) {
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+    }
+    return () => {
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+    };
+  }, [hasContent, isDismissed]);
+
   if (!hasContent || isDismissed) return null;
 
   const dotClass = `${styles.dot} ${
@@ -289,6 +301,22 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
         ? `${closeCountdown}s 后关闭`
         : null;
 
+  function attachWindowPointerDrag(onMove: (ev: PointerEvent) => void) {
+    pointerCleanupRef.current?.();
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (pointerCleanupRef.current === cleanup) pointerCleanupRef.current = null;
+    };
+    pointerCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
+  }
+
   function handleStartDrag(e: React.PointerEvent<HTMLDivElement>) {
     if ((e.target as HTMLElement).closest("button")) return;
     const el = pipRef.current;
@@ -300,36 +328,24 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
     const originTop = rect.top;
     el.setPointerCapture?.(e.pointerId);
 
-    const onMove = (ev: PointerEvent) => {
+    attachWindowPointerDrag((ev: PointerEvent) => {
       const maxLeft = Math.max(12, window.innerWidth - rect.width - 12);
       const maxTop = Math.max(48, window.innerHeight - rect.height - 12);
       setPos({
         left: Math.min(Math.max(12, originLeft + (ev.clientX - startX)), maxLeft),
         top: Math.min(Math.max(48, originTop + (ev.clientY - startY)), maxTop),
       });
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    });
   }
 
   function handleStartResize(e: React.PointerEvent<HTMLDivElement>) {
     e.stopPropagation();
     const startX = e.clientX;
     const startW = width;
-    const onMove = (ev: PointerEvent) => {
+    attachWindowPointerDrag((ev: PointerEvent) => {
       const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startW - (ev.clientX - startX)));
       setWidth(next);
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    });
   }
 
   async function handleBringToFront() {

@@ -55,6 +55,8 @@ export interface PageVisit {
   taskId: string | null;
   pluginView: PluginsNavView;
   catalogQuery: string;
+  agentSelection?: import("./UseProactiveAgent.js").AgentSelection;
+  agentFilter?: import("./UseProactiveAgent.js").AgentFilter;
 }
 
 export interface LiveTurnState {

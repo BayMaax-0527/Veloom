@@ -210,6 +210,8 @@ export function PdfPreview({
   const notifyAnchor = useEffectEvent(onAnchorChange);
   useEffect(() => {
     let cancelled = false;
+    setPdfDoc(null);
+    setNumPages(0);
     setLoading(true);
     setError(null);
     setAnchor(null);
@@ -240,6 +242,7 @@ export function PdfPreview({
       })
       .catch((err) => {
         if (!cancelled) {
+          setPdfDoc(null);
           setError(err instanceof Error ? err.message : "PDF 加载失败");
         }
       })
@@ -283,6 +286,18 @@ export function PdfPreview({
 
     void (async () => {
       try {
+        const prevTask = renderTaskRef.current;
+        if (prevTask) {
+          try {
+            prevTask.cancel();
+          } catch {
+            // ignore
+          }
+          await prevTask.promise.catch(() => {});
+          if (renderTaskRef.current === prevTask) renderTaskRef.current = null;
+        }
+        if (cancelled) return;
+
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
         currentPageRef.current = page;
@@ -307,14 +322,6 @@ export function PdfPreview({
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        if (renderTaskRef.current) {
-          try {
-            renderTaskRef.current.cancel();
-          } catch {
-            // ignore
-          }
-        }
-
         canvas.width = Math.floor(renderViewport.width);
         canvas.height = Math.floor(renderViewport.height);
         canvas.style.width = `${Math.floor(cssViewport.width)}px`;
@@ -323,6 +330,7 @@ export function PdfPreview({
         const task = page.render({ canvasContext: ctx, viewport: renderViewport, canvas });
         renderTaskRef.current = task;
         await task.promise;
+        if (renderTaskRef.current === task) renderTaskRef.current = null;
       } catch (err) {
         if (!cancelled && !(err instanceof Error && err.name === "RenderingCancelledException")) {
           setError(err instanceof Error ? err.message : "渲染页面失败");

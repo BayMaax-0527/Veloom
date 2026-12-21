@@ -5,7 +5,7 @@ import {
   isExistingFile,
   moveProjectEntryExclusive,
   resolveProjectPath,
-} from "../../../packages/shared/src/ProjectFiles.js";
+} from "@veloom/shared/ProjectFiles.js";
 
 interface MovedItem {
   from: string;
@@ -35,7 +35,8 @@ export async function moveProjectItems(
       throw new Error("不能将文件夹移动到其自身或子目录内");
     }
     if (dirname(source) !== target) {
-      if (info.dev !== targetInfo.dev) throw new Error("不能在同一次移动中跨越文件系统");
+      const parentInfo = await lstat(dirname(source));
+      if (parentInfo.dev !== targetInfo.dev) throw new Error("不能在同一次移动中跨越文件系统");
       await access(dirname(source), constants.W_OK | constants.X_OK);
     }
     sources.set(source, info);

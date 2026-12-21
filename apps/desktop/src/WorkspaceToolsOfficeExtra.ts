@@ -179,8 +179,9 @@ export async function executeOfficeExtraWorkspaceTool(
       frames: Array.isArray(args.frames) ? (args.frames as MindMapGenerationInput["frames"]) : undefined,
     });
     const buf = Buffer.from(generated.json, "utf8");
-    await mkdir(dirname(targetPath), { recursive: true });
-    const savedPath = await createUniqueProjectFile(ctx.projectRoot, targetPath, buf);
+    const safeTarget = await resolveProjectPath(ctx.projectRoot, targetPath, true);
+    await mkdir(dirname(safeTarget), { recursive: true });
+    const savedPath = await createUniqueProjectFile(ctx.projectRoot, safeTarget, buf);
     const savedRel = relative(ctx.projectRoot, savedPath);
     ctx.onWrite(savedPath);
     return {

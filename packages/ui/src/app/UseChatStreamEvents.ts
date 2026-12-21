@@ -405,6 +405,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   const activeLiveTurn = activeSessionId ? (liveTurns[activeSessionId] ?? null) : null;
   const isStreaming = activeLiveTurn !== null;
+  const streamingSessionIds = useMemo<ReadonlySet<string>>(
+    () => new Set(Object.keys(liveTurns)),
+    [liveTurns]
+  );
   const streamingSessionId = useMemo(() => Object.keys(liveTurns)[0] ?? null, [liveTurns]);
   const pendingPermission = activeSessionId
     ? (pendingPermissionsBySession[activeSessionId]?.[0] ?? null)
@@ -516,6 +520,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     activeLiveTurn,
     isStreaming,
     streamingSessionId,
+    streamingSessionIds,
     pendingPermission,
     pendingElicitation,
     pendingElicitationCount,

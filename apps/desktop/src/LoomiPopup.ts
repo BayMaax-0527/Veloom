@@ -6,6 +6,7 @@ import { join, relative } from "node:path";
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
 import { installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
@@ -201,7 +202,8 @@ export function registerLoomiPopup(rt: MainRuntime) {
       const resolver = rt.pendingPermissions.get(requestId);
       if (!resolver) return { ok: false };
       if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
-      if (!rt.loomCore.isPopupLoomiSession(resolver.sessionId)) return { ok: false };
+      if (!rt.loomCore.isPopupLoomiSession(resolvePoolEventSession(rt, resolver.sessionId)))
+        return { ok: false };
       rt.pendingPermissions.delete(requestId);
       resolver.resolve(optionId);
       sendEvent(rt, { type: "permission_resolved", sessionId: resolver.sessionId, requestId });
@@ -216,7 +218,8 @@ export function registerLoomiPopup(rt: MainRuntime) {
       const resolver = rt.pendingElicitations.get(requestId);
       if (!resolver) return { ok: false };
       if (sessionId && resolver.sessionId !== sessionId) return { ok: false };
-      if (!rt.loomCore.isPopupLoomiSession(resolver.sessionId)) return { ok: false };
+      if (!rt.loomCore.isPopupLoomiSession(resolvePoolEventSession(rt, resolver.sessionId)))
+        return { ok: false };
       rt.pendingElicitations.delete(requestId);
       const safeDecision =
         decision &&

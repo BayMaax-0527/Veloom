@@ -247,6 +247,8 @@ export function CommandPalette({
   const [attempt, setAttempt] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const trimmedQuery = query.trim();
   const globalResolved =
@@ -281,7 +283,15 @@ export function CommandPalette({
   const searchItems = mode === "all" && globalResolved ? (globalResult?.items ?? []) : [];
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        requestAnimationFrame(() => prev.focus());
+      }
+      return;
+    }
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setMode(projectRoot && initialMode === "content" ? "content" : "all");
     setQuery(initialQuery);
     setGlobalResult(null);
@@ -495,6 +505,7 @@ export function CommandPalette({
   return (
     <div className="cmdk-backdrop" onMouseDown={onClose}>
       <div
+        ref={dialogRef}
         className="cmdk-dialog"
         role="dialog"
         aria-modal="true"
@@ -507,9 +518,29 @@ export function CommandPalette({
             onClose();
             return;
           }
-          if (e.key === "Tab" && projectRoot) {
-            e.preventDefault();
-            setMode((cur) => (cur === "all" ? "content" : "all"));
+          if (e.key === "Tab") {
+            if (!e.shiftKey && projectRoot && document.activeElement === inputRef.current) {
+              e.preventDefault();
+              setMode((cur) => (cur === "all" ? "content" : "all"));
+              return;
+            }
+            const focusables = dialogRef.current
+              ? Array.from(
+                  dialogRef.current.querySelectorAll<HTMLElement>(
+                    'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                  )
+                ).filter((el) => el.offsetParent !== null)
+              : [];
+            if (focusables.length > 0) {
+              e.preventDefault();
+              const idx = focusables.indexOf(document.activeElement as HTMLElement);
+              const nextIdx = e.shiftKey
+                ? idx <= 0
+                  ? focusables.length - 1
+                  : idx - 1
+                : (idx + 1) % focusables.length;
+              focusables[nextIdx]?.focus();
+            }
             return;
           }
           if (e.key === "ArrowDown" && entries.length > 0) {

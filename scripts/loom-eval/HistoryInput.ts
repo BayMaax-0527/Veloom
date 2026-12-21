@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -130,10 +130,27 @@ export function parsePlan(raw: unknown): HistoryPlan {
 /** No archive-controlled file names, directory listing, URL or connector reads. */
 export function readJsonFile(root: string, name: string): unknown {
   check(/^[A-Za-z0-9]+\.json$/.test(name), "只允许读取指定的回放副本");
-  const fd = openSync(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const filePath = join(root, name);
+  const canonicalRoot = realpathSync(root);
+  const entry = lstatSync(filePath);
+  check(
+    !entry.isSymbolicLink() && entry.isFile() && realpathSync(filePath) === join(canonicalRoot, name),
+    "回放文件不安全或过大"
+  );
+  const fd = openSync(
+    filePath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  );
   try {
     const stat = fstatSync(fd);
-    check(stat.isFile() && stat.nlink === 1 && stat.size <= 64 * 1024 * 1024, "回放文件不安全或过大");
+    check(
+      stat.isFile() &&
+        stat.nlink === 1 &&
+        stat.size <= 64 * 1024 * 1024 &&
+        stat.dev === entry.dev &&
+        stat.ino === entry.ino,
+      "回放文件不安全或过大"
+    );
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd)));
   } catch {
     throw new Error("回放文件无效");

@@ -1,10 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { dialog, nativeImage, shell } from "electron";
-import { z } from "zod";
-import { probeLocalMcp, probeInstalledMcp } from "./PluginMcpProbe.js";
-import { testSingleCliProvider } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   CliPluginCreateInput,
   MarketplacePluginItem,
@@ -12,54 +9,50 @@ import type {
   McpServerConfig,
   McpTestResult,
   PluginAuthProbeResult,
-} from "../../../packages/shared/src/Types.js";
-import { tencentLocationEndpoint } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
+  PluginManifest,
+} from "@veloom/shared/Types.js";
+import { dialog, nativeImage, shell } from "electron";
+import { z } from "zod";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
-import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
-import { probeDeclarativeCliAuth } from "./PluginCliAuth.js";
 import {
   getCliPluginSearchDirs,
   installOfficialLibreOfficeCli,
   LIBREOFFICE_PLUGIN_ID,
   syncLibreOfficePluginPreference,
 } from "./LibreOfficeRuntime.js";
-import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
 import {
-  formatRuntimePrerequisiteGuidance,
-  installManagedNpmCliPackageForRuntime,
-} from "./PluginRuntimePrerequisites.js";
-import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
+  probePluginAuthStateForRuntime,
+  resolveOfficialPluginCli,
+  runOfficialPluginAction,
+  type PluginAuthProbeInput,
+} from "./MainIpcPluginAuth.js";
+import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
 import {
   buildCliSpawnEnv,
   closeAllLiveSessions,
   electronFetch,
-  engineSpawnEnv,
-  execFileAsync,
   type MainRuntime,
   probeLocalCliCommand,
   revokeExtensionConnections,
   sendEvent,
 } from "./MainRuntime.js";
-import {
-  MarketplaceActionIndex,
-  cliPluginArgument,
-  probeHostCliAuthStatus,
-  registerMarketplaceMcp,
-} from "./MarketplaceActions.js";
-import { PluginAuthWindowManager, probeHttpMcpAuthState } from "./PluginAuthWindow.js";
+import { withTerminalLoginCommand } from "./ManagedConnectorCli.js";
+import { cliPluginArgument, MarketplaceActionIndex, registerMarketplaceMcp } from "./MarketplaceActions.js";
+import { PluginAuthWindowManager } from "./PluginAuthWindow.js";
+import { executePluginCliBrowserLogin } from "./PluginBrowserAuthHelpers.js";
 import {
   aggregateMarketplaceCatalog,
   loadMoreOfficialMcpRegistry,
-  marketplaceMcpIdentity,
   normalizeMarketplaceSourceName,
   resolveMarketplaceLocalDirectory,
-  runExternalPluginCliAction,
 } from "./PluginMarketplace.js";
-
+import { isDiscoveredHostSkillPath } from "./PluginMarketplaceCodex.js";
 import type { OfficialBenchmarkSnapshot } from "./PluginMarketplaceOfficialSources.js";
+import { probeInstalledMcp } from "./PluginMcpProbe.js";
+import { installManagedNpmCliPackageForRuntime } from "./PluginRuntimePrerequisites.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { registerComputerUseIpc } from "./MainIpcComputerUse.js";
-import { registerPluginConnectorAuthIpc } from "./MainIpcPluginConnectors.js";
+import { invalidateComputerUseMcpPools, isComputerUseMcpServer } from "./SessionMcpPool.js";
 
 export function registerPluginsIpc(rt: MainRuntime): void {
   registerComputerUseIpc(rt);
@@ -127,9 +120,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     { argsSchema: idArg }
   );
 
-  handle("veloom:ext:listPlugins", async () =>
-    (await rt.configStore.listPlugins()).map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir))
-  );
+  const decoratePlugins = (list: PluginManifest[]) =>
+    list.map((plugin) => withTerminalLoginCommand(plugin, rt.dataDir));
+
+  handle("veloom:ext:listPlugins", async () => decoratePlugins(await rt.configStore.listPlugins()));
   handle(
     "veloom:ext:togglePlugin",
     async (_e, id: string, enabled: boolean) => {
@@ -141,7 +135,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       marketIndex.registrationChanged("installedPluginId", id);
       if (enabled) await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       else await revokeExtensionConnections(rt);
-      return updated;
+      return decoratePlugins(updated);
     },
     { argsSchema: idAndBoolArgs }
   );
@@ -150,8 +144,10 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     async (_e, id: string, key: string, value: string) => {
       const updated = await rt.configStore.updatePluginSetting(id, key, value);
       if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(updated.find((p) => p.id === id));
+      if (isComputerUseMcpServer({ id, name: "" })) invalidateComputerUseMcpPools(0);
       await rt.loomCore?.sourceChanged?.("plugin");
-      return updated;
+      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
+      return decoratePlugins(updated);
     },
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
   );
@@ -164,7 +160,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false };
     }
     try {
-      const plugins = await rt.configStore.importPluginFromDir(result.filePaths[0]);
+      const plugins = decoratePlugins(await rt.configStore.importPluginFromDir(result.filePaths[0]));
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
@@ -184,14 +180,14 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       const imported = await rt.configStore.importSmartPluginFromDir(result.filePaths[0]);
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
-      return { ok: true, kind: imported.kind, plugins: imported.plugins };
+      return { ok: true, kind: imported.kind, plugins: decoratePlugins(imported.plugins) };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
   handle("veloom:ext:createCliPlugin", async (_e, input: CliPluginCreateInput) => {
     try {
-      const plugins = await rt.configStore.createOrUpdateCliPlugin(input);
+      const plugins = decoratePlugins(await rt.configStore.createOrUpdateCliPlugin(input));
       await rt.loomCore?.sourceChanged?.("plugin");
       await closeAllLiveSessions(rt, { preserveActiveTurns: true });
       return { ok: true, plugins };
@@ -203,7 +199,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     "veloom:ext:deletePlugin",
     async (_e, id: string) => {
       try {
-        const plugins = await rt.configStore.deleteUserPlugin(id);
+        const plugins = decoratePlugins(await rt.configStore.deleteUserPlugin(id));
         if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(undefined);
         marketIndex.registrationChanged("installedPluginId", id);
         await rt.loomCore?.sourceChanged?.("plugin");
@@ -236,17 +232,23 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle(
     "veloom:ext:revealExtensionPath",
     async (_e, targetPath: string) => {
-      const resolved = resolve(targetPath);
-      const allowedRoots = [
-        resolve(rt.bundledPluginsDir),
-        resolve(rt.dataDir),
-        resolve(join(homedir(), ".agents", "skills")),
-        resolve(join(homedir(), ".codex", "plugins")),
-        resolve(join(homedir(), ".codex", ".tmp", "bundled-marketplaces")),
-        resolve(join(homedir(), ".cache", "codex-runtimes")),
-        resolve(join(homedir(), ".gemini", "config", "plugins")),
-        ...rt.db.listProjects().map((p) => resolve(p.path)),
-      ];
+      const resolved = await realpath(resolve(targetPath)).catch(() => resolve(targetPath));
+      const home = homedir();
+      const allowedRoots = await Promise.all(
+        [
+          resolve(rt.bundledPluginsDir),
+          resolve(rt.dataDir),
+          resolve(join(home, ".agents", "skills")),
+          resolve(join(home, ".claude", "skills")),
+          resolve(join(home, ".codex", "skills")),
+          resolve(join(home, ".gemini", "skills")),
+          resolve(join(home, ".codex", "plugins")),
+          resolve(join(home, ".codex", ".tmp", "bundled-marketplaces")),
+          resolve(join(home, ".cache", "codex-runtimes")),
+          resolve(join(home, ".gemini", "config", "plugins")),
+          ...rt.db.listProjects().map((p) => resolve(p.path)),
+        ].map((root) => realpath(root).catch(() => root))
+      );
       const allowed = allowedRoots.some((root) => {
         const rel = relative(root, resolved);
         return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
@@ -277,165 +279,9 @@ export function registerPluginsIpc(rt: MainRuntime): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  async function officialPluginCli(id: "codex" | "antigravity") {
-    const cliPath = rt.cachedPreferences.cliOverrides[id]?.cliPath?.trim() || null;
-    const env = await engineSpawnEnv(rt, { id, cliPath });
-    const detected = await testSingleCliProvider(id, rt.appRoot, cliPath, env);
-    return { command: detected.cliPath, env };
-  }
-
-  async function probePluginAuthState(input: {
-    pluginKey: string;
-    targetKind: "mcp_oauth" | "codex_plugin" | "agy_plugin" | "cli";
-    mcpServerId?: string;
-    mcpUrl?: string;
-    authOptional?: boolean;
-    cliCommand?: string;
-    cliVersionArgs?: string[];
-    cliProfile?: string;
-  }): Promise<PluginAuthProbeResult> {
-    if (input.targetKind === "mcp_oauth") {
-      const servers = await rt.configStore.listMcpServersWithAuth();
-      const identity =
-        !input.mcpServerId && input.mcpUrl
-          ? marketplaceMcpIdentity({ kind: "mcp_http", url: input.mcpUrl })
-          : null;
-      const candidates = identity
-        ? servers.filter((server) => marketplaceMcpIdentity(server) === identity)
-        : [];
-      const target = input.mcpServerId
-        ? servers.find((server) => server.id === input.mcpServerId)
-        : candidates.length === 1
-          ? candidates[0]
-          : undefined;
-      if (!target) {
-        return { pluginKey: input.pluginKey, state: "needs_config", detail: "尚未登记该 MCP 服务" };
-      }
-      if (!target.enabled) {
-        return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
-      }
-      if (target.transport === "http" && target.url) {
-        const tencent = tencentLocationEndpoint(target.url);
-        if (tencent && !tencent.searchParams.get("key")?.trim()) {
-          return {
-            pluginKey: input.pluginKey,
-            state: "needs_config",
-            detail: "请在服务 URL 的 key 参数填写腾讯位置服务 WebService Key",
-          };
-        }
-        const tested = await probeInstalledMcp(target, electronFetch);
-        return probeHttpMcpAuthState({
-          pluginKey: input.pluginKey,
-          target,
-          tested,
-          fetchImpl: electronFetch,
-          authOptional: input.authOptional,
-        });
-      }
-      return probeLocalMcp(input.pluginKey, target, electronFetch);
-    }
-
-    if (input.targetKind === "codex_plugin" || input.targetKind === "agy_plugin") {
-      const codex = input.targetKind === "codex_plugin";
-      const cli = await officialPluginCli(codex ? "codex" : "antigravity");
-      return probeHostCliAuthStatus({
-        pluginKey: input.pluginKey,
-        codex,
-        command: cli.command,
-        env: cli.env,
-        runExec: execFileAsync,
-      });
-    }
-
-    const plugin = (await rt.configStore.listPlugins(true)).find((p) => `veloom:${p.id}` === input.pluginKey);
-    if (!plugin) return { pluginKey: input.pluginKey, state: "needs_config", detail: "未找到该已安装插件" };
-    if (!plugin.enabled) return { pluginKey: input.pluginKey, state: "disabled", detail: "已停用" };
-    if (!plugin.cli) {
-      const enabledServers = (plugin.mcpServers ?? []).filter((srv) => srv.enabled !== false);
-      if (!enabledServers.length)
-        return { pluginKey: input.pluginKey, state: "ready", detail: "技能插件已启用就绪" };
-      const details: string[] = [];
-      for (const srv of enabledServers) {
-        const res =
-          srv.transport === "http" && srv.url
-            ? await probeHttpMcpAuthState({
-                pluginKey: input.pluginKey,
-                target: srv,
-                tested: await probeInstalledMcp(srv, electronFetch),
-                fetchImpl: electronFetch,
-                authOptional: input.authOptional,
-              })
-            : await probeLocalMcp(input.pluginKey, srv, electronFetch);
-        if (res.state !== "ready") return res;
-        if (res.detail) details.push(res.detail);
-      }
-      return {
-        pluginKey: input.pluginKey,
-        state: "ready",
-        detail: details.join("；") || "本机插件 MCP 服务已就绪",
-      };
-    }
-    if (plugin.id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
-    const cmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
-    const probed = await probeLocalCliCommand(
-      cmd,
-      plugin.cli.versionArgs,
-      getCliPluginSearchDirs(cmd, rt.cliAgentInstaller.getSearchDirs())
-    );
-    const loginCommand = withTerminalLoginCommand(plugin, rt.dataDir).cli?.loginCommand;
-    const loginTip = loginCommand ? ` · 如需登录授权请在终端运行：${loginCommand}` : "";
-    const installTip = plugin.cli.installCommand ? `，请在终端执行：${plugin.cli.installCommand}` : "";
-    if (!probed.installed) {
-      const runtimeHint = formatRuntimePrerequisiteGuidance(cmd, probed.error);
-      return {
-        pluginKey: input.pluginKey,
-        state: "needs_config",
-        detail: runtimeHint ?? `${probed.error || `本机未找到 ${cmd} 命令`}${installTip}`,
-      };
-    }
-    if (plugin.cli.authProbe) {
-      const auth = await probeDeclarativeCliAuth({
-        command: probed.cliPath ?? cmd,
-        spec: plugin.cli.authProbe,
-        settings: plugin.settings,
-        requestedProfile: input.cliProfile,
-      });
-      if (!auth.authenticated) {
-        const hasBrowserCliFlow = Boolean(plugin.cli.loginArgs?.length);
-        const customError = auth.error && auth.error !== "尚未登录或授权已过期" ? auth.error : "";
-        return {
-          pluginKey: input.pluginKey,
-          state: "needs_login",
-          detail:
-            customError ||
-            (hasBrowserCliFlow
-              ? "尚未登录账号，请点击「浏览器登录」拉起系统默认浏览器完成授权"
-              : loginCommand
-                ? `尚未登录，请在终端执行 ${loginCommand}`
-                : "CLI 尚未登录授权"),
-          authUrl: plugin.cli.authProbe.loginUrl,
-          canOpenLoginWindow: Boolean(hasBrowserCliFlow || plugin.cli.authProbe.loginUrl),
-          profiles: auth.profiles,
-          activeProfile: auth.activeProfile,
-        };
-      }
-      const matchedLabel =
-        auth.profiles.find((p) => p.id === auth.activeProfile)?.label || auth.activeProfile || "默认账号";
-      return {
-        pluginKey: input.pluginKey,
-        state: "ready",
-        accountLabel: matchedLabel,
-        detail: `已登录 ${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}`,
-        profiles: auth.profiles,
-        activeProfile: auth.activeProfile,
-      };
-    }
-    return {
-      pluginKey: input.pluginKey,
-      state: "ready",
-      detail: `${probed.cliPath ?? cmd}${probed.version ? ` (${probed.version})` : ""}${loginTip}`,
-    };
-  }
+  const officialPluginCli = (id: "codex" | "antigravity") => resolveOfficialPluginCli(rt, id);
+  const probePluginAuthState = (input: PluginAuthProbeInput): Promise<PluginAuthProbeResult> =>
+    probePluginAuthStateForRuntime(rt, input);
 
   rt.pluginAuthManager = new PluginAuthWindowManager({
     getParentWindow: () => rt.mainWindow,
@@ -656,23 +502,12 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     { argsSchema: idArg }
   );
 
-  async function officialPluginAction(
+  const officialPluginAction = (
     id: "codex" | "antigravity",
     verb: string,
     value: string,
     confirm: () => Promise<void>
-  ) {
-    const argument = cliPluginArgument(value);
-    const cli = await officialPluginCli(id);
-    if (!cli.command) throw new Error(`本机未找到 ${id} CLI`);
-    await confirm();
-    const result = await runExternalPluginCliAction({
-      command: cli.command,
-      args: ["plugin", verb, argument],
-      env: cli.env,
-    });
-    if (!result.ok) throw new Error(result.error || "官方 CLI 插件操作失败");
-  }
+  ) => runOfficialPluginAction(rt, id, verb, value, confirm);
 
   handle("veloom:ext:installAntigravityPlugin", async (_e, raw: string) => {
     try {

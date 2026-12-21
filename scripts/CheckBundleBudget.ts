@@ -14,6 +14,7 @@ export const DESKTOP_BUNDLE_BUDGETS_BYTES: Record<string, number> = {
   "dist/desktop/cua-observer.mjs": 128 * KIB,
   "dist/desktop/preload.cjs": 160 * KIB,
   "dist/workspace-mcp/server.js": 2.5 * MIB,
+  "dist/workspace-mcp/relay.js": 512 * KIB,
 };
 
 export const MAX_SINGLE_UI_JS_CHUNK_BYTES = 2 * MIB;
@@ -120,10 +121,10 @@ export function checkBundleBudget(repoRoot: string): BundleBudgetReport {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
     const bytes = statSync(file).size;
     const ext = extname(file);
-    if (ext === ".js" || ext === ".css") {
+    if (ext === ".js" || ext === ".mjs" || ext === ".css") {
       uiTotalBytes += bytes;
     }
-    if (ext === ".js") {
+    if (ext === ".js" || ext === ".mjs") {
       if (!uiLargestJs || bytes > uiLargestJs.bytes) uiLargestJs = { file: rel, bytes };
       if (bytes > MAX_SINGLE_UI_JS_CHUNK_BYTES) {
         violations.push({

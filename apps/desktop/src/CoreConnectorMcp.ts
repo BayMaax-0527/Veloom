@@ -454,7 +454,7 @@ function normalizeMcpTextReply(toolName: string, input: Query, texts: string[]):
     return {
       items: [
         {
-          id: hash("mcp-text", toolName, input.from, input.until, combined.slice(0, 512)).slice(0, 32),
+          id: hash("mcp-text", toolName, combined).slice(0, 32),
           title: toolName,
           updatedAt: input.until,
           text: combined.slice(0, 128_000),

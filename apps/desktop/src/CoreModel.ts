@@ -518,7 +518,10 @@ export async function coreCompletion(
   const maxRetries = Math.max(0, resilience?.maxRetries ?? 0);
   const idleMs = resilience?.streamIdleTimeoutMs ?? 120_000;
   const dispatchRequest = async (bodyObj: Record<string, unknown>, streaming = false): Promise<Response> => {
-    const attemptSignal = !streaming ? AbortSignal.any([signal, AbortSignal.timeout(idleMs)]) : signal;
+    const headersController = new AbortController();
+    const headersTimer = setTimeout(() => headersController.abort(), idleMs);
+    headersTimer.unref?.();
+    const attemptSignal = AbortSignal.any([signal, headersController.signal]);
     try {
       return await fetchWithResilience({
         fetchImpl: send,
@@ -552,7 +555,7 @@ export async function coreCompletion(
       signal.throwIfAborted();
       if (error instanceof CircuitOpenError || (error instanceof Error && error.name === "CoreBudgetError"))
         throw error;
-      const timedOutLocally = !streaming && attemptSignal.aborted && !signal.aborted;
+      const timedOutLocally = headersController.signal.aborted && !signal.aborted;
       const wrapped = new Error(
         timedOutLocally ? "模型响应超时，请稍后重试" : "模型连接失败，请核对服务地址和网络"
       );
@@ -560,6 +563,8 @@ export async function coreCompletion(
         (wrapped as Error & { timeoutDrop?: boolean }).timeoutDrop = true;
       }
       throw wrapped;
+    } finally {
+      clearTimeout(headersTimer);
     }
   };
 
@@ -584,8 +589,19 @@ export async function coreCompletion(
   }
 
   let consumedErrorText: string | null = null;
-  for (let fallbackRound = 0; fallbackRound < 3; fallbackRound += 1) {
-    if (response.redirected || (response.status !== 400 && response.status !== 422)) break;
+  for (let fallbackRound = 0; fallbackRound < 4; fallbackRound += 1) {
+    if (response.redirected) break;
+    if (allowStreamFallback && !useStream && isGatewayTimeoutStatus(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+      useStream = true;
+      markStreamPreferredForEndpoint(capKey);
+      activePayload = applyStreamingFields(activePayload, true);
+      consumedErrorText = null;
+      response = await dispatchRequest(activePayload, true);
+      continue;
+    }
+    if (response.status !== 400 && response.status !== 422) break;
     consumedErrorText = await readBoundedErrorText(response);
     signal.throwIfAborted();
     if (allowStreamFallback && !useStream && isStreamRequiredHttpError(consumedErrorText)) {
@@ -669,14 +685,6 @@ export async function coreCompletion(
     } else {
       break;
     }
-  }
-  if (!response.redirected && allowStreamFallback && !useStream && isGatewayTimeoutStatus(response.status)) {
-    await response.body?.cancel().catch(() => {});
-    signal.throwIfAborted();
-    useStream = true;
-    markStreamPreferredForEndpoint(capKey);
-    activePayload = applyStreamingFields(activePayload, true);
-    response = await dispatchRequest(activePayload, true);
   }
 
   const ensureOkResponse = async (res: Response, preReadErr: string | null) => {

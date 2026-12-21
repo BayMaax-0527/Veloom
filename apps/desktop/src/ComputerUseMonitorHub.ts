@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  COMPUTER_USE_PLUGIN_ID,
   type ComputerUseKeyCue,
   type ComputerUseMonitorPhase,
   type ComputerUseMonitorSnapshot,
@@ -15,6 +14,11 @@ import {
 import { ComputerUseDesktopOverlay } from "./ComputerUseDesktopOverlay.js";
 import type { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
+  captureMonitorWindowFrame,
+  resolveCuaHelperAppPath,
+  upsertMonitorWindowRecord,
+} from "./ComputerUseMonitorCapture.js";
+import {
   clamp01,
   classifyCuaActionCategory,
   compressBase64FrameToJpegDataUrl,
@@ -24,12 +28,8 @@ import {
   type ObserverPreparePayload,
   type ObserverSubmitPayload,
 } from "./ComputerUseMonitorHelpers.js";
-import {
-  bringDshNativeMacWindowToFront,
-  captureDshNativeMacWindowPreview,
-  getDshNativeMacWindowInfo,
-} from "./ComputerUseNativeMacHelper.js";
-import { getComputerUseBackendAdapter, normalizeAppKey } from "./ComputerUseRuntime.js";
+import { bringDshNativeMacWindowToFront } from "./ComputerUseNativeMacHelper.js";
+import { normalizeAppKey } from "./ComputerUseRuntime.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
@@ -76,7 +76,10 @@ export class ComputerUseMonitorHub {
   private pendingAuth: ComputerUsePendingAuthSummary | null = null;
   private foregroundWindowId: string | null = null;
   private activeRunCount = 0;
+  private readonly activeRunsBySession = new Map<string, number>();
   private readonly turnBoundSessionIds = new Set<string>();
+  private readonly turnBoundGroups = new Map<string, Set<string>>();
+  private stoppedUntilFreshStart = false;
   private readonly idleGraceMs: number;
   private inFlightScreenshots = 0;
   private capturingPreview = false;
@@ -87,7 +90,21 @@ export class ComputerUseMonitorHub {
   private autoClearTimer: ReturnType<typeof setTimeout> | null = null;
   private foregroundDoneTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly desktopOverlay = new ComputerUseDesktopOverlay();
-  private mainFocusListenersBound = false;
+  private boundMainWindow: MainRuntime["mainWindow"] = null;
+  private readonly onMainWindowFocus = () => {
+    if (this.foregroundWindowId) {
+      this.foregroundWindowId = null;
+      this.desktopOverlay.hideSoon(0);
+    }
+    this.killSwitch.updateBarState({ foregroundActive: false });
+    this.broadcast();
+  };
+  private readonly onMainWindowBlur = () => {
+    this.killSwitch.updateBarState({});
+  };
+  private readonly onMainWindowClosed = () => {
+    this.unbindMainWindowFocusSync();
+  };
 
   constructor(
     private readonly rt: MainRuntime,
@@ -147,6 +164,7 @@ export class ComputerUseMonitorHub {
   ): void {
     this.bindMainWindowFocusSync();
     if (state === "start") {
+      this.stoppedUntilFreshStart = false;
       this.cancelAutoClearTimers();
       this.clearIdleGraceTimer();
       const startingFresh = this.phase === "idle" || this.phase === "stopped";
@@ -163,16 +181,31 @@ export class ComputerUseMonitorHub {
         if (this.phase === "done") this.runId += 1;
       }
       if (options?.turnBound) {
+        const group = this.turnBoundGroups.get(sessionId) ?? new Set<string>();
+        group.add(sessionId);
         this.turnBoundSessionIds.add(sessionId);
         for (const tid of options.turnSessionIds ?? []) {
-          if (tid) this.turnBoundSessionIds.add(tid);
+          if (tid) {
+            group.add(tid);
+            this.turnBoundSessionIds.add(tid);
+          }
+        }
+        for (const member of group) {
+          this.turnBoundGroups.set(member, group);
         }
       }
+      this.activeRunsBySession.set(sessionId, (this.activeRunsBySession.get(sessionId) ?? 0) + 1);
       this.activeRunCount += 1;
       if (!this.pendingAuth) this.phase = "running";
       if (label?.trim()) this.activeLabel = label.trim();
       this.ensurePolling();
     } else {
+      const prev = this.activeRunsBySession.get(sessionId) ?? 0;
+      if (prev > 1) {
+        this.activeRunsBySession.set(sessionId, prev - 1);
+      } else if (prev === 1) {
+        this.activeRunsBySession.delete(sessionId);
+      }
       this.activeRunCount = Math.max(0, this.activeRunCount - 1);
       if (this.activeRunCount === 0 && this.phase === "running") {
         if (this.turnBoundSessionIds.size > 0) {
@@ -195,12 +228,32 @@ export class ComputerUseMonitorHub {
   }
 
   onTurnEnded(sessionId: string): void {
-    const matchesTurn = this.turnBoundSessionIds.has(sessionId);
+    const group = this.turnBoundGroups.get(sessionId);
+    const matchesTurn = Boolean(group) || this.turnBoundSessionIds.has(sessionId);
+    const matchesActiveSession = this.activeRunsBySession.has(sessionId);
     const matchesCurrent = this.sessionId === sessionId;
-    if (!matchesTurn && !matchesCurrent) return;
-    if (matchesTurn) {
-      this.turnBoundSessionIds.clear();
+    if (!matchesTurn && !matchesActiveSession && !matchesCurrent) return;
+
+    const toClear = group ? [...group] : [sessionId];
+    for (const id of toClear) {
+      this.turnBoundSessionIds.delete(id);
+      this.turnBoundGroups.delete(id);
+      const count = this.activeRunsBySession.get(id) ?? 0;
+      if (count > 0) {
+        this.activeRunsBySession.delete(id);
+        this.activeRunCount = Math.max(0, this.activeRunCount - count);
+      }
     }
+
+    if (this.activeRunCount > 0 || this.turnBoundSessionIds.size > 0) {
+      // Another concurrent CUA session is still active; keep monitor running for it.
+      const remainingSession =
+        this.activeRunsBySession.keys().next().value ?? this.turnBoundSessionIds.values().next().value;
+      if (remainingSession) this.sessionId = remainingSession;
+      this.broadcast();
+      return;
+    }
+
     this.clearIdleGraceTimer();
     this.activeRunCount = 0;
     if (this.phase === "running") {
@@ -210,6 +263,7 @@ export class ComputerUseMonitorHub {
   }
 
   onPendingAuth(sessionId: string, pending: ComputerUsePendingAuthSummary): void {
+    this.stoppedUntilFreshStart = false;
     this.cancelAutoClearTimers();
     if (this.phase === "idle" || this.phase === "stopped") {
       this.resetSessionState(sessionId);
@@ -288,6 +342,8 @@ export class ComputerUseMonitorHub {
   }
 
   onObserverSubmit(sessionId: string, payload: ObserverSubmitPayload): void {
+    // Ignore late buffered observer packets immediately after an emergency stop until a fresh activity:start arrives.
+    if (this.phase === "stopped" && this.stoppedUntilFreshStart) return;
     this.cancelAutoClearTimers();
     if (
       this.phase === "idle" ||
@@ -337,6 +393,7 @@ export class ComputerUseMonitorHub {
   }
 
   onObserverFinish(sessionId: string, payload: ObserverFinishPayload): void {
+    if (this.phase === "stopped" && this.stoppedUntilFreshStart) return;
     const method = payload.method || "unknown";
     if (method === "screenshot") {
       this.inFlightScreenshots = Math.max(0, this.inFlightScreenshots - 1);
@@ -369,6 +426,7 @@ export class ComputerUseMonitorHub {
   }
 
   onObserverPrepare(sessionId: string, payload: ObserverPreparePayload): void {
+    if (this.phase === "stopped" && this.stoppedUntilFreshStart) return;
     const now = payload.at ?? Date.now();
     const input = payload.input;
     if (!input) return;
@@ -493,10 +551,13 @@ export class ComputerUseMonitorHub {
   onEmergencyStop(): void {
     this.clearIdleGraceTimer();
     this.turnBoundSessionIds.clear();
+    this.turnBoundGroups.clear();
+    this.activeRunsBySession.clear();
     this.activeRunCount = 0;
     this.inFlightScreenshots = 0;
     this.pendingAuth = null;
     this.phase = "stopped";
+    this.stoppedUntilFreshStart = true;
     this.pointerCue = null;
     this.activeLabel = "已紧急停止并释放修饰键";
     for (const s of this.steps) {
@@ -555,6 +616,7 @@ export class ComputerUseMonitorHub {
   }
 
   dispose(): void {
+    this.unbindMainWindowFocusSync();
     this.clearIdleGraceTimer();
     this.cancelAutoClearTimers();
     this.stopPolling();
@@ -664,51 +726,16 @@ export class ComputerUseMonitorHub {
     now: number,
     makeTarget: boolean
   ): void {
-    // Drop synthetic placeholder once a real provider windowId arrives.
-    if (windowId !== "__cua_latest__" && this.windows.has("__cua_latest__")) {
-      const placeholder = this.windows.get("__cua_latest__");
-      this.windows.delete("__cua_latest__");
-      if (placeholder && !this.windows.has(windowId)) {
-        this.windows.set(windowId, {
-          ...placeholder,
-          windowId,
-          appId: appId || placeholder.appId,
-          appName: appName || placeholder.appName,
-          lastActiveAt: now,
-          isTarget: makeTarget,
-        });
-      }
-    }
-    const existing = this.windows.get(windowId);
-    if (existing) {
-      if (appId) existing.appId = appId;
-      if (appName) existing.appName = appName;
-      existing.lastActiveAt = now;
-    } else {
-      if (this.windows.size >= MAX_WINDOWS) {
-        const oldest = [...this.windows.values()].sort((a, b) => a.lastActiveAt - b.lastActiveAt)[0];
-        if (oldest) this.windows.delete(oldest.windowId);
-      }
-      this.windows.set(windowId, {
-        windowId,
-        appId,
-        appName: appName || "桌面应用",
-        title: "",
-        bounds: null,
-        frameDataUrl: null,
-        frameWidth: 0,
-        frameHeight: 0,
-        frameUpdatedAt: 0,
-        lastActiveAt: now,
-        isTarget: makeTarget,
-      });
-    }
-    if (makeTarget) {
-      this.activeWindowId = windowId;
-      for (const w of this.windows.values()) {
-        w.isTarget = w.windowId === windowId;
-      }
-    }
+    const nextActive = upsertMonitorWindowRecord({
+      windows: this.windows,
+      maxWindows: MAX_WINDOWS,
+      windowId,
+      appId,
+      appName,
+      now,
+      makeTarget,
+    });
+    if (nextActive) this.activeWindowId = nextActive;
   }
 
   private pushStep(step: ComputerUseMonitorStep): void {
@@ -749,17 +776,9 @@ export class ComputerUseMonitorHub {
 
   private async resolveHelperAppPath(): Promise<string | null> {
     if (this.cachedHelperAppPath) return this.cachedHelperAppPath;
-    try {
-      const plugins = await this.rt.configStore.listPlugins().catch(() => []);
-      const plugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID);
-      const customPath =
-        typeof plugin?.settings?.cliCommand === "string" ? plugin.settings.cliCommand : undefined;
-      const detected = await getComputerUseBackendAdapter().detect(customPath, this.rt.dataDir);
-      this.cachedHelperAppPath = detected.helperAppPath;
-      return detected.helperAppPath;
-    } catch {
-      return null;
-    }
+    const helperPath = await resolveCuaHelperAppPath(this.rt);
+    this.cachedHelperAppPath = helperPath;
+    return helperPath;
   }
 
   private async captureActiveWindowTick(): Promise<void> {
@@ -772,29 +791,14 @@ export class ComputerUseMonitorHub {
 
     this.capturingPreview = true;
     try {
-      const selectors = [win.appId, win.appName].filter(Boolean);
-      const res = await captureDshNativeMacWindowPreview(helperPath, selectors, win.windowId);
-      if (res.status === "ok") {
-        const compressed = await compressBase64FrameToJpegDataUrl(res.data.pngBase64, "image/png");
-        const target = this.windows.get(win.windowId);
-        if (target && compressed) {
-          target.title = res.data.title || target.title;
-          target.bounds = res.data.bounds;
-          target.frameDataUrl = compressed.dataUrl;
-          target.frameWidth = res.data.pixelWidth || compressed.sourceWidth || compressed.width;
-          target.frameHeight = res.data.pixelHeight || compressed.sourceHeight || compressed.height;
-          target.frameUpdatedAt = Date.now();
-          this.broadcast();
-        }
-      } else if (this.foregroundWindowId === win.windowId) {
-        const info = await getDshNativeMacWindowInfo(helperPath, selectors, win.windowId);
-        const target = this.windows.get(win.windowId);
-        if (target && info) {
-          target.bounds = info.bounds;
-          target.title = info.title || target.title;
-          this.syncDesktopOverlay();
-        }
-      }
+      await captureMonitorWindowFrame({
+        helperPath,
+        win,
+        windows: this.windows,
+        isForegroundWindow: this.foregroundWindowId === win.windowId,
+        onBroadcast: () => this.broadcast(),
+        onSyncOverlay: () => this.syncDesktopOverlay(),
+      });
     } finally {
       this.capturingPreview = false;
     }
@@ -822,22 +826,31 @@ export class ComputerUseMonitorHub {
     });
   }
 
+  private unbindMainWindowFocusSync(): void {
+    const win = this.boundMainWindow;
+    this.boundMainWindow = null;
+    if (!win || win.isDestroyed?.()) return;
+    const emitter = win as unknown as {
+      off?: (ev: string, fn: () => void) => void;
+      removeListener?: (ev: string, fn: () => void) => void;
+    };
+    const remove = emitter.off?.bind(emitter) ?? emitter.removeListener?.bind(emitter);
+    if (remove) {
+      remove("focus", this.onMainWindowFocus);
+      remove("blur", this.onMainWindowBlur);
+      remove("closed", this.onMainWindowClosed);
+    }
+  }
+
   private bindMainWindowFocusSync(): void {
-    if (this.mainFocusListenersBound) return;
     const win = this.rt.mainWindow;
+    if (win === this.boundMainWindow && win && !win.isDestroyed()) return;
+    this.unbindMainWindowFocusSync();
     if (!win || win.isDestroyed()) return;
-    this.mainFocusListenersBound = true;
-    win.on("focus", () => {
-      if (this.foregroundWindowId) {
-        this.foregroundWindowId = null;
-        this.desktopOverlay.hideSoon(0);
-      }
-      this.killSwitch.updateBarState({ foregroundActive: false });
-      this.broadcast();
-    });
-    win.on("blur", () => {
-      this.killSwitch.updateBarState({});
-    });
+    this.boundMainWindow = win;
+    win.on("focus", this.onMainWindowFocus);
+    win.on("blur", this.onMainWindowBlur);
+    win.on("closed", this.onMainWindowClosed);
   }
 
   private broadcast(): void {

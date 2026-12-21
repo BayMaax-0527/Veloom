@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
@@ -94,70 +94,62 @@ export function App() {
   }, [loom.refreshLoom2State, loom.setLoom2RefreshSignal, prefs.setPreferences]);
 
   // Subscribe to macOS Menu Bar Tray & Desktop Notification deep-link navigation
+  const trayNavigateRef = useRef<
+    (payload: Parameters<Parameters<typeof window.veloom.loom2.onTrayNavigate>[0]>[0]) => Promise<void>
+  >(async () => {});
+  trayNavigateRef.current = async (payload) => {
+    if (payload.settingsSection) {
+      const target = normalizeSettingsTarget(payload.settingsSection);
+      app.openSettings(target.section, {
+        providersTab: target.modelsTab === "usage" ? "usage" : undefined,
+        dataTab: target.dataTab,
+      });
+      if (!payload.tab) return;
+    }
+    if (!payload.tab) return;
+    const hasLoomiTarget = Boolean(
+      (payload.tab === "todo" || payload.tab === "loom") &&
+        (payload.cardId || payload.workId || payload.productId || payload.actionId)
+    );
+    const targetTab = hasLoomiTarget && payload.tab === "todo" ? "loom" : payload.tab;
+    if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
+    if (payload.projectId && payload.projectId !== activeProjectId) {
+      if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
+      if (payload.tab === "schedules" && payload.scheduleTaskId) {
+        pendingJumpScheduleTaskIdRef.current = payload.scheduleTaskId;
+      }
+      setActiveProjectId(payload.projectId);
+    } else if (payload.sessionId) {
+      setActiveSessionId(payload.sessionId);
+    }
+    if (payload.openBrief) agent.setFilter("all");
+    if (payload.openScope) app.requestScope((v) => v + 1);
+    if (
+      (payload.tab === "todo" || payload.tab === "loom") &&
+      (payload.cardId || payload.workId || payload.productId || payload.actionId)
+    ) {
+      const workId = payload.workId ?? payload.actionId;
+      if (payload.cardId || payload.productId) {
+        agent.focus({ cardId: payload.cardId, workId, productId: payload.productId });
+      } else if (workId) {
+        agent.focusWork(workId);
+      }
+      setShowRightPane(true);
+    } else if (payload.tab === "loom" && payload.runCycle) {
+      void loom.handleRunLoom2FastCycle();
+    } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
+      setScheduleView("all");
+      if (!payload.projectId || payload.projectId === activeProjectId) {
+        setSelectedScheduleTaskId(payload.scheduleTaskId);
+      }
+    }
+  };
   useEffect(() => {
     if (!window.veloom?.loom2?.onTrayNavigate) return;
-    return window.veloom.loom2.onTrayNavigate(async (payload) => {
-      if (payload.settingsSection) {
-        const target = normalizeSettingsTarget(payload.settingsSection);
-        app.openSettings(target.section, {
-          providersTab: target.modelsTab === "usage" ? "usage" : undefined,
-          dataTab: target.dataTab,
-        });
-        if (!payload.tab) return;
-      }
-      if (!payload.tab) return;
-      const hasLoomiTarget = Boolean(
-        (payload.tab === "todo" || payload.tab === "loom") &&
-          (payload.cardId || payload.workId || payload.productId || payload.actionId)
-      );
-      const targetTab = hasLoomiTarget && payload.tab === "todo" ? "loom" : payload.tab;
-      if (!(await nav.setNavTab(targetTab, payload.projectId))) return;
-      if (payload.projectId && payload.projectId !== activeProjectId) {
-        if (payload.sessionId) pendingJumpSessionIdRef.current = payload.sessionId;
-        if (payload.tab === "schedules" && payload.scheduleTaskId) {
-          pendingJumpScheduleTaskIdRef.current = payload.scheduleTaskId;
-        }
-        setActiveProjectId(payload.projectId);
-      } else if (payload.sessionId) {
-        setActiveSessionId(payload.sessionId);
-      }
-      if (payload.openBrief) agent.setFilter("all");
-      if (payload.openScope) app.requestScope((v) => v + 1);
-      if (
-        (payload.tab === "todo" || payload.tab === "loom") &&
-        (payload.cardId || payload.workId || payload.productId || payload.actionId)
-      ) {
-        const workId = payload.workId ?? payload.actionId;
-        if (payload.cardId || payload.productId) {
-          agent.focus({ cardId: payload.cardId, workId, productId: payload.productId });
-        } else if (workId) {
-          agent.focusWork(workId);
-        }
-      } else if (payload.tab === "loom" && payload.runCycle) {
-        void loom.handleRunLoom2FastCycle();
-      } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
-        setScheduleView("all");
-        if (!payload.projectId || payload.projectId === activeProjectId) {
-          setSelectedScheduleTaskId(payload.scheduleTaskId);
-        }
-      }
+    return window.veloom.loom2.onTrayNavigate((payload) => {
+      void trayNavigateRef.current(payload);
     });
-  }, [
-    activeProjectId,
-    app.openSettings,
-    app.requestScope,
-    loom.handleRunLoom2FastCycle,
-    agent.focus,
-    agent.focusWork,
-    agent.setFilter,
-    nav.setNavTab,
-    pendingJumpSessionIdRef,
-    pendingJumpScheduleTaskIdRef,
-    setActiveProjectId,
-    setActiveSessionId,
-    setScheduleView,
-    setSelectedScheduleTaskId,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (navTab !== "loom" && navTab !== "todo") app.requestScope(0);
@@ -189,6 +181,7 @@ export function App() {
               sessions={sessions}
               activeSessionId={activeSessionId}
               streamingSessionId={streamingSessionId}
+              streamingSessionIds={app.streamingSessionIds}
               organization={organization}
               searchQuery={searchQuery}
               onSelectNavTab={(tab) => void nav.setNavTab(tab)}
@@ -301,12 +294,16 @@ export function App() {
                 }}
                 onOpenLocalFile={handleOpenLocalFile}
                 onOpenLoom={(id) => {
-                  nav.setNavTab("loom");
-                  if (id && id !== loom.activeLoomProfile?.id) {
-                    void loom.handleSelectLoom(id);
-                  } else if (loom.loomEnabled) {
-                    void loom.handleSelectLoomFile(LOOM_OVERVIEW_PATH);
-                  }
+                  void nav.setNavTab("loom").then((ok) => {
+                    if (!ok) return;
+                    agent.setFilter("all");
+                    if (id && id !== LOOM_OVERVIEW_PATH) {
+                      agent.focusWork(id);
+                      setShowRightPane(true);
+                    } else {
+                      agent.focus(undefined);
+                    }
+                  });
                 }}
                 onDistillRunToLoom={(taskName, output) =>
                   loom.handleDistillContentToLoom(output, `定时任务「${taskName}」运行产出`)

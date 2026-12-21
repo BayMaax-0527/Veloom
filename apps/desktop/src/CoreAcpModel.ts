@@ -116,6 +116,9 @@ async function acquirePooledClient(
     pool = new Map();
     runtimePools.set(rt, pool);
   }
+  const customVars = Object.entries(rt.cachedPreferences?.runtimeEnv?.customVars ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
   const envKey = JSON.stringify([
     provider.id,
     provider.launchCommand,
@@ -123,6 +126,7 @@ async function acquirePooledClient(
     env.PATH ?? "",
     env.HTTPS_PROXY ?? "",
     env.HTTP_PROXY ?? "",
+    customVars,
   ]);
   const existing = pool.get(envKey);
   if (existing && !existing.busy && existing.client.isConnected) {
@@ -215,7 +219,14 @@ export async function runCoreAcpCompletion(
   let overflowed = false;
   let destroyClient = false;
 
-  const { entry, pooled } = await acquirePooledClient(rt, provider, sandboxDir, env);
+  let entry: PooledAcpClient;
+  let pooled: boolean;
+  try {
+    ({ entry, pooled } = await acquirePooledClient(rt, provider, sandboxDir, env));
+  } catch (err) {
+    if (idleTimer) clearTimeout(idleTimer);
+    throw err;
+  }
   const { client } = entry;
 
   entry.onActivity = () => {

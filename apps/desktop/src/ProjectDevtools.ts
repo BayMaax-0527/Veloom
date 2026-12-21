@@ -1,12 +1,8 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { accessSync, constants as fsConstants } from "node:fs";
+import { execFile, spawn } from "node:child_process";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
-import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
   GitDiffResult,
   GitFileChange,
@@ -14,14 +10,16 @@ import type {
   ProjectContentSearchFileGroup,
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
-  TerminalEvent,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
 import {
   groupRichHitsForProjectSearch,
   isBinaryOfficeOrRichFile,
   searchWorkspaceRichDocs,
 } from "./FullTextIndexer.js";
+import { findExecutable, TerminalSessionManager } from "./ProjectTerminalManager.js";
+
+export { TerminalSessionManager };
 
 const execFileAsync = promisify(execFile);
 
@@ -40,29 +38,6 @@ const SKIP_DIRS = new Set([
   "venv",
   "target",
 ]);
-
-function findExecutable(name: string, candidates: string[]): string | null {
-  for (const candidate of candidates) {
-    try {
-      accessSync(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch {
-      // try next
-    }
-  }
-  const pathDirs = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":");
-  for (const dir of pathDirs) {
-    if (!dir) continue;
-    const full = join(dir, name);
-    try {
-      accessSync(full, fsConstants.X_OK);
-      return full;
-    } catch {
-      // try next
-    }
-  }
-  return null;
-}
 
 function normalizeRelPath(root: string, filePath: string): string {
   const rel = relative(root, filePath);
@@ -222,9 +197,26 @@ function searchWithRipgrep(
       resolveResult({ query, files, totalMatches, truncated, engine: "rg" });
     };
 
+    const terminateChild = () => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGTERM");
+          setTimeout(() => {
+            try {
+              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            } catch {
+              // ignore
+            }
+          }, 500).unref();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     const timer = setTimeout(() => {
       truncated = true;
-      child.kill("SIGTERM");
+      terminateChild();
       finish();
     }, 8000);
 
@@ -251,7 +243,7 @@ function searchWithRipgrep(
       for (const match of data.submatches ?? []) {
         if (totalMatches >= maxMatches) {
           truncated = true;
-          child.kill("SIGTERM");
+          terminateChild();
           return;
         }
         const start = previousIndex + bytes.toString("utf8", previousByte, match.start).length;
@@ -661,244 +653,4 @@ export async function discardGitFile(
   }
   await runGit(safeRoot, ["checkout", "--", safeRel]);
   return { ok: true };
-}
-
-// ---------------------------------------------------------------------------
-// 3. Interactive POSIX PTY Terminal Session Manager (zero native C++ addons)
-// ---------------------------------------------------------------------------
-
-const PYTHON_PTY_BRIDGE = `
-import os, sys, pty, select, signal, struct, fcntl, termios, json
-
-def _on_term(signum, frame):
-    raise SystemExit(0)
-
-signal.signal(signal.SIGTERM, _on_term)
-
-shell = sys.argv[1] if len(sys.argv) > 1 else "/bin/zsh"
-cols = max(20, min(400, int(sys.argv[2]) if len(sys.argv) > 2 else 80))
-rows = max(5, min(200, int(sys.argv[3]) if len(sys.argv) > 3 else 24))
-
-pid, master_fd = pty.fork()
-if pid == 0:
-    os.environ["TERM"] = "xterm-256color"
-    os.environ["COLORTERM"] = "truecolor"
-    os.environ["LANG"] = os.environ.get("LANG", "en_US.UTF-8")
-    os.environ["LC_CTYPE"] = "UTF-8"
-    os.execv(shell, [shell, "-l"])
-
-def write_all(fd, data):
-    view = memoryview(data)
-    written = 0
-    total = len(view)
-    while written < total:
-        n = os.write(fd, view[written:])
-        if n <= 0:
-            break
-        written += n
-
-def set_size(c, r):
-    c = max(20, min(400, int(c)))
-    r = max(5, min(200, int(r)))
-    try:
-        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
-        os.killpg(pid, signal.SIGWINCH)
-    except Exception:
-        pass
-
-set_size(cols, rows)
-
-stdin_fd = sys.stdin.fileno()
-stdout_fd = sys.stdout.fileno()
-in_buf = b""
-
-try:
-    while True:
-        rlist, _, _ = select.select([master_fd, stdin_fd], [], [], 0.25)
-        if master_fd in rlist:
-            try:
-                data = os.read(master_fd, 16384)
-            except OSError:
-                break
-            if not data:
-                break
-            write_all(stdout_fd, data)
-        if stdin_fd in rlist:
-            chunk = os.read(stdin_fd, 16384)
-            if not chunk:
-                break
-            in_buf += chunk
-            while b"\\n" in in_buf:
-                line, in_buf = in_buf.split(b"\\n", 1)
-                if not line:
-                    continue
-                try:
-                    msg = json.loads(line.decode("utf-8"))
-                    t = msg.get("t")
-                    if t == "i":
-                        write_all(master_fd, msg.get("d", "").encode("utf-8"))
-                    elif t == "r":
-                        set_size(int(msg.get("c", 80)), int(msg.get("r", 24)))
-                except Exception:
-                    pass
-        wpid, status = os.waitpid(pid, os.WNOHANG)
-        if wpid == pid:
-            break
-finally:
-    try:
-        os.close(master_fd)
-    except Exception:
-        pass
-    try:
-        os.killpg(pid, signal.SIGHUP)
-    except Exception:
-        pass
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except Exception:
-        pass
-`;
-
-interface LiveTerminal {
-  id: string;
-  cwd: string;
-  shell: string;
-  usePtyBridge: boolean;
-  child: ChildProcess;
-  decoder: StringDecoder;
-}
-
-export class TerminalSessionManager {
-  private readonly sessions = new Map<string, LiveTerminal>();
-  private readonly emit: (event: TerminalEvent) => void;
-
-  constructor(emit: (event: TerminalEvent) => void) {
-    this.emit = emit;
-  }
-
-  create(safeRoot: string, cols = 80, rows = 24): { id: string; shell: string; cwd: string } {
-    const id = `term-${randomUUID().slice(0, 10)}`;
-    const shell = platformAdapter.defaultShell();
-    const pythonBin = !platformAdapter.isWindows
-      ? findExecutable("python3", ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"])
-      : null;
-
-    const usePtyBridge = Boolean(pythonBin);
-    const cleanEnv = {
-      ...process.env,
-      TERM: "xterm-256color",
-      COLORTERM: "truecolor",
-      LANG: process.env.LANG || "en_US.UTF-8",
-    };
-
-    const safeCols = Math.max(20, Math.min(400, Math.floor(cols || 80)));
-    const safeRows = Math.max(5, Math.min(200, Math.floor(rows || 24)));
-    const child = usePtyBridge
-      ? spawn(pythonBin!, ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)], {
-          cwd: safeRoot,
-          env: cleanEnv,
-          stdio: ["pipe", "pipe", "pipe"],
-        })
-      : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], {
-          cwd: safeRoot,
-          env: cleanEnv,
-          stdio: ["pipe", "pipe", "pipe"],
-        });
-    child.stdin?.on("error", () => {});
-
-    const decoder = new StringDecoder("utf8");
-    const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
-    this.sessions.set(id, session);
-    if (!usePtyBridge) {
-      const hint = platformAdapter.isWindows
-        ? "[提示] 当前处于基础管道终端模式，部分全屏交互式 CLI 可能受限。\r\n"
-        : "[提示] 未检测到 python3，当前以基础管道模式运行终端（无 PTY 窗口缩放与交互控制）。安装 Python 3 后重开终端即可启用完整 PTY。\r\n";
-      this.emit({ type: "data", id, data: hint });
-    }
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const text = decoder.write(chunk);
-      if (text) this.emit({ type: "data", id, data: text });
-    });
-
-    child.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      if (text) this.emit({ type: "data", id, data: text });
-    });
-
-    child.on("close", (code) => {
-      const tail = decoder.end();
-      if (tail) this.emit({ type: "data", id, data: tail });
-      this.sessions.delete(id);
-      this.emit({ type: "exit", id, exitCode: code ?? 0 });
-    });
-
-    child.on("error", (err) => {
-      this.emit({ type: "data", id, data: `\r\n[终端启动失败: ${err.message}]\r\n` });
-    });
-
-    return { id, shell: shell.split("/").pop() || shell, cwd: safeRoot };
-  }
-
-  write(id: string, data: string): boolean {
-    const s = this.sessions.get(id);
-    if (!s || !s.child.stdin || s.child.stdin.destroyed) return false;
-    try {
-      if (s.usePtyBridge) {
-        s.child.stdin.write(JSON.stringify({ t: "i", d: data }) + "\n");
-      } else {
-        s.child.stdin.write(data);
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  resize(id: string, cols: number, rows: number): boolean {
-    const s = this.sessions.get(id);
-    if (!s || !s.usePtyBridge || !s.child.stdin || s.child.stdin.destroyed) return false;
-    const c = Math.max(20, Math.min(400, Math.floor(cols)));
-    const r = Math.max(5, Math.min(200, Math.floor(rows)));
-    try {
-      s.child.stdin.write(JSON.stringify({ t: "r", c, r }) + "\n");
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  kill(id: string): boolean {
-    const s = this.sessions.get(id);
-    if (!s) return false;
-    this.sessions.delete(id);
-    try {
-      s.child.stdin?.end();
-    } catch {
-      // ignore stdin errors so SIGTERM still executes
-    }
-    try {
-      if (s.child.exitCode === null && s.child.signalCode === null) {
-        s.child.kill("SIGTERM");
-        setTimeout(() => {
-          try {
-            if (s.child.exitCode === null && s.child.signalCode === null) {
-              s.child.kill("SIGKILL");
-            }
-          } catch {
-            // ignore
-          }
-        }, 600).unref();
-      }
-    } catch {
-      // ignore
-    }
-    return true;
-  }
-
-  disposeAll(): void {
-    for (const id of Array.from(this.sessions.keys())) {
-      this.kill(id);
-    }
-  }
 }

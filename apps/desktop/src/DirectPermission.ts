@@ -43,23 +43,17 @@ export async function requestDirectPermission(
         return true;
       }
     }
-    if (params.kind === "execute") {
-      const cmd = params.permKey.startsWith("execute::")
-        ? params.permKey.slice("execute::".length)
-        : params.title;
+    if (params.kind === "execute" && params.permKey.startsWith("execute::")) {
+      const cmd = params.permKey.slice("execute::".length);
       const verdict = evaluateShellCommandPolicy(cmd, policy);
       if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow" && !isLoomi) return true;
+      if (verdict.decision === "allow" && !isLoomi && !params.onceOnly) return true;
     }
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
   const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
-  if (
-    !params.onceOnly &&
-    !skipRemember &&
-    policy.rememberSessionApprovals &&
-    approvedSet.has(params.permKey)
-  ) {
+  const allowRemember = !params.onceOnly && !skipRemember && Boolean(policy.rememberSessionApprovals);
+  if (allowRemember && approvedSet.has(params.permKey)) {
     return true;
   }
 
@@ -72,9 +66,9 @@ export async function requestDirectPermission(
     summary: params.summary,
     options: [
       { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
-      ...(params.onceOnly
-        ? []
-        : [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" }]),
+      ...(allowRemember
+        ? [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" as const }]
+        : []),
       { optionId: "reject", name: "拒绝", kind: "reject_once" },
     ],
   };
@@ -117,8 +111,8 @@ export async function requestDirectPermission(
     });
   });
 
-  if (chosen === "allow_once" || (!params.onceOnly && chosen === "allow_always")) {
-    if (chosen === "allow_always") {
+  if (chosen === "allow_once" || (allowRemember && chosen === "allow_always")) {
+    if (allowRemember && chosen === "allow_always") {
       approvedSet.add(params.permKey);
       rt.apiSessionApprovedPermissions.set(cacheKey, approvedSet);
     }

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "./AppTypes.js";
 
@@ -15,19 +15,27 @@ export function useAppKeyboardShortcuts(opts: {
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
-  const {
-    navTab,
-    activeProject,
-    setNavTab,
-    setShowRightPane,
-    onToggleLoomiRightPane,
-    handleNewSession,
-    openPaletteWith,
-  } = opts;
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
+      if (!(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      if (targetEl?.closest(".xterm")) return;
+      if (
+        document.querySelector('[role="dialog"], [role="alertdialog"], .cmdk-backdrop, .cmd-palette-backdrop')
+      )
+        return;
+      const {
+        navTab,
+        activeProject,
+        setNavTab,
+        setShowRightPane,
+        onToggleLoomiRightPane,
+        handleNewSession,
+        openPaletteWith,
+      } = optsRef.current;
       const key = e.key.toLowerCase();
       if (!e.shiftKey && !e.altKey && key === "n") {
         e.preventDefault();
@@ -51,13 +59,5 @@ export function useAppKeyboardShortcuts(opts: {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    navTab,
-    activeProject,
-    setNavTab,
-    setShowRightPane,
-    onToggleLoomiRightPane,
-    handleNewSession,
-    openPaletteWith,
-  ]);
+  }, []);
 }

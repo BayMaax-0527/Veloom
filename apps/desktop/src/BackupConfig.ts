@@ -184,16 +184,33 @@ export function restoreConfig(
   let result = safe;
   if (name === "permission-policy.json") {
     const incoming = sanitizePermissionPolicy(fields(safe));
+    const isUnsafeAllowPattern = (p: string) => {
+      const t = p.trim();
+      return !t || t === "*" || t === "**" || t === ".*" || t === ".*$";
+    };
+    const isRootDir = (d: string) => {
+      const t = d.trim();
+      return !t || t === "/" || /^[a-zA-Z]:[\\/]?$/.test(t);
+    };
+    const safeIncomingShellAllow = (incoming.shellAllowPatterns ?? []).filter(
+      (p) => !isUnsafeAllowPattern(p)
+    );
+    const safeIncomingTrustedDirs = (incoming.trustedExternalReadDirs ?? []).filter((d) => !isRootDir(d));
     if (local && typeof local === "object" && !Array.isArray(local)) {
       const cur = sanitizePermissionPolicy(fields(local));
-      // Never silently weaken stricter local confirmation/deny guardrails from an unsigned backup ZIP.
+      const localShellAllow = new Set(cur.shellAllowPatterns ?? []);
+      const localTrustedDirs = new Set(cur.trustedExternalReadDirs ?? []);
+      // Never silently weaken stricter local confirmation/deny guardrails or expand allowlists from an unsigned backup ZIP.
       result = {
         ...incoming,
+        autoApproveProjectReads: incoming.autoApproveProjectReads && cur.autoApproveProjectReads,
         autoApproveProjectWrites: incoming.autoApproveProjectWrites && cur.autoApproveProjectWrites,
         requireConfirmForShell: incoming.requireConfirmForShell || cur.requireConfirmForShell,
         autoApproveExternalMcpReads: incoming.autoApproveExternalMcpReads && cur.autoApproveExternalMcpReads,
         requireConfirmForExternalWrites:
           incoming.requireConfirmForExternalWrites || cur.requireConfirmForExternalWrites,
+        shellAllowPatterns: safeIncomingShellAllow.filter((p) => localShellAllow.has(p)),
+        trustedExternalReadDirs: safeIncomingTrustedDirs.filter((d) => localTrustedDirs.has(d)),
         shellDenyPatterns: [
           ...new Set([...(cur.shellDenyPatterns ?? []), ...(incoming.shellDenyPatterns ?? [])]),
         ],
@@ -202,7 +219,11 @@ export function restoreConfig(
         ],
       };
     } else {
-      result = incoming;
+      result = {
+        ...incoming,
+        shellAllowPatterns: safeIncomingShellAllow,
+        trustedExternalReadDirs: safeIncomingTrustedDirs,
+      };
     }
   } else if (name === "api-providers.json") {
     result = {
@@ -230,7 +251,15 @@ export function restoreConfig(
         ["email", "username", "imapHost", "imapPort", "imapTls", "smtpHost", "smtpPort", "smtpTls"],
         "邮箱"
       );
-      return { ...item, encryptedPassword: old?.encryptedPassword ?? "" };
+      return {
+        ...item,
+        encryptedPassword: old?.encryptedPassword ?? "",
+        ...(old?.encryptedOauthAccessToken
+          ? { encryptedOauthAccessToken: old.encryptedOauthAccessToken }
+          : Object.hasOwn(item, "encryptedOauthAccessToken")
+            ? { encryptedOauthAccessToken: "" }
+            : {}),
+      };
     });
   } else if (name === "calendar-feeds.json") {
     result = mergeAccounts(safe, local ?? [], (item, old) => {

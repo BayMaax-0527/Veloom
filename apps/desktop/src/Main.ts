@@ -2,12 +2,12 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme, powerMonitor } from "electron";
-import { ConfigStore } from "../../../packages/config-store/src/Store.js";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { ConfigStore } from "@veloom/config-store";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
 import { installMainProcessCrashGuards } from "./CrashGuard.js";
-import { VeloomDatabase } from "./Database.js";
+import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
 import { DesktopLoom } from "./DesktopLoom.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
 import { registerCoreIpc } from "./MainIpcCore.js";
@@ -41,6 +41,7 @@ import {
 import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
 import { TaskScheduler } from "./Scheduler.js";
+import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
@@ -94,7 +95,18 @@ async function start() {
   await mkdir(rt.dataDir, { recursive: true });
   initVeloomLogger({ logsDir: join(rt.dataDir, "logs") });
   veloomLogger.info("lifecycle", "Veloom 主进程启动", { service, platform: process.platform });
-  rt.db = new VeloomDatabase(rt.dbPath);
+  try {
+    rt.db = new VeloomDatabase(rt.dbPath);
+  } catch (dbErr) {
+    const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+    if (/integrity|完整性|malformed|corrupt|not a database/i.test(msg)) {
+      const quarantined = quarantineCorruptedDatabase(rt.dbPath);
+      veloomLogger.error("db-integrity", "主库损坏，已自动隔离并重建空白库", { quarantined, error: msg });
+      rt.db = new VeloomDatabase(rt.dbPath);
+    } else {
+      throw dbErr;
+    }
+  }
   rt.loomCore = new DesktopLoom(rt);
   rt.configStore = new ConfigStore(
     join(rt.dataDir, "config"),
@@ -393,7 +405,7 @@ async function saveBeforeQuit(): Promise<boolean> {
   }
   if (!win.isDestroyed()) {
     if (disabledHere) win.setEnabled(true);
-    showMainWindow(rt);
+    showMainWindow(rt, { force: true });
     const { response } = await dialog
       .showMessageBox(win, {
         type: "warning",
@@ -421,6 +433,7 @@ async function shutDown(): Promise<void> {
     );
   try {
     stopBackgroundLoops?.();
+    flushCoalescedRendererEvents();
     unregisterGlobalShortcuts();
     rt.loomiPopup?.destroy();
     rt.speechService?.dispose();

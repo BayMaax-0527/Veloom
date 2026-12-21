@@ -2,17 +2,13 @@ import { useProjectPathChange } from "../app/ProjectPathChanges.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
-  BarChart3,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   Copy,
   Eye,
   EyeOff,
-  FileCode2,
-  FileImage,
   FilePlus2,
-  FileSpreadsheet,
   FileText,
   Folder,
   FolderOpen,
@@ -21,25 +17,28 @@ import {
   Maximize2,
   MoreHorizontal,
   Pencil,
-  Presentation,
   RefreshCw,
   Search,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import {
-  isChartFileName,
-  isMindMapFileName,
-  MINDMAP_DEFAULT_EXT,
-  stripMindMapExt,
-} from "../../../shared/src/AttachmentTypes.js";
+import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import {
+  FileTreeCreateBox,
+  FileTreeIcon,
+  FileTreeSearchResults,
+  getAncestorDirs,
+  getParentDir,
+  sortEntries,
+  type FileTreeCreatingState,
+} from "./WorkspaceFileTreeParts.js";
 
 interface WorkspaceFileTreeProps {
   projectRoot: string | null;
@@ -56,87 +55,6 @@ interface WorkspaceFileTreeProps {
 interface ContextMenuState {
   entry: FileEntry;
   anchor: FileMenuAnchor;
-}
-
-const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
-const CODE_EXTS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".json",
-  ".css",
-  ".html",
-  ".yml",
-  ".yaml",
-  ".sql",
-  ".sh",
-  ".py",
-  ".toml",
-  ".xml",
-]);
-const OFFICE_EXTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt"]);
-const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-function isMindMapName(name: string): boolean {
-  return isMindMapFileName(name);
-}
-
-function sortEntries(entries: FileEntry[]): FileEntry[] {
-  return [...entries].sort(
-    (a, b) => Number(b.isDirectory) - Number(a.isDirectory) || naturalCollator.compare(a.name, b.name)
-  );
-}
-
-function getParentDir(targetPath: string): string {
-  const normalized = targetPath.replace(/\/+$/, "");
-  const idx = normalized.lastIndexOf("/");
-  return idx > 0 ? normalized.slice(0, idx) : normalized;
-}
-
-function getAncestorDirs(filePath: string, rootPath: string): string[] {
-  const normRoot = rootPath.replace(/\/+$/, "");
-  if (!filePath.startsWith(`${normRoot}/`)) return [];
-  const rel = filePath.slice(normRoot.length + 1);
-  const parts = rel.split("/");
-  if (parts.length <= 1) return [];
-  const dirs: string[] = [];
-  let cur = normRoot;
-  for (let i = 0; i < parts.length - 1; i++) {
-    cur = `${cur}/${parts[i]}`;
-    dirs.push(cur);
-  }
-  return dirs;
-}
-
-function FileIcon({ entry, expanded }: { entry: FileEntry; expanded?: boolean }) {
-  if (entry.isDirectory) {
-    return expanded ? <FolderOpen size={14} /> : <Folder size={14} />;
-  }
-  if (isMindMapName(entry.name)) return <GitBranch size={14} />;
-  if (isChartFileName(entry.name)) return <BarChart3 size={14} />;
-  if (entry.ext === ".xlsx" || entry.ext === ".xlsm" || entry.ext === ".csv" || entry.ext === ".tsv")
-    return <FileSpreadsheet size={14} />;
-  if (entry.ext === ".pptx" || entry.ext === ".ppt") return <Presentation size={14} />;
-  if (IMAGE_EXTS.has(entry.ext)) return <FileImage size={14} />;
-  if (CODE_EXTS.has(entry.ext)) return <FileCode2 size={14} />;
-  if (OFFICE_EXTS.has(entry.ext)) return <FileText size={14} />;
-  return <FileText size={14} />;
-}
-
-function highlightMatch(text: string, query: string): React.ReactNode {
-  if (!query) return text;
-  const lower = text.toLowerCase();
-  const q = query.toLowerCase();
-  const idx = lower.indexOf(q);
-  if (idx === -1) return text;
-  return (
-    <>
-      {text.slice(0, idx)}
-      <mark className="rft-mark">{text.slice(idx, idx + q.length)}</mark>
-      {text.slice(idx + q.length)}
-    </>
-  );
 }
 
 export function WorkspaceFileTree({
@@ -161,11 +79,7 @@ export function WorkspaceFileTree({
   const [loadingSearch, setLoadingSearch] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
 
-  const [creatingState, setCreatingState] = useState<{
-    kind: "markdown" | "mindmap" | "folder";
-    parentDir: string;
-    parentLabel: string;
-  } | null>(null);
+  const [creatingState, setCreatingState] = useState<FileTreeCreatingState | null>(null);
   const [newItemName, setNewItemName] = useState("");
 
   const [renamingEntry, setRenamingEntry] = useState<FileEntry | null>(null);
@@ -183,17 +97,29 @@ export function WorkspaceFileTree({
     [toast]
   );
 
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const loadSeqByDirRef = useRef<Map<string, number>>(new Map());
+  const searchListSeqRef = useRef(0);
+
   const loadDir = useCallback(
     async (dirPath: string, hiddenFlag: boolean) => {
       if (!projectRoot) return;
+      const targetRoot = projectRoot;
+      const seq = (loadSeqByDirRef.current.get(dirPath) ?? 0) + 1;
+      loadSeqByDirRef.current.set(dirPath, seq);
       setLoadingDirs((prev) => ({ ...prev, [dirPath]: true }));
       try {
-        const list = await window.veloom.files.list(dirPath, projectRoot, hiddenFlag);
+        const list = await window.veloom.files.list(dirPath, targetRoot, hiddenFlag);
+        if (projectRootRef.current !== targetRoot || loadSeqByDirRef.current.get(dirPath) !== seq) return;
         setChildrenByDir((prev) => ({ ...prev, [dirPath]: sortEntries(list) }));
       } catch {
+        if (projectRootRef.current !== targetRoot || loadSeqByDirRef.current.get(dirPath) !== seq) return;
         setChildrenByDir((prev) => ({ ...prev, [dirPath]: [] }));
       } finally {
-        setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
+        if (projectRootRef.current === targetRoot && loadSeqByDirRef.current.get(dirPath) === seq) {
+          setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
+        }
       }
     },
     [projectRoot]
@@ -201,6 +127,8 @@ export function WorkspaceFileTree({
 
   // Reset tree when project switches
   useEffect(() => {
+    loadSeqByDirRef.current.clear();
+    searchListSeqRef.current += 1;
     setChildrenByDir({});
     setExpandedDirs({});
     setSearchQuery("");
@@ -214,19 +142,31 @@ export function WorkspaceFileTree({
 
   const refreshTree = useCallback(async () => {
     if (!projectRoot) return;
+    const targetRoot = projectRoot;
     const dirsToRefresh = [
-      projectRoot,
+      targetRoot,
       ...Object.entries(expandedDirs)
         .filter(([, isOpen]) => isOpen)
         .map(([dir]) => dir),
     ];
     await Promise.all(dirsToRefresh.map((d) => loadDir(d, showHidden)));
+    if (projectRootRef.current !== targetRoot) return;
     if (searchFocused || searchQuery.trim()) {
+      const seq = ++searchListSeqRef.current;
       setLoadingSearch(true);
       try {
-        setAllFiles(await window.veloom.files.listProjectFiles(projectRoot, showHidden));
+        const list = await window.veloom.files.listProjectFiles(targetRoot, showHidden);
+        if (projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setAllFiles(list);
+        }
+      } catch {
+        if (projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setAllFiles([]);
+        }
       } finally {
-        setLoadingSearch(false);
+        if (projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setLoadingSearch(false);
+        }
       }
     }
   }, [projectRoot, expandedDirs, loadDir, showHidden, searchFocused, searchQuery]);
@@ -436,14 +376,32 @@ export function WorkspaceFileTree({
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
       if (res.ok) {
         onFileRenamed?.(target.path, res.newPath, target.isDirectory);
-        if (target.isDirectory && expandedDirs[target.path]) {
+        if (target.isDirectory) {
+          const oldPrefix = `${target.path.replace(/\/+$/, "")}/`;
+          const newBase = res.newPath.replace(/\/+$/, "");
+          const remapPath = (p: string) =>
+            p === target.path
+              ? res.newPath
+              : p.startsWith(oldPrefix)
+                ? `${newBase}/${p.slice(oldPrefix.length)}`
+                : p;
           setExpandedDirs((prev) => {
-            const next = { ...prev };
-            delete next[target.path];
-            next[res.newPath] = true;
+            const next: Record<string, boolean> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              next[remapPath(k)] = v;
+            }
             return next;
           });
-          await loadDir(res.newPath, showHidden);
+          setChildrenByDir((prev) => {
+            const next: Record<string, FileEntry[]> = {};
+            for (const [k, v] of Object.entries(prev)) {
+              next[remapPath(k)] = v;
+            }
+            return next;
+          });
+          if (expandedDirs[target.path]) {
+            await loadDir(res.newPath, showHidden);
+          }
         }
         showToast(`已重命名为「${trimmed}」`);
       }
@@ -594,7 +552,7 @@ export function WorkspaceFileTree({
                 ) : null}
               </span>
               <span className="rft-icon">
-                <FileIcon entry={entry} expanded={isExpanded} />
+                <FileTreeIcon entry={entry} expanded={isExpanded} />
               </span>
               {renameInput(entry)}
             </div>
@@ -632,7 +590,7 @@ export function WorkspaceFileTree({
                   ) : null}
                 </span>
                 <span className="rft-icon">
-                  <FileIcon entry={entry} expanded={isExpanded} />
+                  <FileTreeIcon entry={entry} expanded={isExpanded} />
                 </span>
                 <span className="rft-name">{entry.name}</span>
               </button>
@@ -824,100 +782,30 @@ export function WorkspaceFileTree({
       </div>
 
       {creatingState && (
-        <div className="rft-create-box">
-          <div className="rft-create-target">
-            <span>
-              在 <code>{creatingState.parentLabel}</code> 中新建
-              {creatingState.kind === "markdown"
-                ? " Markdown"
-                : creatingState.kind === "mindmap"
-                  ? "思维导图"
-                  : "文件夹"}
-            </span>
-            <button
-              type="button"
-              className="icon-btn-xs"
-              title="取消新建"
-              aria-label="取消新建"
-              onClick={() => setCreatingState(null)}
-            >
-              <X size={11} />
-            </button>
-          </div>
-          <div className="create-map-bar" style={{ padding: 0, borderBottom: "none" }}>
-            <input
-              className="text-input"
-              style={{ height: 28, fontSize: 12 }}
-              placeholder={
-                creatingState.kind === "markdown"
-                  ? "输入 Markdown 文档名称…"
-                  : creatingState.kind === "mindmap"
-                    ? "输入思维导图名称…"
-                    : "输入新建文件夹名称…"
-              }
-              value={newItemName}
-              onChange={(e) => setNewItemName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void handleCreateItem();
-                if (e.key === "Escape") setCreatingState(null);
-              }}
-              autoFocus
-            />
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              style={{ flexShrink: 0 }}
-              onClick={() => void handleCreateItem()}
-            >
-              创建
-            </button>
-          </div>
-        </div>
+        <FileTreeCreateBox
+          creatingState={creatingState}
+          newItemName={newItemName}
+          onNameChange={setNewItemName}
+          onSubmit={() => void handleCreateItem()}
+          onCancel={() => setCreatingState(null)}
+        />
       )}
 
       <div className="rft-scroll" onScroll={() => contextMenu && setContextMenu(null)}>
         {searchQuery.trim() ? (
-          loadingSearch ? (
-            <div className="rft-sub-note">搜索工作区中…</div>
-          ) : searchHits.length === 0 ? (
-            <div className="rft-sub-note">未找到匹配「{searchQuery.trim()}」的文件</div>
-          ) : (
-            <>
-              <div className="rft-search-count">找到 {searchHits.length} 个匹配文件</div>
-              {searchHits.map((entry, idx) => (
-                <div
-                  key={entry.path}
-                  className="rft-row-wrap"
-                  onContextMenu={(event) => openMenuAt(entry, event)}
-                >
-                  {renamingEntry?.path === entry.path ? (
-                    renameInput(entry)
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className={`rft-search-row ${activeFilePath === entry.path || idx === searchFocusIdx ? "active" : ""}`}
-                        title={entry.relativePath}
-                        onMouseEnter={() => setSearchFocusIdx(idx)}
-                        onClick={() => onOpenFile(entry)}
-                      >
-                        <span className="rft-icon">
-                          <FileIcon entry={entry} />
-                        </span>
-                        <span className="rft-search-texts">
-                          <span className="rft-name">{highlightMatch(entry.name, searchQuery.trim())}</span>
-                          <span className="rft-rel">
-                            {highlightMatch(entry.relativePath, searchQuery.trim())}
-                          </span>
-                        </span>
-                      </button>
-                      {moreButton(entry)}
-                    </>
-                  )}
-                </div>
-              ))}
-            </>
-          )
+          <FileTreeSearchResults
+            loadingSearch={loadingSearch}
+            searchQuery={searchQuery}
+            searchHits={searchHits}
+            searchFocusIdx={searchFocusIdx}
+            activeFilePath={activeFilePath}
+            renamingEntry={renamingEntry}
+            onHoverIdx={setSearchFocusIdx}
+            onOpenFile={onOpenFile}
+            onContextMenu={openMenuAt}
+            renderRenameInput={renameInput}
+            renderMoreButton={moreButton}
+          />
         ) : loadingDirs[projectRoot] && rootEntries.length === 0 ? (
           <div className="rft-sub-note">读取目录中…</div>
         ) : rootEntries.length === 0 ? (

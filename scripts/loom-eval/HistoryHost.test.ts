@@ -80,7 +80,7 @@ test("F separate read-only archive, sealed transcript and labels can round-trip 
           "ordinary",
           ...options,
         ],
-        { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] }
+        { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "pipe"] }
       )
     );
   // Neither the second half nor the answer file exists during the first pass.

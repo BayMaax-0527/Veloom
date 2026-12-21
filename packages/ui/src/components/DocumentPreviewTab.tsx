@@ -1,17 +1,5 @@
+import { FileText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  FileSpreadsheet,
-  FileText,
-  Film,
-  FolderOpen,
-  FolderTree,
-  Image as ImageIcon,
-  Layers,
-  Maximize2,
-  RefreshCw,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
 import {
   isChartFileName,
   isMarkdownExt,
@@ -33,10 +21,13 @@ import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from 
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
-import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
+import {
+  DocumentPreviewFileActions,
+  DocumentPreviewHeader,
+  formatPreviewFileSize,
+} from "./DocumentPreviewHeader.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
-import { confirmAction } from "./ConfirmDialog.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -64,12 +55,6 @@ interface DocumentPreviewTabProps {
   onOpenInlineAiReply?: (filePath: string) => void;
   fileDrafts?: CanvasDraftRecord[];
   onRefreshDrafts?: () => Promise<void>;
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function DocumentPreviewTab(props: DocumentPreviewTabProps) {
@@ -143,9 +128,10 @@ function DocumentPreviewFile({
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(
-    async (discardLocalDraft = false) => {
+    async (discardLocalDraft = false): Promise<boolean> => {
       const sequence = ++loadSequence.current;
-      const replaceEditor = discardLocalDraft && (isMap || isChart || isTextEditable);
+      const replaceEditor =
+        discardLocalDraft && (isMap || isChart || isTextEditable || (isSheet && isCsvOrTsv && csvSourceMode));
       if (replaceEditor) {
         reloadingRef.current = true;
         setDiskReloadPending(true);
@@ -157,7 +143,7 @@ function DocumentPreviewFile({
       try {
         if (isMap || isChart || isTextEditable) {
           const res = await window.veloom.files.readText(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           if (replaceEditor) {
             clearEditorDraft(entry.path, isMap ? "map" : "md");
             setEditorGeneration(++diskGeneration.current);
@@ -172,7 +158,7 @@ function DocumentPreviewFile({
           setImageData(null);
         } else if (isSheet) {
           const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setSpreadsheetData(data);
           if (isCsvOrTsv) {
             const snap = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
@@ -191,13 +177,13 @@ function DocumentPreviewFile({
           setImageData(null);
         } else if (isOffice) {
           const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setOfficeData(data);
           setSpreadsheetData(null);
           setImageData(null);
         } else if (isImage) {
           const data = await window.veloom.files.readImageDataUrl(entry.path, projectRoot);
-          if (sequence !== loadSequence.current) return;
+          if (sequence !== loadSequence.current) return false;
           setImageData(data);
           setSpreadsheetData(null);
           setOfficeData(null);
@@ -210,11 +196,13 @@ function DocumentPreviewFile({
             `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
           );
         }
+        return true;
       } catch (err) {
-        if (sequence !== loadSequence.current) return;
+        if (sequence !== loadSequence.current) return false;
         const message = err instanceof Error ? err.message : String(err);
         if (replaceEditor) toast.error(`读取失败：${message}`);
         else setErrorText(message);
+        return false;
       } finally {
         if (sequence === loadSequence.current) {
           reloadingRef.current = false;
@@ -229,6 +217,7 @@ function DocumentPreviewFile({
       entry.relativePath,
       isImage,
       isCsvOrTsv,
+      csvSourceMode,
       isMap,
       isChart,
       isOffice,
@@ -309,8 +298,8 @@ function DocumentPreviewFile({
       setExternalConflict(true);
       return;
     }
-    void loadContent().then(() => {
-      toast.info("已同步外部文件更新");
+    void loadContent().then((ok) => {
+      if (ok) toast.info("已同步外部文件更新");
     });
   }, [fileChangedSignal, entry.path, dirty, loadContent, toast]);
 
@@ -390,56 +379,23 @@ function DocumentPreviewFile({
   );
 
   const fileActions = (
-    <>
-      {onOpenInSpace && (
-        <button type="button" onClick={() => onOpenInSpace(entry.path)}>
-          <Maximize2 size={14} />
-          在空间打开
-        </button>
-      )}
-      {onOpenCatalog && (
-        <button type="button" onClick={onOpenCatalog}>
-          <Layers size={14} />
-          项目内容索引
-        </button>
-      )}
-      {onOpenFileTree && (
-        <button type="button" onClick={onOpenFileTree}>
-          <FolderTree size={14} />
-          在文件树中定位
-        </button>
-      )}
-      <button type="button" onClick={() => void window.veloom.files.revealInFinder(entry.path, projectRoot)}>
-        <FolderOpen size={14} />
-        在访达中显示
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          void (async () => {
-            if (dirty) {
-              const ok = await confirmAction({
-                title: "放弃未保存修改？",
-                description: "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
-                confirmLabel: "放弃并重新读取",
-                tone: "danger",
-              });
-              if (!ok) return;
-            }
-            await loadContent(true);
-          })();
-        }}
-      >
-        <RefreshCw size={14} />
-        从磁盘重新读取
-      </button>
-    </>
+    <DocumentPreviewFileActions
+      entry={entry}
+      projectRoot={projectRoot}
+      dirty={dirty}
+      onOpenInSpace={onOpenInSpace}
+      onOpenCatalog={onOpenCatalog}
+      onOpenFileTree={onOpenFileTree}
+      onReloadFromDisk={async () => {
+        await loadContent(true);
+      }}
+    />
   );
   const mediaMeta =
     isImage && imageData
-      ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatSize(imageData.size)}`
+      ? `${imageData.mimeType.replace(/^image\//, "").toUpperCase()} · ${formatPreviewFileSize(imageData.size)}`
       : isVideo
-        ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatSize(entry.size)}` : ""}`
+        ? `${entry.ext.replace(/^\./, "").toUpperCase() || "VIDEO"}${entry.size > 0 ? ` · ${formatPreviewFileSize(entry.size)}` : ""}`
         : isSheet && spreadsheetData?.sheets[0]
           ? `${spreadsheetData.sheets[0].totalRows} × ${spreadsheetData.sheets[0].totalCols}`
           : null;
@@ -528,88 +484,19 @@ function DocumentPreviewFile({
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
       {!hasOwnHeader && (
-        <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
-          <div className="editor-header-start">
-            <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
-              {isSheet ? (
-                <FileSpreadsheet size={14} />
-              ) : isVideo ? (
-                <Film size={14} />
-              ) : isImage ? (
-                <ImageIcon size={14} />
-              ) : (
-                <FileText size={14} />
-              )}
-              <strong>{entry.name}</strong>
-              {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
-            </span>
-          </div>
-          <div className="rp-subtoolbar-actions">
-            {(() => {
-              const previewToolbarItems: ToolbarActionItem[] =
-                isImage && imageData && !loading && !errorText
-                  ? [
-                      {
-                        id: "img-zoom",
-                        label: `缩放 (${Math.round(imageZoom * 100)}%)`,
-                        icon: <ZoomIn size={14} />,
-                        priority: 10,
-                        control: (
-                          <div className="vl-capsule-view" role="group" aria-label="图片缩放">
-                            <button
-                              type="button"
-                              className="vl-capsule-view-btn"
-                              title="缩小"
-                              aria-label="缩小"
-                              onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                            >
-                              <ZoomOut size={13} />
-                            </button>
-                            <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
-                            <button
-                              type="button"
-                              className="vl-capsule-view-btn"
-                              title="放大"
-                              aria-label="放大"
-                              onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                            >
-                              <ZoomIn size={13} />
-                            </button>
-                          </div>
-                        ),
-                        submenu: [
-                          {
-                            id: "img-zoom-in",
-                            label: `放大 (${Math.round(imageZoom * 100)}%)`,
-                            icon: <ZoomIn size={14} />,
-                            onSelect: () => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
-                          },
-                          {
-                            id: "img-zoom-out",
-                            label: "缩小",
-                            icon: <ZoomOut size={14} />,
-                            onSelect: () => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
-                          },
-                          {
-                            id: "img-zoom-reset",
-                            label: "重置为 100%",
-                            onSelect: () => setImageZoom(1),
-                          },
-                        ],
-                      },
-                    ]
-                  : [];
-
-              return (
-                <ResponsiveToolbarActions
-                  items={previewToolbarItems}
-                  menuLabel="更多文件操作"
-                  extraMenuChildren={fileActions}
-                />
-              );
-            })()}
-          </div>
-        </header>
+        <DocumentPreviewHeader
+          entry={entry}
+          isSheet={isSheet}
+          isVideo={isVideo}
+          isImage={isImage}
+          hasImageData={Boolean(imageData)}
+          loading={loading}
+          errorText={errorText}
+          mediaMeta={mediaMeta}
+          imageZoom={imageZoom}
+          setImageZoom={setImageZoom}
+          fileActions={fileActions}
+        />
       )}
 
       {externalConflict && (

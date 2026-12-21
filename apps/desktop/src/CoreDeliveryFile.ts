@@ -163,7 +163,16 @@ function snapshot(path: string, binary = false) {
       "读取期间文件已改变"
     );
     const bytes = scratch.subarray(0, count);
-    const text = binary ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    let text = "";
+    if (!binary) {
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch (err) {
+        if (!/\.(?:csv|tsv)$/i.test(path)) throw err;
+        text = new TextDecoder("gb18030", { fatal: true }).decode(bytes);
+      }
+      check(!text.includes("\0"), "二进制内容");
+    }
     const withBom = bytes.subarray(0, 3).equals(bom);
     const version = hash(binary ? createHash("sha256").update(bytes).digest("hex") : text, identity(stat));
     return { stat, text, bytes, withBom, version };

@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { extname } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
+import { decodeXmlEntities, encodeXmlText, writeBufferAtomically } from "./OfficeXmlHelpers.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_ARCHIVE_BYTES,
@@ -76,31 +76,6 @@ function sanitizeSheetName(raw: string): string {
     .trim()
     .slice(0, 31);
   return cleaned || "Sheet1";
-}
-
-async function writeBufferAtomically(
-  targetPath: string,
-  data: Buffer,
-  recheck?: () => Promise<void>
-): Promise<void> {
-  const existingMode = await stat(targetPath)
-    .then((s) => s.mode & 0o777)
-    .catch(() => 0o600);
-  const tmpPath = join(dirname(targetPath), `.veloom-tmp-${randomUUID().slice(0, 8)}${extname(targetPath)}`);
-  try {
-    const fh = await open(tmpPath, "wx", existingMode);
-    try {
-      await fh.writeFile(data);
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-    await recheck?.();
-    await rename(tmpPath, targetPath);
-  } catch (err) {
-    await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp
-    throw err;
-  }
 }
 
 /**
@@ -292,32 +267,6 @@ export interface DocxInPlaceEditResult {
   replacements: number;
   appendedParagraphs: number;
   warnings: string[];
-}
-
-function safeFromCodePoint(code: number, fallback: string): string {
-  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
-  return String.fromCodePoint(code);
-}
-
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => safeFromCodePoint(parseInt(hex, 16), m))
-    .replace(/&#(\d+);/g, (m, dec) => safeFromCodePoint(parseInt(dec, 10), m))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-function encodeXmlText(text: string): string {
-  return text
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 function formatWtElement(openTag: string, nextText: string): string {

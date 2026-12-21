@@ -542,6 +542,7 @@ export async function runLoom(store: LoomLiteDb, io: LiteIO) {
     let batches = 0;
     let maxBatchLen = 28;
     while (pending.length && available(io) > 0 && batches++ < 16) {
+      io.refreshNow?.();
       let size = 0;
       const take: Original[] = [];
       while (

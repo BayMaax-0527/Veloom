@@ -9,7 +9,7 @@ import type {
   PromptAttachment,
   SearchLocation,
 } from "../../../shared/src/Types.js";
-import { publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { movedPath, publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -223,10 +223,13 @@ export function RightWorkbenchPane({
       kind: "changes",
       title: "变更审阅",
       initialSubTab: subTab,
+      subTabSeq: 1,
     };
     setTabs((prev) => {
       if (prev.some((t) => t.kind === "changes")) {
-        const updated = prev.map((t) => (t.kind === "changes" ? { ...t, initialSubTab: subTab } : t));
+        const updated = prev.map((t) =>
+          t.kind === "changes" ? { ...t, initialSubTab: subTab, subTabSeq: (t.subTabSeq ?? 0) + 1 } : t
+        );
         return replaceGuideId ? updated.filter((t) => t.id !== replaceGuideId) : updated;
       }
       return replaceGuideId
@@ -442,41 +445,31 @@ export function RightWorkbenchPane({
   const handleFileRenamed = useCallback(
     (oldPath: string, newPath: string, isDirectory: boolean) => {
       if (!projectRoot) return;
-      const prefix = `${oldPath.replace(/\/+$/, "")}/`;
+      const change = { root: projectRoot, from: oldPath, to: newPath, directory: isDirectory };
       let nextActiveId: string | null = null;
       const currentActive = activeTabIdRef.current;
       for (const t of tabsRef.current) {
         if (t.kind !== "preview") continue;
-        if (!isDirectory && t.entry.path === oldPath) {
+        const updatedPath = movedPath(t.entry.path, change);
+        if (updatedPath !== t.entry.path) {
           clearEditorDraft(t.entry.path, "md");
           clearEditorDraft(t.entry.path, "map");
-          if (currentActive === t.id) nextActiveId = `preview:${newPath}`;
-        } else if (isDirectory && t.entry.path.startsWith(prefix)) {
-          clearEditorDraft(t.entry.path, "md");
-          clearEditorDraft(t.entry.path, "map");
-          const updatedPath = `${newPath.replace(/\/+$/, "")}/${t.entry.path.slice(prefix.length)}`;
           if (currentActive === t.id) nextActiveId = `preview:${updatedPath}`;
         }
       }
       setTabs((prev) =>
         prev.map((t) => {
           if (t.kind !== "preview") return t;
-          if (!isDirectory && t.entry.path === oldPath) {
-            const nextEntry = buildFileEntryFromPath(newPath, projectRoot);
-            return { ...t, id: `preview:${newPath}`, title: nextEntry.name, entry: nextEntry, dirty: false };
-          }
-          if (isDirectory && t.entry.path.startsWith(prefix)) {
-            const updatedPath = `${newPath.replace(/\/+$/, "")}/${t.entry.path.slice(prefix.length)}`;
-            const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
-            return {
-              ...t,
-              id: `preview:${updatedPath}`,
-              title: nextEntry.name,
-              entry: nextEntry,
-              dirty: false,
-            };
-          }
-          return t;
+          const updatedPath = movedPath(t.entry.path, change);
+          if (updatedPath === t.entry.path) return t;
+          const nextEntry = buildFileEntryFromPath(updatedPath, projectRoot);
+          return {
+            ...t,
+            id: `preview:${updatedPath}`,
+            title: nextEntry.name,
+            entry: nextEntry,
+            dirty: false,
+          };
         })
       );
       if (nextActiveId) setActiveTabId(nextActiveId);

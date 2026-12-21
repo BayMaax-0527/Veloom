@@ -124,17 +124,18 @@ export function Popover({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         setOpen(false);
         const focusable = anchorRef.current?.querySelector<HTMLElement>("button, [tabindex]");
         focusable?.focus();
       }
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [isOpen, setOpen]);
 
@@ -154,6 +155,7 @@ export function Popover({
       role="dialog"
       tabIndex={-1}
       aria-label={ariaLabel}
+      data-vl-popover-portal={portal ? "true" : undefined}
       className={panelClasses}
       style={portal ? portalStyle : undefined}
     >

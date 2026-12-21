@@ -710,7 +710,7 @@ test("workspace MCP reports an empty canvas and proposes a draft from real fixtu
   const state = join(root, "draft.json");
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", "packages/workspace-mcp/src/server.ts"],
+    args: ["--import", "tsx", "packages/workspace-mcp/src/Server.ts"],
     env: { VELOOM_PROJECT_ROOT: root, VELOOM_CANVAS_STATE_FILE: canvas, VELOOM_MCP_STATE_FILE: state },
   });
   const client = new McpClient({ name: "fixture", version: "0" });

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -74,6 +74,11 @@ function resolveFallbackTrashRoots(targetPath: string): string[] {
     candidates.push(join(home, ".veloom-trash"));
   }
   candidates.push(join(sysTmp, ".veloom-trash"));
+  // Final same-volume quarantine fallback when every central trash root sits on a different mount (EXDEV).
+  const targetParent = dirname(absTarget);
+  if (targetParent && targetParent !== absTarget) {
+    candidates.push(join(targetParent, ".veloom-trash"));
+  }
   return [...new Set(candidates)];
 }
 
@@ -85,6 +90,13 @@ async function moveToQuarantineTrashDir(targetPath: string): Promise<void> {
   let lastError: unknown;
 
   for (const trashFilesDir of resolveFallbackTrashRoots(absTarget)) {
+    if (
+      trashFilesDir === absTarget ||
+      trashFilesDir.startsWith(`${absTarget}/`) ||
+      trashFilesDir.startsWith(`${absTarget}\\`)
+    ) {
+      continue;
+    }
     try {
       await mkdir(trashFilesDir, { recursive: true, mode: 0o700 });
       const destPath = join(trashFilesDir, uniqueName);
@@ -116,18 +128,19 @@ async function moveToQuarantineTrashDir(targetPath: string): Promise<void> {
  * and zero macOS Finder/TCC authorization popups during unattended test runs).
  */
 export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathFn): Promise<boolean> {
-  const exists = await stat(targetPath)
+  const absTarget = resolve(targetPath);
+  const exists = await lstat(absTarget)
     .then(() => true)
     .catch(() => false);
   if (!exists) return false;
 
   if (trashFn) {
-    await trashFn(targetPath);
+    await trashFn(absTarget);
     return true;
   }
 
-  if (process.env.VELOOM_TRASH_DIR?.trim() || (isAutomatedTestRuntime() && isInsideOsTmpdir(targetPath))) {
-    await moveToQuarantineTrashDir(targetPath);
+  if (process.env.VELOOM_TRASH_DIR?.trim() || (isAutomatedTestRuntime() && isInsideOsTmpdir(absTarget))) {
+    await moveToQuarantineTrashDir(absTarget);
     return true;
   }
 
@@ -136,7 +149,7 @@ export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathF
     try {
       const electron = await import("electron");
       if (electron?.shell?.trashItem) {
-        await electron.shell.trashItem(targetPath);
+        await electron.shell.trashItem(absTarget);
         return true;
       }
     } catch {
@@ -146,36 +159,39 @@ export async function moveToSystemTrash(targetPath: string, trashFn?: TrashPathF
 
   try {
     if (process.platform === "darwin") {
-      await execFileAsync("/usr/bin/trash", [targetPath], { timeout: 15_000 });
+      await execFileAsync("/usr/bin/trash", [absTarget], { timeout: 15_000 });
       return true;
     }
 
     if (process.platform === "win32") {
-      const escaped = targetPath.replace(/'/g, "''");
+      // Pass target path through environment variable so Unicode smart quotes or metacharacters
+      // in filenames can never terminate PowerShell string literals or inject commands.
       const script = [
         "Add-Type -AssemblyName Microsoft.VisualBasic;",
-        `if (Test-Path -LiteralPath '${escaped}' -PathType Container) {`,
-        `  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')`,
-        `} elseif (Test-Path -LiteralPath '${escaped}') {`,
-        `  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${escaped}', 'OnlyErrorDialogs', 'SendToRecycleBin')`,
+        "$p = $env:VELOOM_TRASH_TARGET;",
+        "if (Test-Path -LiteralPath $p -PathType Container) {",
+        "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')",
+        "} elseif (Test-Path -LiteralPath $p) {",
+        "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')",
         "}",
       ].join(" ");
       await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
         timeout: 15_000,
+        env: { ...process.env, VELOOM_TRASH_TARGET: absTarget },
       });
       return true;
     }
 
     // Linux / POSIX primary path via gio trash (freedesktop Trash specification)
-    await execFileAsync("gio", ["trash", targetPath], { timeout: 15_000 });
+    await execFileAsync("gio", ["trash", "--", absTarget], { timeout: 15_000 });
     return true;
   } catch (osTrashError) {
-    const stillExists = await stat(targetPath)
+    const stillExists = await lstat(absTarget)
       .then(() => true)
       .catch(() => false);
     if (!stillExists) return true;
     try {
-      await moveToQuarantineTrashDir(targetPath);
+      await moveToQuarantineTrashDir(absTarget);
       return true;
     } catch {
       throw osTrashError;

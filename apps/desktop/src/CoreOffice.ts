@@ -66,7 +66,12 @@ export function officeWarning(path: string) {
 }
 
 /** Pass the checked snapshot, never a pathname. A decoder cannot follow a moved file or fetch remote parts. */
-export async function readOfficeText(path: string, bytes: Buffer, signal: AbortSignal) {
+export async function readOfficeText(
+  path: string,
+  bytes: Buffer,
+  signal: AbortSignal,
+  options?: { skipPdfOcr?: boolean }
+) {
   signal.throwIfAborted();
   if (!officeTypes.test(path) || bytes.length > maxOfficeBytes) throw new Error("文档格式或大小不在范围内");
   const health = getOfficeWorkerHealth();
@@ -142,7 +147,7 @@ export async function readOfficeText(path: string, bytes: Buffer, signal: AbortS
   if (extracted && (!isPdfHeader || !extracted.partial || extracted.text.trim().length >= 40)) {
     return extracted;
   }
-  if (isPdfHeader && process.platform === "darwin" && !crashedUncleanly) {
+  if (!options?.skipPdfOcr && isPdfHeader && process.platform === "darwin" && !crashedUncleanly) {
     try {
       const ocr = await nativeCaptureRead(bytes, true, signal);
       if (ocr.text.trim() && !ocr.text.includes("\0")) {
