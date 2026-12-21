@@ -256,6 +256,12 @@ export async function renameProjectItem(
   return destination;
 }
 
+function existingEntryError(): NodeJS.ErrnoException {
+  const err = new Error("目标名称已存在") as NodeJS.ErrnoException;
+  err.code = "EEXIST";
+  return err;
+}
+
 // Callers validate both parents before entering this synchronous no-overwrite operation.
 export function moveProjectEntryExclusive(source: string, destination: string): void {
   const oldInfo = lstatSync(source);
@@ -267,14 +273,14 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
       try {
-        rmdirSync(destination);
+        rmdirSync(destination); // iron-rule-3-allow: atomic-temp
       } catch {
         /* preserve anything added to the reservation */
       }
       if (["EPERM", "EACCES", "EEXIST", "ENOTEMPTY"].includes(code)) {
         // Windows / some network filesystems reject rename onto an existing empty dir
         if (lstatSync(destination, { throwIfNoEntry: false })) {
-          throw new Error("目标名称已存在");
+          throw existingEntryError();
         }
         renameSync(source, destination);
         return;
@@ -293,11 +299,20 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
       const code = (error as NodeJS.ErrnoException).code ?? "";
       if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV"].includes(code)) throw error;
       if (lstatSync(destination, { throwIfNoEntry: false })) {
-        throw new Error("目标名称已存在");
+        throw existingEntryError();
       }
       if (code === "EXDEV") {
         copyFileSync(source, destination, constants.COPYFILE_EXCL);
-        unlinkSync(source); // iron-rule-3-allow: hardlink-move
+        try {
+          unlinkSync(source); // iron-rule-3-allow: hardlink-move
+        } catch (unlinkErr) {
+          try {
+            unlinkSync(destination); // iron-rule-3-allow: hardlink-move
+          } catch {
+            // ignore rollback error
+          }
+          throw unlinkErr;
+        }
       } else {
         renameSync(source, destination);
       }

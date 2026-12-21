@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import type { BackupConversationScope } from "../../../packages/shared/src/Types.js";
-import { storedScheduleBlockReason } from "./TaskPermissions.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { BackupConversationScope } from "@veloom/shared/Types.js";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { type BackupFileTransaction, existingFile, validateDatabaseLocation } from "./BackupFiles.js";
-import { migrateDatabase } from "./DatabaseMigrations.js";
 import { trashFailedDatabase } from "./BackupTrash.js";
+import { migrateDatabase } from "./DatabaseMigrations.js";
+import { storedScheduleBlockReason } from "./TaskPermissions.js";
 
 const requiredWorkspaceTables = ["projects", "scheduled_tasks"];
 const optionalWorkspaceTables = [
@@ -63,6 +63,14 @@ function readTables(db: DatabaseSync, names: string[]): Tables {
 function withoutLegacySchedules(snapshot: Snapshot): number {
   const before = snapshot.tables.scheduled_tasks;
   snapshot.tables.scheduled_tasks = before.filter((row) => !storedScheduleBlockReason(row));
+  const keptTaskIds = new Set(
+    snapshot.tables.scheduled_tasks.map((row) => (typeof row.id === "string" ? row.id : "")).filter(Boolean)
+  );
+  if (Array.isArray(snapshot.tables.scheduled_mcp_read_grants)) {
+    snapshot.tables.scheduled_mcp_read_grants = snapshot.tables.scheduled_mcp_read_grants.filter(
+      (row) => typeof row.task_id === "string" && keptTaskIds.has(row.task_id)
+    );
+  }
   return before.length - snapshot.tables.scheduled_tasks.length;
 }
 
@@ -116,14 +124,16 @@ export function exportDatabase(
           ? db.prepare("SELECT * FROM sessions").all()
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => serializeRow(row as Record<string, unknown>));
-      const sessionIds = new Set(tables.sessions.map((row) => String(row.id ?? "")).filter(Boolean));
-      if (present.has("messages") && sessionIds.size > 0) {
-        const placeholders = Array.from(sessionIds, () => "?").join(",");
-        const msgRows = db
-          .prepare(
-            `SELECT * FROM messages WHERE session_id IN (${placeholders}) ORDER BY created_at ASC, rowid ASC`
-          )
-          .all(...sessionIds);
+      if (present.has("messages") && tables.sessions.length > 0) {
+        const msgRows = (
+          scope === "all"
+            ? db.prepare(
+                "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id ORDER BY m.created_at ASC, m.rowid ASC"
+              )
+            : db.prepare(
+                "SELECT m.* FROM messages m INNER JOIN sessions s ON m.session_id = s.id WHERE s.loom_reference_enabled = 1 ORDER BY m.created_at ASC, m.rowid ASC"
+              )
+        ).all();
         tables.messages = msgRows.map((raw) => {
           const serialized = serializeRow(raw as Record<string, unknown>);
           if (typeof serialized.content === "string")
@@ -132,6 +142,10 @@ export function exportDatabase(
             serialized.thought = redactSensitiveText(serialized.thought);
           if (typeof serialized.attachments_json === "string")
             serialized.attachments_json = redactSensitiveText(serialized.attachments_json);
+          if (typeof serialized.tool_calls_json === "string")
+            serialized.tool_calls_json = redactSensitiveText(serialized.tool_calls_json);
+          if (typeof serialized.blocks_json === "string")
+            serialized.blocks_json = redactSensitiveText(serialized.blocks_json);
           return serialized;
         });
       } else {
@@ -451,6 +465,19 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
       }
     }
   }
+  const hasMessagesFts = Boolean(
+    db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'messages_fts'").get()
+  );
+  if (hasMessagesFts && Array.isArray(tables.messages) && tables.messages.length > 0) {
+    try {
+      db.exec("DELETE FROM messages_fts;");
+      db.exec(
+        "INSERT INTO messages_fts (message_id, session_id, content) SELECT id, session_id, content FROM messages WHERE content IS NOT NULL AND content != '';"
+      );
+    } catch {
+      // Ignore if FTS virtual table cannot be populated in constrained test environments
+    }
+  }
 }
 
 export function readBackupDatabases(archive: ArchiveFiles) {
@@ -479,7 +506,7 @@ export function readBackupDatabases(archive: ArchiveFiles) {
   const validation = new DatabaseSync(":memory:");
   try {
     migrateDatabase(validation);
-    validation.exec("PRAGMA foreign_keys=OFF; BEGIN");
+    validation.exec("PRAGMA foreign_keys=ON; BEGIN");
     applyTables(validation, workspaceTables, snapshot);
   } finally {
     validation.close();
@@ -499,7 +526,7 @@ export class BackupDatabaseTransaction {
     const db = new DatabaseSync(path);
     this.pending = { db, path, created };
     db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON");
-    if (created) migrateDatabase(db);
+    migrateDatabase(db);
     db.exec("BEGIN IMMEDIATE");
     applyTables(db, workspaceTables, inputs.snapshot, root);
   }
@@ -511,7 +538,12 @@ export class BackupDatabaseTransaction {
   async close(failed: boolean): Promise<void> {
     if (!this.pending) return;
     const { db, path, created } = this.pending;
-    db.close();
+    this.pending = undefined;
+    try {
+      db.close();
+    } catch {
+      // ignore close error if already closed
+    }
     if (failed && created) await trashFailedDatabase(path);
   }
 }

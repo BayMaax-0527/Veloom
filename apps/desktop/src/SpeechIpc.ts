@@ -115,9 +115,14 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   handleShared("veloom:speech:startSession", async (event, input?: SpeechStartSessionInput) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
     if (popup) rt.loomiPopupRecording = true;
-    const res = await rt.speechService.startSession(input);
-    if (popup && !res.ok) rt.loomiPopupRecording = false;
-    return res;
+    try {
+      const res = await rt.speechService.startSession(input);
+      if (popup && !res.ok) rt.loomiPopupRecording = false;
+      return res;
+    } catch (err) {
+      if (popup) rt.loomiPopupRecording = false;
+      throw err;
+    }
   });
 
   handleShared(

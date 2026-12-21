@@ -59,6 +59,7 @@ interface WorkspaceToolsInput {
   runtimeEnv?: RuntimeEnvConfig;
   authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
+  proxyEnabled?: boolean;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -522,6 +523,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         documentScopes: input.documentScopes,
         dataDir: input.dataDir,
         permissionPolicy: input.permissionPolicy,
+        proxyEnabled: input.proxyEnabled,
         fetchImpl: input.mcpFetch,
         signal,
         permit,
@@ -629,6 +631,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (previous) {
           await saveEditableText(projectRoot, path, args.content, previous.revision);
         } else {
+          await resolveProjectTarget(path, true);
           await mkdir(dirname(path), { recursive: true });
           await resolveProjectTarget(path, true);
           await createTextFile(path, args.content);

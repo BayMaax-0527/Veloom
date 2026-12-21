@@ -2,7 +2,7 @@ import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { basename, join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
-import { buildHostWindowCsp } from "../../../packages/shared/src/HtmlPreviewCsp.js";
+import { buildHostWindowCsp } from "@veloom/shared/HtmlPreviewCsp.js";
 import {
   loadNativeAppIcon,
   loadNativeTrayIcon,
@@ -39,8 +39,15 @@ export function installHostSessionCsp(): void {
     }
   }
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    const isHostAsset =
-      details.url.startsWith("file://") || (devOrigin !== null && details.url.startsWith(devOrigin));
+    let matchesDevOrigin = false;
+    if (devOrigin !== null) {
+      try {
+        matchesDevOrigin = new URL(details.url).origin === devOrigin;
+      } catch {
+        matchesDevOrigin = false;
+      }
+    }
+    const isHostAsset = details.url.startsWith("file://") || matchesDevOrigin;
     if (!isHostAsset) {
       callback({ responseHeaders: details.responseHeaders });
       return;
@@ -150,18 +157,19 @@ export function syncSystemIconsForCurrentAppearance(rt: MainRuntime): void {
   });
 }
 
-export function showMainWindow(rt: MainRuntime): void {
-  if (rt.isQuitting) return;
+export function showMainWindow(rt: MainRuntime, options?: { force?: boolean }): void {
+  if (rt.isQuitting && !options?.force) return;
   if (rt.openInteractive) {
     void rt
       .openInteractive()
       .then(() => {
-        if (!rt.isQuitting) showMainWindow(rt);
+        if (!rt.isQuitting || options?.force) showMainWindow(rt, options);
       })
       .catch(() => {});
     return;
   }
   if (!rt.mainWindow || rt.mainWindow.isDestroyed()) {
+    if (options?.force) return;
     createWindow(rt);
     return;
   }
@@ -484,8 +492,10 @@ export function createWindow(rt: MainRuntime): void {
     });
   });
 
-  rt.mainWindow.on("closed", () => {
+  const createdWin = rt.mainWindow;
+  createdWin.on("closed", () => {
     stopActiveFileWatcher(rt);
+    if (rt.mainWindow === createdWin) rt.mainWindow = null;
   });
   rt.mainWindow.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {

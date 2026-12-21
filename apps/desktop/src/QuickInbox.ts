@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import { isBlockedSensitiveHostPath } from "../../../packages/shared/src/SecurityRules.js";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type {
   LoomEvidenceRecord,
   QuickInboxDayDetail,
@@ -13,13 +13,13 @@ import type {
   QuickInboxRecordedFile,
   QuickInboxSubmitInput,
   QuickInboxSubmitResult,
-} from "../../../packages/shared/src/Types.js";
-import { inboxExternalPaths, inboxEntries, inboxRevision, type InboxTarget } from "./QuickInboxPromotion.js";
+} from "@veloom/shared/Types.js";
+import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
+import { type FileChange, readOptional, resolveUnder } from "./BackupFiles.js";
+import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
 import { exportOrigin } from "./CoreExportOrigins.js";
 import { maxOfficeBytes, officeTypes } from "./CoreOffice.js";
-import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
-import { readDirectory, readOptional, resolveUnder, type FileChange } from "./BackupFiles.js";
-import { inferImageMimeType, MAX_CHAT_IMAGE_BYTES } from "./ChatAttachments.js";
+import { type InboxTarget, inboxEntries, inboxExternalPaths, inboxRevision } from "./QuickInboxPromotion.js";
 import {
   commitInboxFiles,
   dayEntries,
@@ -324,18 +324,19 @@ export async function listQuickInboxDays(
 ): Promise<QuickInboxDaySummary[]> {
   const dir = resolveQuickInboxDir(dataDir, projectId);
   const days: QuickInboxDaySummary[] = [];
-  for (const entry of readDirectory(dir)) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
     if (!entry.isFile() || !/^\d{4}-\d{2}-\d{2}\.md$/.test(entry.name)) continue;
     const stamp = Date.parse(entry.name.slice(0, 10));
     if (range && (stamp < range.from || stamp > range.until)) continue;
     const path = resolveUnder(dir, entry.name);
-    const content = readOptional(path);
-    if (!content) continue;
-    const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info) continue;
+    const info = await lstat(path).catch(() => null);
+    if (!info || !info.isFile()) continue;
+    const content = await readFile(path, "utf8").catch(() => null);
+    if (content === null) continue;
     days.push({
       date: entry.name.slice(0, 10),
-      entryCount: dayEntries(content.toString("utf8")).length,
+      entryCount: dayEntries(content).length,
       sizeBytes: info.size,
       updatedAt: info.mtime.toISOString(),
       filePath: path,

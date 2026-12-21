@@ -6,18 +6,16 @@ import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import mammoth from "mammoth";
-import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import {
   loadBoundedOfficeZip,
+  MAX_OFFICE_ARCHIVE_BYTES,
+  readBoundedZipBuffer,
   readBoundedZipText,
   type ZipByteTracker,
-} from "../../../packages/shared/src/SafeOfficeZip.js";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
-import type {
-  OfficePreviewData,
-  PptSlidePreview,
-  WordBlockPreview,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/SafeOfficeZip.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
 const execFileAsync = promisify(execFile);
@@ -315,17 +313,39 @@ function collectListItemsRecursive(listHtml: string, ordered: boolean, depth = 0
   const items: string[] = [];
   const indent = depth > 0 ? "  ".repeat(depth) : "";
   const liElements = extractBalancedElements(listHtml, new Set(["li"]));
+  let directIndex = 0;
   for (const li of liElements) {
     const nestedLists = extractBalancedElements(li.inner, new Set(["ul", "ol"]));
-    // Remove nested lists before reading this item's direct label text
-    let ownHtml = li.inner;
-    for (const nested of nestedLists) {
-      const fullNestedRe = new RegExp(`<${nested.tag}\\b[^>]*>[\\s\\S]*?<\\/${nested.tag}>`, "i");
-      ownHtml = ownHtml.replace(fullNestedRe, "");
+    // Strip top-level balanced nested lists without corrupting multi-level same-tag nesting.
+    let ownHtml = "";
+    let cursor = 0;
+    const openRe = /<(ul|ol)\b[^>]*>/gi;
+    while (cursor < li.inner.length) {
+      openRe.lastIndex = cursor;
+      const m = openRe.exec(li.inner);
+      if (!m) {
+        ownHtml += li.inner.slice(cursor);
+        break;
+      }
+      ownHtml += li.inner.slice(cursor, m.index);
+      const tag = m[1].toLowerCase();
+      let nesting = 1;
+      const scanRe = new RegExp(`<(\\/)?${tag}\\b[^>]*>`, "gi");
+      scanRe.lastIndex = openRe.lastIndex;
+      let endPos = li.inner.length;
+      while (nesting > 0) {
+        const next = scanRe.exec(li.inner);
+        if (!next) break;
+        if (next[1]) nesting -= 1;
+        else if (!next[0].endsWith("/>")) nesting += 1;
+        if (nesting === 0) endPos = scanRe.lastIndex;
+      }
+      cursor = endPos;
     }
     const ownText = stripHtmlTags(ownHtml);
     if (ownText) {
-      items.push(ordered ? `${indent}${items.length + 1}. ${ownText}` : `${indent}• ${ownText}`);
+      directIndex += 1;
+      items.push(ordered ? `${indent}${directIndex}. ${ownText}` : `${indent}• ${ownText}`);
     }
     for (const nested of nestedLists) {
       items.push(...collectListItemsRecursive(nested.inner, nested.tag === "ol", depth + 1));
@@ -428,13 +448,23 @@ export async function readWordBlocks(
     }
   }
 
+  const info = await stat(filePath);
+  if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
+    throw new Error("Word 文档体积超出 32 MB 预览安全上限");
+  }
   const rawBuf = await readFile(filePath);
   const docxZip = await loadBoundedOfficeZip(rawBuf);
   const docxTracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   for (const name of Object.keys(docxZip.files)) {
+    const f = docxZip.file(name);
+    if (!f || f.dir) continue;
     if (name.endsWith(".xml") || name.endsWith(".rels")) {
-      const f = docxZip.file(name);
-      if (f) await readBoundedZipText(f, docxTracker);
+      await readBoundedZipText(f, docxTracker);
+    } else if (name.startsWith("word/media/")) {
+      const mediaBuf = await readBoundedZipBuffer(f, docxTracker);
+      if (mediaBuf.byteLength > 16 * 1024 * 1024) {
+        throw new Error(`Word 内嵌媒体体积超过安全上限：${name}`);
+      }
     }
   }
   const result = await mammoth.convertToHtml({ buffer: rawBuf });

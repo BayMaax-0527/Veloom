@@ -10,7 +10,7 @@ import type {
   UsageRollup,
   UsageSource,
   UsageStatsSummary,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { runTransaction } from "./DatabaseSchema.js";
 
 function usageSource(value: unknown): UsageSource {

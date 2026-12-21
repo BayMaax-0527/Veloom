@@ -5,8 +5,8 @@ import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
-import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
   GitDiffResult,
   GitFileChange,
@@ -15,7 +15,7 @@ import type {
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
   TerminalEvent,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
 import {
   groupRichHitsForProjectSearch,
@@ -42,23 +42,28 @@ const SKIP_DIRS = new Set([
 ]);
 
 function findExecutable(name: string, candidates: string[]): string | null {
+  const isWin = process.platform === "win32";
+  const accessMode = isWin ? fsConstants.F_OK : fsConstants.X_OK;
   for (const candidate of candidates) {
     try {
-      accessSync(candidate, fsConstants.X_OK);
+      accessSync(candidate, accessMode);
       return candidate;
     } catch {
       // try next
     }
   }
-  const pathDirs = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":");
+  const pathDirs = (process.env.PATH ?? process.env.Path ?? "").split(isWin ? ";" : ":");
+  const names = isWin && !/\.(?:exe|cmd|bat)$/i.test(name) ? [`${name}.exe`, `${name}.cmd`, name] : [name];
   for (const dir of pathDirs) {
     if (!dir) continue;
-    const full = join(dir, name);
-    try {
-      accessSync(full, fsConstants.X_OK);
-      return full;
-    } catch {
-      // try next
+    for (const candidateName of names) {
+      const full = join(dir, candidateName);
+      try {
+        accessSync(full, accessMode);
+        return full;
+      } catch {
+        // try next
+      }
     }
   }
   return null;
@@ -222,9 +227,26 @@ function searchWithRipgrep(
       resolveResult({ query, files, totalMatches, truncated, engine: "rg" });
     };
 
+    const terminateChild = () => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGTERM");
+          setTimeout(() => {
+            try {
+              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+            } catch {
+              // ignore
+            }
+          }, 500).unref();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     const timer = setTimeout(() => {
       truncated = true;
-      child.kill("SIGTERM");
+      terminateChild();
       finish();
     }, 8000);
 
@@ -251,7 +273,7 @@ function searchWithRipgrep(
       for (const match of data.submatches ?? []) {
         if (totalMatches >= maxMatches) {
           truncated = true;
-          child.kill("SIGTERM");
+          terminateChild();
           return;
         }
         const start = previousIndex + bytes.toString("utf8", previousByte, match.start).length;
@@ -776,7 +798,14 @@ export class TerminalSessionManager {
     this.emit = emit;
   }
 
+  private static readonly MAX_TERMINAL_SESSIONS = 16;
+
   create(safeRoot: string, cols = 80, rows = 24): { id: string; shell: string; cwd: string } {
+    if (this.sessions.size >= TerminalSessionManager.MAX_TERMINAL_SESSIONS) {
+      throw new Error(
+        `最多同时开启 ${TerminalSessionManager.MAX_TERMINAL_SESSIONS} 个终端会话，请先关闭旧终端`
+      );
+    }
     const id = `term-${randomUUID().slice(0, 10)}`;
     const shell = platformAdapter.defaultShell();
     const pythonBin = !platformAdapter.isWindows
@@ -784,12 +813,13 @@ export class TerminalSessionManager {
       : null;
 
     const usePtyBridge = Boolean(pythonBin);
-    const cleanEnv = {
-      ...process.env,
-      TERM: "xterm-256color",
-      COLORTERM: "truecolor",
-      LANG: process.env.LANG || "en_US.UTF-8",
-    };
+    const cleanEnv: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (!/^(?:VELOOM|ELECTRON)_/i.test(k)) cleanEnv[k] = v;
+    }
+    cleanEnv.TERM = "xterm-256color";
+    cleanEnv.COLORTERM = "truecolor";
+    cleanEnv.LANG = process.env.LANG || "en_US.UTF-8";
 
     const safeCols = Math.max(20, Math.min(400, Math.floor(cols || 80)));
     const safeRows = Math.max(5, Math.min(200, Math.floor(rows || 24)));
@@ -807,6 +837,7 @@ export class TerminalSessionManager {
     child.stdin?.on("error", () => {});
 
     const decoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
     const session: LiveTerminal = { id, cwd: safeRoot, shell, usePtyBridge, child, decoder };
     this.sessions.set(id, session);
     if (!usePtyBridge) {
@@ -822,12 +853,12 @@ export class TerminalSessionManager {
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
+      const text = stderrDecoder.write(chunk);
       if (text) this.emit({ type: "data", id, data: text });
     });
 
     child.on("close", (code) => {
-      const tail = decoder.end();
+      const tail = decoder.end() + stderrDecoder.end();
       if (tail) this.emit({ type: "data", id, data: tail });
       this.sessions.delete(id);
       this.emit({ type: "exit", id, exitCode: code ?? 0 });
@@ -837,7 +868,7 @@ export class TerminalSessionManager {
       this.emit({ type: "data", id, data: `\r\n[终端启动失败: ${err.message}]\r\n` });
     });
 
-    return { id, shell: shell.split("/").pop() || shell, cwd: safeRoot };
+    return { id, shell: basename(shell) || shell, cwd: safeRoot };
   }
 
   write(id: string, data: string): boolean {

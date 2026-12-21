@@ -119,7 +119,8 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
     activeBucket.timer = setTimeout(() => {
       activeBucket.timer = null;
       activeBucket.lastSentAt = Date.now();
-      if (!deliverNow(activeBucket.win, activeBucket.channel, activeBucket.latestPayload)) {
+      deliverNow(activeBucket.win, activeBucket.channel, activeBucket.latestPayload);
+      if (coalescedBuckets.get(key) === activeBucket) {
         coalescedBuckets.delete(key);
       }
     }, remaining);

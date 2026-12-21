@@ -631,11 +631,13 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const entry = rt.liveSessions.get(sessionId);
       if (entry) {
         await entry.client.cancel().catch(() => {});
-        setTimeout(() => {
-          if (rt.activeTurns.get(sessionId) === turn && rt.liveSessions.get(sessionId) === entry) {
-            void closeLiveSession(rt, sessionId).catch(() => {});
-          }
-        }, 2600).unref();
+        if (turn) {
+          setTimeout(() => {
+            if (rt.activeTurns.get(sessionId) === turn && rt.liveSessions.get(sessionId) === entry) {
+              void closeLiveSession(rt, sessionId).catch(() => {});
+            }
+          }, 2600).unref();
+        }
       }
       return { ok: true };
     },

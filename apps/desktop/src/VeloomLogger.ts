@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { appendFile, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import {
   buildStructuredLogEntry,
   createTraceId,
@@ -10,7 +10,7 @@ import {
   redactSensitiveLogText,
   type StructuredLogEntry,
   setStructuredLogSink,
-} from "../../../packages/shared/src/StructuredLogger.js";
+} from "@veloom/shared/StructuredLogger.js";
 
 export { createTraceId, type LogLevel, type StructuredLogEntry };
 
@@ -24,11 +24,20 @@ export interface VeloomLoggerOptions {
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 14;
 const MAX_PENDING_PREINIT_ENTRIES = 200;
+const MAX_ROTATED_SEQ = 50;
+const MAX_TAIL_READ_BYTES = 2 * 1024 * 1024;
 const LOG_FILE_RE = /^veloom-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.jsonl$/;
 
 let activeConfig: Required<VeloomLoggerOptions> | null = null;
 let pendingLines: string[] = [];
 let writeChain: Promise<void> = Promise.resolve();
+let cachedWriteTarget: {
+  logsDir: string;
+  dateStamp: string;
+  seq: number;
+  path: string;
+  size: number;
+} | null = null;
 
 function localDateStamp(now: Date = new Date()): string {
   const y = now.getFullYear();
@@ -37,25 +46,58 @@ function localDateStamp(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function resolveLogFileForWrite(cfg: Required<VeloomLoggerOptions>, dateStamp: string): string {
-  const baseName = `veloom-${dateStamp}.jsonl`;
-  const basePath = join(cfg.logsDir, baseName);
-  if (!existsSync(basePath)) return basePath;
-  try {
-    if (statSync(basePath).size < cfg.maxFileBytes) return basePath;
-  } catch {
-    return basePath;
-  }
-  for (let seq = 1; seq <= 50; seq++) {
-    const rotated = join(cfg.logsDir, `veloom-${dateStamp}.${seq}.jsonl`);
-    if (!existsSync(rotated)) return rotated;
-    try {
-      if (statSync(rotated).size < cfg.maxFileBytes) return rotated;
-    } catch {
-      return rotated;
+function logPathForSeq(logsDir: string, dateStamp: string, seq: number): string {
+  return join(logsDir, seq === 0 ? `veloom-${dateStamp}.jsonl` : `veloom-${dateStamp}.${seq}.jsonl`);
+}
+
+async function resolveLogFileForWriteAsync(
+  cfg: Required<VeloomLoggerOptions>,
+  dateStamp: string,
+  incomingBytes: number
+): Promise<string> {
+  if (
+    cachedWriteTarget &&
+    cachedWriteTarget.logsDir === cfg.logsDir &&
+    cachedWriteTarget.dateStamp === dateStamp &&
+    cachedWriteTarget.size + incomingBytes <= cfg.maxFileBytes
+  ) {
+    const info = await stat(cachedWriteTarget.path).catch(() => null);
+    if (info && info.size < cfg.maxFileBytes) {
+      cachedWriteTarget.size = info.size + incomingBytes;
+      return cachedWriteTarget.path;
     }
   }
-  return join(cfg.logsDir, `veloom-${dateStamp}.50.jsonl`);
+  const startSeq =
+    cachedWriteTarget &&
+    cachedWriteTarget.logsDir === cfg.logsDir &&
+    cachedWriteTarget.dateStamp === dateStamp
+      ? cachedWriteTarget.seq
+      : 0;
+  for (let seq = startSeq; seq <= MAX_ROTATED_SEQ; seq++) {
+    const candidate = logPathForSeq(cfg.logsDir, dateStamp, seq);
+    const info = await stat(candidate).catch(() => null);
+    if (!info || info.size < cfg.maxFileBytes) {
+      cachedWriteTarget = {
+        logsDir: cfg.logsDir,
+        dateStamp,
+        seq,
+        path: candidate,
+        size: (info?.size ?? 0) + incomingBytes,
+      };
+      return candidate;
+    }
+  }
+  // Cap total size when all 50 daily rotations are full by recycling slot 50 to system trash.
+  const overflowPath = logPathForSeq(cfg.logsDir, dateStamp, MAX_ROTATED_SEQ);
+  await moveToSystemTrash(overflowPath).catch(() => {});
+  cachedWriteTarget = {
+    logsDir: cfg.logsDir,
+    dateStamp,
+    seq: MAX_ROTATED_SEQ,
+    path: overflowPath,
+    size: incomingBytes,
+  };
+  return overflowPath;
 }
 
 function enqueueDiskWrite(serializedLine: string): void {
@@ -67,11 +109,13 @@ function enqueueDiskWrite(serializedLine: string): void {
     return;
   }
   const cfg = activeConfig;
+  const payload = `${serializedLine}\n`;
+  const payloadBytes = Buffer.byteLength(payload, "utf8");
   writeChain = writeChain
     .then(async () => {
       await mkdir(cfg.logsDir, { recursive: true, mode: 0o700 });
-      const target = resolveLogFileForWrite(cfg, localDateStamp());
-      await appendFile(target, `${serializedLine}\n`, { encoding: "utf8", mode: 0o600 });
+      const target = await resolveLogFileForWriteAsync(cfg, localDateStamp(), payloadBytes);
+      await appendFile(target, payload, { encoding: "utf8", mode: 0o600 });
     })
     .catch(() => {
       // Never recurse or crash host if disk logging fails transiently (e.g. disk full)
@@ -130,6 +174,7 @@ export function initVeloomLogger(options: VeloomLoggerOptions): void {
     process.env.VELOOM_LOG_LEVEL === "error"
       ? process.env.VELOOM_LOG_LEVEL
       : "info");
+  cachedWriteTarget = null;
   activeConfig = {
     logsDir: options.logsDir,
     minLevel,
@@ -181,6 +226,26 @@ export async function flushVeloomLogger(): Promise<void> {
   await writeChain;
 }
 
+function readTailTextBounded(filePath: string, maxBytes = MAX_TAIL_READ_BYTES): string {
+  const size = statSync(filePath).size;
+  if (size <= 0) return "";
+  const length = Math.min(size, maxBytes);
+  const start = Math.max(0, size - length);
+  const buf = Buffer.allocUnsafe(length);
+  const fd = openSync(filePath, "r");
+  try {
+    const bytesRead = readSync(fd, buf, 0, length, start);
+    const text = buf.subarray(0, bytesRead).toString("utf8");
+    if (start > 0) {
+      const nl = text.indexOf("\n");
+      return nl >= 0 ? text.slice(nl + 1) : text;
+    }
+    return text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readRecentPersistedLogs(limit = 80, logsDirOverride?: string): StructuredLogEntry[] {
   const dir = logsDirOverride ?? activeConfig?.logsDir;
   if (!dir || !existsSync(dir)) return [];
@@ -197,7 +262,7 @@ export function readRecentPersistedLogs(limit = 80, logsDirOverride?: string): S
     const collected: StructuredLogEntry[] = [];
     for (const name of files) {
       if (collected.length >= limit) break;
-      const raw = readFileSync(join(dir, name), "utf8");
+      const raw = readTailTextBounded(join(dir, name));
       const lines = raw.split(/\r?\n/).filter(Boolean).reverse();
       for (const line of lines) {
         if (collected.length >= limit) break;

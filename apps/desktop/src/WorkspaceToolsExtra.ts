@@ -381,13 +381,14 @@ async function pinnedDirectHttpGet(
     const isHttps = targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
     const family = isIP(pinnedAddress) === 6 ? 6 : 4;
+    const sniHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
     const req = reqFn(
       targetUrl,
       {
         method: "GET",
         headers,
         family,
-        ...(isHttps ? { servername: targetUrl.hostname.replace(/^\[|\]$/g, "") } : {}),
+        ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
         lookup: ((
           _hostname: string,
           opts: { all?: boolean } | number | undefined,
@@ -413,14 +414,15 @@ async function pinnedDirectHttpGet(
           resolve({ status, headers: respHeaders, bodyText: "" });
           return;
         }
+        const effectiveCap = status >= 400 ? Math.min(maxBytes, 16_384) : maxBytes;
         const chunks: Buffer[] = [];
         let total = 0;
         res.on("data", (chunk: Buffer | Uint8Array) => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          if (total + buf.byteLength > maxBytes) {
-            const slice = buf.subarray(0, Math.max(0, maxBytes - total));
+          if (total + buf.byteLength > effectiveCap) {
+            const slice = buf.subarray(0, Math.max(0, effectiveCap - total));
             if (slice.byteLength > 0) chunks.push(slice);
-            total = maxBytes;
+            total = effectiveCap;
             res.destroy();
             resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
             return;
@@ -432,7 +434,7 @@ async function pinnedDirectHttpGet(
           resolve({ status, headers: respHeaders, bodyText: Buffer.concat(chunks).toString("utf8") });
         });
         res.on("error", (err) => {
-          if (total >= maxBytes) return;
+          if (total >= effectiveCap) return;
           reject(err);
         });
       }
@@ -443,21 +445,35 @@ async function pinnedDirectHttpGet(
 }
 
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-    })
-    .replace(/&#(\d+);/g, (_m, dec) => {
-      const code = parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-    });
+  return input.replace(
+    /&(?:#x([0-9a-fA-F]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/gi,
+    (match, hex, dec, named) => {
+      if (hex) {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+      if (dec) {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+      switch (String(named).toLowerCase()) {
+        case "nbsp":
+          return " ";
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        default:
+          return match;
+      }
+    }
+  );
 }
 
 export function extractReadableTextFromHtml(html: string): { title: string; text: string } {

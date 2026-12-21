@@ -1,18 +1,19 @@
 import { execFile } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { app, dialog, shell } from "electron";
-import { z } from "zod";
-import { extractApiProfileId, isApiProviderId, runApiTurn } from "../../../packages/acp-gateway/src/Index.js";
-import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
+import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { hash } from "@veloom/context-loom/core/Contracts";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
   RuntimeToolProbeItem,
   StorageBreakdownResult,
   UsageStatsSummary,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
+import { app, dialog, shell } from "electron";
+import { z } from "zod";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
@@ -226,10 +227,13 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []),
       ...(prefs.runtimeEnv?.extraPathDirs ?? []),
     ];
+    const customVars = { ...(prefs.runtimeEnv?.customVars ?? {}) };
+    const customPath = customVars.PATH || customVars.Path;
+    if (process.platform === "win32" && "Path" in customVars) delete customVars.Path;
     const spawnEnv: Record<string, string | undefined> = {
       ...process.env,
-      ...(prefs.runtimeEnv?.customVars ?? {}),
-      ...buildCliSpawnEnv(null, extraDirs),
+      ...customVars,
+      ...buildCliSpawnEnv(null, extraDirs, customPath),
     };
     const tools = await Promise.all(RUNTIME_PROBES.map((spec) => probeSingleTool(spec, spawnEnv)));
     const sanitizedProxyUrl = prefs.networkProxy?.url
@@ -299,17 +303,38 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
 
   handle("veloom:settings:cleanupStorage", async () => {
     try {
-      const beforeCanvas = await dirSizeBytes(join(rt.dataDir, "canvas-runs"));
       const canvasRunsRoot = join(rt.dataDir, "canvas-runs");
+      const previewCacheRoot = join(rt.dataDir, "preview-cache");
+      const scannedPdfCacheRoot = join(tmpdir(), "veloom-scanned-pdf-cache");
+      const [beforeCanvas, beforePreview, beforeScanned] = await Promise.all([
+        dirSizeBytes(canvasRunsRoot),
+        dirSizeBytes(previewCacheRoot),
+        dirSizeBytes(scannedPdfCacheRoot),
+      ]);
       const activeRunName = basename(rt.canvasRuntimeDir);
       const entries = await readdir(canvasRunsRoot).catch(() => [] as string[]);
       for (const name of entries) {
         if (name === activeRunName) continue;
         await shell.trashItem(join(canvasRunsRoot, name)).catch(() => {});
       }
-      const afterCanvas = await dirSizeBytes(canvasRunsRoot);
+      const previewEntries = await readdir(previewCacheRoot).catch(() => [] as string[]);
+      for (const name of previewEntries) {
+        await shell.trashItem(join(previewCacheRoot, name)).catch(() => {});
+      }
+      const scannedEntries = await readdir(scannedPdfCacheRoot).catch(() => [] as string[]);
+      for (const name of scannedEntries) {
+        await shell.trashItem(join(scannedPdfCacheRoot, name)).catch(() => {});
+      }
+      const [afterCanvas, afterPreview, afterScanned] = await Promise.all([
+        dirSizeBytes(canvasRunsRoot),
+        dirSizeBytes(previewCacheRoot),
+        dirSizeBytes(scannedPdfCacheRoot),
+      ]);
       const prunedRuns = rt.db.pruneOldScheduledRuns(30);
-      const freedBytes = Math.max(0, beforeCanvas - afterCanvas);
+      const freedBytes = Math.max(
+        0,
+        beforeCanvas - afterCanvas + (beforePreview - afterPreview) + (beforeScanned - afterScanned)
+      );
       appendRuntimeDiagnostic(
         "info",
         "storage",
@@ -356,7 +381,8 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
         const actions = await rt.loomCore.actions();
         const now = Date.now();
         const twoHours = 2 * 60 * 60 * 1000;
-        const dayStamp = new Date().toISOString().slice(0, 10);
+        const localNow = new Date(now);
+        const dayStamp = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, "0")}-${String(localNow.getDate()).padStart(2, "0")}`;
         for (const key of notifiedDueKeys) {
           if (!key.endsWith(`:${dayStamp}`)) notifiedDueKeys.delete(key);
         }

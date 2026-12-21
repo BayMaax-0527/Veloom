@@ -1,13 +1,31 @@
 import { createConnection } from "node:net";
 import { app, globalShortcut, nativeTheme, Notification, safeStorage, session } from "electron";
-import { DEFAULT_APP_PREFERENCES, type SecretCodec } from "../../../packages/config-store/src/Store.js";
-import type { AppPreferences } from "../../../packages/shared/src/Types.js";
+import { DEFAULT_APP_PREFERENCES, type SecretCodec } from "@veloom/config-store";
+import type { AppPreferences } from "@veloom/shared/Types.js";
 import { appendRuntimeDiagnostic, isWithinQuietHours } from "./BackupDiagnostics.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 
 let activeQuietHours: AppPreferences["quietHours"] = DEFAULT_APP_PREFERENCES.quietHours;
 let registeredGlobalShortcut: string | null = null;
 let shortcutTriggerCallback: (() => void) | null = null;
+
+function normalizeAcceleratorKey(shortcut: string | null): string | null {
+  if (!shortcut) return null;
+  const isMac = process.platform === "darwin";
+  return shortcut
+    .split("+")
+    .map((part) => {
+      const p = part.trim().toLowerCase();
+      if (p === "commandorcontrol" || p === "cmdorctrl") return isMac ? "meta" : "ctrl";
+      if (p === "command" || p === "cmd" || p === "super") return "meta";
+      if (p === "control") return "ctrl";
+      if (p === "option") return "alt";
+      return p;
+    })
+    .filter(Boolean)
+    .sort()
+    .join("+");
+}
 
 export function setLoomiShortcutHandler(cb: () => void): void {
   shortcutTriggerCallback = cb;
@@ -16,8 +34,14 @@ export function setLoomiShortcutHandler(cb: () => void): void {
 export function prepareGlobalShortcut(shortcut: string | null | undefined) {
   const next = shortcut?.trim() || null;
   const previous = registeredGlobalShortcut;
-  if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady() || next === previous) {
-    return { commit() {}, rollback() {} };
+  const sameNormalized = normalizeAcceleratorKey(next) === normalizeAcceleratorKey(previous);
+  if (process.env.VELOOM_SMOKE_TEST === "1" || !app.isReady() || sameNormalized) {
+    return {
+      commit() {
+        registeredGlobalShortcut = next;
+      },
+      rollback() {},
+    };
   }
   if (next && !globalShortcut.register(next, () => shortcutTriggerCallback?.())) {
     throw new Error(`快捷键「${next}」已被系统或其他应用占用`);

@@ -2,11 +2,8 @@ import { execFile } from "node:child_process";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { net, session } from "electron";
-import {
-  expandSearchBinDirs,
-  getProxyTargetUrlForProvider,
-} from "../../../packages/acp-gateway/src/Index.js";
-import { isPluginCompatibleWithEngine, type ProviderInfo } from "../../../packages/shared/src/Types.js";
+import { expandSearchBinDirs, getProxyTargetUrlForProvider } from "@veloom/acp-gateway";
+import { isPluginCompatibleWithEngine, type ProviderInfo } from "@veloom/shared/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
@@ -22,10 +19,12 @@ const ELECTRON_FETCH_REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 export const electronFetch: typeof fetch = async (input, init) => {
   const initialUrl = validateElectronFetchUrl(input);
-  const requestedRedirect = init?.redirect ?? "follow";
+  const reqObj = input instanceof Request ? input : null;
+  const requestedRedirect = init?.redirect ?? reqObj?.redirect ?? "follow";
   const baseInit: Record<string, unknown> = {
     ...(init ?? {}),
-    credentials: init?.credentials ?? "omit",
+    credentials: init?.credentials ?? reqObj?.credentials ?? "omit",
+    signal: init?.signal ?? reqObj?.signal,
     bypassCustomProtocolHandlers: true,
   };
   if (requestedRedirect === "manual" || requestedRedirect === "error") {
@@ -37,9 +36,15 @@ export const electronFetch: typeof fetch = async (input, init) => {
   // Manually follow up to 5 HTTP(S) redirects so every hop is re-validated against SSRF/scheme rules
   // and sensitive headers are stripped on cross-origin hops.
   let currentUrl = new URL(initialUrl);
-  let method = (init?.method ?? "GET").toUpperCase();
-  let body = init?.body;
-  let headers = new Headers(init?.headers);
+  let method = (init?.method ?? reqObj?.method ?? "GET").toUpperCase();
+  let body: BodyInit | null | undefined = init?.body;
+  if (body === undefined && reqObj && method !== "GET" && method !== "HEAD" && reqObj.body) {
+    body = await reqObj.clone().arrayBuffer();
+  }
+  let headers = new Headers(reqObj?.headers);
+  if (init?.headers) {
+    new Headers(init.headers).forEach((val, key) => headers.set(key, val));
+  }
   for (let hop = 0; hop <= 5; hop++) {
     const res = (await net.fetch(
       currentUrl.href as Parameters<typeof net.fetch>[0],
@@ -53,8 +58,11 @@ export const electronFetch: typeof fetch = async (input, init) => {
     )) as unknown as Response;
     if (!ELECTRON_FETCH_REDIRECTS.has(res.status)) return res;
     const loc = res.headers.get("location");
-    if (!loc || hop === 5) return res;
+    if (!loc) return res;
     await res.body?.cancel().catch(() => {});
+    if (hop === 5) {
+      throw new Error("请求重定向次数过多");
+    }
     const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
     if (nextUrl.origin !== currentUrl.origin) {
       headers = new Headers(headers);
@@ -89,11 +97,12 @@ export function buildCliSpawnEnv(
   const pathSep = platformAdapter.pathDelimiter;
   const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirname(cliPath)] : [];
   const customDirs = customPathEnv ? customPathEnv.split(pathSep) : [];
+  const basePath = process.env.PATH || process.env.Path || "";
   const pathDirs = [
     ...cliDir,
     ...customDirs,
     ...expandSearchBinDirs(extraSearchDirs ?? []),
-    ...(process.env.PATH ? process.env.PATH.split(pathSep) : []),
+    ...(basePath ? basePath.split(pathSep) : []),
     ...platformAdapter.extraSystemBinDirs(),
   ].filter(Boolean);
   extra.PATH = Array.from(new Set(pathDirs)).join(pathSep);
@@ -107,8 +116,11 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
     ...(runtimeEnv?.extraPathDirs ?? []),
     ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []).filter((dir) => !managed.has(dir)),
   ];
-  const customVars = runtimeEnv?.customVars ?? {};
+  const customVars = { ...(runtimeEnv?.customVars ?? {}) };
   const customPath = customVars.PATH || customVars.Path;
+  if (process.platform === "win32" && "Path" in customVars) {
+    delete customVars.Path;
+  }
   const env: Record<string, string | undefined> = {
     ...customVars,
     ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
@@ -122,7 +134,8 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
   const destination =
     providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
-  if (destination && !proxyKeys.some((key) => process.env[key])) {
+  const hasProxy = proxyKeys.some((key) => Boolean(env[key]?.trim() || process.env[key]?.trim()));
+  if (destination && !hasProxy) {
     const pac = await session.defaultSession.resolveProxy(destination).catch(() => "");
     const url = systemCliProxy(pac);
     if (url) for (const key of proxyKeys) env[key] = url;

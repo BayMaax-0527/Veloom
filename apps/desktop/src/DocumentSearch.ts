@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { extname, join, matchesGlob, relative, sep } from "node:path";
-import type { ProjectContentSearchOptions } from "../../../packages/shared/src/Types.js";
+import type { ProjectContentSearchOptions } from "@veloom/shared/Types.js";
 
 export interface SearchFile {
   path: string;
@@ -19,17 +19,23 @@ const SKIP_SEARCH_DIRS = new Set([
   "coverage",
 ]);
 
+const MAX_SEARCH_DEPTH = 16;
+const MAX_SEARCH_FILES = 8_000;
+const MAX_REGEX_LENGTH = 512;
+
 export async function listSearchFiles(root: string): Promise<SearchFile[]> {
   const files: SearchFile[] = [];
-  const directories = [root];
-  while (directories.length) {
-    const dir = directories.pop()!;
+  const directories: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  while (directories.length && files.length < MAX_SEARCH_FILES) {
+    const { dir, depth } = directories.pop()!;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
+      if (files.length >= MAX_SEARCH_FILES) break;
       if (entry.name.startsWith(".") || SKIP_SEARCH_DIRS.has(entry.name)) continue;
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) directories.push(path);
-      else if (entry.isFile()) {
+      if (entry.isDirectory()) {
+        if (depth < MAX_SEARCH_DEPTH) directories.push({ dir: path, depth: depth + 1 });
+      } else if (entry.isFile()) {
         files.push({
           path,
           relativePath: relative(root, path).split(sep).join("/"),
@@ -42,7 +48,18 @@ export async function listSearchFiles(root: string): Promise<SearchFile[]> {
   return files;
 }
 
+function assertSafeSearchRegex(pattern: string): void {
+  if (pattern.length > MAX_REGEX_LENGTH) {
+    throw new Error(`正则表达式过长（超过 ${MAX_REGEX_LENGTH} 字符上限）`);
+  }
+  // Reject classic catastrophic backtracking constructs (nested quantifiers like `(a+)+`, `(a*)*`, `(a|aa)+`)
+  if (/\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*{]/.test(pattern)) {
+    throw new Error("正则表达式包含嵌套量词，存在性能风险，请简化搜索条件");
+  }
+}
+
 export function createSearchPattern(query: string, options: ProjectContentSearchOptions): RegExp {
+  if (options.regex) assertSafeSearchRegex(query);
   const pattern = options.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const baseFlags = options.caseSensitive ? "gm" : "gim";
   try {

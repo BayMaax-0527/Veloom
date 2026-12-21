@@ -103,6 +103,7 @@ export async function openDirectWorkspace({
     draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
+    proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     authorize: async (permission, connectorSignal) => {
       const granted =
         managed &&

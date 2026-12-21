@@ -4,12 +4,12 @@ import { createWriteStream } from "node:fs";
 import { access, mkdir, mkdtemp, rename } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
-import type { PluginManifest } from "../../../packages/shared/src/Types.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type { PluginManifest } from "@veloom/shared/Types.js";
 import { getDshSearchDirs } from "./ComputerUseRuntime.js";
 import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
 
@@ -143,6 +143,7 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
   const dmgPath = join(workDir, release.fileName);
   const mountDir = join(workDir, "mnt");
   let mounted = false;
+  let stageAppToCleanup: string | null = null;
 
   try {
     const dmgRes = await fetchImpl(release.dmgUrl, {
@@ -155,8 +156,13 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
 
     const hash = createHash("sha256");
     const reader = Readable.fromWeb(dmgRes.body as unknown as WebReadableStream<Uint8Array>);
-    reader.on("data", (chunk: Buffer) => hash.update(chunk));
-    await pipeline(reader, createWriteStream(dmgPath));
+    const hasher = new Transform({
+      transform(chunk, _encoding, callback) {
+        hash.update(chunk);
+        callback(null, chunk);
+      },
+    });
+    await pipeline(reader, hasher, createWriteStream(dmgPath));
 
     const actualSha = hash.digest("hex").toLowerCase();
     if (actualSha !== expectedSha) {
@@ -177,11 +183,13 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
     const userAppsDir = join(homedir(), "Applications");
     await mkdir(userAppsDir, { recursive: true });
     const stageApp = join(userAppsDir, `.LibreOffice-${Date.now()}.app`);
+    stageAppToCleanup = stageApp;
     const targetApp = join(userAppsDir, "LibreOffice.app");
 
     await execFileAsync("/usr/bin/ditto", [sourceApp, stageApp], { timeout: 180_000 });
     await moveToSystemTrash(targetApp).catch(() => {});
     await rename(stageApp, targetApp);
+    stageAppToCleanup = null;
 
     const installedSoffice = join(targetApp, "Contents", "MacOS", "soffice");
     await access(installedSoffice);
@@ -192,6 +200,9 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
       await execFileAsync("/usr/bin/hdiutil", ["detach", mountDir, "-force"], { timeout: 30_000 }).catch(
         () => {}
       );
+    }
+    if (stageAppToCleanup) {
+      await moveToSystemTrash(stageAppToCleanup).catch(() => {});
     }
     await moveToSystemTrash(workDir).catch(() => {});
   }

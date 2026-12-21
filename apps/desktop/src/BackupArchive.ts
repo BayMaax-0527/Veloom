@@ -168,17 +168,61 @@ async function exportLockedBackup(params: Locations) {
   return { buffer, fileCount: archive.size, omittedCount: omitted.length, ...(notice ? { notice } : {}) };
 }
 
+const MAX_BACKUP_ARCHIVE_BYTES = 256 * 1024 * 1024;
+const MAX_BACKUP_ENTRIES = 10_000;
+const MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+
+async function readBoundedZipEntryBuffer(
+  item: JSZip.JSZipObject,
+  maxEntryBytes: number,
+  remainingTotalBytes: number
+): Promise<Buffer> {
+  const cap = Math.min(maxEntryBytes, remainingTotalBytes);
+  const declared = Number(
+    (item as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize
+  );
+  if (Number.isFinite(declared) && declared > cap) {
+    throw new Error(`备份条目体积超过安全上限：${item.name}`);
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  await new Promise<void>((resolveRead, rejectRead) => {
+    const stream = item.nodeStream("nodebuffer");
+    stream.on("data", (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > cap) {
+        stream.pause();
+        rejectRead(new Error(`备份解压体积超过安全上限：${item.name}`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on("end", () => resolveRead());
+    stream.on("error", rejectRead);
+  });
+  return Buffer.concat(chunks);
+}
+
 async function readArchive(buffer: Buffer) {
+  if (buffer.byteLength > MAX_BACKUP_ARCHIVE_BYTES) {
+    throw new Error("备份 ZIP 文件体积超过 256 MB 安全上限");
+  }
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
   } catch (cause) {
     throw new Error("备份 ZIP 已损坏或不完整，请重新选择文件", { cause });
   }
+  const allEntries = Object.keys(zip.files);
+  if (allEntries.length > MAX_BACKUP_ENTRIES) {
+    throw new Error("备份 ZIP 包含的文件条目数超过安全上限");
+  }
   const manifestEntry = zip.file("manifest.json");
   if (!manifestEntry || manifestEntry.unsafeOriginalName !== "manifest.json")
     throw new Error("缺少有效的 manifest.json");
-  const manifest = JSON.parse(await manifestEntry.async("string"));
+  const manifestBuf = await readBoundedZipEntryBuffer(manifestEntry, 8 * 1024 * 1024, 8 * 1024 * 1024);
+  const manifest = JSON.parse(manifestBuf.toString("utf8"));
   const legacy = manifest?.schema === "veloom-backup-v1";
   if (!legacy && manifest?.schema !== "veloom-backup-v2") throw new Error("不支持的备份格式版本");
   const names: unknown = legacy
@@ -188,8 +232,12 @@ async function readArchive(buffer: Buffer) {
     : manifest.files;
   if (!Array.isArray(names) || (!legacy && manifest.fileCount !== names.length))
     throw new Error("备份文件清单不完整");
+  if (names.length > MAX_BACKUP_ENTRIES) {
+    throw new Error("备份文件清单条目数超过安全上限");
+  }
   const archive: Archive = new Map();
   let skipped = 0;
+  let totalUncompressed = manifestBuf.byteLength;
   const normalized = new Set<string>();
   const executable = new Set<string>();
   for (const name of names) {
@@ -212,7 +260,10 @@ async function readArchive(buffer: Buffer) {
       skipped++;
       continue;
     }
-    archive.set(name, await item.async("nodebuffer"));
+    const remaining = MAX_BACKUP_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
+    const entryBuf = await readBoundedZipEntryBuffer(item, MAX_BACKUP_ENTRY_UNCOMPRESSED_BYTES, remaining);
+    totalUncompressed += entryBuf.byteLength;
+    archive.set(name, entryBuf);
   }
   const coreMissing =
     !archive.has(snapshotName) && Array.isArray(manifest.omitted) && manifest.omitted.includes(snapshotName);

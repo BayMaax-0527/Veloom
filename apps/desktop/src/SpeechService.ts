@@ -61,6 +61,7 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
       method: "POST",
       headers: { Authorization: `Bearer ${req.profile.apiKey}` },
       body: form,
+      signal: AbortSignal.timeout(90_000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -89,6 +90,7 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
         "Content-Type": "application/json",
         "x-goog-api-key": req.profile.apiKey,
       },
+      signal: AbortSignal.timeout(90_000),
       body: JSON.stringify({
         contents: [
           {
@@ -633,6 +635,9 @@ export class SpeechService {
         child.stdin.destroyed ||
         !child.stdin.writable
       ) {
+        return { ok: false };
+      }
+      if (child.stdin.writableLength > 4 * 1024 * 1024) {
         return { ok: false };
       }
       try {
