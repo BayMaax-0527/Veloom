@@ -98,13 +98,13 @@ test("Lite 授权、两字精确命中、暂停、重开、项目与混合来源
           "SELECT count(*) AS n FROM pragma_table_list WHERE type='table' AND schema='main' AND name NOT LIKE 'sqlite_%'"
         )
         .get()?.n,
-      7
+      9
     );
     assert.equal(db.prepare("SELECT count(*) AS n FROM surface_states").get()?.n, 0);
     assert.equal(
       db.prepare("SELECT count(*) AS n FROM pragma_table_list WHERE type='virtual' AND schema='main'").get()
         ?.n,
-      2
+      6
     );
     assert.throws(() => store!.ingest(input("e")), /已暂停/);
     assert.deepEqual(

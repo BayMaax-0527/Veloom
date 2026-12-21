@@ -68,7 +68,30 @@ export const liteCommand = z.discriminatedUnion("op", [
     domain: z.enum(["work", "personal"]),
     id: token,
   }),
-  z.strictObject({ op: z.literal("view"), limit: z.number().int().positive().max(5000).optional() }),
+  z.strictObject({
+    op: z.literal("view"),
+    limit: z.number().int().positive().max(5000).optional(),
+    aroundTurnId: token.optional(),
+    before: z.number().int().nonnegative().max(200).optional(),
+    after: z.number().int().nonnegative().max(200).optional(),
+  }),
+  z.strictObject({
+    op: z.literal("search"),
+    query: z.string().max(256).optional(),
+    domain: z.enum(["work", "personal", "all"]).optional(),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    deliverablesOnly: z.boolean().optional(),
+    limit: z.number().int().positive().max(100).optional(),
+    cursor: z
+      .strictObject({
+        createdAt: date,
+        id: token,
+      })
+      .optional(),
+  }),
   z.strictObject({ op: z.literal("read"), turnIds: z.array(token).max(5000) }),
   z.strictObject({
     op: z.literal("create"),

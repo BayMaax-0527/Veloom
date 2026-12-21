@@ -1,4 +1,5 @@
 import { normalizeRetirements } from "./LoomOriginalVersions.js";
+import { rebuildTurnCardSearchIndex, syncTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
 import { rebuildReport } from "./LoomWork.js";
 import type { DatabaseSync } from "node:sqlite";
 import { check, hash } from "../core/Contracts.js";
@@ -300,6 +301,7 @@ export function restoreLite(db: DatabaseSync, snapshot: unknown) {
         ",rank) VALUES('integrity-check',1)"
     );
   }
+  rebuildTurnCardSearchIndex(db);
 }
 
 function refs(row: Record<string, unknown>): LiteCitation[] {
@@ -396,6 +398,7 @@ export function clearOriginals(db: DatabaseSync, ids: string[], keepMarker: bool
     db.prepare("DELETE FROM originals WHERE original_id IN (SELECT value FROM json_each(?))").run(
       JSON.stringify(ids)
     );
+  syncTurnCardSearchIndex(db, { batchSize: 4000 });
 }
 
 const day = 86400000;
@@ -405,7 +408,7 @@ export function storageUsage(db: DatabaseSync) {
   let indexBytes: number | undefined;
   try {
     indexBytes = n(
-      "SELECT sum(pgsize) AS n FROM dbstat WHERE name GLOB 'originals_fts*' OR name GLOB 'facts_fts*'"
+      "SELECT sum(pgsize) AS n FROM dbstat WHERE name GLOB 'originals_fts*' OR name GLOB 'facts_fts*' OR name GLOB 'turns_fts*' OR name GLOB 'cards_fts*' OR name GLOB 'turns_short_fts*' OR name GLOB 'cards_short_fts*'"
     );
   } catch {
     // Some host SQLite builds omit the optional dbstat virtual table. Do not report a guessed value.
@@ -476,4 +479,5 @@ export function pruneLite(db: DatabaseSync, now: number) {
   db.prepare(
     "DELETE FROM agent_turns WHERE role='assistant_proactive' AND unread=0 AND created_at<? AND citations_json='[]' AND NOT EXISTS (SELECT 1 FROM work_cards WHERE work_cards.turn_id=agent_turns.turn_id)"
   ).run(cold);
+  syncTurnCardSearchIndex(db, { batchSize: 4000 });
 }

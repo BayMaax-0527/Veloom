@@ -605,6 +605,13 @@ export interface GlobalSearchItem {
   sessionId?: string;
   snippet?: string;
   domainScope?: "work" | "personal";
+  turnId?: string;
+  cardId?: string;
+  workId?: string;
+  productId?: string;
+  productKind?: string;
+  productTitle?: string;
+  createdAt?: number;
 }
 
 export interface MessageRecord {

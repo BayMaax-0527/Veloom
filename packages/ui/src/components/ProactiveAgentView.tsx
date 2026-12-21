@@ -1,4 +1,5 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig, type LoomiAppearancePatch } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes";
 import type {
   ElicitationDecisionPayload,
@@ -25,6 +26,7 @@ import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
 import { stamp, LoomiFace, LoomiHeader } from "./LoomiHeader.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
+import { LoomiTimelineSearchBar } from "./LoomiTimelineSearchBar.js";
 
 const EMPTY_STARTERS = [
   "整理今天工作区的重点进展",
@@ -82,6 +84,7 @@ function Timeline({
   const pinned = useRef(true);
   const older = useRef<{ top: number; height: number } | undefined>(undefined);
   const { view } = agent;
+  const isHistorical = view?.window?.mode === "around";
   const rows = useMemo(() => {
     const byTurn = new Map<string, LiteCardView[]>();
     for (const c of view?.cards ?? []) {
@@ -117,24 +120,47 @@ function Timeline({
         !view?.executions?.length)
     )
       return;
+    if (isHistorical) {
+      pinned.current = false;
+      return;
+    }
     if (older.current) {
       el.scrollTop = older.current.top + el.scrollHeight - older.current.height;
       older.current = undefined;
     } else if (pinned.current || pendingChat) el.scrollTop = el.scrollHeight;
-  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length]);
+  }, [turns, pendingChat, requests?.length, permissions?.length, view?.executions?.length, isHistorical]);
+
+  useEffect(() => {
+    const targetId = agent.highlightedTurnId;
+    const el = host.current;
+    if (!targetId || !el || !turns.some((item) => item.id === targetId)) return;
+    const node = Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]")).find(
+      (candidate) => candidate.dataset.turnId === targetId
+    );
+    if (!node) return;
+    pinned.current = false;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+    }
+  }, [agent.highlightedTurnId, turns]);
+
   useLayoutEffect(() => {
     const el = host.current;
     if (!el || !window.ResizeObserver) return;
     const resize = new ResizeObserver(() => {
-      if (pinned.current && !older.current) el.scrollTop = el.scrollHeight;
+      if (pinned.current && !older.current && !isHistorical) el.scrollTop = el.scrollHeight;
     });
     resize.observe(el);
     if (el.firstElementChild) resize.observe(el.firstElementChild);
     return () => resize.disconnect();
-  }, []);
+  }, [isHistorical]);
   useEffect(() => {
     const el = host.current;
-    if (!el || !turns.some((t) => t.unread) || !window.IntersectionObserver) return;
+    // Never batch-mark unrelated surrounding turns as read while inspecting a historical jump window.
+    if (!el || isHistorical || !turns.some((t) => t.unread) || !window.IntersectionObserver) return;
     const visibleUnread = new Set<string>();
     const flushVisible = () => {
       if (document.hidden || !document.hasFocus() || !visibleUnread.size) return;
@@ -162,20 +188,21 @@ function Timeline({
       window.removeEventListener("focus", flushVisible);
       document.removeEventListener("visibilitychange", flushVisible);
     };
-  }, [turns, core]);
+  }, [turns, core, isHistorical]);
   return (
     <div
       ref={host}
+      tabIndex={-1}
       className={styles.scroll}
       role="log"
       aria-label={`${loomiName} 对话`}
       onScroll={(e) => {
         const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 56;
+        pinned.current = !isHistorical && el.scrollHeight - el.scrollTop - el.clientHeight < 56;
       }}
     >
       <div className={styles.timeline}>
-        {view?.more && (
+        {view?.more && !isHistorical && (
           <Button
             size="sm"
             variant="ghost"
@@ -199,6 +226,8 @@ function Timeline({
           return (
             <article
               key={turn.id}
+              data-turn-id={turn.id}
+              data-search-hit={agent.highlightedTurnId === turn.id ? "true" : undefined}
               data-unread={turn.unread ? turn.id : undefined}
               className={turn.role === "user" ? styles.user : styles.turn}
             >
@@ -337,6 +366,7 @@ export function ProactiveAgentView(props: LoomiProps) {
   const { agent, snapshot, running, onRun, onRefresh, onSettings, loomiAppearance, loadError } = props;
   const client = useVeloomClient();
   const { view } = agent;
+  const pageRef = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState(false);
   const [liveReport, setLiveReport] = useState<CoreProgress>();
   const [changing, setChanging] = useState(false);
@@ -345,6 +375,26 @@ export function ProactiveAgentView(props: LoomiProps) {
       client.loom2.onProgress((report) => setLiveReport(report.status === "running" ? report : undefined)),
     [client]
   );
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "f") return;
+      const root = pageRef.current;
+      const active = document.activeElement;
+      if (!root || !(active instanceof Node) || !root.contains(active)) return;
+      if (
+        active instanceof HTMLElement &&
+        active.closest(".cm-editor, .mdxeditor, [data-pdf-viewer], [data-code-editor], [role='dialog']")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      agent.setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [agent]);
   const live = Boolean(liveReport);
   const busy = live || running || snapshot?.progress?.status === "running";
   const enabled = snapshot?.options.enabled;
@@ -397,8 +447,11 @@ export function ProactiveAgentView(props: LoomiProps) {
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const empty = !view?.turns.length && !agent.pendingChat && !view?.executions?.length;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
+  const isHistorical = view?.window?.mode === "around";
+  const newerCount = view?.window?.newerCount ?? 0;
   return (
     <div
+      ref={pageRef}
       className={styles.page}
       data-palette={loomiAppearance?.palette ?? "sky"}
       data-drop={drop || undefined}
@@ -428,6 +481,35 @@ export function ProactiveAgentView(props: LoomiProps) {
       }}
     >
       <LoomiHeader {...props} busy={busy} changing={changing} run={update} empty={empty} />
+      {agent.searchOpen && (
+        <LoomiTimelineSearchBar
+          agent={agent}
+          onClose={() => {
+            agent.setSearchOpen(false);
+            pageRef.current?.querySelector<HTMLElement>("[role='log']")?.focus();
+          }}
+          onOpenRightPane={
+            props.onToggleRightPane && !props.rightPaneOpen ? props.onToggleRightPane : undefined
+          }
+        />
+      )}
+      {isHistorical && (
+        <div role="status" className={styles.historyBanner} data-testid="loomi-history-banner">
+          <span>{t("loom.search.viewingHistory")}</span>
+          <div className={styles.historyBannerActions}>
+            {agent.canReturnOrigin && (
+              <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToOrigin()}>
+                {t("loom.search.returnOrigin")}
+              </button>
+            )}
+            <button type="button" className={styles.historyBtn} onClick={() => void agent.returnToLatest()}>
+              {newerCount > 0
+                ? t("loom.search.returnLatestWithCount", { count: newerCount })
+                : t("loom.search.returnLatest")}
+            </button>
+          </div>
+        </div>
+      )}
       {issue && (
         <div role="alert" className={styles.alert} data-has-face={!empty || undefined}>
           <span>{issue}</span>

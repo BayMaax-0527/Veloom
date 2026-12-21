@@ -225,3 +225,297 @@ test("regex search handles escaped literals in Office docs and preserves ripgrep
     assert.equal(rustFlag.files[0]?.relativePath, "notes.txt");
   }
 });
+
+test("B4-01: 500 cross-month records locate #10 and 5,200+ cross-year records reach identical targets via global & timeline search", async (t) => {
+  const { LoomLiteDb } = await import("../packages/context-loom/src/lite/LoomLiteDb.js");
+  const {
+    extractSearchableCardFields,
+    initTurnCardSearchIndex,
+    searchLoomHistory,
+    syncTurnCardSearchIndex,
+    viewLoomAroundTurn,
+  } = await import("../packages/context-loom/src/lite/LoomTurnSearch.js");
+  const { searchLiteRecords } = await import("../apps/desktop/src/LiteProjection.js");
+  const { insertTurn } = await import("../packages/context-loom/src/lite/LoomWork.js");
+
+  const store = new LoomLiteDb(":memory:");
+  t.after(() => store.close());
+  store.source({
+    source_id: "src:work",
+    category: "workspace",
+    domain: "work",
+    collection_state: "active",
+    access_tier: "full",
+  });
+  store.source({
+    source_id: "src:personal",
+    category: "capture",
+    domain: "personal",
+    collection_state: "active",
+    access_tier: "local_only",
+  });
+  const workOrig = store.ingest({
+    original_id: "orig:work:1",
+    source_id: "src:work",
+    domain: "work",
+    external_object: "procurement.xlsx",
+    version_stamp: "v1",
+    origin_class: "direct",
+    title: "采购预算",
+    locator: "procurement.xlsx",
+    raw_text: "采购总预算 158 万元，当期执行 120 万元，余下 38 万元顺延至二期。",
+    occurred_at: 1700000000000,
+    observed_at: 1700000000000,
+    ingest_status: "processed",
+  });
+  const personalOrig = store.ingest({
+    original_id: "orig:personal:1",
+    source_id: "src:personal",
+    domain: "personal",
+    external_object: "note-personal",
+    version_stamp: "v1",
+    origin_class: "owner",
+    title: "个人装修采购",
+    locator: "note-personal",
+    raw_text: "个人账户留存 38 万元备用金",
+    occurred_at: 1700000001000,
+    observed_at: 1700000001000,
+    ingest_status: "processed",
+  });
+
+  // 1. Seed 500 cross-month turns where turn #10 holds a procurement table card with "38万元" ONLY inside the table,
+  // plus hidden auth/seal/initial_snap_json fields that MUST NOT be indexed.
+  const baseTs = new Date(2025, 0, 1, 9, 0, 0).getTime();
+  const dayMs = 86400000;
+  store.tx(() => {
+    for (let i = 1; i <= 500; i += 1) {
+      const ts = baseTs + i * Math.floor(dayMs / 6);
+      const id = `turn-m-${String(i).padStart(4, "0")}`;
+      const body = i === 10 ? "采购工作卡已整理完毕，请林岚复核 Q4 计划。" : `常规工作简报第 ${i} 期进展更新`;
+      insertTurn(store.db, id, "work", "assistant_proactive", body, ts, [{ originalId: workOrig }]);
+    }
+    store.db
+      .prepare(
+        `INSERT INTO work_cards(
+          card_id, turn_id, work_id, work_revision, domain, dedupe_key, title, status_badge, due_label,
+          prepared_summary, facets_json, initial_snap_json, citations_json, card_state, created_at, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      )
+      .run(
+        "card-proc-10",
+        "turn-m-0010",
+        null,
+        null,
+        "work",
+        "dedupe-proc-10",
+        "星海采购对比",
+        "待决定",
+        "",
+        "当期执行方案与顺延说明",
+        JSON.stringify({
+          execution: { workspace: "/secret/internal/workspace", scope: "SECRET_SCOPE_TOKEN" },
+          sensitive: "SENSITIVE_INTERNAL_FLAG",
+          tables: [
+            {
+              id: "tbl-budget",
+              title: "预算拆分表",
+              columns: [
+                { key: "item", label: "项目" },
+                { key: "amount", label: "金额" },
+                { key: "note", label: "说明" },
+              ],
+              rows: [
+                { item: "一期执行", amount: "120万元", note: "当期付款" },
+                { item: "二期顺延", amount: "38万元", note: "顺延至二期审批" },
+              ],
+            },
+          ],
+          filePlans: [
+            {
+              id: "plan-1",
+              revision: 1,
+              fileRef: "/private/internal/path.xlsx",
+              title: "调整采购表",
+              intent: { op: "replace_text", before: "a", after: "b" },
+              seal: "TOP_SECRET_SEAL_XYZ",
+            },
+          ],
+        }),
+        JSON.stringify({ hiddenDraft: "HIDDEN_INITIAL_SNAP_ONLY" }),
+        JSON.stringify([{ originalId: workOrig }]),
+        "open",
+        baseTs + 10 * Math.floor(dayMs / 6),
+        baseTs + 10 * Math.floor(dayMs / 6)
+      );
+  });
+
+  // Verify hidden/auth fields are excluded from searchable card fields
+  const extracted = extractSearchableCardFields(
+    store.db.prepare("SELECT * FROM work_cards WHERE card_id=?").get("card-proc-10") as {
+      title: string;
+      prepared_summary: string;
+      due_label: string;
+      status_badge: string;
+      facets_json: string;
+    }
+  );
+  assert.ok(extracted.displayText.includes("38万元"));
+  assert.ok(!extracted.displayText.includes("TOP_SECRET_SEAL_XYZ"));
+  assert.ok(!extracted.displayText.includes("SECRET_SCOPE_TOKEN"));
+  assert.ok(!extracted.displayText.includes("/private/internal/path.xlsx"));
+
+  // Verify hidden fields are NOT searchable
+  assert.equal(searchLoomHistory(store.db, { query: "TOP_SECRET_SEAL_XYZ" }).hits.length, 0);
+  assert.equal(searchLoomHistory(store.db, { query: "HIDDEN_INITIAL_SNAP_ONLY" }).hits.length, 0);
+  assert.equal(searchLoomHistory(store.db, { query: "SECRET_SCOPE_TOKEN" }).hits.length, 0);
+
+  // Locate #10 by table-only keyword "38 万" (with space matching "38万元"), 2-char CJK "林岚", and acronym "Q4"
+  const hit38Global = searchLiteRecords(store.db, true, "38 万");
+  const hit38Timeline = searchLoomHistory(store.db, { query: "38 万", deliverablesOnly: true });
+  assert.equal(hit38Global[0]?.id, "loom2:turn:turn-m-0010");
+  assert.equal(hit38Timeline.hits[0]?.id, "loom2:turn:turn-m-0010");
+  assert.equal(hit38Global[0]?.productId, "tbl-budget");
+  assert.equal(hit38Timeline.hits[0]?.productId, "tbl-budget");
+  assert.equal(hit38Global[0]?.cardId, "card-proc-10");
+
+  assert.equal(searchLoomHistory(store.db, { query: "林岚" }).hits[0]?.turnId, "turn-m-0010");
+  assert.equal(searchLoomHistory(store.db, { query: "Q4" }).hits[0]?.turnId, "turn-m-0010");
+
+  // 2. Scale to 5,200+ cross-year turns, add identical-timestamp records, personal same-name record, and > 250 facts
+  const sameTs = new Date(2024, 5, 15, 14, 30, 0).getTime();
+  store.tx(() => {
+    const stmt = store.db.prepare(
+      "INSERT INTO agent_turns(turn_id,domain,role,content_md,focused_card_id,citations_json,unread,created_at) VALUES (?,?,?,?,NULL,?,1,?)"
+    );
+    for (let i = 1; i <= 4700; i += 1) {
+      stmt.run(
+        `turn-y-${String(i).padStart(5, "0")}`,
+        "work",
+        "assistant_proactive",
+        `跨年历史轮次 ${i} 归档内容`,
+        "[]",
+        baseTs - i * 3600000
+      );
+    }
+    // Identical timestamps
+    stmt.run("turn-same-a", "work", "assistant_proactive", "同刻记录甲：二期复核", "[]", sameTs);
+    stmt.run("turn-same-b", "work", "assistant_proactive", "同刻记录乙：二期复核", "[]", sameTs);
+    stmt.run("turn-same-c", "work", "assistant_proactive", "同刻记录丙：二期复核", "[]", sameTs);
+    // Personal same-name record
+    stmt.run(
+      "turn-personal-38",
+      "personal",
+      "assistant_proactive",
+      "个人装修备用金 38 万元记录",
+      JSON.stringify([{ originalId: personalOrig }]),
+      sameTs + 1000
+    );
+  });
+
+  // Insert 240 facts so the oldest fact is well beyond the legacy LIMIT 200 cap
+  store.tx(() => {
+    const fStmt = store.db.prepare(
+      "INSERT INTO narrative_facts(fact_id,domain,fact_kind,basis_kind,topic_key,narrative,tags_text,valid_from,citations_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)"
+    );
+    fStmt.run(
+      "fact-deep-needle",
+      "work",
+      "decision",
+      "evidence",
+      "远古采购决议",
+      "两年前采购追加审批底线为 38 万元",
+      "审批 38万",
+      1000,
+      JSON.stringify([{ originalId: workOrig }]),
+      1000
+    );
+    for (let i = 1; i <= 239; i += 1) {
+      fStmt.run(
+        `fact-pad-${i}`,
+        "work",
+        "event",
+        "evidence",
+        `日常主题${i}`,
+        `常规事实记录 ${i}`,
+        "",
+        2000 + i,
+        JSON.stringify([{ originalId: workOrig }]),
+        2000 + i
+      );
+    }
+  });
+
+  // Drain search index in batches and verify incomplete status reporting
+  const partialRes = searchLoomHistory(store.db, { query: "二期复核", migrationBatchSize: 100 });
+  assert.equal(partialRes.indexing.complete, false);
+  // Finish indexing
+  const status = syncTurnCardSearchIndex(store.db, { batchSize: 10000 });
+  assert.equal(status.complete, true);
+
+  // Both global & timeline search locate #10 and deep fact across 5,200+ turns
+  const deepGlobal = searchLiteRecords(store.db, true, "38 万");
+  assert.ok(deepGlobal.some((item) => item.id === "loom2:turn:turn-m-0010"));
+  assert.ok(deepGlobal.some((item) => item.id === "loom2:fact:fact-deep-needle"));
+
+  // Domain isolation: personal vs work same-name query
+  const workOnly = searchLoomHistory(store.db, { query: "38 万", domain: "work" });
+  const personalOnly = searchLoomHistory(store.db, { query: "38 万", domain: "personal" });
+  assert.ok(workOnly.hits.every((h) => h.domain === "work"));
+  assert.ok(personalOnly.hits.every((h) => h.domain === "personal"));
+  assert.ok(personalOnly.hits.some((h) => h.turnId === "turn-personal-38"));
+  assert.ok(!workOnly.hits.some((h) => h.turnId === "turn-personal-38"));
+
+  // Identical timestamp stable pagination (no duplicates, no drops)
+  const page1 = searchLoomHistory(store.db, { query: "二期复核", date: "2024-06-15", limit: 2 });
+  assert.equal(page1.hits.length, 2);
+  assert.ok(page1.nextCursor);
+  const page2 = searchLoomHistory(store.db, {
+    query: "二期复核",
+    date: "2024-06-15",
+    limit: 2,
+    cursor: page1.nextCursor,
+  });
+  assert.equal(page2.hits.length, 1);
+  const combinedSameIds = [...page1.hits, ...page2.hits].map((h) => h.turnId).sort();
+  assert.deepEqual(combinedSameIds, ["turn-same-a", "turn-same-b", "turn-same-c"]);
+
+  // viewLoomAroundTurn opens target window without mutating unread on surrounding turns
+  const beforeUnread = Number(
+    store.db.prepare("SELECT count(*) AS n FROM agent_turns WHERE unread = 1").get()?.n ?? 0
+  );
+  const win = viewLoomAroundTurn(store.db, true, "turn-m-0010", { before: 5, after: 5 });
+  assert.equal(win.window?.anchorFound, true);
+  assert.equal(win.window?.anchorTurnId, "turn-m-0010");
+  assert.ok(win.turns.some((turn) => turn.id === "turn-m-0010"));
+  assert.ok(win.cards.some((c) => c.id === "card-proc-10"));
+  assert.equal(win.window?.hasNewer, true);
+  assert.ok((win.window?.newerCount ?? 0) > 400);
+  const afterUnread = Number(
+    store.db.prepare("SELECT count(*) AS n FROM agent_turns WHERE unread = 1").get()?.n ?? 0
+  );
+  assert.equal(afterUnread, beforeUnread, "jumping to history must not batch-mark turns as read");
+
+  // Backup & restore rebuilds FTS indexes cleanly
+  const snap = store.backup();
+  const restored = new LoomLiteDb(":memory:");
+  t.after(() => restored.close());
+  restored.restore(snap);
+  assert.ok(searchLoomHistory(restored.db, { query: "38 万" }).hits.some((h) => h.turnId === "turn-m-0010"));
+
+  // Permission revocation removes hits from BOTH search and aroundTurnId open
+  store.remove("src:work");
+  assert.ok(
+    !searchLoomHistory(store.db, { query: "38 万", domain: "work" }).hits.some(
+      (h) => h.turnId === "turn-m-0010"
+    )
+  );
+  const revokedWin = viewLoomAroundTurn(store.db, true, "turn-m-0010");
+  assert.equal(revokedWin.window?.anchorFound, false);
+  assert.equal(revokedWin.turns.length, 0);
+
+  // Verify batched migration reset reports incomplete before finishing
+  initTurnCardSearchIndex(restored.db, false, 50);
+  const midStatus = searchLoomHistory(restored.db, { query: "38 万", migrationBatchSize: 50 });
+  assert.equal(midStatus.indexing.complete, false);
+  assert.ok(midStatus.indexing.indexedTurns < midStatus.indexing.totalTurns);
+});
