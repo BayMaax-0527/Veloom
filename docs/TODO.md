@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-20 · **当前基线**：`Loomi & Loom Lite v2 + Computer Use Live Monitor + 插件中继治理与 18 类数据图表`
+> **更新日期**：2026-12-20 · **当前基线**：`Loomi & Loom Lite v2 + Computer Use Live Monitor + 插件中继治理 + 18 类数据图表 + 全项目深度审计 6 波次修复闭环`
 > **权威文档**：[架构与安全总纲](architecture.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -26,14 +26,14 @@
   - **目标**：在正式提供签名封包版本前，将 [ComputerUseMonitorHub.ts](../apps/desktop/src/ComputerUseMonitorHub.ts) 的可插拔帧源升级为原生 **15 fps 实时窗口视频流**（macOS `ScreenCaptureKit` / Windows WGC），补齐画中画流畅度短板。
   - **权限边界（强制）**：Veloom 自身平时**不触发、不申请**系统屏幕录制权限；仅当用户主动安装 `veloom.tool.computer-use` 插件时，在插件安装与配置引导流程中一并引导完成 Veloom 的录屏授权；未授权时自动降级回现有 DSH Helper 截图通道，不影响核心桌面操控。
 - [ ] **多平台安装包签名与分发验证**：
-  - macOS Apple Silicon `.dmg` 正式签名、Apple 公证、图标及开机自启打包态验证；
-  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储）与 Linux 打包及端到端回归实测（按需补齐非 macOS 本机离线系统 OCR 及无 `pdftoppm` 时的扫描 PDF 转图）。
+  - macOS Apple Silicon `.dmg` 正式签名（已补齐 `apps/desktop/build/entitlements.mac.plist` 与由内向外签名/公证脚本）、Apple 公证、图标及开机自启打包态验证；
+  - Windows（`.cmd` CLI/MCP runner、进程树 `taskkill`、凭据存储、Authenticode 签名）与 Linux 打包（GPG 校验签名）及端到端回归实测（按需补齐非 macOS 本机离线系统 OCR 及无 `pdftoppm` 时的扫描 PDF 转图）。
 
 ---
 
 ## 二、脉络正式放行实证（F 阶段）
 
-当前自动化工程回归（`test:audit` 1,631 项 + `test:loom-eval` 22 项 + `test:ui` 158 项 + `test:e2e` + `visual:baseline` + `bench:scale`）已全绿，但仍处于开发验证态（`formalRelease: false`），正式放行前需补齐以下实地证据：
+当前自动化工程回归（`test:audit` + `test:loom-eval` + `test:ui` + `test:e2e` + `visual:baseline` + `bench:scale`）已全绿，但仍处于开发验证态（`formalRelease: false`），正式放行前需补齐以下实地证据：
 
 - [ ] **连续 30 天真实历史留出回放**：在隔离副本上按 [LoomReplay.md](LoomReplay.md) 锁定授权档案、固定时钟与留出时段，分别完成 `ordinary`（普通模型）、`mixed`（轻重分工）与 `high`（高智力模型）三组独立封存回放，确认普通组独立达标。
 - [ ] **线上真实多引擎并发与跨天交付实测**：按[实施核对记录](LoomiExecutionVerification.md)在真实账号环境下联合验证 Antigravity + Codex + 直连 API（含视觉模型）并发 S1 提取、S2–S4 统一汇总、跨天复合交付、预算熔断与进程池稳定回收。
@@ -43,6 +43,7 @@
 
 ## 三、已完成里程碑归档
 
+- [x] **全项目深度审计与 6 波次全量修复优化闭环（2026-12-20）**：针对 6 P0 / 25 P1 / 22 P2 缺陷、21 项断链、22 项逻辑问题及架构性能债分 6 波次全量清零并补充 [FullProjectAuditRemediationRegression.test.ts](../scripts/FullProjectAuditRemediationRegression.test.ts) 与 [AuditRemediationUi.test.tsx](../packages/ui/src/components/AuditRemediationUi.test.tsx) 专项回归；覆盖 CUA 审批绕过、Windows PowerShell 弯引号注入、`inspectLocalPaths` 越权、备份密钥/外键/FTS5 恢复、Zip Bomb 与符号链接逃逸、18 类图表 XLSX 对齐、Loom Lite 调度与交付竞态、前端深链/审批回滚/首屏预加载瘦身、macOS entitlements + PDF.js 资源 + 跨平台图标封包、`package-lock.json` 官方源回归、全套守卫加固及 11 个超长模块领域拆分。
 - [x] **插件运行时统一整改、桌面审批中继闭环与 18 类数据图表插件（2026-12-20，main @ d01bdb7）**：全量打通 ACP CLI 与直连 API 外部 MCP 桌面审批中继（消除绕过路径并支持工作区路径/符号链接/权限预检）、引擎作用域隔离（`engineScope`）、本机 MCP/HTTP 探测与托管 CLI 路径解析、Loomi 后台来源与工作区工具隔离及市场安装参数校验；上线 `veloom.tool.charts` 18 类专业统计与业务分析图表插件（支持 GitHub 远端 SHA-256 校验安装、对话内联交互卡片、`.vchart` 空间/右栏画布预览及 Word/PPT 2x 高清图表直出），并重绘离线语音与数据图表无底框透明矢量图标；完成全量 14 项工程回归、GitHub Actions 跨平台 CI（Ubuntu + Windows）及隔离 Electron 真机端到端验收。
 - [x] **VEL-LOOMI-01 / VEL-LOOMI-02 · Loomi 事件触发、条件复核与持续委托内核升级**：分离[条件复核](../packages/context-loom/src/lite/LoomReview.ts)与[通知投递](../packages/context-loom/src/lite/LoomSchedule.ts)，保留合并唤醒期间中间版本与事件额度防重（见[LoomProactiveArchitecture.md](LoomProactiveArchitecture.md)、[LoomReassessmentRegression.test.ts](../scripts/LoomReassessmentRegression.test.ts)、[LoomEventQuotaRegression.test.ts](../scripts/LoomEventQuotaRegression.test.ts)）。
 - [x] **VEL-ATT-01 & VEL-LOOMI-CUA · 共享附件/扫描 PDF 识别修复、Loomi 全互通与独立 Computer Use 插件**：解除首轮固定截断与图片数量上限，补齐工作区纯扫描 PDF 三级回退（macOS PDFKit/Apple Vision、`pdftoppm`、`sips`/`qlmanage`）与非视觉模型本机 OCR 回退（见[LoomiAgentArchitecture.md](LoomiAgentArchitecture.md)），并按 [LoomiParityAndComputerUse.md](LoomiParityAndComputerUse.md) 完成三阶段落地（前后台解耦、内联审批卡、`loomi-scope` 热池、独立 `veloom.tool.computer-use` 插件与协议层审批代理桥、全局急停、零侵入实时画中画浮窗与台前蓝框/模拟光标）。
