@@ -29,7 +29,7 @@
 
 如果你在寻找一款**支持从多端与多来源（本地文件夹、Office/PDF、MCP、插件/CLI、邮箱、日历）持续获取信息，在本地统一整理、归纳与关联上下文，自动推演并生成待办/行动建议，并根据待办提前产出实施方案、文档修订对比与回复草稿**的开源桌面 AI Agent 工具，Veloom 正是为此而构建。
 
-Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/草稿预制）**、**多引擎深度对话（ACP 官方 CLI + 直连模型 API）**、**安全可控的 Computer Use 桌面自动操控**、**本地多格式文件空间与画布**、**统一插件工作台（MCP / Agent Skills / 钉钉 / 飞书 / 企微）** 与 **项目级 Cron 定时自动化** 整合在同一个本地 Electron 桌面应用中。所有工作记忆与上下文保存在本机 SQLite 数据库；所有文件写入、对外发信与桌面操控均遵循 **默认只读、人工审阅、明示授权后执行、随时一键急停** 的工程底线。
+Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/草稿预制）**、**Veloom Surface / LoomSurface 对话与 Loomi 交互面板及离线沙箱应用**、**多引擎深度对话（ACP 官方 CLI + 直连模型 API）**、**安全可控的 Computer Use 桌面自动操控**、**本地多格式文件空间与画布**、**统一插件工作台（MCP / Agent Skills / 钉钉 / 飞书 / 企微）** 与 **项目级 Cron 定时自动化** 整合在同一个本地 Electron 桌面应用中。所有工作记忆与上下文保存在本机 SQLite 数据库；所有文件写入、对外发信与桌面操控均遵循 **默认只读、人工审阅、明示授权后执行、随时一键急停** 的工程底线。
 
 ---
 
@@ -47,7 +47,8 @@ Veloom 将 **主动式个人助理 Loomi（跨源整理、待办推演与方案/
 
 | 维度 | Veloom 的设计选择 |
 | :--- | :--- |
-| **多源整理与主动预制** | 不止是聊天框：主动助理 **Loomi** 贯通本地文件夹、MCP、插件、邮件与日历，自动归纳关联、推演待办，并围绕「一件事」预制方案建议、文件改动 Diff 与外发草稿，直连右栏工作台审阅 |
+| **多源整理与主动预制** | 不止是聊天框：主动助理 **Loomi** 贯通本地文件夹、MCP、插件、邮件与日历，自动归纳关联、推演待办，并围绕「一件事」预制方案建议、文件改动 Diff 与外发草稿，支持 FTS5 历史检索定位与零 LLM 离线多格式导出 |
+| **Veloom Surface（LoomSurface）** | 常规对话与 Loomi 原生内嵌声明式交互面板（`veloom-ui`：滑块/清单/参数联动图表/7 类 Loomi 建议卡）与离线 CSP 沙箱应用（`veloom-app`），交互状态落盘 SQLite、支持右栏双向同步与带权限复核的参数引用追问 |
 | **中立多引擎（不锁厂商）** | 平等接入本机官方 CLI（ACP：Antigravity / Codex / Claude Code / Qwen Code / Kimi Code / Copilot CLI / OpenCode）与直连 API（DeepSeek / OpenAI 兼容 / Anthropic / Gemini），不反代、不偷读凭证 |
 | **可视化安全 Computer Use** | 主包 **0 MB 增量**的独立可安装插件，免装第三方桌面端即可通过后台无障碍树操控本地应用；配备实时画中画浮窗、模拟指针与点击波纹、协议层逐应用审批及 `⌘⇧Esc` 全局急停 |
 | **本地优先与安全克制** | 零云端账号托管、系统钥匙串加密、`local_only` 隐私栅栏、外发一次性 `permit()` 签发、以及 AST 强制的「仅系统废纸篓、零永久删除」铁则 |
@@ -121,28 +122,35 @@ flowchart LR
 - **一事一主卡，预制方案与草稿直连右栏审阅**：围绕「一件事」收敛为复合工作卡；点开即可在右侧工作台同屏核对决策方案对比、原文出处、文件修订 Diff、多对象回复草稿与版本演化，支持一句话追问联动重算与修改。
 - **独立连续对话 + 全局悬浮小窗**：主界面提供独立的 Loomi 连续对话流，支持全局快捷键（`⌥Space`）唤出轻量小窗随时记录、拖入文件或交办任务；支持自定义云灵形象、自定义称呼及关闭主窗后后台驻留。
 - **与常规对话能力全互通，输出强分野**：Loomi 前台交办与项目对话共享同一执行内核、工作区/右栏活跃画布感知、`@` 文件引用、`/` 技能补全、热保活 ACP 会话池与按需分段材料读取（取消应用层超长文档与 > 8 张图片固定截断），所有权限确认以卡片内联完成，不抢占全局焦点。
-- **透明可纠偏的本地记忆**：基于本地 `SQLite (WAL + trigram FTS5)` 锚定原始切片，随时可在对话中追问依据或口头/手动纠偏。
+- **透明可纠偏的本地记忆与秒级检索定位**：基于本地 `SQLite (WAL + trigram FTS5)` 锚定原始切片与历史轮次/卡片索引；支持 `⌘K` 全局直达与 Loomi 时间线 `⌘F` 页内检索（按关键词、日期、工作/个人域与「仅看成果」筛选、游标分页及返回原位置/回到最新），随时追问依据或口头/手动纠偏。
+- **零 LLM 离线成果导出**：单轮与按日汇编一键导出 **Markdown（随文相对路径 2x PNG 图表）**、**Word（`.docx`）** 与 **PDF（隔离离线打印）**；自动固化交互面板的已保存静态快照（剔除私密输入与未勾选回信草稿），零模型调用、零外联、敏感凭据自动脱敏并登记防回流标识。
 
-### 2. 多引擎平等对话（ACP + 直连 API）
+### 2. Veloom Surface（LoomSurface）交互面板与离线沙箱应用
+- **声明式交互面板（`veloom-ui`）**：在常规对话与 Loomi 中按需生成原生交互式试算面板、决策清单、参数联动 18 类图表以及 7 类结构化 Loomi 建议卡（待办 / 数据表 / 日程 / 回信草稿 / 确认项 / 记忆 / 文稿），严格采用 Veloom 三层 Token 视觉体系与 Loomi 三区卡片骨架，支持流式轮廓预览与右栏工作台双向同步。
+- **本地状态持久化与安全参数引用**：面板调参自动防抖保存至本机 SQLite（`surface_states`），不重置历史交互；支持自动暂存可分享参数变更（`SurfaceReferenceBar`，默认屏蔽自由文本私密输入、溢出显式提示）并在发往模型前实时复核 `canShare`（`local_only` 隐私栅栏）与工作/个人草稿域隔离。
+- **离线 CSP 沙箱应用（`veloom-app`）**：面对 Canvas/交互演示/轻量工具等场景，通过自定义协议 `veloom-app://sandbox/` 在不透明源 + 严格离线 CSP（零外联、零本地文件读取）的隔离 iframe 中按需运行，自动同步宿主明暗主题变量并提供零权重默认控件样式；应用发起的追问/复制/右栏打开请求均由宿主二次确认并按 `canShare` 与草稿域 fail-closed 复核后才填入草稿。
+
+### 3. 多引擎平等对话与高效复用体验（ACP + 直连 API）
 - **原生官方 CLI（ACP 协议）**：自动探测并接入本机官方 CLI，支持 **Antigravity、Codex、Claude Code、Qwen Code、Kimi Code、GitHub Copilot CLI、OpenCode** 等引擎；进程组隔离管理，严禁反代、抓包或偷读厂商认证凭证。
 - **直连模型 API**：平等支持 **DeepSeek（含 `deepseek-flash` 视觉模型）、OpenAI 兼容、Anthropic、Gemini** 多端点配置，内置流式输出、默认单行折叠的多步思考/工具执行条、热复用 MCP 池、指数退避与端点熔断、会话分支 Fork、自动命名、按需引用跨源记忆与多币种用量/预算熔断。
+- **划词引用追问与个人提示词模板**：常规对话与 Loomi 正文均支持选区浮层一键「引用追问」「记为待办」「存入 Loomi」（保留出处与版本核对，不拼入本人手写正文）；支持提示词模板 CRUD 与 `/tpl` 快捷展开，提升高频汇报与核对效率。
 
-### 3. 安全可控的 Computer Use（桌面自动操控）
+### 4. 安全可控的 Computer Use（桌面自动操控）
 - **独立插件化，免装第三方桌面端，主包 0 MB 增量**：作为独立可安装插件（`veloom.tool.computer-use`）提供；自动复用本机已有 `dsh` 或托管安装开源 MIT 协议的独立 `@deepseek-ai/dsh`（内含 `@deepseek-ai/dsh-cua-mcp` 与预签名 macOS/Windows 原生 Helper）到隔离目录，**无需安装 DeepSeek Harness 桌面客户端**；协议审批桥与底层引擎解耦，预留未来多后端扩展位。
 - **后台无障碍树优先，不抢焦点**：默认在后台通过系统无障碍树（Accessibility / UIA）读取与操控目标窗口，优先不将目标应用拉到台前打断用户当前工作，仅在需要视觉确认时截取单窗口画面。
 - **实时可视化监控与一键接管**：内置 `312 px` 紧凑实时画中画浮窗（多窗口切换、模拟鼠标指针与双环点击波纹、快捷键徽章、可展开操作步骤抽屉、拖拽/缩放与完成自动收起）；点击「放到台前」时目标窗口呈现钴蓝发光外框，屏幕顶部常驻不抢焦点的运行授权（支持随时撤销）与急停条。
 - **四道安全护栏 + 原生 CUA 自动退让**：协议层 MCP `elicitation/create` 逐应用不可绕过审批（`仅允许本次` / `本会话记住` / `拒绝`）、防自我审批硬隔离（严禁操控 Veloom 自身）、密码管理器与 Apple 密码硬拦截、系统设置等高敏应用强制单次确认、`⌘⇧Esc` / `Ctrl+Shift+Esc` 全局急停、定时任务硬禁止，以及面向 ACP CLI 的四重原生 CUA 自动嗅探退让机制。
 
-### 4. 本地空间与办公画布（Space & Canvas）
+### 5. 本地空间与办公画布（Space & Canvas）
 - **多格式预览与原地编辑**：内置项目文件树、全格式正文检索、Markdown 双态编辑与交互式思维导图（`.vmap`）、代码编辑器（CodeMirror 6）、PDF 预览，以及 `.docx` / `.xlsx` / `.pptx` 预览、定点 Diff 修订与原地无损编辑（内置 Zip Bomb 防护）。
 - **可选 LibreOffice 原版式引擎**：支持通过插件一键接入用户本机安装的官方 **LibreOffice（`soffice`）** 作为独立子进程版式引擎，为 `.pptx` / `.docx` 提供像素级原版式 PDF 预览与格式转换（Veloom 不内嵌或分发 LibreOffice 二进制）。
 
-### 5. 统一插件工作台（Agent Skills · MCP · 官方 CLI）
+### 6. 统一插件工作台（Agent Skills · MCP · 官方 CLI）
 - **「精品推荐」置顶精选**：在插件市场首页集中提供高频桌面增强能力——**本地离线语音输入（SenseVoice）**、**桌面自动操控（Computer Use）**、**LibreOffice 版式引擎**、**钉钉（`dws`）**、**飞书（`@larksuite/cli`）** 与 **企业微信（`@wecom/cli`）**，按需一键安装，保持主包精简。
 - **标准 Agent Skills**：统一发现与管理 `SKILL.md` 技能目录，原生兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini`、项目级目录与软链接。
 - **本地 / 远程 MCP 与内置连接器**：同时支持本地 stdio MCP、远程 HTTP/SSE MCP（内置独立 PKCE OAuth 授权窗）、内置本地工作区 MCP Server，以及内置邮箱（IMAP/SMTP）与系统日历只读连接器；所有采集默认关闭，需在视野设置中显式勾选授权。
 
-### 6. 定时任务与桌面基础设施
+### 7. 定时任务与桌面基础设施
 - **Cron 定时任务（Schedules）**：项目级周期任务，支持 ACP 与直连 API 双通道、全局并发限流、完整权限策略校验与预算计费，按需检索跨源记忆最新增量素材。
 - **离线/云端语音输入与脱敏备份**：所有输入框常驻麦克风入口，未装依赖时轻量引导至「设置 → 语音输入」或插件市场一键安装开源 SenseVoice 本地离线运行时（强制 HTTPS、哈希校验与防软链接逃逸解压，零音频上传）；提供极简明暗双主题、全局代理配置与自动剥离密钥/账密的本地备份恢复。
 
@@ -195,6 +203,7 @@ Veloom/
 │   └── workspace-mcp/            # 内置本地工作区 MCP Server（画布草稿与受控 Office 工具）
 ├── plugins/
 │   ├── connectors/               # 内置邮箱（mail）与日历（calendar）只读连接器
+│   ├── intelligent-ui/           # Veloom Surface（LoomSurface）内置交互面板与离线沙箱技能规范
 │   └── templates/                # Computer Use / 钉钉 / 飞书 / 企业微信 / 火山引擎 / LibreOffice 官方插件模板
 ├── site/                         # GitHub Pages 静态落地页（中英双语 + JSON-LD + sitemap）
 ├── scripts/                      # 构建、打包、架构/视觉/铁则/供应链门禁、E2E、压测与全量回归套件
@@ -252,8 +261,9 @@ npm run format:check       # Biome 代码格式检查
 npm run lint               # Biome 静态分析（零 error）
 npm run typecheck          # 全量及多环境隔离 tsconfig 类型检查
 npm run test:ui            # 前端组件 Vitest + Testing Library 测试
+npm run test:surface       # 真实 Electron 桌面端交互面板、离线沙箱与 Loomi 检索端到端验收
 npm run test:e2e           # 真实构建产物无头 Electron E2E（IPC / SQLite / 沙箱 / 0 CSP 违规）
-npm run visual:baseline    # 亮/暗双主题 18 场景真实组件溢出与 BoundingBox 几何基线校验
+npm run visual:baseline    # 亮/暗双主题 20 场景真实组件溢出与 BoundingBox 几何基线校验
 npm run test:loom-eval     # 脉络离线录制与历史回放评测
 npm run test:audit         # 全量自动化回归测试套件
 npm run bench:scale        # 万级消息与脉络记录 SQLite P95 延迟与内存基准压测
@@ -266,7 +276,7 @@ npm run check:bundle       # 主进程/前端产物包体积预算检查
 
 Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.1.0-alpha.1`**。
 
-核心多源整理与脉络闭环、Loomi 与常规对话能力全互通、独立 Computer Use 插件与实时画中画监控、全套安全审计加固及自动化工程门禁均已落地。正式封包发布前的重点里程碑包括：
+核心多源整理与脉络闭环、Loomi 与常规对话能力全互通、**Veloom Surface（LoomSurface）交互面板与离线沙箱应用**、**桌面体验一阶段升级（FTS5 历史检索定位 / 划词追问与转存 / 零 LLM 离线多格式导出 / 提示词模板）**、独立 Computer Use 插件与实时画中画监控、全套安全审计加固及自动化工程门禁均已落地。正式封包发布前的重点里程碑包括：
 - 面向正式签名封包版本的 **15 fps 原生窗口实时视频流**（ScreenCaptureKit / WGC，仅安装 Computer Use 插件时引导录屏授权）
 - 连续 30 天真实历史留出回放验证
 - 跨平台签名、公证与安装包分发
@@ -283,6 +293,7 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.1
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — 主动式轻量脉络（Loom Lite v2）架构与存储设计
 - [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Loomi 与常规对话共享执行与无截断材料读取方案
 - [docs/LoomiParityAndComputerUse.md](docs/LoomiParityAndComputerUse.md) — Loomi 能力全互通、独立 Computer Use 插件与实时可视化监控架构方案
+- [docs/DesktopExperienceRoadmap.md](docs/DesktopExperienceRoadmap.md) — 桌面体验升级路线图（历史检索定位、划词追问、零 LLM 离线导出与模板等阶段规划）
 - [docs/FrontendConventions.md](docs/FrontendConventions.md) — 三层视觉 Token、对比度与组件样式规范
 - [docs/LoomReplay.md](docs/LoomReplay.md) — 脉络连续历史回放评测规范
 - [docs/LoomDesign.md](docs/LoomDesign.md) — 脉络历史设计演进与迁移记录

@@ -29,7 +29,7 @@ While model vendors compete on raw reasoning, **Veloom** is your vendor-neutral,
 
 If you are looking for an **open-source AI Agent that ingests information from multiple sources (local folders, Office/PDF documents, MCP servers, plugins/CLIs, email, and calendar), organizes, synthesizes, and connects cross-source context, infers action items and todos, and proactively drafts proposals, file diffs, reply drafts, and recommendations**, Veloom is built specifically for that workflow.
 
-Veloom unifies the **proactive personal assistant Loomi (multi-source synthesis, todo inference & pre-drafted deliverables)**, **multi-engine deep chat (ACP official CLIs + Direct APIs)**, **safe visually monitored Computer Use**, a **multi-format local Space & Office Canvas**, a **unified Plugin Workbench (MCP / Agent Skills / DingTalk / Feishu / WeCom)**, and **project-level Cron Schedules** inside one local Electron desktop app. All memory and context stay in local SQLite databases; every file write, outbound message, or desktop control action stays **read-only by default** until you review, explicitly authorize, and can stop instantly at any time.
+Veloom unifies the **proactive personal assistant Loomi (multi-source synthesis, todo inference & pre-drafted deliverables)**, **Veloom Surface / LoomSurface (inline interactive panels & offline sandboxed apps across Chat and Loomi)**, **multi-engine deep chat (ACP official CLIs + Direct APIs)**, **safe visually monitored Computer Use**, a **multi-format local Space & Office Canvas**, a **unified Plugin Workbench (MCP / Agent Skills / DingTalk / Feishu / WeCom)**, and **project-level Cron Schedules** inside one local Electron desktop app. All memory and context stay in local SQLite databases; every file write, outbound message, or desktop control action stays **read-only by default** until you review, explicitly authorize, and can stop instantly at any time.
 
 ---
 
@@ -47,7 +47,8 @@ Information is scattered across local project folders, email threads, team chats
 
 | Pillar | What Veloom Does Differently |
 | :--- | :--- |
-| **Multi-Source Synthesis & Pre-Drafting** | More than a chat client: proactive assistant **Loomi** connects local folders, MCP, plugins, email, and calendar to organize context, infer todos, and pre-draft proposals, verified file diffs, and reply drafts directly inside the right-pane inspector |
+| **Multi-Source Synthesis & Pre-Drafting** | More than a chat client: proactive assistant **Loomi** connects local folders, MCP, plugins, email, and calendar to organize context, infer todos, and pre-draft proposals, verified file diffs, and reply drafts—paired with FTS5 history search and zero-LLM offline exports |
+| **Veloom Surface (LoomSurface)** | Inline declarative interactive panels (`veloom-ui`: sliders, checklists, parameter-linked charts & 7 structured Loomi suggestion cards) plus offline CSP sandboxed apps (`veloom-app`) across Chat & Loomi, with local SQLite state persistence, bidirectional right-pane sync, and permission-checked follow-up references |
 | **Vendor-Neutral Multi-Engine** | Run official native CLIs via **ACP** (Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, Copilot CLI, OpenCode) alongside direct **APIs** (DeepSeek, OpenAI-compatible, Anthropic, Gemini)—no reverse proxies, traffic sniffing, or credential scraping |
 | **Safe Visual Computer Use** | Standalone **0 MB core-bloat** plugin powered by open-source `@deepseek-ai/dsh` (MIT) with no desktop client prerequisite; background Accessibility/UIA first, real-time PiP live monitor, protocol-level per-app approval, and `⌘⇧Esc` instant kill switch |
 | **Local-First Restraint** | Zero cloud account lock-in, OS keychain encryption (`safeStorage`), `local_only` privacy fence, single-use `permit()` delivery gates, and AST-enforced OS-Trash-only deletion |
@@ -121,28 +122,35 @@ flowchart LR
 - **One Matter, One Composite Card with Pre-Drafted Deliverables**: High-signal updates collapse into a composite work card wired directly into the right-pane workbench for inspecting proposals, source evidence, verified file diffs, multi-recipient reply drafts, and versioned revisions with one-line conversational follow-ups.
 - **Dedicated Continuous Stream + Global Quick Popup**: Keep proactive updates cleanly separated from project coding/writing chats; summon the floating Loomi window via global shortcut (`⌥Space`) to jot notes, drop files, or hand off tasks, with customizable companion avatars, inline renaming, and optional background persistence.
 - **Full Capability Parity with Regular Chat**: Foreground Loomi tasks and project chats share the exact same execution kernel, active workspace/canvas awareness, `@` file mentions, `/` skill completion, warm-keepalive ACP session pool (`loomi-scope:<scope>`), and adaptive range reading (no fixed truncation caps on long documents or > 8 images). All permission prompts appear as inline cards without stealing OS focus.
-- **Traceable, Correctable Local Memory**: Backed by local `SQLite (WAL + trigram FTS5)` anchored to original excerpts; ask *"why do you think this?"* or correct outdated facts conversationally at any time.
+- **Traceable Memory & Instant History Positioning**: Backed by local `SQLite (WAL + trigram FTS5)` indexing original excerpts, turns, and cards; jump directly to past turns via `⌘K` global search or `⌘F` in-timeline search (keyword, date, work/personal scope, deliverables-only filters, cursor pagination, and jump-back / return-to-latest banners) and correct facts conversationally anytime.
+- **Zero-LLM Offline Multi-Format Export**: Export single turns or daily briefs offline to **Markdown (with portable 2x PNG charts)**, **Word (`.docx`)**, and **PDF (isolated offline printing)**—rendering validated saved interactive panel snapshots while stripping private text inputs and unchecked reply drafts, with zero model calls, automatic credential redaction, and anti-reingest tracking.
 
-### 2. Multi-Engine Chat (ACP + Direct APIs)
+### 2. Veloom Surface (LoomSurface): Inline Interactive Panels & Offline Sandboxed Apps
+- **Declarative Interactive Panels (`veloom-ui`)**: Render native interactive calculators, checklists, live parameter-linked 18-type charts, and 7 structured Loomi suggestion widgets (todo, data table, event, reply draft, confirmation, memory, artifact) inside both Chat and Loomi using Veloom's three-tier token system and Loomi 3-zone card grammar, with streaming outline previews and bidirectional right-workbench sync.
+- **Local State Persistence & Safe Parameter References**: Control edits debounce-save locally into SQLite (`surface_states`) without losing state across restarts; shareable changes stage automatically in `SurfaceReferenceBar` (filtering private free-text fields and surfacing overflow notices) and re-verify `canShare` (`local_only` privacy fence) plus work/personal domain boundaries before dispatch.
+- **Offline CSP Sandboxed Apps (`veloom-app`)**: Run custom Canvas, visualization, or mini-tool HTML on demand inside an opaque-origin `veloom-app://sandbox/` iframe with strict offline CSP (zero network or local file access), live light/dark theme token sync, and zero-specificity default UI styling. Any `ask` / `copy` / workbench request requires explicit host confirmation and fail-closed permission verification before prefilling a draft.
+
+### 3. Multi-Engine Chat & Everyday Workflow Upgrades (ACP + Direct APIs)
 - **Official Native CLIs via ACP**: Auto-discovers installed official CLIs including **Antigravity, Codex, Claude Code, Qwen Code, Kimi Code, GitHub Copilot CLI, and OpenCode** with isolated process-group cleanup. Strictly official interfaces only—no reverse proxies, traffic sniffing, or credential scraping.
 - **Direct Model APIs**: First-class support for **DeepSeek (including `deepseek-flash` vision), OpenAI-compatible, Anthropic, and Gemini** endpoints with streaming, single-line collapsible reasoning/tool progress bars, warm-reused MCP session pools, exponential backoff & endpoint circuit breakers, conversation branching/forking, auto-titling, on-demand cross-source memory recall, and multi-currency spend budgets.
+- **Selection Quote Follow-Up & Prompt Templates**: Highlight text in completed Chat or Loomi replies to trigger an inline popover for **Quote Follow-Up**, **Create Todo**, or **Save to Loomi** with verified provenance and version checks; manage reusable personal prompt templates with CRUD settings and `/tpl` quick expansion.
 
-### 3. Safe, Visually Monitored Computer Use
+### 4. Safe, Visually Monitored Computer Use
 - **Standalone Plugin, Zero Core Bloat**: Ships as an optional installable plugin (`veloom.tool.computer-use`, **0 MB** added to the core installer). Automatically reuses an existing `dsh` binary or installs the standalone open-source MIT `@deepseek-ai/dsh` runtime (including pre-signed macOS/Windows native helpers) into an isolated directory—**no DeepSeek Harness desktop app required**. The approval bridge is decoupled from the backend for future AX/UIA engine support.
 - **Background-First Accessibility Control**: Prioritizes non-intrusive background Accessibility (macOS) / UIA (Windows) inspection and actions on authorized windows without hijacking foreground focus, falling back to single-window screenshots only when visual grounding is required.
 - **Live Picture-in-Picture Monitor & Instant Takeover**: Compact `312 px` floating PiP monitor with multi-window switching, simulated cobalt-blue cursor & dual-ring click ripples, keycap badges, expandable step drawer, drag/resize, and auto-dismissal; *Bring to Front* highlights the target window with a cobalt-blue outer glow, accompanied by a non-focus-stealing top authorization (with live revocation) & emergency-stop bar.
 - **Four Hard Safety Guardrails + Native CUA Backoff**: Protocol-level MCP `elicitation/create` per-app approval (`Allow Once` / `Remember for Session` / `Deny`), hard self-approval immunity (never controls Veloom itself), hard blocks on password managers & Apple Passwords, once-only high-risk confirmation for System Settings/payments, `⌘⇧Esc` / `Ctrl+Shift+Esc` global kill switch, hard block in unattended Cron schedules, and 4-layer live probing that automatically yields when an ACP CLI has native Computer Use enabled.
 
-### 4. Local Space & Office Canvas
+### 5. Local Space & Office Canvas
 - **High-Fidelity Multi-Format Editing**: Project file tree, full-text search across formats, dual-mode Markdown editor, interactive MindMaps (`.vmap`), CodeMirror 6 code editor, PDF viewer, and `.docx` / `.xlsx` / `.pptx` preview, targeted diffs, and safe lossless in-place editing (with Zip Bomb archive limits).
 - **Optional Local LibreOffice Engine**: Connects via plugin to a user-installed official **LibreOffice (`soffice`)** binary as an isolated child process for pixel-accurate PPTX/DOCX layout rendering and conversion (Veloom never bundles or redistributes LibreOffice binaries).
 
-### 5. Unified Plugin Workbench (Agent Skills · MCP · Official CLIs)
+### 6. Unified Plugin Workbench (Agent Skills · MCP · Official CLIs)
 - **Recommended Essentials Shelf**: Highlights high-impact desktop extensions right at the top of the marketplace—**Offline Speech Input (SenseVoice)**, **Computer Use**, **LibreOffice Layout Engine**, **DingTalk (`dws`)**, **Feishu/Lark (`@larksuite/cli`)**, and **WeCom (`@wecom/cli`)**—installable on demand with zero core bloat.
 - **Standard Agent Skills**: Discovers and manages `SKILL.md` directories across `~/.agents`, `~/.claude`, `~/.codex`, `~/.gemini`, symlinks, and project-local folders.
 - **Local & Remote MCP + Built-in Connectors**: Supports stdio MCP servers, remote HTTP/SSE MCP with PKCE OAuth authorization windows, a built-in local Workspace MCP server, plus bundled read-only Mail (IMAP/SMTP) and system Calendar connectors. Collection is off by default until explicitly enabled per source.
 
-### 6. Automation & Desktop Foundations
+### 7. Automation & Desktop Foundations
 - **Cron Schedules**: Project-scoped recurring automation on ACP or direct API engines with concurrency caps, permission policies, budget metering, and read-only cross-source memory retrieval.
 - **Speech Input & Redacted Local Backups**: Persistent microphone buttons across every input with lightweight setup guidance to **Settings → Speech Input** or the Marketplace to install the offline **SenseVoice** runtime on demand (enforcing HTTPS, checksum verification, and symlink-safe extraction with zero audio uploads), light/dark themes, proxy support, and automatic secret-scrubbed local backups.
 
@@ -195,6 +203,7 @@ Veloom/
 │   └── workspace-mcp/            # Built-in local Workspace MCP server (canvas drafts & guarded Office tools)
 ├── plugins/
 │   ├── connectors/               # Bundled read-only Mail & Calendar connectors
+│   ├── intelligent-ui/           # Built-in Veloom Surface (LoomSurface) interactive panel & sandbox skill guide
 │   └── templates/                # Official plugin templates (Computer Use, DingTalk, Feishu, WeCom, Volcengine, LibreOffice)
 ├── site/                         # Bilingual GitHub Pages landing site (+ JSON-LD & sitemap)
 ├── scripts/                      # Build, packaging, iron/arch/visual/supply-chain guardrails, E2E & regression suites
@@ -252,8 +261,9 @@ npm run format:check       # Biome formatting check
 npm run lint               # Biome static analysis (zero errors)
 npm run typecheck          # Full & per-workspace isolated tsconfig typechecking
 npm run test:ui            # UI primitives & component Vitest + Testing Library suite
+npm run test:surface       # Real Electron desktop acceptance for interactive panels, offline sandbox & Loomi search
 npm run test:e2e           # Headless Electron E2E on real built bundles (IPC / SQLite / sandbox / 0 CSP violations)
-npm run visual:baseline    # 18-scene light/dark overflow, BoundingBox geometry & pixel baseline verification
+npm run visual:baseline    # 20-scene light/dark overflow, BoundingBox geometry & pixel baseline verification
 npm run test:loom-eval     # Context Loom offline recording & history replay evaluation
 npm run test:audit         # Full automated regression test suite
 npm run bench:scale        # 10,000-message + 2,000-Loom-record SQLite P95 latency & memory benchmark
@@ -266,7 +276,7 @@ npm run check:bundle       # Main process & UI bundle size budget gate
 
 Veloom is now publicly open-sourced under **`AGPL-3.0-only`** at version **`0.1.0-alpha.1`**.
 
-The core Sense → Synthesize → Prepare → Deliver loop, Loomi ↔ Chat capability parity, standalone Computer Use with live PiP monitoring, full security hardening, and automated quality gates are complete. Pre-release milestones ahead of packaged builds include:
+The core Sense → Synthesize → Prepare → Deliver loop, Loomi ↔ Chat capability parity, **Veloom Surface (LoomSurface) inline interactive panels & offline sandboxed apps**, **Phase-1 Desktop Experience Upgrades (FTS5 timeline search, selection quote follow-up, zero-LLM offline Markdown/Word/PDF export, prompt templates)**, standalone Computer Use with live PiP monitoring, full security hardening, and automated quality gates are complete. Pre-release milestones ahead of packaged builds include:
 - Upgrading the Computer Use PiP frame source to a native **15 fps live window video stream** (ScreenCaptureKit / WGC, requesting Screen Recording permission strictly during Computer Use plugin setup)
 - 30-day real-world holdout replay verification
 - Signed and notarized cross-platform installers
@@ -285,6 +295,7 @@ See [docs/TODO.md](docs/TODO.md) for the full roadmap and release checklist.
 - [docs/LoomProactiveArchitecture.md](docs/LoomProactiveArchitecture.md) — Proactive Loom Lite v2 architecture & SQLite schema
 - [docs/LoomiAgentArchitecture.md](docs/LoomiAgentArchitecture.md) — Shared Loomi/Chat execution & adaptive material reading design
 - [docs/LoomiParityAndComputerUse.md](docs/LoomiParityAndComputerUse.md) — Loomi ↔ Chat capability parity, standalone Computer Use plugin & live visual monitoring architecture
+- [docs/DesktopExperienceRoadmap.md](docs/DesktopExperienceRoadmap.md) — Desktop experience upgrade roadmap (history search, selection quotes, zero-LLM offline exports & prompt templates)
 - [docs/FrontendConventions.md](docs/FrontendConventions.md) — Three-tier design tokens, WCAG AA contrast & CSS rules
 - [docs/LoomReplay.md](docs/LoomReplay.md) — Continuous history replay evaluation protocol
 - [docs/LoomDesign.md](docs/LoomDesign.md) — Historical Context Loom design evolution & migration notes

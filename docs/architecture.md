@@ -1,7 +1,7 @@
 # Veloom 架构与产品边界总纲
 
-> **更新日期**：2026-12-20 · 脉络入口与存储已更新至 v2，并完成全项目深度审计 6 波次修复优化闭环
-> **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-22 · 脉络入口与存储已更新至 v2，并落地 Veloom Surface（LoomSurface）交互面板与桌面体验一阶段升级
+> **关联文档**：[主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [脉络历史设计与迁移](LoomDesign.md) · [脉络连续历史回放规范](LoomReplay.md) · [前端工程与设计系统约定](FrontendConventions.md) · [开发待办与路线清单](TODO.md) · [工程铁则](../AGENTS.md)
 
 > **Veloom**（`Vela` 借风 + `Loom` 编织）：以「脉络」为核心的本地优先个人工作代理台。
 > **核心理念**：模型厂商竞争底层推理能力，Veloom 做属于用户自己的中立本地工作台——通过持续、只读地梳理多来源工作动态，在「脉络」中沉淀可见可编辑的证据化记忆，将繁杂变化提炼为清晰的待办、判断与可审阅预览，经用户核对并明示授权后通过原通道安全交付。
@@ -29,7 +29,8 @@ flowchart LR
 
 | 模块 | 角色 | 职责边界 |
 | :--- | :--- | :--- |
-| **Loomi（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。右栏核对建议、依据、文件修订与草稿。每一项交付独立核验和签发。 |
+| **Loomi（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。支持 `⌘F` / `⌘K` 全文检索与历史定位、划词引用追问、零 LLM 离线多格式成果导出，右栏核对建议、依据、文件修订与草稿，每一项交付独立核验和签发。 |
+| **Veloom Surface（LoomSurface）** | 内嵌交互面板与离线沙箱 | 常规对话与 Loomi 共用声明式交互面板（`veloom-ui`，基于 `@json-render/core` 薄适配层 + Zod 4 目录，含 7 类 Loomi 建议卡与参数联动图表）及严格离线 CSP 沙箱应用（`veloom-app://sandbox/`）；状态落盘 SQLite（`surface_states`）、右栏双向同步，所有参数引用与离线应用追问均在发送/填入前 fail-closed 复核 `canShare` 与草稿域边界。 |
 | **脉络内核** | 原件、记忆与工作 | [Lite v2](LoomProactiveArchitecture.md) 按授权来源增量读取，六表和两份全文索引保存历史。项目对话和定时任务共用检索权限。定时任务不能登记关注。 |
 | **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Claude Code / OpenCode 等）与直连 API（OpenAI 兼容 / Anthropic / Gemini）；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
 | **空间（Space & Canvas）** | 本地资产与编辑落地点 | 项目文件树、高保真预览（Markdown 双态编辑 / 思维导图 / PDF / Word / Excel / PPT / 代码 / 媒体）、定点 Diff 修订、Office 成品生成与原地编辑（防 Zip Bomb 限额）、全格式正文检索。 |
@@ -93,7 +94,7 @@ flowchart TB
 
 - **定时任务安全与预算闭环**：`MainScheduledRuns.ts` 对直连 API（`buildApiWorkspaceToolset`）与 ACP（`scheduledAcpPermission`）双通道统一注入 `PermissionPolicy`（强制校验 `protectedFilePatterns` 与 `shellDenyPatterns`），并完整记录流式费用（`costAmount`/`costCurrency`）接入美元预算熔断；`TaskScheduler` 限制全局最大并发为 2 且后台授权不强抢窗口焦点。
 - **Shell 与网络工具防御**：`SecurityRules.ts` 抵御 zsh `=(cmd)` 进程替换、花括号分组 `{ ...; }`、子 Shell `( ... )`、`env -u` 前缀、引号/转义拆分命令名与任意深度嵌套 `$((...))` 替换，并按最小环境变量集以非登录态 `-c` 执行；`WorkspaceToolsExtra.ts` 的 `web_fetch` 在直连模式下钉扎首跳公网 IP 防 DNS Rebinding SSRF，在代理模式下支持代理侧解析并禁止内网字面量。
-- **Electron 窗口与渲染沙箱**：`MainIpcWorkspace.ts` 的 HTML→PDF 导出运行于独立临时分区、`data:text/html` + 严格 CSP（`default-src 'none'`）并拦截一切外联与跳转；`MainWindow.ts` 为 `<webview>` 分区 `persist:veloom-browser` 注册默认全拒权限处理器并同步拦截 `will-redirect`；内置工作区 MCP 强制执行 `protectedFilePatterns` 校验。
+- **Electron 窗口与渲染沙箱**：`MainIpcWorkspace.ts` 与 `IsolatedPdfPrint.ts` 的 HTML→PDF 导出运行于独立临时分区、`data:text/html` + 严格 CSP（`default-src 'none'`）并拦截一切外联与跳转；`SurfaceSandbox.ts` 通过不透明源协议 `veloom-app://sandbox/`、严格离线 CSP、`Permissions-Policy` 全禁及 `will-frame-navigate` 拦截隔离离线应用，宿主二次确认并经 `SurfaceStorage.ts` fail-closed 校验后才填入草稿；`MainWindow.ts` 为 `<webview>` 分区 `persist:veloom-browser` 注册默认全拒权限处理器并同步拦截 `will-redirect`；内置工作区 MCP 强制执行 `protectedFilePatterns` 校验。
 - **进程树与供应链安全**：`AcpGatewaySession` 启用进程组隔离（`detached: true`，关闭时清理整个进程组/Windows `taskkill /T /F`）；`SafeArchiveExtract.ts` 为语音与 CLI 安装器提供 HTTPS 强检、强制完整性校验（SHA-512/SHA-256/SHA-1）、`tar -tvzf` / `unzip -Z -l` 零软硬链接逃逸校验与废纸篓原子替换；`SafeOfficeZip.ts` 为主进程 Office 预览与原地编辑强制施加归档体积、条目数、单 XML 与累计解压字节上限防 Zip Bomb。
 - **备份脱敏与跨模块同步**：`BackupConfig.ts` / `BackupArchive.ts` / `BackupDatabase.ts` 导出覆盖配置、`plugins.state.json`、`config/plugins/`、`config/skills/`、工作区/会话库表与脉络快照，自动剥离代理 URL 账密、`runtimeEnv.customVars` 及消息 `tool_calls_json`/`blocks_json` 敏感凭据，恢复时收紧 `PermissionPolicy` 并重建 FTS5；所有设置、插件、MCP OAuth、CLI 代理与会话状态变更统一通知 `rt.loomCore` 刷新授权快照。
 - **全栈工程与契约基础设施（Wave 1–6）**：
@@ -112,6 +113,7 @@ Veloom/
 ├── docs/
 │   ├── architecture.md                          # 本架构与安全边界总纲（唯一架构真源）
 │   ├── LoomProactiveArchitecture.md             # 主动式轻量脉络定稿
+│   ├── DesktopExperienceRoadmap.md              # 桌面体验升级路线图（历史检索、划词追问、离线导出与模板）
 │   ├── LoomDesign.md                            # 迁移说明与历史设计
 │   ├── LoomReplay.md                            # 脉络连续历史回放评测规范与 CLI 用法
 │   └── TODO.md                                  # 当前开发待办与正式放行路线清单
@@ -133,17 +135,19 @@ Veloom/
 │       ├── PluginOAuth.ts / PluginAuthWindow.ts / PluginBrowserAuthHelpers.ts / PluginMarketplace*.ts
 │       ├── ComputerUseApprovalBridge.ts / ComputerUseMonitorHub.ts / ComputerUseMonitorCapture.ts / ComputerUseKillSwitch.ts
 │       ├── SpeechInstaller.ts / SpeechIpc.ts / CliAgentInstaller.ts / SafeArchiveExtract.ts
+│       ├── SurfaceSandbox.ts / SurfaceStorage.ts / LoomiBriefExport.ts / LoomiBriefContent.ts / LoomiBriefExportRender.ts / IsolatedPdfPrint.ts
 │       └── QuickInbox.ts / CliToolMediaStore.ts / BackupArchive.ts / BackupConfig.ts / BackupDatabase.ts
 ├── packages/
 │   ├── context-loom/src/lite/                   # 检索、综合理解、时钟、准备与动作日志
 │   ├── context-loom/src/core/                   # 脉络历史存储、回放与迁移兼容内核
 │   ├── acp-gateway/src/                         # ACP Client（进程组清理）、官方 CLI 探测、直连 API 流式与外部 MCP 桥
 │   ├── config-store/src/                        # 原子串行配置、钥匙串加密、偏好设置与统一插件/技能/MCP 存储（含 StorePlugins/StorePluginFs）
-│   ├── shared/src/                              # 共享契约类型、安全路径、目录锁、SafeTrash、MindmapCore/Diff、时间线与脉络引用协议
+│   ├── shared/src/                              # 共享契约类型、安全路径、目录锁、SafeTrash、SurfaceProtocol/Catalog/Chart、CompactTables、MindmapCore/Diff、时间线与脉络引用协议
 │   ├── workspace-mcp/src/                       # 内置本地工作区 MCP Server/Relay（画布草稿与受控 Office 工具）
-│   └── ui/src/                                  # React 19 前端组件与 Theme.css 设计系统
+│   └── ui/src/                                  # React 19 前端组件（含 surface/ 交互面板与离线应用宿主）与 Theme.css 设计系统
 ├── plugins/
 │   ├── connectors/{mail,calendar}/              # 随包内置的邮箱与日历连接器
+│   ├── intelligent-ui/                          # Veloom Surface（LoomSurface）内置交互面板与离线沙箱技能规范
 │   └── templates/{charts,dingtalk,feishu,wecom,volcengine}/ # 经核验的官方 CLI/图表连接器模板
 └── scripts/
     ├── Build.ts / PackageDesktop.ts / PackageRelease.ts / VerifyReleaseEnv.ts # 构建、发布预检与多平台封包脚本
@@ -167,3 +171,4 @@ Veloom/
 | **二次脉络 + 全局安全深度审计闭环** | ✅ | 闭环 18 项脉络真实链路 P0 与 6 项全局安全 P0 + 跨模块衔接断链（ACP 进程池与型号核验、Skill 分节提取与防注入、MCP/邮件/日历/文件补丁容错、定时任务权限与计费、PDF/Webview/Zip/Tar 沙箱与 `web_fetch` SSRF 防御）。 |
 | **Wave 1–6 全仓工程与基础设施深化** | ✅ | 落地三层视觉 Token + WCAG AA 门禁、单向架构依赖矩阵（桌面端 0 运行时循环依赖）、100% 强类型 Zod IPC 网关与 `IpcContract.ts` 编译期契约、跨包 `StructuredLogger.ts` / `LlmResilience.ts` / `WorkerSupervisor.ts` / `I18n.ts`、双 SQLite 库迁移前 `VACUUM INTO` 热备、AST 级永久删除拦截、包体积预算、离线供应链审计、万级数据 P95 压测与深度 Electron E2E。 |
 | **全项目深度审计与 6 波次全量修复优化闭环（2026-12-20）** | ✅ | 全面清零 6 项 P0、25 项 P1、22 项 P2 缺陷、21 项断链与 22 项逻辑问题（封堵 CUA 审批绕过 / Windows PowerShell 弯引号注入 / `inspectLocalPaths` 越权 / 备份密钥与外键/FTS5 漏洞 / 18 类图表 XLSX 对齐与校验 / Loom Lite 调度与交付竞态 / 前端深链与流式渲染竞态），补齐 macOS Hardened Runtime entitlements、PDF.js cmaps/standard_fonts 与跨平台图标封包、强化供应链/铁则/体积/LoomLite 基准守卫、`package-lock.json` 回归官方源，并按领域拆分 11 个超长模块确保全仓生产代码 ≤ 900 行。 |
+| **Veloom Surface（LoomSurface）与桌面体验一阶段升级（2026-12-22）** | ✅ | 落地对话与 Loomi 共用的声明式交互面板（`veloom-ui`）、严格离线 CSP 沙箱应用（`veloom-app://sandbox/`）、SQLite 状态持久化、右栏双向同步、参数引用与 fail-closed `canShare` 复核；同步交付 [桌面体验路线图](DesktopExperienceRoadmap.md) 第一阶段（B4-01 FTS5 历史检索与精确定位、B3-02 划词引用追问与核验转存、B4-02 零 LLM 离线 Markdown/Word/PDF 导出含面板静态快照、B3-04 个人提示词模板 `/tpl`），完成视觉三区卡片对齐、导出弹层重构、离线沙箱零权重默认样式与实测修复闭环。 |
