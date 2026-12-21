@@ -259,11 +259,14 @@ export class LiteAssistant {
           revision: w.revision,
           ...(r.op === "update"
             ? { title: r.title, dueAt: r.dueAt ? Date.parse(r.dueAt) : null }
-            : { progress: r.op === "complete" ? "done" : r.op === "reopen" ? "open" : "cancelled" }),
+            : {
+                progress: r.op === "complete" ? "done" : r.op === "reopen" ? "open" : "cancelled",
+                ...(r.op === "dismiss" && r.suppressCategory ? { muted: true } : {}),
+              }),
         },
         now,
         enabled,
-        r.op === "update" ? r.notes : undefined
+        r.op === "update" ? r.notes : r.op === "complete" ? r.note : undefined
       );
     }
     return action(requireItem(getWork(db, r.actionId)));

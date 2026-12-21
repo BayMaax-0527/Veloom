@@ -199,6 +199,7 @@ export class ComputerUseKillSwitch {
   private shortcutRegistered = false;
   private idleGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private doneHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
   private readonly killListeners = new Set<(reason: string) => void>();
   private callbacks: KillSwitchCallbacks = {};
   private barState: KillSwitchBarState = {
@@ -391,9 +392,17 @@ export class ComputerUseKillSwitch {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.clearLifecycleTimers();
     this.pendingHideOnPopoverClose = false;
+    this.popoverOpen = false;
     this.active.clear();
+    this.barState = {
+      ...this.barState,
+      phase: "idle",
+      pendingAuth: null,
+      foregroundActive: false,
+    };
     this.releaseShortcut();
     if (this.overlay && !this.overlay.isDestroyed()) {
       this.overlay.destroy();
@@ -488,6 +497,18 @@ export class ComputerUseKillSwitch {
   }
 
   private shouldShowTopBar(): boolean {
+    if (this.disposed) return false;
+    // When Veloom is focused and its in-app PiP monitor is visible (without urgent auth/foreground/popover),
+    // avoid showing duplicate floating top-bar chrome directly over the app.
+    if (
+      this.inAppOverlayVisible &&
+      this.callbacks.isMainWindowFocused?.() &&
+      !this.barState.foregroundActive &&
+      !this.barState.pendingAuth &&
+      !this.popoverOpen
+    ) {
+      return false;
+    }
     // Keep the top run-authorization & emergency-stop bar visible throughout active CUA turns,
     // idle grace windows, pending approvals, brief completion dwell, open grant popovers,
     // and foreground highlight mode, then hide cleanly once finished.
@@ -501,10 +522,10 @@ export class ComputerUseKillSwitch {
   }
 
   private repositionIfOpen(): void {
-    if (!this.overlay || this.overlay.isDestroyed()) return;
+    if (this.disposed || !this.overlay || this.overlay.isDestroyed()) return;
     void import("electron")
       .then(({ screen }) => {
-        this.positionOverlay(screen);
+        if (!this.disposed) this.positionOverlay(screen);
       })
       .catch(() => {});
   }
@@ -518,10 +539,10 @@ export class ComputerUseKillSwitch {
   }
 
   private ensureShortcut(): void {
-    if (this.shortcutRegistered) return;
+    if (this.disposed || this.shortcutRegistered) return;
     void import("electron")
       .then(({ globalShortcut }) => {
-        if (this.active.size === 0 || this.shortcutRegistered) return;
+        if (this.disposed || this.active.size === 0 || this.shortcutRegistered) return;
         this.shortcutRegistered = globalShortcut.register(KILL_SHORTCUT, () => {
           void this.trigger("hotkey");
         });
@@ -544,9 +565,10 @@ export class ComputerUseKillSwitch {
   }
 
   private showOverlay(): void {
+    if (this.disposed) return;
     void import("electron")
       .then(({ BrowserWindow: ElectronWindow, screen }) => {
-        if (!this.shouldShowTopBar()) return;
+        if (this.disposed || !this.shouldShowTopBar()) return;
         const height = this.popoverOpen ? TOP_BAR_HEIGHT_EXPANDED : TOP_BAR_HEIGHT_COLLAPSED;
         if (!this.overlay || this.overlay.isDestroyed()) {
           this.overlayLoaded = false;

@@ -41,22 +41,31 @@ const selfBundleId = (process.env.VELOOM_SELF_BUNDLE_ID || "com.veloom.desktop")
 const VISION_GATE_NOTICE =
   "[Veloom 视觉门控：当前模型不支持图像输入，已自动剥离窗口截图。请仅使用无障碍树语义 API（snapshot / getElements / invoke / setValue）继续操作，或提示用户切换多模态模型。]";
 
+const MAX_STREAM_BUFFER_BYTES = 12 * 1024 * 1024;
+
 function writeDownstream(msg: JsonRpcMessage): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
-function referencesVeloomSelf(code: string): boolean {
+export function referencesVeloomSelf(code: string): boolean {
   const lower = code.toLowerCase();
   if (
     lower.includes(selfBundleId) ||
     lower.includes("com.veloom.app") ||
     lower.includes('"veloom"') ||
-    lower.includes("'veloom'")
+    lower.includes("'veloom'") ||
+    lower.includes("`veloom`")
   ) {
     return true;
   }
-  if (selfPid && new RegExp(`\\b${selfPid}\\b`).test(code)) {
-    return true;
+  if (selfPid && /^\d+$/.test(selfPid)) {
+    const pidContextRe = new RegExp(
+      `(?:\\b(?:pid|processid|process_id|procid)\\s*[:=]\\s*|\\bpid:|\\bkill\\s*\\(\\s*)${selfPid}\\b`,
+      "i"
+    );
+    if (pidContextRe.test(code)) {
+      return true;
+    }
   }
   return false;
 }
@@ -90,6 +99,7 @@ class BridgeClient {
   private buffer = "";
   private readonly pending = new Map<string, (reply: Record<string, unknown>) => void>();
   private onKillCb: (() => void) | null = null;
+  private onResetCb: (() => void) | null = null;
 
   constructor(
     private readonly endpoint: string,
@@ -98,6 +108,10 @@ class BridgeClient {
 
   onKill(cb: () => void): void {
     this.onKillCb = cb;
+  }
+
+  onReset(cb: () => void): void {
+    this.onResetCb = cb;
   }
 
   private async ensureSocket(): Promise<Socket> {
@@ -125,6 +139,12 @@ class BridgeClient {
         this.connecting = null;
         sock.on("data", (chunk) => {
           this.buffer += chunk.toString("utf8");
+          if (this.buffer.length > MAX_STREAM_BUFFER_BYTES) {
+            this.buffer = "";
+            sock.destroy();
+            failPending();
+            return;
+          }
           let idx: number;
           while ((idx = this.buffer.indexOf("\n")) >= 0) {
             const line = this.buffer.slice(0, idx).trim();
@@ -134,6 +154,10 @@ class BridgeClient {
               const msg = JSON.parse(line) as Record<string, unknown>;
               if (msg.type === "kill") {
                 this.onKillCb?.();
+                continue;
+              }
+              if (msg.type === "reset") {
+                this.onResetCb?.();
                 continue;
               }
               const id = typeof msg.id === "string" ? msg.id : "";
@@ -203,6 +227,23 @@ function main(): void {
   let upstreamSeenElicit = false;
   let fallbackSessionConfirmed = false;
   let killing = false;
+  let pendingOnceOnlyReset = false;
+
+  const terminateChild = () => {
+    bridge.close();
+    try {
+      if (child.exitCode === null && !child.killed) child.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    }, 1500).unref();
+  };
 
   const sendUpstream = (msg: JsonRpcMessage) => {
     if (!child.killed && child.stdin.writable) {
@@ -210,16 +251,24 @@ function main(): void {
     }
   };
 
-  bridge.onKill(() => {
-    if (killing) return;
-    killing = true;
-    const resetId = `veloom-kill-reset-${Date.now()}`;
+  const sendUpstreamReset = (tag: string) => {
     sendUpstream({
       jsonrpc: "2.0",
-      id: resetId,
+      id: `veloom-kill-reset-${tag}-${Date.now()}`,
       method: "tools/call",
       params: { name: "cua_reset", arguments: {} },
     });
+  };
+
+  bridge.onReset(() => {
+    fallbackSessionConfirmed = false;
+    sendUpstreamReset("revoke");
+  });
+
+  bridge.onKill(() => {
+    if (killing) return;
+    killing = true;
+    sendUpstreamReset("kill");
     for (const [reqKey] of activeRunIds) {
       const parsedId = reqKey.startsWith("n:") ? Number(reqKey.slice(2)) : reqKey.slice(2);
       writeDownstream({
@@ -256,6 +305,13 @@ function main(): void {
   let upBuf = "";
   child.stdout.on("data", (chunk) => {
     upBuf += chunk.toString("utf8");
+    if (upBuf.length > MAX_STREAM_BUFFER_BYTES) {
+      upBuf = "";
+      process.stderr.write(
+        "[veloom-cua-proxy] Upstream stdout line exceeded 12 MiB limit, dropping buffer\n"
+      );
+      return;
+    }
     let idx: number;
     while ((idx = upBuf.indexOf("\n")) >= 0) {
       const line = upBuf.slice(0, idx).trim();
@@ -286,6 +342,9 @@ function main(): void {
         });
         const decision = typeof reply.decision === "string" ? reply.decision : "Deny";
         if (reply.ok && decision === "Allow for this session") {
+          if (reply.onceOnly === true) {
+            pendingOnceOnlyReset = true;
+          }
           sendUpstream({
             jsonrpc: "2.0",
             id: msg.id,
@@ -339,6 +398,10 @@ function main(): void {
           }
         }
       }
+      if (pendingOnceOnlyReset) {
+        pendingOnceOnlyReset = false;
+        sendUpstreamReset("once-only");
+      }
       await bridge.request({ type: "activity", state: "end" }, 5000).catch(() => {});
     }
 
@@ -352,6 +415,13 @@ function main(): void {
   let downBuf = "";
   process.stdin.on("data", (chunk) => {
     downBuf += chunk.toString("utf8");
+    if (downBuf.length > MAX_STREAM_BUFFER_BYTES) {
+      downBuf = "";
+      process.stderr.write(
+        "[veloom-cua-proxy] Downstream stdin line exceeded 12 MiB limit, dropping buffer\n"
+      );
+      return;
+    }
     let idx: number;
     while ((idx = downBuf.indexOf("\n")) >= 0) {
       const line = downBuf.slice(0, idx).trim();
@@ -437,7 +507,7 @@ function main(): void {
         const idKey =
           typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";
         if (idKey) activeRunIds.set(idKey, description);
-        void bridge.request({ type: "activity", state: "start", label: description }, 5000).catch(() => {});
+        await bridge.request({ type: "activity", state: "start", label: description }, 1500).catch(() => {});
       }
     }
 
@@ -449,13 +519,14 @@ function main(): void {
     process.exit(code ?? 0);
   });
 
-  process.stdin.on("end", () => {
-    bridge.close();
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      // ignore
-    }
+  process.stdin.on("end", terminateChild);
+  process.once("SIGTERM", () => {
+    terminateChild();
+    process.exit(0);
+  });
+  process.once("SIGINT", () => {
+    terminateChild();
+    process.exit(0);
   });
 }
 

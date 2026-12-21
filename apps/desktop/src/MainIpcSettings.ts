@@ -1,11 +1,7 @@
 import { getLoomiDisplayName } from "@veloom/shared";
 import { dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
-import type {
-  AppPreferencesPatch,
-  PermissionPolicy,
-  ThemePreference,
-} from "../../../packages/shared/src/Types.js";
+import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
 import { warmAllReadyProvidersSilently } from "./AcpProviderLaunchSync.js";
 import { coreProvider } from "./CoreProvider.js";
@@ -26,20 +22,44 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
   handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
   handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
-    if (
+    const tightenedAll =
+      policy.rememberSessionApprovals === false || policy.requireConfirmForExternalWrites === true;
+    const tightenedAny =
+      tightenedAll ||
       policy.autoApproveProjectReads === false ||
       policy.autoApproveProjectWrites === false ||
-      policy.requireConfirmForExternalWrites === true ||
-      policy.rememberSessionApprovals === false
-    ) {
-      for (const approvals of rt.apiSessionApprovedPermissions.values()) {
-        for (const key of approvals) {
-          if (policy.autoApproveProjectReads === false && key.startsWith('["read",')) approvals.delete(key);
-          if (
-            policy.autoApproveProjectWrites === false &&
-            (key.startsWith("edit::") || key.startsWith("office_edit::") || key.includes('"office_generate"'))
-          ) {
-            approvals.delete(key);
+      policy.requireConfirmForShell === true ||
+      policy.autoApproveExternalMcpReads === false ||
+      policy.trustedExternalReadDirs !== undefined ||
+      policy.protectedFilePatterns !== undefined;
+    if (tightenedAny) {
+      if (tightenedAll) {
+        rt.apiSessionApprovedPermissions.clear();
+      } else {
+        for (const approvals of rt.apiSessionApprovedPermissions.values()) {
+          for (const key of approvals) {
+            if (
+              (policy.autoApproveProjectReads === false ||
+                policy.trustedExternalReadDirs !== undefined ||
+                policy.protectedFilePatterns !== undefined) &&
+              (key.startsWith('["read",') || key.startsWith("read::") || key.startsWith("external_read::"))
+            ) {
+              approvals.delete(key);
+            }
+            if (
+              (policy.autoApproveProjectWrites === false || policy.protectedFilePatterns !== undefined) &&
+              (key.startsWith("edit::") ||
+                key.startsWith("office_edit::") ||
+                key.includes('"office_generate"'))
+            ) {
+              approvals.delete(key);
+            }
+            if (policy.requireConfirmForShell === true && key.startsWith("execute::")) {
+              approvals.delete(key);
+            }
+            if (policy.autoApproveExternalMcpReads === false && key.startsWith('["mcp",')) {
+              approvals.delete(key);
+            }
           }
         }
       }
@@ -52,6 +72,8 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       for (const [sid, entry] of rt.liveSessions) {
         if (!entry.inTurn) {
           void closeLiveSession(rt, sid).catch(() => {});
+        } else {
+          entry.pendingCloseAfterTurn = true;
         }
       }
     }

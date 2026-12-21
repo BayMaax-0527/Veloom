@@ -468,11 +468,17 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       win.webContents.on("will-redirect", (event) => event.preventDefault());
       const cspTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;">`;
       const rawHtml = String(params.html ?? "");
-      const isolatedHtml = /<head[\s>]/i.test(rawHtml)
-        ? rawHtml.replace(/<head([\s>])/i, `<head$1${cspTag}`)
+      let injectedHead = false;
+      const isolatedHtml = rawHtml.replace(/<!--[\s\S]*?-->|<head\b[^>]*>/gi, (match) => {
+        if (injectedHead || match.startsWith("<!--")) return match;
+        injectedHead = true;
+        return `${match}${cspTag}`;
+      });
+      const finalHtml = injectedHead
+        ? isolatedHtml
         : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${rawHtml}</body></html>`;
       await win.loadURL(
-        `data:text/html;charset=utf-8;base64,${Buffer.from(isolatedHtml, "utf8").toString("base64")}`
+        `data:text/html;charset=utf-8;base64,${Buffer.from(finalHtml, "utf8").toString("base64")}`
       );
       const pdfBytes = await win.webContents.printToPDF({
         printBackground: true,
@@ -597,10 +603,62 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
       return { attachments: [], warnings: [] };
     }
     const paths = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+    const projectRoots = rt.db.listProjects().map((p) => p.path);
+    const safeProjectRoot = projectRoot ? registeredRoot(rt, projectRoot) : null;
+    const candidateRoots = safeProjectRoot ? [safeProjectRoot] : projectRoots;
+    const allowedPaths: string[] = [];
+    const warnings: string[] = [];
+    for (const rawPath of paths) {
+      const realCandidate = await realpath(rawPath).catch(() => null);
+      if (
+        realCandidate &&
+        (rt.authorizedChatLocalPaths.has(realCandidate) || rt.selectedExternalPaths.has(realCandidate))
+      ) {
+        allowedPaths.push(realCandidate);
+        continue;
+      }
+      let matchedProjectPath: string | null = null;
+      for (const root of candidateRoots) {
+        try {
+          matchedProjectPath = await resolveProjectPath(root, rawPath, false);
+          break;
+        } catch {
+          // try next registered root
+        }
+      }
+      if (matchedProjectPath) {
+        allowedPaths.push(matchedProjectPath);
+      } else {
+        warnings.push(`已拒绝未通过原生文件选择或拖放授权的本机路径「${basename(rawPath) || rawPath}」`);
+      }
+    }
+    if (allowedPaths.length === 0) {
+      return { attachments: [], warnings };
+    }
+    const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
+    const inspected = await inspectHostPathsForChat({
+      rawPaths: allowedPaths,
+      projectRoot: safeProjectRoot,
+      authorizedLocalPaths: rt.authorizedChatLocalPaths,
+      dataDir: rt.dataDir,
+      allowedDataSubdirs: projectRoots,
+      protectedFilePatterns: policy?.protectedFilePatterns,
+    });
+    return {
+      attachments: inspected.attachments,
+      warnings: [...warnings, ...inspected.warnings],
+    };
+  });
+
+  handle("veloom:files:inspectNativeDrop", async (_e, rawPaths: string[], projectRoot?: string | null) => {
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      return { attachments: [], warnings: [] };
+    }
+    const paths = rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
     const policy = await rt.configStore.getPermissionPolicy().catch(() => null);
     return inspectHostPathsForChat({
       rawPaths: paths,
-      projectRoot: projectRoot ?? null,
+      projectRoot: projectRoot ? registeredRoot(rt, projectRoot) : null,
       authorizedLocalPaths: rt.authorizedChatLocalPaths,
       dataDir: rt.dataDir,
       allowedDataSubdirs: rt.db.listProjects().map((p) => p.path),

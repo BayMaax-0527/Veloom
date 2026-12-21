@@ -87,17 +87,91 @@ function extractBalancedDollarParen(command: string): string[] {
   return results;
 }
 
+function extractBalancedParens(command: string): string[] {
+  const results: string[] = [];
+  for (let i = 0; i < command.length; i += 1) {
+    if (command[i] !== "(") continue;
+    const prev = i > 0 ? command[i - 1]! : "";
+    if (prev === "$") continue;
+    if (i > 0 && !/[\s;|&<>=(]/.test(prev)) continue;
+    let depth = 1;
+    let inSingle = false;
+    let inDouble = false;
+    let escaped = false;
+    let j = i + 1;
+    for (; j < command.length && depth > 0; j += 1) {
+      const ch = command[j]!;
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\" && !inSingle) {
+        escaped = true;
+        continue;
+      }
+      if (ch === "'" && !inDouble) {
+        inSingle = !inSingle;
+        continue;
+      }
+      if (ch === '"' && !inSingle) {
+        inDouble = !inDouble;
+        continue;
+      }
+      if (!inSingle && !inDouble) {
+        if (ch === "(") depth += 1;
+        else if (ch === ")") depth -= 1;
+      }
+    }
+    if (depth === 0) {
+      const inner = command.slice(i + 1, j - 1).trim();
+      if (inner) results.push(inner);
+    }
+  }
+  return results;
+}
+
 function normalizeShellSegmentVariants(segment: string): string[] {
   const variants = new Set<string>([segment]);
   let rest = segment.trim();
   while (rest) {
+    const braceStart = rest.match(/^\{\s+/);
+    if (braceStart) {
+      rest = rest
+        .slice(braceStart[0].length)
+        .replace(/\s*\}$/, "")
+        .trim();
+      if (rest) variants.add(rest);
+      continue;
+    }
+    const trimmedBraceEnd = rest.replace(/\s+\}$/, "").trim();
+    if (trimmedBraceEnd !== rest && trimmedBraceEnd) {
+      rest = trimmedBraceEnd;
+      variants.add(rest);
+      continue;
+    }
     const assign = rest.match(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+/);
     if (assign) {
       rest = rest.slice(assign[0].length).trim();
       if (rest) variants.add(rest);
       continue;
     }
-    const wrapper = rest.match(/^(?:command|builtin|exec|env|nohup)\s+(?:-[A-Za-z0-9-]+\s+)*/);
+    const envWithArgFlag = rest.match(
+      /^env\s+(?:(?:-[uCS]|--unset|--chdir)\s+(?:"[^"]*"|'[^']*'|[^\s]+)\s+|(?:-[A-Za-z0-9-]+|--[A-Za-z0-9-]+(?:=[^\s]+)?)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+)*/
+    );
+    if (envWithArgFlag && envWithArgFlag[0].length > 0 && /^env\s+/.test(rest)) {
+      rest = rest.slice(envWithArgFlag[0].length).trim();
+      if (rest) variants.add(rest);
+      continue;
+    }
+    const niceOrTimeout = rest.match(
+      /^(?:nice\s+(?:-n\s+-?\d+\s+|-\d+\s+)?|timeout\s+(?:-[A-Za-z0-9-]+\s+(?:[^\s]+\s+)?)*\d+[smhd]?\s+|time\s+(?:-[a-z]\s+)*)/
+    );
+    if (niceOrTimeout && niceOrTimeout[0].length > 0) {
+      rest = rest.slice(niceOrTimeout[0].length).trim();
+      if (rest) variants.add(rest);
+      continue;
+    }
+    const wrapper = rest.match(/^(?:command|builtin|exec|nohup)\s+(?:-[A-Za-z0-9-]+\s+)*/);
     if (wrapper) {
       rest = rest.slice(wrapper[0].length).trim();
       if (rest) variants.add(rest);
@@ -228,13 +302,12 @@ function splitShellSegments(
   }
   pushCurrent();
 
-  // Recursively extract embedded command/process substitutions across nested parentheses
+  // Recursively extract embedded command/process substitutions and leading/nested subshells
   if (hasSubshellOrRedirect && depth < 6) {
     for (const inner of extractBalancedDollarParen(command)) {
       if (inner) segments.push(...splitShellSegments(inner, depth + 1).segments);
     }
-    for (const procMatch of command.matchAll(/[<>=\s]\(([^()]+)\)/g)) {
-      const inner = procMatch[1]?.trim();
+    for (const inner of extractBalancedParens(command)) {
       if (inner) segments.push(...splitShellSegments(inner, depth + 1).segments);
     }
     for (const match of command.matchAll(/`([^`]+)`/g)) {
@@ -322,6 +395,28 @@ export function isProtectedSensitiveFile(
   return { protected: false };
 }
 
+async function canonicalizeHostPathAsync(rawPath: string): Promise<string> {
+  const resolved = resolve(rawPath);
+  try {
+    return await realpath(resolved);
+  } catch {
+    const tail: string[] = [];
+    let current = resolved;
+    while (true) {
+      const parent = resolve(current, "..");
+      if (parent === current) return resolved;
+      tail.unshift(basename(current));
+      current = parent;
+      try {
+        const realAncestor = await realpath(current);
+        return join(realAncestor, ...tail);
+      } catch {
+        // continue walking upward
+      }
+    }
+  }
+}
+
 export async function resolveTrustedExternalPath(
   targetPath: string,
   trustedDirs: string[] | undefined,
@@ -331,11 +426,10 @@ export async function resolveTrustedExternalPath(
   if (dirs.length === 0 || !targetPath.trim()) return null;
 
   const candidate = baseDir && !isAbsolute(targetPath) ? resolve(baseDir, targetPath) : resolve(targetPath);
-  const resolvedTarget = await realpath(candidate).catch(() => candidate);
+  const resolvedTarget = await canonicalizeHostPathAsync(candidate);
   for (const dir of dirs) {
-    const resolvedDir = await realpath(resolve(dir)).catch(() => resolve(dir));
-    const rel = relative(resolvedDir, resolvedTarget);
-    if (rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`))) {
+    const resolvedDir = await canonicalizeHostPathAsync(resolve(dir));
+    if (isContainedPath(resolvedTarget, resolvedDir)) {
       return resolvedTarget;
     }
   }
@@ -396,10 +490,11 @@ export function validateCliProbeRequest(
   versionArgs?: string[]
 ): { ok: true; command: string; versionArgs: string[] } | { ok: false; error: string } {
   const clean = (command ?? "").trim();
-  if (!clean || /[\r\n\0\s;&|`$<>()]/.test(clean)) {
+  const abs = isAbsolute(clean);
+  if (!clean || /[\r\n\0;&|`$<>()]/.test(clean) || (!abs && /\s/.test(clean))) {
     return { ok: false, error: "命令格式无效" };
   }
-  if (!isAbsolute(clean) && (clean.includes("/") || clean.includes("\\") || !SAFE_BIN_NAME_RE.test(clean))) {
+  if (!abs && (clean.includes("/") || clean.includes("\\") || !SAFE_BIN_NAME_RE.test(clean))) {
     return { ok: false, error: "探测命令仅允许可执行文件名或绝对路径" };
   }
   const base = basename(clean).toLowerCase();
@@ -443,8 +538,11 @@ export function validateElectronFetchUrl(input: Parameters<typeof fetch>[0]): st
   return parsed.toString();
 }
 
-function isContainedPath(target: string, root: string): boolean {
-  const rel = relative(root, target);
+export function isContainedPath(target: string, root: string): boolean {
+  const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+  const normTarget = caseInsensitive ? target.toLowerCase() : target;
+  const normRoot = caseInsensitive ? root.toLowerCase() : root;
+  const rel = relative(normRoot, normTarget);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
@@ -467,7 +565,20 @@ function canonicalizeHostPath(rawPath: string): string {
   try {
     return realpathSync(resolved);
   } catch {
-    return resolved;
+    const tail: string[] = [];
+    let current = resolved;
+    while (true) {
+      const parent = resolve(current, "..");
+      if (parent === current) return resolved;
+      tail.unshift(basename(current));
+      current = parent;
+      try {
+        const realAncestor = realpathSync(current);
+        return join(realAncestor, ...tail);
+      } catch {
+        // continue walking upward
+      }
+    }
   }
 }
 

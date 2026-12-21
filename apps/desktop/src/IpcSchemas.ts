@@ -785,6 +785,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ]),
   "veloom:files:pickLocalAttachments": z.tuple([nullableStr]),
   "veloom:files:inspectLocalPaths": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
+  "veloom:files:inspectNativeDrop": z.tuple([z.array(z.string().max(4096)).max(64), nullableStr]),
   "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
 
@@ -818,7 +819,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     boundedId,
     z.looseObject({
       action: z.enum(["accept", "decline", "cancel"]),
-      content: z.record(z.string(), z.unknown()).optional(),
+      content: z.record(z.string(), z.unknown()).nullish(),
     }),
     boundedId.optional(),
   ]),

@@ -26,6 +26,7 @@ import { createTurnScreenshotBudget } from "./CliToolMediaStore.js";
 import { buildManagedComputerUseMcpServer } from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import {
+  closeLiveSession,
   electronFetch,
   emitStage,
   markAppWritten,
@@ -314,5 +315,9 @@ export async function executeNative({
     entry.inTurn = false;
     entry.activeDocumentScopes = undefined;
     if (file) await writeStateJson(file, { paths: [], scopes: {} }).catch(() => entry.client.close());
+    if (entry.pendingCloseAfterTurn) {
+      entry.pendingCloseAfterTurn = false;
+      void closeLiveSession(rt, sessionId).catch(() => {});
+    }
   }
 }
