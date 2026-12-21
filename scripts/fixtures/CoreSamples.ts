@@ -13,7 +13,7 @@ import { windowStart } from "../../packages/context-loom/src/core/Journal.js";
 import { moveToSystemTrash } from "../../packages/shared/src/SafeTrash.js";
 
 export function isolatedRoot(t: TestContext) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "veloom-core-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "veloom-core-")));
   t.after(async () => {
     await moveToSystemTrash(root).catch(() => {});
   });
