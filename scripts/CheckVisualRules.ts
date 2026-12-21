@@ -219,7 +219,7 @@ function resolveColorValue(expr: string, tokens: Map<string, string>, baseBg: Rg
 function relativeLuminance(c: Rgba): number {
   const ch = (v: number) => {
     const n = v / 255;
-    return n <= 0.03928 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
 }
@@ -303,7 +303,9 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
   const results: ContrastCheckResult[] = [];
   for (const item of checks) {
     const map = item.theme === "light" ? light : dark;
-    const baseBg = item.theme === "light" ? { r: 255, g: 255, b: 255, a: 1 } : { r: 21, g: 21, b: 23, a: 1 };
+    const fallbackBg =
+      item.theme === "light" ? { r: 255, g: 255, b: 255, a: 1 } : { r: 21, g: 21, b: 23, a: 1 };
+    const baseBg = resolveColorValue("var(--vl-bg)", map, fallbackBg) ?? fallbackBg;
     const bgCol = resolveColorValue(`var(${item.bg})`, map, baseBg);
     const bgOpaque = bgCol ? (bgCol.a < 1 ? compositeOver(bgCol, baseBg) : bgCol) : baseBg;
     const fgCol = resolveColorValue(`var(${item.fg})`, map, bgOpaque);
@@ -363,7 +365,7 @@ export function auditJsxInlineStyles(
           }
         } else if (JSX_COLOR_STYLE_PROPS.has(propName) && ts.isStringLiteralLike(prop.initializer)) {
           const v = prop.initializer.text.trim();
-          if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^(?:rgba?|hsla?)\(/i.test(v)) {
+          if (/^#[0-9a-fA-F]{3,8}$/.test(v) || /^(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\(/i.test(v)) {
             colorHits.push({ line, prop: propName, raw: v });
           }
         }
@@ -526,7 +528,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
 
     for (const body of extractRuleBodies(clean)) {
-      const declRe = /(?:^|(?<=[;\n]))[ \t]*([a-z-]+)\s*:\s*([^;{}]+);/g;
+      const declRe = /(?:^|(?<=[;\n]))[ \t]*([a-z-]+)\s*:\s*([^;{}]+)(?:;|$)/g;
       let dm: RegExpExecArray | null;
       while ((dm = declRe.exec(body)) !== null) {
         const prop = dm[1]!;
@@ -594,7 +596,7 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
               detail: `组件 CSS 禁止裸写色值 ${hex[0]} (${prop}: ${val})`,
             });
           } else {
-            const fnCol = noUrl.match(/\b(?:rgba?|hsla?)\([^)]+\)/i);
+            const fnCol = noUrl.match(/\b(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb|color)\([^)]+\)/i);
             if (fnCol) {
               violations.push({
                 file: rel,

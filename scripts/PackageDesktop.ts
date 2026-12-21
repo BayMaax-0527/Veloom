@@ -12,11 +12,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   adapterEntry,
+  BINARY_ASSET_RE,
   checkContent,
   desktopAssets,
   iconFile,
@@ -29,7 +29,9 @@ import { developmentName } from "./PackageDesktopProfile.js";
 
 const script = fileURLToPath(import.meta.url);
 const root = realpathSync(resolve(dirname(script), ".."));
-const base = join(homedir(), "HES", "EverCalc成果输出");
+const base = process.env.VELOOM_DEV_PACKAGE_BASE?.trim()
+  ? resolve(process.env.VELOOM_DEV_PACKAGE_BASE.trim())
+  : resolve(root, "release", "dev-packages");
 const display = "Veloom 脉络开发版（未公证）";
 const bundleId = "local.veloom.loom-development";
 const electron = "node_modules/electron/dist";
@@ -199,7 +201,7 @@ export async function bootstrap() {
 
 function copyAsset(file: string, app: string) {
   const dest = join(app, file);
-  if (/\.(?:icns|png|node)$/.test(file)) {
+  if (BINARY_ASSET_RE.test(file)) {
     copy(file, dest);
     if (file.endsWith(".node")) sign(dest);
     return;

@@ -35,7 +35,12 @@ async function main() {
   const requiredBundles = [
     join(repoRoot, "dist", "desktop", "main.js"),
     join(repoRoot, "dist", "desktop", "preload.cjs"),
-    join(repoRoot, "dist", "desktop", "CoreWorker.cjs"),
+    join(repoRoot, "dist", "desktop", "CoreOfficeWorker.js"),
+    join(repoRoot, "dist", "desktop", "speech-worker.cjs"),
+    join(repoRoot, "dist", "desktop", "cua-proxy.js"),
+    join(repoRoot, "dist", "desktop", "cua-observer.mjs"),
+    join(repoRoot, "dist", "workspace-mcp", "server.js"),
+    join(repoRoot, "dist", "workspace-mcp", "relay.js"),
     join(repoRoot, "dist", "ui", "index.html"),
   ];
   for (const file of requiredBundles) {

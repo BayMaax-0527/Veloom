@@ -58,7 +58,7 @@ async function main() {
 
     await writeFile(
       join(workDir, "index.html"),
-      `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="showcase.css"><style>html,body,#app{margin:0;padding:0;width:100%;height:100%;overflow:hidden;}</style><div id="app"></div><script src="showcase.js"></script>`
+      `<!doctype html><meta charset="utf-8"><style>@layer tokens, base, vendor, components, themes, overrides;</style><link rel="stylesheet" href="showcase.css"><style>html,body,#app{margin:0;padding:0;width:100%;height:100%;overflow:hidden;}</style><div id="app"></div><script src="showcase.js"></script>`
     );
 
     await writeFile(
@@ -268,4 +268,7 @@ function comparePngBuffers(actualImg, refPath) {
   }
 }
 
-void main();
+main().catch((err) => {
+  console.error("VISUAL_BASELINE_ERROR:", err instanceof Error ? err.message : String(err));
+  process.exitCode = 1;
+});

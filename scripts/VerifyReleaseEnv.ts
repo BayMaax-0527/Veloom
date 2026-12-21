@@ -91,8 +91,12 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
     }
   }
 
+  const isTagRef =
+    env.GITHUB_REF_TYPE === "tag" ||
+    (!env.GITHUB_REF_TYPE && Boolean(env.GITHUB_REF?.startsWith("refs/tags/")));
   const rawTag =
-    options.expectedTag ?? (env.GITHUB_REF_NAME?.startsWith("v") ? env.GITHUB_REF_NAME : undefined);
+    options.expectedTag ??
+    (isTagRef && env.GITHUB_REF_NAME?.startsWith("v") ? env.GITHUB_REF_NAME : undefined);
   if (rawTag && version) {
     const expected = `v${version}`;
     if (rawTag !== expected) {
@@ -116,6 +120,12 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
   let notarizationReady = true;
 
   if (target === "macos") {
+    const entitlementsPath = join(repoRoot, "apps/desktop/build/entitlements.mac.plist");
+    if (!existsSync(entitlementsPath)) {
+      const msg = `Missing macOS Hardened Runtime entitlements file: ${entitlementsPath}`;
+      if (strict) errors.push(msg);
+      else warnings.push(msg);
+    }
     const hasCsc = hasNonEmpty(env, "CSC_LINK") && hasNonEmpty(env, "CSC_KEY_PASSWORD");
     const hasAppleIdentity = hasNonEmpty(env, "APPLE_SIGNING_IDENTITY");
     signedReady = hasCsc || hasAppleIdentity;

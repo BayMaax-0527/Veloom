@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  COMPUTER_USE_PLUGIN_ID,
   type ComputerUseKeyCue,
   type ComputerUseMonitorPhase,
   type ComputerUseMonitorSnapshot,
@@ -15,6 +14,11 @@ import {
 import { ComputerUseDesktopOverlay } from "./ComputerUseDesktopOverlay.js";
 import type { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
+  captureMonitorWindowFrame,
+  resolveCuaHelperAppPath,
+  upsertMonitorWindowRecord,
+} from "./ComputerUseMonitorCapture.js";
+import {
   clamp01,
   classifyCuaActionCategory,
   compressBase64FrameToJpegDataUrl,
@@ -24,12 +28,8 @@ import {
   type ObserverPreparePayload,
   type ObserverSubmitPayload,
 } from "./ComputerUseMonitorHelpers.js";
-import {
-  bringDshNativeMacWindowToFront,
-  captureDshNativeMacWindowPreview,
-  getDshNativeMacWindowInfo,
-} from "./ComputerUseNativeMacHelper.js";
-import { getComputerUseBackendAdapter, normalizeAppKey } from "./ComputerUseRuntime.js";
+import { bringDshNativeMacWindowToFront } from "./ComputerUseNativeMacHelper.js";
+import { normalizeAppKey } from "./ComputerUseRuntime.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
@@ -726,51 +726,16 @@ export class ComputerUseMonitorHub {
     now: number,
     makeTarget: boolean
   ): void {
-    // Drop synthetic placeholder once a real provider windowId arrives.
-    if (windowId !== "__cua_latest__" && this.windows.has("__cua_latest__")) {
-      const placeholder = this.windows.get("__cua_latest__");
-      this.windows.delete("__cua_latest__");
-      if (placeholder && !this.windows.has(windowId)) {
-        this.windows.set(windowId, {
-          ...placeholder,
-          windowId,
-          appId: appId || placeholder.appId,
-          appName: appName || placeholder.appName,
-          lastActiveAt: now,
-          isTarget: makeTarget,
-        });
-      }
-    }
-    const existing = this.windows.get(windowId);
-    if (existing) {
-      if (appId) existing.appId = appId;
-      if (appName) existing.appName = appName;
-      existing.lastActiveAt = now;
-    } else {
-      if (this.windows.size >= MAX_WINDOWS) {
-        const oldest = [...this.windows.values()].sort((a, b) => a.lastActiveAt - b.lastActiveAt)[0];
-        if (oldest) this.windows.delete(oldest.windowId);
-      }
-      this.windows.set(windowId, {
-        windowId,
-        appId,
-        appName: appName || "桌面应用",
-        title: "",
-        bounds: null,
-        frameDataUrl: null,
-        frameWidth: 0,
-        frameHeight: 0,
-        frameUpdatedAt: 0,
-        lastActiveAt: now,
-        isTarget: makeTarget,
-      });
-    }
-    if (makeTarget) {
-      this.activeWindowId = windowId;
-      for (const w of this.windows.values()) {
-        w.isTarget = w.windowId === windowId;
-      }
-    }
+    const nextActive = upsertMonitorWindowRecord({
+      windows: this.windows,
+      maxWindows: MAX_WINDOWS,
+      windowId,
+      appId,
+      appName,
+      now,
+      makeTarget,
+    });
+    if (nextActive) this.activeWindowId = nextActive;
   }
 
   private pushStep(step: ComputerUseMonitorStep): void {
@@ -811,17 +776,9 @@ export class ComputerUseMonitorHub {
 
   private async resolveHelperAppPath(): Promise<string | null> {
     if (this.cachedHelperAppPath) return this.cachedHelperAppPath;
-    try {
-      const plugins = await this.rt.configStore.listPlugins().catch(() => []);
-      const plugin = plugins.find((p) => p.id === COMPUTER_USE_PLUGIN_ID);
-      const customPath =
-        typeof plugin?.settings?.cliCommand === "string" ? plugin.settings.cliCommand : undefined;
-      const detected = await getComputerUseBackendAdapter().detect(customPath, this.rt.dataDir);
-      this.cachedHelperAppPath = detected.helperAppPath;
-      return detected.helperAppPath;
-    } catch {
-      return null;
-    }
+    const helperPath = await resolveCuaHelperAppPath(this.rt);
+    this.cachedHelperAppPath = helperPath;
+    return helperPath;
   }
 
   private async captureActiveWindowTick(): Promise<void> {
@@ -834,29 +791,14 @@ export class ComputerUseMonitorHub {
 
     this.capturingPreview = true;
     try {
-      const selectors = [win.appId, win.appName].filter(Boolean);
-      const res = await captureDshNativeMacWindowPreview(helperPath, selectors, win.windowId);
-      if (res.status === "ok") {
-        const compressed = await compressBase64FrameToJpegDataUrl(res.data.pngBase64, "image/png");
-        const target = this.windows.get(win.windowId);
-        if (target && compressed) {
-          target.title = res.data.title || target.title;
-          target.bounds = res.data.bounds;
-          target.frameDataUrl = compressed.dataUrl;
-          target.frameWidth = res.data.pixelWidth || compressed.sourceWidth || compressed.width;
-          target.frameHeight = res.data.pixelHeight || compressed.sourceHeight || compressed.height;
-          target.frameUpdatedAt = Date.now();
-          this.broadcast();
-        }
-      } else if (this.foregroundWindowId === win.windowId) {
-        const info = await getDshNativeMacWindowInfo(helperPath, selectors, win.windowId);
-        const target = this.windows.get(win.windowId);
-        if (target && info) {
-          target.bounds = info.bounds;
-          target.title = info.title || target.title;
-          this.syncDesktopOverlay();
-        }
-      }
+      await captureMonitorWindowFrame({
+        helperPath,
+        win,
+        windows: this.windows,
+        isForegroundWindow: this.foregroundWindowId === win.windowId,
+        onBroadcast: () => this.broadcast(),
+        onSyncOverlay: () => this.syncDesktopOverlay(),
+      });
     } finally {
       this.capturingPreview = false;
     }

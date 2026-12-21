@@ -16,7 +16,7 @@ export interface IronRuleViolation {
   detail: string;
 }
 
-const PERMANENT_DELETE_FN_NAMES = new Set(["rm", "rmSync", "unlink", "unlinkSync"]);
+const PERMANENT_DELETE_FN_NAMES = new Set(["rm", "rmSync", "unlink", "unlinkSync", "rmdir", "rmdirSync"]);
 const CHILD_PROCESS_EXEC_NAMES = new Set([
   "exec",
   "execSync",
@@ -27,7 +27,7 @@ const CHILD_PROCESS_EXEC_NAMES = new Set([
 ]);
 const FS_MODULE_SPECIFIER_RE = /^(?:node:)?fs(?:\/promises)?$/;
 const CHILD_PROCESS_SPECIFIER_RE = /^(?:node:)?child_process$/;
-const SHELL_PERMANENT_DELETE_CMD_RE = /(?:^|[;&|]\s*|\s)(?:\/bin\/)?(?:rm|unlink)(?:\s|$)/;
+const SHELL_PERMANENT_DELETE_CMD_RE = /(?:^|[;&|]\s*|\s)(?:\/bin\/)?(?:rm|unlink|rmdir)(?:\s|$)/;
 const ALLOW_ATOMIC_TEMP_COMMENT = /iron-rule-3-allow:\s*(?:atomic-temp|hardlink-move)/;
 
 function hasLineExemption(lines: string[], zeroBasedLine: number): boolean {
@@ -38,9 +38,26 @@ function hasLineExemption(lines: string[], zeroBasedLine: number): boolean {
   return false;
 }
 
+function extractStaticText(expr: ts.Expression): string | null {
+  if (ts.isStringLiteralLike(expr)) return expr.text;
+  if (ts.isTemplateExpression(expr)) {
+    const parts = [expr.head.text];
+    for (const span of expr.templateSpans) {
+      parts.push(" _arg_ ", span.literal.text);
+    }
+    return parts.join("");
+  }
+  return null;
+}
+
 export function findPermanentDeleteViolations(relPath: string, content: string): IronRuleViolation[] {
-  // Enforce Iron Rule #3 strictly on all production source files and operational scripts
-  if (!relPath.startsWith("apps/") && !relPath.startsWith("packages/") && !relPath.startsWith("scripts/")) {
+  // Enforce Iron Rule #3 strictly on all production source files, bundled plugins, and operational scripts
+  if (
+    !relPath.startsWith("apps/") &&
+    !relPath.startsWith("packages/") &&
+    !relPath.startsWith("plugins/") &&
+    !relPath.startsWith("scripts/")
+  ) {
     return [];
   }
   if (relPath.endsWith(".test.ts") || relPath.endsWith(".test.tsx") || relPath.endsWith(".d.ts")) {
@@ -115,19 +132,42 @@ export function findPermanentDeleteViolations(relPath: string, content: string):
     });
   };
 
+  const isShellDeleteText = (raw: string): boolean => {
+    const text = raw.trim();
+    return (
+      text === "rm" ||
+      text === "/bin/rm" ||
+      text === "unlink" ||
+      text === "/bin/unlink" ||
+      text === "rmdir" ||
+      text === "/bin/rmdir" ||
+      SHELL_PERMANENT_DELETE_CMD_RE.test(text)
+    );
+  };
+
   const inspectStringArgForShellDelete = (callNode: ts.CallExpression): void => {
     const first = callNode.arguments[0];
     if (!first) return;
-    if (ts.isStringLiteralLike(first)) {
-      const text = first.text.trim();
-      if (
-        text === "rm" ||
-        text === "/bin/rm" ||
-        text === "unlink" ||
-        text === "/bin/unlink" ||
-        SHELL_PERMANENT_DELETE_CMD_RE.test(text)
-      ) {
-        recordViolation(callNode, `child_process:${text.slice(0, 32)}`);
+    const firstText = extractStaticText(first);
+    if (firstText !== null && isShellDeleteText(firstText)) {
+      recordViolation(callNode, `child_process:${firstText.trim().slice(0, 32)}`);
+      return;
+    }
+    // Also inspect `spawn("bash"|"sh"|"zsh"|"cmd"|"powershell", ["-c"|"/c", "rm -rf ..."])`
+    const second = callNode.arguments[1];
+    if (
+      firstText !== null &&
+      /(?:^|[/\\])(?:bash|sh|zsh|dash|cmd(?:\.exe)?|powershell(?:\.exe)?|pwsh)$/i.test(firstText.trim()) &&
+      second &&
+      ts.isArrayLiteralExpression(second)
+    ) {
+      for (const el of second.elements) {
+        if (!ts.isExpression(el)) continue;
+        const argText = extractStaticText(el);
+        if (argText !== null && isShellDeleteText(argText)) {
+          recordViolation(callNode, `child_process:${firstText.trim()}:${argText.trim().slice(0, 24)}`);
+          return;
+        }
       }
     }
   };

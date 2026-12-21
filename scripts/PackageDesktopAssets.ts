@@ -131,6 +131,9 @@ export const bundledPlugins = [
   ]),
 ].map((file) => "plugins/" + file);
 
+export const BINARY_ASSET_RE =
+  /\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so|bcmap|pfb|ttf|otf|woff2)$/i;
+
 export const iconFile = "apps/desktop/assets/icons/icon.icns";
 const icons = [
   "app-icon-light.png",
@@ -138,9 +141,16 @@ const icons = [
   "icon-light.icns",
   "icon-dark.icns",
   "icon.icns",
+  "icon.ico",
+  "icon-light.ico",
+  "icon-dark.ico",
   "trayTemplate.png",
   "trayTemplate@2x.png",
   "trayTemplate@3x.png",
+  "tray-white.png",
+  "tray-white@2x.png",
+  "tray-dark.png",
+  "tray-dark@2x.png",
 ].map((file) => "apps/desktop/assets/icons/" + file);
 
 export function requireFile(root: string, file: string) {
@@ -166,7 +176,9 @@ export function uiFiles(load: (file: string) => string) {
   return [...files, "dist/ui/favicon-light.svg", "dist/ui/favicon-dark.svg"];
 }
 
-const license = /^(?:licen[cs]e|notice|copying)(?:\.(?:md|txt))?$/i;
+const license = /^(?:licen[cs]e|notice|copying)(?:[_-][a-z0-9]+)?(?:\.(?:md|txt))?$/i;
+const PDFJS_RESOURCE_RE =
+  /^node_modules\/pdfjs-dist\/(?:cmaps\/[^/]+\.bcmap|standard_fonts\/[^/]+\.(?:pfb|ttf|otf))$/;
 export function allowedDependency(file: string) {
   if (
     !file.startsWith("node_modules/") ||
@@ -183,11 +195,41 @@ export function allowedDependency(file: string) {
   )
     return false;
   return (
-    license.test(basename(file)) || /\.(?:[cm]?js|json)$/.test(file) || CANVAS_NATIVE_BINDING_RE.test(file)
+    license.test(basename(file)) ||
+    /\.(?:[cm]?js|json)$/.test(file) ||
+    CANVAS_NATIVE_BINDING_RE.test(file) ||
+    PDFJS_RESOURCE_RE.test(file)
   );
 }
 
 type LockRecord = { version: string; dev?: boolean; link?: boolean; integrity?: string };
+
+function collectPdfjsResourceFiles(root: string): string[] {
+  const out: string[] = [];
+  for (const subdir of ["cmaps", "standard_fonts"] as const) {
+    const relDir = `node_modules/pdfjs-dist/${subdir}`;
+    const absDir = join(root, relDir);
+    if (!existsSync(absDir)) {
+      throw new Error(`缺少 PDF 运行时资源目录 ${relDir}`);
+    }
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      if (!entry.isFile()) continue;
+      const rel = `${relDir}/${entry.name}`;
+      if (allowedDependency(rel)) {
+        out.push(rel);
+      }
+    }
+  }
+  if (!out.some((f) => f.includes("/cmaps/") && f.endsWith(".bcmap"))) {
+    throw new Error("缺少 pdfjs-dist/cmaps/*.bcmap 字体映射文件");
+  }
+  if (!out.some((f) => f.includes("/standard_fonts/") && /\.(?:pfb|ttf|otf)$/.test(f))) {
+    throw new Error("缺少 pdfjs-dist/standard_fonts 标准字体文件");
+  }
+  return out;
+}
 
 // Use esbuild only for a dependency graph. Copy the original modules, native code and Node
 // package boundaries, retaining ESM/CJS and relative module resolution exactly as installed.
@@ -246,6 +288,9 @@ async function nodeFiles(root: string) {
     for (const name of readdirSync(join(root, dir))) {
       if (license.test(name)) modules.add(posix.join(dir, name));
     }
+  }
+  for (const pdfAsset of collectPdfjsResourceFiles(root)) {
+    modules.add(pdfAsset);
   }
   const hasNativeCanvas =
     process.platform === "darwin" && process.arch === "arm64"

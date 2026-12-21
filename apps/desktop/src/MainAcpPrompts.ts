@@ -1,0 +1,335 @@
+import { randomUUID } from "node:crypto";
+import * as acp from "@agentclientprotocol/sdk";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import type { ElicitationDecisionPayload, PermissionRequestPayload } from "@veloom/shared/Types.js";
+import {
+  buildAcpElicitationResponse,
+  type createAcpMcpApprovalTracker,
+  evaluateInteractiveAcpPermission,
+  parseAcpElicitationRequest,
+} from "./AcpInteractions.js";
+import { isLoomiSessionId } from "./LoomiSessionPool.js";
+import {
+  emitStage,
+  type LiveSessionEntry,
+  type MainRuntime,
+  sendEvent,
+  showDesktopNotification,
+} from "./MainRuntime.js";
+import { sendAppNavigate } from "./MainWindow.js";
+import type { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
+import { isPathInsideTrustedExternalDirs, isProtectedSensitiveFile } from "./SecurityRules.js";
+
+export function pickAllowOption(options: acp.PermissionOption[]): acp.PermissionOption | undefined {
+  return (
+    options.find((o) => o.kind === "allow_once") ??
+    options.find((o) => o.kind === "allow_always") ??
+    options.find((o) => String(o.kind).toLowerCase().startsWith("allow"))
+  );
+}
+
+export function hasRemainingSessionPrompts(rt: MainRuntime, sessionId: string): boolean {
+  for (const p of rt.pendingPermissions.values()) {
+    if (p.sessionId === sessionId) return true;
+  }
+  for (const e of rt.pendingElicitations.values()) {
+    if (e.sessionId === sessionId) return true;
+  }
+  return false;
+}
+
+export function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (a && b) return AbortSignal.any([a, b]);
+  return a ?? b;
+}
+
+export interface AcpPromptContext {
+  rt: MainRuntime;
+  sessionId: string;
+  providerId: string;
+  projectPath: string;
+  foreground: boolean;
+  entry: LiveSessionEntry;
+  getClientSessionId: () => string | null | undefined;
+  officeGuard: ReturnType<typeof createScheduledAcpRelayGuard>;
+  mcpTracker: ReturnType<typeof createAcpMcpApprovalTracker>;
+}
+
+export async function handleAcpPermissionRequest(
+  ctx: AcpPromptContext,
+  params: acp.RequestPermissionRequest,
+  reqSignal?: AbortSignal
+): Promise<acp.RequestPermissionResponse> {
+  const {
+    rt,
+    sessionId,
+    providerId,
+    projectPath,
+    foreground,
+    entry,
+    getClientSessionId,
+    officeGuard,
+    mcpTracker,
+  } = ctx;
+  const clientSessionId = getClientSessionId();
+  if (clientSessionId && params.sessionId && params.sessionId !== clientSessionId) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  const prefs = await rt.configStore.getPermissionPolicy();
+  const policy = foreground
+    ? {
+        ...prefs,
+        autoApproveProjectWrites: false,
+        rememberSessionApprovals: prefs.rememberSessionApprovals,
+        requireConfirmForShell: true,
+        shellAllowPatterns: [],
+      }
+    : prefs;
+  const eventSessionId = entry.activeEventSessionId ?? sessionId;
+  const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
+  const cancelSignal = combineSignals(turn?.signal, reqSignal);
+  if (!entry.inTurn || cancelSignal?.aborted) return { outcome: { outcome: "cancelled" } };
+  try {
+    await entry.foregroundHooks?.verify();
+  } catch {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  if (params._meta?.is_mcp_tool_approval === true || providerId !== "codex") {
+    const delegated = officeGuard.permission(params);
+    if (delegated?.outcome.outcome === "selected") return delegated;
+  }
+  const allowOpt = pickAllowOption(params.options);
+  const mcpApproval = mcpTracker.resolveMcpApproval(params);
+  const branchRestricted = Array.from(entry.activeDocumentScopes?.values() ?? []).some(
+    (scope) => (scope.allowedNodeIds?.length ?? 0) > 0
+  );
+  if (branchRestricted && mcpApproval?.server !== "veloom-workspace") {
+    const kind = params.toolCall.kind ?? "other";
+    if (["read", "search", "execute", "edit", "delete", "move"].includes(kind)) {
+      return { outcome: { outcome: "cancelled" } };
+    }
+  }
+
+  const locations = params.toolCall.locations ?? [];
+  const hasProtectedFile = locations.some(
+    (loc) => isProtectedSensitiveFile(loc.path, policy.protectedFilePatterns).protected
+  );
+  let scoped: boolean[] = [];
+  if (!mcpApproval && locations.length > 0) {
+    scoped = await Promise.all(
+      locations.map(async (location) => {
+        const inProject = await resolveProjectPath(projectPath, location.path, true).then(
+          () => true,
+          () => false
+        );
+        if (inProject) return true;
+        return (params.toolCall.kind ?? "other") === "read"
+          ? isPathInsideTrustedExternalDirs(location.path, policy.trustedExternalReadDirs)
+          : false;
+      })
+    );
+  }
+
+  const verdict = evaluateInteractiveAcpPermission({
+    params,
+    policy,
+    mcpApproval,
+    approvedPermissionKeys: entry.approvedPermissionKeys,
+    scoped,
+    hasProtectedFile,
+    allowOpt,
+  });
+  if (verdict.decision === "allow") {
+    return { outcome: { outcome: "selected", optionId: verdict.optionId } };
+  }
+  if (verdict.decision === "deny") {
+    return { outcome: { outcome: "cancelled" } };
+  }
+
+  if (!entry.inTurn || cancelSignal?.aborted) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+
+  const permitRemember = Boolean(verdict.allowRemember && policy.rememberSessionApprovals);
+  const visibleOptions = permitRemember
+    ? params.options
+    : params.options.filter((o) => o.kind !== "allow_always");
+  const effectiveOptions = visibleOptions.length > 0 ? visibleOptions : params.options;
+
+  const requestId = randomUUID();
+  const payload: PermissionRequestPayload = {
+    requestId,
+    sessionId: eventSessionId,
+    title: verdict.title,
+    kind: verdict.kind,
+    summary: verdict.summary,
+    options: effectiveOptions.map((o) => ({
+      optionId: o.optionId,
+      name: o.name,
+      kind: o.kind,
+    })),
+  };
+  emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
+  sendEvent(rt, { type: "permission_request", sessionId: eventSessionId, request: payload });
+  if (
+    !isLoomiSessionId(eventSessionId) &&
+    rt.cachedPreferences.notifications.permissionNeededInBackground &&
+    (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
+  ) {
+    const targetSess = rt.db.getSession(sessionId);
+    showDesktopNotification("Veloom 需要你的权限确认", verdict.title, () =>
+      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+    );
+  }
+  const chosenOptionId = await new Promise<string | null>((resolveChoice) => {
+    if (cancelSignal?.aborted) {
+      sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
+      resolveChoice(null);
+      return;
+    }
+    const onAbort = () => {
+      if (rt.pendingPermissions.delete(requestId)) {
+        sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
+        resolveChoice(null);
+      }
+    };
+    cancelSignal?.addEventListener("abort", onAbort, { once: true });
+    rt.pendingPermissions.set(requestId, {
+      sessionId: eventSessionId,
+      resolve: (value) => {
+        cancelSignal?.removeEventListener("abort", onAbort);
+        resolveChoice(value);
+      },
+    });
+  });
+  if (!chosenOptionId) {
+    if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+      emitStage(rt, eventSessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
+    }
+    return { outcome: { outcome: "cancelled" } };
+  }
+  try {
+    await entry.foregroundHooks?.verify();
+  } catch {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  const chosenOpt = effectiveOptions.find((o) => o.optionId === chosenOptionId);
+  if (!chosenOpt) return { outcome: { outcome: "cancelled" } };
+  if (chosenOpt.kind === "allow_always" && !permitRemember) {
+    return { outcome: { outcome: "cancelled" } };
+  }
+  let wireOptionId = chosenOptionId;
+  if (chosenOpt.kind === "allow_always" && permitRemember && verdict.permKey) {
+    entry.approvedPermissionKeys.add(verdict.permKey);
+    const onceOpt = params.options.find((o) => o.kind === "allow_once");
+    if (onceOpt) wireOptionId = onceOpt.optionId;
+  }
+  if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+    emitStage(rt, eventSessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
+  }
+  return { outcome: { outcome: "selected", optionId: wireOptionId } };
+}
+
+export async function handleAcpElicitationRequest(
+  ctx: AcpPromptContext,
+  params: acp.CreateElicitationRequest,
+  reqSignal?: AbortSignal
+): Promise<acp.CreateElicitationResponse> {
+  const { rt, sessionId, entry, getClientSessionId, mcpTracker } = ctx;
+  const clientSessionId = getClientSessionId();
+  if (
+    clientSessionId &&
+    "sessionId" in params &&
+    typeof params.sessionId === "string" &&
+    params.sessionId &&
+    params.sessionId !== clientSessionId
+  ) {
+    return { action: "cancel" };
+  }
+  const eventSessionId = entry.activeEventSessionId ?? sessionId;
+  const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
+  const cancelSignal = combineSignals(turn?.signal, reqSignal);
+  if (!entry.inTurn || cancelSignal?.aborted) {
+    return { action: "cancel" };
+  }
+  try {
+    await entry.foregroundHooks?.verify();
+  } catch {
+    return { action: "cancel" };
+  }
+  const requestId = randomUUID();
+  const rawToolCallId = "toolCallId" in params ? params.toolCallId : null;
+  const toolCallId = typeof rawToolCallId === "string" ? rawToolCallId : null;
+  const parsed = parseAcpElicitationRequest(
+    params,
+    requestId,
+    eventSessionId,
+    mcpTracker.getToolMeta(toolCallId)
+  );
+  if (!parsed.ok) {
+    if (parsed.reason === "unsafe_url") {
+      sendEvent(rt, {
+        type: "notice",
+        sessionId: eventSessionId,
+        severity: "warning",
+        title: "已拦截不安全的外部链接请求",
+        description: parsed.rawUrl ? `目标地址不在允许范围：${parsed.rawUrl}` : "目标地址格式无效",
+      });
+      return { action: "decline" };
+    }
+    throw acp.RequestError.invalidParams(parsed.detail || "Unsupported elicitation request");
+  }
+
+  const payload = parsed.payload;
+  emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
+  sendEvent(rt, { type: "elicitation_request", sessionId: eventSessionId, request: payload });
+  if (
+    !isLoomiSessionId(eventSessionId) &&
+    rt.cachedPreferences.notifications.permissionNeededInBackground &&
+    (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
+  ) {
+    const targetSess = rt.db.getSession(sessionId);
+    showDesktopNotification("Veloom 需要你补充信息", payload.title, () =>
+      sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
+    );
+  }
+
+  const decision = await new Promise<ElicitationDecisionPayload>((resolveDecision) => {
+    if (cancelSignal?.aborted) {
+      sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
+      resolveDecision({ action: "cancel" });
+      return;
+    }
+    const onAbort = () => {
+      if (rt.pendingElicitations.delete(requestId)) {
+        sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
+        resolveDecision({ action: "cancel" });
+      }
+    };
+    cancelSignal?.addEventListener("abort", onAbort, { once: true });
+    rt.pendingElicitations.set(requestId, {
+      sessionId: eventSessionId,
+      elicitationId: payload.elicitationId,
+      resolve: (value) => {
+        cancelSignal?.removeEventListener("abort", onAbort);
+        resolveDecision(value);
+      },
+    });
+  });
+
+  if (decision.action === "accept") {
+    try {
+      await entry.foregroundHooks?.verify();
+    } catch {
+      return { action: "cancel" };
+    }
+  }
+  if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+    if (decision.action === "accept") {
+      emitStage(rt, eventSessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
+    } else {
+      emitStage(rt, eventSessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+    }
+  }
+  return buildAcpElicitationResponse(payload, decision);
+}

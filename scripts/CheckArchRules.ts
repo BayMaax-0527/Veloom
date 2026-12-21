@@ -82,17 +82,17 @@ export const MAX_RAW_WINDOW_VELOOM_FILES = 85;
  * Downward-only ceiling on non-test `../` relative imports crossing workspace package boundaries.
  * New cross-package imports must use `@veloom/shared` (and sibling `@veloom/*`) aliases.
  */
-export const MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS = 750;
+export const MAX_DEEP_RELATIVE_CROSS_PKG_IMPORTS = 710;
 
 const PATCH_CSS_NAME_RE = /(?:Part\d+|Refined|Polish|DarkContrast)\.css$/;
 const NODE_OR_ELECTRON_SPECIFIER_RE =
-  /^(?:node:|electron(?:\/|$)|(?:fs|path|child_process|os|crypto|url|util|http|https|net|stream|events|buffer|zlib|worker_threads|process|module)(?:\/|$))/;
+  /^(?:node:|electron(?:\/|$)|(?:fs|path|child_process|os|crypto|url|util|http|https|http2|net|tls|dns|dgram|stream|events|buffer|zlib|worker_threads|process|module|sqlite|vm|perf_hooks|readline|cluster|v8|inspector|assert|querystring|string_decoder|timers|tty|async_hooks|diagnostics_channel)(?:\/|$))/;
 
 const WORKSPACE_PACKAGE_ALIAS_MAP: Record<string, { pkgPath: string; rootEntry: string }> = {
   "@veloom/shared": { pkgPath: "packages/shared", rootEntry: "src/Types" },
   "@veloom/config-store": { pkgPath: "packages/config-store", rootEntry: "src/Store" },
   "@veloom/acp-gateway": { pkgPath: "packages/acp-gateway", rootEntry: "src/Index" },
-  "@veloom/context-loom": { pkgPath: "packages/context-loom", rootEntry: "src/Index" },
+  "@veloom/context-loom": { pkgPath: "packages/context-loom", rootEntry: "src/lite/LoomLiteDb" },
   "@veloom/workspace-mcp": { pkgPath: "packages/workspace-mcp", rootEntry: "src/Server" },
   "@veloom/ui": { pkgPath: "packages/ui", rootEntry: "src/Main" },
   "@veloom/desktop": { pkgPath: "apps/desktop", rootEntry: "src/Main" },
@@ -137,7 +137,7 @@ function resolveSpecifierTarget(
     if (specifier === alias || specifier.startsWith(`${alias}/`)) {
       const subpath = specifier === alias ? "" : specifier.slice(alias.length + 1);
       const base = subpath
-        ? `${meta.pkgPath}/src/${subpath.replace(/\.js$/, "")}`
+        ? `${meta.pkgPath}/src/${subpath.replace(/\.(?:js|ts|tsx)$/, "")}`
         : `${meta.pkgPath}/${meta.rootEntry}`;
       for (const cand of [`${base}.ts`, `${base}.tsx`]) {
         if (existsSync(join(repoRoot, cand))) return { targetPkg: meta.pkgPath, targetFile: cand };
@@ -220,7 +220,7 @@ function analyzeSourceFile(
       if (
         node.expression.kind === ts.SyntaxKind.ImportKeyword &&
         node.arguments.length === 1 &&
-        ts.isStringLiteral(node.arguments[0]!)
+        ts.isStringLiteralLike(node.arguments[0]!)
       ) {
         imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false, isStaticDecl: false });
         return;

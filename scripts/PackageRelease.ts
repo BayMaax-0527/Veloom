@@ -14,8 +14,10 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import {
   adapterEntry,
+  BINARY_ASSET_RE,
   checkContent,
   desktopAssets,
   iconFile,
@@ -34,7 +36,7 @@ import {
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = realpathSync(resolve(dirname(scriptPath), ".."));
 const RELEASE_BUNDLE_ID = "app.veloom.desktop";
-const BINARY_ASSET_RE = /\.(?:icns|png|ico|node|wasm|bin|pak|dat|dylib|dll|so)$/i;
+const MACOS_ENTITLEMENTS_REL = "apps/desktop/build/entitlements.mac.plist";
 
 export interface PackageReleaseOptions {
   target: ReleaseTarget;
@@ -47,7 +49,7 @@ export interface PackageReleaseOptions {
 export function parsePackageReleaseArgs(argv: string[]): PackageReleaseOptions {
   let target: ReleaseTarget = detectDefaultReleaseTarget();
   let arch: string = process.arch;
-  let outDir = resolve(repoRoot, "release", `${target}-${arch}`);
+  let explicitOutDir: string | null = null;
   let strict = false;
   let dryRun = false;
 
@@ -62,7 +64,7 @@ export function parsePackageReleaseArgs(argv: string[]): PackageReleaseOptions {
     } else if (arg === "--arch" && argv[i + 1]) {
       arch = argv[++i]!;
     } else if (arg === "--out" && argv[i + 1]) {
-      outDir = resolve(repoRoot, argv[++i]!);
+      explicitOutDir = resolve(repoRoot, argv[++i]!);
     } else if (arg === "--strict") {
       strict = true;
     } else if (arg === "--dry-run") {
@@ -70,6 +72,7 @@ export function parsePackageReleaseArgs(argv: string[]): PackageReleaseOptions {
     }
   }
 
+  const outDir = explicitOutDir ?? resolve(repoRoot, "release", `${target}-${arch}`);
   return { target, arch, outDir, strict, dryRun };
 }
 
@@ -167,13 +170,164 @@ function writeAppPayload(appDir: string, version: string, files: string[], targe
   const targetAdapter = join(appDir, adapterEntry);
   if (target === "windows") {
     const relAdapter = relative(binDir, targetAdapter).replaceAll("/", "\\");
-    writeFileSync(join(binDir, "codex-acp.cmd"), `@ECHO off\r\nnode "%~dp0\\${relAdapter}" %*\r\n`, "utf8");
+    // Prefer bundled Electron with ELECTRON_RUN_AS_NODE=1 so end-user machines do not need global node.exe
+    const cmdScript = [
+      "@ECHO off",
+      "SETLOCAL",
+      'SET "ELECTRON_RUN_AS_NODE=1"',
+      'IF EXIST "%~dp0..\\..\\..\\..\\electron.exe" (',
+      `  "%~dp0..\\..\\..\\..\\electron.exe" "%~dp0\\${relAdapter}" %*`,
+      ") ELSE (",
+      `  node "%~dp0\\${relAdapter}" %*`,
+      ")",
+      "",
+    ].join("\r\n");
+    writeFileSync(join(binDir, "codex-acp.cmd"), cmdScript, "utf8");
   } else {
     const linkPath = join(binDir, "codex-acp");
     if (!existsSync(linkPath)) {
       symlinkSync(relative(binDir, targetAdapter), linkPath);
     }
   }
+}
+
+function codesignMacTarget(
+  targetPath: string,
+  identity: string,
+  entitlementsPath?: string,
+  hardenedRuntime = false
+): void {
+  const args = ["--force"];
+  if (hardenedRuntime) {
+    args.push("--options", "runtime", "--timestamp");
+  } else {
+    args.push("--timestamp=none");
+  }
+  if (entitlementsPath) {
+    args.push("--entitlements", entitlementsPath);
+  }
+  args.push("--sign", identity, targetPath);
+  execFileSync("/usr/bin/codesign", args, { stdio: "pipe" });
+}
+
+function signMacosBundleInnerToOuter(
+  appBundle: string,
+  appDir: string,
+  identity: string,
+  entitlementsPath: string
+): void {
+  const hardened = identity !== "-";
+  // 1. Sign all native .node / .dylib binaries inside resources/app first
+  for (const file of walkFiles(appDir)) {
+    if (/\.(?:node|dylib)$/i.test(file)) {
+      codesignMacTarget(file, identity, undefined, hardened);
+    }
+  }
+  // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
+  const frameworksDir = join(appBundle, "Contents", "Frameworks");
+  if (existsSync(frameworksDir)) {
+    const entries = readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      const full = join(frameworksDir, entry.name);
+      if (entry.name.endsWith(".framework")) {
+        for (const inner of walkFiles(full)) {
+          if (
+            /\.(?:dylib|so)$/i.test(inner) ||
+            /\/(?:ShipIt|chrome_crashpad_handler|app_shim_loader)$/.test(inner)
+          ) {
+            codesignMacTarget(inner, identity, undefined, hardened);
+          }
+        }
+        codesignMacTarget(full, identity, undefined, hardened);
+      } else if (entry.name.endsWith(".app")) {
+        codesignMacTarget(full, identity, hardened ? entitlementsPath : undefined, hardened);
+      }
+    }
+  }
+  // 3. Sign outer app bundle with Hardened Runtime entitlements and verify
+  codesignMacTarget(appBundle, identity, hardened ? entitlementsPath : undefined, hardened);
+  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundle], { stdio: "pipe" });
+}
+
+async function notarizeMacosBundle(appBundle: string, outDir: string): Promise<boolean> {
+  const hasApiKey = Boolean(
+    process.env.APPLE_API_KEY?.trim() &&
+      process.env.APPLE_API_KEY_ID?.trim() &&
+      process.env.APPLE_API_ISSUER?.trim()
+  );
+  const hasAppleId = Boolean(
+    process.env.APPLE_ID?.trim() &&
+      process.env.APPLE_APP_SPECIFIC_PASSWORD?.trim() &&
+      process.env.APPLE_TEAM_ID?.trim()
+  );
+  if (!hasApiKey && !hasAppleId) return false;
+
+  const zipPath = join(outDir, "Veloom-notarize-upload.zip");
+  if (existsSync(zipPath)) await moveToSystemTrash(zipPath);
+  try {
+    execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", appBundle, zipPath], { stdio: "pipe" });
+    const submitArgs = ["notarytool", "submit", zipPath, "--wait"];
+    if (hasApiKey) {
+      submitArgs.push(
+        "--key",
+        process.env.APPLE_API_KEY!.trim(),
+        "--key-id",
+        process.env.APPLE_API_KEY_ID!.trim(),
+        "--issuer",
+        process.env.APPLE_API_ISSUER!.trim()
+      );
+    } else {
+      submitArgs.push(
+        "--apple-id",
+        process.env.APPLE_ID!.trim(),
+        "--password",
+        process.env.APPLE_APP_SPECIFIC_PASSWORD!.trim(),
+        "--team-id",
+        process.env.APPLE_TEAM_ID!.trim()
+      );
+    }
+    execFileSync("/usr/bin/xcrun", submitArgs, { stdio: "pipe", timeout: 1_200_000 });
+    execFileSync("/usr/bin/xcrun", ["stapler", "staple", appBundle], { stdio: "pipe" });
+    return true;
+  } finally {
+    if (existsSync(zipPath)) await moveToSystemTrash(zipPath).catch(() => {});
+  }
+}
+
+function signWindowsStage(stageDir: string, strict: boolean): string {
+  const exePath = join(stageDir, "electron.exe");
+  const pfx = process.env.WIN_CSC_LINK?.trim() || process.env.CSC_LINK?.trim();
+  const pw = process.env.WIN_CSC_KEY_PASSWORD?.trim() || process.env.CSC_KEY_PASSWORD?.trim();
+  if (!pfx || !pw) {
+    if (strict) {
+      throw new Error("Strict Windows signing requires WIN_CSC_LINK/CSC_LINK and password");
+    }
+    return "unsigned";
+  }
+  if (process.platform !== "win32" || !existsSync(exePath)) {
+    if (strict) throw new Error("Windows Authenticode signing requires running on win32 with electron.exe");
+    return "unsigned";
+  }
+  const timestampUrl = process.env.WIN_TIMESTAMP_URL?.trim() || "http://timestamp.digicert.com";
+  execFileSync(
+    "signtool.exe",
+    ["sign", "/fd", "SHA256", "/tr", timestampUrl, "/td", "SHA256", "/f", pfx, "/p", pw, exePath],
+    { stdio: "pipe" }
+  );
+  return "authenticode";
+}
+
+function signLinuxChecksums(checksumFile: string): string {
+  const gpgKey = process.env.GPG_SIGNING_KEY?.trim();
+  if (!gpgKey) return "unsigned";
+  execFileSync(
+    "gpg",
+    ["--batch", "--yes", "--armor", "--local-user", gpgKey, "--detach-sign", checksumFile],
+    { stdio: "pipe" }
+  );
+  return "gpg-detached";
 }
 
 export async function packageRelease(opts: PackageReleaseOptions) {
@@ -189,6 +343,27 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const version = preflight.version!;
   const electronRuntimeVersion = readValidatedElectronRuntimeVersion(repoRoot);
   const plan = await desktopAssets(repoRoot);
+  const entitlementsPath = resolve(repoRoot, MACOS_ENTITLEMENTS_REL);
+  const entitlementsPresent = existsSync(entitlementsPath);
+  const pdfjsCmapsCount = plan.files.filter((f) => f.startsWith("node_modules/pdfjs-dist/cmaps/")).length;
+  const pdfjsStandardFontsCount = plan.files.filter((f) =>
+    f.startsWith("node_modules/pdfjs-dist/standard_fonts/")
+  ).length;
+  const hasWinIcons = plan.files.includes("apps/desktop/assets/icons/icon.ico");
+  const hasCrossPlatformTrayIcons =
+    plan.files.includes("apps/desktop/assets/icons/tray-white.png") &&
+    plan.files.includes("apps/desktop/assets/icons/tray-dark.png");
+
+  if (pdfjsCmapsCount === 0 || pdfjsStandardFontsCount === 0) {
+    throw new Error("Packaged asset plan is missing pdfjs-dist cmaps or standard_fonts");
+  }
+  if (!hasWinIcons || !hasCrossPlatformTrayIcons) {
+    throw new Error("Packaged asset plan is missing Windows .ico or cross-platform tray icons");
+  }
+  if (opts.target === "macos" && !entitlementsPresent) {
+    throw new Error(`Missing required macOS entitlements file: ${MACOS_ENTITLEMENTS_REL}`);
+  }
+
   const plistProps = macosBundlePlistProps({
     bundleName: "Veloom",
     displayName: "Veloom",
@@ -220,6 +395,9 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       assets: plan.files.length,
       packages: plan.packages,
       uiAssets: plan.ui,
+      pdfjsCmapsCount,
+      pdfjsStandardFontsCount,
+      entitlementsPresent,
       secretScanFiles,
       secretScanPassed: true,
       runtimeModulesVerified: RUNTIME_VERIFICATION_MODULES.length,
@@ -229,6 +407,14 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     };
   }
 
+  const expectedHostPlatform =
+    opts.target === "macos" ? "darwin" : opts.target === "windows" ? "win32" : "linux";
+  if (process.platform !== expectedHostPlatform && process.env.VELOOM_ALLOW_CROSS_STAGE !== "1") {
+    throw new Error(
+      `Cannot stage ${opts.target} Electron bundle on ${process.platform} host (expected ${expectedHostPlatform})`
+    );
+  }
+
   const electronDist = join(repoRoot, "node_modules", "electron", "dist");
   if (!existsSync(electronDist)) {
     throw new Error(`Missing Electron runtime at ${electronDist}`);
@@ -236,10 +422,14 @@ export async function packageRelease(opts: PackageReleaseOptions) {
 
   mkdirSync(opts.outDir, { recursive: true });
   const stageDir = join(opts.outDir, `Veloom-${version}-${opts.target}-${opts.arch}`);
+  if (existsSync(stageDir)) {
+    await moveToSystemTrash(stageDir);
+  }
   mkdirSync(stageDir, { recursive: true });
 
   let appDir: string;
   let signedMode = "unsigned";
+  let notarized = false;
 
   if (opts.target === "macos") {
     const appBundle = join(stageDir, "Veloom.app");
@@ -251,14 +441,22 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       verifyRuntimeModuleResolution(appDir);
     }
 
-    const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "-";
-    signedMode = identity === "-" ? "ad-hoc" : "developer-id";
+    const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "";
+    if (!identity && opts.strict) {
+      throw new Error(
+        "Strict macOS release signing requires APPLE_SIGNING_IDENTITY (refusing silent ad-hoc '-' fallback)"
+      );
+    }
+    const effectiveIdentity = identity || "-";
+    signedMode = effectiveIdentity === "-" ? "ad-hoc" : "developer-id";
     if (process.platform === "darwin") {
-      const signArgs =
-        identity === "-"
-          ? ["--force", "--deep", "--timestamp=none", "--sign", "-", appBundle]
-          : ["--force", "--deep", "--options", "runtime", "--timestamp", "--sign", identity, appBundle];
-      execFileSync("/usr/bin/codesign", signArgs, { stdio: "pipe" });
+      signMacosBundleInnerToOuter(appBundle, appDir, effectiveIdentity, entitlementsPath);
+      if (effectiveIdentity !== "-") {
+        notarized = await notarizeMacosBundle(appBundle, opts.outDir);
+        if (opts.strict && !notarized) {
+          throw new Error("Strict macOS release requires notarization to succeed");
+        }
+      }
     }
   } else {
     cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
@@ -270,16 +468,22 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     if (targetMatchesHost && opts.arch === process.arch) {
       verifyRuntimeModuleResolution(appDir);
     }
+    if (opts.target === "windows") {
+      signedMode = signWindowsStage(stageDir, opts.strict);
+    }
   }
 
   const checksumDir = join(opts.outDir, "checksums");
   mkdirSync(checksumDir, { recursive: true });
   const stagedFiles = walkFiles(stageDir);
-  const checksumLines = stagedFiles
-    .slice(0, 5000)
-    .map((file) => `${sha256File(file)}  ${relative(opts.outDir, file).replaceAll("\\", "/")}`);
+  const checksumLines = stagedFiles.map(
+    (file) => `${sha256File(file)}  ${relative(opts.outDir, file).replaceAll("\\", "/")}`
+  );
   const checksumFile = join(checksumDir, `sha256-${opts.target}-${opts.arch}.txt`);
   writeFileSync(checksumFile, `${checksumLines.join("\n")}\n`, "utf8");
+  if (opts.target === "linux") {
+    signedMode = signLinuxChecksums(checksumFile);
+  }
 
   const manifestFile = join(opts.outDir, `manifest-${opts.target}-${opts.arch}.json`);
   const summary = {
@@ -291,6 +495,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     electronVersion: preflight.electronVersion,
     electronRuntimeVersion,
     signedMode,
+    notarized,
     notarizationReady: preflight.notarizationReady,
     stageDir,
     checksumFile,

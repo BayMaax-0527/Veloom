@@ -38,9 +38,13 @@ import type {
 import type { MemoryInput } from "../../../packages/shared/src/LoomMemoryTypes.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { routeReceipt } from "./CoreRoutes.js";
-import { inspectConnectorReads } from "./CoreConnectors.js";
 import { DesktopDelivery } from "./CoreDelivery.js";
 import { isLegacyProposalValid, notifyLegacyBrief, projectLegacyCoreState } from "./DesktopLoomLegacy.js";
+import {
+  configureDesktopLoomScope,
+  inspectDesktopLoomConnector,
+  resolveDesktopLoomAccess,
+} from "./DesktopLoomScopeOps.js";
 import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { captureConnectorVersions } from "./ConnectorCapture.js";
@@ -48,14 +52,7 @@ import { nextWake, nextAlarm } from "@veloom/context-loom/lite/LoomSchedule";
 import { interruptTemporaryMail, nextTemporaryWake } from "./LiteTemporaryScope.js";
 import { LoomRunQueue, resolveRunFocus } from "./LoomRunQueue.js";
 import { CoreContinuity } from "./CoreContinuity.js";
-import {
-  allowClearedSource,
-  approvedTool,
-  checkRetainedSources,
-  preserveChoices,
-  reviewAutomation,
-  removeSource,
-} from "./CoreScope.js";
+import { allowClearedSource, removeSource } from "./CoreScope.js";
 import { ActionDelivery } from "./ActionDelivery.js";
 import { loomQuery } from "./LiteTools.js";
 import { LiteAssistant } from "./LiteAssistant.js";
@@ -430,59 +427,42 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return pending;
   }
 
-  private async resolveAccess(): Promise<Access> {
-    const previous = await this.client.call("auth");
-    const access = await findAccess(this.rt, previous.selection, previous.revision, false, previous);
-    if (
-      hash(previous.bindings) !== hash(access.auth.bindings) ||
-      (previous.engine &&
-        (previous.engine !== access.auth.engine || hash(previous.models) !== hash(access.auth.models)))
-    ) {
-      this.current?.close();
-      access.auth = await this.client.call("authorize", access.auth, previous.revision);
-      access.options.revision = access.auth.revision;
-      // Resolving a document may be the first time we discover a moved directory or replaced account.
-      // Discard stale titles before refreshing the tray and invalidate other mounted readers as well.
-      this.cachedActions = this.cachedActions.filter((a) => a.origin === "user");
-      this.glossaryTerms = [];
-      this.notify("source-changed");
-    } else access.auth = previous;
-    this.readerIds = new Set(access.auth.selection.readers?.map((r) => r.provider));
-    return { ...access, exportOrigins: this.exportOrigins };
+  private resolveAccess(): Promise<Access> {
+    return resolveDesktopLoomAccess({
+      rt: this.rt,
+      client: this.client,
+      exportOrigins: this.exportOrigins,
+      onBindingsChanged: () => {
+        this.current?.close();
+        this.cachedActions = this.cachedActions.filter((a) => a.origin === "user");
+        this.glossaryTerms = [];
+        this.notify("source-changed");
+      },
+      onReaderIds: (ids) => {
+        this.readerIds = ids;
+      },
+    });
   }
 
   async configure(input: CoreSelection, revision: number, approvedPlan?: string) {
-    // Read the previously displayed selection without writing an intermediate scope. Compare and
-    // commit once below. A concurrent settings or identity change still invalidates this revision.
-    invalidateCoreExports(this.rt);
-    const existing = await this.client.call("auth");
-    check(existing.revision === revision, "授权范围已经变化，请重新打开设置");
-    const before = await findAccess(this.rt, existing.selection, revision, false, existing);
-    check(before.enabled, "脉络已停用");
-    let access = await findAccess(this.rt, input, revision, true);
-    const previous = new Set(before.options.selection.connectors?.map(approvedTool));
-    for (const grant of access.auth.selection.connectors ?? []) {
-      const approved = approvedTool(grant);
-      check(
-        previous.has(approved) || (this.inspectionGrants.get(approved) ?? 0) > Date.now(),
-        "请先在前台核对该插件与账户的只读权限"
-      );
-    }
-    checkRetainedSources(existing, before, input);
-    const preserved = preserveChoices(before.options, input, access.options);
-    if (hash(preserved) !== hash(input)) access = await findAccess(this.rt, preserved, revision, true);
-    reviewAutomation(before, access, approvedPlan);
-    this.continuity.interrupt();
-    const auth = await this.client.call("authorize", access.auth, revision);
-    if (auth.revision !== revision) {
-      this.inspection?.abort();
-      this.inspectionGrants.clear();
-      this.captureIndex.clear();
-      this.epoch++;
-      this.glossaryTerms = [];
-      this.delivery?.reconfigure(this.assistant?.store, existing, auth);
-      this.current?.close();
-    }
+    await configureDesktopLoomScope({
+      rt: this.rt,
+      client: this.client,
+      input,
+      revision,
+      approvedPlan,
+      inspectionGrants: this.inspectionGrants,
+      onBeforeCommit: () => this.continuity.interrupt(),
+      onRevisionChanged: (existing, auth) => {
+        this.inspection?.abort();
+        this.inspectionGrants.clear();
+        this.captureIndex.clear();
+        this.epoch++;
+        this.glossaryTerms = [];
+        this.delivery?.reconfigure(this.assistant?.store, existing, auth);
+        this.current?.close();
+      },
+    });
     await this.changed("selection");
   }
 
@@ -775,30 +755,17 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     }
   }
 
-  async inspectConnector(instance: string) {
-    const access = await this.access();
-    check(
-      access.enabled && access.options.connectors?.some((o) => o.inspect && o.instance === instance),
-      "该插件没有可核对的读取声明"
-    );
-    check(!this.inspection, "请等待当前插件核对完成");
-    const controller = new AbortController();
-    this.inspection = controller;
-    try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
-      const result = await inspectConnectorReads(this.rt, instance, signal);
-      signal.throwIfAborted();
-      check((await this.access()).auth.revision === access.auth.revision, "读取范围已变化");
-      signal.throwIfAborted();
-      for (const [id, expires] of this.inspectionGrants)
-        if (expires <= Date.now()) this.inspectionGrants.delete(id);
-      for (const row of result)
-        if (row.grant && !row.unavailable)
-          this.inspectionGrants.set(approvedTool(row.grant), Date.now() + 15 * 60000);
-      return result;
-    } finally {
-      this.inspection = undefined;
-    }
+  inspectConnector(instance: string) {
+    return inspectDesktopLoomConnector({
+      rt: this.rt,
+      instance,
+      getAccess: () => this.access(),
+      setController: (ctrl) => {
+        this.inspection = ctrl;
+      },
+      hasActiveInspection: () => Boolean(this.inspection),
+      inspectionGrants: this.inspectionGrants,
+    });
   }
 
   run() {
