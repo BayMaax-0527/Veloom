@@ -173,6 +173,13 @@ CREATE TABLE IF NOT EXISTS agent_turns (
   execution_json    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS surface_states (
+  owner_id TEXT NOT NULL REFERENCES agent_turns(turn_id) ON DELETE CASCADE,
+  block_id TEXT NOT NULL, slot INTEGER NOT NULL, digest TEXT NOT NULL,
+  revision INTEGER NOT NULL, changes TEXT NOT NULL,
+  PRIMARY KEY(owner_id,block_id,slot)
+);
+
 CREATE INDEX IF NOT EXISTS idx_agent_turns_time ON agent_turns(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS work_cards (

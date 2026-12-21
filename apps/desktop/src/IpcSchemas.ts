@@ -1,3 +1,4 @@
+import { surfaceRequest, surfacePromotion } from "@veloom/shared/surface/SurfaceStorage.js";
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
@@ -795,6 +796,9 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:loomi:context": emptyTuple,
   "veloom:loomi:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
   "veloom:loomi:stop": z.tuple([boundedId]),
+  "veloom:surface:app": z.tuple([z.string().min(1).max(262144)]),
+  "veloom:surface:promote": z.tuple([surfacePromotion]),
+  "veloom:surface:state": z.tuple([surfaceRequest]),
   "veloom:loomi:chat": z.tuple([z.string().trim(), domainScopeEnum, popupForegroundOptions.optional()]),
   "veloom:loomi:createTodo": z.tuple([
     z.strictObject({

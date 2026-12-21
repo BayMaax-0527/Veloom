@@ -58,6 +58,11 @@ type TurnInput = {
   documentScopes: ReadonlyMap<string, DocumentScope>;
 };
 
+function surfaceGuide(skills: readonly { name: string }[]) {
+  return skills.some((skill) => skill.name === "veloom-intelligent-ui")
+    ? "简单回答用 Markdown，单图表用 veloom-chart。用户需要交互试算、筛选、比较或清单时，先读取 veloom-intelligent-ui 技能，再用顶层 veloom-ui JSON 代码块。仅需画布、动画等自由交互时使用自包含 veloom-app。面板无业务权限，禁止声称已操作。"
+    : "";
+}
 export async function openDirectWorkspace({
   rt,
   sessionId,
@@ -165,6 +170,8 @@ export async function openDirectWorkspace({
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
   }
   if (skillContext.prompt) systemParts.push(skillContext.prompt);
+  const guide = surfaceGuide(skillContext.skills);
+  if (guide) systemParts.push(guide);
 
   return { toolset, systemParts };
 }
@@ -268,7 +275,9 @@ export async function executeNative({
   if (customPrefix) {
     entry.customInstructionsInjected = true;
   }
-  const injectedLead = [customPrefix, skillContext?.prompt ?? ""].filter(Boolean).join("\n\n");
+  const injectedLead = [customPrefix, skillContext?.prompt ?? "", surfaceGuide(skillContext?.skills ?? [])]
+    .filter(Boolean)
+    .join("\n\n");
   const contentBlocks = await buildPromptBlocks(rt, {
     text: trimmed,
     assertInsideProject: instructions ? (path, root) => resolveProjectPath(root, path) : undefined,

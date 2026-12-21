@@ -1,0 +1,164 @@
+import { useState, useSyncExternalStore } from "react";
+import {
+  applySurfaceState,
+  surfaceSnapshot,
+  type SurfacePlan,
+  type SurfaceState,
+} from "@veloom/shared/surface/SurfaceProtocol.js";
+import type { SurfaceOwner, SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { tryGetVeloomClient } from "../../services/VeloomClient.js";
+
+export type SurfaceLocation = { owner: SurfaceOwner; slot: number };
+export interface SurfaceBridge {
+  location?: SurfaceLocation;
+  prefill?: (draft: string) => void | boolean;
+  draftKey?: string;
+  allowChatTodo?: boolean;
+  promote?: (title: string, domain: "work" | "personal") => Promise<boolean>;
+  domain?: "work" | "personal";
+}
+type Snapshot = {
+  state: SurfaceState;
+  status: "loading" | "ready" | "pending" | "failed";
+  canShare: boolean;
+};
+const sessions = new Map<string, SurfaceSession>();
+
+async function fingerprint(code: string) {
+  const bytes = new TextEncoder().encode(code);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+}
+
+class SurfaceSession {
+  private listeners = new Set<() => void>();
+  private snapshot: Snapshot;
+  private request?: SurfaceRequest;
+  private revision = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private writing = false;
+  private dirty = false;
+  private loading = false;
+  private readonly client = tryGetVeloomClient()?.surface;
+  constructor(
+    private key: string,
+    private plan: SurfacePlan,
+    private location?: SurfaceLocation
+  ) {
+    this.snapshot = { state: plan.source.state, status: location ? "loading" : "ready", canShare: !location };
+  }
+  current = () => this.snapshot;
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    if (this.location) {
+      sessions.set(this.key, this);
+      if (!this.loading && this.snapshot.status === "loading") void this.load();
+      window.addEventListener("pagehide", this.flush);
+    }
+    return () => {
+      this.listeners.delete(fn);
+      if (!this.listeners.size) {
+        window.removeEventListener("pagehide", this.flush);
+        this.flush();
+        this.release();
+      }
+    };
+  };
+  private release() {
+    if (!this.listeners.size && !this.writing && !this.dirty && sessions.get(this.key) === this)
+      sessions.delete(this.key);
+  }
+  private publish(patch: Partial<Snapshot>) {
+    this.snapshot = { ...this.snapshot, ...patch };
+    for (const fn of this.listeners) fn();
+  }
+  private async load() {
+    if (!this.location) return;
+    this.loading = true;
+    try {
+      if (!this.client) throw Error();
+      this.request = { ...this.location, digest: await fingerprint(JSON.stringify(this.plan.source)) };
+      const record = await this.client.state(this.request);
+      this.revision = record.revision;
+      this.publish({
+        state: applySurfaceState(this.plan, this.plan.source.state, record.changes),
+        status: "ready",
+        canShare: record.canShare,
+      });
+    } catch {
+      this.publish({ status: "failed", canShare: false });
+    } finally {
+      this.loading = false;
+      this.release();
+    }
+  }
+  async promoteChat(title: string, domain: "work" | "personal") {
+    if (!this.request || this.request.owner.kind !== "chat" || !this.client) return false;
+    return this.client.promote({ ...this.request, title, domain });
+  }
+  async allowShare() {
+    if (!this.location) return true;
+    if (!this.request || !this.client || !this.snapshot.canShare) return false;
+    try {
+      return (await this.client.state(this.request)).canShare;
+    } catch {
+      return false;
+    }
+  }
+  update = (changes?: SurfaceState) => {
+    if (this.snapshot.status === "loading") return;
+    const state = changes
+      ? applySurfaceState(this.plan, this.snapshot.state, changes)
+      : this.plan.source.state;
+    const persist =
+      this.location &&
+      this.snapshot.status !== "failed" &&
+      JSON.stringify(surfaceSnapshot(this.plan, state)) !==
+        JSON.stringify(surfaceSnapshot(this.plan, this.snapshot.state));
+    this.publish({ state, ...(persist ? { status: "pending" } : {}) });
+    if (persist) {
+      this.dirty = true;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(this.flush, 300);
+    }
+  };
+  private flush = () => {
+    clearTimeout(this.timer);
+    if (this.writing || !this.dirty || !this.request || !this.client) return;
+    this.dirty = false;
+    this.writing = true;
+    const changes = surfaceSnapshot(this.plan, this.snapshot.state);
+    void this.client
+      .state({ ...this.request, save: { changes, revision: this.revision } })
+      .then((result) => {
+        this.revision = result.revision;
+        this.publish({ status: this.dirty ? "pending" : "ready", canShare: result.canShare });
+      })
+      .catch(() => {
+        this.dirty = false;
+        this.publish({ status: "failed", canShare: false });
+      })
+      .finally(() => {
+        this.writing = false;
+        this.flush();
+        this.release();
+      });
+  };
+}
+export function useSurfaceSession(plan: SurfacePlan, location?: SurfaceLocation) {
+  // Panel is keyed by location and source, so a parent render keeps this subscription.
+  // Both views may mount in the same commit. Acquire at subscription time so
+  // abandoned renders do not populate the cache and the second view joins the first.
+  const [store] = useState(() => {
+    const key = JSON.stringify([location, plan.source]);
+    const fallback = new SurfaceSession(key, plan, location);
+    const get = () => sessions.get(key) ?? fallback;
+    return {
+      get,
+      subscribe: (fn: () => void) => get().subscribe(fn),
+      current: () => get().current(),
+    };
+  });
+  const snapshot = useSyncExternalStore(store.subscribe, store.current, store.current);
+  return { session: store.get(), ...snapshot };
+}

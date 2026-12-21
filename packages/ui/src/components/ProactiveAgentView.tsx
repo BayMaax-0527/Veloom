@@ -16,6 +16,7 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
+import { loomiSurface } from "./surface/LoomiSurface.js";
 import { MarkdownView } from "./MarkdownView.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import styles from "./ProactiveAgentView.module.css";
@@ -208,7 +209,15 @@ function Timeline({
                   <div className={styles.bubble}>{turn.text}</div>
                 ) : (
                   <div className={styles.bubble}>
-                    <MarkdownView passive content={turn.text} />
+                    <MarkdownView
+                      passive
+                      content={turn.text}
+                      surface={
+                        turn.role === "assistant_reply"
+                          ? loomiSurface(agent, turn.id, turn.domain)
+                          : undefined
+                      }
+                    />
                   </div>
                 ))}
               {turn.role === "user" && !!turn.attachments?.length && (

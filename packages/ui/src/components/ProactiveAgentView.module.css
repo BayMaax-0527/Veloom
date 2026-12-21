@@ -93,7 +93,7 @@
     corner-shape: round;
     overflow-x: auto;
   }
-  .turn .bubble:has(pre, table) {
+  .turn .bubble:has(pre, table, [data-veloom-surface], [data-chart-type]) {
     width: 100%;
     max-width: 100%;
   }

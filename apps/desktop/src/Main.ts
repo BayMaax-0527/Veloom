@@ -45,6 +45,7 @@ import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
+import { registerSurfaceIpc } from "./SurfaceIpc.js";
 import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
 
 registerVeloomMediaSchemePrivileges();
@@ -75,7 +76,8 @@ function registerIpcHandlers(): void {
   registerLoomSchedulesIpc(rt);
   registerSettingsSystemIpc(rt);
   registerSpeechIpc(rt);
-  registerLoomiPopup(rt);
+  const setPopupReply = registerSurfaceIpc(rt);
+  registerLoomiPopup(rt, setPopupReply);
 }
 
 const primaryInstance = app.requestSingleInstanceLock();
@@ -265,6 +267,22 @@ async function openInteractive() {
               await lite({op:"update",workId:manual.id,revision:manual.revision,progress:"done"});
               const updated = await lite({op:"view"});
               const ipcAgentOk = updated.work.some(w => w.id === manual.id && w.progress==="done" && w.revision===manual.revision+1);
+              const appFrame = document.createElement("iframe");
+              appFrame.sandbox="allow-scripts";
+              appFrame.hidden=true;
+              const appReply=new Promise(resolve=>{
+                const listener=event=>{
+                  if(event.source!==appFrame.contentWindow || event.data?.type!=="surface_probe")return;
+                  window.removeEventListener("message",listener);
+                  resolve(event.origin==="null" && event.data.ok===true);
+                };
+                window.addEventListener("message",listener);
+                setTimeout(()=>resolve(false),3500);
+              });
+              appFrame.src=await window.veloom.surface.app('<script>let isolated=false;try{void parent.document}catch{isolated=true}let noStorage=false;try{void localStorage}catch{noStorage=true}parent.postMessage({type:"surface_probe",ok:isolated&&noStorage&&!window.veloom&&!window.require&&!!window.veloomApp},"*")</script>');
+              document.body.append(appFrame);
+              const appIsolated=await appReply;
+              appFrame.remove();
               const segProbe = document.createElement("button");
               segProbe.className = "vl-segmented-tab";
               segProbe.textContent = "Probe";
@@ -310,7 +328,7 @@ async function openInteractive() {
               return {
                 rootMounted: rootChildren > 0,
                 rootChildren,
-                sandboxIsolated,
+                sandboxIsolated,appIsolated,
                 ipcProjectsOk: Array.isArray(projects),ipcAgentOk,
                 ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
                 ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),

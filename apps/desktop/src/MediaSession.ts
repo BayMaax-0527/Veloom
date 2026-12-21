@@ -43,6 +43,7 @@ export function isAllowedGuestUrl(rawUrl: string): boolean {
 
 export function registerVeloomMediaSchemePrivileges(): void {
   protocol.registerSchemesAsPrivileged([
+    { scheme: "veloom-app", privileges: { standard: true, secure: true } },
     {
       scheme: "veloom-media",
       privileges: {

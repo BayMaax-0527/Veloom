@@ -1,3 +1,5 @@
+import { SurfaceEntry } from "./surface/SurfaceEntry.js";
+import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, Eye } from "lucide-react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
@@ -8,6 +10,7 @@ import chartStyles from "./charts/VeloomChartCard.module.css";
 
 export function ArtifactPreviewTab({
   lang,
+  location,
   code,
   title,
   active,
@@ -15,6 +18,7 @@ export function ArtifactPreviewTab({
   onSendToChat,
 }: {
   lang: ArtifactPreviewLang;
+  location?: SurfaceLocation;
   code: string;
   title: string;
   active: boolean;
@@ -23,12 +27,13 @@ export function ArtifactPreviewTab({
 }) {
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const isChart = lang === "veloom-chart";
+  const surface = lang === "veloom-ui" || lang === "veloom-app";
   const badgeText = isChart ? "CHART" : lang.toUpperCase();
   const chartParsed = useMemo(() => (isChart ? tryPrepareVeloomChart(code) : null), [isChart, code]);
 
   useEffect(() => {
     if (!onRegisterSendAction) return;
-    if (active && onSendToChat) {
+    if (active && onSendToChat && !surface) {
       onRegisterSendAction(() => {
         const label = isChart ? "数据图表" : `${lang.toUpperCase()} 原型`;
         onSendToChat(
@@ -42,7 +47,7 @@ export function ArtifactPreviewTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat]);
+  }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat, surface]);
 
   const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
 
@@ -85,6 +90,12 @@ export function ArtifactPreviewTab({
           >
             {code}
           </pre>
+        ) : surface ? (
+          <div className={chartStyles.canvasStage}>
+            <div className={chartStyles.canvasInner}>
+              <SurfaceEntry kind={lang} code={code} bridge={{ location }} active={active} />
+            </div>
+          </div>
         ) : isChart && chartParsed ? (
           <div className={chartStyles.canvasStage}>
             <div className={chartStyles.canvasInner}>
@@ -129,7 +140,7 @@ export function ArtifactPreviewTab({
             {badgeText} · {mode === "source" ? "源码视图" : "可视化预览"}
           </span>
         </span>
-        <span className="vl-viewer-statusbar-right">只读预览</span>
+        <span className="vl-viewer-statusbar-right">{surface ? "本地交互" : "只读预览"}</span>
       </footer>
     </div>
   );

@@ -13,6 +13,7 @@ import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
+import { loomiSurface } from "./surface/LoomiSurface.js";
 import { MarkdownView } from "./MarkdownView.js";
 import common from "./ProactiveAgentView.module.css";
 import { LoomiAvatar } from "./LoomiAvatar.js";
@@ -446,7 +447,15 @@ export function LoomiDialog() {
             {reply?.text && (
               <div className={common.turn} aria-label={`${loomiName} 回复`}>
                 <div className={common.bubble}>
-                  <MarkdownView passive content={reply.text} />
+                  <MarkdownView
+                    passive
+                    content={reply.text}
+                    surface={
+                      reply.turnId && reply.domain
+                        ? loomiSurface(agent, reply.turnId, reply.domain)
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             )}

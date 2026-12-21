@@ -1,3 +1,4 @@
+import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { selectFiles } from "./LoomiFiles.js";
 import type { Dirent } from "node:fs";
@@ -39,7 +40,10 @@ async function collectPopupProjectFiles(
   return out;
 }
 
-export function registerLoomiPopup(rt: MainRuntime) {
+export function registerLoomiPopup(
+  rt: MainRuntime,
+  setPopupReply: (sender: Electron.WebContents, id: string) => void
+) {
   registerTypedIpc(rt, "veloom:loomi:drop", (event, paths) => selectFiles(event.sender, paths), {
     scope: "main-or-loomi",
   });
@@ -160,7 +164,8 @@ export function registerLoomiPopup(rt: MainRuntime) {
                     : "在主窗口查看记忆与依据",
           }
         : undefined;
-      return { text: reply.text, risk, ...(target ? { target } : {}) };
+      setPopupReply(_event.sender, reply.id);
+      return { text: reply.text, turnId: reply.id, domain, risk, ...(target ? { target } : {}) };
     },
     { scope: "loomi-only" }
   );
@@ -274,6 +279,7 @@ function createPopup(rt: MainRuntime) {
     },
   });
   rt.loomiPopup = win;
+  guardSurfaceNavigation(win.webContents);
   if (process.platform === "darwin") {
     win.setAlwaysOnTop(true, "floating");
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

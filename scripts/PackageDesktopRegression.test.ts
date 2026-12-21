@@ -73,14 +73,24 @@ test("packaged roots cover Office, MCP, bundled connectors and their skills", ()
   assert.ok(desktopEntries.includes("dist/desktop/cua-proxy.js"));
   assert.ok(desktopEntries.includes("dist/desktop/cua-observer.mjs"));
   assert.ok(desktopEntries.includes("dist/workspace-mcp/relay.js"));
-  const existing = bundledPlugins.filter((file) => !file.startsWith("plugins/templates/charts/"));
-  assert.equal(existing.filter((file) => file.endsWith("/plugin.json")).length, 8);
-  assert.deepEqual(bundledPlugins.filter((file) => !existing.includes(file)).sort(), [
-    "plugins/templates/charts/mcp/ChartsMcpServer.mjs",
-    "plugins/templates/charts/mcp/ChartsMcpValidator.mjs",
-    "plugins/templates/charts/plugin.json",
-    "plugins/templates/charts/skills/veloom-charts/SKILL.md",
+  const surface = bundledPlugins.filter((file) => file.startsWith("plugins/intelligent-ui/"));
+  assert.deepEqual(surface, [
+    "plugins/intelligent-ui/plugin.json",
+    "plugins/intelligent-ui/skills/veloom-intelligent-ui/SKILL.md",
   ]);
+  const existing = bundledPlugins.filter(
+    (file) => !file.startsWith("plugins/templates/charts/") && !surface.includes(file)
+  );
+  assert.equal(existing.filter((file) => file.endsWith("/plugin.json")).length, 8);
+  assert.deepEqual(
+    bundledPlugins.filter((file) => !existing.includes(file) && !surface.includes(file)).sort(),
+    [
+      "plugins/templates/charts/mcp/ChartsMcpServer.mjs",
+      "plugins/templates/charts/mcp/ChartsMcpValidator.mjs",
+      "plugins/templates/charts/plugin.json",
+      "plugins/templates/charts/skills/veloom-charts/SKILL.md",
+    ]
+  );
   assert.equal(existing.filter((file) => file.endsWith("/SKILL.md")).length, 6);
   for (const file of bundledPlugins) assert.ok(existsSync(requireFile(root, file)));
   for (const file of ["../package.json", "/etc/hosts", ".git/config", "plugins", "dist/../package.json"]) {

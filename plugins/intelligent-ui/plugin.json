@@ -1,0 +1,10 @@
+{
+  "id": "veloom.tool.surface",
+  "name": "Veloom 交互面板",
+  "version": "1.0.0",
+  "description": "在回复中生成可调整的图表、试算工具、方案比较和交互清单。",
+  "category": "workspace",
+  "defaultEnabled": true,
+  "engineScope": "all",
+  "skills": ["skills/veloom-intelligent-ui"]
+}

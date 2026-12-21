@@ -1,3 +1,5 @@
+import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
+import { surfaceRecord } from "./SurfaceStorage.js";
 import { dialog } from "electron";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
 import type {
@@ -604,6 +606,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   }
   async actions() {
     return (await this.project()).actions;
+  }
+  async surface(request: SurfaceRequest) {
+    const access = await this.access();
+    if (!this.assistant || this.closing || !access.enabled) throw Error("脉络不可用");
+    return surfaceRecord(this.assistant.store.db, request, "loomi");
   }
   async searchLite(query: string) {
     if (!this.assistant || this.closing) return [];

@@ -1,13 +1,21 @@
+import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import type { FileEntry, SearchLocation } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
-export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart";
+export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart" | "veloom-ui" | "veloom-app";
+export type PreviewArtifact = (
+  lang: ArtifactPreviewLang,
+  code: string,
+  title?: string,
+  location?: SurfaceLocation
+) => void;
 
 export interface ArtifactPreviewRequest {
   lang: ArtifactPreviewLang;
   code: string;
   title?: string;
   seq: number;
+  location?: SurfaceLocation;
 }
 
 export type RightTabItem =
@@ -54,6 +62,7 @@ export type RightTabItem =
   | {
       id: string;
       kind: "artifact";
+      location?: SurfaceLocation;
       lang: ArtifactPreviewLang;
       code: string;
       title: string;

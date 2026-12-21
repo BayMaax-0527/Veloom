@@ -305,6 +305,16 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.schedules
     ),
+    surface: makeNamespaceProxy<VeloomApi["surface"]>(
+      {
+        state: async (r) => ({
+          revision: r.save ? r.save.revision + 1 : 0,
+          changes: r.save?.changes ?? {},
+          canShare: true,
+        }),
+      },
+      overrides.surface
+    ),
     sessions: makeNamespaceProxy<VeloomApi["sessions"]>(
       {
         list: async () => [],

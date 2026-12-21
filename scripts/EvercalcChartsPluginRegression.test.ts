@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parseSurfaceSpec, resolveWidget } from "../packages/shared/src/surface/SurfaceProtocol.js";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -377,6 +378,14 @@ test("All 18 Airy Modern chart types render valid light & dark SVG scenes with h
   for (const { label, input } of fixtures) {
     const block = prepareVeloomChartBlock(input);
     coveredTypes.add(block.definition.type);
+    const plan = parseSurfaceSpec(
+      JSON.stringify({ root: "chart", elements: { chart: { type: "VeloomChart", props: { block: input } } } })
+    );
+    const widget = resolveWidget(plan.source.elements.chart!, plan.source.state);
+    assert.ok(widget?.type === "VeloomChart" && "block" in widget.props, label);
+    const surface = prepareVeloomChartBlock(widget.props.block);
+    assert.deepEqual(surface.data.rows, block.data.rows, label);
+    assert.deepEqual(surface.definition, block.definition, label);
 
     for (const scheme of ["light", "dark"] as const) {
       const scene = renderVeloomChartScene(block, { scheme, width: 640 });

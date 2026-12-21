@@ -1,3 +1,6 @@
+import type { SurfaceBridge } from "./surface/SurfaceSession.js";
+import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Eye } from "lucide-react";
 import type {
@@ -30,6 +33,8 @@ import {
   parseRichMarkdownAst,
   resolveDocumentImagePreviewUrl,
 } from "./markdown/RichFormatting.js";
+// Keep the lazy Surface entry after RichFormatting so Rolldown shares the editor chunk.
+import { SurfaceEntry } from "./surface/SurfaceEntry.js";
 
 interface MarkdownViewProps extends RenderContext {
   content: string;
@@ -38,6 +43,8 @@ interface MarkdownViewProps extends RenderContext {
 }
 
 interface RenderContext {
+  surface?: SurfaceBridge & { owner?: SurfaceOwner; allowApp?: boolean };
+  sourceLines?: string[];
   /** Quoted material can use formatting but must not open files or load resources. */
   passive?: boolean;
   isStreaming?: boolean;
@@ -46,7 +53,7 @@ interface RenderContext {
   projectRoot?: string;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
+  onPreviewArtifact?: PreviewArtifact;
 }
 
 function CodeBlock({
@@ -58,7 +65,7 @@ function CodeBlock({
   code: string;
   lang?: string;
   isStreaming?: boolean;
-  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
+  onPreviewArtifact?: PreviewArtifact;
 }) {
   const [copied, setCopied] = useState(false);
   const lowerLang = (lang || "").trim().toLowerCase();
@@ -433,7 +440,36 @@ function renderBlockNodes(nodes: Nodes[], keyPrefix: string, ctx: RenderContext)
         return <blockquote key={key}>{renderBlockNodes(node.children as Nodes[], key, ctx)}</blockquote>;
       case "code": {
         const c = node as MdastCode;
-        if (ctx.passive)
+        const lang = c.lang?.toLowerCase();
+        const surface = keyPrefix === "md" ? ctx.surface : undefined;
+        const allowChart =
+          surface && (lang === VELOOM_CHART_FENCE_LANG || lang === EVERCALC_COMPAT_FENCE_LANG);
+        if (surface && (lang === "veloom-ui" || (lang === "veloom-app" && surface.allowApp))) {
+          const start = c.position?.start.line ?? 0;
+          const end = c.position?.end.line ?? 0;
+          const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
+          const close = ctx.sourceLines?.[end - 1]?.trim() ?? "";
+          const complete =
+            open && end > start && close.length >= open.length && close === open[0].repeat(close.length);
+          if (ctx.isStreaming || complete) {
+            const location = surface.owner ? { owner: surface.owner, slot: idx } : undefined;
+            return (
+              <SurfaceEntry
+                key={key}
+                kind={lang}
+                code={c.value}
+                pending={!!ctx.isStreaming}
+                bridge={{ ...surface, location }}
+                expand={
+                  ctx.onPreviewArtifact
+                    ? (title) => ctx.onPreviewArtifact?.(lang, c.value, title, location)
+                    : undefined
+                }
+              />
+            );
+          }
+        }
+        if (ctx.passive && !allowChart)
           return (
             <pre key={key}>
               <code>{c.value}</code>
@@ -611,16 +647,26 @@ export function separateCompactTables(source: string): string {
 }
 
 export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: string }) {
+  const hasSurface = !!ctx.surface;
   const nodes = useMemo(() => {
     try {
       const raw = content || "";
       const prepared = ctx.trackSourcePositions ? raw : separateCompactTables(raw);
-      return parseRichMarkdownAst(prepared).children as Nodes[];
+      return {
+        blocks: parseRichMarkdownAst(prepared).children as Nodes[],
+        sourceLines: hasSurface ? prepared.split(/\r?\n/) : undefined,
+      };
     } catch {
-      return [];
+      return { blocks: [], sourceLines: undefined };
     }
-  }, [content, ctx.trackSourcePositions]);
-  return <>{nodes.length ? renderBlockNodes(nodes, "md", ctx) : content}</>;
+  }, [content, ctx.trackSourcePositions, hasSurface]);
+  return (
+    <>
+      {nodes.blocks.length
+        ? renderBlockNodes(nodes.blocks, "md", { ...ctx, sourceLines: nodes.sourceLines })
+        : content}
+    </>
+  );
 }
 
 export function MarkdownView({ className = "", trailingCursor = false, ...props }: MarkdownViewProps) {

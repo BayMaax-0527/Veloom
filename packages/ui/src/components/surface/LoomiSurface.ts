@@ -1,0 +1,31 @@
+import type { AgentController } from "../../app/UseProactiveAgent.js";
+import type { LiteDomain } from "@veloom/shared/LoomLite.js";
+
+export function loomiSurface(
+  agent: Pick<AgentController, "read" | "edit" | "chatKey" | "create" | "setMode" | "setError"> & {
+    focusedDomain?: LiteDomain;
+  },
+  turnId: string,
+  domain: LiteDomain
+) {
+  return {
+    owner: { kind: "loomi" as const, turnId, domain },
+    domain,
+    draftKey: agent.chatKey,
+    allowApp: true,
+    prefill: (text: string) => {
+      const draft = agent.read(agent.chatKey);
+      if (
+        (agent.focusedDomain && agent.focusedDomain !== domain) ||
+        (draft.domain && draft.domain !== domain && (draft.text || draft.attachments.length))
+      ) {
+        agent.setError("请先切回这条回复所属的范围，避免混用工作和个人内容。");
+        return false;
+      }
+      agent.setMode("chat");
+      agent.edit(agent.chatKey, (d) => ({ text: d.text ? d.text + "\n" + text : text, domain }));
+      requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+    },
+    promote: (title: string) => agent.create(title, domain, []),
+  };
+}

@@ -221,6 +221,17 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onOpenWebUrl={handleOpenWebUrl}
         onOpenInSpace={nav.openSpaceFile}
         onPreviewArtifact={handlePreviewArtifact}
+        surface={{
+          draftKey: inline ? app.quickDraftScopeKey : app.draftScopeKey,
+          prefill: (text) => {
+            if (app.activeSessionRef.current !== activeSession?.id) return false;
+            (inline ? app.setQuickInput : app.setInput)((prev) => (prev ? prev + "\n" + text : text));
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+            );
+          },
+          allowChatTodo: loom.loomEnabled,
+        }}
         onRegenerate={(id) => void actions.handleRegenerate(id)}
         onEditResend={actions.handleEditResend}
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}

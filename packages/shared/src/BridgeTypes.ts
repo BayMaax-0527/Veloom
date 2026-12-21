@@ -67,6 +67,13 @@ import type {
 } from "./WorkspaceTypes.js";
 
 export interface VeloomApi {
+  surface: {
+    app: (html: string) => Promise<string>;
+    promote: (input: import("./surface/SurfaceStorage.js").SurfacePromotion) => Promise<boolean>;
+    state: (
+      request: import("./surface/SurfaceStorage.js").SurfaceRequest
+    ) => Promise<import("./surface/SurfaceStorage.js").SurfaceRecord>;
+  };
   providers: {
     list: () => Promise<ProviderInfo[]>;
     getConfig: (
@@ -575,6 +582,8 @@ export interface VeloomApi {
     ) => Promise<{
       text: string;
       risk?: string;
+      turnId?: string;
+      domain?: "work" | "personal";
       target?: {
         cardId?: string;
         workId?: string;

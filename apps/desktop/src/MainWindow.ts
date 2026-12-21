@@ -1,3 +1,4 @@
+import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { basename, join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
@@ -401,6 +402,7 @@ export function ensureTray(rt: MainRuntime): void {
 }
 
 export function registerMediaProtocol(rt: MainRuntime): void {
+  installSurfaceSandbox();
   registerVeloomMediaProtocol({
     registeredRoot: (projectRoot) => registeredRoot(rt, projectRoot),
     assertInsideProject: (targetPath, projectRoot, allowMissing) =>
@@ -493,6 +495,7 @@ export function createWindow(rt: MainRuntime): void {
   });
 
   const createdWin = rt.mainWindow;
+  guardSurfaceNavigation(createdWin.webContents);
   createdWin.on("closed", () => {
     stopActiveFileWatcher(rt);
     if (rt.mainWindow === createdWin) rt.mainWindow = null;

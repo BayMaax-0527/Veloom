@@ -32,6 +32,9 @@ type FnContract<TFn extends (...args: never[]) => unknown> = {
  * bridges to these channel entries so signature drift fails `typecheck` immediately.
  */
 export interface VeloomInvokeContractMap {
+  "veloom:surface:app": FnContract<VeloomApi["surface"]["app"]>;
+  "veloom:surface:promote": FnContract<VeloomApi["surface"]["promote"]>;
+  "veloom:surface:state": FnContract<VeloomApi["surface"]["state"]>;
   // Providers
   "veloom:providers:list": FnContract<VeloomApi["providers"]["list"]>;
   "veloom:providers:getConfig": FnContract<VeloomApi["providers"]["getConfig"]>;

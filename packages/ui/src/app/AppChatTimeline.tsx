@@ -1,3 +1,4 @@
+import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
 import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -54,7 +55,8 @@ export interface AppChatTimelineProps {
   onOpenLocalFile: (filePath: string, line?: number) => void;
   onOpenWebUrl: (url: string) => void;
   onOpenInSpace: (filePath: string) => void;
-  onPreviewArtifact: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
+  onPreviewArtifact: PreviewArtifact;
+  surface?: import("../components/surface/SurfaceSession.js").SurfaceBridge;
   onRegenerate: (messageId: string) => void;
   onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
   onForkFromMessage?: (messageId: string) => void;
@@ -434,6 +436,11 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               >
                 <MessageTimeline
                   blocks={getRenderableBlocks(m)}
+                  surface={
+                    m.role === "assistant" && m.sessionId === activeSession?.id
+                      ? { ...props.surface, messageId: m.id, sessionId: m.sessionId }
+                      : undefined
+                  }
                   providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
                   isLatest={idx === lastAssistantIdx && !activeLiveTurn}
                   projectRoot={activeProject?.path ?? null}
@@ -502,6 +509,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 <div className="msg-row">
                   <MessageTimeline
                     blocks={liveBlocks}
+                    surface={{}}
                     providerLabel={getProviderLabel(activeLiveTurn.providerId)}
                     isStreaming
                     isLatest

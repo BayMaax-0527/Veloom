@@ -121,6 +121,8 @@ const dynamicEntries = [
 export const bundledPlugins = [
   "connectors/calendar/plugin.json",
   "connectors/mail/plugin.json",
+  "intelligent-ui/plugin.json",
+  "intelligent-ui/skills/veloom-intelligent-ui/SKILL.md",
   "templates/charts/plugin.json",
   "templates/charts/skills/veloom-charts/SKILL.md",
   "templates/charts/mcp/ChartsMcpValidator.mjs",

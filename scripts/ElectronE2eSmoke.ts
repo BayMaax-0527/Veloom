@@ -16,6 +16,7 @@ interface DeepSmokeProbePayload {
   rootMounted: boolean;
   rootChildren: number;
   sandboxIsolated: boolean;
+  appIsolated: boolean;
   ipcProjectsOk: boolean;
   ipcAgentOk: boolean;
   ipcPreferencesOk: boolean;
@@ -87,6 +88,8 @@ async function main() {
     if (!probe.rootMounted) {
       throw new Error(`Renderer React #root failed to mount DOM nodes: ${JSON.stringify(probe)}`);
     }
+    if (!probe.appIsolated)
+      throw new Error("Surface AppBlock isolation/inline-script probe failed: " + JSON.stringify(probe));
     if (!probe.sandboxIsolated) {
       throw new Error(`Renderer contextIsolation / sandbox check failed: ${JSON.stringify(probe)}`);
     }

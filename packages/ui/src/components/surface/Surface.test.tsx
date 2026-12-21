@@ -1,0 +1,288 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ArtifactPreviewTab } from "../RightWorkbenchArtifacts.js";
+import { MarkdownView } from "../MarkdownView.js";
+import { createMockVeloomClient, resetVeloomClient, setVeloomClient } from "../../services/VeloomClient.js";
+import type { SurfaceRequest, SurfaceRecord } from "@veloom/shared/surface/SurfaceStorage.js";
+import { loomiSurface } from "./LoomiSurface.js";
+
+const owner = { kind: "chat" as const, sessionId: "chat", messageId: "reply", blockId: "text" };
+const panel = {
+  root: "card",
+  state: { amount: 100, done: [], secret: "" },
+  elements: {
+    card: {
+      type: "Card",
+      props: { title: "收益试算" },
+      children: ["input", "total", "chart", "tasks", "notes", "bad"],
+    },
+    input: { type: "Slider", props: { label: "本金", min: 10, max: 500, bind: "/amount" } },
+    total: { type: "Text", props: { content: { $math: ["multiply", 2, { $state: "/amount" }] } } },
+    chart: {
+      type: "VeloomChart",
+      props: {
+        title: "试算曲线",
+        chartType: "line",
+        seriesExpr: { $math: ["compoundSeries", { $state: "/amount" }, 3.5, 10] },
+      },
+    },
+    tasks: { type: "Checklist", props: { items: [{ id: "quote", label: "核实成本" }], bind: "/done" } },
+    notes: { type: "Input", props: { type: "text", bind: "/secret", label: "备注" } },
+    bad: { type: "Text", props: { html: "refuse" } },
+  },
+};
+const wrap = (spec: unknown) => "说明正文\n\n```veloom-ui\n" + JSON.stringify(spec) + "\n```\n\n末尾说明";
+const content = wrap(panel);
+
+afterEach(() => {
+  cleanup();
+  resetVeloomClient();
+});
+describe("Veloom Surface", () => {
+  it("isolates malformed nodes and only shares visible, non-text changes on an explicit action", async () => {
+    const prefill = vi.fn(),
+      preview = vi.fn();
+    const { container } = render(
+      <MarkdownView passive content={content} surface={{ prefill }} onPreviewArtifact={preview} />
+    );
+    const slider = await screen.findByRole("slider", { name: "本金" });
+    expect(screen.getByText("200")).toBeTruthy();
+    expect(screen.getByText("末尾说明")).toBeTruthy();
+    expect(screen.getByText(/Text 的参数/)).toBeTruthy();
+    const svg = () =>
+      container.querySelector('[data-chart-type="line"] svg[data-chart-scene],g[data-chart-scene]')
+        ?.innerHTML;
+    const original = svg();
+    expect(original).toBeTruthy();
+    fireEvent.change(slider, { target: { value: "180" } });
+    expect(screen.getByText("360")).toBeTruthy();
+    await waitFor(() => expect(svg()).not.toBe(original));
+    fireEvent.click(screen.getByLabelText("核实成本"));
+    fireEvent.change(screen.getByLabelText("备注"), { target: { value: "PRIVATE_TEXT" } });
+    expect(prefill).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("引用到草稿"));
+    await waitFor(() => expect(prefill).toHaveBeenCalledOnce());
+    expect(prefill.mock.calls[0][0]).toContain('"amount":180');
+    expect(prefill.mock.calls[0][0]).toContain("quote");
+    expect(prefill.mock.calls[0][0]).not.toContain("PRIVATE_TEXT");
+    fireEvent.click(screen.getByLabelText("在右栏打开面板"));
+    expect(preview).toHaveBeenCalledWith("veloom-ui", JSON.stringify(panel), "收益试算", undefined);
+    fireEvent.click(screen.getByLabelText("恢复初始值"));
+    expect(screen.getByText("200")).toBeTruthy();
+    expect((screen.getByLabelText("核实成本") as HTMLInputElement).checked).toBe(false);
+  });
+  it("refuses opt-out contexts, nested quotes and unfinished blocks", () => {
+    const { rerender } = render(<MarkdownView content={content} />);
+    expect(screen.queryByText("收益试算")).toBeNull();
+    expect(document.querySelector("pre")).toBeTruthy();
+    rerender(
+      <MarkdownView
+        passive
+        surface={{}}
+        content={content
+          .split("\n")
+          .map((x) => "> " + x)
+          .join("\n")}
+      />
+    );
+    expect(document.querySelector("blockquote pre")).toBeTruthy();
+    const partial = "```veloom-ui\n" + JSON.stringify(panel);
+    rerender(<MarkdownView passive surface={{}} content={partial} isStreaming />);
+    expect(screen.getByRole("status")).toBeTruthy();
+    rerender(<MarkdownView passive surface={{}} content={partial} />);
+    expect(document.querySelector("pre")).toBeTruthy();
+  });
+  it("flushes a pending save on unmount and reloads just this message; revocation suppresses sharing", async () => {
+    const records = new Map<string, SurfaceRecord>();
+    let canShare = true;
+    const state = vi.fn(async (r: SurfaceRequest) => {
+      const key = JSON.stringify(r.owner);
+      if (r.save) records.set(key, { ...r.save, revision: r.save.revision + 1, canShare });
+      return { ...(records.get(key) ?? { revision: 0, changes: {} }), canShare };
+    });
+    const prefill = vi.fn();
+    setVeloomClient(createMockVeloomClient({ surface: { state } }));
+    const el = <MarkdownView surface={{ owner, prefill }} content={content} />;
+    const a = render(el);
+    fireEvent.change(await screen.findByRole("slider"), { target: { value: "321" } });
+    fireEvent.change(screen.getByLabelText("备注"), { target: { value: "PRIVATE_TEXT" } });
+    a.unmount();
+    await waitFor(() => expect(records.size).toBe(1));
+    expect(JSON.stringify([...records])).not.toContain("PRIVATE_TEXT");
+    const b = render(
+      <MarkdownView surface={{ owner: { ...owner, messageId: "other" } }} content={content} />
+    );
+    expect(((await screen.findByRole("slider")) as HTMLInputElement).value).toBe("100");
+    b.rerender(el);
+    await waitFor(() => expect((screen.getByRole("slider") as HTMLInputElement).value).toBe("321"));
+    canShare = false;
+    fireEvent.click(screen.getByText("引用到草稿"));
+    await screen.findByText("当前面板仅可在本机使用");
+    expect(prefill).not.toHaveBeenCalled();
+  });
+  it("shares edits in both directions with the workbench and coalesces them into one save", async () => {
+    const state = vi.fn(async (r: SurfaceRequest) => ({
+      revision: r.save ? 1 : 0,
+      changes: r.save?.changes ?? {},
+      canShare: true,
+    }));
+    setVeloomClient(createMockVeloomClient({ surface: { state } }));
+    const preview = vi.fn();
+    const original = render(
+      <MarkdownView surface={{ owner }} content={content} onPreviewArtifact={preview} />
+    );
+    const first = (await screen.findByRole("slider")) as HTMLInputElement;
+    fireEvent.change(first, { target: { value: "170" } });
+    fireEvent.click(screen.getByLabelText("在右栏打开面板"));
+    const [lang, code, title, location] = preview.mock.calls[0]!;
+    expect(location).toEqual({ owner, slot: 1 });
+    const workbench = render(
+      <ArtifactPreviewTab active lang={lang} code={code} title={title} location={location} />
+    );
+    const second = screen.getAllByRole("slider")[1] as HTMLInputElement;
+    expect(second.value).toBe("170");
+    fireEvent.change(second, { target: { value: "230" } });
+    expect(first.value).toBe("230");
+    fireEvent.click(screen.getAllByLabelText("核实成本")[0]!);
+    expect((screen.getAllByLabelText("核实成本")[1] as HTMLInputElement).checked).toBe(true);
+    workbench.unmount();
+    original.rerender(<MarkdownView surface={{ owner: { ...owner } }} content={content} />);
+    expect(first.value).toBe("230");
+    await waitFor(() => expect(state).toHaveBeenCalledTimes(2));
+    expect(state.mock.calls[1]![0].save).toEqual({ revision: 0, changes: { amount: 230, done: ["quote"] } });
+  });
+  it("keeps volatile text out of task titles and chart actions, while allowing local display", async () => {
+    render(
+      <MarkdownView
+        surface={{ promote: vi.fn() }}
+        content={wrap({
+          root: "main",
+          state: { secret: "" },
+          elements: {
+            main: { type: "Stack", children: ["text", "display", "out"] },
+            text: { type: "Input", props: { label: "临时输入", bind: "/secret" } },
+            display: { type: "Text", props: { content: { $state: "/secret" } } },
+            out: { type: "LoomiEvent", props: { title: { $state: "/secret" }, time: "明天" } },
+          },
+        })}
+      />
+    );
+    fireEvent.change(await screen.findByLabelText("临时输入"), { target: { value: "PRIVATE" } });
+    expect(screen.getByText("PRIVATE")).toBeTruthy();
+    expect(screen.getByText(/LoomiEvent 的参数/)).toBeTruthy();
+    expect(screen.queryByText("转为 Loomi 待办")).toBeNull();
+  });
+  it("accepts empty intermediate numeric input and restores the last number on blur", async () => {
+    render(
+      <MarkdownView
+        surface={{}}
+        content={wrap({
+          root: "n",
+          state: { n: 22 },
+          elements: { n: { type: "Input", props: { label: "数值", type: "number", bind: "/n" } } },
+        })}
+      />
+    );
+    const input = (await screen.findByRole("spinbutton")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "-2.25" } });
+    expect(input.value).toBe("-2.25");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("-2.25");
+  });
+  it("renders tabs and locally switches their content", async () => {
+    render(
+      <MarkdownView
+        surface={{}}
+        content={wrap({
+          root: "panel",
+          state: { plan: "a" },
+          elements: {
+            panel: { type: "Card", props: { title: "方案比较" }, children: ["choose", "result"] },
+            choose: {
+              type: "Tabs",
+              props: {
+                items: [
+                  { id: "a", label: "月付" },
+                  { id: "b", label: "年付" },
+                ],
+                bind: "/plan",
+              },
+              children: ["a", "b"],
+            },
+            a: { type: "Text", props: { content: "每月 30 元，可随时取消" } },
+            b: { type: "Text", props: { content: "全年 288 元，每月折合 24 元" } },
+            result: { type: "Callout", props: { body: "按使用周期选择，切换不会购买。" } },
+          },
+        })}
+      />
+    );
+    expect(await screen.findByText(/每月 30/)).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "年付" }), { button: 0 });
+    expect(await screen.findByText(/全年 288/)).toBeTruthy();
+  });
+  it("rejects fake receipts, exposes no business authority and requires a destination for promotion", async () => {
+    const promote = vi.fn(async () => true);
+    const draft = {
+      root: "todo",
+      state: { ok: false },
+      elements: { todo: { type: "LoomiTodo", props: { bind: "/ok", title: "跟进报价" } } },
+    };
+    const { rerender } = render(
+      <MarkdownView surface={{ promote }} content={wrap({ ...draft, verified: true })} />
+    );
+    expect(await screen.findByText(/不能声明宿主/)).toBeTruthy();
+    rerender(<MarkdownView surface={{ promote }} content={wrap(draft)} />);
+    fireEvent.click(await screen.findByText("本地标记完成"));
+    fireEvent.click(screen.getByText("转为 Loomi 待办"));
+    expect(promote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("个人"));
+    await screen.findByText("已添加到 Loomi 待办");
+    expect(promote).toHaveBeenCalledWith("跟进报价", "personal");
+  });
+  it("does not merge an unrelated personal draft with work data", () => {
+    const edit = vi.fn(),
+      setError = vi.fn();
+    const bridge = loomiSurface(
+      {
+        edit,
+        setError,
+        chatKey: "chat",
+        setMode: vi.fn(),
+        create: vi.fn(),
+        read: () => ({ domain: "personal", text: "旧草稿", attachments: [], copies: {} }),
+      },
+      "a",
+      "work"
+    );
+    expect(bridge.prefill("工作内容")).toBe(false);
+    expect(edit).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledOnce();
+  });
+  it("never starts a script on render, history replay, unclosed input or passive Markdown", async () => {
+    const app = vi.fn(async () => "veloom-app://sandbox/01234567-0123-0123-0123-012345678901");
+    setVeloomClient(createMockVeloomClient({ surface: { app } }));
+    const raw = "```veloom-app\n<canvas></canvas>\n```";
+    // Inspect the detached DOM here. Only the Electron test can load the custom protocol.
+    const { container, rerender } = render(<MarkdownView passive content={raw} />, {
+      container: document.createElement("div"),
+    });
+    const view = within(container);
+    expect(container.querySelector("pre")).toBeTruthy();
+    rerender(<MarkdownView surface={{ allowApp: true }} content={raw} />);
+    const run = await view.findByText("运行");
+    expect(app).not.toHaveBeenCalled();
+    expect(container.querySelector("iframe")).toBeNull();
+    fireEvent.click(run);
+    const frame = await view.findByTitle("应用预览");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    fireEvent.click(view.getByText("停止"));
+    expect(container.querySelector("iframe")).toBeNull();
+    rerender(<MarkdownView surface={{ allowApp: true }} content={raw.slice(0, -3)} />);
+    expect(container.querySelector("pre")).toBeTruthy();
+    expect(app).toHaveBeenCalledOnce();
+  });
+});

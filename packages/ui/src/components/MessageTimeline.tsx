@@ -1,3 +1,5 @@
+import type { SurfaceBridge } from "./surface/SurfaceSession.js";
+import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -30,6 +32,7 @@ import {
 } from "./MessageTimelineItems.js";
 
 interface MessageTimelineProps {
+  surface?: SurfaceBridge & { sessionId?: string; messageId?: string };
   blocks: TimelineBlock[];
   providerLabel: string;
   isStreaming?: boolean;
@@ -42,7 +45,7 @@ interface MessageTimelineProps {
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
-  onPreviewArtifact?: (lang: "html" | "svg" | "veloom-chart", code: string, title?: string) => void;
+  onPreviewArtifact?: PreviewArtifact;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
   onForkFromMessage?: () => void;
@@ -90,6 +93,7 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
 }
 
 export function MessageTimeline({
+  surface,
   blocks,
   providerLabel,
   isStreaming = false,
@@ -274,6 +278,23 @@ export function MessageTimeline({
       >
         <MarkdownView
           content={block.text}
+          surface={
+            !inProcessGroup && surface
+              ? {
+                  ...surface,
+                  allowApp: true,
+                  owner:
+                    surface.sessionId && surface.messageId
+                      ? {
+                          kind: "chat",
+                          sessionId: surface.sessionId,
+                          messageId: surface.messageId,
+                          blockId: block.id,
+                        }
+                      : undefined,
+                }
+              : undefined
+          }
           isStreaming={Boolean(isStreaming && isLast && !inProcessGroup)}
           projectRoot={projectRoot ?? undefined}
           trailingCursor={Boolean(isStreaming && isLast && !inProcessGroup)}
