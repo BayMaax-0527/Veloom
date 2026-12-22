@@ -1,22 +1,23 @@
-import { type BudgetStatusSnapshot, t } from "@veloom/shared";
+import { type BudgetStatusSnapshot, t as translate } from "@veloom/shared";
 import { AlertTriangle } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { Icon } from "../primitives/Icon.js";
 
 export function budgetSubtotal(status: BudgetStatusSnapshot | null, period: "daily" | "monthly") {
-  if (!status) return t("budget.unavailable");
+  if (!status) return translate("budget.unavailable");
   const daily = period === "daily";
   const usd = daily ? status.todayUsd : status.monthUsd;
   const unknown = daily ? status.todayUnverified : status.monthUnverified;
   const subtotal =
     usd == null
-      ? t("budget.noneReported")
+      ? translate("budget.noneReported")
       : usd > 0 && usd < 0.0001
-        ? t("budget.underMinUsd")
-        : t("budget.reportedUsd", { formattedUsd: `$${usd.toFixed(4)}` });
+        ? translate("budget.underMinUsd")
+        : translate("budget.reportedUsd", { formattedUsd: `$${usd.toFixed(4)}` });
   const unverifiedSuffix = unknown
-    ? t(usd == null ? "budget.unverifiedOnly" : "budget.unverifiedAlso", { count: unknown })
+    ? translate(usd == null ? "budget.unverifiedOnly" : "budget.unverifiedAlso", { count: unknown })
     : "";
-  return t(daily ? "budget.period.daily" : "budget.period.monthly") + subtotal + unverifiedSuffix;
+  return translate(daily ? "budget.period.daily" : "budget.period.monthly") + subtotal + unverifiedSuffix;
 }
 
 export function BudgetNotice({
@@ -26,6 +27,7 @@ export function BudgetNotice({
   status: BudgetStatusSnapshot | null;
   onAllowUnpricedBackground?: () => void;
 }) {
+  const { t } = useT();
   if (!status) return null;
   const reached = status.dailyExceeded || status.monthlyExceeded;
   if (!reached && !status.loomBudgetGap) return null;

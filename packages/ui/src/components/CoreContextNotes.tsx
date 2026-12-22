@@ -1,8 +1,9 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 
 const label = { risk: "风险", opportunity: "机会", problem: "问题", goal: "长期目标可能受影响" };
 const dateText = (when: string) =>
-  new Date(when).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+  formatLocaleDateTime(new Date(when), { year: "numeric", month: "long", day: "numeric" });
 
 export function CoreContextNotes({ doc, open }: { doc: CoreDocument; open(id: string): void }) {
   if (doc.status !== "current" || doc.pendingStage) return null;

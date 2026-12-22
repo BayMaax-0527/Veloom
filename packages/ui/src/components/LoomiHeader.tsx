@@ -1,5 +1,7 @@
 import { getLoomiDisplayName } from "@veloom/shared";
+import { formatLocaleDateTime, t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { ChevronDown, PanelRight } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { Popover } from "../primitives/Popover.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
@@ -8,18 +10,17 @@ import styles from "./LoomiHeader.module.css";
 import { collectLoomiMatters } from "./LoomiMattersPanel.js";
 import { LoomiScope } from "./LoomiScope.js";
 
-const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
-const date = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
-export function stamp(at: number) {
+export function stamp(at: number, locale?: VeloomLocale) {
   const then = new Date(at),
     now = new Date();
   const today = then.toDateString() === now.toDateString();
   now.setDate(now.getDate() - 1);
-  return (
-    (today ? "今天" : then.toDateString() === now.toDateString() ? "昨天" : date.format(then)) +
-    " " +
-    clock.format(then)
-  );
+  const dayLabel = today
+    ? translate("loomi.today", undefined, locale)
+    : then.toDateString() === now.toDateString()
+      ? translate("loomi.yesterday", undefined, locale)
+      : formatLocaleDateTime(then, { month: "numeric", day: "numeric" }, locale);
+  return dayLabel + " " + formatLocaleDateTime(then, { hour: "2-digit", minute: "2-digit" }, locale);
 }
 
 type FaceProps = Pick<LoomiProps, "agent" | "snapshot" | "loomiAppearance" | "onUpdateLoomiAppearance"> & {
@@ -35,6 +36,7 @@ export function LoomiFace({
   busy,
   empty,
 }: FaceProps) {
+  const { t } = useT();
   const paused = snapshot?.background?.pausedUntil;
   const enabled = snapshot?.options.enabled;
   const unread = agent.view?.turns.some((turn) => turn.unread);
@@ -46,7 +48,13 @@ export function LoomiFace({
         ? "alert"
         : "idle";
   const status =
-    state === "thinking" ? "正在处理" : paused ? "已暂停" : enabled === false ? "未启用" : loomiName;
+    state === "thinking"
+      ? t("loomi.statusThinking")
+      : paused
+        ? t("loomi.statusPaused")
+        : enabled === false
+          ? t("loomi.statusDisabled")
+          : loomiName;
   const face = (
     <>
       <LoomiAvatar
@@ -68,7 +76,7 @@ export function LoomiFace({
   return (
     <Popover
       align="center"
-      ariaLabel={`${loomiName} 形象`}
+      ariaLabel={t("loomi.avatarAria", { loomiName })}
       panelClassName={empty ? styles.profile + " " + styles.center : styles.profile}
       trigger={({ toggle, open: _, ...props }) => (
         <button
@@ -76,7 +84,7 @@ export function LoomiFace({
           {...props}
           onClick={toggle}
           className={styles.face}
-          aria-label={`自定义 ${loomiName} 形象`}
+          aria-label={t("loomi.customizeAvatarAria", { loomiName })}
           aria-description={empty ? undefined : status}
         >
           {face}
@@ -111,6 +119,7 @@ export function LoomiHeader({
   run: (op?: "pause" | "resume") => void;
   empty: boolean;
 }) {
+  const { t } = useT();
   const matterCount = collectLoomiMatters(agent.view).length;
   const loomiName = getLoomiDisplayName(loomiAppearance);
   return (
@@ -145,9 +154,13 @@ export function LoomiHeader({
           <button
             type="button"
             className={styles.tool}
-            data-tooltip={matterCount > 0 ? `展开事项与右侧栏 (${matterCount} 项待处理)` : "展开右侧栏 (⌘\\)"}
+            data-tooltip={
+              matterCount > 0
+                ? t("loomi.expandRightWithCount", { count: matterCount })
+                : t("loomi.expandRight")
+            }
             data-tooltip-align="end"
-            aria-label="展开右侧栏"
+            aria-label={t("titlebar.expandRightPane")}
             aria-expanded={false}
             onClick={onToggleRightPane}
           >

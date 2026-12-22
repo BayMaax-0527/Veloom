@@ -1,3 +1,4 @@
+import { formatLocaleDateTime, getActiveLocale } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
   LiteCardView,
@@ -42,7 +43,9 @@ import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./LoomiCards.module.css";
 import { exportEventAsIcs, formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
 
-const clockFmt = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
+const clockFmt = {
+  format: (value: Date | number) => formatLocaleDateTime(value, { hour: "2-digit", minute: "2-digit" }),
+};
 
 async function copyContent(text: string, okMsg: string) {
   try {
@@ -87,7 +90,7 @@ export function TableInspector({
         const cmp =
           typeof x === "number" && typeof y === "number"
             ? x - y
-            : String(x ?? "").localeCompare(String(y ?? ""), "zh-CN", { numeric: true });
+            : String(x ?? "").localeCompare(String(y ?? ""), getActiveLocale(), { numeric: true });
         return sort.descending ? -cmp : cmp;
       })
     : filtered;

@@ -85,8 +85,8 @@ export function LoomiDialog() {
               setReply(
                 (prev) =>
                   prev ?? {
-                    text: "处理已完成，可在主窗口查看完整结果。",
-                    target: { label: "在主窗口查看" },
+                    text: translate("loomi.popup.completedInMain"),
+                    target: { label: translate("loomi.popup.viewInMain") },
                   }
               );
             }
@@ -114,7 +114,7 @@ export function LoomiDialog() {
       await loomiPopup.stop(id);
     } catch (error) {
       stoppedIdsRef.current.delete(id);
-      setError(formatIpcError(error, "停止失败，请重试。"));
+      setError(formatIpcError(error, translate("error.stopFailed")));
     }
   }
 
@@ -302,7 +302,7 @@ export function LoomiDialog() {
       await loomiPopup.open(target);
     } catch (error) {
       if (visible.current && visit.current === origin) {
-        setError("主窗口未打开，请重试。" + formatIpcError(error, ""));
+        setError(translate("loomi.popup.mainNotOpen") + formatIpcError(error, ""));
       }
     }
   }
@@ -330,18 +330,19 @@ export function LoomiDialog() {
         if (visible.current && visit.current === origin) {
           setQuestion("");
           setReply({
-            text: `已记入待跟进事项：**${created.title}**`,
+            text: translate("loomi.popup.todoSaved", { title: created.title }),
             target: created.workId
               ? {
                   workId: created.workId,
-                  label: "在主窗口查看这项待办",
+                  label: translate("loomi.popup.viewTodoInMain"),
                 }
               : undefined,
           });
         }
         return true;
       } catch (e) {
-        if (visible.current && visit.current === origin) setError(formatIpcError(e, "新建待办未完成"));
+        if (visible.current && visit.current === origin)
+          setError(formatIpcError(e, translate("loomi.popup.todoFailed")));
         return false;
       } finally {
         setPending(undefined);
@@ -355,7 +356,7 @@ export function LoomiDialog() {
       setExecution({
         requestId: id,
         sequence: 0,
-        label: "正在提交请求",
+        label: translate("loomi.submitting"),
         origin: "popup",
         startedAt: Date.now(),
       });
@@ -374,7 +375,7 @@ export function LoomiDialog() {
         const userStopped = stoppedIdsRef.current.has(id);
         stoppedIdsRef.current.delete(id);
         if (!userStopped && visible.current && (visit.current === origin || resumed.current === id))
-          setError(formatIpcError(e, "对话未完成"));
+          setError(formatIpcError(e, translate("loomi.popup.chatFailed")));
         return false;
       } finally {
         stoppedIdsRef.current.delete(id);
@@ -399,7 +400,7 @@ export function LoomiDialog() {
 
   async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
     const res = await loomiPopup.respondPermission?.(reqId, optionId, sessionId);
-    if (res && !res.ok) throw new Error("提交确认失败，请重试");
+    if (res && !res.ok) throw new Error(translate("error.permissionSubmitFailed"));
     setPendingPermissions((prev) => prev.filter((item) => item.requestId !== reqId));
   }
 
@@ -409,7 +410,7 @@ export function LoomiDialog() {
     decision: ElicitationDecisionPayload
   ) {
     const res = await loomiPopup.respondElicitation?.(reqId, decision, sessionId);
-    if (res && !res.ok) throw new Error("提交响应失败，请重试");
+    if (res && !res.ok) throw new Error(translate("error.elicitationSubmitFailed"));
     setPendingElicitations((prev) => prev.filter((item) => item.requestId !== reqId));
   }
   return (
@@ -423,7 +424,7 @@ export function LoomiDialog() {
         const files = Array.from(e.dataTransfer.files);
         const paths = quickInbox.getDroppedFilePaths(files);
         if (!paths.length || paths.length !== files.length)
-          return setError("部分文件无法识别，请重新拖入或通过按钮选择。");
+          return setError(t("loomi.popup.dropUnrecognized"));
         attachFiles(agent, paths, !!context?.enabled, context?.domain ?? "work");
       }}
     >
@@ -472,7 +473,7 @@ export function LoomiDialog() {
         {(reply || agent.pending || error) && (
           <div ref={answer} className={styles.reply} role="status">
             {question && (
-              <div className={common.user} aria-label="你的消息">
+              <div className={common.user} aria-label={t("loomi.popup.yourMessage")}>
                 <div className={common.bubble}>{question}</div>
               </div>
             )}
@@ -514,7 +515,12 @@ export function LoomiDialog() {
                 <ArrowUpRight size={13} />
               </button>
             )}
-            {reply?.risk && <span className={common.warning}>可能含敏感信息。{reply.risk}</span>}
+            {reply?.risk && (
+              <span className={common.warning}>
+                {t("loomi.popup.sensitivePrefix")}
+                {reply.risk}
+              </span>
+            )}
             {reply?.text &&
               (() => {
                 const surface =
@@ -526,7 +532,7 @@ export function LoomiDialog() {
                     )
                 );
                 return (
-                  <div className={common.turn} aria-label={`${loomiName} 回复`}>
+                  <div className={common.turn} aria-label={t("loomi.popup.replyAria", { loomiName })}>
                     <div className={splitRichCards ? common.turnContent : common.bubble}>
                       <MarkdownView
                         passive

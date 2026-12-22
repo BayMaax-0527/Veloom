@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type {
   LiteCitation,
   LiteFactView,
@@ -24,13 +25,16 @@ import { isValidMailAddress, MailAttachmentPicker, MailCcEditor } from "./MailDr
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
 
-export const workDateFormatter = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+export const workDateFormatter = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+};
 
 const localInput = (at?: number) =>
   at == null ? "" : new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);

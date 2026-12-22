@@ -1,9 +1,10 @@
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord } from "../../../shared/src/Types.js";
 import { safeCaption } from "../../../shared/src/LibraryAccess.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
-import { NAV_LABEL, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
+import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
 
 export interface TitlebarBreadcrumbItem {
   id: string;
@@ -19,6 +20,7 @@ export interface TitlebarBreadcrumbModel {
 
 export interface BuildTitlebarBreadcrumbsInput {
   navTab: Exclude<AppNavTab, "chat">;
+  locale?: VeloomLocale;
   activeProject: Pick<ProjectRecord, "name" | "path"> | null;
   spaceCategory: SpaceCategory;
   spaceLocation: SpaceLocation;
@@ -48,6 +50,7 @@ export interface BuildTitlebarBreadcrumbsInput {
 export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): TitlebarBreadcrumbModel {
   const {
     navTab,
+    locale,
     activeProject,
     spaceCategory,
     spaceLocation,
@@ -66,14 +69,16 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
   } = input;
 
   if (navTab === "space") {
+    const spaceLabel = getNavLabel("space", locale);
+    const spaceAria = t("titlebar.bcSpace", undefined, locale);
     const pathParts = spaceLocation.path.split("/").filter(Boolean);
     if (pathParts.length === 0) {
       return {
-        ariaLabel: "文件位置",
+        ariaLabel: spaceAria,
         items: [
           {
             id: "space-root",
-            label: NAV_LABEL.space,
+            label: spaceLabel,
             title: activeProject?.path,
           },
         ],
@@ -83,7 +88,7 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
     const items: TitlebarBreadcrumbItem[] = [
       {
         id: "space-root",
-        label: NAV_LABEL.space,
+        label: spaceLabel,
         title: activeProject?.path,
         onClick: () => onBrowseSpaceBreadcrumb("", spaceCategory),
       },
@@ -100,70 +105,77 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
       });
     });
 
-    return { ariaLabel: "文件位置", items };
+    return { ariaLabel: spaceAria, items };
   }
 
   if (navTab === "todo") {
+    const todoLabel = getNavLabel("todo", locale);
+    const todoAria = t("titlebar.bcTodo", undefined, locale);
     if (todoCreating) {
       return {
-        ariaLabel: "待办位置",
+        ariaLabel: todoAria,
         items: [
-          { id: "todo-root", label: NAV_LABEL.todo, onClick: onReturnTodoList },
-          { id: "todo-create", label: "新建待办" },
+          { id: "todo-root", label: todoLabel, onClick: onReturnTodoList },
+          { id: "todo-create", label: t("titlebar.bcTodoCreate", undefined, locale) },
         ],
       };
     }
     if (todoSelectedTitle) {
-      const title = safeCaption(todoSelectedTitle, "敏感待办");
+      const title = safeCaption(todoSelectedTitle, t("titlebar.bcTodoSensitive", undefined, locale));
       return {
-        ariaLabel: "待办位置",
+        ariaLabel: todoAria,
         items: [
-          { id: "todo-root", label: NAV_LABEL.todo, onClick: onReturnTodoList },
+          { id: "todo-root", label: todoLabel, onClick: onReturnTodoList },
           { id: "todo-detail", label: title, title },
         ],
       };
     }
     return {
-      ariaLabel: "待办位置",
-      items: [{ id: "todo-root", label: NAV_LABEL.todo }],
+      ariaLabel: todoAria,
+      items: [{ id: "todo-root", label: todoLabel }],
     };
   }
 
   if (navTab === "loom") {
+    const loomLabel = getNavLabel("loom", locale);
+    const loomAria = t("titlebar.bcLoom", undefined, locale);
+    const loomDetailFallback = t("titlebar.bcLoomDetail", undefined, locale);
     if ((loomSubView === "docs" || loomSubView === "matters") && loomSelectedDocId) {
       const rawTitle =
         loom2Snapshot?.libraryCards?.find((d) => d.docId === loomSelectedDocId)?.title ??
         loom2Snapshot?.matters?.find((m) => m.id === loomSelectedDocId)?.title ??
         loom2Snapshot?.docs.find((doc) => doc.docId === loomSelectedDocId)?.title ??
-        "Loomi 详情";
-      const docTitle = safeCaption(rawTitle, "Loomi 详情");
+        loomDetailFallback;
+      const docTitle = safeCaption(rawTitle, loomDetailFallback);
       return {
-        ariaLabel: "Loomi 位置",
+        ariaLabel: loomAria,
         items: [
-          { id: "loom-root", label: NAV_LABEL.loom, onClick: onReturnLoomHome },
+          { id: "loom-root", label: loomLabel, onClick: onReturnLoomHome },
           { id: "loom-doc", label: docTitle, title: docTitle },
         ],
       };
     }
     return {
-      ariaLabel: "Loomi 位置",
-      items: [{ id: "loom-root", label: NAV_LABEL.loom }],
+      ariaLabel: loomAria,
+      items: [{ id: "loom-root", label: loomLabel }],
     };
   }
 
   if (navTab === "schedules") {
     return {
-      ariaLabel: "定时任务位置",
-      items: [{ id: "schedules-root", label: NAV_LABEL.schedules }],
+      ariaLabel: t("titlebar.bcSchedules", undefined, locale),
+      items: [{ id: "schedules-root", label: getNavLabel("schedules", locale) }],
     };
   }
 
   // navTab === "plugins"
+  const pluginsLabel = getNavLabel("plugins", locale);
+  const pluginsAria = t("titlebar.bcPlugins", undefined, locale);
   if (pluginsNavView.kind === "marketplace" && pluginsNavView.category) {
     return {
-      ariaLabel: "插件位置",
+      ariaLabel: pluginsAria,
       items: [
-        { id: "plugins-root", label: NAV_LABEL.plugins, onClick: onOpenPluginHome },
+        { id: "plugins-root", label: pluginsLabel, onClick: onOpenPluginHome },
         { id: "plugins-category", label: pluginsNavView.category, title: pluginsNavView.category },
       ],
     };
@@ -172,17 +184,17 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
     const detailTitle =
       installedPluginEntries.find((entry) => entry.key === pluginsNavView.itemKey)?.displayName ??
       marketplaceCatalog?.items.find((item) => item.id === pluginsNavView.itemKey)?.displayName ??
-      "插件详情";
+      t("titlebar.bcPluginDetail", undefined, locale);
     return {
-      ariaLabel: "插件位置",
+      ariaLabel: pluginsAria,
       items: [
-        { id: "plugins-root", label: NAV_LABEL.plugins, onClick: onOpenPluginHome },
+        { id: "plugins-root", label: pluginsLabel, onClick: onOpenPluginHome },
         { id: "plugins-detail", label: detailTitle, title: detailTitle },
       ],
     };
   }
   return {
-    ariaLabel: "插件位置",
-    items: [{ id: "plugins-root", label: NAV_LABEL.plugins }],
+    ariaLabel: pluginsAria,
+    items: [{ id: "plugins-root", label: pluginsLabel }],
   };
 }

@@ -224,21 +224,14 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
   const loomiName = getLoomiDisplayName(loomiAppearance);
 
   return (
-    <aside
-      className="vl-unified-sidebar"
-      ref={sidebarRef}
-      aria-label={locale === "en-US" ? "Primary navigation & workspaces" : "主导航与项目列表"}
-    >
+    <aside className="vl-unified-sidebar" ref={sidebarRef} aria-label={t("sidebar.aria")}>
       {/* Band A: Top Global Primary Navigation */}
-      <nav
-        className="vl-sidebar-primary-nav"
-        aria-label={locale === "en-US" ? "Primary navigation" : "主导航"}
-      >
+      <nav className="vl-sidebar-primary-nav" aria-label={t("sidebar.navAria")}>
         <button
           type="button"
           className="vl-sidebar-nav-item"
           disabled={!activeProject}
-          title={locale === "en-US" ? "Start a new chat (⌘N)" : "在当前项目发起新对话 (⌘N)"}
+          title={t("sidebar.newChatTooltip")}
           onClick={props.onNewSession}
         >
           <SquarePen size={16} strokeWidth={1.75} />
@@ -255,11 +248,16 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           <LoomiNavIcon appearance={loomiAppearance} size={16} strokeWidth={1.75} />
           <span className="vl-sidebar-nav-label">{loomiName}</span>
           {pendingTodoCount > 0 && (
-            <span className="vl-sidebar-nav-badge" aria-label={`${pendingTodoCount} 条待处理待办`}>
+            <span
+              className="vl-sidebar-nav-badge"
+              aria-label={t("sidebar.pendingTodosAria", { count: pendingTodoCount })}
+            >
               {pendingTodoCount > 99 ? "99+" : pendingTodoCount}
             </span>
           )}
-          {loomRunningCycle && <span className="vl-sidebar-nav-dot" title={`${loomiName} 正在整理更新中`} />}
+          {loomRunningCycle && (
+            <span className="vl-sidebar-nav-dot" title={t("sidebar.organizingTooltip", { loomiName })} />
+          )}
         </button>
 
         <button
@@ -298,15 +296,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
 
       {/* Band B: Inline Projects Tree & Sessions */}
       <div className="vl-sidebar-projects-header">
-        <span>
-          {organization.archive === "only"
-            ? locale === "en-US"
-              ? "Archived"
-              : "已归档"
-            : locale === "en-US"
-              ? t("nav.projects")
-              : "项目"}
-        </span>
+        <span>{organization.archive === "only" ? t("sidebar.archived") : t("sidebar.projects")}</span>
         <div className="vl-sidebar-header-actions" data-popover-root>
           <button
             type="button"
@@ -337,8 +327,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
             <button
               type="button"
               className={`vl-icon-button vl-icon-button-xs ${orgMenuOpen ? "active" : ""}`}
-              title="对话编排与分组"
-              aria-label="对话编排与分组"
+              title={t("sidebar.orgTooltip")}
+              aria-label={t("sidebar.orgTooltip")}
               aria-haspopup="menu"
               aria-expanded={orgMenuOpen}
               disabled={!activeProject}
@@ -349,7 +339,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
 
             {orgMenuOpen && (
               <div className="vl-menu vl-menu-end">
-                <div className="vl-menu-label">对话分组</div>
+                <div className="vl-menu-label">{t("sidebar.groupHeading")}</div>
                 <button
                   type="button"
                   className="vl-menu-item"
@@ -359,7 +349,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   }}
                 >
                   <Folder size={14} />
-                  <span className="vl-menu-item-text">按分组显示</span>
+                  <span className="vl-menu-item-text">{t("sidebar.groupBy")}</span>
                   {organization.grouped && <Check size={13} />}
                 </button>
                 <button
@@ -371,7 +361,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   }}
                 >
                   <List size={14} />
-                  <span className="vl-menu-item-text">平铺显示</span>
+                  <span className="vl-menu-item-text">{t("sidebar.flatList")}</span>
                   {!organization.grouped && <Check size={13} />}
                 </button>
                 <button
@@ -384,7 +374,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   }}
                 >
                   <FolderPlus size={14} />
-                  <span className="vl-menu-item-text">新建对话分组…</span>
+                  <span className="vl-menu-item-text">{t("sidebar.newGroup")}</span>
                 </button>
                 {organization.groups.map((g) => (
                   <button
@@ -398,12 +388,12 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                     }}
                   >
                     <Pencil size={13} />
-                    <span className="vl-menu-item-text">管理分组：{g.name}</span>
+                    <span className="vl-menu-item-text">{t("sidebar.manageGroup", { name: g.name })}</span>
                   </button>
                 ))}
 
                 <div className="vl-menu-sep" />
-                <div className="vl-menu-label">排序</div>
+                <div className="vl-menu-label">{t("sidebar.sortHeading")}</div>
                 <button
                   type="button"
                   className="vl-menu-item"
@@ -413,7 +403,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   }}
                 >
                   <Clock size={14} />
-                  <span className="vl-menu-item-text">最近更新</span>
+                  <span className="vl-menu-item-text">{t("sidebar.sortUpdated")}</span>
                   {organization.order === "updated" && <Check size={13} />}
                 </button>
                 <button
@@ -425,17 +415,17 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                   }}
                 >
                   <SlidersHorizontal size={14} />
-                  <span className="vl-menu-item-text">手动排序（支持拖拽）</span>
+                  <span className="vl-menu-item-text">{t("sidebar.sortManual")}</span>
                   {organization.order === "manual" && <Check size={13} />}
                 </button>
 
                 <div className="vl-menu-sep" />
-                <div className="vl-menu-label">归档</div>
+                <div className="vl-menu-label">{t("sidebar.archiveHeading")}</div>
                 {(
                   [
-                    ["hide", "隐藏已归档对话"],
-                    ["show", "显示已归档对话"],
-                    ["only", "仅显示已归档对话"],
+                    ["hide", t("sidebar.archiveHide")],
+                    ["show", t("sidebar.archiveShow")],
+                    ["only", t("sidebar.archiveOnly")],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -464,7 +454,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           <input
             className="vl-search-input"
             autoFocus={searchOpen}
-            placeholder="搜索当前项目对话…"
+            placeholder={t("sidebar.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
           />
@@ -473,8 +463,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
               type="button"
               className="vl-search-clear"
               onClick={() => onSearchQueryChange("")}
-              title="清除搜索"
-              aria-label="清除搜索"
+              title={t("sidebar.clearSearch")}
+              aria-label={t("sidebar.clearSearch")}
             >
               <X size={12} />
             </button>
@@ -492,7 +482,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         {projects.length === 0 ? (
           <button type="button" className="vl-project-empty-btn" onClick={props.onPickProject}>
             <FolderOpen size={15} />
-            <span>打开本地项目文件夹…</span>
+            <span>{t("sidebar.openFolder")}</span>
           </button>
         ) : (
           projects.map((proj) => {
@@ -527,8 +517,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                       <button
                         type="button"
                         className="vl-icon-button vl-icon-button-xs"
-                        title={`在「${proj.name}」新建对话`}
-                        aria-label={`在 ${proj.name} 新建对话`}
+                        title={t("sidebar.newChatInProject", { name: proj.name })}
+                        aria-label={t("sidebar.newChatInProject", { name: proj.name })}
                         onClick={(e) => {
                           e.stopPropagation();
                           props.onNewSession();
@@ -540,8 +530,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                     <button
                       type="button"
                       className="vl-icon-button vl-icon-button-xs"
-                      title="从列表中隐藏该项目"
-                      aria-label={`隐藏项目 ${proj.name}`}
+                      title={t("sidebar.hideProject")}
+                      aria-label={t("sidebar.hideProjectAria", { name: proj.name })}
                       onClick={(e) => {
                         e.stopPropagation();
                         props.onRemoveProject(proj.id);
@@ -568,8 +558,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                 <button
                                   type="button"
                                   className="vl-icon-button vl-icon-button-xs"
-                                  title="分组操作"
-                                  aria-label="分组操作"
+                                  title={t("sidebar.groupActions")}
+                                  aria-label={t("sidebar.groupActions")}
                                   aria-haspopup="menu"
                                   aria-expanded={openGroupMenuId === section.id}
                                   onClick={(e) => {
@@ -606,7 +596,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                         }}
                                       >
                                         <Pencil size={13} />
-                                        <span>重命名分组</span>
+                                        <span>{t("sidebar.renameGroup")}</span>
                                       </button>
                                       <button
                                         type="button"
@@ -617,7 +607,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                         }}
                                       >
                                         <Trash2 size={13} />
-                                        <span>删除分组</span>
+                                        <span>{t("sidebar.deleteGroup")}</span>
                                       </button>
                                     </div>,
                                     document.body
@@ -673,13 +663,13 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                               >
                                 <span>
                                   {item.title}
-                                  {item.archived ? " · 已归档" : ""}
+                                  {item.archived ? t("sidebar.archivedSuffix") : ""}
                                 </span>
                                 {isRunning && (
                                   <Loader2
                                     size={13}
                                     className="spin vl-session-spinner"
-                                    aria-label="运行中"
+                                    aria-label={t("common.running")}
                                   />
                                 )}
                               </button>
@@ -689,8 +679,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                   <button
                                     type="button"
                                     className="vl-icon-button vl-icon-button-xs"
-                                    title="更多操作"
-                                    aria-label="更多操作"
+                                    title={t("sidebar.moreActions")}
+                                    aria-label={t("sidebar.moreActions")}
                                     aria-haspopup="menu"
                                     aria-expanded={openRowMenuId === item.id}
                                     onClick={(e) => {
@@ -734,7 +724,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                           }}
                                         >
                                           <Pencil size={13} />
-                                          <span>重命名</span>
+                                          <span>{t("sidebar.rename")}</span>
                                         </button>
                                         <button
                                           type="button"
@@ -745,7 +735,11 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                           }}
                                         >
                                           <Archive size={13} />
-                                          <span>{item.archived ? "取消归档" : "归档对话"}</span>
+                                          <span>
+                                            {item.archived
+                                              ? t("sidebar.unarchive")
+                                              : t("sidebar.archiveChat")}
+                                          </span>
                                         </button>
                                         {!item.archived && (
                                           <button
@@ -757,14 +751,14 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                             }}
                                           >
                                             <Pin size={13} />
-                                            <span>{item.pinned ? "取消置顶" : "置顶对话"}</span>
+                                            <span>{item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</span>
                                           </button>
                                         )}
 
                                         {organization.groups.length > 0 && (
                                           <>
                                             <div className="vl-menu-sep" />
-                                            <div className="vl-menu-label">移动到分组</div>
+                                            <div className="vl-menu-label">{t("sidebar.moveToGroup")}</div>
                                             <button
                                               type="button"
                                               className="vl-menu-item"
@@ -773,7 +767,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                                 void props.onMoveToGroup(item.id, null);
                                               }}
                                             >
-                                              <span className="vl-menu-item-text">未分组</span>
+                                              <span className="vl-menu-item-text">{t("nav.ungrouped")}</span>
                                               {!item.groupId && <Check size={13} />}
                                             </button>
                                             {organization.groups.map((g) => (
@@ -803,7 +797,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                           }}
                                         >
                                           <Trash2 size={13} />
-                                          <span>删除对话</span>
+                                          <span>{t("sidebar.deleteChat")}</span>
                                         </button>
                                       </div>,
                                       document.body
@@ -813,8 +807,10 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                 <button
                                   type="button"
                                   className="vl-icon-button vl-icon-button-xs"
-                                  title={item.archived ? "取消归档" : "归档对话"}
-                                  aria-label={item.archived ? "取消归档" : "归档对话"}
+                                  title={item.archived ? t("sidebar.unarchive") : t("sidebar.archiveChat")}
+                                  aria-label={
+                                    item.archived ? t("sidebar.unarchive") : t("sidebar.archiveChat")
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     void props.onToggleArchive(item.id, !item.archived);
@@ -827,8 +823,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                   <button
                                     type="button"
                                     className={`vl-icon-button vl-icon-button-xs ${item.pinned ? "active" : ""}`}
-                                    title={item.pinned ? "取消置顶" : "置顶对话"}
-                                    aria-label={item.pinned ? "取消置顶" : "置顶对话"}
+                                    title={item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+                                    aria-label={item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       void props.onTogglePin(item.id, !item.pinned);
@@ -847,10 +843,10 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                     {allEmpty && (
                       <p className="vl-sidebar-empty">
                         {searchQuery
-                          ? "没有匹配的对话"
+                          ? t("sidebar.emptySearch")
                           : organization.archive === "only"
-                            ? "暂无已归档对话"
-                            : "点击「新对话」开始"}
+                            ? t("sidebar.emptyArchive")
+                            : t("sidebar.emptyStart")}
                       </p>
                     )}
                   </div>

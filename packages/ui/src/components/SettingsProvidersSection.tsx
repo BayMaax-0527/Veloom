@@ -250,7 +250,7 @@ export function SettingsProvidersSection({
               closeApiForm();
             }}
           >
-            本机 CLI (ACP)
+            {t("settings.providers.tabAcp")}
             {visibleAcpProviders.length > 0 && (
               <span className="vl-subtab-count">{visibleAcpProviders.length}</span>
             )}
@@ -262,7 +262,7 @@ export function SettingsProvidersSection({
             className={`vl-loom-cfg-tab${subTab === "api" ? " active" : ""}`}
             onClick={() => setSubTab("api")}
           >
-            直连 API
+            {t("settings.providers.tabApi")}
             {apiProfiles.length > 0 && <span className="vl-subtab-count">{apiProfiles.length}</span>}
           </button>
           <button
@@ -275,7 +275,7 @@ export function SettingsProvidersSection({
               closeApiForm();
             }}
           >
-            用量与预算
+            {t("settings.providers.tabUsage")}
           </button>
         </div>
 
@@ -289,7 +289,7 @@ export function SettingsProvidersSection({
                 onClick={() => void handleRefreshAll()}
               >
                 <RefreshCw size={12} className={refreshingEngines ? "spin" : ""} />
-                <span>重新探测</span>
+                <span>{t("onboarding.reprobe")}</span>
               </button>
               <button
                 type="button"
@@ -300,7 +300,7 @@ export function SettingsProvidersSection({
                 }}
               >
                 <Plus size={12} />
-                <span>添加 CLI</span>
+                <span>{t("settings.providers.addCli")}</span>
               </button>
             </>
           ) : subTab === "api" ? (
@@ -311,7 +311,7 @@ export function SettingsProvidersSection({
                 onClick={() => openNewApiForm(null)}
               >
                 <Plus size={12} />
-                <span>添加模型服务</span>
+                <span>{t("settings.providers.addApi")}</span>
               </button>
             )
           ) : null}
@@ -330,7 +330,7 @@ export function SettingsProvidersSection({
       {subTab === "acp" && (
         <section className="vl-settings-section">
           <header>
-            <h3>已接入的本机 CLI 引擎</h3>
+            <h3>{t("settings.providers.acpGroup")}</h3>
             <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Loomi」中分别选用。</p>
           </header>
 
@@ -615,7 +615,7 @@ export function SettingsProvidersSection({
         ) : (
           <section className="vl-settings-section">
             <header>
-              <h3>已配置的直连 API 服务</h3>
+              <h3>{t("settings.providers.apiGroup")}</h3>
               <p>只需选择厂商并粘贴 API Key 即可自动拉取可用模型；密钥仅加密保存在本机钥匙串中。</p>
             </header>
 

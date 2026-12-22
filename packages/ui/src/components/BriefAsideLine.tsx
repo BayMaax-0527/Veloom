@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -53,7 +54,7 @@ export function BriefAsideLine(props: Props) {
       !doc.evidence.some((e) => e.id === aside.workRef)
     )
       return null;
-    const when = new Date(aside.start).toLocaleString("zh-CN", { month: "long", day: "numeric" });
+    const when = formatLocaleDateTime(new Date(aside.start), { month: "long", day: "numeric" });
     return (
       <small className="lb-aside">
         {when}已报名的公开培训涵盖「{aside.topic}」，或许能帮你解决这个问题。

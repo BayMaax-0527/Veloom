@@ -268,8 +268,9 @@ export function LoomiComposer({
         compatibleSkills,
         promptTemplates,
         conflictKeys: loomiConflictKeys,
+        locale,
       }),
-    [atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, loomiConflictKeys]
+    [atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, loomiConflictKeys, locale]
   );
   useEffect(() => {
     setMenuIndex(0);

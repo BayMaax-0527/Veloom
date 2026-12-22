@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { TimePickerPopover } from "./TimePickerPopover.js";
@@ -95,7 +96,7 @@ export function ScheduleTiming({
     : !current.valid
       ? current.error || "Cron 格式无效"
       : current.nextRunAt
-        ? new Date(current.nextRunAt).toLocaleString("zh-CN", {
+        ? formatLocaleDateTime(new Date(current.nextRunAt), {
             month: "long",
             day: "numeric",
             hour: "2-digit",

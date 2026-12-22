@@ -1,4 +1,3 @@
-import { t } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteState, LiteTurn, LiteWorkView } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
@@ -19,6 +18,7 @@ import {
   PencilLine,
 } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { workDateFormatter } from "./RightAgentWorkEditors.js";
@@ -63,6 +63,7 @@ function MultiBriefCard({
   turn: LiteTurn;
   onExportBrief?: (turn: LiteTurn) => void;
 }) {
+  const { t } = useT();
   const [filter, setFilter] = useState<BriefFilter>("all");
   const rows = cards.map((card, index) => {
     const work = agent.view?.work.find((w) => w.id === card.workId);

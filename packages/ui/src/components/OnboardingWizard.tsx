@@ -20,7 +20,14 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
-import { LOOMI_MOUTH_CATALOG, LOOMI_PALETTE_CATALOG, LOOMI_SPECIES_CATALOG } from "./LoomiCatalog.js";
+import {
+  getLoomiMouthLabel,
+  getLoomiPaletteLabel,
+  getLoomiSpeciesLabel,
+  LOOMI_MOUTH_CATALOG,
+  LOOMI_PALETTE_CATALOG,
+  LOOMI_SPECIES_CATALOG,
+} from "./LoomiCatalog.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 const FEATURED_SPECIES_IDS = ["miu", "puff", "koko", "pip"] as const;
@@ -60,7 +67,7 @@ export function OnboardingWizard({
   onOpenLoomi,
   onClose,
 }: OnboardingWizardProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const veloom = useVeloomClient();
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
@@ -189,7 +196,7 @@ export function OnboardingWizard({
       if (!skip) {
         const wantsLoom = enableLoom || (Boolean(activeProject) && includeWorkspaceInLoom);
         if (wantsLoom) {
-          if (!loaded) throw new Error("尚未读取当前选择，可以稍后设置");
+          if (!loaded) throw new Error(t("onboarding.loadChoiceErr"));
           const firstEnable = !loaded.enabled;
           if (!loaded.enabled) {
             await veloom.loom2.core.setEnabled(true);
@@ -197,7 +204,7 @@ export function OnboardingWizard({
           const refreshed = await veloom.loom2.core.overview();
           const targetOptions = refreshed.options;
           if (current === generation.current) setLoaded(targetOptions);
-          if (targetOptions.scopeIssue) throw new Error("部分来源已变化，请在 Loomi 视野中核对后再调整。");
+          if (targetOptions.scopeIssue) throw new Error(t("onboarding.scopeChangedErr"));
           const { selection } = targetOptions;
           const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;
           const ids = (previous: string[], include: boolean) =>
@@ -261,9 +268,12 @@ export function OnboardingWizard({
   }
 
   const domainEnabled = Boolean(activeProject) && includeWorkspaceInLoom;
-  const currentSpeciesName = LOOMI_SPECIES_CATALOG.find((s) => s.id === appearance.species)?.name ?? "云猫";
-  const currentPaletteLabel =
-    LOOMI_PALETTE_CATALOG.find((p) => p.id === appearance.palette)?.label ?? "海雾蓝";
+  const currentSpeciesMeta =
+    LOOMI_SPECIES_CATALOG.find((s) => s.id === appearance.species) ?? LOOMI_SPECIES_CATALOG[0]!;
+  const currentPaletteMeta =
+    LOOMI_PALETTE_CATALOG.find((p) => p.id === appearance.palette) ?? LOOMI_PALETTE_CATALOG[0]!;
+  const currentSpeciesName = getLoomiSpeciesLabel(currentSpeciesMeta, locale);
+  const currentPaletteLabel = getLoomiPaletteLabel(currentPaletteMeta, locale);
 
   const panelProps = (id: 1 | 2 | 3) => ({
     className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
@@ -604,7 +614,7 @@ export function OnboardingWizard({
                     <div
                       className="vl-onboarding-species-grid"
                       role="radiogroup"
-                      aria-label="选择 Loomi 灵体物种"
+                      aria-label={t("onboarding.speciesAria")}
                     >
                       {featuredSpecies.map((sp) => {
                         const active = appearance.species === sp.id;
@@ -625,31 +635,42 @@ export function OnboardingWizard({
                               showShadow={false}
                               animated={false}
                             />
-                            <span>{sp.name}</span>
+                            <span>{getLoomiSpeciesLabel(sp, locale)}</span>
                           </button>
                         );
                       })}
                     </div>
 
                     <div className="vl-onboarding-loomi-bar">
-                      <div className="vl-onboarding-swatches" role="radiogroup" aria-label="选择 Loomi 配色">
-                        {LOOMI_PALETTE_CATALOG.map((pal) => (
-                          <button
-                            key={pal.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={appearance.palette === pal.id}
-                            aria-label={pal.label}
-                            title={pal.label}
-                            className="vl-onboarding-swatch-btn"
-                            onClick={() => handlePatchAppearance({ palette: pal.id })}
-                          >
-                            <LoomiSwatch palette={pal.id} selected={appearance.palette === pal.id} />
-                          </button>
-                        ))}
+                      <div
+                        className="vl-onboarding-swatches"
+                        role="radiogroup"
+                        aria-label={t("onboarding.paletteAria")}
+                      >
+                        {LOOMI_PALETTE_CATALOG.map((pal) => {
+                          const palLabel = getLoomiPaletteLabel(pal, locale);
+                          return (
+                            <button
+                              key={pal.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={appearance.palette === pal.id}
+                              aria-label={palLabel}
+                              title={palLabel}
+                              className="vl-onboarding-swatch-btn"
+                              onClick={() => handlePatchAppearance({ palette: pal.id })}
+                            >
+                              <LoomiSwatch palette={pal.id} selected={appearance.palette === pal.id} />
+                            </button>
+                          );
+                        })}
                       </div>
 
-                      <div className="vl-onboarding-segmented" role="tablist" aria-label="选择 Loomi 表情">
+                      <div
+                        className="vl-onboarding-segmented"
+                        role="tablist"
+                        aria-label={t("onboarding.mouthAria")}
+                      >
                         {LOOMI_MOUTH_CATALOG.map((m) => (
                           <button
                             key={m.id}
@@ -659,7 +680,7 @@ export function OnboardingWizard({
                             className="vl-onboarding-seg-tab"
                             onClick={() => handlePatchAppearance({ mouth: m.id })}
                           >
-                            {m.label}
+                            {getLoomiMouthLabel(m, locale)}
                           </button>
                         ))}
                       </div>

@@ -1,3 +1,4 @@
+import { formatLocaleNumber } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
@@ -38,7 +39,7 @@ const API_COLORS = ["#0891B2", "#DB2777", "#6366F1", "#0D9488", "#EA580C"];
 function formatShare(value: number | null) {
   if (value === null) return "—";
   if (value > 0 && value < 0.1) return "<0.1%";
-  return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 1 })}%`;
+  return `${formatLocaleNumber(value, { maximumFractionDigits: 1 })}%`;
 }
 
 function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers: ProviderInfo[] }) {

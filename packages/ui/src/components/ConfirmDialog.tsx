@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { t } from "@veloom/shared";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 
 export interface ConfirmDialogOptions {
@@ -38,6 +38,7 @@ export function confirmAction(options: ConfirmDialogOptions): Promise<boolean> {
 }
 
 export function ConfirmDialogHost() {
+  const { t } = useT();
   const [pending, setPending] = useState<PendingConfirm | null>(activeConfirm);
 
   useEffect(() => {

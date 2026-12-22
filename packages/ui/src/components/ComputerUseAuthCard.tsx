@@ -1,5 +1,7 @@
+import { t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import styles from "./ComputerUseAuthCard.module.css";
 
 export function isComputerUsePermissionRequest(req: PermissionRequestPayload): boolean {
@@ -15,12 +17,15 @@ export function extractCuaTargetAppName(title: string): string | null {
   return m?.[1]?.trim() || null;
 }
 
-export function formatCuaPermissionOptionLabel(opt: PermissionRequestPayload["options"][number]): string {
-  if (opt.kind === "allow_once") return "仅允许本次";
-  if (opt.kind === "allow_always") return "本会话记住";
-  if (opt.kind === "reject_always") return "始终拒绝";
-  if (opt.kind === "reject_once") return "拒绝";
-  return opt.name?.trim() || "确认";
+export function formatCuaPermissionOptionLabel(
+  opt: PermissionRequestPayload["options"][number],
+  locale?: VeloomLocale
+): string {
+  if (opt.kind === "allow_once") return translate("permission.allowOnce", undefined, locale);
+  if (opt.kind === "allow_always") return translate("permission.allowAlways", undefined, locale);
+  if (opt.kind === "reject_always") return translate("permission.rejectAlways", undefined, locale);
+  if (opt.kind === "reject_once") return translate("permission.reject", undefined, locale);
+  return opt.name?.trim() || translate("common.confirm", undefined, locale);
 }
 
 export interface ComputerUseAuthCardProps {
@@ -29,20 +34,19 @@ export interface ComputerUseAuthCardProps {
 }
 
 export function ComputerUseAuthCard({ request, onDecision }: ComputerUseAuthCardProps) {
-  const isHighRisk = request.title.startsWith("高危确认");
+  const { locale, t } = useT();
+  const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
   const targetApp = extractCuaTargetAppName(request.title);
   const lines = (request.summary || "")
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
   const bodySummary =
-    isHighRisk && lines.length > 1 ? lines.join(" ") : lines[0] || "请求访问目标桌面应用窗口";
+    isHighRisk && lines.length > 1 ? lines.join(" ") : lines[0] || t("permission.cuaDefaultSummary");
   const subMeta = isHighRisk
-    ? `${targetApp || "高敏应用"} · 系统安全高敏范围（不可持久化白名单）`
-    : `${targetApp || "桌面应用"} · 桌面自动化窗口授权`;
-  const footerHint = isHighRisk
-    ? "高敏系统设置禁止持久化白名单"
-    : "授权后可在「设置 → 权限与安全」或顶部授权条随时撤销";
+    ? t("permission.cuaHighRiskSub", { app: targetApp || t("permission.desktopSensitive") })
+    : t("permission.cuaSub", { app: targetApp || t("permission.desktopApp") });
+  const footerHint = isHighRisk ? t("permission.cuaHighRiskFoot") : t("permission.cuaFoot");
 
   return (
     <section
@@ -58,7 +62,7 @@ export function ComputerUseAuthCard({ request, onDecision }: ComputerUseAuthCard
           <div className={styles.titleRow}>
             <span>{request.title}</span>
             <span className={`${styles.pillTag} ${isHighRisk ? styles.pillTagWarn : ""}`}>
-              {isHighRisk ? "高敏系统 · 仅限本次" : "桌面操控授权"}
+              {isHighRisk ? t("permission.cuaHighRiskPill") : t("permission.cuaPill")}
             </span>
           </div>
           <div className={styles.subMeta}>{subMeta}</div>
@@ -83,13 +87,13 @@ export function ComputerUseAuthCard({ request, onDecision }: ComputerUseAuthCard
                 className={cls}
                 onClick={() => onDecision(isReject ? null : opt.optionId)}
               >
-                {formatCuaPermissionOptionLabel(opt)}
+                {formatCuaPermissionOptionLabel(opt, locale)}
               </button>
             );
           })}
           {!request.options.some((o) => o.kind === "reject_once" || o.kind === "reject_always") && (
             <button type="button" className={styles.btnDanger} onClick={() => onDecision(null)}>
-              拒绝
+              {t("permission.reject")}
             </button>
           )}
         </div>

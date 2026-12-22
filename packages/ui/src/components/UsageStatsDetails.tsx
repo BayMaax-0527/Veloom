@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -36,12 +37,14 @@ function formatDateShort(isoDate: string): string {
 function formatDateTime(iso: string | null): string {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleString("zh-CN", {
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return (
+      formatLocaleDateTime(new Date(iso), {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      }) || iso
+    );
   } catch {
     return iso;
   }

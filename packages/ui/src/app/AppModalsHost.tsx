@@ -6,6 +6,7 @@ import { ConfirmDialogHost } from "../components/ConfirmDialog.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { OnboardingWizard, SettingsModal } from "./LazyAppViews.js";
 import { buildCommandPaletteActions } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 import type { AppState } from "./UseAppState.js";
 import {
   loadRecentPaletteItems,
@@ -14,6 +15,7 @@ import {
 } from "./WorkspaceSessionStorage.js";
 
 export function AppModalsHost({ app }: { app: AppState }) {
+  const { locale, t } = useT();
   const {
     paletteOpen,
     setPaletteOpen,
@@ -85,6 +87,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     const base = buildCommandPaletteActions({
       theme: prefs.theme,
       loomiName,
+      locale,
       onNewSession: () => void actions.handleNewSession(),
       onSelectTab: nav.setNavTab,
       onOpenPluginHome: nav.openPluginHome,
@@ -93,14 +96,16 @@ export function AppModalsHost({ app }: { app: AppState }) {
       onToggleTheme: () => prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light"),
     });
 
+    const quickGroup = t("palette.group.actions");
+    const domainLabel = defaultTodoDomain === "personal" ? t("common.personal") : t("common.work");
     const quickUtilityActions: PaletteAction[] = [
       {
         id: "quick-create-todo",
-        label: `新建${defaultTodoDomain === "personal" ? "个人" : "工作"}待办（${loomiName}）`,
-        subtitle: `打开 ${loomiName} 工作台并按默认归属域（${defaultTodoDomain === "personal" ? "个人事务" : "工作事项"}）新建待办`,
+        label: t("palette.act.quickTodo", { domain: domainLabel, loomiName }),
+        subtitle: t("palette.act.quickTodoSub", { loomiName }),
         keywords: `${loomiName} loomi todo task create new 新建 待办 事项 任务`,
         icon: "todo",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => {
           void nav.setNavTab("loom").then((ok) => {
             if (!ok) return;
@@ -111,14 +116,16 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "toggle-loom-ref",
-        label: loomRefOn ? `关闭当前会话的 ${loomiName} 引用` : `开启当前会话的 ${loomiName} 引用`,
+        label: loomRefOn
+          ? t("palette.act.loomRefOff", { loomiName })
+          : t("palette.act.loomRefOn", { loomiName }),
         subtitle: loomRefOn
-          ? `停止向当前模型提供 ${loomiName} 查询`
-          : `允许当前模型按需查询本项目获准的 ${loomiName} 记忆和工作进展`,
+          ? t("palette.act.loomRefOffSub", { loomiName })
+          : t("palette.act.loomRefOnSub", { loomiName }),
         keywords: `${loomiName} loomi loom reference memory context toggle 脉络 引用 开关 记忆`,
         icon: "loom-toggle",
-        group: "快捷动作",
-        badge: loomRefOn ? "已开启" : "已关闭",
+        group: quickGroup,
+        badge: loomRefOn ? t("common.enabled") : t("common.disabled"),
         onRun: () => {
           if (isStreaming) {
             pushFloatingToast(`当前对话正在运行中，请等待回复完成后再切换 ${loomiName} 引用`);
@@ -135,11 +142,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "refresh-loom-cycle",
-        label: `让 ${loomiName} 检查更新`,
-        subtitle: "仅整理已允许读取的材料，核对需要本人处理的事项",
+        label: t("palette.act.refreshLoom", { loomiName }),
+        subtitle: t("palette.act.refreshLoomSub"),
         keywords: `${loomiName} loomi loom refresh sync distill update 脉络 检查 更新 整理 同步`,
         icon: "loom-refresh",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => {
           if (loom.loom2RunningCycle) {
             pushFloatingToast(`${loomiName} 已在后台检查更新…`);
@@ -151,11 +158,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-security",
-        label: "打开设置：权限与安全",
-        subtitle: "管理 Shell 黑白名单、敏感文件保护、外部 MCP 与信任目录",
+        label: t("palette.act.settingsSecurity"),
+        subtitle: t("palette.act.settingsSecuritySub"),
         keywords: "security permission shell allow deny env mcp 权限 安全 黑名单 白名单",
         icon: "settings",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => {
           setSettingsSection("security");
           setSettingsOpen(true);
@@ -163,38 +170,38 @@ export function AppModalsHost({ app }: { app: AppState }) {
       },
       {
         id: "open-settings-loomi",
-        label: `打开设置：${loomiName} 与模型`,
-        subtitle: `配置 ${loomiName} 形象、初筛与整理模型、小窗热键、提醒节拍与外发保护`,
+        label: t("palette.act.settingsLoomi", { loomiName }),
+        subtitle: t("palette.act.settingsLoomiSub", { loomiName }),
         keywords: `${loomiName} loomi loom avatar model shortcut reminder digest 脉络 形象 模型 快捷键 提醒`,
         icon: "settings",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => openSettings("loomi"),
       },
       {
         id: "open-settings-providers",
-        label: "打开设置：模型与用量（ACP / API）",
-        subtitle: "管理本机 CLI 引擎、直连 API 通道、Token 用量与预算上限",
+        label: t("palette.act.settingsProviders"),
+        subtitle: t("palette.act.settingsProvidersSub"),
         keywords: "provider engine model cli acp api key usage budget 模型 服务 引擎 接口 用量 预算",
         icon: "settings",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => openSettings("providers", { providersTab: "acp" }),
       },
       {
         id: "open-settings-agent",
-        label: "打开设置：对话与输入",
-        subtitle: "配置默认对话模型、全局指令、语音输入与长对话自动压缩",
+        label: t("palette.act.settingsChat"),
+        subtitle: t("palette.act.settingsChatSub"),
         keywords: "agent chat instructions speech compact rounds 对话 指令 语音 压缩 步数",
         icon: "settings",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: () => openSettings("chat"),
       },
       {
         id: "open-settings-loom",
-        label: `打开 ${loomiName} 视野`,
-        subtitle: "查看或调整读取来源、身份规则与自动更新",
+        label: t("palette.act.openScope", { loomiName }),
+        subtitle: t("palette.act.openScopeSub"),
         keywords: `${loomiName} loomi loom sources scope automation 脉络 设置 来源 范围 视野`,
         icon: "loom",
-        group: "快捷动作",
+        group: quickGroup,
         onRun: async () => {
           if (await nav.setNavTab("loom")) requestScope((value) => value + 1);
         },
@@ -206,11 +213,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
       .slice(0, 8)
       .map((p) => ({
         id: `switch-project:${p.id}`,
-        label: `切换到空间：${p.name}`,
+        label: t("palette.act.switchSpace", { name: p.name }),
         subtitle: p.path,
         keywords: `project workspace space switch 切换 空间 项目 ${p.name}`,
         icon: "project",
-        group: "切换空间",
+        group: t("palette.group.switchSpace"),
         onRun: async () => {
           if (!(await nav.selectProject(p.id))) return;
           pushFloatingToast(`已切换到空间「${p.name}」`);
@@ -222,11 +229,11 @@ export function AppModalsHost({ app }: { app: AppState }) {
       .slice(0, 8)
       .map((p) => ({
         id: `switch-engine:${p.id}`,
-        label: `切换 AI 引擎：${p.label}`,
-        subtitle: `将当前会话引擎切换为 ${p.label}`,
+        label: t("palette.act.switchEngine", { label: p.label }),
+        subtitle: t("palette.act.switchEngineSub", { label: p.label }),
         keywords: `engine provider model cli switch 切换 引擎 模型 ${p.label} ${p.id}`,
         icon: "engine",
-        group: "切换引擎",
+        group: t("palette.group.switchEngine"),
         onRun: () => {
           if (isStreaming) {
             pushFloatingToast("当前对话正在运行中，请等待回复完成后再切换 AI 引擎");
@@ -247,6 +254,8 @@ export function AppModalsHost({ app }: { app: AppState }) {
     ];
   }, [
     paletteOpen,
+    locale,
+    t,
     defaultTodoDomain,
     app.agent,
     actions,

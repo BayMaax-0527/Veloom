@@ -19,9 +19,9 @@
 }
 
 .vl-settings-panel {
-  grid-template-columns: 206px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   grid-template-rows: 60px minmax(0, 1fr);
-  width: min(900px, calc(100vw - 48px));
+  width: min(928px, calc(100vw - 48px));
   height: min(720px, calc(100vh - 48px));
   border-radius: var(--vl-radius-xl);
   background: var(--vl-modal-canvas);
@@ -290,6 +290,8 @@
   font-weight: 400;
   color: var(--vl-ink-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .vl-settings-panel .vl-segmented-tab.is-num {

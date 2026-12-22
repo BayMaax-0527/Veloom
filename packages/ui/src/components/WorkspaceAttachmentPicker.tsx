@@ -1,3 +1,4 @@
+import { getActiveLocale } from "@veloom/shared/I18n.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -150,7 +151,7 @@ export function WorkspaceAttachmentPicker({
         if (!alive) return;
         const filtered = list
           .filter((f) => !f.isDirectory && f.path !== excludeFilePath)
-          .sort((a, b) => a.relativePath.localeCompare(b.relativePath, "zh-CN", { numeric: true }));
+          .sort((a, b) => a.relativePath.localeCompare(b.relativePath, getActiveLocale(), { numeric: true }));
         setFiles(filtered);
       })
       .catch(() => {

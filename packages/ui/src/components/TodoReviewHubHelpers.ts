@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { TodoListState } from "./TodoCatalogList.js";
 import type { LoomCatalog } from "./LoomCatalog.js";
@@ -367,7 +368,7 @@ export function buildSnoozePreset(kind: "tomorrow_morning" | "next_monday"): str
 export function formatShortTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString("zh-CN", {
+  return formatLocaleDateTime(date, {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",

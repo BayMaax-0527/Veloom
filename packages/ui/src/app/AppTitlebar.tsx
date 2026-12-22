@@ -14,7 +14,8 @@ import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import { buildTitlebarBreadcrumbs } from "./AppTitlebarBreadcrumbs.js";
-import { NAV_LABEL, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
+import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 
 export interface AppTitlebarProps {
   navTab: AppNavTab;
@@ -75,6 +76,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
     onExpandRightPane,
   } = props;
 
+  const { locale, t } = useT();
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -82,12 +84,13 @@ export function AppTitlebar(props: AppTitlebarProps) {
   const committingRef = useRef(false);
 
   const canInlineRename = navTab === "chat" && Boolean(activeSession && onRenameSession);
-  const currentTitle = activeSession?.title || "新对话";
+  const currentTitle = activeSession?.title || t("titlebar.newChat");
   const breadcrumbs =
     navTab === "chat"
       ? null
       : buildTitlebarBreadcrumbs({
           navTab,
+          locale,
           activeProject,
           spaceCategory,
           spaceLocation,
@@ -155,8 +158,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
         <button
           type="button"
           className="vl-icon-button"
-          data-tooltip={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
-          aria-label={sidebarCollapsed ? "展开左侧栏" : "收起左侧栏"}
+          data-tooltip={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
+          aria-label={sidebarCollapsed ? t("titlebar.expandSidebar") : t("titlebar.collapseSidebar")}
           aria-expanded={!sidebarCollapsed}
           onClick={onToggleSidebar}
         >
@@ -165,8 +168,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
         <button
           type="button"
           className="vl-icon-button"
-          data-tooltip="全局搜索与命令面板 (⌘K)"
-          aria-label="全局搜索与命令面板"
+          data-tooltip={t("titlebar.paletteTooltip")}
+          aria-label={t("titlebar.paletteAria")}
           onClick={onOpenPalette}
         >
           <Search size={16} strokeWidth={1.75} />
@@ -175,8 +178,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            data-tooltip="返回上一页"
-            aria-label="返回上一页"
+            data-tooltip={t("titlebar.back")}
+            aria-label={t("titlebar.back")}
             disabled={!canGoBack}
             onClick={() => onTravel(true)}
           >
@@ -185,8 +188,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            data-tooltip="前进一页"
-            aria-label="前进一页"
+            data-tooltip={t("titlebar.forward")}
+            aria-label={t("titlebar.forward")}
             disabled={!canGoForward}
             onClick={() => onTravel(false)}
           >
@@ -202,7 +205,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
               ref={titleInputRef}
               type="text"
               className="vl-window-title-input"
-              aria-label="编辑对话名称"
+              aria-label={t("titlebar.editChatTitle")}
               maxLength={80}
               value={titleDraft}
               onChange={(e) => setTitleDraft(e.target.value)}
@@ -222,9 +225,9 @@ export function AppTitlebar(props: AppTitlebarProps) {
             <button
               type="button"
               className="vl-window-title vl-window-title-btn"
-              data-tooltip="点击重命名对话"
+              data-tooltip={t("titlebar.renameChatTooltip")}
               data-tooltip-align="start"
-              aria-label={`重命名对话：${currentTitle}`}
+              aria-label={t("titlebar.renameChatAria", { title: currentTitle })}
               onClick={beginEditTitle}
             >
               <span className="vl-window-title-text">{currentTitle}</span>
@@ -268,9 +271,11 @@ export function AppTitlebar(props: AppTitlebarProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                data-tooltip={`折叠回「${NAV_LABEL[quickChatReturnTab]}」快捷对话`}
+                data-tooltip={t("titlebar.collapseQuickChat", {
+                  tab: getNavLabel(quickChatReturnTab, locale),
+                })}
                 data-tooltip-align="end"
-                aria-label="折叠回快捷对话"
+                aria-label={t("titlebar.collapseQuickChatAria")}
                 onClick={onCollapseToQuickChat}
               >
                 <Minimize2 size={15} strokeWidth={1.75} />
@@ -278,18 +283,18 @@ export function AppTitlebar(props: AppTitlebarProps) {
             )}
             {activeSessionId && messageCount > 0 && (
               <FileMenuButton
-                label="更多对话操作"
+                label={t("titlebar.moreChatActions")}
                 className="vl-icon-button"
                 items={[
                   {
-                    label: activeProject ? "导出归档到空间 Markdown" : "导出为 Markdown",
+                    label: activeProject ? t("titlebar.exportMdSpace") : t("titlebar.exportMd"),
                     icon: <FileDown size={14} />,
                     run: onExportConversation,
                   },
                   ...(onExportConversationDocx
                     ? [
                         {
-                          label: "导出为 Word 文档 (.docx)",
+                          label: t("titlebar.exportDocx"),
                           icon: <FileText size={14} />,
                           run: onExportConversationDocx,
                         },
@@ -304,9 +309,9 @@ export function AppTitlebar(props: AppTitlebarProps) {
           <button
             type="button"
             className="vl-icon-button"
-            data-tooltip="展开右侧栏"
+            data-tooltip={t("titlebar.expandRightPane")}
             data-tooltip-align="end"
-            aria-label="展开右侧栏"
+            aria-label={t("titlebar.expandRightPane")}
             aria-expanded={false}
             onClick={onExpandRightPane}
           >

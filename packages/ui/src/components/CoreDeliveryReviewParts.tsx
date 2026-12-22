@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   AlertTriangle,
   Calendar,
@@ -76,15 +77,16 @@ export function deliveryWindow(schedule: Schedule | null, now: number): Timing {
   };
 }
 
-const clock = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
 export const time = (iso: string) =>
-  Number.isFinite(Date.parse(iso)) ? clock.format(new Date(iso)) : "时间待核实";
+  Number.isFinite(Date.parse(iso))
+    ? formatLocaleDateTime(Date.parse(iso), {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : "时间待核实";
 export const canRevoke = (s: DeliveryStatus) => s === "authorized" || s === "attempting";
 export const canVerify = (s: DeliveryStatus) => s === "unknown" || s === "accepted";
 export const needsAttention = (r: DeliveryReceipt) => canRevoke(r.status) || canVerify(r.status);

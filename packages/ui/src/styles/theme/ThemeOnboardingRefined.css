@@ -10,7 +10,7 @@
 }
 
 .vl-dialog-content.vl-onboarding-modal {
-  width: min(604px, calc(100vw - 48px));
+  width: min(688px, calc(100vw - 48px));
   max-width: none;
   padding: 18px 24px 18px;
   border-radius: var(--vl-radius-xl);
@@ -24,7 +24,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .vl-onboarding-steps {
@@ -37,11 +38,12 @@
   background: var(--vl-capsule-bg);
   border: var(--vl-border-width) solid var(--vl-capsule-stroke);
   box-shadow: var(--vl-capsule-shadow);
+  min-width: 0;
 }
 
 .vl-onboarding-step-pill {
   height: 26px;
-  padding: 0 12px 0 8px;
+  padding: 0 10px 0 6px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
@@ -53,6 +55,7 @@
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color 140ms ease,
@@ -656,7 +659,7 @@
 
 .vl-onboarding-seg-tab {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
@@ -666,8 +669,12 @@
   font-size: var(--vl-text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color 130ms ease,
     color 130ms ease,
@@ -703,7 +710,7 @@
 }
 
 .vl-onboarding-input.is-inline {
-  width: 210px;
+  width: 224px;
   height: 30px;
   font-size: var(--vl-text-xs);
   flex-shrink: 0;

@@ -1,4 +1,4 @@
-import { t } from "@veloom/shared/I18n.js";
+import { t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import {
   KNOWN_BUILTIN_SLASH_COMMANDS,
   normalizePromptTemplateTrigger,
@@ -6,6 +6,7 @@ import {
 } from "@veloom/shared/PromptTemplates.js";
 import type { SkillInfo } from "@veloom/shared/Types.js";
 import { FileText, Sparkles } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { normalizeSlashCommandKey } from "./ComposerHelpers.js";
 import styles from "./LoomiComposerMenu.module.css";
 
@@ -27,8 +28,10 @@ export function buildLoomiComposerMenuItems(params: {
   compatibleSkills: ReadonlyArray<Pick<SkillInfo, "name" | "description" | "engineScope">>;
   promptTemplates: readonly PromptTemplateItem[];
   conflictKeys: ReadonlySet<string>;
+  locale?: VeloomLocale;
 }): LoomiComposerMenuItem[] {
-  const { atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, conflictKeys } = params;
+  const { atTrigger, slashTrigger, projectFiles, compatibleSkills, promptTemplates, conflictKeys, locale } =
+    params;
   if (atTrigger) {
     const q = atTrigger.query.trim().toLowerCase();
     return projectFiles
@@ -44,7 +47,8 @@ export function buildLoomiComposerMenuItems(params: {
   }
   if (!slashTrigger) return [];
   const q = slashTrigger.query.trim().toLowerCase();
-  const conflictBadge = t("template.conflictBadge");
+  const conflictBadge = translate("template.conflictBadge", undefined, locale);
+  const skillTag = translate("loomi.menu.tagSkill", undefined, locale);
   const templateTriggers = new Set(
     promptTemplates.map((tpl) => normalizePromptTemplateTrigger(tpl.trigger)).filter(Boolean)
   );
@@ -60,7 +64,7 @@ export function buildLoomiComposerMenuItems(params: {
         label: `/${s.name}`,
         subtitle: s.description,
         insertText: `/${s.name} `,
-        sourceLabel: hasConflict ? `技能 · ${conflictBadge}` : "技能",
+        sourceLabel: hasConflict ? `${skillTag} · ${conflictBadge}` : skillTag,
         hasConflict,
       };
     });
@@ -85,7 +89,9 @@ export function buildLoomiComposerMenuItems(params: {
         label: `/${trigger} · ${tpl.title}`,
         subtitle: tpl.description || tpl.title,
         insertText: `/${trigger} `,
-        sourceLabel: hasConflict ? t("template.sourceConflict") : t("template.sourcePersonal"),
+        sourceLabel: hasConflict
+          ? translate("template.sourceConflict", undefined, locale)
+          : translate("template.sourcePersonal", undefined, locale),
         hasConflict,
         template: tpl,
       };
@@ -102,22 +108,23 @@ export interface LoomiComposerMenuProps {
 }
 
 export function LoomiComposerMenu({ kind, items, activeIndex, onSelect, onHover }: LoomiComposerMenuProps) {
+  const { t } = useT();
   if (items.length === 0) return null;
   const hasTemplates = items.some((item) => item.kind === "template");
   const hasSkills = items.some((item) => item.kind === "skill");
   const headerText =
     kind === "file"
-      ? "当前工作区文件"
+      ? t("loomi.menu.headerFiles")
       : hasTemplates && hasSkills
-        ? "技能与常用提示词模板"
+        ? t("loomi.menu.headerSkillsAndTemplates")
         : hasTemplates
-          ? "常用提示词模板"
-          : "已启用技能";
+          ? t("loomi.menu.headerTemplates")
+          : t("loomi.menu.headerSkills");
   return (
     <div
       className={styles.popover}
       role="listbox"
-      aria-label={kind === "file" ? "引用工作区文件" : "选择技能或模板"}
+      aria-label={kind === "file" ? t("loomi.menu.ariaFiles") : t("loomi.menu.ariaSkills")}
     >
       <div className={styles.header}>{headerText}</div>
       <div className={styles.list}>

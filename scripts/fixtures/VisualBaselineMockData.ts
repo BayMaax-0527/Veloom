@@ -255,3 +255,77 @@ export const welcomeCards: WelcomeLaunchpadCard[] = [
     ],
   },
 ];
+
+export const welcomeCardsEn: WelcomeLaunchpadCard[] = [
+  {
+    id: "todos",
+    title: "Open To-Dos",
+    headerMeta: "3 items",
+    headerTarget: "todo",
+    rows: [
+      {
+        id: "t1",
+        title: "Verify typography scale convergence",
+        meta: "Today",
+        badge: "Overdue",
+        badgeTone: "danger",
+        target: { kind: "todo", actionId: "t1" },
+        chatPrompt: "Review the typography scale convergence plan",
+      },
+      {
+        id: "t2",
+        title: "Audit dark theme semantic tokens",
+        meta: "Tomorrow",
+        badge: "Priority",
+        badgeTone: "accent",
+        target: { kind: "todo", actionId: "t2" },
+      },
+    ],
+  },
+  {
+    id: "loom",
+    title: "Loomi Updates",
+    headerMeta: "2 items",
+    headerTarget: "loom",
+    rows: [
+      {
+        id: "l1",
+        title: "Theme System Architecture Spec",
+        meta: "2h ago",
+        badge: "Doc",
+        badgeTone: "neutral",
+        target: { kind: "loom_doc", docId: "l1" },
+      },
+      {
+        id: "l2",
+        title: "Quarterly Design Review Deck",
+        meta: "Yesterday",
+        target: { kind: "loom_doc", docId: "l2" },
+      },
+    ],
+  },
+  {
+    id: "schedule",
+    title: "Schedules",
+    headerMeta: "Running",
+    headerTarget: "schedules",
+    rows: [
+      {
+        id: "s1",
+        title: "Daily workspace change patrol",
+        meta: "09:00",
+        badge: "OK",
+        badgeTone: "accent",
+        target: { kind: "schedule_run", runId: "r1", taskId: "s1" },
+      },
+      {
+        id: "s2",
+        title: "Nightly regression sync",
+        meta: "Failed",
+        badge: "Failed",
+        badgeTone: "danger",
+        target: { kind: "schedule_run", runId: "r2", taskId: "s2" },
+      },
+    ],
+  },
+];

@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   isChartFileName,
   isMarkdownExt,
@@ -74,7 +75,7 @@ export function formatBytes(size: number): string {
 export function formatModifiedTime(mtimeMs?: number): string {
   if (!mtimeMs) return "";
   try {
-    return new Date(mtimeMs).toLocaleString("zh-CN", {
+    return formatLocaleDateTime(mtimeMs, {
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",

@@ -33,6 +33,7 @@ import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/sh
 import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 
 export interface AppChatTimelineProps {
   inline?: boolean;
@@ -85,6 +86,7 @@ export interface AppChatTimelineProps {
 }
 
 export function AppChatTimeline(props: AppChatTimelineProps) {
+  const { t } = useT();
   const {
     inline = false,
     messages: originalMessages,
@@ -624,7 +626,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               <div className="perm-card">
                 <div className="perm-title">
                   <ShieldAlert size={16} />
-                  <span>需要你的确认：{pendingPermission.title}</span>
+                  <span>{t("permission.chatTitle", { title: pendingPermission.title })}</span>
                 </div>
                 <div className="perm-summary">{pendingPermission.summary}</div>
                 <div className="perm-actions">
@@ -639,7 +641,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     </button>
                   ))}
                   <button type="button" className="btn-ghost" onClick={() => onPermissionDecision(null)}>
-                    取消本次
+                    {t("permission.cancelThis")}
                   </button>
                 </div>
               </div>
@@ -673,12 +675,12 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
           <button
             type="button"
             className={`jump-bottom-btn${isStreaming ? " is-streaming-pill" : ""}`}
-            title="回到底部"
-            aria-label="回到底部"
+            title={t("chat.jumpBottom")}
+            aria-label={t("chat.jumpBottom")}
             onClick={onScrollToBottom}
           >
             <ArrowDown size={15} />
-            {isStreaming && <span>回到底部</span>}
+            {isStreaming && <span>{t("chat.jumpBottom")}</span>}
           </button>
         </div>
       )}

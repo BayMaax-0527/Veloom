@@ -9,8 +9,10 @@ import type {
 } from "@veloom/shared/Types";
 import { DEFAULT_PREFERENCES } from "../app/AppTypes.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
+import { BudgetNotice } from "./BudgetNotice.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
 import { LoomiDialog } from "./LoomiDialog.js";
+import { LoomiExportDialog } from "./LoomiExportDialog.js";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
 import { SettingsLoomiSection } from "./SettingsLoomiSection.js";
@@ -263,6 +265,10 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     expect(screen.getByText("Workspace & Prefs")).toBeTruthy();
     expect(screen.getByText("Loomi Setup")).toBeTruthy();
     expect(screen.getByText("Welcome to Veloom")).toBeTruthy();
+    // Ensure zero residual Chinese copy on Step 1 inline API / CLI probe cards
+    expect(screen.getByText("Verify & Connect")).toBeTruthy();
+    expect(screen.getByText("Or use a local official CLI (ACP)")).toBeTruthy();
+    expect(screen.queryByText(/未检测到|验证并连接|重新探测/)).toBeNull();
   });
 
   it("SettingsModal switches live between zh-CN and en-US with bilingual search and pluralized hit count", () => {
@@ -340,5 +346,65 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     expect(screen.getByText("Pending 1/2")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow Once" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  });
+
+  it("LoomiExportDialog and BudgetNotice react live to locale changes with grammatical English copy", async () => {
+    restoreClient = installMockVeloomClient({
+      loom2: {
+        core: {
+          previewBriefExport: vi.fn(async () => ({
+            ok: true,
+            title: "Q4 Procurement Review",
+            versionDigest: "v-1",
+            isCompiledDaily: false,
+            counts: {
+              turns: 1,
+              body: 1,
+              tables: 1,
+              artifacts: 0,
+              charts: 0,
+              events: 0,
+              sources: 1,
+              replyDrafts: 0,
+            },
+            sensitiveNotices: [],
+            redactedCredentialsCount: 0,
+          })),
+        },
+      } as unknown as VeloomApi["loom2"],
+    }).restore;
+
+    render(
+      <>
+        <LoomiExportDialog scope={{ mode: "turn", turnId: "t-1" }} onClose={vi.fn()} />
+        <BudgetNotice
+          status={{
+            todayUsd: 0,
+            monthUsd: 0,
+            dailyLimitUsd: 5,
+            monthlyLimitUsd: 50,
+            dailyExceeded: false,
+            monthlyExceeded: false,
+            pauseBackgroundOnLimit: true,
+            todayUnverified: 1,
+            monthUnverified: 1,
+            loomBudgetGap: "daily",
+          }}
+        />
+      </>
+    );
+
+    await waitFor(() => expect(screen.getByText("选择导出内容")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "选择文件夹并导出" })).toBeTruthy();
+
+    act(() => {
+      setActiveLocale("en-US");
+    });
+
+    await waitFor(() => expect(screen.getByText("Select content to export")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Choose Folder & Export" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain(
+      "Today: Loom turns without USD pricing detected; remaining budget is unknown."
+    );
   });
 });

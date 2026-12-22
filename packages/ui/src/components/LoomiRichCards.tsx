@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
   LiteCardView,
@@ -31,22 +32,23 @@ import styles from "./LoomiCards.module.css";
 import { artifactLabel } from "./LoomiOutcomeList.js";
 import { openCard } from "./LoomiProducts.js";
 
-const dateOnlyFmt = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  weekday: "short",
-});
-const timeRangeFmt = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const clockOnlyFmt = new Intl.DateTimeFormat("zh-CN", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const dateOnlyFmt = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, { month: "numeric", day: "numeric", weekday: "short" }),
+};
+const timeRangeFmt = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, {
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+};
+const clockOnlyFmt = {
+  format: (value: Date | number) => formatLocaleDateTime(value, { hour: "2-digit", minute: "2-digit" }),
+};
 
 function isLocalMidnight(ts: number, timeZone?: string): boolean {
   try {

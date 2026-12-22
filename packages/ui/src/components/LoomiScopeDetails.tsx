@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type { CoreOptions, CoreSelection, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { Pause, Play, Sparkles } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -9,7 +10,7 @@ import { type ReadReview, sourceLabel } from "./LoomiScopePermissions.js";
 
 export function scopeTime(value?: string) {
   return value && Number.isFinite(Date.parse(value))
-    ? new Date(value).toLocaleString("zh-CN", {
+    ? formatLocaleDateTime(Date.parse(value), {
         month: "numeric",
         day: "numeric",
         hour: "2-digit",

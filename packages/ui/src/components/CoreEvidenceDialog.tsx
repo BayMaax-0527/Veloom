@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView } from "@veloom/shared/LoomCoreTypes";
 import { ArrowRight, X } from "lucide-react";
@@ -26,7 +27,7 @@ export const kindLabel: Record<CoreProposal["kind"], string> = {
 
 export function shortTime(iso: string) {
   return Number.isFinite(Date.parse(iso))
-    ? new Date(iso).toLocaleString("zh-CN", {
+    ? formatLocaleDateTime(Date.parse(iso), {
         month: "numeric",
         day: "numeric",
         hour: "2-digit",

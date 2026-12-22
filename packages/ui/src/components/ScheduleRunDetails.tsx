@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { FileDown, Sparkles } from "lucide-react";
@@ -9,7 +10,7 @@ export const RUN_LABELS = { running: "运行中", succeeded: "已完成", failed
 
 export function formatScheduleTime(iso: string | null) {
   if (!iso) return "从未运行";
-  return new Date(iso).toLocaleString("zh-CN", {
+  return formatLocaleDateTime(new Date(iso), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
