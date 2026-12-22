@@ -45,6 +45,7 @@ import {
 } from "./LoomiFiles.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 
 export function foregroundModels(access: Access): LiteView["models"] {
   return (access.options.engines ?? []).flatMap((e) =>
@@ -78,6 +79,7 @@ const status: Record<string, string> = {
   veloom_read_document: "正在读取材料",
   read_project_file: "正在读取文件",
   search_project_files: "正在检索项目",
+  web_search: "正在搜索公开网页",
   web_fetch: "正在查阅网页",
   veloom_run_command: "正在执行命令",
   veloom_loom_search: "正在查阅记忆",
@@ -242,6 +244,27 @@ export async function executeLoomi(
       const profile = selectedProfile;
       assertApiProfileCredentialsAvailable(profile, "chat");
       const modelId = model.modelId || profile.defaultModel || profile.models[0];
+      let loomiSearchCount = 0;
+      const preparedWebSearch = await prepareTurnWebSearch({
+        rt,
+        sessionId: loomSessionKey,
+        projectId: project.id,
+        providerId: model.providerId,
+        modelId,
+        profile,
+        request: r.webSearch,
+        localOnlyMaterial: isLocalOnlyProject,
+        // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
+        // unless display-only ephemeral surface is active (ToS compliance).
+        displayCompliant: false,
+        onGrounding: (g) => {
+          loomiSearchCount += Math.max(0, g.searchCount);
+          if (g.unverifiedNotice) notices.push(g.unverifiedNotice);
+        },
+      });
+      if (r.webSearch?.enabled && !preparedWebSearch.plan.allowed && preparedWebSearch.plan.blockedReason) {
+        throw new Error(preparedWebSearch.plan.blockedReason);
+      }
       const blocks = await buildPromptBlocks(rt, {
         text: r.text,
         projectRoot: project.path,
@@ -263,6 +286,7 @@ export async function executeLoomi(
         turnWrittenFiles: written,
         loom,
         managed: managed && !context.focus?.execution,
+        webSearch: preparedWebSearch.workspaceBinding,
       });
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
@@ -272,6 +296,7 @@ export async function executeLoomi(
           systemPrompt: [...systemParts, instructions].join("\n\n"),
           messages: [apiPrompt(blocks)],
           tools: [...toolset.tools, presentTool],
+          nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
           signal,
           fetchImpl: async (url, init) => {
             await verify();
@@ -315,6 +340,10 @@ export async function executeLoomi(
               run.checkpoint(p);
               if (!p.complete) run.update("正在核对剩余材料");
             },
+            onWebGrounding: (g) => {
+              loomiSearchCount = Math.max(loomiSearchCount, g.searchCount);
+              if (g.unverifiedNotice) notices.push(g.unverifiedNotice);
+            },
             onUsage: (u) => {
               const nowMs = Date.now();
               const durationMs = Math.max(0, nowMs - roundStart);
@@ -333,6 +362,7 @@ export async function executeLoomi(
                   contextSize: u.size,
                   costAmount: u.cost?.amount,
                   costCurrency: u.cost?.currency,
+                  searchCount: u.searchCount ?? loomiSearchCount,
                   durationMs,
                 });
               } catch {

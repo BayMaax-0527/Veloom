@@ -75,6 +75,7 @@ export function recordUsageEvent(
     );
   const contextUsed = safeInt(input.contextUsed);
   const contextSize = safeInt(input.contextSize);
+  const searchCount = safeInt(input.searchCount);
   const durationMs = safeInt(input.durationMs);
   const reportedCost =
     typeof input.costAmount === "number" && Number.isFinite(input.costAmount) && input.costAmount >= 0
@@ -99,8 +100,8 @@ export function recordUsageEvent(
          id, session_id, project_id, source, provider_id, model_id,
          input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens, tokens_reported,
          context_used, context_size, cost_amount, cost_currency, cumulative_cost_session_id,
-         cumulative_cost_amount, duration_ms, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         cumulative_cost_amount, search_count, duration_ms, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.sessionId ?? null,
@@ -120,6 +121,7 @@ export function recordUsageEvent(
       costCurrency,
       cumulativeSession,
       cumulativeSession ? reportedCost : null,
+      searchCount,
       durationMs,
       createdAt
     );

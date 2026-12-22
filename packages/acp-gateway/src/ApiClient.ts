@@ -251,6 +251,7 @@ export async function testApiProfile(
         },
       },
       signal: controller.signal,
+      nativeSearch: { enabled: false, forceDisable: true },
       maxToolRounds: 0,
       maxRetries: 0,
       fetchImpl,

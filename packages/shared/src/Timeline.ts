@@ -191,6 +191,58 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
     ];
   }
 
+  if (event.type === "web_grounding") {
+    const existingIdx = blocks.findIndex(
+      (b) => b.type === "web_grounding" && b.grounding.provider === event.grounding.provider
+    );
+    if (existingIdx !== -1) {
+      const existing = blocks[existingIdx];
+      if (existing.type === "web_grounding") {
+        const mergedCitations = [...existing.grounding.citations];
+        const seen = new Set(
+          mergedCitations.map((c) => `${c.url}|${c.startOffset ?? ""}|${c.endOffset ?? ""}`)
+        );
+        for (const item of event.grounding.citations) {
+          const key = `${item.url}|${item.startOffset ?? ""}|${item.endOffset ?? ""}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            mergedCitations.push(item);
+          }
+        }
+        const mergedQueries = Array.from(
+          new Set([...(existing.grounding.queries ?? []), ...(event.grounding.queries ?? [])])
+        );
+        const mergedSuggestions = [
+          ...(existing.grounding.searchSuggestions ?? []),
+          ...(event.grounding.searchSuggestions ?? []),
+        ].filter(
+          (chip, i, arr) =>
+            arr.findIndex((other) => other.url === chip.url && other.label === chip.label) === i
+        );
+        const next = blocks.slice();
+        next[existingIdx] = {
+          ...existing,
+          grounding: {
+            ...existing.grounding,
+            ...event.grounding,
+            queries: mergedQueries.length ? mergedQueries : undefined,
+            citations: mergedCitations,
+            searchSuggestions: mergedSuggestions.length ? mergedSuggestions : undefined,
+            searchSuggestionsHtml:
+              event.grounding.searchSuggestionsHtml ?? existing.grounding.searchSuggestionsHtml,
+            persistAllowed: existing.grounding.persistAllowed && event.grounding.persistAllowed,
+            searchCount: Math.max(existing.grounding.searchCount, event.grounding.searchCount),
+          },
+        };
+        return next;
+      }
+    }
+    return [
+      ...blocks,
+      { id: nextBlockId("web-grounding"), type: "web_grounding", grounding: event.grounding },
+    ];
+  }
+
   return blocks;
 }
 
@@ -235,29 +287,69 @@ export function extractLegacySummaryFromBlocks(blocks: TimelineBlock[]): {
 }
 
 export function sanitizeBlocksForPersistence(blocks: TimelineBlock[]): TimelineBlock[] {
-  return blocks.map((block) => {
+  const result: TimelineBlock[] = [];
+  for (const block of blocks) {
+    if (block.type === "web_grounding") {
+      // Per provider ToS (e.g. Gemini Grounding), unapproved grounding citations, snippets,
+      // and search suggestions must never enter persistent SQLite storage, FTS, Loom, backups, or auto-exports.
+      if (!block.grounding.persistAllowed) {
+        result.push({
+          id: block.id,
+          type: "web_grounding",
+          grounding: {
+            provider: block.grounding.provider,
+            serviceLabel: block.grounding.serviceLabel,
+            channelKind: block.grounding.channelKind,
+            citations: [],
+            persistAllowed: false,
+            retentionNotice:
+              block.grounding.retentionNotice ??
+              "该厂商检索依据仅限当前会话即时展示，遵循服务条款未写入本地持久记录、脉络或备份。",
+            searchCount: block.grounding.searchCount,
+            ...(block.grounding.unverifiedNotice
+              ? { unverifiedNotice: block.grounding.unverifiedNotice }
+              : {}),
+          },
+        });
+        continue;
+      }
+      const persistableCitations = block.grounding.citations.filter((c) => c.persistAllowed !== false);
+      result.push({
+        ...block,
+        grounding: {
+          ...block.grounding,
+          citations: persistableCitations,
+          searchSuggestionsHtml: undefined,
+        },
+      });
+      continue;
+    }
     if (block.type === "image") {
       // Never persist large/materialized inline base64 screenshots into SQLite blocks_json.
       if (block.localPath || (block.dataBase64 && block.dataBase64.length > 0)) {
         const { dataBase64: _dropBase64, ...rest } = block;
-        return rest;
+        result.push(rest);
+        continue;
       }
-      return block;
+      result.push(block);
+      continue;
     }
     if (block.type === "tool" && block.tool.images && block.tool.images.length > 0) {
       const compactImages = block.tool.images
         .map(({ dataBase64: _dropBase64, url: _dropUrl, ...rest }) => rest)
         .filter((img) => Boolean(img.localPath));
-      return {
+      result.push({
         ...block,
         tool: {
           ...block.tool,
           images: compactImages.length > 0 ? compactImages : undefined,
         },
-      };
+      });
+      continue;
     }
-    return block;
-  });
+    result.push(block);
+  }
+  return result;
 }
 
 export function getRenderableBlocks(message: MessageRecord): TimelineBlock[] {

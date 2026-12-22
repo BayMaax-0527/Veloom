@@ -27,6 +27,7 @@ import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
+import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
@@ -542,7 +543,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       sessionId: string,
       text: string,
       attachments?: PromptAttachment[],
-      expected?: MatterTurnTarget
+      expected?: MatterTurnTarget,
+      webSearch?: import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest
     ) => {
       if (
         Array.isArray(attachments) &&
@@ -551,7 +553,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       ) {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
-      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected);
+      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch);
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }
   );
@@ -689,4 +691,5 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   registerCoreSettingsIpc(rt);
   registerSearchAndUsageIpc(rt);
+  registerPhase2Ipc(rt);
 }

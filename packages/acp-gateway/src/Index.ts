@@ -55,6 +55,21 @@ export {
   type RunApiTurnOptions,
 } from "./ApiClient.js";
 export {
+  buildNativeSearchCapabilityKey,
+  clearNativeSearchCapabilityCache,
+  decorateGeminiRequestForSearch,
+  decorateOpenAiChatRequestForSearch,
+  extractGeminiGrounding,
+  extractOpenAiChatGrounding,
+  getCachedNativeSearchIncompatibility,
+  inspectNativeSearchCapability,
+  isNativeSearchCapabilityIncompatibilityError,
+  recordNativeSearchIncompatibility,
+  type ApiNativeSearchTurnOptions,
+  type NativeSearchCapabilityInfo,
+  type NativeSearchWireMode,
+} from "./ApiNativeSearch.js";
+export {
   ACP_REGISTRY_CACHE_TTL_MS,
   ACP_REGISTRY_URL,
   CURATED_CLI_RECIPES,

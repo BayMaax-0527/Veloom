@@ -136,6 +136,10 @@ export interface SessionRecord {
   archived: boolean;
   loomReferenceEnabled?: boolean;
   linkedActionId?: string | null;
+  parentSessionId?: string | null;
+  parentMessageId?: string | null;
+  branchOriginMessageId?: string | null;
+  branchModelLabel?: string | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -265,6 +269,11 @@ export type TimelineBlock =
       status: string;
       summary: string;
       error?: string;
+    }
+  | {
+      id: string;
+      type: "web_grounding";
+      grounding: import("./WebSearchTypes.js").WebSearchGroundingPayload;
     };
 
 export interface UsageInfo {
@@ -275,6 +284,8 @@ export interface UsageInfo {
   thoughtTokens?: number;
   cachedTokens?: number;
   totalTokens?: number;
+  searchCount?: number;
+  searchCostAmount?: number | null;
   cost?: { amount: number; currency: string } | null;
 }
 

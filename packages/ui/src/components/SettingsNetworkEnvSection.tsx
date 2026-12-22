@@ -18,6 +18,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { SettingsWebSearchSection } from "./SettingsWebSearchSection.js";
 
 interface SettingsNetworkEnvSectionProps {
   embedded?: boolean;
@@ -409,6 +410,8 @@ export function SettingsNetworkEnvSection({
           </details>
         </div>
       </section>
+
+      <SettingsWebSearchSection onNotice={onNotice} />
     </>
   );
 

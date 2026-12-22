@@ -69,11 +69,21 @@ import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisit
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
+import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import type { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
 
 export interface RetryTurn {
   messages: MessageRecord[];
   fromIndex: number;
+  appendToExistingAnchor?: boolean;
+  targetOverride?: {
+    providerId: import("@veloom/shared/Types.js").ProviderId;
+    modelId: string | null;
+    thoughtLevel?: string | null;
+    modeId?: string | null;
+  };
+  onBackupSessionCreated?: (backup: import("@veloom/shared/Types.js").SessionRecord) => void;
 }
 
 export async function executeChatTurn(
@@ -82,7 +92,8 @@ export async function executeChatTurn(
   text: string,
   attachments?: PromptAttachment[],
   retry?: RetryTurn,
-  expected?: MatterTurnTarget
+  expected?: MatterTurnTarget,
+  webSearchRequest?: WebSearchTurnRequest
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
   const controller = new AbortController();
@@ -118,7 +129,8 @@ export async function executeChatTurn(
       handles,
       controller.signal,
       retry,
-      destination
+      destination,
+      webSearchRequest
     );
     succeeded = result.ok;
     turnOutcome =
@@ -157,7 +169,8 @@ async function executeReservedChatTurn(
   handles: PromptAttachment[],
   signal: AbortSignal,
   retry?: RetryTurn,
-  destination?: MatterDestination
+  destination?: MatterDestination,
+  webSearchRequest?: WebSearchTurnRequest
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -169,8 +182,18 @@ async function executeReservedChatTurn(
   if (!trimmed && !handles.length) {
     return { ok: false, error: "消息不能为空" };
   }
-  const sess = destination?.session() ?? rt.db.getSession(sessionId);
-  if (!sess) return { ok: false, error: "会话不存在" };
+  const baseSess = destination?.session() ?? rt.db.getSession(sessionId);
+  if (!baseSess) return { ok: false, error: "会话不存在" };
+  const originalProviderId = baseSess.providerId;
+  const sess = retry?.targetOverride
+    ? {
+        ...baseSess,
+        providerId: retry.targetOverride.providerId,
+        modelId: retry.targetOverride.modelId,
+        thoughtLevel: retry.targetOverride.thoughtLevel ?? null,
+        modeId: retry.targetOverride.modeId ?? null,
+      }
+    : baseSess;
   const project = rt.db.getProject(sess.projectId);
   if (!project) return { ok: false, error: "关联项目不存在" };
 
@@ -262,6 +285,52 @@ async function executeReservedChatTurn(
       void rt.loomCore?.sourceChanged?.("chat", sessionId);
     }
   };
+  const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
+  const profile =
+    profileId === null
+      ? null
+      : (destination?.profile ??
+        (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
+  let blocks: TimelineBlock[] = [];
+  let accSearchCount = 0;
+  const emitTurnEvent = (event: StreamEvent) => {
+    blocks = applyStreamEventToBlocks(blocks, event);
+    sendEvent(rt, event);
+  };
+  const preparedWebSearch =
+    !brief && profile
+      ? await prepareTurnWebSearch({
+          rt,
+          sessionId,
+          projectId: project.id,
+          providerId: sess.providerId,
+          modelId: sess.modelId,
+          profile,
+          request: webSearchRequest,
+          resolveLocalOnlyMaterial: async () => {
+            const overview = await rt.loomCore?.overview?.();
+            return Boolean(
+              overview?.options?.sources?.some(
+                (s) => s.category === "workspace" && s.account === project.id && s.localOnly
+              )
+            );
+          },
+          displayCompliant: true,
+          onGrounding: (grounding) => {
+            accSearchCount += Math.max(0, grounding.searchCount);
+            emitTurnEvent({ type: "web_grounding", sessionId, grounding });
+          },
+        })
+      : null;
+  if (
+    webSearchRequest?.enabled &&
+    preparedWebSearch &&
+    !preparedWebSearch.plan.allowed &&
+    preparedWebSearch.plan.blockedReason
+  ) {
+    return { ok: false, error: preparedWebSearch.plan.blockedReason, outcome: "error" };
+  }
+
   if (!retry) {
     const savedInput = rt.db.addMessage(user);
     savedUserMessageId = savedInput.id;
@@ -270,30 +339,55 @@ async function executeReservedChatTurn(
     if (updatedSession) {
       sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
     }
+  } else if (retry.appendToExistingAnchor) {
+    savedUserMessageId = retry.messages[retry.fromIndex]?.id ?? null;
   }
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
     if (!retry) return rt.db.addMessage(assistant);
+    if (retry.appendToExistingAnchor) {
+      if (signal.aborted || stopReason === "cancelled") {
+        throw new Error("已停止生成，可在当前分支直接重试");
+      }
+      if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
+        throw new Error("此次分支重答没有有效回复");
+      }
+      if (savedUserMessageId) {
+        rt.db.markMessageBlocks(savedUserMessageId, []);
+      }
+      const saved = rt.db.addMessage(assistant);
+      if (acpSessionId) rt.db.updateSessionAcpId(sessionId, acpSessionId);
+      return saved;
+    }
     if (signal.aborted || stopReason === "cancelled") throw new Error("已停止重新生成，原对话仍可继续使用");
     if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
       throw new Error("此次重新生成没有有效回复");
     }
-    return rt.db.replaceTurnFrom({
+    const saved = rt.db.replaceTurnFrom({
       expectedIds: retry.messages.map((message) => message.id),
       fromIndex: retry.fromIndex,
+      expectedProviderId: originalProviderId,
+      nextSessionConfig: retry.targetOverride
+        ? {
+            providerId: retry.targetOverride.providerId,
+            modelId: retry.targetOverride.modelId,
+            thoughtLevel: retry.targetOverride.thoughtLevel ?? null,
+            modeId: retry.targetOverride.modeId ?? null,
+          }
+        : undefined,
       user,
       assistant,
       acpSessionId,
+      onBackupSessionCreated: retry.onBackupSessionCreated,
     });
+    if (retry.targetOverride) {
+      const updated = rt.db.getSession(sessionId);
+      if (updated) sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+    }
+    return saved;
   }
   const turnStartedAt = Date.now();
   sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
 
-  const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
-  const profile =
-    profileId === null
-      ? null
-      : (destination?.profile ??
-        (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   if (profileId !== null && !profile) {
     const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与用量 → 直连 API中检查。`;
     markSavedUserTurnFailed(err);
@@ -312,7 +406,6 @@ async function executeReservedChatTurn(
   }
 
   if (profile) {
-    let blocks: TimelineBlock[] = [];
     let disposeToolset: (() => Promise<void>) | null = null;
     let tokensReported = false;
     let accInputTokens = 0;
@@ -355,6 +448,7 @@ async function executeReservedChatTurn(
           sessionAuthorizedPaths,
           documentScopes,
           turnWrittenFiles,
+          webSearch: preparedWebSearch?.workspaceBinding,
           loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
         });
         toolset = workspace.toolset;
@@ -368,8 +462,7 @@ async function executeReservedChatTurn(
             title: "部分外部 MCP 服务未连接",
             description: toolset.mcpWarnings.join("；"),
           };
-          blocks = applyStreamEventToBlocks(blocks, warnEv);
-          sendEvent(rt, warnEv);
+          emitTurnEvent(warnEv);
         }
 
         systemParts.push(...workspace.systemParts);
@@ -401,13 +494,14 @@ async function executeReservedChatTurn(
       const current = apiPrompt(promptBlocks);
       history.push(current);
 
-      const baseCallbacks = apiTurnEvents(sessionId, (event) => {
-        blocks = applyStreamEventToBlocks(blocks, event);
-        sendEvent(rt, event);
-      });
+      const baseCallbacks = apiTurnEvents(sessionId, emitTurnEvent);
       const turnCallbacks = {
         ...baseCallbacks,
         onUsageProgress: baseCallbacks.onUsage,
+        onWebGrounding: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
+          accSearchCount = Math.max(accSearchCount, grounding.searchCount);
+          baseCallbacks.onWebGrounding?.(grounding);
+        },
         onUsage: (usage: Parameters<NonNullable<typeof baseCallbacks.onUsage>>[0]) => {
           baseCallbacks.onUsage?.(usage);
           tokensReported = true;
@@ -415,6 +509,7 @@ async function executeReservedChatTurn(
           if (usage.outputTokens) accOutputTokens += usage.outputTokens;
           if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
           if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
+          if (usage.searchCount) accSearchCount += usage.searchCount;
           if (usage.totalTokens) accTotalTokens += usage.totalTokens;
           else if (usage.used) accTotalTokens += usage.used;
           if (usage.used > maxContextUsed) {
@@ -435,6 +530,9 @@ async function executeReservedChatTurn(
           messages: turnMessages,
           tools: toolset?.tools,
           executeTool: toolset?.executeTool,
+          nativeSearch: preparedWebSearch?.nativeSearchOptions((svc) =>
+            toolset ? toolset.activateFallbackSearch(svc) : Promise.resolve(null)
+          ),
           brief,
           signal,
           fetchImpl: matters ? matters.guard(electronFetch) : electronFetch,
@@ -481,8 +579,7 @@ async function executeReservedChatTurn(
           title: "已自动压缩对话上下文",
           description: compactDetail,
         };
-        blocks = applyStreamEventToBlocks(blocks, compactNotice);
-        sendEvent(rt, compactNotice);
+        emitTurnEvent(compactNotice);
 
         const reducedHistory = await buildApiChatHistory(
           compactedPrior,
@@ -519,6 +616,7 @@ async function executeReservedChatTurn(
             contextSize: maxContextSize,
             costAmount: accCostAmount > 0 ? accCostAmount : null,
             costCurrency: accCostCurrency,
+            searchCount: accSearchCount,
             durationMs: Date.now() - turnStartedAt,
           });
         } catch {
@@ -655,6 +753,7 @@ async function executeReservedChatTurn(
             contextSize: maxContextSize,
             costAmount: accCostAmount > 0 ? accCostAmount : null,
             costCurrency: accCostCurrency,
+            searchCount: accSearchCount,
             durationMs: Date.now() - turnStartedAt,
           });
         } catch {

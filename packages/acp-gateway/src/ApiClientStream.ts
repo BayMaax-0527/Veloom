@@ -81,6 +81,8 @@ export interface ApiTurnCallbacks {
   onUsage?: (usage: UsageInfo) => void;
   /** Live cumulative samples for the context meter, prior to the request's receipt. */
   onUsageProgress?: (usage: UsageInfo) => void;
+  /** Web search grounding citations, queries, and provider display compliance metadata. */
+  onWebGrounding?: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => void;
 }
 
 export interface RunApiTurnOptions {
@@ -92,6 +94,7 @@ export interface RunApiTurnOptions {
   messages: ApiChatTurnMessage[];
   tools?: ApiToolDefinition[];
   executeTool?: (name: string, args: Record<string, unknown>) => Promise<ApiToolExecResult>;
+  nativeSearch?: import("./ApiNativeSearch.js").ApiNativeSearchTurnOptions;
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
   maxToolRounds?: number;

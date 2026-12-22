@@ -345,18 +345,98 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         list: async () => [],
         getMessages: async () => [],
         getOrganization: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
+        listBranches: async () => [],
       },
       overrides.sessions
     ),
     chat: makeNamespaceProxy<VeloomApi["chat"]>(
       {
         send: async () => ({ ok: true }),
+        previewModelRetry: async () => ({
+          ok: true,
+          historyMessageCount: 1,
+          attachmentCount: 0,
+          imageAttachmentCount: 0,
+          hasLocalOnlyMaterial: false,
+          subsequentTurnsCount: 0,
+          sourceProviderLabel: "Mock",
+          sourceModelId: "mock-1",
+          targetProviderLabel: "Mock",
+          targetModelId: "mock-2",
+          targetKind: "api",
+          disclosureWarnings: [],
+        }),
+        retryWithModel: async () => ({ ok: true, mode: "new_branch" }),
         cancel: async () => ({ ok: true }),
         respondPermission: async () => ({ ok: true }),
         respondElicitation: async () => ({ ok: true }),
         onEvent: () => () => {},
       },
       overrides.chat
+    ),
+    webSearch: makeNamespaceProxy<VeloomApi["webSearch"]>(
+      {
+        getConfig: async () => ({
+          preferredChannel: "auto",
+          preferredHostProvider: "brave",
+          allowControlledFallback: false,
+          providers: {
+            brave: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            tavily: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            exa: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            searxng: { enabled: false, hasApiKey: false, credentialsUnavailable: false, baseUrl: "" },
+            duckduckgo: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            google_cse: {
+              enabled: false,
+              hasApiKey: false,
+              credentialsUnavailable: false,
+              searchEngineId: "",
+            },
+          },
+        }),
+        setConfig: async () => ({
+          preferredChannel: "auto",
+          preferredHostProvider: "brave",
+          allowControlledFallback: false,
+          providers: {
+            brave: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            tavily: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            exa: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            searxng: { enabled: false, hasApiKey: false, credentialsUnavailable: false, baseUrl: "" },
+            duckduckgo: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+            google_cse: {
+              enabled: false,
+              hasApiKey: false,
+              credentialsUnavailable: false,
+              searchEngineId: "",
+            },
+          },
+        }),
+        testProvider: async (input) => ({
+          ok: true,
+          provider: input.providerId,
+          query: "IETF RFC 9110 HTTP Semantics",
+          endpointLabel: input.providerId,
+          latencyMs: 12,
+          resultCount: 1,
+          sampleTitles: ["RFC 9110: HTTP Semantics"],
+          timeRangeSupported: true,
+        }),
+        getStatus: async () => ({
+          isAcpEngine: false,
+          canControlSearch: true,
+          offNotice: "本轮不使用网页搜索。问题仍会发给所选模型。",
+          localOnlyMaterial: false,
+          preferredChannel: "auto",
+          allowControlledFallback: false,
+          services: [],
+          activeService: null,
+          sessionGrant: null,
+        }),
+        grantSession: async () => ({ ok: true }),
+        revokeSession: async () => ({ ok: true, revokedCount: 0 }),
+      },
+      overrides.webSearch
     ),
     extensions: makeNamespaceProxy<VeloomApi["extensions"]>(
       {

@@ -9,6 +9,7 @@ import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { WebSearchControl } from "../components/WebSearchControl.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
@@ -87,6 +88,20 @@ export function renderAppComposer(
               items={chatMemory.activeQueuedItems}
               onEdit={chatMemory.editQueuedFollowUp}
               onRemove={chatMemory.removeQueuedFollowUp}
+            />
+          ) : undefined
+        }
+        webSearchSlot={
+          !inline ? (
+            <WebSearchControl
+              sessionId={activeSessionId ?? "draft"}
+              projectId={activeProjectId}
+              providerId={currentProviderId}
+              modelId={visibleModel}
+              value={app.webSearchRequest}
+              onChange={app.setWebSearchRequest}
+              disabled={isStreaming}
+              onOpenSettings={() => app.openSettings("data", { dataTab: "network" })}
             />
           ) : undefined
         }
@@ -248,6 +263,9 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           allowChatTodo: loom.loomEnabled,
         }}
         onRegenerate={(id) => void actions.handleRegenerate(id)}
+        onRetryWithModel={actions.handleRetryWithModel}
+        onJumpToSessionMessage={actions.handleJumpToSessionMessage}
+        sessionsCount={app.sessions.length}
         onEditResend={actions.handleEditResend}
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}

@@ -8,6 +8,7 @@ import type {
   ConversationGroup,
   ConversationOrganization,
   MessageRecord,
+  ModelRetryTarget,
   ProjectRecord,
   PromptAttachment,
   ProviderId,
@@ -15,12 +16,13 @@ import type {
   ScheduledTaskInput,
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
+  SessionBranchLink,
   SessionRecord,
   TimelineBlock,
   UsageEventInput,
   UsageRange,
   UsageStatsSummary,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { deleteSessionFts, indexMessageFts, runTransaction, type FtsState } from "./DatabaseSchema.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
 import { veloomLogger } from "./VeloomLogger.js";
@@ -123,6 +125,18 @@ export class VeloomDatabase {
     }
   }
 
+  private static readonly SESSION_COLUMNS =
+    `id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
+                  group_id, pinned, archived, loom_reference_enabled, linked_action_id,
+                  parent_session_id, parent_message_id, branch_origin_message_id, branch_model_label,
+                  sort_order, created_at, updated_at`;
+
+  private static readonly SESSION_COLUMNS_S =
+    `s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
+                  s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id,
+                  s.parent_session_id, s.parent_message_id, s.branch_origin_message_id, s.branch_model_label,
+                  s.sort_order, s.created_at, s.updated_at`;
+
   private mapSession(r: Record<string, unknown>): SessionRecord {
     return {
       id: String(r.id),
@@ -138,6 +152,10 @@ export class VeloomDatabase {
       archived: Boolean(Number(r.archived ?? 0)),
       loomReferenceEnabled: Boolean(Number(r.loom_reference_enabled ?? 0)),
       linkedActionId: r.linked_action_id ? String(r.linked_action_id) : null,
+      parentSessionId: r.parent_session_id ? String(r.parent_session_id) : null,
+      parentMessageId: r.parent_message_id ? String(r.parent_message_id) : null,
+      branchOriginMessageId: r.branch_origin_message_id ? String(r.branch_origin_message_id) : null,
+      branchModelLabel: r.branch_model_label ? String(r.branch_model_label) : null,
       sortOrder: Number(r.sort_order ?? 0),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -191,8 +209,7 @@ export class VeloomDatabase {
     if (!trimmed) {
       const rows = this.db
         .prepare(
-          `SELECT id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
-                  group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
+          `SELECT ${VeloomDatabase.SESSION_COLUMNS}
            FROM sessions WHERE project_id = ? ORDER BY sort_order ASC, updated_at DESC`
         )
         .all(projectId) as Array<Record<string, unknown>>;
@@ -202,8 +219,7 @@ export class VeloomDatabase {
     const pattern = `%${escapeLikePattern(trimmed)}%`;
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
-                s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
+        `SELECT DISTINCT ${VeloomDatabase.SESSION_COLUMNS_S}
          FROM sessions s
          LEFT JOIN messages m ON m.session_id = s.id
          WHERE s.project_id = ? AND (s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')
@@ -216,8 +232,7 @@ export class VeloomDatabase {
   getSession(sessionId: string): SessionRecord | null {
     const r = this.db
       .prepare(
-        `SELECT id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
-                group_id, pinned, archived, loom_reference_enabled, linked_action_id, sort_order, created_at, updated_at
+        `SELECT ${VeloomDatabase.SESSION_COLUMNS}
          FROM sessions WHERE id = ?`
       )
       .get(sessionId) as Record<string, unknown> | undefined;
@@ -245,12 +260,12 @@ export class VeloomDatabase {
   private listEmptyDefaultSessions(projectId: string): SessionRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT s.id, s.project_id, s.provider_id, s.model_id, s.thought_level, s.mode_id, s.acp_session_id, s.title,
-                s.group_id, s.pinned, s.archived, s.loom_reference_enabled, s.linked_action_id, s.sort_order, s.created_at, s.updated_at
+        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S}
          FROM sessions s
          WHERE s.project_id = ?
            AND s.archived = 0
            AND s.linked_action_id IS NULL
+           AND s.parent_session_id IS NULL
            AND s.title = '新对话'
            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
          ORDER BY s.pinned DESC, s.sort_order ASC, s.updated_at DESC`
@@ -545,6 +560,134 @@ export class VeloomDatabase {
     });
   }
 
+  listChildBranches(parentSessionId: string): SessionBranchLink[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, parent_session_id, parent_message_id, branch_origin_message_id,
+                provider_id, model_id, branch_model_label, created_at
+         FROM sessions
+         WHERE parent_session_id = ? AND archived = 0
+         ORDER BY created_at DESC`
+      )
+      .all(parentSessionId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      sessionId: String(r.id),
+      title: String(r.title),
+      parentSessionId: String(r.parent_session_id),
+      parentMessageId: String(r.parent_message_id ?? ""),
+      branchOriginMessageId: r.branch_origin_message_id ? String(r.branch_origin_message_id) : null,
+      providerId: String(r.provider_id) as ProviderId,
+      modelId: r.model_id ? String(r.model_id) : null,
+      branchModelLabel: r.branch_model_label ? String(r.branch_model_label) : null,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  /**
+   * Transactionally forks a session up to the anchored user question for model-switch retry (B3-03).
+   * The original assistant answer and all subsequent turns are excluded so the user prompt appears once
+   * and bidirectional parent/child jump links are written atomically before any model request starts.
+   */
+  forkSessionForModelRetry(params: {
+    sessionId: string;
+    messageId: string;
+    target: ModelRetryTarget;
+    targetLabel: string;
+  }): {
+    session: SessionRecord;
+    anchorUserMessageId: string;
+    originalUserMessageId: string;
+    copiedCount: number;
+  } {
+    const source = this.getSession(params.sessionId);
+    if (!source) throw new Error("原会话不存在");
+    const messages = this.listMessages(params.sessionId);
+    const idx = messages.findIndex((m) => m.id === params.messageId);
+    if (idx < 0) throw new Error("找不到目标历史消息");
+    let userIdx = idx;
+    if (messages[userIdx]?.role !== "user") {
+      userIdx = -1;
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        if (messages[i]?.role === "user") {
+          userIdx = i;
+          break;
+        }
+      }
+    }
+    if (userIdx < 0) throw new Error("找不到对应的用户提问消息");
+
+    const prefix = messages.slice(0, userIdx + 1);
+    const originalUserMsg = messages[userIdx]!;
+    const cleanLabel = params.targetLabel.trim() || params.target.modelId || params.target.providerId;
+    const rawTitle = source.title.trim();
+    const branchSuffixIdx = rawTitle.lastIndexOf("（分支");
+    const baseTitle =
+      (branchSuffixIdx > 0 && rawTitle.endsWith("）")
+        ? rawTitle.slice(0, branchSuffixIdx)
+        : rawTitle
+      ).trim() || "对话";
+    const forkTitle = `${baseTitle.slice(0, 20)}（${cleanLabel.slice(0, 18)}）`;
+
+    return runTransaction(this.db, () => {
+      const forkedId = randomUUID();
+      const now = new Date().toISOString();
+      const minRow = this.db
+        .prepare("SELECT COALESCE(MIN(sort_order), 0) AS min_order FROM sessions WHERE project_id = ?")
+        .get(source.projectId) as { min_order: number };
+      const nextOrder = Number(minRow?.min_order ?? 0) - 1;
+      const anchorUserMessageId = randomUUID();
+
+      this.db
+        .prepare(
+          `INSERT INTO sessions (
+             id, project_id, provider_id, model_id, thought_level, mode_id, acp_session_id, title,
+             group_id, pinned, archived, loom_reference_enabled, linked_action_id,
+             parent_session_id, parent_message_id, branch_origin_message_id, branch_model_label,
+             sort_order, created_at, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          forkedId,
+          source.projectId,
+          params.target.providerId,
+          params.target.modelId ?? null,
+          params.target.thoughtLevel ?? null,
+          params.target.modeId ?? null,
+          forkTitle,
+          source.groupId ?? null,
+          source.id,
+          originalUserMsg.id,
+          anchorUserMessageId,
+          cleanLabel,
+          nextOrder,
+          now,
+          now
+        );
+
+      const insertStmt = this.db.prepare(
+        `INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at, origin_message_id)
+         SELECT ?, ?, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, ?, created_at, COALESCE(origin_message_id, id)
+         FROM messages WHERE id = ?`
+      );
+      for (let i = 0; i < prefix.length; i += 1) {
+        const msg = prefix[i]!;
+        const isAnchor = i === prefix.length - 1;
+        const newMsgId = isAnchor ? anchorUserMessageId : randomUUID();
+        const providerForRow = isAnchor ? params.target.providerId : msg.providerId;
+        insertStmt.run(newMsgId, forkedId, providerForRow, msg.id);
+        indexMessageFts(this.db, this.fts, newMsgId, forkedId, msg.content);
+      }
+
+      return {
+        session: this.getSession(forkedId)!,
+        anchorUserMessageId,
+        originalUserMessageId: originalUserMsg.id,
+        copiedCount: prefix.length,
+      };
+    });
+  }
+
   getMessageAttachmentsForPrompt(message: Pick<MessageRecord, "id" | "attachments">): PromptAttachment[] {
     return getMessageAttachmentsForPromptRow(this.db, message);
   }
@@ -589,6 +732,13 @@ export class VeloomDatabase {
   replaceTurnFrom(params: {
     expectedIds: string[];
     fromIndex: number;
+    expectedProviderId?: ProviderId;
+    nextSessionConfig?: {
+      providerId: ProviderId;
+      modelId: string | null;
+      thoughtLevel?: string | null;
+      modeId?: string | null;
+    };
     user: MessageInput;
     assistant: MessageInput;
     acpSessionId?: string;
@@ -600,6 +750,7 @@ export class VeloomDatabase {
       {
         getSession: (id) => this.getSession(id),
         updateSessionAcpId: (id, acpId) => this.updateSessionAcpId(id, acpId),
+        updateSessionConfig: (id, patch) => this.updateSessionConfig(id, patch),
         cloneBackupSession: (source, title, messages) => this.cloneSessionSnapshot(source, title, messages),
       },
       params

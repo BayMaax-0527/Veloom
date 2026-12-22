@@ -36,12 +36,21 @@ const foregroundAttachmentSchema = z.strictObject({
   fileIdentity: token.optional(),
 });
 
+const webSearchTurnRequestSchema = z.strictObject({
+  enabled: z.boolean(),
+  approvalMode: z.enum(["per_call", "session"]).optional(),
+  preferredServiceId: token.optional(),
+  allowFallback: z.boolean().optional(),
+  confirmedLocalOnlyPublicQuery: z.boolean().optional(),
+});
+
 export const popupForegroundOptions = z.strictObject({
   requestId: token.optional(),
   projectId: token.optional(),
   providerId: token.optional(),
   modelId: token.optional(),
   attachments: z.array(foregroundAttachmentSchema).optional(),
+  webSearch: webSearchTurnRequestSchema.optional(),
 });
 
 export const foregroundOptions = z.strictObject({

@@ -42,7 +42,7 @@ import {
   promptText,
 } from "./MainPromptBuilder.js";
 import { loadSkillContext } from "./SkillContext.js";
-import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import { promptNative } from "./NativeMaterials.js";
 import { relative } from "node:path";
 
@@ -78,6 +78,7 @@ export async function openDirectWorkspace({
   managed,
   verify,
   turnWrittenFiles,
+  webSearch,
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
@@ -86,6 +87,7 @@ export async function openDirectWorkspace({
   managed?: boolean;
   loom?: LoomToolCall;
   turnWrittenFiles: string[];
+  webSearch?: WorkspaceWebSearchBinding;
 }) {
   const systemParts: string[] = [];
   const mcpSignal = rt.extensionConnections.signal;
@@ -109,6 +111,7 @@ export async function openDirectWorkspace({
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
+    webSearch,
     authorize: async (permission, connectorSignal) => {
       const granted =
         managed &&
@@ -165,6 +168,9 @@ export async function openDirectWorkspace({
     `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
     "请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF/Word/Excel/PPT 或分页续读长文件（含用户附加的本地文件）时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。"
   );
+  if (webSearch?.plan.localOnlyGuidance) {
+    systemParts.push(webSearch.plan.localOnlyGuidance);
+  }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
@@ -196,6 +202,7 @@ export function executeDirect(
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
     executeTool?: (name: string, args: Record<string, unknown>) => Promise<ApiToolExecResult>;
+    nativeSearch?: import("@veloom/acp-gateway").ApiNativeSearchTurnOptions;
     signal: AbortSignal;
     callbacks: ApiTurnCallbacks;
     fetchImpl?: typeof fetch;
@@ -213,6 +220,7 @@ export function executeDirect(
     breaker: rt.llmCircuitBreaker,
     fetchImpl: electronFetch,
     ...options,
+    ...(brief ? { nativeSearch: { enabled: false, forceDisable: true } } : {}),
   });
 }
 

@@ -543,7 +543,7 @@ test("schedule boundary rejects retired and malformed rules through IPC, startup
     prompt: "整理钉钉任务中的脉络信息",
   })) as ScheduledTaskRecord;
   assert.equal(saved.retiredReason, undefined);
-  assert.deepEqual(saved.permissions, input.permissions);
+  assert.deepEqual(saved.permissions, { ...input.permissions, webSearch: false });
   assert.equal(allowsScheduledTool(saved, "write_project_file"), true);
   assert.equal(allowsScheduledTool(saved, "fixture", true), true);
   await ipc.invoke("toggle", saved.id, false);

@@ -1,0 +1,255 @@
+import { isApiProviderId, type ApiNativeSearchTurnOptions } from "@veloom/acp-gateway";
+import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
+import type {
+  ApiProviderProfile,
+  ProviderId,
+  ScheduledTaskRecord,
+  WebSearchGroundingPayload,
+  WebSearchStatusSnapshot,
+  WebSearchTurnRequest,
+} from "@veloom/shared/Types.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import {
+  buildAccountFingerprint,
+  buildModelInstanceKey,
+  buildWebSearchStatusSnapshot,
+  resolveWebSearchTurnPlan,
+  type ResolvedWebSearchPlan,
+  type SearchMcpServerInspection,
+  type WebSearchGrantScope,
+} from "./WebSearchPolicy.js";
+import type { WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
+
+export function buildTurnWebSearchScope(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  projectId: string;
+  providerId: ProviderId;
+  modelId?: string | null;
+  profile?: ApiProviderProfile | null;
+}): WebSearchGrantScope {
+  return {
+    accountFingerprint: buildAccountFingerprint(params.profile, params.providerId),
+    projectId: params.projectId,
+    sessionId: params.sessionId,
+    modelInstanceKey: buildModelInstanceKey(params.providerId, params.modelId, params.profile),
+    permissionRevision: params.rt.liveSessionRevision,
+  };
+}
+
+export async function inspectSearchMcpServers(
+  rt: MainRuntime,
+  providerId: ProviderId
+): Promise<SearchMcpServerInspection[]> {
+  try {
+    const servers = await rt.configStore.listMcpServersWithAuth(providerId);
+    return servers.map((server) => {
+      let authenticated = server.enabled;
+      if (server.enabled && server.transport === "http") {
+        const hasHeaderAuth = Object.entries(server.headers ?? {}).some(
+          ([k, v]) => /authorization|api[-_]?key|x-subscription-token/i.test(k) && Boolean(v?.trim())
+        );
+        const requiresExplicitAuth = Boolean(server.oauthClientId);
+        if (requiresExplicitAuth && !server.hasAuthToken && !server.hasOAuthToken && !hasHeaderAuth) {
+          authenticated = false;
+        }
+      } else if (server.enabled && server.transport === "stdio" && server.env) {
+        const keyEntries = Object.entries(server.env).filter(([k]) => /(?:API_KEY|TOKEN|SECRET)$/i.test(k));
+        if (keyEntries.length > 0 && keyEntries.every(([, v]) => !v || !v.trim())) {
+          authenticated = false;
+        }
+      }
+      return {
+        server,
+        connected: server.enabled,
+        authenticated,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function readRuntimeWebSearchConfig(rt: MainRuntime) {
+  const fn = (
+    rt.configStore as
+      | {
+          getWebSearchConfigWithSecrets?: () => Promise<
+            ReturnType<typeof createDefaultWebSearchStoredConfig>
+          >;
+        }
+      | undefined
+  )?.getWebSearchConfigWithSecrets;
+  return typeof fn === "function" ? await fn.call(rt.configStore) : createDefaultWebSearchStoredConfig();
+}
+
+export async function resolveRuntimeWebSearchStatus(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  projectId: string;
+  providerId: ProviderId;
+  modelId?: string | null;
+  localOnlyMaterial: boolean;
+}): Promise<WebSearchStatusSnapshot> {
+  const [config, profiles, mcpServers] = await Promise.all([
+    readRuntimeWebSearchConfig(params.rt),
+    isApiProviderId(params.providerId) ? params.rt.configStore.listApiProfiles() : Promise.resolve([]),
+    inspectSearchMcpServers(params.rt, params.providerId),
+  ]);
+  const profileId = isApiProviderId(params.providerId) ? params.providerId.slice(4) : null;
+  const profile = profileId ? (profiles.find((p) => p.id === profileId && p.enabled) ?? null) : null;
+  const effectiveModel = params.modelId || profile?.defaultModel || profile?.models?.[0] || null;
+  const scope = buildTurnWebSearchScope({
+    rt: params.rt,
+    sessionId: params.sessionId,
+    projectId: params.projectId,
+    providerId: params.providerId,
+    modelId: effectiveModel,
+    profile,
+  });
+  const sessionGrant = params.rt.webSearchGrants?.getValidGrant(scope) ?? null;
+  const proxyActive = Boolean(
+    params.rt.cachedPreferences?.networkProxy?.enabled ||
+      process.env.HTTPS_PROXY ||
+      process.env.HTTP_PROXY ||
+      process.env.ALL_PROXY
+  );
+  return buildWebSearchStatusSnapshot({
+    providerId: params.providerId,
+    modelId: effectiveModel,
+    profile,
+    config,
+    mcpServers,
+    sessionGrant,
+    localOnlyMaterial: params.localOnlyMaterial,
+    proxyActive,
+  });
+}
+
+export async function prepareTurnWebSearch(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  projectId: string;
+  providerId: ProviderId;
+  modelId?: string | null;
+  profile?: ApiProviderProfile | null;
+  request?: WebSearchTurnRequest | null;
+  localOnlyMaterial?: boolean;
+  resolveLocalOnlyMaterial?: () => Promise<boolean>;
+  scheduledTask?: ScheduledTaskRecord | null;
+  budgetPaused?: boolean;
+  displayCompliant?: boolean;
+  onGrounding?: (grounding: WebSearchGroundingPayload) => void;
+}): Promise<{
+  plan: ResolvedWebSearchPlan;
+  workspaceBinding: WorkspaceWebSearchBinding;
+  nativeSearchOptions: (
+    activateFallback?: (service: NonNullable<ResolvedWebSearchPlan["fallbackService"]>) => Promise<{
+      tools: import("@veloom/acp-gateway").ApiToolDefinition[];
+      executeTool: (
+        name: string,
+        args: Record<string, unknown>
+      ) => Promise<import("@veloom/acp-gateway").ApiToolExecResult>;
+      fallbackLabel: string;
+    } | null>
+  ) => ApiNativeSearchTurnOptions;
+}> {
+  const effectiveModel =
+    params.modelId || params.profile?.defaultModel || params.profile?.models?.[0] || null;
+  const scope = buildTurnWebSearchScope({
+    rt: params.rt,
+    sessionId: params.sessionId,
+    projectId: params.projectId,
+    providerId: params.providerId,
+    modelId: effectiveModel,
+    profile: params.profile,
+  });
+  const sessionGrant = params.scheduledTask
+    ? null
+    : (params.rt.webSearchGrants?.getValidGrant(scope, params.request?.preferredServiceId) ?? null);
+  const searchRequested =
+    params.request?.enabled === true ||
+    Boolean(sessionGrant) ||
+    Boolean(params.scheduledTask?.permissions?.webSearch);
+  const [config, mcpServers, resolvedLocalOnly] = await Promise.all([
+    readRuntimeWebSearchConfig(params.rt),
+    inspectSearchMcpServers(params.rt, params.providerId),
+    params.localOnlyMaterial !== undefined
+      ? Promise.resolve(params.localOnlyMaterial)
+      : searchRequested && params.resolveLocalOnlyMaterial
+        ? params.resolveLocalOnlyMaterial().catch(() => false)
+        : Promise.resolve(false),
+  ]);
+  const proxyActive = Boolean(
+    params.rt.cachedPreferences?.networkProxy?.enabled ||
+      process.env.HTTPS_PROXY ||
+      process.env.HTTP_PROXY ||
+      process.env.ALL_PROXY
+  );
+  const plan = resolveWebSearchTurnPlan({
+    providerId: params.providerId,
+    modelId: effectiveModel,
+    profile: params.profile,
+    config,
+    mcpServers,
+    request: params.request,
+    sessionGrant,
+    localOnlyMaterial: resolvedLocalOnly,
+    scheduledTask: params.scheduledTask,
+    budgetPaused: params.budgetPaused,
+    displayCompliant: params.displayCompliant ?? !params.scheduledTask,
+    allowGroundingPersistence: false,
+    proxyActive,
+  });
+
+  // If the user explicitly enabled search with approvalMode="session" for a non-local-only turn,
+  // record the scoped session grant immediately under the current account/project/session/model/revision tuple.
+  if (
+    !params.scheduledTask &&
+    !resolvedLocalOnly &&
+    plan.allowed &&
+    plan.selectedService &&
+    params.request?.enabled === true &&
+    params.request.approvalMode === "session" &&
+    !sessionGrant
+  ) {
+    params.rt.webSearchGrants?.grant({
+      scope,
+      service: plan.selectedService,
+      approvalMode: "session",
+    });
+  }
+
+  const expectedServiceId = plan.selectedService?.id;
+  const isGrantStillValid = (): boolean => {
+    if (params.scheduledTask) return params.scheduledTask.permissions.webSearch === true;
+    if (params.rt.liveSessionRevision !== scope.permissionRevision) return false;
+    if (plan.approvalMode === "session" && expectedServiceId) {
+      return Boolean(params.rt.webSearchGrants?.getValidGrant(scope, expectedServiceId));
+    }
+    return true;
+  };
+
+  const workspaceBinding: WorkspaceWebSearchBinding = {
+    plan,
+    config,
+    isGrantStillValid,
+    onGrounding: params.onGrounding,
+  };
+
+  return {
+    plan,
+    workspaceBinding,
+    nativeSearchOptions: (activateFallback) => ({
+      ...plan.nativeSearchOptions,
+      ...(plan.nativeSearchOptions.allowFallback && plan.fallbackService && activateFallback
+        ? {
+            onCapabilityFallback: async () => {
+              if (!isGrantStillValid()) return null;
+              return activateFallback(plan.fallbackService!);
+            },
+          }
+        : {}),
+    }),
+  };
+}

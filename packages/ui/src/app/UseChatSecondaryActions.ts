@@ -4,13 +4,15 @@ import type {
   FileEntry,
   GlobalSearchItem,
   MessageRecord,
+  ModelRetryExecuteRequest,
   PermissionRequestPayload,
   ProjectRecord,
   SearchLocation,
   SessionRecord,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
 import type { AgentSelection, AgentTurnTarget } from "./UseProactiveAgent.js";
@@ -293,6 +295,78 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     }
   }
 
+  function handleJumpToSessionMessage(targetSessionId: string, targetMessageId: string | null) {
+    if (!targetSessionId) return;
+    if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
+    setMessageTarget(targetMessageId ? { sessionId: targetSessionId, id: targetMessageId, query: "" } : null);
+    activeSessionRef.current = targetSessionId;
+    setActiveSessionId(targetSessionId);
+  }
+
+  async function handleRetryWithModel(req: ModelRetryExecuteRequest): Promise<boolean> {
+    const dedupeKey = `retry-model:${req.sessionId}:${req.messageId}:${req.mode}:${req.target.providerId}:${req.target.modelId ?? ""}`;
+    if (sendingRef.current.has(dedupeKey) || sendingRef.current.has(req.sessionId)) {
+      return false;
+    }
+    const client = getVeloomClient();
+    sendingRef.current.add(dedupeKey);
+    sendingRef.current.add(req.sessionId);
+    setErrorText(null);
+    stickToBottomRef.current = true;
+    let switchedBranch = false;
+    const stopWatching =
+      req.mode === "new_branch"
+        ? client.chat.onEvent((ev) => {
+            if (
+              !switchedBranch &&
+              ev.type === "session_updated" &&
+              ev.session.parentSessionId === req.sessionId
+            ) {
+              switchedBranch = true;
+              const forked = ev.session;
+              setSessions((prev) =>
+                prev.some((s) => s.id === forked.id)
+                  ? prev.map((s) => (s.id === forked.id ? forked : s))
+                  : [forked, ...prev]
+              );
+              activeSessionRef.current = forked.id;
+              setActiveSessionId(forked.id);
+            }
+          })
+        : null;
+    try {
+      const res = await client.chat.retryWithModel(req);
+      if (res.deduplicated) return false;
+      if (res.mode === "new_branch" && res.session) {
+        const forked = res.session;
+        setSessions((prev) =>
+          prev.some((s) => s.id === forked.id)
+            ? prev.map((s) => (s.id === forked.id ? forked : s))
+            : [forked, ...prev]
+        );
+        if (!switchedBranch) {
+          activeSessionRef.current = forked.id;
+          setActiveSessionId(forked.id);
+        }
+      }
+      if (!res.ok) {
+        if (res.error) setErrorText(res.error);
+        return false;
+      }
+      if (res.mode === "in_place" && res.backupSessionCreated) {
+        flashSessionToast("已自动备份原对话为独立分支，并切换至新模型重答");
+      }
+      return true;
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      stopWatching?.();
+      sendingRef.current.delete(dedupeKey);
+      sendingRef.current.delete(req.sessionId);
+    }
+  }
+
   async function handleOpenSearchItem(item: GlobalSearchItem, query: string) {
     if (item.kind === "session" || item.kind === "message") {
       const targetSessionId = item.sessionId || item.targetId;
@@ -459,6 +533,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     handleExportConversation,
     handleExportConversationDocx,
     handleForkFromMessage,
+    handleJumpToSessionMessage,
+    handleRetryWithModel,
     handleOpenSearchItem,
     handlePermissionDecision,
     handleAttachMediaAssetToChat,

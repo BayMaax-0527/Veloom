@@ -37,6 +37,12 @@ const PERMISSIONS = [
     desc: "首次请在前台点击「立即运行」确认只读工具信任，此后后台定时触发即可静默复用；写入操作每次仍需前台确认",
     summary: "调用外部 MCP",
   },
+  {
+    key: "webSearch",
+    label: "允许联网搜索公开资料",
+    desc: "默认关闭且不继承前台会话授权；若需使用搜索类 MCP 工具，请同时开启「调用外部 MCP 工具」",
+    summary: "允许联网搜索",
+  },
 ] as const;
 
 const TEMPLATES: Array<{

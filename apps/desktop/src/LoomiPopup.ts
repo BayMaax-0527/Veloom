@@ -127,6 +127,7 @@ export function registerLoomiPopup(
             providerId: options.providerId,
             modelId: options.modelId,
             attachments: options.attachments,
+            ...(options.webSearch ? { webSearch: options.webSearch } : {}),
           }
         : undefined;
       const result = await rt.loomCore.lite({ ...safeOptions, op: "chat", text, domain }, true);

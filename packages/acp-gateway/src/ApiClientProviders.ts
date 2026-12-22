@@ -5,6 +5,14 @@ import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
+  decorateGeminiRequestForSearch,
+  decorateOpenAiChatRequestForSearch,
+  extractGeminiGrounding,
+  extractOpenAiChatGrounding,
+  inspectNativeSearchCapability,
+} from "./ApiNativeSearch.js";
+import { requestOpenAiResponses } from "./ApiOpenAiResponses.js";
+import {
   buildGeminiUrl,
   buildOpenAiUrl,
   iterateSseEvents,
@@ -76,6 +84,20 @@ export function requestCompletion(options: ProviderRequest): Promise<ApiCompleti
     headers: options.profile.headers,
   });
   if (options.profile.protocol === "gemini") return requestGemini(options);
+  const capability = inspectNativeSearchCapability({
+    profile: options.profile,
+    modelId: effectiveModel,
+    toolNames: (options.tools ?? []).map((t) => t.name),
+    displayCompliant: options.nativeSearch?.displayCompliant,
+  });
+  if (
+    options.nativeSearch?.enabled &&
+    !options.nativeSearch.forceDisable &&
+    capability.available &&
+    capability.mode === "openai_responses_web_search"
+  ) {
+    return requestOpenAiResponses(options);
+  }
   return requestOpenAi(options);
 }
 
@@ -101,6 +123,12 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       parameters: t.inputSchema,
     },
   }));
+  const searchCap = inspectNativeSearchCapability({
+    profile,
+    modelId: model,
+    toolNames: (options.tools ?? []).map((t) => t.name),
+    displayCompliant: options.nativeSearch?.displayCompliant,
+  });
   let stopReason = "end_turn";
   const body: Record<string, unknown> = {
     model,
@@ -115,6 +143,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   if (options.thoughtLevel && !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase())) {
     body.reasoning_effort = options.thoughtLevel;
   }
+  decorateOpenAiChatRequestForSearch(body, searchCap, options.nativeSearch);
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const sendRequest = () =>
@@ -164,6 +193,11 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   let assistantText = "";
   let assistantReasoning = "";
   let roundUsage: UsageInfo | undefined;
+  const collectedAnnotations: unknown[] = [];
+  let collectedCitations: unknown[] = [];
+  let collectedSearchResults: unknown[] = [];
+  let collectedUsageCost: { total_cost?: number; request_cost?: number; search_queries?: number } | null =
+    null;
   const toolCallsByIndex = new Map<number, { id: string; name: string; argumentsText: string }>();
   const indexByCallId = new Map<string, number>();
   let nextUnindexedSlot = 0;
@@ -175,15 +209,20 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     // Non-streaming JSON fallback (some proxies ignore stream:true)
     const json = (await res.json()) as {
       error?: { message?: string } | string;
+      citations?: unknown[];
+      search_results?: unknown[];
       choices?: Array<{
         message?: {
           content?: string;
           reasoning_content?: string;
+          annotations?: unknown[];
           tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
         };
         finish_reason?: string;
       }>;
-      usage?: OpenAiUsage;
+      usage?: OpenAiUsage & {
+        cost?: { total_cost?: number; request_cost?: number; search_queries?: number };
+      };
     };
     if (json.error) {
       const msg =
@@ -198,6 +237,14 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
     if (choice?.message?.content) {
       assistantText = choice.message.content;
       callbacks?.onTextDelta?.(assistantText);
+    }
+    if (Array.isArray(choice?.message?.annotations)) {
+      collectedAnnotations.push(...choice.message.annotations);
+    }
+    if (Array.isArray(json.citations)) collectedCitations = json.citations;
+    if (Array.isArray(json.search_results)) collectedSearchResults = json.search_results;
+    if (json.usage?.cost && typeof json.usage.cost === "object") {
+      collectedUsageCost = json.usage.cost;
     }
     (choice?.message?.tool_calls ?? []).forEach((tc, idx) => {
       toolCallsByIndex.set(idx, {
@@ -226,7 +273,15 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         const msg = typeof errObj === "string" ? errObj : errObj.message || JSON.stringify(errObj);
         throw new Error(`${profile.name} 流式响应中断：${msg}`);
       }
-      const sample = openAiUsage(parsed.usage as OpenAiUsage | undefined, model);
+      if (Array.isArray(parsed.citations)) collectedCitations = parsed.citations;
+      if (Array.isArray(parsed.search_results)) collectedSearchResults = parsed.search_results;
+      const usageObj = parsed.usage as
+        | (OpenAiUsage & { cost?: { total_cost?: number; request_cost?: number; search_queries?: number } })
+        | undefined;
+      if (usageObj?.cost && typeof usageObj.cost === "object") {
+        collectedUsageCost = usageObj.cost;
+      }
+      const sample = openAiUsage(usageObj, model);
       if (sample) {
         roundUsage = sample;
         callbacks?.onUsageProgress?.(sample);
@@ -236,22 +291,30 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
           content?: string | null;
           reasoning_content?: string | null;
           reasoning?: string | null;
+          annotations?: unknown[];
           tool_calls?: Array<{
             index?: number;
             id?: string;
             function?: { name?: string; arguments?: string };
           }>;
         };
+        message?: { annotations?: unknown[] };
         finish_reason?: string | null;
       }>;
       const choice = choices?.[0];
       if (!choice) continue;
+      if (Array.isArray(choice.message?.annotations)) {
+        collectedAnnotations.push(...choice.message.annotations);
+      }
       if (choice.finish_reason) {
         finished = true;
         stopReason = choice.finish_reason;
       }
       const delta = choice.delta;
       if (!delta) continue;
+      if (Array.isArray(delta.annotations)) {
+        collectedAnnotations.push(...delta.annotations);
+      }
 
       const thoughtChunk = delta.reasoning_content ?? delta.reasoning;
       if (thoughtChunk) {
@@ -291,6 +354,33 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
           toolCallsByIndex.set(idx, existing);
         }
       }
+    }
+  }
+
+  const grounding = extractOpenAiChatGrounding({
+    annotations: collectedAnnotations,
+    citations: collectedCitations,
+    searchResults: collectedSearchResults,
+    providerKey: searchCap.providerKey,
+    serviceLabel: searchCap.label || profile.name,
+    usageCost: collectedUsageCost,
+  });
+  if (grounding) {
+    callbacks?.onWebGrounding?.(grounding);
+    if (roundUsage) {
+      roundUsage = {
+        ...roundUsage,
+        searchCount: grounding.searchCount,
+        ...(grounding.costAmount != null
+          ? {
+              searchCostAmount: grounding.costAmount,
+              cost: roundUsage.cost ?? {
+                amount: grounding.costAmount,
+                currency: grounding.costCurrency || "USD",
+              },
+            }
+          : {}),
+      };
     }
   }
 
@@ -355,6 +445,12 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     description: t.description,
     parameters: sanitizeSchemaForGemini(t.inputSchema),
   }));
+  const searchCap = inspectNativeSearchCapability({
+    profile,
+    modelId: model,
+    toolNames: (options.tools ?? []).map((t) => t.name),
+    displayCompliant: options.nativeSearch?.displayCompliant,
+  });
   let stopReason = "end_turn";
   const body: Record<string, unknown> = { contents: options.wireMessages };
   if (thinkingConfig) body.generationConfig = { thinkingConfig };
@@ -364,6 +460,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   if (functionDeclarations.length > 0) {
     body.tools = [{ functionDeclarations }];
   }
+  decorateGeminiRequestForSearch(body, searchCap, options.nativeSearch);
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const sendGemini = () =>
@@ -406,6 +503,7 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
   const modelParts: Array<Record<string, unknown>> = [];
   const calls: ApiToolRequest[] = [];
   let roundUsage: UsageInfo | undefined;
+  let geminiSearchCount = 0;
   let failedFinishReason: string | undefined;
 
   let finished = false;
@@ -444,15 +542,27 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
         thoughtTokens: usageMeta.thoughtsTokenCount,
         cachedTokens: usageMeta.cachedContentTokenCount,
         totalTokens: usageMeta.totalTokenCount,
+        ...(geminiSearchCount > 0 ? { searchCount: geminiSearchCount } : {}),
       };
       callbacks?.onUsageProgress?.(roundUsage);
     }
     const candidates = parsed.candidates as Array<{
       content?: { parts?: Array<Record<string, unknown>> };
+      groundingMetadata?: Record<string, unknown>;
       finishReason?: string;
     }>;
     const cand = candidates?.[0];
     if (!cand) continue;
+    if (cand.groundingMetadata) {
+      const grounding = extractGeminiGrounding(
+        cand.groundingMetadata,
+        options.nativeSearch?.allowGroundingPersistence === true
+      );
+      if (grounding) {
+        geminiSearchCount = Math.max(geminiSearchCount, grounding.searchCount);
+        callbacks?.onWebGrounding?.(grounding);
+      }
+    }
     if (cand.finishReason && cand.finishReason !== "FINISH_REASON_UNSPECIFIED") {
       finished = true;
       stopReason = cand.finishReason;
@@ -491,7 +601,12 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     }
   }
 
-  if (roundUsage) callbacks?.onUsage?.(roundUsage);
+  if (roundUsage) {
+    if (geminiSearchCount > 0 && !roundUsage.searchCount) {
+      roundUsage = { ...roundUsage, searchCount: geminiSearchCount };
+    }
+    callbacks?.onUsage?.(roundUsage);
+  }
   if (signal?.aborted) return { stopReason: "cancelled" };
   if (failedFinishReason) throw new Error(`${profile.name} 未能完成回复：${failedFinishReason}`);
   if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);

@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-22 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验一阶段升级（检索/划词/离线导出/模板）+ Computer Use Live Monitor + 全量审计与实测修复闭环`
+> **更新日期**：2026-12-22 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验一/二阶段升级（找回/追问/离线导出/模板 + 联网检索/原生搜索协议/换模型分支重答）+ Computer Use Live Monitor + 全量审计与实测修复闭环`
 > **权威文档**：[架构与安全总纲](architecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -38,11 +38,13 @@
 - [ ] **连续 30 天真实历史留出回放**：在隔离副本上按 [LoomReplay.md](LoomReplay.md) 锁定授权档案、固定时钟与留出时段，分别完成 `ordinary`（普通模型）、`mixed`（轻重分工）与 `high`（高智力模型）三组独立封存回放，确认普通组独立达标。
 - [ ] **线上真实多引擎并发与跨天交付实测**：按[实施核对记录](LoomiExecutionVerification.md)在真实账号环境下联合验证 Antigravity + Codex + 直连 API（含视觉模型）并发 S1 提取、S2–S4 统一汇总、跨天复合交付、预算熔断与进程池稳定回收。
 - [ ] **真实企业连接与外部投递实地验收**：在授权测试群/测试邮箱环境下，端到端实测本机 `dws` 自主采集、真实远程 OAuth MCP、真实邮件收发/核对、系统级桌面通知与签名安装包独立后台服务驻留。
+- [ ] **二阶段联网搜索真密钥实网抽检（B1 实机项）**：按 [DesktopExperienceRoadmap.md](DesktopExperienceRoadmap.md) §8.2，使用用户自有 API Key 在实网环境下逐一抽检 OpenAI Responses / Chat Search、Gemini `googleSearch`（含 Google Search Suggestions 展示）、Perplexity `sonar`（关闭态 `disable_search: true`）、Brave / Tavily / Exa / SearXNG / DuckDuckGo 免密钥通道及连接测试与费用记账。
 
 ---
 
 ## 三、已完成里程碑归档
 
+- [x] **桌面体验二阶段升级（B1-01 ~ B1-05 联网检索与原生搜索协议 + B3-03 换模型分支重答，2026-12-22）**：按 [DesktopExperienceRoadmap.md](DesktopExperienceRoadmap.md) 落地直连 API 原生搜索协议（OpenAI Responses `/responses` + Chat Search `url_citation` 偏移、Gemini `googleSearch` + 服务条款内存态不落盘与搜索建议渲染、Perplexity `sonar` 显式 `disable_search: true` 关闭语义、仅确认 400/404/422 兼容错误触发单次受控降级并透出降级说明）、宿主 `web_search` 工具（Brave / Tavily / Exa / SearXNG / 免密钥 DuckDuckGo 含验证码识别 / 历史 Google CSE `2027-01-01` 下线提示，`SecretCodec` 加密与备份脱敏、直连/代理 SSRF 与 DNS/IP 固定/跨主机重定向密钥拦截、关闭搜索防绕过守卫）、搜索 MCP 去重与禁用静默改投、常规对话/Loomi 主窗/小窗「本轮允许搜索」控件与引用视图、设置「数据与环境 → 网络与环境」搜索服务管理、定时任务 `webSearch` 默认关闭权限；同步完成 B3-03 换模型重答（保留单点 `<RotateCcw />`、就绪非封禁模型下拉、默认「在新分支回答（推荐）」含模型/历史/附件/能力/发送方变化确认弹窗、SQLite v4 事务分支分叉与双向跳转条、原位成功后原子替换与防双击去重），并补齐 [DirectApiWebSearchRegression.test.ts](../scripts/DirectApiWebSearchRegression.test.ts)、[ChatApiAcpFaultsRegression.test.ts](../scripts/ChatApiAcpFaultsRegression.test.ts)、[WebSearchControl.test.tsx](../packages/ui/src/components/WebSearchControl.test.tsx) 与 [ModelRetryMenu.test.tsx](../packages/ui/src/components/ModelRetryMenu.test.tsx) 自动化回归（协议回放与组件交互验证已闭环，真密钥实网抽检已单列至节二待实机环境复核）。
 - [x] **Veloom Surface（LoomSurface）与桌面体验一阶段升级及实测修复闭环（2026-12-22）**：上线对话与 Loomi 共用的声明式交互面板（`veloom-ui`，含 7 类 `Loomi*` 建议卡、参数联动 18 类图表、SQLite 状态持久化、右栏双向同步与安全参数引用溢出提示）与离线 CSP 沙箱应用（`veloom-app://sandbox/`，含主题令牌同步、零权重默认控件样式及 fail-closed `canShare` 追问填入复核）；按 [DesktopExperienceRoadmap.md](DesktopExperienceRoadmap.md) 落地第一阶段全部 4 项能力（B4-01 FTS5 历史检索与精确定位及防抖竞态/到达计数稳定化、B3-02 划词引用追问与核验转存、B4-02 零 LLM 离线 Markdown/Word/PDF 导出含面板已保存快照与草稿隔离、B3-04 提示词模板 CRUD 与 `/tpl` 展开）；完成 Loomi 三区卡片视觉对齐、导出弹层重构、混合回复气泡/卡片分离、npm 11 Electron 二进制与 Linux `chrome-sandbox` 启动预检，并通过 `test:surface`、`visual:baseline`（20 场景 / 78 几何断言）、`test:ui`（202 项）、`test:e2e` 与 `test:audit` 全量回归。
 - [x] **全项目深度审计与 6 波次全量修复优化闭环（2026-12-20）**：针对 6 P0 / 25 P1 / 22 P2 缺陷、21 项断链、22 项逻辑问题及架构性能债分 6 波次全量清零并补充 [FullProjectAuditRemediationRegression.test.ts](../scripts/FullProjectAuditRemediationRegression.test.ts) 与 [AuditRemediationUi.test.tsx](../packages/ui/src/components/AuditRemediationUi.test.tsx) 专项回归；覆盖 CUA 审批绕过、Windows PowerShell 弯引号注入、`inspectLocalPaths` 越权、备份密钥/外键/FTS5 恢复、Zip Bomb 与符号链接逃逸、18 类图表 XLSX 对齐、Loom Lite 调度与交付竞态、前端深链/审批回滚/首屏预加载瘦身、macOS entitlements + PDF.js 资源 + 跨平台图标封包、`package-lock.json` 官方源回归、全套守卫加固及 11 个超长模块领域拆分。
 - [x] **插件运行时统一整改、桌面审批中继闭环与 18 类数据图表插件（2026-12-20，main @ d01bdb7）**：全量打通 ACP CLI 与直连 API 外部 MCP 桌面审批中继（消除绕过路径并支持工作区路径/符号链接/权限预检）、引擎作用域隔离（`engineScope`）、本机 MCP/HTTP 探测与托管 CLI 路径解析、Loomi 后台来源与工作区工具隔离及市场安装参数校验；上线 `veloom.tool.charts` 18 类专业统计与业务分析图表插件（支持 GitHub 远端 SHA-256 校验安装、对话内联交互卡片、`.vchart` 空间/右栏画布预览及 Word/PPT 2x 高清图表直出），并重绘离线语音与数据图表无底框透明矢量图标；完成全量 14 项工程回归、GitHub Actions 跨平台 CI（Ubuntu + Windows）及隔离 Electron 真机端到端验收。

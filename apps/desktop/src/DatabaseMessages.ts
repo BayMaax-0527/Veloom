@@ -236,26 +236,53 @@ export function replaceTurnFromRows(
   helpers: {
     getSession: (sessionId: string) => SessionRecord | null;
     updateSessionAcpId: (sessionId: string, acpSessionId: string) => void;
+    updateSessionConfig?: (
+      sessionId: string,
+      patch: {
+        providerId?: ProviderId;
+        modelId?: string | null;
+        thoughtLevel?: string | null;
+        modeId?: string | null;
+        resetAcp?: boolean;
+      }
+    ) => SessionRecord;
     cloneBackupSession?: (source: SessionRecord, title: string, messages: MessageRecord[]) => SessionRecord;
   },
   params: {
     expectedIds: string[];
     fromIndex: number;
+    expectedProviderId?: ProviderId;
+    nextSessionConfig?: {
+      providerId: ProviderId;
+      modelId: string | null;
+      thoughtLevel?: string | null;
+      modeId?: string | null;
+    };
     user: MessageInput;
     assistant: MessageInput;
     acpSessionId?: string;
     onBackupSessionCreated?: (backup: SessionRecord) => void;
   }
 ): MessageRecord {
-  const { expectedIds, fromIndex, user, assistant, acpSessionId, onBackupSessionCreated } = params;
+  const {
+    expectedIds,
+    fromIndex,
+    expectedProviderId,
+    nextSessionConfig,
+    user,
+    assistant,
+    acpSessionId,
+    onBackupSessionCreated,
+  } = params;
   return runTransaction(db, () => {
     const current = listMessagesRows(db, user.sessionId);
     const sourceSession = helpers.getSession(user.sessionId);
+    const requiredProviderId = expectedProviderId ?? user.providerId;
     if (
       current.length !== expectedIds.length ||
       current.some((message, index) => message.id !== expectedIds[index]) ||
       current[fromIndex]?.role !== "user" ||
-      sourceSession?.providerId !== user.providerId
+      sourceSession?.providerId !== requiredProviderId
     ) {
       throw new Error("对话已更新，请重新选择要重试的消息");
     }
@@ -271,6 +298,15 @@ export function replaceTurnFromRows(
     const remove = db.prepare("DELETE FROM messages WHERE id = ?");
     for (const id of discarded) remove.run(id);
     deleteMessageFtsByIds(db, fts, discarded);
+    if (nextSessionConfig && helpers.updateSessionConfig) {
+      helpers.updateSessionConfig(user.sessionId, {
+        providerId: nextSessionConfig.providerId,
+        modelId: nextSessionConfig.modelId,
+        thoughtLevel: nextSessionConfig.thoughtLevel ?? null,
+        modeId: nextSessionConfig.modeId ?? null,
+        resetAcp: true,
+      });
+    }
     addMessageRow(db, fts, user);
     const saved = addMessageRow(db, fts, assistant);
     if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);

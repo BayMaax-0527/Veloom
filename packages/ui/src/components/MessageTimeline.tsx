@@ -19,6 +19,7 @@ import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Ty
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
+import { WebCitationsView } from "./WebCitationsView.js";
 import {
   CompactionBlockView,
   DeliverableIcon,
@@ -50,6 +51,7 @@ interface MessageTimelineProps {
   onPreviewArtifact?: PreviewArtifact;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
+  retryModelSlot?: React.ReactNode;
   onForkFromMessage?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
@@ -91,6 +93,10 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
       return block.title;
     case "image":
       return block.alt || "生成图片";
+    case "web_grounding":
+      return block.grounding.citations.length > 0
+        ? `已检索 ${block.grounding.citations.length} 条网页来源`
+        : "网页检索状态";
   }
 }
 
@@ -112,6 +118,7 @@ export function MessageTimeline({
   onPreviewArtifact,
   onPreviewImage,
   onRegenerate,
+  retryModelSlot,
   onForkFromMessage,
   onExportToSpace,
   onDistillToLoom,
@@ -277,6 +284,10 @@ export function MessageTimeline({
           onOpenLocalFile={onOpenLocalFile}
         />
       );
+    }
+
+    if (block.type === "web_grounding") {
+      return <WebCitationsView key={block.id} grounding={block.grounding} onOpenWebUrl={onOpenWebUrl} />;
     }
 
     return (
@@ -581,6 +592,7 @@ export function MessageTimeline({
               <RotateCcw size={15} />
             </button>
           )}
+          {retryModelSlot}
 
           <span className="msg-end-info">
             <span>{providerLabel}</span>
