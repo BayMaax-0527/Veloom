@@ -678,7 +678,7 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
-      let session: ReadSession | undefined;
+      let session: InstanceType<typeof ReadSession> | undefined;
       let client: CoreWorkerClient | undefined;
       try {
         const fixture = await runtime(t, (server.address() as AddressInfo).port);
