@@ -298,6 +298,22 @@ test("B4-03: ZhCn and EnUs dictionaries maintain strict key/placeholder parity a
     "packages/shared/src/I18n.ts",
     "packages/shared/src/i18n/ZhCn.ts",
     "packages/shared/src/i18n/EnUs.ts",
+    "packages/shared/src/i18n/zh/Common.ts",
+    "packages/shared/src/i18n/zh/Onboarding.ts",
+    "packages/shared/src/i18n/zh/Chat.ts",
+    "packages/shared/src/i18n/zh/Settings.ts",
+    "packages/shared/src/i18n/zh/Loomi.ts",
+    "packages/shared/src/i18n/zh/Space.ts",
+    "packages/shared/src/i18n/zh/Schedules.ts",
+    "packages/shared/src/i18n/zh/Plugins.ts",
+    "packages/shared/src/i18n/en/Common.ts",
+    "packages/shared/src/i18n/en/Onboarding.ts",
+    "packages/shared/src/i18n/en/Chat.ts",
+    "packages/shared/src/i18n/en/Settings.ts",
+    "packages/shared/src/i18n/en/Loomi.ts",
+    "packages/shared/src/i18n/en/Space.ts",
+    "packages/shared/src/i18n/en/Schedules.ts",
+    "packages/shared/src/i18n/en/Plugins.ts",
   ]) {
     const src = readFileSync(resolve(rel), "utf8");
     assert.equal(src.includes("node:"), false, `${rel} must remain browser-safe without node:* imports`);

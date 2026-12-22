@@ -20,7 +20,10 @@ export interface VisualRuleViolation {
     | "wcag-contrast"
     | "jsx-inline-color-literal"
     | "jsx-inline-font-size-ceiling"
-    | "cascade-layer-order";
+    | "cascade-layer-order"
+    | "token-category-mismatch"
+    | "legacy-non-vl-token-ceiling"
+    | "ghost-vl-class-ceiling";
   detail: string;
 }
 
@@ -38,12 +41,40 @@ export interface VisualRulesReport {
   scannedCssFiles: number;
   jsxInlineFontSizes: number;
   jsxInlineColorLiterals: number;
+  legacyNonVlTokens: number;
+  ghostVlClasses: number;
   violations: VisualRuleViolation[];
   contrastChecks: ContrastCheckResult[];
 }
 
 export const MAX_JSX_INLINE_COLOR_LITERALS = 0;
 export const MAX_JSX_INLINE_FONT_SIZES = 17;
+export const MAX_LEGACY_NON_VL_TOKENS = 120;
+export const MAX_GHOST_VL_CLASSES = 26;
+
+const LEGACY_NON_VL_TOKENS = new Set([
+  "--primary-bg",
+  "--primary-bg-hover",
+  "--primary-fg",
+  "--shadow-sm",
+  "--shadow-md",
+  "--bg-canvas",
+  "--bg-surface",
+  "--bg-subtle",
+  "--bg-hover",
+  "--bg-selected",
+  "--ink",
+  "--ink-2",
+  "--ink-3",
+  "--icon",
+  "--icon-active",
+  "--border",
+  "--border-strong",
+  "--status-ready",
+  "--running-blue",
+  "--danger",
+  "--danger-soft",
+]);
 
 const JSX_COLOR_STYLE_PROPS = new Set([
   "color",
@@ -383,18 +414,60 @@ export function auditJsxInlineStyles(
   return { fontSizeHits, colorHits };
 }
 
+function collectJsxGhostVlClasses(
+  relPath: string,
+  content: string,
+  definedVlClasses: ReadonlySet<string>
+): string[] {
+  const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.ES2023, false, kind);
+  const hits: string[] = [];
+  const checkStr = (raw: string) => {
+    for (const tok of raw.split(/\s+/)) {
+      if (/^vl-[a-z0-9][a-z0-9-]*$/.test(tok) && !definedVlClasses.has(tok)) {
+        hits.push(tok);
+      }
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node) && node.name.getText(sf) === "className" && node.initializer) {
+      if (ts.isStringLiteral(node.initializer)) {
+        checkStr(node.initializer.text);
+      } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+        const walkExpr = (expr: ts.Node): void => {
+          if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+            checkStr(expr.text);
+          } else {
+            ts.forEachChild(expr, walkExpr);
+          }
+        };
+        walkExpr(node.initializer.expression);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return hits;
+}
+
 export function checkVisualRules(repoRoot: string): VisualRulesReport {
   const uiSrc = join(repoRoot, "packages/ui/src");
   const allCss = walkFiles(uiSrc, new Set([".css"]));
   const allTs = walkFiles(uiSrc, new Set([".ts", ".tsx"]));
   const violations: VisualRuleViolation[] = [];
 
-  // 1. Collect every genuinely defined custom property across CSS and runtime TS/TSX setters
+  // 1. Collect every genuinely defined custom property & global vl-* class across CSS and runtime TS/TSX setters
   const definedVars = new Set<string>();
+  const definedVlClasses = new Set<string>();
   for (const file of allCss) {
     const clean = stripComments(readFileSync(file, "utf8"));
     for (const m of clean.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) {
       definedVars.add(m[1]!);
+    }
+    if (!file.endsWith(".module.css")) {
+      for (const m of clean.matchAll(/\.(vl-[a-z0-9][a-z0-9-]*)/g)) {
+        definedVlClasses.add(m[1]!);
+      }
     }
   }
   for (const file of allTs) {
@@ -407,9 +480,11 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
   }
 
-  // 1b. Audit TSX/TS inline var(--...) references + JSX style={{ fontSize / color }} ratchets
+  // 1b. Audit TSX/TS inline var(--...) references + JSX style={{ fontSize / color }} & ghost vl-* class ratchets
   let jsxInlineFontSizes = 0;
   let jsxInlineColorLiterals = 0;
+  let ghostVlClasses = 0;
+  const ghostClassSamples: string[] = [];
   for (const file of allTs) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
     const src = readFileSync(file, "utf8");
@@ -433,6 +508,13 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
         detail: `第 ${hit.line} 行 JSX style.${hit.prop} 禁止裸写色值 "${hit.raw}"，须改用语义 CSS token`,
       });
     }
+    if (!rel.endsWith(".test.ts") && !rel.endsWith(".test.tsx")) {
+      const ghosts = collectJsxGhostVlClasses(rel, src, definedVlClasses);
+      ghostVlClasses += ghosts.length;
+      for (const g of ghosts) {
+        if (ghostClassSamples.length < 10) ghostClassSamples.push(`${rel}:${g}`);
+      }
+    }
   }
 
   if (jsxInlineFontSizes > MAX_JSX_INLINE_FONT_SIZES) {
@@ -440,6 +522,13 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
       file: "packages/ui/src",
       rule: "jsx-inline-font-size-ceiling",
       detail: `JSX 内联硬编码 fontSize 数量（${jsxInlineFontSizes}）超过单向收敛上限（${MAX_JSX_INLINE_FONT_SIZES}），请改用 var(--vl-text-*) 或 CSS Modules`,
+    });
+  }
+  if (ghostVlClasses > MAX_GHOST_VL_CLASSES) {
+    violations.push({
+      file: "packages/ui/src",
+      rule: "ghost-vl-class-ceiling",
+      detail: `JSX 中引用未定义全局 vl-* 类名数量（${ghostVlClasses}）超过上限（${MAX_GHOST_VL_CLASSES}），样本: ${ghostClassSamples.join(", ")}`,
     });
   }
 
@@ -460,6 +549,8 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
   }
 
   let scannedCssFiles = 0;
+  let legacyNonVlTokens = 0;
+  const legacyTokenSamples: string[] = [];
   for (const file of allCss) {
     const rel = relative(repoRoot, file).replaceAll("\\", "/");
     if (rel.includes("/styles/vendor/") || rel.endsWith("/Theme.css")) {
@@ -522,6 +613,10 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           rule: "legacy-token-alias",
           detail: `组件样式应使用去颜色化语义 token（--vl-accent*），禁止使用 ${tok}`,
         });
+      }
+      if (LEGACY_NON_VL_TOKENS.has(tok)) {
+        legacyNonVlTokens += 1;
+        if (legacyTokenSamples.length < 10) legacyTokenSamples.push(`${rel}:${tok}`);
       }
     }
 
@@ -592,6 +687,38 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
           }
         }
 
+        for (const vm of val.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
+          const tok = vm[1]!;
+          if (prop === "color" && /-(?:bg|surface|fill|radius|space|shadow|z-)(?:-|$)/.test(tok)) {
+            violations.push({
+              file: rel,
+              rule: "token-category-mismatch",
+              detail: `color 属性误用了非文字语义 token ${tok} (${prop}: ${val})`,
+            });
+          } else if (
+            (prop === "background" || prop === "background-color") &&
+            /-(?:radius|space|text|weight|leading|z-)(?:-|$)/.test(tok)
+          ) {
+            violations.push({
+              file: rel,
+              rule: "token-category-mismatch",
+              detail: `${prop} 属性误用了非背景语义 token ${tok} (${prop}: ${val})`,
+            });
+          } else if (prop === "border-radius" && !tok.includes("radius")) {
+            violations.push({
+              file: rel,
+              rule: "token-category-mismatch",
+              detail: `border-radius 属性误用了非圆角语义 token ${tok} (${prop}: ${val})`,
+            });
+          } else if (prop === "font-size" && !tok.includes("text") && !tok.includes("size")) {
+            violations.push({
+              file: rel,
+              rule: "token-category-mismatch",
+              detail: `font-size 属性误用了非字号语义 token ${tok} (${prop}: ${val})`,
+            });
+          }
+        }
+
         if (!prop.includes("mask")) {
           const noUrl = val.replace(/url\([^)]*\)/g, "");
           const hex = noUrl.match(/#[0-9a-fA-F]{3,8}\b/);
@@ -616,6 +743,14 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     }
   }
 
+  if (legacyNonVlTokens > MAX_LEGACY_NON_VL_TOKENS) {
+    violations.push({
+      file: "packages/ui/src",
+      rule: "legacy-non-vl-token-ceiling",
+      detail: `组件样式引用旧非 --vl-* 别名 token 数量（${legacyNonVlTokens}）超过上限（${MAX_LEGACY_NON_VL_TOKENS}），样本: ${legacyTokenSamples.join(", ")}`,
+    });
+  }
+
   // 3. Contrast verification
   const contrastChecks = existsSync(join(repoRoot, "packages/ui/src/styles/tokens"))
     ? checkThemeContrast(repoRoot)
@@ -634,6 +769,8 @@ export function checkVisualRules(repoRoot: string): VisualRulesReport {
     scannedCssFiles,
     jsxInlineFontSizes,
     jsxInlineColorLiterals,
+    legacyNonVlTokens,
+    ghostVlClasses,
     violations,
     contrastChecks,
   };
@@ -661,6 +798,8 @@ if (isMainEntry) {
         contrastChecksPassed: report.contrastChecks.length,
         jsxInlineFontSizes: report.jsxInlineFontSizes,
         jsxInlineColorLiterals: report.jsxInlineColorLiterals,
+        legacyNonVlTokens: report.legacyNonVlTokens,
+        ghostVlClasses: report.ghostVlClasses,
         violations: 0,
       })
     );

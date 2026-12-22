@@ -16,10 +16,16 @@ import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
 import {
   Badge,
   Button,
+  Card,
+  CardBody,
+  CardHeader,
   Icon,
   Input,
   Popover,
   SearchInput,
+  Select,
+  SettingRow,
+  SettingSection,
   Switch,
   Tabs,
   TabsContent,
@@ -27,6 +33,7 @@ import {
   TabsTrigger,
 } from "../../packages/ui/src/primitives/Index.js";
 import { VeloomClientProvider } from "../../packages/ui/src/services/VeloomClient.js";
+import { auditRenderedScene } from "./VisualBaselineAudit.js";
 
 import {
   noop,
@@ -316,10 +323,12 @@ function SceneSettingsModal({
   section,
   locale,
 }: {
-  section: "general" | "usage";
+  section: "general" | "usage" | "data";
   locale?: "zh-CN" | "en-US";
 }) {
-  const [cur, setCur] = useState<"general" | "providers">(section === "usage" ? "providers" : "general");
+  const [cur, setCur] = useState<"general" | "providers" | "data">(
+    section === "usage" ? "providers" : section === "data" ? "data" : "general"
+  );
   const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
     section === "usage" ? "usage" : "acp"
   );
@@ -330,9 +339,9 @@ function SceneSettingsModal({
         onOpenChange={noop}
         section={cur}
         providersTab={providersTab}
-        onChangeSection={(s) => setCur(s === "providers" ? "providers" : "general")}
+        onChangeSection={(s) => setCur(s === "providers" ? "providers" : s === "data" ? "data" : "general")}
         onNavigateSection={(s, opts) => {
-          setCur(s === "providers" ? "providers" : "general");
+          setCur(s === "providers" ? "providers" : s === "data" ? "data" : "general");
           if (opts?.providersTab) setProvidersTab(opts.providersTab);
         }}
         loomState={sampleCoreState}
@@ -557,6 +566,18 @@ function ScenePrimitivesShowcase() {
           <Input aria-label="常规输入" defaultValue="https://api.example.com/v1" />
           <Input aria-label="错误输入" invalid defaultValue="格式无效的代理地址" />
         </div>
+        <SettingSection title="复合设置行原语" ariaLabel="复合设置行原语">
+          <SettingRow label="首选搜索渠道" description="防挤压弹性布局，超长说明也不会被压成竖条">
+            <Select aria-label="首选搜索渠道" defaultValue="auto">
+              <option value="auto">自动（原生 → 搜索 MCP → 宿主）</option>
+              <option value="host">优先宿主受控搜索源</option>
+            </Select>
+          </SettingRow>
+        </SettingSection>
+        <Card tone="tinted" padding="sm">
+          <CardHeader title="Card 原语" subtitle="统一圆角与发丝描边" />
+          <CardBody>复用语义 Token，亮暗主题自动适配</CardBody>
+        </Card>
         <Tabs defaultValue="u1" variant="compact">
           <TabsList aria-label="紧凑胶囊分段示例">
             <TabsTrigger value="u1">概览</TabsTrigger>
@@ -725,6 +746,7 @@ type SceneId =
   | "timeline_right"
   | "settings_general"
   | "settings_general_en"
+  | "settings_data"
   | "settings_usage"
   | "loom_plugins"
   | "primitives_showcase"
@@ -763,6 +785,7 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
   settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_general_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_data: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
   loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
@@ -802,6 +825,8 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       <SceneTimelineAndRightPane />
     ) : scene === "settings_general" || scene === "settings_general_en" ? (
       <SceneSettingsModal key={scene} section="general" locale={activeLocale} />
+    ) : scene === "settings_data" ? (
+      <SceneSettingsModal key={scene} section="data" locale={activeLocale} />
     ) : scene === "settings_usage" ? (
       <SceneSettingsModal key="usage" section="usage" locale={activeLocale} />
     ) : scene === "loom_plugins" ? (
@@ -824,105 +849,17 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     const index = match ? Number(match[1]) - 1 : 0;
     document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
     await new Promise((r) => setTimeout(r, 120));
+  } else if (scene === "settings_data") {
+    const tabs = document.querySelectorAll<HTMLButtonElement>(".vl-settings-panel [role='tab']");
+    tabs[1]?.click();
+    await new Promise((r) => setTimeout(r, 160));
+    const scrollEl = document.querySelector<HTMLElement>(".vl-settings-body");
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    await new Promise((r) => setTimeout(r, 60));
   }
 
-  const probes = [
-    "[data-veloom-surface]",
-    "[data-chart-type]",
-    "aside [data-veloom-surface]",
-    "[data-loomi-suggestion]",
-    ".vl-window-chrome",
-    ".vl-sidebar-nav-item",
-    ".vl-welcome-card",
-    ".vl-welcome-row-badge.tone-danger",
-    ".vl-welcome-row-badge.tone-accent",
-    ".composer-box",
-    ".composer-send-circle",
-    ".dp-subbar",
-    ".dp-path",
-    ".rp-send-ai-btn",
-    ".md-code-block",
-    ".vl-settings-panel",
-    ".vl-settings-nav-cell",
-    ".vl-settings-active-title",
-    ".lc-coverage",
-    ".lc-proposal",
-    ".cmdk-dialog",
-    ".vl-floating-toast",
-    '[data-testid="primitives-showcase"]',
-    ".vl-onboarding-modal",
-  ];
-
-  const measured: Record<string, unknown> = {};
-  const overflowViolations: string[] = [];
-  for (const sel of probes) {
-    const el = document.querySelector<HTMLElement>(sel);
-    if (!el) continue;
-    const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    const isIntentionalHorizontalScroll = cs.overflowX === "auto" || cs.overflowX === "scroll";
-    const overflowX = !isIntentionalHorizontalScroll && el.scrollWidth > el.clientWidth + 2;
-    if (overflowX) overflowViolations.push(`${sel} (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
-    measured[sel] = {
-      width: Math.round(rect.width * 10) / 10,
-      height: Math.round(rect.height * 10) / 10,
-      fontSize: cs.fontSize,
-      fontWeight: cs.fontWeight,
-      lineHeight: cs.lineHeight,
-      borderRadius: cs.borderRadius,
-      color: cs.color,
-      backgroundColor: cs.backgroundColor,
-      borderTopWidth: cs.borderTopWidth,
-      overflowX,
-    };
-  }
-
-  const strictAllSelectors = [
-    ".vl-settings-nav-label",
-    ".vl-segmented-tab",
-    ".vl-onboarding-step-pill",
-    ".vl-onboarding-seg-tab",
-    ".vl-onboarding-topbar",
-  ];
-  for (const sel of strictAllSelectors) {
-    const nodes = document.querySelectorAll<HTMLElement>(sel);
-    nodes.forEach((el, idx) => {
-      const cs = getComputedStyle(el);
-      if (cs.visibility === "hidden" || cs.display === "none") return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      if (el.scrollWidth > el.clientWidth + 2) {
-        overflowViolations.push(`${sel}[${idx}] (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
-      }
-    });
-  }
-  const onboardingModal = document.querySelector<HTMLElement>(".vl-onboarding-modal");
-  if (onboardingModal) {
-    const mRect = onboardingModal.getBoundingClientRect();
-    onboardingModal
-      .querySelectorAll<HTMLElement>(".vl-onboarding-topbar button, .vl-onboarding-topbar [role='tablist']")
-      .forEach((el, idx) => {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && (r.right > mRect.right + 1 || r.left < mRect.left - 1)) {
-          overflowViolations.push(
-            `.vl-onboarding-topbar child[${idx}] clipped outside modal (${Math.round(r.right)} > ${Math.round(mRect.right)})`
-          );
-        }
-      });
-  }
-
-  const missingProbes = SCENE_REQUIRED_PROBES[scene].filter((sel) => {
-    const el = document.querySelector<HTMLElement>(sel);
-    if (!el) return true;
-    const rect = el.getBoundingClientRect();
-    return rect.width <= 0 || rect.height <= 0;
-  });
-
-  const viewportOverflowX = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
-  return {
-    viewportOverflowX,
-    overflowViolations,
-    missingProbes,
-    probes: measured,
-  };
+  return auditRenderedScene({
+    requiredProbes: SCENE_REQUIRED_PROBES[scene],
+    checkResidualCjk: activeLocale === "en-US",
+  }) as unknown as Record<string, unknown>;
 };

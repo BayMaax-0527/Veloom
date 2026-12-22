@@ -169,7 +169,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
             </p>
           </div>
           <select
-            className="text-input"
+            className="text-input vl-settings-select"
             aria-label="首选搜索渠道"
             value={config.preferredChannel}
             onChange={(e) =>
@@ -192,7 +192,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
             <p>这个选项只决定由 Veloom 发起查询时使用的服务。</p>
           </div>
           <select
-            className="text-input"
+            className="text-input vl-settings-select"
             aria-label="默认宿主搜索源"
             value={config.preferredHostProvider}
             onChange={(e) =>

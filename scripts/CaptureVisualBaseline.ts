@@ -89,6 +89,7 @@ const scenes = [
   "surface",
   "settings_general",
   "settings_general_en",
+  "settings_data",
   "settings_usage",
   "loom_plugins",
   "primitives_showcase",
@@ -173,6 +174,12 @@ function comparePngBuffers(actualImg, refPath) {
         }
         if (Array.isArray(measured.overflowViolations) && measured.overflowViolations.length > 0) {
           failures.push(\`[\${scene}/\${theme}] element overflow: \${measured.overflowViolations.join(", ")}\`);
+        }
+        if (Array.isArray(measured.squishViolations) && measured.squishViolations.length > 0) {
+          failures.push(\`[\${scene}/\${theme}] squished text layout: \${measured.squishViolations.join(", ")}\`);
+        }
+        if (Array.isArray(measured.residualCjkViolations) && measured.residualCjkViolations.length > 0) {
+          failures.push(\`[\${scene}/\${theme}] residual CJK in EN scene: \${measured.residualCjkViolations.join(", ")}\`);
         }
         if (Array.isArray(measured.missingProbes) && measured.missingProbes.length > 0) {
           failures.push(\`[\${scene}/\${theme}] missing/empty probes: \${measured.missingProbes.join(", ")}\`);

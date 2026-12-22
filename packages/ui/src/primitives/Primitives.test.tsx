@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
   Button,
+  Card,
+  CardBody,
+  CardHeader,
   Dialog,
   DialogBody,
   DialogContent,
@@ -17,6 +20,9 @@ import {
   Input,
   Popover,
   SearchInput,
+  Select,
+  SettingRow,
+  SettingSection,
   Switch,
   Tabs,
   TabsContent,
@@ -196,5 +202,30 @@ describe("Veloom UI Primitives", () => {
     expect(screen.getByText("已就绪")).toBeTruthy();
     expect(screen.getByRole("img", { name: "AI 提示" })).toBeTruthy();
     expect(screen.getByTestId("decorative-icon").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("Select, SettingSection/SettingRow, and Card compose cleanly with accessible controls", () => {
+    const onChange = vi.fn();
+    render(
+      <SettingSection title="Network" description="Search service defaults" ariaLabel="Network settings">
+        <SettingRow label="Search Channel" description="Choose preferred public search channel">
+          <Select aria-label="Search Channel" defaultValue="auto" onChange={(e) => onChange(e.target.value)}>
+            <option value="auto">Auto</option>
+            <option value="host">Host</option>
+          </Select>
+        </SettingRow>
+        <Card tone="tinted" padding="sm">
+          <CardHeader title="Brave Search" subtitle="Structured public web search" />
+          <CardBody>Configured</CardBody>
+        </Card>
+      </SettingSection>
+    );
+
+    const select = screen.getByRole("combobox", { name: "Search Channel" }) as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    fireEvent.change(select, { target: { value: "host" } });
+    expect(onChange).toHaveBeenCalledWith("host");
+    expect(screen.getByText("Brave Search")).toBeTruthy();
+    expect(screen.getByText("Configured")).toBeTruthy();
   });
 });

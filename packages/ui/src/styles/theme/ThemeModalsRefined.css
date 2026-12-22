@@ -590,6 +590,14 @@
   cursor: pointer;
 }
 
+.vl-settings-panel .vl-settings-row > select.text-input:not(.vl-settings-select) {
+  width: auto;
+  min-width: 180px;
+  max-width: min(280px, 50%);
+  flex-shrink: 0;
+  text-overflow: ellipsis;
+}
+
 .vl-settings-panel textarea.vl-settings-textarea,
 .vl-settings-panel textarea.sched-textarea {
   padding: 10px 12px;

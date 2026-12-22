@@ -180,7 +180,7 @@
     background: color-mix(in srgb, var(--tone) 8%, var(--vl-surface));
   }
   .lc .lc-sky .lc-star[data-core="true"] > i {
-    color: var(--vl-bg);
+    color: var(--vl-on-accent);
     background: var(--tone);
     border: 0;
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--tone) 9%, transparent);

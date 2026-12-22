@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
+import { t as translate } from "@veloom/shared/I18n.js";
 import { Keyboard } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "@veloom/shared/Types";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 
 export function formatAcceleratorLabel(accel: string | null | undefined): string {
-  if (!accel) return "已关闭";
+  if (!accel) return translate("loomi.shortcut.off");
   return accel
     .replaceAll("CommandOrControl", "⌘")
     .replaceAll("Command", "⌘")
@@ -90,6 +92,7 @@ export function LoomiShortcut({
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onNotice?: (message: string | null) => void;
 }) {
+  const { t } = useT();
   const [recordingShortcut, setRecordingShortcut] = useState(false);
 
   useEffect(() => {
@@ -105,12 +108,12 @@ export function LoomiShortcut({
       if (!accel) return;
       setRecordingShortcut(false);
       void onUpdatePreferences({ globalShortcut: accel })
-        .then(() => onNotice?.(`已将 Loomi 对话快捷键更新为 ${formatAcceleratorLabel(accel)}`))
-        .catch((err) => onNotice?.(formatIpcError(err, "快捷键注册失败，可能已被其他应用占用")));
+        .then(() => onNotice?.(t("loomi.shortcut.updated", { shortcut: formatAcceleratorLabel(accel) })))
+        .catch((err) => onNotice?.(formatIpcError(err, t("loomi.shortcut.registerFailed"))));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recordingShortcut, onUpdatePreferences, onNotice]);
+  }, [recordingShortcut, onUpdatePreferences, onNotice, t]);
 
   const shortcutPresets = new Set(["Alt+Space", "CommandOrControl+Shift+Space", null]);
   const isCustomShortcut =
@@ -119,18 +122,18 @@ export function LoomiShortcut({
   return (
     <div className="vl-settings-row">
       <div>
-        <div className="vl-setting-label">Loomi 对话小窗</div>
-        <p>随时打开小窗对话或记一条</p>
+        <div className="vl-setting-label">{t("loomi.shortcut.title")}</div>
+        <p>{t("loomi.shortcut.desc")}</p>
       </div>
       <div className="vl-loomi-shortcut-controls">
-        <div className="vl-segmented" role="tablist" aria-label="Loomi 对话小窗快捷键">
+        <div className="vl-segmented" role="tablist" aria-label={t("loomi.shortcut.aria")}>
           {[
             { label: "⌥Space", value: "Alt+Space", mono: true },
             { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space", mono: true },
-            { label: "关闭", value: null, mono: false },
+            { label: t("loomi.shortcut.offShort"), value: null, mono: false },
           ].map((opt) => (
             <button
-              key={opt.label}
+              key={opt.value ?? "off"}
               type="button"
               role="tab"
               aria-selected={!recordingShortcut && (preferences.globalShortcut ?? null) === opt.value}
@@ -139,7 +142,7 @@ export function LoomiShortcut({
                 setRecordingShortcut(false);
                 void onUpdatePreferences({ globalShortcut: opt.value })
                   .then(() => onNotice?.(null))
-                  .catch((err) => onNotice?.(formatIpcError(err, "快捷键设置失败")));
+                  .catch((err) => onNotice?.(formatIpcError(err, t("loomi.shortcut.setFailed"))));
               }}
             >
               <span>{opt.label}</span>
@@ -154,10 +157,10 @@ export function LoomiShortcut({
           <Keyboard size={13} />
           <span>
             {recordingShortcut
-              ? "请按组合键…"
+              ? t("loomi.shortcut.pressKeys")
               : isCustomShortcut
                 ? formatAcceleratorLabel(preferences.globalShortcut)
-                : "录制"}
+                : t("loomi.shortcut.record")}
           </span>
         </button>
       </div>

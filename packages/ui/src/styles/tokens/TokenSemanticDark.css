@@ -52,10 +52,13 @@
   --vl-hover-danger: color-mix(in srgb, var(--vl-danger) 15%, transparent);
 
   /* ── Primary Monochrome & Color-Agnostic Accent Chain ── */
-  --primary-bg: var(--vl-palette-gray-50);
-  --primary-bg-hover: var(--vl-palette-gray-200);
-  --primary-fg: var(--vl-palette-gray-950);
-  --vl-on-primary: var(--primary-fg);
+  --vl-primary-bg: var(--vl-palette-gray-50);
+  --vl-primary-bg-hover: var(--vl-palette-gray-200);
+  --vl-primary-fg: var(--vl-palette-gray-950);
+  --primary-bg: var(--vl-primary-bg);
+  --primary-bg-hover: var(--vl-primary-bg-hover);
+  --primary-fg: var(--vl-primary-fg);
+  --vl-on-primary: var(--vl-primary-fg);
 
   --vl-accent: var(--vl-palette-blue-400);
   --vl-accent-hover: color-mix(in srgb, var(--vl-accent) 82%, var(--vl-palette-blue-600));

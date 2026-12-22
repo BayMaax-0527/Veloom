@@ -44,8 +44,9 @@
     "apps/*"
   ],
   "scripts": {
-    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckBiomeWarnings.ts && node --import tsx scripts/CheckDocsSync.ts",
+    "check:rules": "node --import tsx scripts/CheckIronRules.ts && node --import tsx scripts/CheckVisualRules.ts && node --import tsx scripts/CheckArchRules.ts && node --import tsx scripts/CheckRegexBaseline.ts && node --import tsx scripts/CheckI18nCoverage.ts && node --import tsx scripts/CheckBiomeWarnings.ts && node --import tsx scripts/CheckDocsSync.ts",
     "check:regex": "node --import tsx scripts/CheckRegexBaseline.ts --report",
+    "check:i18n": "node --import tsx scripts/CheckI18nCoverage.ts --report",
     "lint": "biome lint --diagnostic-level=error",
     "lint:all": "biome lint --reporter=summary",
     "format": "biome format --write",
