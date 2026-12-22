@@ -1,3 +1,4 @@
+import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -7,18 +8,14 @@ import {
   buildApiProviderInfo,
   extractApiProfileId,
   extractProviderConfigState,
-  fetchApiModels,
   isApiProviderId,
-  testApiProfile,
   testSingleCliProvider,
 } from "../../../packages/acp-gateway/src/Index.js";
 import type { MatterTurnTarget } from "../../../packages/shared/src/MatterAttachment.js";
 import { ownsLoomFrame } from "./CoreLoomIpc.js";
-import { GLOBAL_LOOM_ID } from "../../../packages/shared/src/LoomTypes.js";
 import { createTextFile, isExistingFile } from "../../../packages/shared/src/ProjectFiles.js";
 import type {
   AcpProviderId,
-  ApiProviderProfile,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
@@ -35,18 +32,16 @@ import {
   assertInsideProject,
   buildCliSpawnEnv,
   bumpSessionRevision,
+  invalidateSessionApprovals,
   clearTurnPermissions,
   closeLiveSession,
-  electronFetch,
   sendEvent,
-  notifyLoom2Updated,
   type MainRuntime,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
 import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
-import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 async function runSessionConfigUpdate<T>(
@@ -125,51 +120,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     }
   );
 
-  handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
-  async function changeApiProfile(id: string, save: () => Promise<ApiProviderProfile[]>) {
-    const previous = await rt.configStore.listApiProfiles().catch(() => null);
-    const updated = await save();
-    rt.providerConfigCache.delete(`api:${id}`);
-    rt.webSearchGrants?.invalidateAll();
-    rt.liveSessionRevision += 1;
-    const before = previous && coreProvider(rt.cachedPreferences, previous);
-    const after = coreProvider(rt.cachedPreferences, updated);
-    const { changed } = observeChatInstances(rt, updated);
-    if (
-      !before ||
-      before.engine !== after.engine ||
-      !sameCorePlanCredentials(before, after) ||
-      rt.loomCore.usesReader?.("api:" + id)
-    ) {
-      await rt.loomCore.settingsChanged();
-    } else if (changed) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "chat-instance");
-    return updated;
-  }
-  handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
-    changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile))
-  );
-  handle(
-    "veloom:providers:deleteApiProfile",
-    (_e, id: string) => changeApiProfile(id, () => rt.configStore.deleteApiProfile(id)),
-    { argsSchema: idArg }
-  );
-  handle(
-    "veloom:providers:toggleApiProfile",
-    (_e, id: string, enabled: boolean) =>
-      changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)),
-    { argsSchema: idAndBoolArgs }
-  );
-  handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
-    testApiProfile(profile, electronFetch)
-  );
-  handle(
-    "veloom:providers:fetchApiModels",
-    (_e, profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">) =>
-      fetchApiModels(profile, electronFetch)
-  );
-  handle("veloom:providers:securityStatus", () => ({
-    keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),
-  }));
+  registerApiProfiles(rt);
 
   handle("veloom:projects:list", () => rt.db.listProjects());
 
@@ -274,9 +225,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     async (_e, sessionId: string, archived: boolean) => {
       if (archived) {
         rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
-        clearTurnPermissions(rt, sessionId);
-        rt.webSearchGrants?.revokeSession(sessionId);
-        bumpSessionRevision(rt, sessionId);
+        invalidateSessionApprovals(rt, sessionId);
         await closeLiveSession(rt, sessionId);
       }
       const saved = rt.db.setSessionArchived(sessionId, archived);
@@ -345,16 +294,35 @@ export function registerCoreIpc(rt: MainRuntime): void {
         const current = rt.db.getSession(sessionId);
         if (!current) throw new Error("会话不存在");
         const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
-        // This switch only filters mention candidates. The running session has no implicit Loom access.
-        if (providerChanged) {
-          clearTurnPermissions(rt, sessionId);
-          await closeLiveSession(rt, sessionId);
+        const changesTarget =
+          providerChanged ||
+          (patch.modelId !== undefined && patch.modelId !== current.modelId) ||
+          (patch.modeId !== undefined && patch.modeId !== current.modeId);
+        if (changesTarget) {
+          if (rt.activeTurns.has(sessionId)) throw new Error("请先停止当前回复，再切换模型或授权模式。");
+          invalidateSessionApprovals(rt, sessionId);
         }
+        if (
+          providerChanged ||
+          (patch.modelId !== undefined &&
+            patch.modelId !== current.modelId &&
+            rt.db.historyScope?.(sessionId))
+        )
+          await closeLiveSession(rt, sessionId);
 
         const live = rt.liveSessions.get(sessionId);
-        const { modeId, ...otherChanges } = patch;
-        const applyLiveMode = Boolean(modeId && live?.client.isConnected && !providerChanged);
-        let updatedSession = rt.db.updateSessionConfig(sessionId, applyLiveMode ? otherChanges : patch);
+        const { modeId, modelId, ...otherChanges } = patch;
+        const liveUpdate = live?.client.isConnected && !providerChanged;
+        let updatedSession = rt.db.updateSessionConfig(
+          sessionId,
+          liveUpdate
+            ? {
+                ...otherChanges,
+                ...(!modelId ? { modelId } : {}),
+                ...(!modeId ? { modeId } : {}),
+              }
+            : patch
+        );
         if (patch.loomReferenceEnabled !== undefined) await rt.loomCore?.sourceChanged?.("chat", sessionId);
         let config: ProviderConfigState | null = null;
         const projectPath = rt.db.getProject(current.projectId)?.path ?? rt.appRoot;
@@ -363,6 +331,12 @@ export function registerCoreIpc(rt: MainRuntime): void {
           patch.modelId !== undefined || patch.thoughtLevel !== undefined || patch.modeId !== undefined;
 
         if (live && live.client.isConnected && !providerChanged) {
+          if (
+            patch.modelId &&
+            !live.configState.modelConfigId &&
+            live.configState.currentModelId !== patch.modelId
+          )
+            throw new Error("当前引擎未提供模型切换能力。");
           if (patch.modelId && live.configState.modelConfigId) {
             const res = await live.client.setConfigOption(live.configState.modelConfigId, patch.modelId);
             live.configState = extractProviderConfigState(
@@ -371,6 +345,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
               undefined,
               live.configState
             );
+            if (live.configState.currentModelId !== patch.modelId) {
+              await closeLiveSession(rt, sessionId);
+              throw new Error("引擎未确认所选模型，已断开连接，请重新选择。");
+            }
             updatedSession = rt.db.updateSessionConfig(sessionId, {
               modelId: live.configState.currentModelId,
               thoughtLevel: live.configState.currentThoughtLevel,
@@ -396,11 +374,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
             try {
               await applyAcpMode(live, patch.modeId);
             } catch (error) {
-              const effectiveMode = live.configState.currentModeId;
-              if (effectiveMode && effectiveMode !== updatedSession.modeId) {
-                updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: effectiveMode });
-                sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
-              }
+              // A failed acknowledgement leaves the engine state uncertain. Reconnect using
+              // the last saved choice, including when a notification raced the rejection.
+              await closeLiveSession(rt, sessionId);
+              updatedSession = rt.db.updateSessionConfig(sessionId, {
+                modeId: current.modeId ?? null,
+                resetAcp: true,
+              });
+              sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
               throw error;
             }
             updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: live.configState.currentModeId });
@@ -414,7 +395,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
             updatedSession = rt.db.updateSessionConfig(sessionId, {
               modelId: config.currentModelId,
               thoughtLevel: config.currentThoughtLevel,
-              modeId: preferredMode ?? config.currentModeId ?? null,
+              modeId: config.modes?.some((m) => m.value === preferredMode)
+                ? preferredMode
+                : (config.currentModeId ?? null),
             });
             sendEvent(rt, {
               type: "commands_updated",
@@ -552,7 +535,8 @@ export function registerCoreIpc(rt: MainRuntime): void {
       text: string,
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
-      webSearch?: import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest
+      webSearch?: import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest,
+      access?: import("@veloom/shared/TaskAccess.js").TaskAccess
     ) => {
       if (
         Array.isArray(attachments) &&
@@ -561,14 +545,21 @@ export function registerCoreIpc(rt: MainRuntime): void {
       ) {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
-      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch);
+      return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch, access);
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }
   );
 
   handle(
     "veloom:chat:retryFromMessage",
-    async (_e, sessionId: string, messageId: string, editedText?: string, expected?: MatterTurnTarget) => {
+    async (
+      _e,
+      sessionId: string,
+      messageId: string,
+      editedText?: string,
+      expected?: MatterTurnTarget,
+      access?: import("@veloom/shared/TaskAccess.js").RetryAccess
+    ) => {
       const messages = rt.db.listMessages(sessionId);
       const idx = messages.findIndex((m) => m.id === messageId);
       if (idx === -1) return { ok: false, error: "找不到目标消息" };
@@ -626,7 +617,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
           messages,
           fromIndex: messages.indexOf(targetUser),
         },
-        retryTarget
+        retryTarget,
+        undefined,
+        access
       );
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口操作脉络资料" }) }

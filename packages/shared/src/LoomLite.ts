@@ -253,7 +253,13 @@ export interface LiteView {
   grants?: LiteGrant[];
   preview?: LiteProductPreview;
   executions?: LiteExecution[];
-  models?: { providerId: string; modelId?: string; label: string }[];
+  models?: {
+    providerId: string;
+    modelId?: string;
+    label: string;
+    modes?: import("./CoreTypes.js").SelectOption[];
+    currentModeId?: string | null;
+  }[];
   turns: LiteTurn[];
   cards: LiteCardView[];
   work: LiteWorkView[];
@@ -310,6 +316,8 @@ export type LiteRequest =
       focusedCardIds?: string[];
       workId?: string;
       domain?: LiteDomain;
+      modeId?: string;
+      access?: import("./TaskAccess.js").TaskAccess;
       webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
     }
   | { op: "choose"; cardId: string; optionId: string }

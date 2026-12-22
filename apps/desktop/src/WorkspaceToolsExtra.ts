@@ -763,6 +763,7 @@ export async function executeExtraWorkspaceTool(
         kind: "edit",
         title: `局部修改文件：${label}`,
         summary: `在「${label}」中替换 ${applied.replacements} 处文本`,
+        file: { path: targetPath, create: false },
         permKey: `edit::${label}`,
       }))
     ) {
@@ -876,6 +877,7 @@ export async function executeExtraWorkspaceTool(
         kind: "edit",
         title: `原地修改 ${formatLabel}：${label}`,
         summary: `对现有文件「${label}」执行 ${ops.length} 项定向修改（保留原版式）`,
+        file: { path: targetPath, create: false },
         permKey: `office_edit::${label}`,
         onceOnly: true,
       }))

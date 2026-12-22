@@ -277,38 +277,24 @@ export function SettingsChatAgentSection({
             </div>
           )}
 
-          {targetProviderId && (defaultProviderCfg?.modes?.length ?? 0) > 0 && (
-            <div className="vl-settings-row">
-              <div>
-                <div className="vl-setting-label">{t("settings.chat.defaultModeLabel")}</div>
-                <p>新建会话启动该 CLI 时自动带入此官方授权模式</p>
-              </div>
-              <select
-                className="text-input vl-settings-select"
-                aria-label={t("settings.chat.defaultModeLabel")}
-                value={preferences.defaultModesByProvider?.[targetProviderId] ?? ""}
-                onChange={(e) =>
-                  void onUpdatePreferences({
-                    defaultModesByProvider: {
-                      [targetProviderId]: e.target.value || null,
-                    },
-                  })
-                }
-              >
-                <option value="">
-                  {defaultProviderCfg?.currentModeId
-                    ? `跟随 CLI 默认 · ${defaultProviderCfg.modes?.find((m) => m.value === defaultProviderCfg.currentModeId)?.name ?? defaultProviderCfg.currentModeId}`
-                    : "跟随 CLI 默认授权模式"}
-                </option>
-                {(defaultProviderCfg?.modes ?? []).map((mode) => (
-                  <option key={mode.value} value={mode.value}>
-                    {mode.name}
-                  </option>
-                ))}
-              </select>
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">Codex 临时会话</div>
+              <p>
+                保留 Veloom 本地记录。仅启用已验证的 Codex CLI
+                0.172.0，无法确认隔离时停止连接。关闭后或使用其他 CLI
+                时，会话可能出现在原客户端。授权模式在对话模型菜单中选择。
+              </p>
             </div>
-          )}
-
+            <Switch.Root
+              className="switch-root"
+              aria-label="Codex 临时会话"
+              checked={preferences.codexSessionIsolation !== false}
+              onCheckedChange={(codexSessionIsolation) => void onUpdatePreferences({ codexSessionIsolation })}
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+          </div>
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
@@ -468,7 +454,8 @@ export function SettingsChatAgentSection({
                 <div>
                   <div className="vl-setting-label">对话摘要与上下文压缩专用模型</div>
                   <p>
-                    自动压缩与 <code>/compact</code> 时优先使用的轻量直连 API 模型
+                    自动压缩和 <code>/compact</code> 使用当前对话模型。CLI
+                    使用当前登录。指定的模型与当前对话不符时保留原文。
                   </p>
                 </div>
                 <div className="vl-settings-select-col">
@@ -483,7 +470,7 @@ export function SettingsChatAgentSection({
                       })
                     }
                   >
-                    <option value="">跟随当前会话或首个可用 API</option>
+                    <option value="">跟随当前对话模型（API 或 CLI）</option>
                     {enabledApiProfiles.map((p) => (
                       <option key={p.id} value={`api:${p.id}`} disabled={p.credentialsUnavailable}>
                         {p.name}（直连 API）{p.credentialsUnavailable ? " · 待补密钥" : ""}

@@ -79,6 +79,11 @@ function fake(prefs: Partial<AppPreferences> = {}, initial = [primary, secondary
       recordUsageEvent() {},
     },
     providerConfigCache: new Map(),
+    liveSessions: new Map(),
+    liveSessionRevision: 0,
+    apiSessionApprovedPermissions: new Map(),
+    pendingPermissions: new Map(),
+    pendingElicitations: new Map(),
     loomCore: {
       async settingsChanged() {
         resets++;

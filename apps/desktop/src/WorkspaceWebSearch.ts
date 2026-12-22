@@ -581,7 +581,7 @@ export function checkSearchOffBypass(
   if (name === "web_fetch") {
     const url = typeof args.url === "string" ? args.url.trim() : "";
     if (url && isSerpUrl(url)) {
-      return "本轮未开启网页搜索，禁止通过 web_fetch 抓取搜索引擎结果页绕过限制。如需检索请开启「本轮允许搜索」。";
+      return "本轮没有可用的网页搜索授权，禁止通过 web_fetch 抓取搜索引擎结果页。请使用已授权的资料继续。";
     }
     return null;
   }
@@ -589,7 +589,7 @@ export function checkSearchOffBypass(
     const cmd = typeof args.command === "string" ? args.command : "";
     const urls = cmd.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
     if (urls.some((u) => isSerpUrl(u))) {
-      return "本轮未开启网页搜索，禁止通过终端命令访问搜索引擎结果页绕过限制。如需检索请开启「本轮允许搜索」。";
+      return "本轮没有可用的网页搜索授权，禁止通过终端命令访问搜索引擎结果页。请使用已授权的资料继续。";
     }
   }
   return null;
@@ -620,6 +620,7 @@ export async function executeWorkspaceWebSearchTool(params: {
       kind: "search",
       title: `网页搜索 · ${label}`,
       summary: `搜索服务：${label}\n查询词：${normalized.query}\n结果条数：${normalized.maxResults} · 时间范围：${rangeDesc}\n说明：仅发送上述公开查询词；不会继承项目自动读权限。`,
+      searchQuery: normalized.query,
       permKey: JSON.stringify(["web_search", params.provider, normalized.query, normalized.timeRange]),
       // Explicitly NOT a local project read — must never bypass confirmation via autoApproveProjectReads.
       isReadOnly: false,

@@ -35,9 +35,10 @@ export function useDraftProviderDefaults(preferences: AppPreferences) {
     setDraftLoomRef(Boolean(preferences.defaultLoomReferenceEnabled));
   }, [preferences.defaultLoomReferenceEnabled]);
 
+  const defaultMode = preferences.defaultModesByProvider?.[draftProviderId] ?? null;
   useEffect(() => {
-    setDraftModeId(preferences.defaultModesByProvider?.[draftProviderId] ?? null);
-  }, [draftProviderId, preferences.defaultModesByProvider]);
+    setDraftModeId(defaultMode);
+  }, [defaultMode]);
 
   return {
     draftProviderId,

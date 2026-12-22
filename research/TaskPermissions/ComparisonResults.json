@@ -1,0 +1,162 @@
+{
+  "rev": "4561e8d111edce4d6cfa8d2b8d2c310f6911fb9d",
+  "cases": {
+    "defaultOnce": {
+      "pages": 0,
+      "text": 2,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 2,
+      "update": 2,
+      "web": 2,
+      "cwd": 2,
+      "local": 7
+    },
+    "defaultRemember": {
+      "pages": 0,
+      "text": 2,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 1,
+      "update": 2,
+      "web": 2,
+      "cwd": 1,
+      "local": 7
+    },
+    "strictRemember": {
+      "pages": 3,
+      "text": 2,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 1,
+      "update": 2,
+      "web": 2,
+      "cwd": 1,
+      "local": 10
+    },
+    "balancedRemember": {
+      "pages": 0,
+      "text": 2,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 0,
+      "update": 2,
+      "web": 2,
+      "cwd": 1,
+      "local": 7
+    },
+    "fluidRemember": {
+      "pages": 0,
+      "text": 0,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 0,
+      "update": 2,
+      "web": 2,
+      "cwd": 1,
+      "local": 5
+    },
+    "writesSwitchOff": {
+      "pages": 0,
+      "text": 2,
+      "generate": 3,
+      "editCreated": 2,
+      "query": 1,
+      "update": 2,
+      "web": 2,
+      "cwd": 1,
+      "local": 7
+    },
+    "trialFirstWrite": {
+      "pages": 0,
+      "text": 1,
+      "generate": 0,
+      "editCreated": 0,
+      "query": 2,
+      "update": 2,
+      "web": 2,
+      "cwd": 2,
+      "local": 1
+    },
+    "trialUpfront": {
+      "pages": 0,
+      "text": 0,
+      "generate": 0,
+      "editCreated": 0,
+      "query": 2,
+      "update": 2,
+      "web": 2,
+      "cwd": 2,
+      "local": 0
+    }
+  },
+  "checks": {
+    "sessionA_B_A_withClose": [
+      1,
+      1,
+      0
+    ],
+    "concurrentSameKey": 2,
+    "strictWhitelistedCommand": 0,
+    "sameLoomiCacheKey": 1
+  },
+  "comparison": {
+    "acp": {
+      "calls": [
+        [
+          "permission_mode",
+          "B"
+        ],
+        [
+          "setMode",
+          "B"
+        ]
+      ],
+      "noMode": null,
+      "afterMismatchedReply": "A",
+      "actions": [
+        "read",
+        "edit",
+        "pwd"
+      ],
+      "decisions": {
+        "default": [
+          "allow",
+          "ask",
+          "allow"
+        ],
+        "strict": [
+          "ask",
+          "ask",
+          "allow"
+        ],
+        "fluid": [
+          "allow",
+          "allow",
+          "allow"
+        ]
+      },
+      "readWithRememberOff": {
+        "withOnce": "one",
+        "withoutOnce": "always",
+        "prompts": 0
+      }
+    },
+    "dsh": {
+      "version": "0.3.0-rc.4",
+      "sha256": "da8bafba768c483322ce8ad62362592093a8851c4f7e35ddbab0500215024161",
+      "same": "workspace-write",
+      "weaker": "danger-full-access",
+      "blocked": [
+        "rejected",
+        "cancelled",
+        "unavailable"
+      ],
+      "independentEscalationChoices": [
+        "allow_once",
+        "allow_once"
+      ],
+      "sessionCacheSize": 0
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { retryAccessSchema, taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { surfaceRequest, surfacePromotion } from "@veloom/shared/surface/SurfaceStorage.js";
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
@@ -251,6 +252,7 @@ const appPreferencesPatchSchema = z.looseObject({
   defaultProviderId: z.string().max(256).nullish(),
   defaultModelId: z.string().max(256).nullish(),
   defaultThoughtLevel: z.string().max(64).nullish(),
+  codexSessionIsolation: z.boolean().optional(),
   defaultModesByProvider: z.record(z.string(), z.string().nullable()).optional(),
   loomEnabled: z.boolean().optional(),
   defaultLoomReferenceEnabled: z.boolean().optional(),
@@ -694,12 +696,14 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.array(promptAttachmentSchema).nullish(),
     matterTurnTargetSchema,
     webSearchTurnRequestSchema,
+    taskAccessSchema.optional(),
   ]),
   "veloom:chat:retryFromMessage": z.tuple([
     nonEmptyStr,
     nonEmptyStr,
     z.string().nullish(),
     matterTurnTargetSchema,
+    retryAccessSchema.optional(),
   ]),
   "veloom:chat:respondElicitation": z.tuple([nonEmptyStr, elicitationDecisionSchema, z.string().optional()]),
   "veloom:settings:setPermissionPolicy": z.tuple([permissionPolicyPatchSchema]),

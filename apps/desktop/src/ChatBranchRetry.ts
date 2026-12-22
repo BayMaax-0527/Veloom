@@ -1,3 +1,4 @@
+import { scopedHistory } from "./ConversationHistory.js";
 import { extractApiProfileId, isApiProviderId } from "@veloom/acp-gateway";
 import {
   BLOCKED_CLAUDE_POLICY_REASON,
@@ -230,7 +231,11 @@ export async function previewModelSwitchRetry(
   const anchor = findAnchorUserMessage(messages, req.messageId);
   if (!anchor) return buildEmptyPreviewError("找不到对应的用户提问，无法换模型重答");
 
-  const prefix = messages.slice(0, anchor.userIdx + 1);
+  // A failed question is eligible only when it is the question being retried.
+  const prefix = [
+    ...scopedHistory(messages.slice(0, anchor.userIdx), rt.db.historyScope?.(session.id)),
+    anchor.userMsg,
+  ];
   const subsequentTurnsCount = messages.slice(anchor.userIdx + 1).filter((m) => m.role === "user").length;
   let attachmentCount = 0;
   let imageAttachmentCount = 0;
@@ -431,7 +436,8 @@ export async function executeModelSwitchRetry(
           appendToExistingAnchor: true,
         },
         retryExpected,
-        req.webSearch
+        req.webSearch,
+        req.access
       );
       return {
         ok: turnRes.ok,
@@ -460,7 +466,8 @@ export async function executeModelSwitchRetry(
         },
       },
       retryExpected,
-      req.webSearch
+      req.webSearch,
+      req.access
     );
     return {
       ok: turnRes.ok,

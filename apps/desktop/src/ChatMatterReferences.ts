@@ -24,7 +24,7 @@ export interface ChatMatterReferences {
 
 const changed = "该事项的依据已变化，请重新选择资料";
 const targetChanged = "对话模型或配置已变更，请确认当前模型后重新发送";
-const modelMismatch = "引擎未确认所选模型，已停止发送脉络资料";
+const modelMismatch = "引擎未确认所选模型，已停止发送资料";
 
 async function readProfile(rt: MainRuntime, id: string) {
   const profiles = await rt.configStore.listApiProfiles().catch(() => {
@@ -71,6 +71,7 @@ export interface MatterDestination {
   profile?: ApiProviderProfile;
   session(): SessionRecord;
   assertCurrent(): Promise<void>;
+  guard(send: typeof fetch): typeof fetch;
   bindAcp(entry: LiveSessionEntry): () => void;
 }
 
@@ -153,6 +154,20 @@ export async function bindMatterDestination(
         }
       : current;
   }
+  async function assertCurrent() {
+    if (profile) {
+      const latest = await readProfile(rt, profile.id);
+      if (
+        latest.protocol !== profile.protocol ||
+        latest.baseUrl !== profile.baseUrl ||
+        effective(latest) !== effective(profile) ||
+        latest.apiKey !== profile.apiKey ||
+        !isDeepStrictEqual(latest.headers ?? {}, profile.headers ?? {})
+      )
+        throw new Error(targetChanged);
+    }
+    assertSession();
+  }
   assertSession();
   return {
     target: expected && { ...expected },
@@ -160,19 +175,14 @@ export async function bindMatterDestination(
     instance: expected && profile ? { providerId, instanceId: expected.instanceId } : undefined,
     profile,
     session: assertSession,
-    async assertCurrent() {
-      if (profile) {
-        const latest = await readProfile(rt, profile.id);
-        if (
-          latest.protocol !== profile.protocol ||
-          latest.baseUrl !== profile.baseUrl ||
-          effective(latest) !== effective(profile) ||
-          latest.apiKey !== profile.apiKey ||
-          !isDeepStrictEqual(latest.headers ?? {}, profile.headers ?? {})
-        )
-          throw new Error(targetChanged);
-      }
-      assertSession();
+    assertCurrent,
+    guard(send) {
+      return async (url, init) => {
+        await assertCurrent();
+        assertSession();
+        init?.signal?.throwIfAborted();
+        return send(url, { ...init, redirect: "error" });
+      };
     },
     bindAcp(entry) {
       verifyInitial?.();

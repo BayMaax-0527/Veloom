@@ -1,11 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import type {
-  MessageRecord,
-  PromptAttachment,
-  ProviderId,
-  ProviderMentionRuleItem,
-} from "@veloom/shared/Types.js";
+import type { PromptAttachment, ProviderId, ProviderMentionRuleItem } from "@veloom/shared/Types.js";
+import { snapshotConversation, scopedHistory } from "./ConversationHistory.js";
 import type { VeloomDatabase } from "./Database.js";
 import { collectProviderRules, findProviderRule } from "./ProviderMentionHelpers.js";
 
@@ -41,21 +37,6 @@ async function readRuleReference(candidate: ProviderMentionRuleItem): Promise<st
   } finally {
     await handle.close();
   }
-}
-
-function conversationReference(title: string, sessionId: string, messages: MessageRecord[]): string {
-  const turns: string[] = [];
-  let chars = 0;
-  for (const message of messages.slice(-12)) {
-    const text = message.content.trim();
-    if (!text) continue;
-    const role = message.role === "system" ? "系统摘要" : message.role === "user" ? "用户" : "助手";
-    const line = `${role}：${text.length > 900 ? text.slice(0, 900) + "…" : text}`;
-    if (turns.length && chars + line.length > 6000) break;
-    chars += line.length;
-    turns.push(line);
-  }
-  return `<referenced_conversation title="${title}" session_id="${sessionId}">\n${turns.join("\n\n") || "（该历史对话暂无可提取正文）"}\n</referenced_conversation>`;
 }
 
 // The result is immutable once finished. Resolve its original ID, never the task's latest run.
@@ -108,7 +89,10 @@ export function createChatMentionResolver(
             resolvedReferenceText: result ?? "[这次定时产出已不可用]",
           };
         }
-        if (fromHistory && typeof item.resolvedReferenceText === "string") return item;
+        const unavailable = () => {
+          if (required) throw new Error("引用来源已变化或无法核验，请重新选择。");
+          return { ...item, resolvedReferenceText: "[历史引用已省略，请重新选择]" };
+        };
         // The renderer supplies the reference identity. Only the desktop resolves its model-facing contents.
         let text = "";
         if (item.kind === "rule" && item.path) {
@@ -117,12 +101,26 @@ export function createChatMentionResolver(
           if (candidate) text = await readRuleReference(candidate);
         } else if (item.kind === "conversation" && item.sessionId) {
           const session = db.getSession(item.sessionId);
-          if (session)
-            text = conversationReference(session.title || item.name, session.id, db.listMessages(session.id));
+          if (!session) return unavailable();
+          const messages = scopedHistory(db.listMessages(session.id), db.historyScope?.(session.id));
+          if (!fromHistory) return snapshotConversation(item, session.title || item.name, messages);
+          const end =
+            item.referenceThroughId === null
+              ? 0
+              : messages.findIndex((m) => m.id === item.referenceThroughId) + 1;
+          if (!end && item.referenceThroughId !== null) return unavailable();
+          try {
+            const original = snapshotConversation(item, session.title || item.name, messages.slice(0, end));
+            if (original.resolvedReferenceText === item.resolvedReferenceText) return original;
+          } catch {
+            // The previous range no longer fits after an edit.
+          }
+          return unavailable();
         } else if (item.kind === "plugin") {
           const description = (item.previewText || item.name).trim();
           text = `<referenced_plugin name="${item.name}" source="${item.sourceLabel || "插件"}">\n${description}\n用户已显式引用该插件/MCP 能力，请优先结合其提供的工具、技能或数据接口完成本次任务。\n</referenced_plugin>`;
         }
+        if (fromHistory && text !== item.resolvedReferenceText) return unavailable();
         return { ...item, resolvedReferenceText: text };
       })
     );

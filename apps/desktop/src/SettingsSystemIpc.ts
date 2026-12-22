@@ -1,10 +1,12 @@
+import { runCoreAcpCompletion } from "./CoreAcpModel.js";
+import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { execFile } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
-import { hash } from "@veloom/context-loom/core/Contracts";
+import { confirmedSummaryModel } from "./ChatRecipient.js";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
@@ -16,9 +18,7 @@ import { app, dialog, shell } from "electron";
 import { z } from "zod";
 import { backupSummary, runtimeArchive, saveAutoArchive } from "./BackupRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
-import { runCoreAcpCompletion } from "./CoreAcpModel.js";
-import { isFailedUserTurnMessage } from "./DatabaseMessages.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { effectiveHistory, historyText, scopedHistory } from "./ConversationHistory.js";
 import {
   buildCliSpawnEnv,
   closeLiveSession,
@@ -418,17 +418,13 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
   };
 }
 
-/**
- * Compacts older conversation turns into a concise summary using either
- * the user's configured lightweight summary model or the active API profile,
- * with deterministic extractive fallback.
- */
+// Only a previously verified recipient may receive history. Failed compaction preserves the originals.
 const compactingSessions = new Set<string>();
 
 export async function compactSessionHistory(
   rt: MainRuntime,
   sessionId: string,
-  options?: { allowActiveTurn?: boolean; signal?: AbortSignal }
+  options?: { allowActiveTurn?: boolean; automatic?: boolean; signal?: AbortSignal }
 ): Promise<{
   ok: boolean;
   compactedCount: number;
@@ -449,7 +445,9 @@ export async function compactSessionHistory(
   try {
     const sess = rt.db.getSession(sessionId);
     if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
-    const allMessages = rt.db.listMessages(sessionId);
+    const original = rt.db.listMessages(sessionId);
+    const scope = rt.db.historyScope?.(sessionId);
+    const allMessages = scope ? scopedHistory(original, scope) : original;
     const keepRecent = Math.max(
       2,
       Math.min(20, rt.cachedPreferences.agent?.autoCompactKeepRecentMessages ?? 6)
@@ -458,188 +456,150 @@ export async function compactSessionHistory(
       return { ok: false, compactedCount: 0, error: "当前对话轮次较少，暂无需压缩上下文。" };
     }
 
-    const toCompact = allMessages.slice(0, allMessages.length - keepRecent);
-    const toCompactIds = toCompact.map((m) => m.id);
-    const validToCompact = toCompact.filter((m) => !isFailedUserTurnMessage(m));
-    const buildExtractiveFallback = (): string => {
-      const lines: string[] = [`### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）`, ""];
-      for (const m of validToCompact) {
-        const who = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "背景摘要";
-        const body = (m.content || "").replace(/\s+/g, " ").trim();
-        if (!body) continue;
-        lines.push(`- **${who}**：${body.length > 220 ? `${body.slice(0, 220)}…` : body}`);
-      }
-      return lines.join("\n").slice(0, 4800);
+    let split = allMessages.length - keepRecent;
+    while (split > 0 && allMessages[split].role === "assistant") split--;
+    const validToCompact = effectiveHistory(allMessages.slice(0, split));
+    const toCompactIds = validToCompact.map((m) => m.id);
+    const stopped = (error: string) => ({ ok: false, compactedCount: 0, error });
+    const unavailable = "无法核对原对话的摘要接收方，已保留原文。请检查当前模型和摘要设置。";
+    if (!validToCompact.length) return stopped("当前可压缩的历史不足。");
+    const cli = !isApiProviderId(sess.providerId);
+    const profileId = cli ? null : extractApiProfileId(sess.providerId);
+    const revision = () =>
+      JSON.stringify([
+        rt.liveSessionRevision,
+        rt.sessionRevisions?.get(sessionId),
+        rt.cachedPreferences.cliOverrides,
+        rt.cachedPreferences.runtimeEnv,
+        rt.cachedPreferences.codexSessionIsolation,
+      ]);
+    const initial = revision();
+    const allowedCli = () =>
+      cli &&
+      sess.modelId &&
+      scope?.recipient === "cli" &&
+      scope.provider === sess.providerId &&
+      scope.model === sess.modelId &&
+      revision() === initial &&
+      (!rt.cachedPreferences.summaryProviderId ||
+        (rt.cachedPreferences.summaryProviderId === sess.providerId &&
+          (!rt.cachedPreferences.summaryModelId || rt.cachedPreferences.summaryModelId === sess.modelId)));
+    const readProfile = async () => (await rt.configStore.listApiProfiles()).find((p) => p.id === profileId);
+    const profile = cli ? undefined : await readProfile();
+    const modelId = profile ? confirmedSummaryModel(rt, sess, profile) : allowedCli() ? sess.modelId : null;
+    if (!modelId) return stopped(unavailable);
+    const snapshot = JSON.stringify(original.map((m) => [m.id, m.role, m.content, m.blocks]));
+    const abort = new AbortController();
+    const signal = options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
+    const current = () => {
+      const latest = rt.db.getSession(sessionId);
+      return (
+        JSON.stringify(scope) === JSON.stringify(rt.db.historyScope?.(sessionId)) &&
+        !signal.aborted &&
+        latest &&
+        !rt.sessionConfigUpdates?.has(sessionId) &&
+        latest.projectId === sess.projectId &&
+        latest.providerId === sess.providerId &&
+        latest.modelId === sess.modelId &&
+        (!(options?.automatic || options?.allowActiveTurn) ||
+          rt.cachedPreferences.agent?.autoCompactEnabled !== false) &&
+        (options?.allowActiveTurn || !rt.activeTurns.has(sessionId)) &&
+        (profile ? confirmedSummaryModel(rt, latest, profile) === modelId : allowedCli()) &&
+        JSON.stringify(rt.db.listMessages(sessionId).map((m) => [m.id, m.role, m.content, m.blocks])) ===
+          snapshot
+      );
     };
-
+    const authorized = async () => {
+      if (cli) return Boolean(current());
+      const checked = await readProfile();
+      return checked && confirmedSummaryModel(rt, sess, checked) === modelId && current();
+    };
     const systemPrompt =
       "你是对话上下文压缩专家。请将历史对话浓缩为简明清晰的中文 Markdown 摘要（包含：核心目标、已达成结论、涉及文件路径与关键代码/数据事实、待跟进事项），控制在 500 字以内，不要客套。";
     const transcript = validToCompact
       .map((m) => {
         const roleLabel = m.role === "user" ? "用户" : m.role === "assistant" ? "助手" : "历史摘要";
-        const body = (m.content || "").trim();
-        return `[${roleLabel}]\n${body.length > 1400 ? `${body.slice(0, 1400)}…` : body}`;
+        const body = historyText(m).trim();
+        return `[${roleLabel}]\n${body}`;
       })
-      .join("\n\n---\n\n")
-      .slice(0, 24000);
+      .join("\n\n---\n\n");
+    if (transcript.length > 96_000) return stopped("历史超出单次摘要范围，已保留原文。");
     const userPrompt = `请压缩以下 ${validToCompact.length} 条对话记录：\n\n${transcript}`;
 
-    let summary = "";
-    const prefs = rt.cachedPreferences;
-    const summaryPid = prefs.summaryProviderId;
-    const wantsExplicitCliSummary = Boolean(summaryPid && !isApiProviderId(summaryPid));
-    const wantsExplicitApiSummary = Boolean(summaryPid && isApiProviderId(summaryPid));
-    const sessionIsApi = isApiProviderId(sess.providerId);
-
-    if (validToCompact.length > 0 && !options?.signal?.aborted) {
-      // 1) Try Direct API when explicitly configured as summary provider or session itself runs on Direct API
-      if (!wantsExplicitCliSummary && (wantsExplicitApiSummary || sessionIsApi)) {
-        try {
-          const profiles = await rt.configStore.listApiProfiles();
-          const usableApi = (p: (typeof profiles)[number]) => p.enabled && !p.credentialsUnavailable;
-          const preferredSummaryProfile = wantsExplicitApiSummary
-            ? profiles.find((p) => p.id === extractApiProfileId(summaryPid!) && usableApi(p))
-            : undefined;
-          const targetProfile =
-            preferredSummaryProfile ??
-            (sessionIsApi
-              ? (profiles.find((p) => p.id === extractApiProfileId(sess.providerId) && usableApi(p)) ??
-                profiles.find((p) => usableApi(p)))
-              : undefined);
-
-          if (targetProfile) {
-            const targetModelId = preferredSummaryProfile
-              ? prefs.summaryModelId || targetProfile.defaultModel
-              : sessionIsApi
-                ? sess.modelId || targetProfile.defaultModel
-                : targetProfile.defaultModel;
-
-            const abort = new AbortController();
-            const timer = setTimeout(() => abort.abort(), 18_000);
-            const onOuterAbort = () => abort.abort();
-            options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
-            try {
-              let collected = "";
-              await runApiTurn({
-                profile: targetProfile,
-                modelId: targetModelId,
-                thoughtLevel: null,
-                maxToolRounds: 0,
-                systemPrompt,
-                messages: [{ role: "user", content: userPrompt }],
-                tools: [],
-                executeTool: async () => ({ outputText: "" }),
-                signal: abort.signal,
-                fetchImpl: electronFetch,
-                breaker: rt.llmCircuitBreaker,
-                callbacks: {
-                  onTextDelta: (d) => {
-                    collected += d;
-                  },
-                },
-              });
-              if (collected.trim()) {
-                summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${collected.trim()}`;
-              }
-            } finally {
-              clearTimeout(timer);
-              options?.signal?.removeEventListener("abort", onOuterAbort);
-            }
-          }
-        } catch {
-          summary = "";
-        }
+    const timer = setTimeout(() => abort.abort(), 18_000);
+    try {
+      if (!current()) return stopped(unavailable);
+      let collected = "";
+      if (!profile) {
+        const provider = (await detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: true })).find(
+          (p) => p.id === sess.providerId && p.ready
+        );
+        if (!provider || !current()) return stopped(unavailable);
+        const result = await runCoreAcpCompletion(
+          rt,
+          {
+            engine: "acp:" + provider.id + ":" + modelId,
+            provider: provider.id,
+            model: modelId,
+            thoughtLevel: null,
+            acpProvider: provider,
+          },
+          { stage: "S1", system: systemPrompt, input: userPrompt, hash: sessionId },
+          signal,
+          undefined,
+          undefined,
+          () => Boolean(current())
+        );
+        collected = result.text;
+      } else
+        await runApiTurn({
+          profile,
+          modelId,
+          thoughtLevel: null,
+          maxToolRounds: 0,
+          systemPrompt,
+          messages: [{ role: "user", content: userPrompt }],
+          tools: [],
+          executeTool: async () => ({ outputText: "" }),
+          nativeSearch: { enabled: false, forceDisable: true },
+          signal,
+          fetchImpl: async (url, init) => {
+            if (!(await authorized()) || !current()) throw new Error(unavailable);
+            return electronFetch(url, { ...init, redirect: "error" });
+          },
+          breaker: rt.llmCircuitBreaker,
+          callbacks: {
+            onTextDelta: (d) => {
+              collected += d;
+            },
+          },
+        });
+      if (!collected.trim() || !(await authorized())) return stopped(unavailable);
+      if (!options?.allowActiveTurn) await closeLiveSession(rt, sessionId);
+      if (!(await authorized()) || !current()) return stopped(unavailable);
+      const summary =
+        "### 对话上下文压缩摘要（已压缩 " + toCompactIds.length + " 条历史消息）\n\n" + collected.trim();
+      if (scope) {
+        const ids = validToCompact.map((m) => m.originMessageId || m.id);
+        rt.db.saveHistoryScope(sessionId, {
+          ...scope,
+          exclude: [...new Set([...scope.exclude, ...ids])],
+          summary: { through: ids.at(-1)!, text: summary },
+        });
+        return { ok: true, compactedCount: ids.length, summary };
       }
-
-      // 2) Try CLI ACP completion when explicitly requested, session runs on CLI, or API summary failed
-      if (!summary && !options?.signal?.aborted && (wantsExplicitCliSummary || !sessionIsApi)) {
-        try {
-          const acpProviders = await detectDesktopAcpProviders(rt, {
-            onlyInstalledOrAdded: true,
-            includeAuthStatus: true,
-          }).catch(() => []);
-          const preferredCliIds = [
-            wantsExplicitCliSummary ? summaryPid : null,
-            !sessionIsApi ? sess.providerId : null,
-            prefs.defaultProviderId && !isApiProviderId(prefs.defaultProviderId)
-              ? prefs.defaultProviderId
-              : null,
-          ].filter((v): v is string => Boolean(v));
-          const cliProv =
-            preferredCliIds
-              .map((id) => acpProviders.find((p) => p.id === id && p.ready && p.launchCommand))
-              .find(Boolean) ?? acpProviders.find((p) => p.ready && p.launchCommand);
-
-          if (cliProv) {
-            const cliModel =
-              wantsExplicitCliSummary && prefs.summaryModelId
-                ? prefs.summaryModelId
-                : cliProv.id === sess.providerId && sess.modelId
-                  ? sess.modelId
-                  : "default";
-            const abort = new AbortController();
-            const timer = setTimeout(() => abort.abort(), 35_000);
-            const onOuterAbort = () => abort.abort();
-            options?.signal?.addEventListener("abort", onOuterAbort, { once: true });
-            try {
-              const acpRes = await runCoreAcpCompletion(
-                rt,
-                {
-                  engine: `acp:${cliProv.id}:${cliModel}`,
-                  provider: cliProv.id,
-                  model: cliModel,
-                  thoughtLevel: null,
-                  acpProvider: cliProv,
-                },
-                {
-                  stage: "S1",
-                  system: systemPrompt,
-                  input: userPrompt,
-                  hash: hash("S1", systemPrompt, userPrompt),
-                },
-                abort.signal
-              );
-              if (acpRes.text.trim()) {
-                summary = `### 对话上下文压缩摘要（已压缩 ${toCompact.length} 条历史消息）\n\n${acpRes.text.trim()}`;
-              }
-            } finally {
-              clearTimeout(timer);
-              options?.signal?.removeEventListener("abort", onOuterAbort);
-            }
-          }
-        } catch {
-          summary = "";
-        }
-      }
+      const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
+        sessionId,
+        summary,
+        keepRecent,
+        toCompactIds
+      );
+      return { ok: true, compactedCount, summary };
+    } catch {
+      return stopped(signal.aborted ? "压缩取消或超时，已保留原文。" : "当前模型未能完成压缩，已保留原文。");
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (options?.signal?.aborted) {
-      return { ok: false, compactedCount: 0, error: "压缩已取消" };
-    }
-    // Re-check session existence and active-turn guard after async summarization to prevent TOCTOU races
-    if (!rt.db.getSession(sessionId)) {
-      return { ok: false, compactedCount: 0, error: "会话已被删除" };
-    }
-    if (!options?.allowActiveTurn && rt.activeTurns.has(sessionId)) {
-      return { ok: false, compactedCount: 0, error: "新对话已开始，本次后台压缩已取消以避免覆盖消息" };
-    }
-
-    let extractiveFallback = false;
-    if (!summary) {
-      summary = buildExtractiveFallback();
-      extractiveFallback = true;
-    }
-
-    if (!options?.allowActiveTurn) {
-      await closeLiveSession(rt, sessionId);
-    }
-    const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
-      sessionId,
-      summary,
-      keepRecent,
-      toCompactIds
-    );
-    return { ok: true, compactedCount, summary, ...(extractiveFallback ? { extractiveFallback: true } : {}) };
   } finally {
     compactingSessions.delete(sessionId);
   }

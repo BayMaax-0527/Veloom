@@ -85,22 +85,14 @@ export function listMatterChatOptionsRows(
     .all() as Array<{ id: string; name: string; projectId: string }>;
 }
 
-export const FAILED_USER_TURN_BLOCK_ID = "turn-failed";
-export const CANCELLED_ASSISTANT_NOTICE_TITLE = "生成已中止";
-
-export function isFailedUserTurnMessage(message: Pick<MessageRecord, "role" | "blocks">): boolean {
-  return (
-    message.role === "user" &&
-    Boolean(message.blocks?.some((b) => b.type === "notice" && b.id === FAILED_USER_TURN_BLOCK_ID))
-  );
-}
-
-export function isCancelledAssistantMessage(message: Pick<MessageRecord, "role" | "blocks">): boolean {
-  return (
-    message.role === "assistant" &&
-    Boolean(message.blocks?.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE))
-  );
-}
+export {
+  buildConversationHandoff,
+  CANCELLED_ASSISTANT_NOTICE_TITLE,
+  FAILED_USER_TURN_BLOCK_ID,
+  isFailedUserTurnMessage,
+  isCancelledAssistantMessage,
+} from "./ConversationHistory.js";
+import { snapshotConversation } from "./ConversationHistory.js";
 
 export function markMessageBlocksRow(db: DatabaseSync, messageId: string, blocks: TimelineBlock[]): void {
   db.prepare("UPDATE messages SET blocks_json = ? WHERE id = ?").run(JSON.stringify(blocks), messageId);
@@ -192,7 +184,21 @@ export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageIn
     const thought = params.thought ?? "";
     const toolCalls = params.toolCalls ?? [];
     const blocks = params.blocks ?? [];
-    const { attachments, payloads } = splitChatImagePayloads(params.attachments ?? []);
+    const { attachments, payloads } = splitChatImagePayloads(
+      (params.attachments ?? []).map((item) => {
+        // Writers that only supplied the mention identity still need a fixed snapshot at insert time.
+        if (item.kind !== "conversation" || !item.sessionId || item.resolvedReferenceText !== undefined)
+          return item;
+        const source = db.prepare("SELECT title FROM sessions WHERE id = ?").get(item.sessionId);
+        return source
+          ? snapshotConversation(
+              item,
+              String(source.title || item.name),
+              listMessagesRows(db, item.sessionId)
+            )
+          : item;
+      })
+    );
     const providerId = params.providerId ?? null;
     db.prepare(
       "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, image_payloads_json, provider_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -479,31 +485,4 @@ export function replaceSessionMessagesWithCompactionRows(
       },
     };
   });
-}
-
-export function buildConversationHandoff(all: MessageRecord[]): string | null {
-  const valid = all.filter((msg) => !isFailedUserTurnMessage(msg));
-  if (valid.length === 0) return null;
-  const recent = valid.slice(-8);
-  const lines: string[] = [];
-  let totalChars = 0;
-  const MAX_TOTAL = 6000;
-  const MAX_TURN = 750;
-  for (const msg of recent) {
-    const roleLabel = msg.role === "user" ? "用户" : msg.role === "assistant" ? "助手" : "系统";
-    const body = (msg.content || "").trim();
-    if (!body) continue;
-    const clipped = body.length > MAX_TURN ? `${body.slice(0, MAX_TURN)}…` : body;
-    const line = `[${roleLabel}]: ${clipped}`;
-    if (totalChars + line.length > MAX_TOTAL) break;
-    lines.push(line);
-    totalChars += line.length;
-  }
-  if (lines.length === 0) return null;
-  return [
-    "<veloom_conversation_handoff>",
-    "以下是当前对话在此前的历史摘要（因切换 AI 引擎或重启应用重新建立了 ACP 会话）。请自然承接上下文继续回答用户的最新请求，无需重复开场白：",
-    ...lines,
-    "</veloom_conversation_handoff>",
-  ].join("\n");
 }

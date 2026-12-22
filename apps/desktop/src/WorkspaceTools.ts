@@ -59,6 +59,7 @@ import type {
 
 export { walkProjectFiles };
 export interface WorkspaceWebSearchBinding {
+  localOnly?: boolean;
   plan: ResolvedWebSearchPlan;
   config: WebSearchStoredConfig;
   isGrantStillValid?: () => boolean;
@@ -66,6 +67,8 @@ export interface WorkspaceWebSearchBinding {
   lookupImpl?: import("./WorkspaceToolsExtra.js").LookupAddressesFn;
 }
 interface WorkspaceToolsInput {
+  access?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  current?: () => boolean;
   sessionKey?: string;
   loom?: LoomToolCall;
   mcpFetch?: typeof fetch;
@@ -126,12 +129,18 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     if (!isSearchServer) return true;
     return activeWebSearchPlan.allowed && activeWebSearchPlan.allowedSearchMcpServerIds.has(server.id);
   };
-  if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
+  const access = input.access;
+  const noNetwork = access?.noNetwork || input.webSearch?.localOnly;
+  const skipMcp = noNetwork || access?.readOnly || access?.noExtensions;
+  if (!skipMcp && (!task || (!task.dingtalk && task.permissions.externalMcp))) {
     try {
       const resultSet = await input.listMcpServers();
       const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
       allConfiguredMcpServers = rawConfigs;
-      const configs = rawConfigs.filter(allowSearchMcpServer);
+      const configs = rawConfigs.filter(
+        (s) =>
+          allowSearchMcpServer(s) && (!access?.noDesktop || s.id !== "plugin:veloom.tool.computer-use:cua")
+      );
       managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
       const result = await mcpBridge.connectServers(
@@ -204,7 +213,22 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   }
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
-    : [...tools];
+    : tools.filter((tool) => {
+        if (
+          access?.readOnly &&
+          (mcpBridge.hasTool(tool.name) ||
+            tool.name === "veloom_loom_watch" ||
+            !["read", "search"].includes(tool.kind ?? ""))
+        )
+          return false;
+        if (
+          (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
+          tool.name === "veloom_run_command"
+        )
+          return false;
+        if (noNetwork && (tool.name === "web_fetch" || tool.name === WEB_SEARCH_TOOL_NAME)) return false;
+        return true;
+      });
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) =>
     resolveProjectPath(projectRoot, path, allowMissing);
@@ -215,7 +239,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<ApiToolExecResult> => {
     const tool = allowedTools.get(name);
-    if (!tool) return denied();
+    if (!tool || (input.current && !input.current())) return denied();
     try {
       signal?.throwIfAborted();
       if (activeWebSearchPlan && !activeWebSearchPlan.allowed) {
@@ -316,7 +340,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           scheduled: Boolean(task),
           managedComputerUse,
           workspace,
-          authorize: task ? input.confirmExternal : input.authorize,
+          authorize: task
+            ? input.confirmExternal
+            : isSearchMcp && activeWebSearchPlan?.approvalMode === "per_call"
+              ? async () => input.webSearch?.isGrantStillValid?.() !== false && input.current?.() !== false
+              : input.authorize,
           signal: connectorSignal,
         });
         if (isSearchMcp && route && !mcpResult.isError) {
@@ -350,6 +378,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           permKey: JSON.stringify(["read", projectRoot, source, name, args]),
           // Outbound network requests (`web_fetch`) are NOT local project reads and must not bypass confirmation via `autoApproveProjectReads`.
           isReadOnly: name !== "web_fetch",
+          page: name === "web_fetch" ? source : undefined,
           onceOnly: canvasRead || name === "web_fetch",
         });
         if (!approved) return denied();
@@ -461,6 +490,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             kind: "edit",
             title: `写入文件：${label}`,
             summary: `AI 请求写入项目文件「${label}」`,
+            file: { path, create: !previous },
             permKey: `edit::${label}`,
           }))
         )
@@ -561,6 +591,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         ) {
           return { outputText: "拒绝提议修改受保护敏感文件", isError: true };
         }
+        // The local proposal cannot change the original or reveal the selection.
+        if (input.access?.readOnly || input.current?.() === false) return denied();
         await writeCanvasDraft(input.draftsDir, draft);
         await input.onDraft();
         return {
@@ -591,6 +623,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     fallbackChannelKind: "host" | "mcp";
   } | null> => {
     if (!input.webSearch || !activeWebSearchPlan?.allowed) return null;
+    if (noNetwork || (skipMcp && fallbackService.kind === "mcp")) return null;
     if (fallbackService.kind === "host") {
       activeWebSearchPlan = {
         ...activeWebSearchPlan,

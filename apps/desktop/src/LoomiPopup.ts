@@ -172,6 +172,8 @@ export function registerLoomiPopup(
             projectId: options.projectId,
             providerId: options.providerId,
             modelId: options.modelId,
+            modeId: options.modeId,
+            access: options.access,
             attachments: options.attachments,
             ...(options.webSearch ? { webSearch: options.webSearch } : {}),
           }

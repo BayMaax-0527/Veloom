@@ -810,6 +810,12 @@
   color: var(--vl-muted);
 }
 
+.ec-engine-option-desc.ec-access-description {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 .ec-engine-check {
   display: grid;
   place-items: center;

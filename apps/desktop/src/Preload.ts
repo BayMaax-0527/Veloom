@@ -313,22 +313,35 @@ const api: VeloomApi = {
       text: string,
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
-      webSearch?: import("../../../packages/shared/src/WebSearchTypes.js").WebSearchTurnRequest
+      webSearch?: import("../../../packages/shared/src/WebSearchTypes.js").WebSearchTurnRequest,
+      access?: import("@veloom/shared/TaskAccess.js").TaskAccess
     ) =>
-      webSearch !== undefined
-        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch)
-        : expected
-          ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
-          : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
+      access
+        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch, access)
+        : webSearch !== undefined
+          ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch)
+          : expected
+            ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
+            : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
     retryFromMessage: (
       sessionId: string,
       messageId: string,
       editedText?: string,
-      expected?: MatterTurnTarget
+      expected?: MatterTurnTarget,
+      access?: import("@veloom/shared/TaskAccess.js").RetryAccess
     ) =>
-      expected
-        ? ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText, expected)
-        : ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
+      access
+        ? ipcRenderer.invoke(
+            "veloom:chat:retryFromMessage",
+            sessionId,
+            messageId,
+            editedText,
+            expected,
+            access
+          )
+        : expected
+          ? ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText, expected)
+          : ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
     previewModelRetry: (request) => invokeContract("veloom:chat:previewModelRetry", request),
     retryWithModel: (request) => invokeContract("veloom:chat:retryWithModel", request),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),

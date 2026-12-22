@@ -106,7 +106,13 @@ export interface CoreOptions {
   chats?: Array<{ id: string; name: string; projectId: string }>;
   calendars?: Array<{ id: string; name: string; kind: string; domain: LoomDomain }>;
   connectors?: ConnectorReadOption[];
-  engines?: Array<{ id: string; label: string; models: string[] }>;
+  engines?: Array<{
+    id: string;
+    label: string;
+    models: string[];
+    modes?: import("./CoreTypes.js").SelectOption[];
+    currentModeId?: string | null;
+  }>;
   thoughtLevel?: string | null;
   lightThoughtLevel?: string | null;
   lightModel?: string;

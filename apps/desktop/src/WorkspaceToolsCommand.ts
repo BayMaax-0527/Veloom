@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
@@ -41,7 +42,10 @@ export async function executeWorkspaceOfficeGenerate(
       isError: true,
     };
   }
-  const resolvedOfficeTarget = await resolveProjectTarget(relPath, true);
+  const resolvedOfficeTarget = await resolveProjectTarget(
+    relPath.toLowerCase().endsWith("." + format) ? relPath : relPath + "." + format,
+    true
+  );
   const resolvedProt = isProtectedSensitiveFile(
     resolvedOfficeTarget,
     permissionPolicy?.protectedFilePatterns
@@ -60,6 +64,7 @@ export async function executeWorkspaceOfficeGenerate(
       kind: "edit",
       title: `生成 ${label} 办公文档`,
       summary: `${normalizedRel}${typeof args.title === "string" ? `\n标题：${args.title}` : ""}`,
+      file: { path: resolvedOfficeTarget, create: true },
       permKey: JSON.stringify(["office_generate", projectRoot, format, normalizedRel]),
     }))
   ) {
@@ -153,18 +158,6 @@ export async function executeWorkspaceRunCommand(
     typeof args.cwd === "string" && args.cwd.trim()
       ? await resolveProjectTarget(args.cwd.trim())
       : projectRoot;
-  if (
-    !(await permit({
-      kind: "execute",
-      title: `执行命令：${command.slice(0, 72)}`,
-      summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
-      permKey: `execute::${command}`,
-    }))
-  )
-    return denied();
-  signal?.throwIfAborted();
-  connectorSignal?.throwIfAborted();
-  await resolveProjectPath(projectRoot, runCwd);
   try {
     const pathSep = platformAdapter.pathDelimiter;
     const extraPath = (runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(pathSep);
@@ -198,16 +191,30 @@ export async function executeWorkspaceRunCommand(
       if (/^(?:VELOOM_|ELECTRON_|NODE_OPTIONS$|CHROME_)/i.test(k)) continue;
       sanitizedEnv[k] = v;
     }
+    const env = { ...sanitizedEnv, ...(runtimeEnv?.customVars ?? {}), PATH: mergedPath };
+    if (
+      !(await permit({
+        kind: "execute",
+        title: `执行命令：${command.slice(0, 72)}`,
+        summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
+        rememberKey:
+          "execute::" +
+          createHash("sha256")
+            .update(JSON.stringify([projectRoot, runCwd, shellBin, shellArgs, env]))
+            .digest("hex"),
+        permKey: `execute::${command}`,
+      }))
+    )
+      return denied();
+    signal?.throwIfAborted();
+    connectorSignal?.throwIfAborted();
+    await resolveProjectPath(projectRoot, runCwd);
     const { stdout, stderr } = await execFileAsync(shellBin, shellArgs, {
       cwd: runCwd,
       timeout: 30_000,
       signal,
       maxBuffer: 512 * 1024,
-      env: {
-        ...sanitizedEnv,
-        ...(runtimeEnv?.customVars ?? {}),
-        PATH: mergedPath,
-      },
+      env,
     });
     const merged = [stdout?.trim(), stderr?.trim() ? `[stderr]\n${stderr.trim()}` : ""]
       .filter(Boolean)

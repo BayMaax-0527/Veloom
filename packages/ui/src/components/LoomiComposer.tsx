@@ -47,8 +47,6 @@ import {
   buildExternalSelectionTodoTitle,
 } from "./ExternalSelectionCard.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
-import { WebSearchControl } from "./WebSearchControl.js";
-import { useWebSearchState } from "../app/UseWebSearchState.js";
 import {
   attachFiles,
   type LoomiComposerDrafts,
@@ -79,7 +77,6 @@ type ComposerProps = Pick<
   onSpeechActiveChange?: (active: boolean) => void;
   cancelSpeechRef?: MutableRefObject<(() => void) | null>;
   onPickingFilesChange?: (picking: boolean) => void;
-  onOpenWebSearchSettings?: () => void;
   externalSelection?: ExternalSelectionSnapshot | null;
   onConsumeExternalSelection?: () => void;
 };
@@ -102,7 +99,6 @@ export function LoomiComposer({
   onSpeechActiveChange,
   cancelSpeechRef,
   onPickingFilesChange,
-  onOpenWebSearchSettings,
   externalSelection = null,
   onConsumeExternalSelection,
 }: ComposerProps) {
@@ -175,15 +171,16 @@ export function LoomiComposer({
     };
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
-  const model = useLoomiModel(models, busy, agent.setError, loomiName);
-  const effectiveProviderId = model.choice?.providerId || defaultProviderId || "unknown";
-  const effectiveModelId = model.choice?.modelId || defaultModelId || null;
-  const webSearch = useWebSearchState(
-    `loomi:${key}`,
-    project?.id ?? null,
-    effectiveProviderId,
-    effectiveModelId
+  const model = useLoomiModel(
+    models,
+    busy,
+    agent.setError,
+    loomiName,
+    defaultProviderId,
+    defaultModelId,
+    project?.id
   );
+  const effectiveModelId = model.choice?.modelId || defaultModelId || null;
   const atTrigger = useMemo(
     () => (chat && !menuDismissed && project ? detectAtTrigger(input, caretPos) : null),
     [chat, menuDismissed, project, input, caretPos]
@@ -506,10 +503,10 @@ export function LoomiComposer({
               ? "Please review these materials and summarize the key points."
               : "请查看这些材料，概括主要内容。");
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
-        const webSearchPayload = webSearch.peekWebSearchForTurn();
         const sendAttachments = externalSelection
           ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
           : attachments;
+        model.consumeAccess();
         const ok = await agent.run({
           op: "chat",
           requestId: crypto.randomUUID(),
@@ -518,7 +515,7 @@ export function LoomiComposer({
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
-          ...(webSearchPayload ? { webSearch: webSearchPayload } : {}),
+          ...model.permission,
           focusedCardId: card?.id,
           workId: work?.id,
           focusedTurnId: brief?.id,
@@ -529,7 +526,6 @@ export function LoomiComposer({
           setSubmittingChatKey(null);
           return;
         }
-        if (webSearchPayload) webSearch.commitWebSearchTurn();
         removeReferences(scope, items);
         model.reset();
         if (brief) agent.setBrief?.((old) => (old === brief ? undefined : old));
@@ -856,20 +852,6 @@ export function LoomiComposer({
                 >
                   <Paperclip size={16} />
                 </button>
-                {chat && (
-                  <WebSearchControl
-                    compact
-                    align="right"
-                    sessionId={`loomi:${key}`}
-                    projectId={project?.id ?? null}
-                    providerId={effectiveProviderId}
-                    modelId={effectiveModelId}
-                    value={webSearch.webSearchRequest}
-                    onChange={webSearch.setWebSearchRequest}
-                    disabled={busy}
-                    onOpenSettings={onOpenWebSearchSettings}
-                  />
-                )}
                 {chat && model.menu}
                 <SpeechMicButton speech={speech} disabled={busy} />
                 {!focused ? (

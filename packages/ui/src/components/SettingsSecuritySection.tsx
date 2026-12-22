@@ -35,69 +35,6 @@ const DEFAULT_PROTECTED_FILES = [
   "*secret*",
 ];
 
-type SecurityPresetId = "strict" | "balanced" | "fluid";
-
-const SECURITY_PRESETS: ReadonlyArray<{
-  id: SecurityPresetId;
-  title: string;
-  desc: string;
-  patch: Partial<PermissionPolicy>;
-}> = [
-  {
-    id: "strict",
-    title: "严格审批",
-    desc: "读写、Shell 与 MCP 均需逐次确认",
-    patch: {
-      autoApproveProjectReads: false,
-      autoApproveProjectWrites: false,
-      requireConfirmForShell: true,
-      autoApproveExternalMcpReads: false,
-      requireConfirmForExternalWrites: true,
-    },
-  },
-  {
-    id: "balanced",
-    title: "标准开发（推荐）",
-    desc: "项目与只读 MCP 免确认，写入和命令确认",
-    patch: {
-      autoApproveProjectReads: true,
-      autoApproveProjectWrites: false,
-      requireConfirmForShell: true,
-      autoApproveExternalMcpReads: true,
-      requireConfirmForExternalWrites: true,
-    },
-  },
-  {
-    id: "fluid",
-    title: "高效工作区",
-    desc: "项目内读写自动放行，危险命令仍拦截",
-    patch: {
-      autoApproveProjectReads: true,
-      autoApproveProjectWrites: true,
-      requireConfirmForShell: true,
-      autoApproveExternalMcpReads: true,
-      requireConfirmForExternalWrites: true,
-    },
-  },
-];
-
-function detectSecurityPreset(policy: PermissionPolicy | null): SecurityPresetId | null {
-  if (!policy) return null;
-  for (const preset of SECURITY_PRESETS) {
-    const p = preset.patch;
-    if (
-      Boolean(policy.autoApproveProjectReads) === Boolean(p.autoApproveProjectReads) &&
-      Boolean(policy.autoApproveProjectWrites) === Boolean(p.autoApproveProjectWrites) &&
-      Boolean(policy.requireConfirmForShell) === Boolean(p.requireConfirmForShell) &&
-      Boolean(policy.autoApproveExternalMcpReads) === Boolean(p.autoApproveExternalMcpReads) &&
-      (policy.requireConfirmForExternalWrites !== false) === Boolean(p.requireConfirmForExternalWrites)
-    ) {
-      return preset.id;
-    }
-  }
-  return null;
-}
-
 interface SettingsSecuritySectionProps {
   loomiName?: string;
   onOpenLoomi?: () => void;
@@ -256,7 +193,6 @@ export function SettingsSecuritySection({
     );
   }
 
-  const activePreset = detectSecurityPreset(policy);
   const denyCount = policy?.shellDenyPatterns?.length ?? 0;
   const allowCount = policy?.shellAllowPatterns?.length ?? 0;
   const protectedCount = policy?.protectedFilePatterns?.length ?? 0;
@@ -268,37 +204,7 @@ export function SettingsSecuritySection({
         <h2>{t("settings.section.security")}</h2>
       </header>
 
-      <section className="vl-settings-section">
-        <header>
-          <h3>{t("settings.security.presetsGroup")}</h3>
-        </header>
-        <div className="vl-settings-list">
-          <div
-            className="vl-security-preset-grid"
-            role="radiogroup"
-            aria-label={t("settings.security.presetsGroup")}
-          >
-            {SECURITY_PRESETS.map((preset) => {
-              const selected = activePreset === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={!policy || saving}
-                  className={`vl-security-preset-card${selected ? " is-active" : ""}`}
-                  onClick={() => void updatePolicy(preset.patch, `已切换安全档位：${preset.title}`)}
-                >
-                  <div className="vl-security-preset-title">{preset.title}</div>
-                  <div className="vl-security-preset-desc">{preset.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
+      <p>在对话输入框的模型菜单中选择授权模式。下方安全限制适用于所有任务，切换档位不会解除禁令。</p>
       <section className="vl-settings-section">
         <header>
           <h3>{t("settings.security.coreGroup")}</h3>
@@ -306,36 +212,36 @@ export function SettingsSecuritySection({
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">{t("settings.security.autoReads")}</div>
-              <p>AI 读取当前项目内非敏感文件或搜索内容时自动放行</p>
+              <div className="vl-setting-label">沿用原设置 · 自动批准范围</div>
+              <p>
+                项目读取 {policy?.autoApproveProjectReads ? "允许" : "询问"} · 新建成果{" "}
+                {policy?.autoApproveProjectWrites ? "允许" : "询问"} · 可信外部读取{" "}
+                {policy?.autoApproveExternalMcpReads ? "允许" : "询问"}
+              </p>
             </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label={t("settings.security.autoReads")}
-              disabled={!policy || saving}
-              checked={policy?.autoApproveProjectReads ?? false}
-              onCheckedChange={(checked) => void updatePolicy({ autoApproveProjectReads: checked })}
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
+            {policy &&
+              (policy.autoApproveExternalMcpReads ||
+                policy.autoApproveProjectWrites ||
+                policy.autoApproveProjectReads) && (
+                <button
+                  type="button"
+                  className="vl-modal-text-btn"
+                  disabled={saving}
+                  onClick={() =>
+                    void updatePolicy(
+                      {
+                        autoApproveProjectReads: false,
+                        autoApproveProjectWrites: false,
+                        autoApproveExternalMcpReads: false,
+                      },
+                      "已撤销原设置的自动批准"
+                    )
+                  }
+                >
+                  撤销自动批准
+                </button>
+              )}
           </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">{t("settings.security.autoWrites")}</div>
-              <p>允许直接写入当前项目内非敏感文件（始终禁止越界与密钥文件）</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label={t("settings.security.autoWrites")}
-              disabled={!policy || saving}
-              checked={policy?.autoApproveProjectWrites ?? false}
-              onCheckedChange={(checked) => void updatePolicy({ autoApproveProjectWrites: checked })}
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
-          </div>
-
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.security.confirmShell")}</div>
@@ -376,22 +282,6 @@ export function SettingsSecuritySection({
                 <Switch.Thumb className="switch-thumb" />
               </Switch.Root>
             </div>
-          </div>
-
-          <div className="vl-settings-row">
-            <div>
-              <div className="vl-setting-label">{t("settings.security.autoMcpReads")}</div>
-              <p>仅对声明为只读查询的 MCP 工具免确认放行（如检索文档、读取日历）</p>
-            </div>
-            <Switch.Root
-              className="switch-root"
-              aria-label={t("settings.security.autoMcpReads")}
-              disabled={!policy || saving}
-              checked={Boolean(policy?.autoApproveExternalMcpReads)}
-              onCheckedChange={(checked) => void updatePolicy({ autoApproveExternalMcpReads: checked })}
-            >
-              <Switch.Thumb className="switch-thumb" />
-            </Switch.Root>
           </div>
 
           <div className="vl-settings-row">

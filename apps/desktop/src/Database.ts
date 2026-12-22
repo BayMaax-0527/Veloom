@@ -1,3 +1,4 @@
+import { parseHistoryScope } from "./ConversationHistory.js";
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
@@ -556,6 +557,7 @@ export class VeloomDatabase {
         insertStmt.run(newMsgId, forked.id, msg.id);
         indexMessageFts(this.db, this.fts, newMsgId, forked.id, msg.content);
       }
+      this.inheritScope(source.id, forked.id);
       return this.getSession(forked.id)!;
     });
   }
@@ -679,6 +681,7 @@ export class VeloomDatabase {
         indexMessageFts(this.db, this.fts, newMsgId, forkedId, msg.content);
       }
 
+      this.inheritScope(source.id, forkedId);
       return {
         session: this.getSession(forkedId)!,
         anchorUserMessageId,
@@ -698,6 +701,20 @@ export class VeloomDatabase {
 
   matterChatRows(sessionId: string, after: string, until: string, skip: number) {
     return listMatterChatRows(this.db, sessionId, after, until, skip);
+  }
+
+  historyScope(id: string): import("./ConversationHistory.js").HistoryScope | null {
+    const row = this.db.prepare("SELECT history_scope_json FROM sessions WHERE id=?").get(id);
+    return parseHistoryScope(row?.history_scope_json);
+  }
+
+  saveHistoryScope(id: string, scope: import("./ConversationHistory.js").HistoryScope) {
+    this.db.prepare("UPDATE sessions SET history_scope_json=? WHERE id=?").run(JSON.stringify(scope), id);
+  }
+
+  private inheritScope(id: string, child: string) {
+    const scope = this.historyScope(id);
+    if (scope) this.saveHistoryScope(child, { ...scope, stream: randomUUID() });
   }
 
   listMessages(sessionId: string): MessageRecord[] {
@@ -726,6 +743,7 @@ export class VeloomDatabase {
       insertStmt.run(newMsgId, cloned.id, msg.id);
       indexMessageFts(this.db, this.fts, newMsgId, cloned.id, msg.content);
     }
+    this.inheritScope(source.id, cloned.id);
     return this.getSession(cloned.id)!;
   }
 

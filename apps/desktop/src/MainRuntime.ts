@@ -107,6 +107,7 @@ export interface LiveSessionEntry {
   pendingCloseAfterTurn?: boolean;
   loomInjected: boolean;
   handoffInjected: boolean;
+  requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
@@ -356,12 +357,29 @@ export function bumpSessionRevision(rt: MainRuntime, sessionId: string): number 
   return next;
 }
 
-export async function closeAllLiveSessions(
-  rt: MainRuntime,
-  options?: { preserveActiveTurns?: boolean }
-): Promise<void> {
+export function invalidateTaskApprovals(rt: MainRuntime, preserveDirect = false): void {
   rt.liveSessionRevision++;
   rt.webSearchGrants?.invalidateAll();
+  if (!preserveDirect) rt.apiSessionApprovedPermissions?.clear();
+  for (const entry of rt.liveSessions.values()) entry.approvedPermissionKeys?.clear();
+  const waiting = new Set(Array.from(rt.pendingPermissions?.values() ?? [], (p) => p.sessionId));
+  for (const item of rt.pendingElicitations?.values() ?? []) waiting.add(item.sessionId);
+  for (const id of waiting) clearTurnPermissions(rt, id);
+}
+
+export function invalidateSessionApprovals(rt: MainRuntime, sessionId: string): void {
+  bumpSessionRevision(rt, sessionId);
+  rt.webSearchGrants?.revokeSession(sessionId);
+  rt.apiSessionApprovedPermissions.delete(sessionId);
+  rt.liveSessions.get(sessionId)?.approvedPermissionKeys.clear();
+  clearTurnPermissions(rt, sessionId);
+}
+
+export async function closeAllLiveSessions(
+  rt: MainRuntime,
+  options?: { preserveActiveTurns?: boolean; preserveDirect?: boolean }
+): Promise<void> {
+  invalidateTaskApprovals(rt, options?.preserveDirect);
   invalidateProviderLaunchCache();
   const preserveActive = options?.preserveActiveTurns === true;
   if (!preserveActive) {
@@ -381,7 +399,7 @@ export async function closeAllLiveSessions(
 
 export async function revokeExtensionConnections(
   rt: MainRuntime,
-  options?: { preserveActiveTurns?: boolean }
+  options?: { preserveActiveTurns?: boolean; preserveDirect?: boolean }
 ): Promise<void> {
   rt.webSearchGrants?.invalidateAll();
   rt.extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));

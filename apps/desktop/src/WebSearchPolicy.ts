@@ -369,6 +369,8 @@ export class WebSearchSessionGrantRegistry {
 }
 
 export interface ResolveWebSearchPlanInput {
+  /** Expose a query-previewable tool only. No permission is granted until dispatch. */
+  foregroundPolicy?: "review" | "deny";
   providerId: ProviderId;
   modelId?: string | null;
   profile?: ApiProviderProfile | null;
@@ -502,26 +504,29 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
     });
   }
 
-  // 4. Foreground turn: off by default unless explicitly requested enabled for this turn.
-  const enabledRequested = input.request?.enabled === true;
-  if (!enabledRequested) {
+  // Old callers can only supply explicit grants. A policy-controlled turn cannot inherit one.
+  const review = input.foregroundPolicy === "review";
+  if (input.foregroundPolicy === "deny" || (!review && input.request?.enabled !== true)) {
     return baseDisabledPlan();
   }
 
   const localOnly = Boolean(input.localOnlyMaterial);
-  if (localOnly && !input.request?.confirmedLocalOnlyPublicQuery) {
+  if (localOnly && (review || !input.request?.confirmedLocalOnlyPublicQuery)) {
     return baseDisabledPlan(
-      "本轮包含「仅本机」材料：开启搜索前须单独确认仅发送公开查询词（不附送受限原文、路径或历史），或移除受限材料 / 仅在本地继续。"
+      review
+        ? "本轮包含「仅本机」材料，不能联网搜索。请使用本地资料继续。"
+        : "本轮包含「仅本机」材料，须单独确认仅发送公开查询词，或移除受限材料后继续。"
     );
   }
 
-  const requestedMode: WebSearchApprovalMode = localOnly
-    ? "per_call"
-    : (input.request?.approvalMode ?? input.sessionGrant?.approvalMode ?? "per_call");
+  const requestedMode: WebSearchApprovalMode =
+    review || localOnly
+      ? "per_call"
+      : (input.request?.approvalMode ?? input.sessionGrant?.approvalMode ?? "per_call");
   // Local-only material and explicit per-call approval mode both strictly require query-previewable
   // services (host or MCP) so vendor-initiated native search can never emit unreviewed queries.
   // When approvalMode is omitted on a non-local-only turn, single-turn native search remains allowed.
-  const requirePreviewable = localOnly || input.request?.approvalMode === "per_call";
+  const requirePreviewable = review || localOnly || input.request?.approvalMode === "per_call";
 
   const preferredServiceId = input.request?.preferredServiceId;
   if (preferredServiceId) {
@@ -542,13 +547,14 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
       );
     }
     const allowFallback =
-      !localOnly && Boolean(input.request?.allowFallback ?? input.config.allowControlledFallback);
+      !review && !localOnly && Boolean(input.request?.allowFallback ?? input.config.allowControlledFallback);
     const fallback =
       allowFallback && exact.kind === "native"
         ? (mcpInfo.descriptors.find((s) => s.available) ?? hostDescriptors.find((s) => s.available) ?? null)
         : null;
     const grantMatched = Boolean(
-      input.sessionGrant &&
+      !review &&
+        input.sessionGrant &&
         input.sessionGrant.serviceId === exact.id &&
         input.sessionGrant.approvalMode === "session" &&
         !localOnly
@@ -589,9 +595,10 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
   }
 
   const allowFallback =
-    !localOnly && Boolean(input.request?.allowFallback ?? input.config.allowControlledFallback);
+    !review && !localOnly && Boolean(input.request?.allowFallback ?? input.config.allowControlledFallback);
   const grantMatched = Boolean(
-    input.sessionGrant &&
+    !review &&
+      input.sessionGrant &&
       input.sessionGrant.serviceId === chosen.selected.id &&
       input.sessionGrant.approvalMode === "session" &&
       !localOnly

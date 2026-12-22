@@ -35,6 +35,7 @@ import { nativeMcpHeaderKey } from "./MarketplaceActions.js";
 import { handleAcpElicitationRequest, handleAcpPermissionRequest } from "./MainAcpPrompts.js";
 import {
   closeLiveSession,
+  invalidateSessionApprovals,
   emitStage,
   emptyProviderConfig,
   engineSpawnEnv,
@@ -108,6 +109,9 @@ export async function ensureLiveSession(
     existing &&
       !deferredReload &&
       existing.providerId === sess.providerId &&
+      (!sess.modelId || sess.modelId === "default" || existing.configState.currentModelId === sess.modelId) &&
+      (!foreground || (existing.requestedForegroundMode ?? null) === (sess.modeId ?? null)) &&
+      (!sess.modeId || existing.configState.currentModeId === sess.modeId) &&
       existing.client.isConnected &&
       existing.mcpHeaderKey === mcpHeaderKey &&
       (!existing.mcpRelayAlive || existing.mcpRelayAlive())
@@ -140,7 +144,7 @@ export async function ensureLiveSession(
         `引擎「${provider.label}」尚未完成登录授权，请前往「设置 → 模型服务」点击「登录授权」。`
       );
     }
-    throw new Error(`引擎「${sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
+    throw new Error(`引擎「${provider?.label ?? sess.providerId}」尚未就绪，请先确认对应 CLI 已安装。`);
   }
 
   const baseSpawnEnv = await engineSpawnEnv(rt, provider);
@@ -186,6 +190,7 @@ export async function ensureLiveSession(
     inTurn: false,
     loomInjected: false,
     handoffInjected: false,
+    requestedForegroundMode: foreground?.model.modeId ?? null,
     customInstructionsInjected: false,
     approvedPermissionKeys: new Set(),
     nativeCommands: new Set(),
@@ -201,6 +206,17 @@ export async function ensureLiveSession(
     emitStage(rt, sessionId, entry, "connecting", `正在启动 ${provider.label} 引擎…`);
   }
 
+  const checkChangedSelection = (previous: LiveSessionEntry["configState"]) => {
+    if (rt.liveSessions.get(sessionId) !== entry) return;
+    if (
+      previous.currentModeId === entry.configState.currentModeId &&
+      previous.currentModelId === entry.configState.currentModelId
+    )
+      return;
+    invalidateSessionApprovals(rt, sessionId);
+    if (entry.activeEventSessionId && entry.activeEventSessionId !== sessionId)
+      invalidateSessionApprovals(rt, entry.activeEventSessionId);
+  };
   const officeGuard = createScheduledAcpRelayGuard(sess.providerId);
   const mcpTracker = createAcpMcpApprovalTracker();
   const client: AcpGatewaySession = new AcpGatewaySession({
@@ -214,12 +230,14 @@ export async function ensureLiveSession(
         mcpTracker.observe(update, client.sessionId);
       }
       if (ev.type === "config_option_update") {
+        const previous = entry.configState;
         entry.configState = extractProviderConfigState(
           entry.providerId,
           ev.configOptions,
           undefined,
           entry.configState
         );
+        checkChangedSelection(previous);
         if (!foreground && rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
           try {
             const updated = rt.db.updateSessionConfig(sessionId, { modeId: entry.configState.currentModeId });
@@ -233,10 +251,12 @@ export async function ensureLiveSession(
       }
 
       if (ev.type === "current_mode_update") {
+        const previous = entry.configState;
         entry.configState = {
           ...entry.configState,
           currentModeId: ev.currentModeId,
         };
+        checkChangedSelection(previous);
         if (!foreground && rt.liveSessions.get(sessionId) === entry) {
           try {
             const updated = rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
@@ -661,7 +681,7 @@ export async function ensureLiveSession(
       : (sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null);
     if (
       desiredModeId &&
-      (entry.configState.modeSource !== null || (entry.configState.modes?.length ?? 0) > 0)
+      (sess.modeId || entry.configState.modes?.some((option) => option.value === desiredModeId))
     ) {
       await applyAcpMode(entry, desiredModeId);
     }
@@ -670,7 +690,7 @@ export async function ensureLiveSession(
     if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
       throw new Error("插件或会话配置已变更，请重新连接");
     }
-    if (foreground && sess.modelId && sess.modelId !== entry.configState.currentModelId)
+    if (sess.modelId && sess.modelId !== "default" && sess.modelId !== entry.configState.currentModelId)
       throw new Error("引擎未确认所选模型，未发送资料");
     if (!foreground && !rt.db.getSession(sessionId)) throw new Error("会话已被删除");
     if (!foreground && !staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);

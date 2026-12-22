@@ -184,6 +184,7 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
       }
     ) => {
       const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId ?? "");
+      rt.liveSessionRevision += 1;
       const revokedCanonical = rt.webSearchGrants.revokeSession(canon.sessionId);
       const revokedRaw =
         canon.sessionId !== input.sessionId ? rt.webSearchGrants.revokeSession(input.sessionId) : false;

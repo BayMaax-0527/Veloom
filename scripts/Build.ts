@@ -1,3 +1,4 @@
+import { buildCodexAdapter } from "./BuildCodexAdapter.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ await mkdir(join(root, "dist", "desktop"), { recursive: true });
 await mkdir(join(root, "dist", "workspace-mcp"), { recursive: true });
 
 await Promise.all([
+  buildCodexAdapter(root),
   build({
     entryPoints: [join(root, "apps/desktop/src/CoreOfficeWorker.ts")],
     outfile: join(root, "dist/desktop/CoreOfficeWorker.js"),

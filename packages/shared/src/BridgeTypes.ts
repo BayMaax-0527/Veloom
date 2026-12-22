@@ -310,13 +310,15 @@ export interface VeloomApi {
       text: string,
       attachments?: PromptAttachment[],
       expected?: MatterTurnTarget,
-      webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest
+      webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest,
+      access?: import("./TaskAccess.js").TaskAccess
     ) => Promise<{ ok: boolean; error?: string }>;
     retryFromMessage: (
       sessionId: string,
       messageId: string,
       editedText?: string,
-      expected?: MatterTurnTarget
+      expected?: MatterTurnTarget,
+      access?: import("./TaskAccess.js").RetryAccess
     ) => Promise<{ ok: boolean; error?: string }>;
     previewModelRetry: (
       request: import("./ModelRetryTypes.js").ModelRetryPreviewRequest

@@ -123,6 +123,34 @@ test("EnginePicker compact mode (Quick Bar & Mini Window) shows only brand icon 
     onSelectMode: () => {},
   };
 
+  for (const compact of [false, true]) {
+    const trigger = (id: string, model: string | null, stale = false) => {
+      const props = {
+        ...baseProps,
+        compact,
+        providerId: id,
+        selectedModelId: model,
+        providers: [{ ...baseProps.providers[0], id, label: id === "opencode" ? "OpenCode" : "Gemini CLI" }],
+        config: stale
+          ? baseProps.config
+          : {
+              ...baseProps.config,
+              providerId: id,
+              currentModelId: model,
+              models: model ? [{ value: model, name: model }] : [],
+            },
+      };
+      return renderToStaticMarkup(React.createElement(EnginePicker, props));
+    };
+    assert.match(trigger("opencode", "opencode/model"), /engine-trigger-text">model</);
+    assert.match(trigger("opencode", "foreign/model"), /engine-trigger-text">foreign\/model</);
+    assert.match(trigger("gemini", "Gemini 2.5 Pro"), /engine-trigger-text">Gemini 2.5 Pro</);
+    assert.doesNotMatch(trigger("gemini", null), /engine-trigger-text/);
+    assert.doesNotMatch(trigger("opencode", "6.2-astra", true), /6.2 Astra|Auto review|engine-trigger-text/);
+    assert.match(trigger("opencode", "default"), /OpenCode/);
+    assert.doesNotMatch(trigger("opencode", "default"), /engine-trigger-text/);
+  }
+
   const fullHtml = renderToStaticMarkup(React.createElement(EnginePicker, baseProps));
   assert.ok(fullHtml.includes("6.2 Astra"));
   assert.ok(fullHtml.includes("Max"));

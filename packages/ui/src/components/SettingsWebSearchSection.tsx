@@ -65,7 +65,7 @@ const PROVIDER_META: Record<WebSearchProviderId, ProviderMeta> = {
     id: "google_cse",
     label: "Google Custom Search（过渡期兼容）",
     badge: "2027-01-01 下线",
-    desc: "仅用于老用户兼容。Google Custom Search JSON API 已进入下线倒计时，建议迁移至 Brave / Tavily / Exa / Gemini 原生搜索。",
+    desc: "仅用于老用户兼容。Google Custom Search JSON API 已进入下线倒计时，建议迁移至 Brave、Tavily 或 Exa。",
     needsApiKey: true,
     needsSearchEngineId: true,
     sunsetWarning: "Google Custom Search JSON API 将于 2027-01-01 停止服务，请尽早迁移至其他搜索源。",
@@ -163,7 +163,10 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
         <div className="vl-settings-row">
           <div>
             <div className="vl-setting-label">首选搜索渠道</div>
-            <p>自动优先选择模型原生搜索，其次已授权搜索 MCP，最后宿主受控搜索源</p>
+            <p>
+              API 对话按授权模式审批查询。自动选择时优先使用已授权的搜索 MCP，其次使用宿主搜索源。CLI
+              内部搜索由引擎管理。
+            </p>
           </div>
           <select
             className="text-input"
@@ -176,17 +179,17 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
               )
             }
           >
-            <option value="auto">自动（原生 → 搜索 MCP → 宿主搜索源）</option>
-            <option value="native">优先模型原生搜索</option>
-            <option value="mcp">优先已连接搜索 MCP</option>
-            <option value="host">优先宿主受控搜索源</option>
+            <option value="auto">自动选择可用渠道</option>
+            <option value="native">仅模型原生搜索（API 对话不可用）</option>
+            <option value="mcp">仅已连接搜索 MCP</option>
+            <option value="host">仅宿主受控搜索源</option>
           </select>
         </div>
 
         <div className="vl-settings-row">
           <div>
             <div className="vl-setting-label">默认宿主搜索源</div>
-            <p>当模型无原生搜索或选择宿主搜索时默认启用的搜索服务</p>
+            <p>这个选项只决定由 Veloom 发起查询时使用的服务。</p>
           </div>
           <select
             className="text-input"
@@ -210,7 +213,9 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
         <div className="vl-settings-row">
           <div>
             <div className="vl-setting-label">原生不支持时默认允许受控单次回退</div>
-            <p>仅在 400/404/422 确认参数不兼容且尚未输出或计费时，最多回退一次至备用受控搜索</p>
+            <p>
+              仅适用于已授权原生搜索的任务。参数不兼容且尚未输出或计费时可换用一次备用服务。前台对话不会自动换服务。
+            </p>
           </div>
           <Switch.Root
             className="switch-root"

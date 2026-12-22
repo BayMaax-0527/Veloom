@@ -1,3 +1,4 @@
+import { HistoryPreview } from "./components/HistoryPreview.js";
 import { useEffect, useRef } from "react";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
@@ -157,6 +158,7 @@ export function App() {
 
   return (
     <MatterCorrectionProvider app={app}>
+      <HistoryPreview />
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
         data-loomi={navTab === "loom" || navTab === "todo" || undefined}

@@ -412,7 +412,13 @@ export async function findAccess(
             "default",
           ]),
         ];
-        return { id: p.id, label: p.label, models };
+        return {
+          id: p.id,
+          label: p.label,
+          models,
+          modes: cached?.modes,
+          currentModeId: cached?.currentModeId,
+        };
       }),
   ];
   const chatInstances = observeChatInstances(rt, profiles).ids;

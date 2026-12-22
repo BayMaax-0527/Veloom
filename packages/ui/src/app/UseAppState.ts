@@ -37,7 +37,7 @@ import { useChatInputBindings, useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
 import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
-import { useWebSearchState } from "./UseWebSearchState.js";
+import { useComposerAccess } from "../components/TaskAccessMenu.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
@@ -357,7 +357,11 @@ export function useAppState() {
     setShowJumpBottom: scroll.setShowJumpBottom,
   });
 
+  const route = { session: activeSessionId ?? "draft", provider: currentProviderId, model: visibleModelId };
+  const account = access.instances?.[route.provider];
+  const taskMenu = useComposerAccess(route, activeProjectId, account, prefs);
   const chatMemory = useChatSessionMemory({
+    task: taskMenu.value,
     visibleModelId,
     activeProjectId,
     activeSessionId,
@@ -371,12 +375,8 @@ export function useAppState() {
     setAttachments,
   });
 
-  const webSearch = useWebSearchState(activeSessionId, activeProjectId, currentProviderId, visibleModelId);
-
   const actions = useChatActions({
-    peekWebSearchForTurn: webSearch.peekWebSearchForTurn,
-    commitWebSearchTurn: webSearch.commitWebSearchTurn,
-    consumeWebSearchForTurn: webSearch.consumeWebSearchForTurn,
+    taskMenu,
     refreshMatterAccess: loom.refreshLoom2State,
     visibleModelId,
     access,
@@ -638,8 +638,7 @@ export function useAppState() {
     getProviderLabel,
     shellStyle,
     cuaMonitor,
-    webSearchRequest: webSearch.webSearchRequest,
-    setWebSearchRequest: webSearch.setWebSearchRequest,
+    taskMenu,
   };
 }
 

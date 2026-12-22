@@ -55,7 +55,6 @@ interface ComposerProps {
   quickOptionsSlot?: React.ReactNode;
   quickCollapseSlot?: React.ReactNode;
   followUpQueueSlot?: React.ReactNode;
-  webSearchSlot?: React.ReactNode;
   autoFocus?: boolean;
   placeholder?: string;
   showContextBar?: boolean;
@@ -112,7 +111,6 @@ export function Composer({
   quickOptionsSlot,
   quickCollapseSlot,
   followUpQueueSlot,
-  webSearchSlot,
   autoFocus = false,
   placeholder,
   showContextBar = false,
@@ -555,7 +553,6 @@ export function Composer({
     onOpenEngineSettings,
     speech,
     isSpeechCapsuleActive,
-    webSearchSlot,
     onSend,
     onQueueSend,
     onCancel,

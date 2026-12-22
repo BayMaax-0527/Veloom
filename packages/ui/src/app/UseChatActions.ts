@@ -47,6 +47,7 @@ import { pushFloatingToast } from "../components/FloatingToast.js";
 
 export interface UseChatActionsParams {
   activeSession: SessionRecord | null;
+  taskMenu?: import("../components/TaskAccessMenu.js").TaskMenu;
   visibleModelId: string | null;
   access: MatterAccess;
   refreshMatterAccess: () => Promise<void>;
@@ -140,9 +141,6 @@ export interface UseChatActionsParams {
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
-  peekWebSearchForTurn?: () => import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest | undefined;
-  commitWebSearchTurn?: () => void;
-  consumeWebSearchForTurn?: () => import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest | undefined;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -375,9 +373,7 @@ export function useChatActions(params: UseChatActionsParams) {
         preferredProvider === preferences.defaultProviderId
           ? preferences.defaultThoughtLevel
           : currentThoughtLevel;
-      const preferredMode =
-        preferences.defaultModesByProvider?.[preferredProvider] ??
-        (preferredProvider === currentProviderId ? currentModeId : null);
+      const preferredMode = preferences.defaultModesByProvider?.[preferredProvider] ?? null;
       const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
       const created = await window.veloom.sessions.create(projectId, preferredProvider);
       if (displayedProjectId.current !== projectId) return;
@@ -636,28 +632,16 @@ export function useChatActions(params: UseChatActionsParams) {
         }
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
-      const webSearchPayload =
-        !brief && !inline
-          ? (params.peekWebSearchForTurn?.() ?? params.consumeWebSearchForTurn?.())
-          : undefined;
-      const result =
-        webSearchPayload !== undefined
-          ? await window.veloom.chat.send(
-              sessionId,
-              text,
-              sentAttachments.length ? sentAttachments : undefined,
-              expected,
-              webSearchPayload
-            )
-          : expected
-            ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
-            : await window.veloom.chat.send(
-                sessionId,
-                text,
-                sentAttachments.length ? sentAttachments : undefined
-              );
+      const choice = !brief && currentProviderId?.startsWith("api:") ? params.taskMenu?.value : undefined;
+      // The grant belongs to this attempt, even if the tool or transport later fails.
+      if (choice) params.taskMenu?.consume(sessionId);
+      const outgoing = sentAttachments.length ? sentAttachments : undefined;
+      const result = choice
+        ? await window.veloom.chat.send(sessionId, text, outgoing, expected, undefined, choice)
+        : expected
+          ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
+          : await window.veloom.chat.send(sessionId, text, outgoing);
       if (!result.ok) throw new Error(result.error || "发送失败");
-      if (webSearchPayload !== undefined) params.commitWebSearchTurn?.();
       removeReferences(scope, selected);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

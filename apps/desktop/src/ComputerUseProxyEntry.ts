@@ -502,7 +502,7 @@ function main(): void {
             });
             return;
           }
-          fallbackSessionConfirmed = true;
+          fallbackSessionConfirmed = !("onceOnly" in confirm && confirm.onceOnly === true);
         }
         const idKey =
           typeof msg.id === "number" ? `n:${msg.id}` : typeof msg.id === "string" ? `s:${msg.id}` : "";

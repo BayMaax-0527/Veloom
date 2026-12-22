@@ -1,3 +1,4 @@
+import { taskAuthorization } from "./TaskAuthorization.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import { COMPUTER_USE_PLUGIN_ID } from "@veloom/shared/ComputerUseTypes.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
@@ -34,13 +35,7 @@ import {
   type MainRuntime,
   type LiveSessionEntry,
 } from "./MainRuntime.js";
-import {
-  buildConversationHandoff,
-  buildPromptBlocks,
-  promptImages,
-  promptMaterials,
-  promptText,
-} from "./MainPromptBuilder.js";
+import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
 import { loadSkillContext } from "./SkillContext.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -79,24 +74,51 @@ export async function openDirectWorkspace({
   verify,
   turnWrittenFiles,
   webSearch,
+  access,
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
   modelId?: string | null;
   verify?: () => Promise<void>;
   managed?: boolean;
+  access?: import("@veloom/shared/TaskAccess.js").TaskAccess;
   loom?: LoomToolCall;
   turnWrittenFiles: string[];
   webSearch?: WorkspaceWebSearchBinding;
 }) {
+  const revision = rt.liveSessionRevision;
+  const localRevision = rt.sessionRevisions?.get(sessionId);
+  const current = () =>
+    !signal.aborted &&
+    rt.liveSessionRevision === revision &&
+    rt.sessionRevisions?.get(sessionId) === localRevision;
   const systemParts: string[] = [];
   const mcpSignal = rt.extensionConnections.signal;
   const skillContext = await loadSkillContext(rt.configStore, project.path, trimmed, {
-    allowCommands: true,
+    allowCommands: !(
+      access?.readOnly ||
+      access?.noCommands ||
+      access?.noNetwork ||
+      access?.noExtensions ||
+      access?.noDesktop ||
+      webSearch?.localOnly
+    ),
     providerId,
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const task = taskAuthorization({
+    root: project.path,
+    access,
+    managed,
+    prompt: trimmed,
+    policy: permissionPolicy,
+    current,
+    ask: (permission, connectorSignal) =>
+      requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey),
+  });
   const toolset = await buildApiWorkspaceToolset({
+    access,
+    current,
     sessionKey: approvalCacheKey ?? sessionId,
     mcpFetch: electronFetch,
     mcpSignal,
@@ -113,14 +135,9 @@ export async function openDirectWorkspace({
     proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     webSearch,
     authorize: async (permission, connectorSignal) => {
-      const granted =
-        managed &&
-        permission.kind === "edit" &&
-        (permission.permKey.startsWith('["office_generate",') || permission.permKey.startsWith("edit::"))
-          ? true
-          : await requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey);
+      const granted = await task.authorize(permission, connectorSignal);
       if (granted) await verify?.();
-      return granted;
+      return granted && current();
     },
     skills: skillContext.skills,
     cliPlugins: skillContext.cli,
@@ -134,7 +151,11 @@ export async function openDirectWorkspace({
             p.enabled &&
             isPluginCompatibleWithEngine(p.engineScope, providerId)
         );
-        if (cuaPlugin && !configured.some((s) => s.id === "plugin:veloom.tool.computer-use:cua")) {
+        if (
+          !access?.noDesktop &&
+          cuaPlugin &&
+          !configured.some((s) => s.id === "plugin:veloom.tool.computer-use:cua")
+        ) {
           const { ensureComputerUseApprovalBridge } = await import("./ComputerUseApprovalBridge.js");
           const bridge = await ensureComputerUseApprovalBridge(rt);
           const visionEnabled = modelId ? modelSupportsVision(modelId) !== false : true;
@@ -157,6 +178,7 @@ export async function openDirectWorkspace({
     },
     onDraft: () => syncNewDraftsFromDisk(rt),
     onWrite: (writtenPath) => {
+      task.record(writtenPath);
       markAppWritten(rt, writtenPath);
       rt.loomCore?.workspaceSaved?.(writtenPath);
       turnWrittenFiles.push(relative(project.path, writtenPath));
@@ -168,6 +190,10 @@ export async function openDirectWorkspace({
     `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
     "请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF/Word/Excel/PPT 或分页续读长文件（含用户附加的本地文件）时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。"
   );
+  systemParts.push(
+    "按照本轮工具清单直接调用可用工具。权限由宿主在执行时核对，不要在聊天中重复询问授权。拒绝后停止相同操作，不通过其他工具绕过。"
+  );
+  if (access?.readOnly) systemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
   if (webSearch?.plan.localOnlyGuidance) {
     systemParts.push(webSearch.plan.localOnlyGuidance);
   }
@@ -236,6 +262,7 @@ export async function executeNative({
   safeAttachments,
   matters,
   prior,
+  requireFullHistory,
   verifyAcp,
   onMaterialProgress,
   instructions,
@@ -243,6 +270,7 @@ export async function executeNative({
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
   prior: MessageRecord[];
+  requireFullHistory?: boolean;
   matters?: ChatMatterReferences;
   verifyAcp?: () => void | Promise<void>;
   onMaterialProgress?: import("@veloom/acp-gateway").ApiTurnCallbacks["onMaterialProgress"];
@@ -262,12 +290,6 @@ export async function executeNative({
   const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));
   entry.loomInjected = true;
 
-  let handoff: string | null = null;
-  if (!nativeCommand && !entry.handoffInjected) {
-    handoff = buildConversationHandoff(prior);
-    entry.handoffInjected = true;
-  }
-
   const skillContext = nativeCommand
     ? null
     : await loadSkillContext(rt.configStore, project.path, trimmed, {
@@ -280,9 +302,6 @@ export async function executeNative({
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
-  if (customPrefix) {
-    entry.customInstructionsInjected = true;
-  }
   const injectedLead = [customPrefix, skillContext?.prompt ?? "", surfaceGuide(skillContext?.skills ?? [])]
     .filter(Boolean)
     .join("\n\n");
@@ -297,7 +316,8 @@ export async function executeNative({
     loomInjection: [instructions, injectedLead].filter(Boolean).join("\n\n"),
     signal,
     authorizedLocalPaths: sessionAuthorizedPaths,
-    handoff,
+    requireFullHistory,
+    history: !nativeCommand && !entry.handoffInjected ? prior : undefined,
   });
 
   const file = entry.authorizationFile;
@@ -322,6 +342,10 @@ export async function executeNative({
       },
       onMaterialProgress
     );
+    if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
+      entry.handoffInjected = true;
+      if (customPrefix) entry.customInstructionsInjected = true;
+    }
     await entry.mediaWorkQueue.catch(() => {});
     await syncNewDraftsFromDisk(rt);
 

@@ -10,6 +10,7 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
   applyPreferencesSideEffects,
   closeAllLiveSessions,
+  invalidateTaskApprovals,
   closeLiveSession,
   type MainRuntime,
   prepareGlobalShortcut,
@@ -24,55 +25,8 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
   handle("veloom:settings:getPermissionPolicy", () => rt.configStore.getPermissionPolicy());
   handle("veloom:settings:setPermissionPolicy", async (_e, policy: Partial<PermissionPolicy>) => {
     const updated = await rt.configStore.setPermissionPolicy(policy);
-    const tightenedAll =
-      policy.rememberSessionApprovals === false || policy.requireConfirmForExternalWrites === true;
-    const tightenedAny =
-      tightenedAll ||
-      policy.autoApproveProjectReads === false ||
-      policy.autoApproveProjectWrites === false ||
-      policy.requireConfirmForShell === true ||
-      policy.autoApproveExternalMcpReads === false ||
-      policy.trustedExternalReadDirs !== undefined ||
-      policy.protectedFilePatterns !== undefined;
-    if (tightenedAny) {
-      if (tightenedAll) {
-        rt.apiSessionApprovedPermissions.clear();
-      } else {
-        for (const approvals of rt.apiSessionApprovedPermissions.values()) {
-          for (const key of approvals) {
-            if (
-              (policy.autoApproveProjectReads === false ||
-                policy.trustedExternalReadDirs !== undefined ||
-                policy.protectedFilePatterns !== undefined) &&
-              (key.startsWith('["read",') || key.startsWith("read::") || key.startsWith("external_read::"))
-            ) {
-              approvals.delete(key);
-            }
-            if (
-              (policy.autoApproveProjectWrites === false || policy.protectedFilePatterns !== undefined) &&
-              (key.startsWith("edit::") ||
-                key.startsWith("office_edit::") ||
-                key.includes('"office_generate"'))
-            ) {
-              approvals.delete(key);
-            }
-            if (policy.requireConfirmForShell === true && key.startsWith("execute::")) {
-              approvals.delete(key);
-            }
-            if (policy.autoApproveExternalMcpReads === false && key.startsWith('["mcp",')) {
-              approvals.delete(key);
-            }
-          }
-        }
-      }
-      for (const entry of rt.liveSessions.values()) {
-        entry.approvedPermissionKeys.clear();
-      }
-      rt.webSearchGrants?.invalidateAll();
-      rt.liveSessionRevision += 1;
-    }
+    invalidateTaskApprovals(rt);
     if (policy.trustedExternalReadDirs !== undefined || policy.protectedFilePatterns !== undefined) {
-      if (!tightenedAny) rt.liveSessionRevision += 1;
       for (const [sid, entry] of rt.liveSessions) {
         if (!entry.inTurn) {
           void closeLiveSession(rt, sid).catch(() => {});
@@ -92,9 +46,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       }
     }
     cleared += rt.apiSessionApprovedPermissions.size;
-    rt.apiSessionApprovedPermissions.clear();
-    rt.webSearchGrants?.invalidateAll();
-    rt.liveSessionRevision += 1;
+    invalidateTaskApprovals(rt);
     return { ok: true, clearedSessions: cleared };
   });
   handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
@@ -125,10 +77,12 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       rt.clearLoomiExternalSelection?.();
     }
     const cliEnvChanged =
+      previous.codexSessionIsolation !== updated.codexSessionIsolation ||
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
       (updated.cliInstallDir ?? "") !== prevInstallDir;
     const proxyChanged = JSON.stringify(updated.networkProxy) !== prevProxy;
+    if (proxyChanged && !cliEnvChanged) invalidateTaskApprovals(rt);
     if (cliEnvChanged) {
       rt.providerConfigCache.clear();
       invalidateProviderLaunchCache();

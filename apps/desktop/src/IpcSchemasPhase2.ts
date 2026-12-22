@@ -1,3 +1,4 @@
+import { retryAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
 
 const boundedId = z.string().trim().min(1).max(256);
@@ -104,6 +105,7 @@ export const modelRetryExecuteRequestSchema = z.strictObject({
   target: modelRetryTargetSchema,
   mode: modelRetryModeSchema,
   confirmedDisclosure: z.boolean().optional(),
+  access: retryAccessSchema.extend({ preset: z.literal("ask") }).optional(),
   expected: matterTurnTargetSchema,
   webSearch: webSearchTurnRequestSchema,
 });

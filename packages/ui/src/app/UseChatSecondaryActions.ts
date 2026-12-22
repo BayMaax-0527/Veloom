@@ -1,3 +1,4 @@
+import { retryAccess } from "@veloom/shared/TaskAccess.js";
 import type React from "react";
 import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
@@ -18,6 +19,7 @@ import type { SetChatAttachments } from "./UseMatterDrafts.js";
 import type { AgentSelection, AgentTurnTarget } from "./UseProactiveAgent.js";
 
 export interface UseChatSecondaryActionsParams {
+  taskMenu?: import("../components/TaskAccessMenu.js").TaskMenu;
   navTab: AppNavTab;
   activeProject: ProjectRecord | null;
   activeProjectId: string | null;
@@ -135,6 +137,12 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     });
   }
 
+  function resend(id: string, message: string, text?: string) {
+    const access = retryAccess(params.taskMenu?.value);
+    if (access) params.taskMenu?.consume();
+    return window.veloom.chat.retryFromMessage(id, message, text, undefined, access);
+  }
+
   async function handleRegenerate(messageId: string) {
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
     const targetSessionId = activeSessionId;
@@ -151,7 +159,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
-      const res = await window.veloom.chat.retryFromMessage(targetSessionId, messageId);
+      const res = await resend(targetSessionId, messageId);
       if (!res.ok && res.error && activeSessionRef.current === targetSessionId) {
         setErrorText(res.error);
       } else if (res.ok && subsequentTurns > 0) {
@@ -180,7 +188,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setErrorText(null);
     stickToBottomRef.current = true;
     try {
-      const res = await window.veloom.chat.retryFromMessage(targetSessionId, messageId, trimmed);
+      const res = await resend(targetSessionId, messageId, trimmed);
       if (activeSessionRef.current !== targetSessionId) return false;
       if (res.ok) {
         if (subsequentTurns > 0) {
@@ -335,7 +343,9 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
           })
         : null;
     try {
-      const res = await client.chat.retryWithModel(req);
+      const access = retryAccess(params.taskMenu?.value, req.target);
+      params.taskMenu?.consume();
+      const res = await client.chat.retryWithModel({ ...req, access });
       if (res.deduplicated) return false;
       if (res.mode === "new_branch" && res.session) {
         const forked = res.session;

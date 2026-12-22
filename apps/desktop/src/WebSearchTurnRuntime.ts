@@ -89,7 +89,7 @@ export async function hasLocalOnlyTurnMaterial(
     }
     return false;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -191,6 +191,8 @@ export async function prepareTurnWebSearch(params: {
   providerId: ProviderId;
   modelId?: string | null;
   profile?: ApiProviderProfile | null;
+  foreground?: boolean;
+  access?: import("@veloom/shared/TaskAccess.js").TaskAccess;
   request?: WebSearchTurnRequest | null;
   localOnlyMaterial?: boolean;
   resolveLocalOnlyMaterial?: () => Promise<boolean>;
@@ -224,10 +226,12 @@ export async function prepareTurnWebSearch(params: {
     modelId: effectiveModel,
     profile: params.profile,
   });
-  const sessionGrant = params.scheduledTask
-    ? null
-    : (params.rt.webSearchGrants?.getValidGrant(scope, params.request?.preferredServiceId) ?? null);
+  const sessionGrant =
+    params.scheduledTask || params.foreground
+      ? null
+      : (params.rt.webSearchGrants?.getValidGrant(scope, params.request?.preferredServiceId) ?? null);
   const searchRequested =
+    params.foreground ||
     params.request?.enabled === true ||
     Boolean(sessionGrant) ||
     Boolean(params.scheduledTask?.permissions?.webSearch);
@@ -237,7 +241,7 @@ export async function prepareTurnWebSearch(params: {
     params.localOnlyMaterial !== undefined
       ? Promise.resolve(params.localOnlyMaterial)
       : searchRequested && params.resolveLocalOnlyMaterial
-        ? params.resolveLocalOnlyMaterial().catch(() => false)
+        ? params.resolveLocalOnlyMaterial().catch(() => true)
         : Promise.resolve(false),
   ]);
   const proxyActive = Boolean(
@@ -252,6 +256,11 @@ export async function prepareTurnWebSearch(params: {
     profile: params.profile,
     config,
     mcpServers,
+    foregroundPolicy: params.foreground
+      ? params.access?.noNetwork || params.request?.enabled === false
+        ? "deny"
+        : "review"
+      : undefined,
     request: params.request,
     sessionGrant,
     localOnlyMaterial: resolvedLocalOnly,
@@ -267,6 +276,7 @@ export async function prepareTurnWebSearch(params: {
   if (
     !params.scheduledTask &&
     !resolvedLocalOnly &&
+    !params.foreground &&
     plan.allowed &&
     plan.selectedService &&
     params.request?.enabled === true &&
@@ -280,10 +290,15 @@ export async function prepareTurnWebSearch(params: {
     });
   }
 
+  const revision = params.rt.sessionRevisions?.get(params.sessionId);
   const expectedServiceId = plan.selectedService?.id;
   const isGrantStillValid = (): boolean => {
     if (params.scheduledTask) return params.scheduledTask.permissions.webSearch === true;
-    if (params.rt.liveSessionRevision !== scope.permissionRevision) return false;
+    if (
+      revision !== params.rt.sessionRevisions?.get(params.sessionId) ||
+      params.rt.liveSessionRevision !== scope.permissionRevision
+    )
+      return false;
     if (plan.approvalMode === "session" && expectedServiceId) {
       return Boolean(params.rt.webSearchGrants?.getValidGrant(scope, expectedServiceId));
     }
@@ -291,6 +306,7 @@ export async function prepareTurnWebSearch(params: {
   };
 
   const workspaceBinding: WorkspaceWebSearchBinding = {
+    localOnly: params.foreground && (resolvedLocalOnly || params.request?.enabled === false),
     plan,
     config,
     isGrantStillValid,

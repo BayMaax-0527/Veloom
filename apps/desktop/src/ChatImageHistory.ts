@@ -11,7 +11,7 @@ import { type DocumentAccess, inlineVersion, resolveAttachmentPath } from "./Doc
 import { explicitImage } from "./DocumentPromptBlocks.js";
 export { bindDocumentScopes } from "./DocumentPromptAccess.js";
 import { isChatMention } from "./ChatMentionReferences.js";
-import { isFailedUserTurnMessage } from "./DatabaseMessages.js";
+import { effectiveHistory, historyText } from "./ConversationHistory.js";
 
 export interface ApiHistoryBudgetOptions {
   maxMessages?: number;
@@ -216,7 +216,7 @@ export async function buildApiChatHistory(
   const maxHistoricalImages = Math.max(0, budget?.maxHistoricalImages ?? Infinity);
   const maxRecentImageMessages = Math.max(0, budget?.maxRecentImageMessages ?? Infinity);
   const maxOlderRefChars = Math.max(0, budget?.maxOlderRefChars ?? Infinity);
-  const candidates = maxMessages ? messages.slice(-maxMessages) : [];
+  const candidates = maxMessages ? effectiveHistory(messages).slice(-maxMessages) : [];
   let latestSystemSummaryIdx = -1;
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     if (candidates[i].role === "system") {
@@ -238,7 +238,10 @@ export async function buildApiChatHistory(
   }
 
   const selectedReverse: ApiChatTurnMessage[] = [];
-  let remainingChars = Math.max(0, maxTotalChars - reservedSummaryCost);
+  // The last complete exchange takes precedence over a long summary. Reserve
+  // summary space before considering any earlier exchanges.
+  let remainingChars = maxTotalChars;
+  let completeLength = 0;
   let remainingImages = maxHistoricalImages;
   let seenUserMessagesFromEnd = 0;
   let includedSummaryIndex = false;
@@ -246,18 +249,18 @@ export async function buildApiChatHistory(
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const message = candidates[i];
     if (i === latestSystemSummaryIdx) {
-      if (summaryEntry) {
+      if (summaryEntry && reservedSummaryCost <= maxTotalChars) {
         selectedReverse.push(summaryEntry);
         includedSummaryIndex = true;
       }
       continue;
     }
-    if (message.role === "system" || isFailedUserTurnMessage(message)) continue;
+    if (message.role === "system") continue;
 
     const ageFromEnd = candidates.length - 1 - i;
     if (message.role === "user") seenUserMessagesFromEnd += 1;
 
-    let content = clipHistoricalText(message.content || "", maxSingleMsgChars);
+    let content = historyText(message);
     let images: ApiChatTurnMessage["images"];
 
     const msgAttachments = message.attachments ?? [];
@@ -322,18 +325,33 @@ export async function buildApiChatHistory(
       }
     }
 
-    const effectiveCost = content.length;
-    if (selectedReverse.length > 0 && remainingChars - effectiveCost < 0) {
-      // Stop walking backward to keep a contiguous recent suffix (no cherry-picked gaps)
+    const effectiveCost =
+      content.length +
+      message.role.length +
+      4 +
+      (images?.reduce((cost, img) => cost + img.dataBase64.length, 0) ?? 0);
+    if (remainingChars < effectiveCost || content.length > maxSingleMsgChars) {
+      if (!completeLength)
+        throw new Error("最近一轮问答超出可带入的上下文，无法完整发送。请压缩历史或另开对话。");
+      // Drop a partially selected older turn, even when a summary would
+      // otherwise hide its orphan leading assistant message.
+      selectedReverse.length = completeLength;
       break;
     }
 
-    remainingChars = Math.max(0, remainingChars - effectiveCost);
+    remainingChars -= effectiveCost;
     selectedReverse.push({
       role: message.role === "assistant" ? "assistant" : "user",
       content: content || (images?.length ? "[图片附件]" : ""),
       images: images && images.length > 0 ? images : undefined,
     });
+    if (message.role === "user") {
+      if (!completeLength && summaryEntry) {
+        if (reservedSummaryCost <= remainingChars) remainingChars -= reservedSummaryCost;
+        else summaryEntry = null;
+      }
+      completeLength = selectedReverse.length;
+    }
   }
 
   const ordered = selectedReverse.reverse();

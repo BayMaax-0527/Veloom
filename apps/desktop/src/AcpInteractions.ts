@@ -360,7 +360,8 @@ export function evaluateInteractiveAcpPermission(input: {
   hasProtectedFile: boolean;
   allowOpt?: acp.PermissionOption;
 }): AcpPermissionEvaluation {
-  const { params, policy, mcpApproval, approvedPermissionKeys, scoped, hasProtectedFile, allowOpt } = input;
+  const { params, policy, mcpApproval, approvedPermissionKeys, scoped, hasProtectedFile } = input;
+  const allowOpt = input.allowOpt?.kind === "allow_once" ? input.allowOpt : undefined;
 
   if (mcpApproval) {
     // External MCP approvals must never be evaluated as shell commands (Codex correlated MCP approvals

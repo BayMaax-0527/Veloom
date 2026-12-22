@@ -180,6 +180,36 @@ export function CascadingSubmenuPortal({
     };
   }, [open, updatePosition]);
 
+  useEffect(() => {
+    if (!open || !anchorEl) return;
+    const menu = flyoutRef.current;
+    if (!menu) return;
+    const navigate = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Node) || (event.target !== anchorEl && !menu.contains(event.target)))
+        return;
+      if (event.target instanceof HTMLInputElement) return;
+      if (event.key === "ArrowLeft" && event.target !== anchorEl) {
+        event.preventDefault();
+        anchorEl.focus();
+        anchorEl.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "ArrowRight") return;
+      const items = Array.from(
+        menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')
+      );
+      if (!items.length) return;
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const step = event.key === "ArrowUp" ? -1 : 1;
+      const next =
+        index < 0 ? (step === 1 ? 0 : items.length - 1) : (index + step + items.length) % items.length;
+      items[next].focus();
+    };
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, [open, anchorEl]);
+
   if (!open || !anchorEl || typeof document === "undefined") return null;
 
   return createPortal(

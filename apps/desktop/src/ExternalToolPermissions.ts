@@ -6,6 +6,11 @@ export interface ToolPermission {
   title: string;
   summary: string;
   permKey: string;
+  file?: { path: string; create: boolean };
+  grantTask?: () => void;
+  searchQuery?: string;
+  page?: string;
+  rememberKey?: string;
   isReadOnly?: boolean;
   onceOnly?: boolean;
   readTrustKey?: string;
@@ -71,6 +76,7 @@ export async function callExternalTool(
         title: `${route.serverName} / ${route.originalToolName}`,
         summary: JSON.stringify(payload, null, 2),
         permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
+        rememberKey: JSON.stringify([route.serverId, route.originalToolName, route.readTrustKey, payload]),
         isReadOnly: Boolean(route.readTrustKey),
         onceOnly: !route.readTrustKey,
         readTrustKey: options.scheduled ? route.readTrustKey : undefined,

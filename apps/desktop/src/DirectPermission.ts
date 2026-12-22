@@ -1,9 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PermissionRequestPayload } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { type MainRuntime, sendEvent, showDesktopNotification } from "./MainRuntime.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
+
+// Identical requests in the same turn may share the prompt. Only a deliberate
+// session grant can authorize more than one dispatch. Never share one-use cards.
+const pendingScopes = new WeakMap<MainRuntime, Map<string, Promise<string | null>>>();
 
 function isLoomiSessionId(sessionId?: string | null): boolean {
   return Boolean(sessionId && (sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:")));
@@ -15,20 +19,26 @@ export async function requestDirectPermission(
   connectorSignal?: AbortSignal,
   approvalCacheKey?: string
 ): Promise<boolean> {
+  const turn = rt.activeTurns.get(sessionId);
+  const revision = rt.liveSessionRevision;
+  const sessionRevision = rt.sessionRevisions?.get(sessionId);
+  const current = () =>
+    !turn?.signal.aborted &&
+    !connectorSignal?.aborted &&
+    turn === rt.activeTurns.get(sessionId) &&
+    revision === rt.liveSessionRevision &&
+    sessionRevision === rt.sessionRevisions?.get(sessionId);
   const policy = await rt.configStore.getPermissionPolicy();
   const cacheKey = approvalCacheKey ?? sessionId;
   const isLoomi = isLoomiSessionId(sessionId);
-  if (rt.activeTurns.get(sessionId)?.signal.aborted || connectorSignal?.aborted) return false;
+  if (!current()) return false;
   const isMcpCall = params.permKey.startsWith('["mcp",');
   if (isMcpCall) {
-    if (params.isReadOnly && policy.autoApproveExternalMcpReads) {
+    if (!params.onceOnly && params.isReadOnly && policy.autoApproveExternalMcpReads) {
       return true;
     }
-    if (!params.isReadOnly && policy.requireConfirmForExternalWrites !== false) {
-      // Force confirmation card even if session remembered other approvals
-    }
   } else {
-    if (params.isReadOnly && policy.autoApproveProjectReads) {
+    if (!params.onceOnly && params.isReadOnly && policy.autoApproveProjectReads) {
       return true;
     }
     if (
@@ -52,11 +62,40 @@ export async function requestDirectPermission(
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
   const skipRemember = isMcpCall && !params.isReadOnly && policy.requireConfirmForExternalWrites !== false;
-  const allowRemember = !params.onceOnly && !skipRemember && Boolean(policy.rememberSessionApprovals);
-  if (allowRemember && approvedSet.has(params.permKey)) {
+  const rememberKey = params.rememberKey ?? params.permKey;
+  const unscopedCommand = params.permKey.startsWith("execute::") && !params.rememberKey;
+  const allowRemember =
+    !unscopedCommand && !params.onceOnly && !skipRemember && Boolean(policy.rememberSessionApprovals);
+  if (allowRemember && approvedSet.has(rememberKey)) {
     return true;
   }
 
+  const registry = pendingScopes.get(rt) ?? new Map<string, Promise<string | null>>();
+  const scope = allowRemember
+    ? createHash("sha256")
+        .update(
+          JSON.stringify([
+            sessionId,
+            cacheKey,
+            revision,
+            sessionRevision,
+            rememberKey,
+            params.kind,
+            params.title,
+            params.summary,
+          ])
+        )
+        .digest("hex")
+    : null;
+  const pending = scope && registry.get(scope);
+  if (pending) {
+    const previous = await pending;
+    return (
+      previous === "allow_always" &&
+      current() &&
+      Boolean(rt.apiSessionApprovedPermissions.get(cacheKey)?.has(rememberKey))
+    );
+  }
   const requestId = randomUUID();
   const payload: PermissionRequestPayload = {
     requestId,
@@ -65,6 +104,9 @@ export async function requestDirectPermission(
     kind: params.kind,
     summary: params.summary,
     options: [
+      ...(params.grantTask
+        ? [{ optionId: "allow_task", name: "本任务允许", kind: "allow_once" as const }]
+        : []),
       { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
       ...(allowRemember
         ? [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" as const }]
@@ -73,6 +115,30 @@ export async function requestDirectPermission(
     ],
   };
 
+  const signal =
+    turn && connectorSignal
+      ? AbortSignal.any([turn.signal, connectorSignal])
+      : (turn?.signal ?? connectorSignal);
+  const choice = new Promise<string | null>((resolveChoice) => {
+    const abort = () => {
+      if (!rt.pendingPermissions.delete(requestId)) return;
+      sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
+      resolveChoice(null);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    rt.pendingPermissions.set(requestId, {
+      sessionId,
+      resolve: (value) => {
+        signal?.removeEventListener("abort", abort);
+        resolveChoice(value);
+      },
+    });
+  });
+
+  if (scope) {
+    registry.set(scope, choice);
+    pendingScopes.set(rt, registry);
+  }
   sendEvent(rt, {
     type: "turn_stage",
     sessionId,
@@ -91,30 +157,18 @@ export async function requestDirectPermission(
     );
   }
 
-  const chosen = await new Promise<string | null>((resolveChoice) => {
-    const abort = () => {
-      rt.pendingPermissions.delete(requestId);
-      sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
-      resolveChoice(null);
-    };
-    if (connectorSignal?.aborted) {
-      abort();
-      return;
-    }
-    connectorSignal?.addEventListener("abort", abort, { once: true });
-    rt.pendingPermissions.set(requestId, {
-      sessionId,
-      resolve: (value) => {
-        connectorSignal?.removeEventListener("abort", abort);
-        resolveChoice(value);
-      },
-    });
-  });
-
+  const chosen = await choice;
+  if (scope && registry.get(scope) === choice) registry.delete(scope);
+  if (!current()) return false;
+  if (chosen === "allow_task" && params.grantTask) {
+    params.grantTask();
+    return current();
+  }
   if (chosen === "allow_once" || (allowRemember && chosen === "allow_always")) {
     if (allowRemember && chosen === "allow_always") {
-      approvedSet.add(params.permKey);
-      rt.apiSessionApprovedPermissions.set(cacheKey, approvedSet);
+      const latest = rt.apiSessionApprovedPermissions.get(cacheKey) ?? approvedSet;
+      latest.add(rememberKey);
+      rt.apiSessionApprovedPermissions.set(cacheKey, latest);
     }
     sendEvent(rt, {
       type: "turn_stage",

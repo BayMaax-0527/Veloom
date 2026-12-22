@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { dialog } from "electron";
 import { z } from "zod";
 import { detectProviders, type DetectProvidersOptions } from "../../../packages/acp-gateway/src/Index.js";
@@ -11,13 +12,33 @@ export async function detectDesktopAcpProviders(
   options: Omit<DetectProvidersOptions, "extraSearchDirs" | "hiddenProviderIds" | "dynamicRecipes"> = {}
 ): Promise<ProviderInfo[]> {
   const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
-  return detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides, {
+  const providers = await detectProviders(rt.appRoot, rt.cachedPreferences.cliOverrides, {
     ...options,
     extraSearchDirs: rt.cliAgentInstaller.getSearchDirs(),
     hiddenProviderIds: rt.cachedPreferences.hiddenCliProviders,
     dynamicRecipes,
     extraEnv: options.extraEnv ?? buildCliSpawnEnv(null, rt.cliAgentInstaller.getSearchDirs()),
   });
+  return providers.map((p) => isolateCodex(p, rt.appRoot, rt.cachedPreferences.codexSessionIsolation));
+}
+
+export function isolateCodex(p: ProviderInfo, root: string, enabled = true): ProviderInfo {
+  if (!enabled || p.id !== "codex" || !p.cliPath) return p;
+  if (!/(?:^|\s)v?0\.172\.0(?:\s|$)/.test(p.cliVersion ?? ""))
+    return {
+      ...p,
+      ready: false,
+      launchCommand: null,
+      launchArgs: [],
+      label: p.label + "（临时会话仅验证了 CLI 0.172.0）",
+    };
+  return {
+    ...p,
+    ready: true,
+    adapterAvailable: true,
+    launchCommand: process.execPath,
+    launchArgs: [join(root, "dist/desktop/CodexEphemeral.mjs")],
+  };
 }
 
 export function registerCliAgentIpc(rt: MainRuntime): void {

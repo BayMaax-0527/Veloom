@@ -1,127 +1,70 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { WebSearchStatusSnapshot, WebSearchTurnRequest } from "@veloom/shared/Types.js";
-import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installMockVeloomClient } from "../services/VeloomClient.js";
+import type { ProviderInfo } from "@veloom/shared/Types.js";
 import { WebCitationsView } from "./WebCitationsView.js";
-import { WebSearchControl } from "./WebSearchControl.js";
+import { TaskMenuContext, useTaskAccess } from "./TaskAccessMenu.js";
+import { EnginePicker } from "./EnginePicker.js";
+afterEach(cleanup);
 
-afterEach(() => {
-  cleanup();
-});
-
-function ControlHarness({
-  initial = { enabled: false },
-  onOpenSettings,
-}: {
-  initial?: WebSearchTurnRequest;
-  onOpenSettings?: () => void;
-}) {
-  const [val, setVal] = useState<WebSearchTurnRequest>(initial);
-  const [draft, setDraft] = useState("未发送的草稿正文");
+function ComposerMenu({ cli = false }: { cli?: boolean }) {
+  const id = cli ? "codex" : "api:demo";
+  const menu = useTaskAccess("session", id, "model");
   return (
-    <div>
-      <textarea aria-label="草稿" value={draft} onChange={(e) => setDraft(e.target.value)} />
-      <WebSearchControl
-        sessionId="sess-1"
-        projectId="proj-1"
-        providerId="api:openai"
-        modelId="gpt-4.1"
-        value={val}
-        onChange={setVal}
-        onOpenSettings={onOpenSettings}
+    <TaskMenuContext.Provider value={menu}>
+      <textarea aria-label="草稿" defaultValue="未发送的草稿正文" />
+      <EnginePicker
+        providerId={id}
+        providers={[{ id, kind: cli ? "acp" : "api", label: "Demo", ready: true } as ProviderInfo]}
+        config={null}
+        loadingConfig={false}
+        onSelectProvider={() => {}}
+        onSelectMode={() => {}}
+        onSelectModel={() => {}}
+        onSelectThoughtLevel={() => {}}
+        selectedModelId="model"
+        selectedThoughtLevel={null}
       />
-    </div>
+      <output>{menu.value.preset}</output>
+      <button type="button" onClick={() => menu.consume()}>
+        模拟发送
+      </button>
+    </TaskMenuContext.Provider>
   );
 }
-
-describe("WebSearchControl & WebCitationsView (B1 UI)", () => {
-  it("shows off notice by default, requires first-time confirmation, and preserves draft on cancel", async () => {
-    const status: WebSearchStatusSnapshot = {
-      isAcpEngine: false,
-      canControlSearch: true,
-      localOnlyMaterial: false,
-      preferredChannel: "auto",
-      allowControlledFallback: false,
-      offNotice: "本轮不使用网页搜索。问题仍会发给所选模型。",
-      activeService: {
-        id: "host:brave",
-        kind: "host",
-        label: "Brave Search API",
-        providerKey: "brave",
-        queryPreviewable: true,
-        costNote: "Brave API",
-        available: true,
-        supportsTimeRange: true,
-      },
-      services: [
-        {
-          id: "host:brave",
-          kind: "host",
-          label: "Brave Search API",
-          providerKey: "brave",
-          queryPreviewable: true,
-          costNote: "Brave API",
-          available: true,
-          supportsTimeRange: true,
-        },
-      ],
-      sessionGrant: null,
-    };
-    const { restore } = installMockVeloomClient({
-      webSearch: { getStatus: async () => status },
-    });
-    try {
-      render(<ControlHarness />);
-      fireEvent.click(screen.getByRole("button", { name: "联网搜索" }));
-      await waitFor(() => {
-        expect(screen.getByText("本轮不使用网页搜索。问题仍会发给所选模型。")).toBeTruthy();
-      });
-
-      fireEvent.click(screen.getByRole("switch", { name: "本轮允许搜索" }));
-      expect(screen.getByText("确认本轮允许检索公开资料？")).toBeTruthy();
-
-      fireEvent.click(screen.getByRole("button", { name: "取消" }));
-      expect(screen.queryByText("确认本轮允许检索公开资料？")).toBeNull();
-      expect((screen.getByLabelText("草稿") as HTMLTextAreaElement).value).toBe("未发送的草稿正文");
-
-      // Confirm enabling search
-      fireEvent.click(screen.getByRole("switch", { name: "本轮允许搜索" }));
-      fireEvent.click(screen.getByRole("button", { name: "确认开启" }));
-      expect(screen.getByRole("switch", { name: "本轮允许搜索" }).getAttribute("aria-checked")).toBe("true");
-    } finally {
-      restore();
-    }
+describe("Permissions and web citations", () => {
+  it("uses the existing API submenu and keeps the draft untouched", async () => {
+    render(<ComposerMenu />);
+    fireEvent.click(screen.getByRole("button", { name: /选择供应商/ }));
+    fireEvent.click(screen.getByText("授权模式"));
+    await waitFor(() => expect(screen.getByText("帮我批准")).toBeTruthy());
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("联网搜索")).toBeNull();
+    fireEvent.click(screen.getByText("调整范围"));
+    fireEvent.click(screen.getByText("只读"));
+    expect(screen.getByText("只读").closest("button")?.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByText("帮我批准"));
+    expect(screen.getByText("assist")).toBeTruthy();
+    expect((screen.getByLabelText("草稿") as HTMLTextAreaElement).value).toBe("未发送的草稿正文");
   });
-
-  it("shows honest ACP capability note without misleading off toggle and supports local-only confirmation", async () => {
-    const acpStatus: WebSearchStatusSnapshot = {
-      isAcpEngine: true,
-      acpCapabilityNote: "当前使用本机 CLI (ACP) 引擎，联网能力由对应 CLI 自身策略决定。",
-      canControlSearch: false,
-      localOnlyMaterial: false,
-      preferredChannel: "auto",
-      allowControlledFallback: false,
-      offNotice: "本轮不使用网页搜索。问题仍会发给所选模型。",
-      activeService: null,
-      services: [],
-      sessionGrant: null,
-    };
-    const { restore } = installMockVeloomClient({
-      webSearch: { getStatus: async () => acpStatus },
-    });
-    try {
-      render(<ControlHarness />);
-      fireEvent.click(screen.getByRole("button", { name: "联网搜索" }));
-      await waitFor(() => {
-        expect(screen.getByText(/本机 CLI \(ACP\) 引擎/)).toBeTruthy();
-      });
-      expect(screen.queryByRole("switch", { name: "本轮允许搜索" })).toBeNull();
-    } finally {
-      restore();
-    }
+  it("requires explicit full access and consumes it on the first attempt", async () => {
+    render(<ComposerMenu />);
+    fireEvent.click(screen.getByRole("button", { name: /选择供应商/ }));
+    fireEvent.click(screen.getByText("授权模式"));
+    fireEvent.click(await screen.findByText("完全访问权限"));
+    expect(screen.getByText("ask")).toBeTruthy();
+    fireEvent.click(screen.getByText("确认仅本任务使用"));
+    expect(screen.getByText("full")).toBeTruthy();
+    fireEvent.click(screen.getByText("模拟发送"));
+    expect(screen.getByText("ask")).toBeTruthy();
   });
-
+  it("never offers API permissions for an ACP connection without modes", async () => {
+    render(<ComposerMenu cli />);
+    fireEvent.click(screen.getByRole("button", { name: /选择供应商/ }));
+    fireEvent.click(screen.getByText("授权模式"));
+    await waitFor(() => expect(screen.getByText(/内部联网由 CLI 管理/)).toBeTruthy());
+    expect(screen.queryByText("完全访问权限")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
   it("renders WebCitationsView safely: blocks unsafe URLs, shows unverified warning & Gemini Google chips", () => {
     const onOpenWebUrl = vi.fn();
     render(

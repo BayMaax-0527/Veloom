@@ -196,6 +196,7 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultProviderId: null,
   defaultModelId: null,
   defaultThoughtLevel: null,
+  codexSessionIsolation: true,
   defaultModesByProvider: {},
   defaultLoomReferenceEnabled: false,
   loomBackgroundDeferred: false,
@@ -553,6 +554,7 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       typeof raw?.defaultThoughtLevel === "string" && raw.defaultThoughtLevel.trim()
         ? raw.defaultThoughtLevel.trim()
         : null,
+    codexSessionIsolation: raw?.codexSessionIsolation !== false,
     defaultModesByProvider,
     ...(typeof raw?.loomEnabled === "boolean" ? { loomEnabled: raw.loomEnabled } : {}),
     defaultLoomReferenceEnabled: Boolean(raw?.defaultLoomReferenceEnabled),

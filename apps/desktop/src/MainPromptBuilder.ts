@@ -2,8 +2,8 @@ import { buildQuotedMaterialPromptText } from "@veloom/shared/SelectionQuote.js"
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { matterSelectionKey } from "@veloom/shared/MatterAttachment.js";
 import type * as acp from "@agentclientprotocol/sdk";
-import type { PromptAttachment } from "@veloom/shared/Types.js";
-import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
+import type { MessageRecord, PromptAttachment } from "@veloom/shared/Types.js";
+import { modelSupportsVision, resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import { nativeCaptureRead } from "./CoreCaptureVision.js";
 import { documentIdentity } from "@veloom/shared/DocumentReader.js";
 import {
@@ -19,7 +19,8 @@ import { isChatMention } from "./ChatMentionReferences.js";
 import { normalizeSupportedVisionMime } from "./ChatImageHistory.js";
 import { compileFileAttachmentForPrompt } from "./DocumentPromptCompiler.js";
 import { assemblePromptContentBlocks } from "./SessionAutoTitle.js";
-export { buildConversationHandoff } from "./DatabaseMessages.js";
+import { buildConversationHandoff } from "./ConversationHistory.js";
+export { buildConversationHandoff };
 import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
 
 export async function buildPromptBlocks(
@@ -32,6 +33,8 @@ export async function buildPromptBlocks(
     projectId?: string;
     loomInjection?: string | null;
     handoff?: string | null;
+    history?: MessageRecord[];
+    requireFullHistory?: boolean;
     signal?: AbortSignal;
     model?: string;
     authorizedLocalPaths?: Set<string>;
@@ -207,7 +210,7 @@ export async function buildPromptBlocks(
   }
   params.signal?.throwIfAborted();
   if (!params.matters && matters) await matters.assertCurrent();
-  return assemblePromptContentBlocks({
+  const assembled = assemblePromptContentBlocks({
     text:
       params.text.trim() ||
       (!imageBlocks.length && materials.length ? "请结合附带的参考内容进行说明与处理。" : ""),
@@ -216,4 +219,18 @@ export async function buildPromptBlocks(
     loomInjection: params.loomInjection,
     imageBlocks: [...materials, ...imageBlocks],
   });
+  if (params.history?.length) {
+    // The ACP protocol exposes no tokenizer. Reserve a conservative text budget
+    // for the actual prompt, images, tool definitions and output before adding history.
+    const currentCost = assembled.reduce(
+      (cost, block) => cost + (block.type === "text" ? block.text.length : 2048),
+      0
+    );
+    const budget = Math.min(24_000, resolveModelContextWindow(params.model) - currentCost - 8192);
+    const text = buildConversationHandoff(params.history, budget);
+    if (params.requireFullHistory && text !== buildConversationHandoff(params.history, Infinity))
+      throw new Error("当前资料挤占了历史空间，请改选本机摘录或减少附件。");
+    if (text) assembled.splice(1, 0, { type: "text", text });
+  }
+  return assembled;
 }

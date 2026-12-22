@@ -694,7 +694,7 @@ export async function prepareInteractiveProviderLaunch(
   const codexHomeKey = ctx.baseEnv.CODEX_HOME ? resolve(ctx.baseEnv.CODEX_HOME) : "";
   const projectKey = ctx.projectPath ? resolve(ctx.projectPath) : "";
   const extraDirsKey = (ctx.extraSearchDirs ?? []).join(",");
-  const cacheKey = `${ctx.provider.id}::${ctx.provider.cliPath ?? ""}::${ctx.provider.installDir ?? ""}::${homeKey}::${codexHomeKey}::${projectKey}::${extraDirsKey}::${fingerprint}`;
+  const cacheKey = `${JSON.stringify([ctx.provider.launchCommand, ctx.provider.launchArgs])}::${ctx.provider.id}::${ctx.provider.cliPath ?? ""}::${ctx.provider.installDir ?? ""}::${homeKey}::${codexHomeKey}::${projectKey}::${extraDirsKey}::${fingerprint}`;
 
   const cached = resolutionCacheByProvider.get(ctx.provider.id);
   if (cached && cached.cacheKey === cacheKey && cached.expiresAt > Date.now()) {

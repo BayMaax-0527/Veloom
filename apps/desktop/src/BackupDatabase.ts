@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { parseHistoryScope } from "./ConversationHistory.js";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { BackupConversationScope } from "@veloom/shared/Types.js";
@@ -123,7 +124,20 @@ export function exportDatabase(
         scope === "all"
           ? db.prepare("SELECT * FROM sessions").all()
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
-      tables.sessions = sessionRows.map((row) => serializeRow(row as Record<string, unknown>));
+      tables.sessions = sessionRows.map((row) => {
+        const saved = serializeRow(row as Record<string, unknown>);
+        const scope = parseHistoryScope(saved.history_scope_json);
+        if (scope) {
+          if (scope.summary) scope.summary.text = redactSensitiveText(scope.summary.text);
+          saved.history_scope_json = JSON.stringify({
+            ...scope,
+            recipient: "unverified",
+            salt: undefined,
+            stream: "offline",
+          });
+        }
+        return saved;
+      });
       if (present.has("messages") && tables.sessions.length > 0) {
         const msgRows = (
           scope === "all"
@@ -306,6 +320,28 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
   };
 }
 
+// A restore may merge two versions of the same timeline. Keep the narrower
+// range, drop stale account bindings and never resume a provider's old thread.
+function restoredHistoryScope(local: unknown, row: Row) {
+  const incoming = parseHistoryScope(row.history_scope_json);
+  const prior = parseHistoryScope(local);
+  const materials = { ...incoming?.materials };
+  for (const [id, indices] of Object.entries(prior?.materials ?? {})) {
+    materials[id] = materials[id]?.filter((index) => indices.includes(index)) ?? indices;
+  }
+  const exclude = [...new Set([...(prior?.exclude ?? []), ...(incoming?.exclude ?? [])])];
+  const sameRange = !prior || JSON.stringify(prior.exclude) === JSON.stringify(incoming?.exclude);
+  return JSON.stringify({
+    provider: String(row.provider_id),
+    model: typeof row.model_id === "string" ? row.model_id : null,
+    recipient: "unverified",
+    stream: randomUUID(),
+    materials,
+    exclude,
+    summary: sameRange ? incoming?.summary : undefined,
+  });
+}
+
 function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, dataRoot?: string): void {
   const rawTables = snapshot.tables;
   if (Object.keys(rawTables).some((name) => !names.includes(name)))
@@ -373,6 +409,12 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         }
       }
       let effectiveRow = row;
+      let restoredScope: string | undefined;
+      if (table === "sessions" && dataRoot) {
+        const local = db.prepare("SELECT history_scope_json FROM sessions WHERE id=?").get(decode(row.id));
+        restoredScope = restoredHistoryScope(local?.history_scope_json, row);
+        if (Object.hasOwn(row, "acp_session_id")) effectiveRow = { ...row, acp_session_id: null };
+      }
       if (table === "scheduled_tasks") {
         const decodedTaskId = decode(row.id);
         const local = (
@@ -414,6 +456,11 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
         }
       }
       insert.run(...columns.map((key) => decode(effectiveRow[key])));
+      if (restoredScope)
+        db.prepare("UPDATE sessions SET history_scope_json=?, acp_session_id=NULL WHERE id=?").run(
+          restoredScope,
+          decode(row.id)
+        );
     }
   }
   if (dataRoot && restoreNowIso) {

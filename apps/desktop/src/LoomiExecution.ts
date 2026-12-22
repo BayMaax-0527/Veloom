@@ -1,3 +1,4 @@
+import { checkTaskAccess } from "@veloom/shared/TaskAccess.js";
 import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
 import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
 import { recheckAnswer } from "./LoomiRecheck.js";
@@ -53,6 +54,8 @@ export function foregroundModels(access: Access): LiteView["models"] {
     e.models.map((m) => ({
       providerId: e.id,
       modelId: m,
+      modes: e.modes,
+      currentModeId: e.currentModeId,
       label: m === "default" ? e.label : e.label + " · " + m,
     }))
   );
@@ -67,9 +70,16 @@ export function foregroundModel(rt: MainRuntime, r: ChatInput, access: Access): 
   if (!engine && !r.providerId) return null;
   check(engine, "所选前台引擎不可用，请核对模型设置");
   const modelId = model === "default" && !isApiProviderId(providerId) ? null : model;
+  checkTaskAccess(r.access, providerId, modelId);
+  if (r.modeId)
+    check(
+      !isApiProviderId(providerId) && engine.modes?.some((m) => m.value === r.modeId),
+      "官方模式已变化，请重新选择"
+    );
   return {
     providerId,
     modelId,
+    ...(r.modeId ? { modeId: r.modeId } : {}),
     thoughtLevel:
       providerId === p.defaultProviderId && modelId === (p.defaultModelId ?? null)
         ? (p.defaultThoughtLevel ?? null)
@@ -245,6 +255,7 @@ export async function executeLoomi(
       const profile = selectedProfile;
       assertApiProfileCredentialsAvailable(profile, "chat");
       const modelId = model.modelId || profile.defaultModel || profile.models[0];
+      checkTaskAccess(r.access, model.providerId, modelId);
       const loomiWebScope = canonicalLoomiWebSearchScope(
         "loomi:chat",
         managed ? "loomi-managed" : project.id
@@ -280,6 +291,8 @@ export async function executeLoomi(
         providerId: model.providerId,
         modelId,
         profile,
+        foreground: true,
+        access: r.access,
         request: r.webSearch,
         localOnlyMaterial: isLocalOnlyProject,
         // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
@@ -287,8 +300,8 @@ export async function executeLoomi(
         displayCompliant: false,
         onGrounding: recordGrounding,
       });
-      if (r.webSearch?.enabled && !preparedWebSearch.plan.allowed && preparedWebSearch.plan.blockedReason) {
-        throw new Error(preparedWebSearch.plan.blockedReason);
+      if (preparedWebSearch.plan.forcedSearchModelWarning) {
+        throw new Error(preparedWebSearch.plan.forcedSearchModelWarning);
       }
       const blocks = await buildPromptBlocks(rt, {
         text: r.text,
@@ -305,7 +318,8 @@ export async function executeLoomi(
       const { toolset, systemParts } = await openDirectWorkspace({
         providerId: model.providerId,
         ...common,
-        approvalCacheKey: loomSessionKey,
+        approvalCacheKey: sessionId,
+        access: r.access,
         modelId,
         verify,
         turnWrittenFiles: written,
@@ -426,6 +440,7 @@ export async function executeLoomi(
         notices.push("总结未完成，已保留生成的成果");
       } finally {
         await toolset.dispose().catch(() => {});
+        rt.apiSessionApprovedPermissions?.delete(sessionId);
         touchLoomiApiScope(rt, loomSessionKey);
       }
     } else {

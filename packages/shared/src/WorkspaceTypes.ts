@@ -407,7 +407,21 @@ export interface GitDiffResult {
 export type TerminalEvent =
   { type: "data"; id: string; data: string } | { type: "exit"; id: string; exitCode: number };
 
+export type HistoryPreviewEvent = {
+  type: "history_preview";
+  sessionId: string;
+  requestId: string;
+  target: string;
+  source: string;
+  full: string;
+  retryText?: string;
+  summary: string;
+  limit: number;
+  current: string[];
+  materials: { id: string; name: string; selectable: boolean }[];
+};
 export type StreamEvent =
+  | HistoryPreviewEvent
   | { type: "turn_started"; sessionId: string; providerId: ProviderId; startedAt: number }
   | { type: "turn_stage"; sessionId: string; stage: TurnStage; label: string }
   | {

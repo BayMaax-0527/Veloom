@@ -50,12 +50,12 @@ npm run test:audit
 
 ## 2. 第二阶段（联网搜索与换模型重答）真密钥实网抽检
 
-按 [DesktopExperienceRoadmap.md](DesktopExperienceRoadmap.md) §8.2，在本地使用用户自有 API Key 抽检（自动化层已覆盖协议回放、SSRF/代理重定向拦截与组件交互）：
+按[联合执行记录](DialogExecutionPlan.md)验证。请使用合成公开查询和有权使用的账号。原生搜索协议单独测试，前台只向可在发送前核对参数的工具派发检索。
 
-- [ ] **OpenAI Responses / Chat Search**：配置真实 OpenAI Key，开启「本轮允许搜索」，验证 `/responses` `web_search` 与 Chat Search `url_citation` 引用跳转及美元计费入账；关闭搜索确认零搜索调用。
-- [ ] **Gemini `googleSearch`**：配置真实 Gemini Key，开启搜索后验证 `groundingMetadata` 引用展示与 Google Search Suggestions 芯片渲染（刷新/重启后不落盘）。
-- [ ] **Perplexity `sonar`**：配置真实 Perplexity Key，验证开启与关闭（`disable_search: true`）两种状态下是否分别返回/屏蔽联网引用。
-- [ ] **宿主搜索服务（Brave / Tavily / Exa / SearXNG / DuckDuckGo 免密钥）**：在「设置 → 数据与环境 → 网络与环境」填入真实 Key 点击「测试搜索」，并在常规对话与 Loomi 中实测逐次确认 / 本会话允许 / 撤回许可。
+- [ ] **普通对话、快捷输入与 Loomi** 在同一服务上重复测试「请求批准」「帮我批准」「完全访问权限」。以消息中明确给出的公开查询为例，比较审批卡和实际服务收件次数。拒绝、仅本机和撤销后都应为零。核对引用、计费和普通聊天零查询。
+- [ ] **宿主与 MCP** 抽检已配置的 Brave、Tavily、Exa、SearXNG、DuckDuckGo 和搜索 MCP。确认卡展示实际查询词或完整参数，搜索 MCP 不再出现第二张通用卡。拒绝时不自动换服务。
+- [ ] **原生协议** 单独验证 OpenAI Responses / Chat Search 引用和用量、Gemini `groundingMetadata` 与建议芯片不落盘、Perplexity `disable_search: true`。前台不启用无法事前核对查询的原生搜索。强制搜索无法关闭时应在发送前拦截。
+- [ ] **接续和隔离** 用已登录的 Gemini 和 Codex 分别执行完整承接、摘录和独立开始。重启后比对 Veloom 时间线、官方客户端会话列表和本地索引。不要修改旧会话。
 - [ ] **B3-03 换模型分支重答实网抽检**：在同一问题下从模型 A 切换为模型 B「在新分支回答（推荐）」，确认双向跳转条、原分支保留与新分支首轮回答正常。
 
 ---

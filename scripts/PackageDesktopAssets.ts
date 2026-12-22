@@ -319,7 +319,14 @@ export function checkContent(file: string, data: string) {
 export async function desktopAssets(root: string) {
   const { modules, packages } = await nodeFiles(root);
   const ui = uiFiles((path) => readFileSync(requireFile(root, path), "utf8"));
-  const files = [...desktopEntries, ...ui, ...icons, ...bundledPlugins, ...modules].sort();
+  const files = [
+    ...desktopEntries,
+    "dist/desktop/CodexEphemeral.mjs",
+    ...ui,
+    ...icons,
+    ...bundledPlugins,
+    ...modules,
+  ].sort();
   for (const file of files) requireFile(root, file);
   return { files, packages: packages.size, ui: ui.length };
 }

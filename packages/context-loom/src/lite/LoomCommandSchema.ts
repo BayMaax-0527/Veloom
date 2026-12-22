@@ -1,3 +1,4 @@
+import { taskAccessSchema } from "@veloom/shared/TaskAccess.js";
 import { z } from "zod";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 
@@ -50,6 +51,8 @@ export const popupForegroundOptions = z.strictObject({
   providerId: token.optional(),
   modelId: token.optional(),
   attachments: z.array(foregroundAttachmentSchema).optional(),
+  access: taskAccessSchema.optional(),
+  modeId: token.optional(),
   webSearch: webSearchTurnRequestSchema.optional(),
 });
 

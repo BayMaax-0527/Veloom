@@ -764,7 +764,6 @@ export function ProactiveAgentView(props: LoomiProps) {
         readsRecords={snapshot?.options.selection.captures}
         models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
-        onOpenWebSearchSettings={() => onSettings("webSearch")}
       />
       <LoomiExportDialog
         scope={exportTarget?.scope ?? null}

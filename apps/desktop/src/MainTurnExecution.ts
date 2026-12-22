@@ -1,3 +1,5 @@
+import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
+import { saveTurnAssistant } from "./ChatTurnPersistence.js";
 import {
   extractApiProfileId,
   isApiProviderId,
@@ -26,28 +28,16 @@ import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } 
 import { bindMatterDestination, type MatterDestination, prepareChatMatters } from "./ChatMatterReferences.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
+import { captureApiRecipient } from "./ChatRecipient.js";
+import { prepareHandoff } from "./ChatHandoff.js";
+import { scopedHistory, appendCancelledNoticeBlock } from "./ConversationHistory.js";
 import type { MessageInput } from "./Database.js";
-import { CANCELLED_ASSISTANT_NOTICE_TITLE, FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
+import { FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { apiPrompt, executeDirect, executeNative, openDirectWorkspace } from "./SharedTurn.js";
 
-function appendCancelledNoticeBlock(blocks: TimelineBlock[]): TimelineBlock[] {
-  if (blocks.some((b) => b.type === "notice" && b.title === CANCELLED_ASSISTANT_NOTICE_TITLE)) {
-    return blocks;
-  }
-  return [
-    ...blocks,
-    {
-      id: "notice-cancelled",
-      type: "notice",
-      severity: "info",
-      title: CANCELLED_ASSISTANT_NOTICE_TITLE,
-      description: "该回复在生成中途被停止，内容可能不完整。",
-    },
-  ];
-}
 import { notifyCompletedReply } from "./LoomNotification.js";
 
 import { scopedTools } from "./LiteTools.js";
@@ -93,7 +83,8 @@ export async function executeChatTurn(
   attachments?: PromptAttachment[],
   retry?: RetryTurn,
   expected?: MatterTurnTarget,
-  webSearchRequest?: WebSearchTurnRequest
+  webSearchRequest?: WebSearchTurnRequest,
+  access?: TaskAccess
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
   const controller = new AbortController();
@@ -103,6 +94,10 @@ export async function executeChatTurn(
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
+    const priorScope = rt.db.historyScope?.(sessionId);
+    const model = rt.db.getSession(sessionId)?.modelId;
+    if (priorScope && model && priorScope.model !== model && rt.liveSessions.has(sessionId))
+      await closeLiveSession(rt, sessionId);
     const supplied = retry
       ? rt.db.getMessageAttachmentsForPrompt(retry.messages[retry.fromIndex])
       : Array.isArray(attachments)
@@ -121,8 +116,12 @@ export async function executeChatTurn(
     const destination = handles.some((item) => item.kind === "loom_note")
       ? await bindMatterDestination(rt, sessionId, Boolean(retry), expected, retry?.targetOverride)
       : undefined;
-    if (!destination) await rt.sessionConfigUpdates.get(sessionId)?.catch(() => undefined);
-    if (retry) await closeLiveSession(rt, sessionId);
+    if (!destination) await rt.sessionConfigUpdates.get(sessionId);
+    if (retry) {
+      rt.apiSessionApprovedPermissions?.delete(sessionId);
+      rt.webSearchGrants?.revokeSession(sessionId);
+      await closeLiveSession(rt, sessionId);
+    }
     controller.signal.throwIfAborted();
     const result = await executeReservedChatTurn(
       rt,
@@ -132,7 +131,8 @@ export async function executeChatTurn(
       controller.signal,
       retry,
       destination,
-      webSearchRequest
+      webSearchRequest,
+      access
     );
     succeeded = result.ok;
     turnOutcome =
@@ -148,14 +148,15 @@ export async function executeChatTurn(
   } finally {
     try {
       clearTurnPermissions(rt, sessionId);
-      if (!succeeded || forceCloseLiveSession) await closeLiveSession(rt, sessionId);
+      if (!succeeded || turnOutcome === "cancelled" || forceCloseLiveSession)
+        await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
       rt.onComputerUseTurnEnded?.(sessionId);
       sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
     if (shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
-      void compactSessionHistory(rt, sessionId)
+      void compactSessionHistory(rt, sessionId, { automatic: true })
         .then((compRes) => {
           if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
         })
@@ -172,7 +173,8 @@ async function executeReservedChatTurn(
   signal: AbortSignal,
   retry?: RetryTurn,
   destination?: MatterDestination,
-  webSearchRequest?: WebSearchTurnRequest
+  webSearchRequest?: WebSearchTurnRequest,
+  access?: TaskAccess
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -197,14 +199,50 @@ async function executeReservedChatTurn(
         modeId: retry.targetOverride.modeId ?? null,
       }
     : baseSess;
+  checkTaskAccess(access, sess.providerId, sess.modelId);
   const project = rt.db.getProject(sess.projectId);
   if (!project) return { ok: false, error: "关联项目不存在" };
 
   const brief = hasBrief(handles);
-  const prior = brief ? [] : retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);
-  const hasPriorAttachments = prior.some(
-    (msg) => (rt.db.getMessageAttachmentsForPrompt(msg)?.length ?? 0) > 0
+  const raw = retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);
+  if (!brief && (raw.length || access || retry) && !destination) {
+    destination = await bindMatterDestination(
+      rt,
+      sessionId,
+      Boolean(retry),
+      undefined,
+      retry?.targetOverride
+    );
+    const pinned = destination.session();
+    if (
+      pinned.providerId !== sess.providerId ||
+      pinned.modelId !== sess.modelId ||
+      pinned.projectId !== sess.projectId
+    )
+      throw new Error("对话接收方已变更，请重新发送。");
+  }
+  const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
+  const profile =
+    profileId === null
+      ? null
+      : (destination?.profile ??
+        (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
+  if (profile)
+    checkTaskAccess(access, sess.providerId, sess.modelId || profile.defaultModel || profile.models[0]);
+  const handoff = await prepareHandoff(
+    rt,
+    sess,
+    profile,
+    raw,
+    handles,
+    trimmed,
+    signal,
+    brief,
+    retry?.messages[retry.fromIndex]
   );
+  const prior = handoff.prior;
+  if (handoff.notice) await destination?.assertCurrent();
+  const hasPriorAttachments = prior.some((m) => m.attachments?.length);
   const imageAccess = {
     projectRoot: project.path,
     signal,
@@ -250,12 +288,12 @@ async function executeReservedChatTurn(
   };
   collectAuthorizedPaths(safeAttachments);
   for (const msg of prior) {
-    collectAuthorizedPaths(rt.db.getMessageAttachmentsForPrompt(msg));
+    collectAuthorizedPaths(handoff.attachments(msg));
   }
   const documentScopes = await bindDocumentScopes(
     safeAttachments,
     imageAccess,
-    prior.flatMap((m) => rt.db.getMessageAttachmentsForPrompt(m) ?? [])
+    prior.flatMap((m) => handoff.attachments(m) ?? [])
   );
   // Display the verified disclosure warning after reopening, even if the model omits it.
   // The renderer cannot clear it. Keep the original text, scope and titles out of history.
@@ -288,12 +326,6 @@ async function executeReservedChatTurn(
       void rt.loomCore?.sourceChanged?.("chat", sessionId);
     }
   };
-  const profileId = isApiProviderId(sess.providerId) ? extractApiProfileId(sess.providerId) : null;
-  const profile =
-    profileId === null
-      ? null
-      : (destination?.profile ??
-        (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   let blocks: TimelineBlock[] = [];
   let accToolSearchCount = 0;
   let accNativeSearchCount = 0;
@@ -312,8 +344,14 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           modelId: sess.modelId,
           profile,
+          foreground: true,
+          access,
           request: webSearchRequest,
-          resolveLocalOnlyMaterial: () => hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments),
+          resolveLocalOnlyMaterial: () =>
+            hasLocalOnlyTurnMaterial(rt, project.id, [
+              ...safeAttachments,
+              ...prior.flatMap((m) => m.attachments ?? []),
+            ]),
           displayCompliant: true,
           onGrounding: (grounding) => {
             if (grounding.channelKind === "native") {
@@ -328,18 +366,16 @@ async function executeReservedChatTurn(
           },
         })
       : null;
-  if (
-    webSearchRequest?.enabled &&
-    preparedWebSearch &&
-    !preparedWebSearch.plan.allowed &&
-    preparedWebSearch.plan.blockedReason
-  ) {
-    return { ok: false, error: preparedWebSearch.plan.blockedReason, outcome: "error" };
+  if (destination?.profile) await destination.assertCurrent();
+  if (preparedWebSearch?.plan.forcedSearchModelWarning && !preparedWebSearch.nativeSearchOptions().enabled) {
+    return { ok: false, error: preparedWebSearch.plan.forcedSearchModelWarning, outcome: "error" };
   }
 
   if (!retry) {
     const savedInput = rt.db.addMessage(user);
     savedUserMessageId = savedInput.id;
+    // A stopped or failed turn must never reopen history the user has excluded.
+    if (handoff.notice && handoff.restrictsHistory) handoff.commit();
     if (!brief && sess.loomReferenceEnabled) rt.loomCore?.conversationSaved?.(sessionId, savedInput.id);
     const updatedSession = rt.db.updateSessionTitleIfDefault(sessionId, fallbackTitle);
     if (updatedSession) {
@@ -349,47 +385,19 @@ async function executeReservedChatTurn(
     savedUserMessageId = retry.messages[retry.fromIndex]?.id ?? null;
   }
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
-    if (!retry) return rt.db.addMessage(assistant);
-    if (retry.appendToExistingAnchor) {
-      if (signal.aborted || stopReason === "cancelled") {
-        throw new Error("已停止生成，可在当前分支直接重试");
-      }
-      if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
-        throw new Error("此次分支重答没有有效回复");
-      }
-      if (savedUserMessageId) {
-        rt.db.markMessageBlocks(savedUserMessageId, []);
-      }
-      const saved = rt.db.addMessage(assistant);
-      if (acpSessionId) rt.db.updateSessionAcpId(sessionId, acpSessionId);
-      return saved;
-    }
-    if (signal.aborted || stopReason === "cancelled") throw new Error("已停止重新生成，原对话仍可继续使用");
-    if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
-      throw new Error("此次重新生成没有有效回复");
-    }
-    const saved = rt.db.replaceTurnFrom({
-      expectedIds: retry.messages.map((message) => message.id),
-      fromIndex: retry.fromIndex,
-      expectedProviderId: originalProviderId,
-      nextSessionConfig: retry.targetOverride
-        ? {
-            providerId: retry.targetOverride.providerId,
-            modelId: retry.targetOverride.modelId,
-            thoughtLevel: retry.targetOverride.thoughtLevel ?? null,
-            modeId: retry.targetOverride.modeId ?? null,
-          }
-        : undefined,
+    if (handoff.notice) assistant.blocks = [handoff.notice, ...(assistant.blocks ?? [])];
+    return saveTurnAssistant(
+      rt,
+      sessionId,
+      signal,
       user,
+      savedUserMessageId,
+      retry,
+      originalProviderId,
       assistant,
-      acpSessionId,
-      onBackupSessionCreated: retry.onBackupSessionCreated,
-    });
-    if (retry.targetOverride) {
-      const updated = rt.db.getSession(sessionId);
-      if (updated) sendEvent(rt, { type: "session_updated", sessionId, session: updated });
-    }
-    return saved;
+      stopReason,
+      acpSessionId
+    );
   }
   const turnStartedAt = Date.now();
   sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
@@ -455,6 +463,8 @@ async function executeReservedChatTurn(
           documentScopes,
           turnWrittenFiles,
           webSearch: preparedWebSearch?.workspaceBinding,
+          access,
+          verify: destination?.assertCurrent,
           loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
         });
         toolset = workspace.toolset;
@@ -481,12 +491,7 @@ async function executeReservedChatTurn(
 
       const history = brief
         ? []
-        : await buildApiChatHistory(
-            prior,
-            (msg) => rt.db.getMessageAttachmentsForPrompt(msg),
-            imageAccess,
-            resolveMentions
-          );
+        : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions);
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,
@@ -535,9 +540,10 @@ async function executeReservedChatTurn(
         },
       };
 
+      const confirmRecipient = captureApiRecipient(rt, sess, profile);
       const executeDirectTurn = (turnMessages: typeof history) =>
         executeDirect(rt, sess, profile, {
-          chatSessionKey: sessionId,
+          chatSessionKey: handoff.stream,
           systemPrompt: systemParts.join("\n\n"),
           messages: turnMessages,
           tools: toolset?.tools,
@@ -547,7 +553,9 @@ async function executeReservedChatTurn(
           ),
           brief,
           signal,
-          fetchImpl: matters ? matters.guard(electronFetch) : electronFetch,
+          fetchImpl: matters
+            ? matters.guard(electronFetch)
+            : (destination?.guard(electronFetch) ?? electronFetch),
           callbacks: turnCallbacks,
         });
 
@@ -558,7 +566,14 @@ async function executeReservedChatTurn(
         const hasModelOutput = blocks.some(
           (b) => b.type === "text" || b.type === "thought" || b.type === "tool"
         );
-        if (!isContextOverflowError(turnErr) || hasModelOutput || signal.aborted || prior.length < 2) {
+        if (
+          rt.cachedPreferences.agent?.autoCompactEnabled === false ||
+          handoff.notice ||
+          !isContextOverflowError(turnErr) ||
+          hasModelOutput ||
+          signal.aborted ||
+          prior.length < 2
+        ) {
           throw turnErr;
         }
         sendEvent(rt, {
@@ -580,7 +595,7 @@ async function executeReservedChatTurn(
           if (compacted.ok) {
             sendEvent(rt, { type: "session_compacted", sessionId });
             const latestList = rt.db.listMessages(sessionId);
-            compactedPrior = latestList.slice(0, -1);
+            compactedPrior = scopedHistory(latestList.slice(0, -1), rt.db.historyScope?.(sessionId));
             compactDetail = `已自动压缩较早的 ${compacted.compactedCount} 条消息以适配模型上下文窗口`;
           }
         }
@@ -595,13 +610,12 @@ async function executeReservedChatTurn(
 
         const reducedHistory = await buildApiChatHistory(
           compactedPrior,
-          (msg) => rt.db.getMessageAttachmentsForPrompt(msg),
+          (msg) => handoff.attachments(msg),
           imageAccess,
           resolveMentions,
           {
             maxMessages: 10,
             maxTotalChars: 20_000,
-            maxMessageChars: 4_500,
             maxOlderRefChars: 1_200,
           }
         );
@@ -644,6 +658,7 @@ async function executeReservedChatTurn(
         recordDirectUsage();
         if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
         const cancelledBlocks = appendCancelledNoticeBlock(persistedBlocks);
+        handoff.commit();
         const savedCancelled = rt.db.addMessage({
           sessionId,
           role: "assistant",
@@ -674,6 +689,8 @@ async function executeReservedChatTurn(
         },
         result.stopReason
       );
+      handoff.commit();
+      if (!brief) confirmRecipient();
       recordDirectUsage();
       sendEvent(rt, {
         type: "turn_completed",
@@ -824,6 +841,7 @@ async function executeReservedChatTurn(
       safeAttachments,
       matters,
       prior,
+      requireFullHistory: !!handoff.notice,
       verifyAcp,
     });
     const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
@@ -832,6 +850,7 @@ async function executeReservedChatTurn(
     if (wasCancelled) {
       if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
       const cancelledBlocks = appendCancelledNoticeBlock(blocks);
+      if (entry.handoffInjected) handoff.commit();
       const savedCancelled = rt.db.addMessage({
         sessionId,
         role: "assistant",
@@ -858,6 +877,7 @@ async function executeReservedChatTurn(
       result.stopReason,
       entry.client.sessionId ?? undefined
     );
+    if (entry.handoffInjected) handoff.commit();
     try {
       const extracted = extractAcpPromptUsage(result, entry.lastTurnUsage);
       rt.db.recordUsageEvent({

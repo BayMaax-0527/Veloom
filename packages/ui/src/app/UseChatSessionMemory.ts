@@ -114,8 +114,19 @@ type FollowUp = QueuedFollowUpItem & {
   projectId: string;
   expected?: MatterTurnTarget;
   configuredModel?: string | null;
+  route?: string;
+  task?: import("@veloom/shared/TaskAccess.js").TaskAccess;
 };
 function sendQueued(sessionId: string, item: FollowUp) {
+  if (item.task)
+    return window.veloom.chat.send(
+      sessionId,
+      item.text.trim(),
+      item.attachments,
+      item.expected,
+      undefined,
+      item.task
+    );
   return item.expected
     ? window.veloom.chat.send(sessionId, item.text.trim(), item.attachments, item.expected)
     : window.veloom.chat.send(sessionId, item.text.trim(), item.attachments);
@@ -132,6 +143,7 @@ function pause(item: FollowUp): FollowUp {
 }
 
 export interface UseChatSessionMemoryParams {
+  task?: import("@veloom/shared/TaskAccess.js").TaskAccess;
   activeProjectId: string | null;
   activeSessionId: string | null;
   activeSession: SessionRecord | null;
@@ -148,6 +160,7 @@ export interface UseChatSessionMemoryParams {
 const nextId = () => `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
 export function useChatSessionMemory({
+  task,
   activeProjectId,
   activeSessionId,
   activeSession,
@@ -194,6 +207,18 @@ export function useChatSessionMemory({
       const session = sessions.find((s) => s.id === id);
       const next = items.map((item) => {
         const { expected } = item;
+        if (
+          item.route &&
+          (!session ||
+            item.route !==
+              JSON.stringify([
+                session.projectId,
+                session.providerId,
+                session.modelId,
+                access.instances?.[session.providerId],
+              ]))
+        )
+          return pause(item);
         if (!expected) return item;
         if (
           expected.scopeRevision !== access.revision ||
@@ -340,6 +365,18 @@ export function useChatSessionMemory({
       id: nextId(),
       projectId: activeProjectId,
       text,
+      route: JSON.stringify([
+        owner.projectId,
+        owner.providerId,
+        owner.modelId,
+        access.instances?.[owner.providerId],
+      ]),
+      task:
+        task?.providerId.startsWith("api:") && task.providerId === owner.providerId
+          ? task.preset === "full"
+            ? { ...task, preset: "ask" }
+            : task
+          : undefined,
       suggested: Boolean(matterSuggestion),
       attachments: attachments.map(matterAttachmentHandle),
     };
@@ -370,6 +407,7 @@ export function useChatSessionMemory({
     activeSessionId,
     activeSession,
     visibleModelId,
+    task,
     access,
     key,
     attachments,

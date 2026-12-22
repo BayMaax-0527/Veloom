@@ -198,12 +198,9 @@ export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string)
   const config = entry.configState;
   if (config.modeSource === "config_option" && config.modeConfigId) {
     const response = await entry.client.setConfigOption(config.modeConfigId, desiredMode);
-    entry.configState = extractProviderConfigState(
-      entry.providerId,
-      response.configOptions,
-      undefined,
-      config
-    );
+    const applied = extractProviderConfigState(entry.providerId, response.configOptions, undefined, config);
+    if (applied.currentModeId !== desiredMode) throw new Error("引擎未确认所选授权模式，请重新选择。");
+    entry.configState = applied;
   } else if (config.modeSource === "session_mode") {
     await entry.client.setMode(desiredMode);
     entry.configState = { ...entry.configState, currentModeId: desiredMode };

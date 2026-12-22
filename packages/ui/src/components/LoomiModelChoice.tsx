@@ -1,3 +1,6 @@
+import { useLocale } from "../app/UseLocale.js";
+import { TaskAccessMenu, useTaskAccess, taskLabel, type TaskMenu } from "./TaskAccessMenu.js";
+import { modelDisplayName } from "./ModelDisplay.js";
 import type React from "react";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import { Check, ChevronRight, Cpu, Pin, RotateCcw, Search, X } from "lucide-react";
@@ -12,7 +15,7 @@ import styles from "./LoomiComposer.module.css";
 
 type Model = NonNullable<LiteView["models"]>[number];
 type Choice = Pick<Model, "providerId" | "modelId">;
-type SubmenuKey = "provider" | "model";
+type SubmenuKey = "provider" | "model" | "mode";
 
 interface ParsedModelEntry {
   providerId: string;
@@ -46,19 +49,11 @@ function parseModelEntry(model: Model): ParsedModelEntry {
   const sepIdx = model.label.indexOf(" · ");
   const providerLabel = sepIdx > 0 ? model.label.slice(0, sepIdx).trim() : model.label.trim();
   const rawSuffix = sepIdx > 0 ? model.label.slice(sepIdx + 3).trim() : "";
-  let modelName = rawSuffix || (model.modelId && model.modelId !== "default" ? model.modelId : "默认模型");
-
-  // Strip redundant "<provider>/" prefix (e.g. "opencode/deepseek-v4.1-flash" under OpenCode).
-  const slashIdx = modelName.indexOf("/");
-  if (slashIdx > 0) {
-    const prefix = modelName.slice(0, slashIdx).toLowerCase();
-    if (prefix === model.providerId.toLowerCase() || prefix === providerLabel.toLowerCase()) {
-      modelName = modelName.slice(slashIdx + 1) || modelName;
-    }
-  }
-  if (!rawSuffix && model.modelId && model.modelId !== "default") {
-    modelName = model.label.trim();
-  }
+  // Legacy entries can have just a model label, without the provider separator.
+  const modelName =
+    sepIdx < 0 && model.modelId && model.modelId !== "default"
+      ? model.label.trim() || model.modelId
+      : modelDisplayName(model.providerId, providerLabel, rawSuffix || model.modelId) || "默认模型";
   return {
     providerId: model.providerId,
     providerLabel,
@@ -88,6 +83,8 @@ function groupModelsByProvider(models: LiteView["models"]): ProviderGroup[] {
 }
 
 interface LoomiModelPopoverProps {
+  access: TaskMenu;
+  official?: Model;
   models: LiteView["models"];
   busy: boolean;
   loomiName: string;
@@ -101,6 +98,8 @@ interface LoomiModelPopoverProps {
 }
 
 function LoomiModelPopover({
+  access,
+  official,
   models,
   busy,
   loomiName,
@@ -112,6 +111,7 @@ function LoomiModelPopover({
   onSelectOnce,
   onPin,
 }: LoomiModelPopoverProps) {
+  const en = useLocale().startsWith("en");
   const [open, setOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const submenu = useHoverSubmenuController<SubmenuKey>(140);
@@ -120,6 +120,7 @@ function LoomiModelPopover({
   const rowRefs = useRef<Record<SubmenuKey, HTMLButtonElement | null>>({
     provider: null,
     model: null,
+    mode: null,
   });
   const searchRef = useRef<HTMLInputElement | null>(null);
   const menuGroupId = `loomi-engine-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -176,6 +177,7 @@ function LoomiModelPopover({
         e.preventDefault();
         e.stopPropagation();
         if (submenu.activeKey !== null) {
+          rowRefs.current[submenu.activeKey]?.focus();
           closeSubmenuImmediate();
           setModelQuery("");
         } else {
@@ -220,6 +222,14 @@ function LoomiModelPopover({
 
   function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey) {
     if (e.key === "ArrowRight") {
+      if (key === "mode")
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLButtonElement>(
+              `[data-vl-submenu-group="${menuGroupId}"] button[role="menuitemradio"]`
+            )
+            ?.focus()
+        );
       e.preventDefault();
       if (key === "model") setModelQuery("");
       submenu.openSubmenu(key);
@@ -229,6 +239,7 @@ function LoomiModelPopover({
     }
   }
 
+  const api = access.value.providerId.startsWith("api:");
   const providerCellValue = activeGroup?.label ?? (choice ? "所选不可用" : "跟随常规对话");
   const modelCellValue = currentEntry?.modelName ?? (choice ? "所选不可用" : "默认模型");
   const activeSubmenu = submenu.activeKey;
@@ -294,7 +305,7 @@ function LoomiModelPopover({
               onClick={() => handleToggleRow("provider")}
               onKeyDown={(e) => handleRowKeyDown(e, "provider")}
             >
-              <span className="ec-engine-cell-label">供应商</span>
+              <span className="ec-engine-cell-label">{en ? "Provider" : "供应商"}</span>
               <span className="ec-engine-cell-value ec-engine-cell-brand">
                 {activeGroup && (
                   <ProviderBrandIcon
@@ -326,8 +337,31 @@ function LoomiModelPopover({
               onClick={() => handleToggleRow("model")}
               onKeyDown={(e) => handleRowKeyDown(e, "model")}
             >
-              <span className="ec-engine-cell-label">模型</span>
+              <span className="ec-engine-cell-label">{en ? "Model" : "模型"}</span>
               <span className="ec-engine-cell-value">{modelCellValue}</span>
+              <ChevronRight size={13} className="ec-engine-cell-chevron" />
+            </button>
+
+            <button
+              ref={(el) => {
+                rowRefs.current.mode = el;
+              }}
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={activeSubmenu === "mode"}
+              className={`ec-engine-cell${activeSubmenu === "mode" ? " is-submenu-open" : ""}`}
+              onMouseEnter={() => handleHoverRow("mode")}
+              onClick={() => handleToggleRow("mode")}
+              onKeyDown={(e) => handleRowKeyDown(e, "mode")}
+            >
+              <span className="ec-engine-cell-label">{en ? "Permissions" : "授权模式"}</span>
+              <span className="ec-engine-cell-value">
+                {api
+                  ? taskLabel(access, en)
+                  : (official?.modes?.find((m) => m.value === (access.modeId ?? official?.currentModeId))
+                      ?.name ?? (en ? "CLI default" : "跟随引擎"))}
+              </span>
               <ChevronRight size={13} className="ec-engine-cell-chevron" />
             </button>
 
@@ -375,7 +409,13 @@ function LoomiModelPopover({
         anchorEl={activeSubmenu ? rowRefs.current[activeSubmenu] : null}
         parentEl={rootMenuRef.current}
         groupId={menuGroupId}
-        ariaLabel={activeSubmenu === "provider" ? "选择供应商" : `${providerCellValue} · 选择模型`}
+        ariaLabel={
+          activeSubmenu === "mode"
+            ? "授权模式"
+            : activeSubmenu === "provider"
+              ? "选择供应商"
+              : `${providerCellValue} · 选择模型`
+        }
         className="ec-engine-flyout"
         onMouseEnter={submenu.cancelClose}
         onMouseLeave={submenu.scheduleClose}
@@ -418,6 +458,37 @@ function LoomiModelPopover({
           </div>
         )}
 
+        {activeSubmenu === "mode" && (
+          <div className="ec-engine-pane">
+            <div className="ec-engine-scroll">
+              {api ? (
+                <TaskAccessMenu menu={access} close={submenu.closeSubmenuImmediate} />
+              ) : official?.modes?.length ? (
+                official.modes.map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={(access.modeId ?? official.currentModeId) === m.value}
+                    className="ec-engine-option"
+                    title={m.description || m.name}
+                    onClick={() => {
+                      access.setMode(m.value);
+                      submenu.closeSubmenuImmediate();
+                    }}
+                  >
+                    <span className="ec-engine-option-copy">{m.name}</span>
+                    {(access.modeId ?? official.currentModeId) === m.value && <Check size={14} />}
+                  </button>
+                ))
+              ) : (
+                <div className="ec-engine-empty">
+                  {en ? "The CLI manages permissions and network access." : "跟随引擎，内部联网由 CLI 管理"}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         {activeSubmenu === "model" && (
           <div className="ec-engine-pane">
             {showModelSearch && (
@@ -501,7 +572,19 @@ function LoomiModelPopover({
         disabled={busy}
         onClick={toggleMenu}
       >
-        <Cpu size={16} />
+        {activeGroup && current ? (
+          <ProviderBrandIcon
+            provider={{
+              id: activeGroup.id,
+              label: activeGroup.label,
+              kind: activeGroup.isApi ? "api" : "acp",
+            }}
+            modelId={current.modelId}
+            size={16}
+          />
+        ) : (
+          <Cpu size={16} />
+        )}
       </button>
     </div>
   );
@@ -511,7 +594,10 @@ export function useLoomiModel(
   models: LiteView["models"],
   busy: boolean,
   onError: (message: string) => void,
-  loomiName = "Loomi"
+  loomiName = "Loomi",
+  defaultProvider?: string | null,
+  defaultModel?: string | null,
+  projectId?: string | null
 ) {
   const [saved, setSaved] = useState(savedChoice);
   const [once, setOnce] = useState<Choice | null>();
@@ -519,6 +605,14 @@ export function useLoomiModel(
   const matches = (model: Model) =>
     model.providerId === choice?.providerId && model.modelId === choice.modelId;
   const current = models?.find(matches);
+  const provider = choice?.providerId || defaultProvider || "";
+  const access = useTaskAccess("loomi", provider, choice?.modelId ?? defaultModel ?? null, projectId);
+  const official = current ?? models?.find((m) => m.providerId === provider);
+  const permission = provider.startsWith("api:")
+    ? { access: access.value }
+    : access.modeId
+      ? { providerId: provider, modelId: choice?.modelId ?? defaultModel ?? undefined, modeId: access.modeId }
+      : {};
   const missing = Boolean(choice && models && !current);
   useEffect(() => {
     function sync(event: StorageEvent) {
@@ -542,6 +636,8 @@ export function useLoomiModel(
   const menu =
     models?.length || choice || saved ? (
       <LoomiModelPopover
+        access={access}
+        official={official}
         models={models}
         busy={busy}
         loomiName={loomiName}
@@ -554,5 +650,13 @@ export function useLoomiModel(
         onPin={pin}
       />
     ) : null;
-  return { menu, choice, hint: choice || saved ? hint : undefined, missing, reset: () => setOnce(undefined) };
+  return {
+    menu,
+    permission,
+    choice,
+    hint: choice || saved ? hint : undefined,
+    missing,
+    consumeAccess: access.consume,
+    reset: () => setOnce(undefined),
+  };
 }

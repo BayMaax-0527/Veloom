@@ -1,163 +1,10 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import test, { type TestContext } from "node:test";
 import type { MatterTurnTarget } from "../packages/shared/src/MatterAttachment.js";
-import type { ApiProviderProfile, PromptAttachment, MessageRecord } from "../packages/shared/src/Types.js";
-import { VeloomDatabase } from "../apps/desktop/src/Database.js";
+import type { PromptAttachment } from "../packages/shared/src/Types.js";
 import { libraryAttachment } from "../packages/shared/src/LibraryAccess.js";
 import { accessSample, rosterQuestion } from "./fixtures/LibraryAccessSample.js";
-
-// Keep production turn assembly, scope reads, provider selection, retries and SQLite. Replace every
-// external side effect, including ACP launch, model transport, skills and workspace discovery.
-const fixture =
-  "data:text/javascript," +
-  encodeURIComponent(`
-    export const transport = {};
-    export const electronFetch = (...args) => transport.send(...args);
-    export const no = () => {}, clearTurnPermissions = no, emitStage = no, assertInsideProject = no,
-      markAppWritten = no, showDesktopNotification = no, syncNewDraftsFromDisk = no,
-      sendAppNavigate = no, requestDirectPermission = no;
-    export const sendEvent = (rt, event) => rt.events.push(event.type);
-    export const closeLiveSession = async (rt, id) => {
-      rt.liveSessions.delete(id);
-      transport.afterClose?.();
-    };
-    export const loadSkillContext = async () => {
-      transport.loadSkills?.();
-      return { skills: [], prompt: "" };
-    };
-    export const buildApiWorkspaceToolset = async () => {
-      transport.buildTools?.();
-      return {tools: [], executeTool: no, dispose: async () => {}, mcpWarnings: []};
-    };
-    export const compactSessionHistory = async () => ({ ok: false, compactedCount: 0 });
-    export const ensureLiveSession = async (rt, id) => {
-      const entry = rt.launch();
-      rt.liveSessions.set(id, entry);
-      return entry;
-    };
-    export const extractAcpPromptUsage = () => ({});
-`);
-const mocks = new Set([
-  "./MainRuntime.js",
-  "./MainWindow.js",
-  "./MainAcpSession.js",
-  "./SkillContext.js",
-  "./WorkspaceTools.js",
-  "./SettingsSystemIpc.js",
-]);
-const hooks = registerHooks({
-  resolve(name, context, next) {
-    return mocks.has(name) ? { url: fixture, shortCircuit: true } : next(name, context);
-  },
-});
-const { executeChatTurn } = await import("../apps/desktop/src/MainTurnExecution.js").finally(() =>
-  hooks.deregister()
-);
-const { transport } = (await import(fixture)) as {
-  transport: {
-    send: typeof fetch;
-    loadSkills?: () => void;
-    buildTools?: () => void;
-    afterClose?: () => void;
-  };
-};
-
-const note: PromptAttachment = { id: "loom2:one", kind: "loom_note", name: "脉络事项" };
-const completion = () =>
-  new Response('data: {"choices":[{"delta":{"content":"完成"}}]}\n\ndata: [DONE]\n\n', {
-    headers: { "content-type": "text/event-stream" },
-  });
-
-function setup(t: TestContext, useAcp = false, modelId: string | null = "chosen") {
-  const db = new VeloomDatabase(":memory:");
-  t.after(() => db.close());
-  const project = db.upsertProject("fixture", "/fixture");
-  const session = db.createSession(project.id, useAcp ? "opencode" : "api:one", "fixture");
-  db.updateSessionConfig(session.id, { modelId });
-  const target: MatterTurnTarget = {
-    projectId: project.id,
-    providerId: session.providerId,
-    modelId,
-    scopeRevision: 7,
-  };
-  const profile: ApiProviderProfile = {
-    id: "one",
-    name: "mock",
-    protocol: "openai-compatible",
-    baseUrl: "https://example.invalid/v1",
-    enabled: true,
-    apiKey: "mock-key-only",
-    defaultModel: "other",
-    models: ["other", "chosen"],
-    headers: { "x-tenant": "mock-account-only" },
-  };
-  const options = { enabled: true, revision: 7 };
-  const docs = [{ id: "one", title: "离线样本", revision: 1, status: "current", body: "仅供指定模型读取" }];
-  const requests: { body: string; url: string; redirect?: RequestRedirect }[] = [];
-  transport.loadSkills = undefined;
-  transport.buildTools = undefined;
-  transport.afterClose = undefined;
-  transport.send = async (url, init) => {
-    requests.push({ body: String(init?.body), url: String(url), redirect: init?.redirect });
-    return completion();
-  };
-  const entry = {
-    providerId: session.providerId,
-    projectPath: project.path,
-    effectiveLaunchSignature: "first",
-    configState: { providerId: session.providerId, currentModelId: modelId },
-    nativeCommands: new Set<string>(),
-    turnWrittenFiles: new Set<string>(),
-    mediaWorkQueue: Promise.resolve(),
-    client: {
-      isConnected: true,
-      sessionId: "acp-1",
-      prompt: async (blocks: unknown) => {
-        requests.push({ body: JSON.stringify(blocks), url: "acp" });
-        return { stopReason: "stop" };
-      },
-    },
-  };
-  const runtime = {
-    db,
-    events: [] as string[],
-    activeTurns: new Map(),
-    sessionConfigUpdates: new Map<string, Promise<unknown>>(),
-    liveSessions: new Map<string, typeof entry>(),
-    liveSessionRevision: 0,
-    launch: () => entry,
-    extensionConnections: new AbortController(),
-    canvasRuntimeDir: "/fixture",
-    draftsDir: "/fixture",
-    authorizedChatLocalPaths: new Set(),
-    cachedPreferences: { notifications: {} },
-    autoTitleEligibleSessions: new Set(),
-    configStore: { listApiProfiles: async () => [profile], getPermissionPolicy: async () => ({}) },
-    loomCore: {
-      overview: async () => structuredClone({ options, documents: docs }),
-      documents: async () => structuredClone(docs),
-    },
-  };
-  const rt = runtime as unknown as Parameters<typeof executeChatTurn>[0];
-  return {
-    db,
-    session,
-    target,
-    entry,
-    options,
-    docs,
-    profile,
-    runtime,
-    requests,
-    send: (expected = target, items = [note]) =>
-      executeChatTurn(rt, session.id, "请核对", items, undefined, expected),
-    legacy: (items = [note]) => executeChatTurn(rt, session.id, "请核对", items),
-    retry: (messages: MessageRecord[]) =>
-      executeChatTurn(rt, session.id, messages[0].content, [], { messages, fromIndex: 0 }),
-  };
-}
-
+import { setup, executeChatTurn, transport, note } from "./fixtures/DialogHarness.js";
 type Harness = ReturnType<typeof setup>;
 function blocked(h: Harness, result: { ok: boolean; error?: string }, requests = 0) {
   assert.equal(h.requests.length, requests, "unexpected delivery of a matter");
@@ -848,4 +695,251 @@ test("D14 an independent in-project paragraph from a mixed page carries no other
   assert.equal(result.ok, true, result.error);
   assert.ok(h.requests[0].body.includes(p.text));
   assert.doesNotMatch(h.requests[0].body, /另一团队|东楼|活动地点|原件引句|私有定位/);
+});
+
+test("C04 native commands and a failed first ACP call do not consume handoff", async (t) => {
+  const h = setup(t, true);
+  const send = (text: string) =>
+    executeChatTurn(h.runtime as unknown as Parameters<typeof executeChatTurn>[0], h.session.id, text, []);
+  h.db.addMessage({ sessionId: h.session.id, role: "user", content: "OLD_QUESTION" });
+  h.db.addMessage({ sessionId: h.session.id, role: "assistant", content: "x".repeat(1100) + "LATEST_TAIL" });
+  h.entry.nativeCommands.add("check");
+  assert.deepEqual(await send("/check"), { ok: true });
+  assert.doesNotMatch(h.requests[0].body, /LATEST_TAIL|veloom_conversation_handoff/);
+  const prompt = h.entry.client.prompt;
+  h.entry.client.prompt = async () => {
+    throw new Error("fake disconnect");
+  };
+  assert.equal((await send("FAILED_BODY")).ok, false);
+  assert.equal(h.runtime.liveSessions.size, 0);
+  h.entry.client.prompt = prompt;
+  assert.deepEqual(await send("CURRENT_USER_1"), { ok: true });
+  const first = h.requests.at(-1)!.body;
+  assert.match(first, /LATEST_TAIL/);
+  assert.doesNotMatch(first, /FAILED_BODY/);
+  assert.equal(first.split("CURRENT_USER_1").length, 2);
+  assert.deepEqual(await send("CURRENT_USER_2"), { ok: true });
+  assert.doesNotMatch(h.requests.at(-1)!.body, /LATEST_TAIL|veloom_conversation_handoff/);
+});
+
+test("C03 explicit auto-compact opt-out prevents overflow retries and extra requests", async (t) => {
+  const h = setup(t);
+  Object.assign(h.runtime.cachedPreferences, { agent: { autoCompactEnabled: false } });
+  for (let i = 0; i < 4; i++) {
+    h.db.addMessage({ sessionId: h.session.id, role: "user", content: "question" });
+    h.db.addMessage({ sessionId: h.session.id, role: "assistant", content: "reply" });
+  }
+  const original = transport.send;
+  transport.send = async (url, init) => {
+    await original(url, init);
+    return Response.json({ error: { message: "context_length_exceeded" } }, { status: 400 });
+  };
+  assert.equal((await h.send()).ok, false);
+  assert.equal(h.requests.length, 1);
+  assert.ok(!h.runtime.events.includes("session_compacted"));
+});
+
+test("C05 ordinary history cannot leave after the account changes during tool preparation", async (t) => {
+  const h = setup(t);
+  h.db.addMessage({ sessionId: h.session.id, role: "user", content: "PRIVATE_PRIOR" });
+  h.db.addMessage({ sessionId: h.session.id, role: "assistant", content: "OLD_REPLY" });
+  transport.buildTools = () => {
+    h.profile.apiKey = "different";
+  };
+  const result = await h.legacy([]);
+  blocked(h, result);
+  assert.equal(h.requests.length, 0);
+});
+test("C05 ordinary API follow-up sends only effective history of its own conversation", async (t) => {
+  const h = setup(t);
+  const other = h.db.createSession(h.session.projectId, "api:two", "other");
+  h.db.addMessage({ sessionId: other.id, role: "user", content: "FOREIGN_HISTORY" });
+  h.db.addMessage({ sessionId: h.session.id, role: "user", content: "MY_HISTORY" });
+  h.db.addMessage({ sessionId: h.session.id, role: "assistant", content: "MY_REPLY" });
+  const failed = h.db.addMessage({ sessionId: h.session.id, role: "user", content: "FAILED_TURN" });
+  h.db.markMessageBlocks(failed.id, [
+    { type: "notice", title: "failed", severity: "error", description: "failed", id: "turn-failed" },
+  ]);
+  assert.deepEqual(await h.legacy([]), { ok: true });
+  assert.equal(h.requests.length, 1);
+  assert.match(h.requests[0].body, /MY_HISTORY.*MY_REPLY/);
+  assert.doesNotMatch(h.requests[0].body, /FOREIGN_HISTORY|FAILED_TURN/);
+});
+
+for (const mode of ["independent", "summary", "full"] as const) {
+  test("C05 C06 API handoff keeps the chosen history across follow-ups and forks: " + mode, async (t) => {
+    const h = setup(t);
+    const id = h.session.id;
+    const { scopedHistory } = await import("../apps/desktop/src/ConversationHistory.js");
+    const old = "OLD_ONLY_MARKER";
+    h.db.addMessage({
+      sessionId: id,
+      providerId: "api:before",
+      role: "user",
+      content: "B".repeat(600) + old + "X".repeat(500),
+      attachments: [
+        { kind: "pasted_text", id: "first", name: "one", previewText: "FIRST_PASTE" },
+        { kind: "pasted_text", id: "second", name: "two", previewText: "SECOND_PASTE" },
+      ],
+    });
+    h.db.addMessage({ sessionId: id, providerId: "api:before", role: "assistant", content: "INITIAL" });
+    h.db.addMessage({ sessionId: id, providerId: "api:before", role: "user", content: "LAST_QUESTION" });
+    h.db.addMessage({
+      sessionId: id,
+      providerId: "api:before",
+      role: "assistant",
+      content: "LAST_CONSTRAINT",
+    });
+    let count = 0;
+    h.runtime.answer = (event) => {
+      count++;
+      assert.match(event.target, /api:one.*chosen.*example.invalid/);
+      assert.ok(event.full.includes(old) && !event.summary.includes(old));
+      assert.match(event.summary, /LAST_CONSTRAINT/);
+      assert.equal(event.materials.length, 2);
+      assert.equal(h.requests.length, 0);
+      return JSON.stringify({ mode, selected: [event.materials[1].id] });
+    };
+    assert.deepEqual(await h.legacy([]), { ok: true });
+    assert.equal(h.runtime.pendingPermissions.size, 0);
+    assert.deepEqual(await h.legacy([]), { ok: true });
+    assert.equal(count, 1);
+    for (const { body } of h.requests) {
+      assert.equal(body.includes(old), mode === "full");
+      assert.equal(body.includes("LAST_CONSTRAINT"), mode !== "independent");
+      assert.ok(!body.includes("FIRST_PASTE"));
+      assert.equal(body.includes("SECOND_PASTE"), mode === "full");
+    }
+    const raw = h.db.listMessages(id);
+    assert.ok(raw[0].content.includes(old));
+    const fork = h.db.forkSessionFromMessage(id, raw.at(-1)!.id);
+    const effective = scopedHistory(h.db.listMessages(fork.id), h.db.historyScope(fork.id));
+    assert.equal(
+      effective.some((m) => m.content.includes(old)),
+      mode === "full"
+    );
+    assert.notEqual(h.db.historyScope(id)?.stream, h.db.historyScope(fork.id)?.stream);
+  });
+}
+test("C05 cancelling or changing the recipient during preview keeps the original timeline", async (t) => {
+  const h = setup(t);
+  h.db.addMessage({ sessionId: h.session.id, providerId: "api:earlier", role: "user", content: "ORIGINAL" });
+  const before = h.db.listMessages(h.session.id);
+  for (const change of [false, true]) {
+    h.runtime.answer = () => {
+      if (!change) return null;
+      h.profile.apiKey = "replaced";
+      return JSON.stringify({ mode: "full", selected: [] });
+    };
+    assert.equal((await h.legacy([])).ok, false);
+    assert.equal(h.requests.length, 0);
+    assert.deepEqual(h.db.listMessages(h.session.id), before);
+    assert.ok(!h.runtime.events.includes("turn_started"));
+  }
+});
+test("C05 cross-provider API to ACP to API never revives an independent segment", async (t) => {
+  const h = setup(t, true);
+  const id = h.session.id;
+  h.db.addMessage({ sessionId: id, providerId: "api:earlier", role: "user", content: "PRIVATE_BEFORE" });
+  const modes = ["independent", "full"];
+  h.runtime.answer = () => JSON.stringify({ mode: modes.shift(), selected: [] });
+  assert.deepEqual(await h.legacy([]), { ok: true });
+  h.runtime.liveSessions.clear();
+  h.db.updateSessionConfig(id, { providerId: "api:one", modelId: "chosen", resetAcp: true });
+  assert.deepEqual(await h.legacy([]), { ok: true });
+  assert.equal(modes.length, 0);
+  assert.equal(h.requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(h.requests), /PRIVATE_BEFORE/);
+});
+test("C06 C08 retrying a question before the independent boundary needs fresh consent", async (t) => {
+  const h = setup(t);
+  const id = h.session.id;
+  h.db.addMessage({
+    sessionId: id,
+    providerId: "api:before",
+    role: "user",
+    content: "QUESTION_BEFORE",
+    attachments: [{ id: "old", kind: "pasted_text", name: "old.txt", previewText: "EXCLUDED_DATA" }],
+  });
+  h.runtime.answer = () => JSON.stringify({ mode: "independent", selected: [] });
+  assert.deepEqual(await h.legacy([]), { ok: true });
+  const history = h.db.listMessages(id);
+  let count = 0;
+  h.runtime.answer = (event) => {
+    count++;
+    assert.equal(event.retryText, "QUESTION_BEFORE");
+    assert.deepEqual(event.current, ["old.txt"]);
+    assert.equal(event.full, "");
+    return null;
+  };
+  assert.equal((await h.retry(history)).ok, false);
+  assert.equal(count, 1);
+  assert.deepEqual(h.db.listMessages(id), history);
+  assert.deepEqual(await h.legacy([]), { ok: true });
+  assert.equal(h.requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(h.requests), /QUESTION_BEFORE|EXCLUDED_DATA/);
+});
+
+for (const source of ["api:before", "gemini"] as const) {
+  for (const acp of [false, true]) {
+    for (const mode of ["full", "summary", "independent"] as const) {
+      test(`C05 C07 ${source} to ${acp ? "ACP" : "API"} confirms ${mode} before dispatch`, async (t) => {
+        const h = setup(t, acp);
+        const add = (role: "user" | "assistant", content: string) =>
+          h.db.addMessage({
+            providerId: source,
+            sessionId: h.session.id,
+            role,
+            content,
+            thought: "HIDDEN_THOUGHT",
+            ...(role === "user"
+              ? {
+                  attachments: [
+                    { id: "a", kind: "pasted_text", name: "note", previewText: "UNSELECTED_PASTE" },
+                  ],
+                }
+              : {}),
+          });
+        add("user", "a".repeat(400) + "EARLIER_MARK" + "z".repeat(400));
+        add("assistant", "FIRST_ANSWER");
+        add("user", "LAST_QUESTION");
+        add("assistant", "z".repeat(950) + "ENDING_INSTRUCTION");
+        let previews = 0;
+        h.runtime.answer = (preview) => {
+          previews++;
+          assert.equal(h.requests.length, 0);
+          assert.ok(preview.full.includes("EARLIER_MARK") && !preview.summary.includes("EARLIER_MARK"));
+          assert.equal(preview.materials.length, 2);
+          assert.equal(preview.materials[0].selectable, !acp);
+          return JSON.stringify({ mode, selected: [] });
+        };
+        assert.deepEqual(await h.legacy([]), { ok: true });
+        assert.equal(previews, 1);
+        assert.equal(h.requests.length, 1);
+        const body = h.requests[0].body;
+        assert.equal(body.includes("EARLIER_MARK"), mode === "full");
+        assert.equal(body.includes("ENDING_INSTRUCTION"), mode !== "independent");
+        assert.equal(body.split("请核对").length, 2);
+        assert.doesNotMatch(body, /HIDDEN_THOUGHT|UNSELECTED_PASTE/);
+      });
+    }
+  }
+}
+
+test("C05 C08 retry of the very first question needs consent for a different destination", async (t) => {
+  const h = setup(t);
+  const id = h.session.id;
+  h.db.addMessage({ sessionId: id, providerId: "gemini", role: "user", content: "PRIVATE_FIRST" });
+  const original = h.db.listMessages(id);
+  let previews = 0;
+  h.runtime.answer = (event) => {
+    previews++;
+    assert.equal(event.retryText, "PRIVATE_FIRST");
+    assert.equal(event.source, "gemini");
+    return null;
+  };
+  assert.equal((await h.retry(original)).ok, false);
+  assert.equal(previews, 1);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.db.listMessages(id), original);
 });

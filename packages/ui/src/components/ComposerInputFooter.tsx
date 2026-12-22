@@ -46,7 +46,6 @@ export interface ComposerInputAreaProps {
   onOpenEngineSettings?: () => void;
   speech: SpeechRecorderController;
   isSpeechCapsuleActive: boolean;
-  webSearchSlot?: React.ReactNode;
   onSend: () => void;
   onQueueSend?: () => void;
   onCancel: () => void;
@@ -226,7 +225,6 @@ export function ComposerStandardInput(
     onOpenEngineSettings,
     speech,
     isSpeechCapsuleActive,
-    webSearchSlot,
     onSend,
     onQueueSend,
     onCancel,
@@ -285,7 +283,6 @@ export function ComposerStandardInput(
               </span>
             </button>
           )}
-          {webSearchSlot}
           {!acceptDocumentDrop && dragActive && (
             <span className="composer-path">{t("composer.dropFilesHint")}</span>
           )}

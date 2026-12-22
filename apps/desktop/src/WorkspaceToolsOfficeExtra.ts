@@ -121,6 +121,7 @@ export async function executeOfficeExtraWorkspaceTool(
         kind: "edit",
         title: `原地修改 PowerPoint (.pptx)：${label}`,
         summary: `对现有演示文稿「${label}」执行 ${ops.length} 项定向修改（保留母版与主题）`,
+        file: { path: targetPath, create: false },
         permKey: `office_edit::${label}`,
         onceOnly: true,
       }))
@@ -161,6 +162,7 @@ export async function executeOfficeExtraWorkspaceTool(
         kind: "edit",
         title: `生成思维导图 (.vmap)：${label}`,
         summary: `${label}\n主题：${title}`,
+        file: { path: targetPath, create: true },
         permKey: JSON.stringify(["office_generate", ctx.projectRoot, "vmap", label]),
       }))
     ) {

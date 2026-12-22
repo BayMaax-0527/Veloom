@@ -108,7 +108,10 @@ export function buildCliSpawnEnv(
   return extra;
 }
 
-export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInfo, "id" | "cliPath">) {
+export async function engineSpawnEnv(
+  rt: MainRuntime,
+  provider: Pick<ProviderInfo, "id" | "cliPath"> & Partial<Pick<ProviderInfo, "launchCommand" | "launchArgs">>
+) {
   const runtimeEnv = rt.cachedPreferences?.runtimeEnv;
   const managed = new Set(managedConnectorSearchDirs(rt.dataDir));
   const searchDirs = [
@@ -141,6 +144,13 @@ export async function engineSpawnEnv(rt: MainRuntime, provider: Pick<ProviderInf
   }
   if (provider.id === "codex" && provider.cliPath) {
     env.CODEX_PATH = provider.cliPath;
+    if (
+      provider.launchCommand === process.execPath &&
+      provider.launchArgs?.[0]?.endsWith("CodexEphemeral.mjs")
+    ) {
+      env.ELECTRON_RUN_AS_NODE = "1";
+      env.CODEX_ACP_PROMPT_SUGGESTIONS = "false";
+    }
   }
   return env;
 }

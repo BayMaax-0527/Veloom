@@ -123,6 +123,8 @@ async function acquirePooledClient(
   const envKey = JSON.stringify([
     provider.id,
     provider.launchCommand,
+    provider.cliPath,
+    provider.cliVersion,
     provider.launchArgs,
     env.PATH ?? "",
     env.HTTPS_PROXY ?? "",
@@ -184,7 +186,8 @@ export async function runCoreAcpCompletion(
   request: Request,
   signal: AbortSignal,
   onUsage?: CoreUsageReceipt,
-  jpeg?: string
+  jpeg?: string,
+  authorizeSummary?: () => boolean
 ): Promise<ModelResponse> {
   signal.throwIfAborted();
   check(jpeg === undefined, "ACP CLI 引擎暂不支持直接传入图片帧，请对识图来源选用支持视觉的直连 API 模型");
@@ -278,6 +281,11 @@ export async function runCoreAcpCompletion(
     );
     combined.throwIfAborted();
 
+    if (
+      authorizeSummary &&
+      (!requestedModel || config.currentModelId !== requestedModel || !authorizeSummary())
+    )
+      throw new Error("摘要目标已变更或引擎未确认所选模型。");
     const promptResult = await client.prompt(buildPureInferencePrompt(request));
     combined.throwIfAborted();
 
@@ -297,6 +305,7 @@ export async function runCoreAcpCompletion(
     const reported = rawReported.slice(0, 256);
 
     const normalizedText = (() => {
+      if (authorizeSummary) return text;
       const trimmed = text.trim();
       if (!trimmed || (!trimmed.includes("{") && !trimmed.includes("["))) return text;
       try {

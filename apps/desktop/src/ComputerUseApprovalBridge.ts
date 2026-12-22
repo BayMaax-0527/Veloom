@@ -11,12 +11,7 @@ import {
   type ObserverPreparePayload,
   type ObserverSubmitPayload,
 } from "./ComputerUseMonitorHub.js";
-import {
-  normalizeAppKey,
-  readComputerUsePolicy,
-  removeComputerUseAppRule,
-  upsertComputerUseAppRule,
-} from "./ComputerUseRuntime.js";
+import { normalizeAppKey, readComputerUsePolicy, removeComputerUseAppRule } from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
@@ -116,7 +111,7 @@ export async function clearComputerUseAppGrantState(rt: MainRuntime, appKeyOrNam
     const host = await hostPromise.catch(() => null);
     host?.resetActiveProxies(`revoke:${normalized}`);
   }
-  await revokeExtensionConnections(rt, { preserveActiveTurns: true }).catch(() => {});
+  await revokeExtensionConnections(rt, { preserveActiveTurns: true, preserveDirect: true }).catch(() => {});
 }
 
 const killSwitchByRuntime = new WeakMap<MainRuntime, ComputerUseKillSwitch>();
@@ -322,7 +317,15 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         turnSignal,
         poolSessionId
       );
-      send({ id: msg.id, ok: granted, decision: granted ? "Allow for this session" : "Deny" });
+      const remembered = rt.apiSessionApprovedPermissions
+        .get(poolSessionId)
+        ?.has("cua_session_fallback::" + poolSessionId);
+      send({
+        id: msg.id,
+        ok: granted,
+        decision: granted ? "Allow for this session" : "Deny",
+        onceOnly: !remembered,
+      });
       return;
     }
 
@@ -366,7 +369,6 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       const permKey = `cua_app::${verdict.appKey}`;
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
-      const beforeApproved = new Set(rt.apiSessionApprovedPermissions.get(poolSessionId) ?? []);
       const title = verdict.highRiskOnceOnly
         ? `高危确认：操控「${verdict.appName}」`
         : `允许桌面操控「${verdict.appName}」`;
@@ -374,7 +376,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         ? `${parsed.actionSummary}\n注意：该应用属于系统安全或支付高敏范围，仅允许本次授权，不可记住为始终允许。`
         : isGenericAppName || parsed.isPointerConsent
           ? `${parsed.actionSummary}\n注意：本次操作仅允许单次授权，不自动保存为长期白名单。`
-          : `${parsed.actionSummary}\n（若选择“本会话记住”将同步保存至应用白名单，可在「设置 → 权限与安全」随时撤销）`;
+          : `${parsed.actionSummary}\n本会话记住只在当前会话生效。长期授权请在「设置 → 权限与安全」中管理。`;
 
       monitorHub.onPendingAuth(eventSessionId, {
         sessionId: eventSessionId,
@@ -405,26 +407,20 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         return;
       }
 
-      // If user clicked "本会话记住", also persist to Veloom's revocable per-app allowlist (never generic fallback).
-      const afterApproved = rt.apiSessionApprovedPermissions.get(poolSessionId);
-      const remembered =
-        !forceOnceOnly && !beforeApproved.has(permKey) && Boolean(afterApproved?.has(permKey));
-      if (remembered) {
-        await upsertComputerUseAppRule(rt.dataDir, verdict.appName, "always_allow").catch(() => {});
-      }
-
+      // A host session decision must never create a permanent application rule.
+      const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(poolSessionId)?.has(permKey);
       monitorHub.onAuthResolved(
         eventSessionId,
         verdict.appKey,
         verdict.appName,
         true,
-        forceOnceOnly ? "once" : remembered ? "always" : "session"
+        onceOnly ? "once" : "session"
       );
       send({
         id: msg.id,
         ok: true,
         decision: "Allow for this session",
-        onceOnly: forceOnceOnly,
+        onceOnly,
       });
     }
   }

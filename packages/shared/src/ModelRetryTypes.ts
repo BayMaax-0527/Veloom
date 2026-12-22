@@ -52,6 +52,7 @@ export interface ModelRetryExecuteRequest {
   target: ModelRetryTarget;
   mode: ModelRetryMode;
   confirmedDisclosure?: boolean;
+  access?: import("./TaskAccess.js").RetryAccess;
   expected?: import("./MatterAttachment.js").MatterTurnTarget;
   webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
 }

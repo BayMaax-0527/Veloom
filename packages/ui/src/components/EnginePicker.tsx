@@ -1,3 +1,7 @@
+import { useContext } from "react";
+import { TaskAccessMenu, TaskMenuContext, taskLabel } from "./TaskAccessMenu.js";
+import { useLocale } from "../app/UseLocale.js";
+import { modelDisplayName } from "./ModelDisplay.js";
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, Plus, Search, X } from "lucide-react";
@@ -36,7 +40,7 @@ interface Props {
 export function EnginePicker({
   providers,
   providerId,
-  config,
+  config: loadedConfig,
   selectedModelId,
   selectedThoughtLevel,
   selectedModeId = null,
@@ -50,6 +54,7 @@ export function EnginePicker({
   onOpenEngineSettings,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [defaultError, setDefaultError] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const submenu = useHoverSubmenuController<SubmenuKey>(140);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -81,6 +86,7 @@ export function EnginePicker({
         e.preventDefault();
         e.stopPropagation();
         if (submenu.activeKey !== null) {
+          rowRefs.current[submenu.activeKey]?.focus();
           submenu.closeSubmenuImmediate();
           setModelQuery("");
         } else {
@@ -101,7 +107,8 @@ export function EnginePicker({
 
   const activeProvider = providers.find((p) => p.id === providerId);
   const isApiActive = activeProvider?.kind === "api";
-  const effectiveModelId = selectedModelId ?? config?.currentModelId ?? null;
+  const config = loadedConfig?.providerId === providerId ? loadedConfig : null;
+  const effectiveModelId = config ? (selectedModelId ?? config.currentModelId) : null;
   const activeModel = config?.models.find((m) => m.value === effectiveModelId);
   const thoughtLevels = thoughtLevelsForModel(config, effectiveModelId);
   const effectiveThought = selectedThoughtLevel ?? config?.currentThoughtLevel ?? null;
@@ -125,27 +132,28 @@ export function EnginePicker({
   }, [models, modelQuery]);
 
   const providerLabel = activeProvider?.label ?? providerId;
-  const modelLabel = activeModel?.name ?? (loadingConfig ? "加载模型…" : "默认模型");
+  const en = useLocale().startsWith("en");
+  const modelLabel =
+    activeModel?.name ??
+    (loadingConfig ? (en ? "Loading…" : "加载模型…") : en ? "Default model" : "默认模型");
   const effortLabel = activeThought?.name ?? null;
-  const modeLabel = activeMode?.name ?? null;
+  const menu = useContext(TaskMenuContext);
+  const modeLabel = isApiActive && menu ? taskLabel(menu, en) : (activeMode?.name ?? null);
 
-  const triggerPrimary = activeProvider?.credentialsUnavailable
-    ? providerLabel + " · 待补密钥"
-    : activeModel?.name
-      ? activeModel.name
-      : loadingConfig
-        ? "加载模型…"
-        : providerLabel;
-  const fullTooltip = [
-    providerLabel,
-    activeModel?.name ?? null,
-    effortLabel,
-    modeLabel ? `授权：${modeLabel}` : null,
-  ]
+  const confirmedName =
+    activeModel?.name ??
+    (effectiveModelId && effectiveModelId === config?.currentModelId ? effectiveModelId : null);
+  const triggerPrimary = isApiActive
+    ? activeProvider?.credentialsUnavailable
+      ? providerLabel + " · 待补密钥"
+      : (activeModel?.name ?? (loadingConfig ? "加载模型…" : providerLabel))
+    : modelDisplayName(providerId, providerLabel, confirmedName);
+  const fullTooltip = [providerLabel, confirmedName, effortLabel, modeLabel ? `授权：${modeLabel}` : null]
     .filter(Boolean)
     .join(" · ");
 
   function toggleMenu() {
+    setDefaultError(false);
     if (open) {
       closeMenu();
     } else {
@@ -179,6 +187,14 @@ export function EnginePicker({
   function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey, rowDisabled = false) {
     if (rowDisabled) return;
     if (e.key === "ArrowRight") {
+      if (key === "mode")
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLButtonElement>(
+              `[data-vl-submenu-group="${menuGroupId}"] button[role="menuitemradio"]`
+            )
+            ?.focus()
+        );
       e.preventDefault();
       if (key === "model") setModelQuery("");
       submenu.openSubmenu(key);
@@ -196,7 +212,11 @@ export function EnginePicker({
         ? `${providerLabel} · 选择模型`
         : activeSubmenu === "effort"
           ? "选择思考强度"
-          : "选择官方授权模式";
+          : en
+            ? "Permissions"
+            : isApiActive
+              ? "选择授权模式"
+              : "选择官方授权模式";
 
   return (
     <div className={`engine-picker${compact ? " is-compact" : ""}`} ref={wrapRef}>
@@ -223,7 +243,7 @@ export function EnginePicker({
               onClick={() => handleToggleRow("provider")}
               onKeyDown={(e) => handleRowKeyDown(e, "provider")}
             >
-              <span className="ec-engine-cell-label">供应商</span>
+              <span className="ec-engine-cell-label">{en ? "Provider" : "供应商"}</span>
               <span className="ec-engine-cell-value ec-engine-cell-brand">
                 <ProviderBrandIcon
                   provider={activeProvider}
@@ -249,7 +269,7 @@ export function EnginePicker({
               onClick={() => handleToggleRow("model")}
               onKeyDown={(e) => handleRowKeyDown(e, "model")}
             >
-              <span className="ec-engine-cell-label">模型</span>
+              <span className="ec-engine-cell-label">{en ? "Model" : "模型"}</span>
               <span className="ec-engine-cell-value">
                 {loadingConfig && !activeModel ? (
                   <span className="ec-engine-inline-loading">
@@ -282,14 +302,18 @@ export function EnginePicker({
               onClick={() => handleToggleRow("effort", thoughtLevels.length === 0)}
               onKeyDown={(e) => handleRowKeyDown(e, "effort", thoughtLevels.length === 0)}
             >
-              <span className="ec-engine-cell-label">思考强度</span>
+              <span className="ec-engine-cell-label">{en ? "Reasoning" : "思考强度"}</span>
               <span className="ec-engine-cell-value">
-                {thoughtLevels.length === 0 ? "不支持" : (effortLabel ?? "默认")}
+                {thoughtLevels.length === 0
+                  ? en
+                    ? "Unavailable"
+                    : "不支持"
+                  : (effortLabel ?? (en ? "Default" : "默认"))}
               </span>
               <ChevronRight size={13} className="ec-engine-cell-chevron" />
             </button>
 
-            {!isApiActive && modes.length > 0 && onSelectMode && (
+            {(isApiActive ? Boolean(menu) : Boolean(onSelectMode)) && (
               <button
                 ref={(el) => {
                   rowRefs.current.mode = el;
@@ -299,13 +323,13 @@ export function EnginePicker({
                 aria-haspopup="menu"
                 aria-expanded={activeSubmenu === "mode"}
                 className={`ec-engine-cell${activeSubmenu === "mode" ? " is-submenu-open" : ""}`}
-                title={`当前官方授权模式：${modeLabel ?? "默认"}`}
+                title={`当前授权模式：${modeLabel ?? "默认"}`}
                 onMouseEnter={() => handleHoverRow("mode")}
                 onClick={() => handleToggleRow("mode")}
                 onKeyDown={(e) => handleRowKeyDown(e, "mode")}
               >
-                <span className="ec-engine-cell-label">授权模式</span>
-                <span className="ec-engine-cell-value">{modeLabel ?? "默认"}</span>
+                <span className="ec-engine-cell-label">{en ? "Permissions" : "授权模式"}</span>
+                <span className="ec-engine-cell-value">{modeLabel ?? (en ? "CLI default" : "跟随引擎")}</span>
                 <ChevronRight size={13} className="ec-engine-cell-chevron" />
               </button>
             )}
@@ -531,8 +555,12 @@ export function EnginePicker({
         {activeSubmenu === "mode" && (
           <div className="ec-engine-pane">
             <div className="ec-engine-scroll">
-              {modes.length === 0 ? (
-                <div className="ec-engine-empty">当前引擎未返回可选官方授权模式</div>
+              {isApiActive && menu ? (
+                <TaskAccessMenu menu={menu} close={submenu.closeSubmenuImmediate} />
+              ) : modes.length === 0 ? (
+                <div className="ec-engine-empty">
+                  {en ? "The CLI manages permissions and network access." : "跟随引擎，内部联网由 CLI 管理"}
+                </div>
               ) : (
                 modes.map((m) => {
                   const isSelected = m.value === effectiveModeId;
@@ -558,6 +586,33 @@ export function EnginePicker({
                   );
                 })
               )}
+              {!isApiActive && menu?.defaults && (activeMode || menu.defaults.mode) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ec-engine-option"
+                  onClick={() => {
+                    const defaults = menu.defaults!;
+                    const next = defaults.mode || !activeMode ? null : activeMode.value;
+                    void defaults
+                      .save(next)
+                      .then(submenu.closeSubmenuImmediate)
+                      .catch(() => setDefaultError(true));
+                  }}
+                >
+                  {defaultError
+                    ? en
+                      ? "Save failed · Retry"
+                      : "保存失败 · 重试"
+                    : menu.defaults.mode
+                      ? en
+                        ? "New chats follow the CLI default"
+                        : "新对话恢复跟随引擎"
+                      : en
+                        ? "Use this mode for new chats"
+                        : "设为此连接的新对话默认"}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -568,7 +623,11 @@ export function EnginePicker({
         className={`engine-trigger${open ? " open" : ""}${compact ? " is-compact" : ""}`}
         disabled={disabled}
         onClick={toggleMenu}
-        aria-label="选择供应商、模型、思考强度与授权模式"
+        aria-label={
+          (en
+            ? "Choose provider, model, reasoning and permissions, "
+            : "选择供应商、模型、思考强度与授权模式，") + fullTooltip
+        }
         aria-haspopup="menu"
         aria-expanded={open}
         title={fullTooltip}
@@ -579,9 +638,9 @@ export function EnginePicker({
           size={14}
           className="engine-trigger-brand"
         />
-        <span className="engine-trigger-text">{triggerPrimary}</span>
+        {triggerPrimary && <span className="engine-trigger-text">{triggerPrimary}</span>}
         {!compact && effortLabel && <span className="engine-trigger-effort">{effortLabel}</span>}
-        {!compact && !isApiActive && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}
+        {!compact && modeLabel && <span className="engine-trigger-effort">{modeLabel}</span>}
         <ChevronDown size={13} className={`engine-trigger-chevron ${open ? "open" : ""}`} />
       </button>
     </div>

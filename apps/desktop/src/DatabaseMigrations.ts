@@ -77,6 +77,14 @@ function applyPhase2BranchAndSearchSchema(db: DatabaseSync): void {
   }
 }
 
+const conversationScopeSchema = `
+  ALTER TABLE sessions ADD COLUMN history_scope_json TEXT;
+  UPDATE sessions SET history_scope_json = json_object(
+    'stream',lower(hex(randomblob(16))), 'recipient','unverified',
+    'provider',provider_id,'model',model_id,'exclude',json_array(),'materials',json_object()
+  ) WHERE EXISTS (SELECT 1 FROM messages WHERE session_id=sessions.id);
+`;
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -101,6 +109,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "phase2_branch_links_and_search_usage",
     checksumSource: PHASE2_BRANCH_AND_SEARCH_SCHEMA_FP,
     up: applyPhase2BranchAndSearchSchema,
+  },
+  {
+    version: 5,
+    name: "conversation_history_scope",
+    checksumSource: conversationScopeSchema,
+    up: (db) => db.exec(conversationScopeSchema),
   },
 ];
 

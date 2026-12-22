@@ -212,6 +212,13 @@ test("P0-4 & P0-5: Hardened Runtime entitlements, PDF.js cmaps/standard_fonts, c
   }
 
   const assets = await desktopAssets(repoRoot);
+  for (const path of [
+    "dist/desktop/CodexEphemeral.mjs",
+    "node_modules/@agentclientprotocol/codex-acp/LICENSE",
+  ]) {
+    assert.equal(assets.files.filter((file) => file === path).length, 1, path);
+  }
+  assert.ok(!assets.files.some((file) => file.includes("/dsh-sandbox/")));
   const cmaps = assets.files.filter((a) => a.startsWith("node_modules/pdfjs-dist/cmaps/"));
   const fonts = assets.files.filter((a) => a.startsWith("node_modules/pdfjs-dist/standard_fonts/"));
   assert.ok(cmaps.length >= 100, `expected >= 100 pdfjs cmaps, got ${cmaps.length}`);

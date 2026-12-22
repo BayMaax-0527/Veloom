@@ -336,6 +336,8 @@ export interface PromptAttachment {
   previewText?: string;
   /** Reference text resolved by the desktop host for replay in this conversation. */
   resolvedReferenceText?: string;
+  /** Last source message included by the desktop when capturing a conversation reference. */
+  referenceThroughId?: string | null;
   /** Optional mindmap node IDs scoping compilation to selected branch(es) */
   nodeIds?: string[];
   /** Optional intent distinguishing free creation from in-place editing */
@@ -525,6 +527,7 @@ export interface AppPreferences {
   defaultProviderId: ProviderId | null;
   defaultModelId: string | null;
   defaultThoughtLevel: string | null;
+  codexSessionIsolation?: boolean;
   defaultModesByProvider?: Record<string, string>;
   loomEnabled?: boolean;
   defaultLoomReferenceEnabled?: boolean;
