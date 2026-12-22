@@ -263,6 +263,9 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           allowChatTodo: loom.loomEnabled,
         }}
         onRegenerate={(id) => void actions.handleRegenerate(id)}
+        onRetryWithModel={actions.handleRetryWithModel}
+        onJumpToSessionMessage={actions.handleJumpToSessionMessage}
+        sessionsCount={app.sessions.length}
         onEditResend={actions.handleEditResend}
         onForkFromMessage={(id) => void actions.handleForkFromMessage(id)}
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}

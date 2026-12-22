@@ -51,6 +51,7 @@ interface MessageTimelineProps {
   onPreviewArtifact?: PreviewArtifact;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
   onRegenerate?: () => void;
+  retryModelSlot?: React.ReactNode;
   onForkFromMessage?: () => void;
   onExportToSpace?: () => void;
   onDistillToLoom?: () => void;
@@ -117,6 +118,7 @@ export function MessageTimeline({
   onPreviewArtifact,
   onPreviewImage,
   onRegenerate,
+  retryModelSlot,
   onForkFromMessage,
   onExportToSpace,
   onDistillToLoom,
@@ -590,6 +592,7 @@ export function MessageTimeline({
               <RotateCcw size={15} />
             </button>
           )}
+          {retryModelSlot}
 
           <span className="msg-end-info">
             <span>{providerLabel}</span>

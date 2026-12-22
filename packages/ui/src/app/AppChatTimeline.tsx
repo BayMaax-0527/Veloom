@@ -8,13 +8,15 @@ import type {
   ElicitationDecisionPayload,
   ElicitationRequestPayload,
   MessageRecord,
+  ModelRetryExecuteRequest,
   PermissionRequestPayload,
   ProjectRecord,
   ProviderId,
+  SessionBranchLink,
   SessionRecord,
   TimelineBlock,
   UsageInfo,
-} from "../../../shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import {
   AttachmentTypeGlyph,
   attachmentCategory,
@@ -26,9 +28,10 @@ import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurn
 import { ComputerUseAuthCard, isComputerUsePermissionRequest } from "../components/ComputerUseAuthCard.js";
 import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
+import { BranchOriginBanner, ChildBranchesStrip, ModelRetryMenu } from "../components/ModelRetryMenu.js";
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
 import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildChatTurnRailItems, type LiveTurnState } from "./AppTypes.js";
 
 export interface AppChatTimelineProps {
@@ -60,6 +63,9 @@ export interface AppChatTimelineProps {
   onPreviewArtifact: PreviewArtifact;
   surface?: import("../components/surface/SurfaceSession.js").SurfaceBridge;
   onRegenerate: (messageId: string) => void;
+  onRetryWithModel?: (req: ModelRetryExecuteRequest) => Promise<boolean>;
+  onJumpToSessionMessage?: (sessionId: string, messageId: string | null) => void;
+  sessionsCount?: number;
   onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
   onForkFromMessage?: (messageId: string) => void;
   onExportMessageToSpace: (messageId: string) => void;
@@ -107,6 +113,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onOpenInSpace,
     onPreviewArtifact,
     onRegenerate,
+    onRetryWithModel,
+    onJumpToSessionMessage,
+    sessionsCount = 0,
     onEditResend,
     onForkFromMessage,
     onExportMessageToSpace,
@@ -130,7 +139,40 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   const [findQuery, setFindQuery] = useState("");
   const [findIndex, setFindIndex] = useState(0);
   const [findMatchedMsgId, setFindMatchedMsgId] = useState<string | null>(null);
+  const [childBranches, setChildBranches] = useState<SessionBranchLink[]>([]);
   const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const sid = activeSession?.id;
+    const client = tryGetVeloomClient();
+    if (!sid || !client?.sessions?.listBranches) {
+      setChildBranches([]);
+      return;
+    }
+    let cancelled = false;
+    const refreshCount = sessionsCount;
+    void client.sessions
+      .listBranches(sid)
+      .then((list) => {
+        if (!cancelled && refreshCount >= 0) setChildBranches(list);
+      })
+      .catch(() => {
+        if (!cancelled) setChildBranches([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession?.id, sessionsCount]);
+
+  const branchesByMessageId = useMemo(() => {
+    const map = new Map<string, SessionBranchLink[]>();
+    for (const branch of childBranches) {
+      const list = map.get(branch.parentMessageId) ?? [];
+      list.push(branch);
+      map.set(branch.parentMessageId, list);
+    }
+    return map;
+  }, [childBranches]);
 
   // Cmd/Ctrl+F opens in-conversation search when viewing main chat timeline
   useEffect(() => {
@@ -237,6 +279,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
       )}
       <div className="chat-scroll" ref={chatScrollRef} onScroll={onScroll}>
         <div className="chat-container">
+          {activeSession?.parentSessionId && onJumpToSessionMessage && (
+            <BranchOriginBanner session={activeSession} onJumpToParent={onJumpToSessionMessage} />
+          )}
           {inline && messages.length === 0 && !activeLiveTurn && (
             <div className="vl-quick-empty">
               <div className="vl-quick-empty-title">随时发起快捷对话</div>
@@ -446,6 +491,12 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       <strong>本轮回复可能含敏感信息，请核对外发范围</strong>
                     </div>
                   )}
+                {onJumpToSessionMessage && branchesByMessageId.get(m.id)?.length ? (
+                  <ChildBranchesStrip
+                    branches={branchesByMessageId.get(m.id)!}
+                    onJumpToBranch={onJumpToSessionMessage}
+                  />
+                ) : null}
               </div>
             ) : (
               <div
@@ -479,6 +530,18 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     !isStreaming && onForkFromMessage ? () => onForkFromMessage(m.id) : undefined
                   }
                   onRegenerate={!isStreaming && m.role === "assistant" ? () => onRegenerate(m.id) : undefined}
+                  retryModelSlot={
+                    !isStreaming && m.role === "assistant" && activeSession && onRetryWithModel ? (
+                      <ModelRetryMenu
+                        sessionId={activeSession.id}
+                        messageId={m.id}
+                        currentProviderId={m.providerId ?? activeSession.providerId}
+                        currentModelId={activeSession.modelId}
+                        disabled={isStreaming}
+                        onRetryWithModel={onRetryWithModel}
+                      />
+                    ) : undefined
+                  }
                   onExportToSpace={
                     !isStreaming && m.role === "assistant" ? () => onExportMessageToSpace(m.id) : undefined
                   }
