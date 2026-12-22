@@ -1,9 +1,10 @@
+import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
-import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -40,7 +41,6 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
-import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -447,76 +447,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const project = rt.db.getProject(sess.projectId);
       const messages = rt.db.listMessages(params.sessionId);
 
-      const safeFileTitle = (raw: string): string =>
-        raw
-          .replace(/[\\/:*?"<>|]/g, "-")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 48) || t("rt.export.defaultFileTitle");
-
-      const locale = getActiveLocale();
-      let markdown = "";
-      let defaultName = `${safeFileTitle(sess.title)}.md`;
-
-      const formatExportedMessageBody = (msg: (typeof messages)[number]): string => {
-        const base = msg.content.trim() || t("rt.export.emptyBody");
-        if (isCancelledAssistantMessage(msg)) {
-          return `${base}\n\n> ${t("rt.export.cancelledTag")}`;
-        }
-        if (isFailedUserTurnMessage(msg)) {
-          return `${base}\n\n> ${t("rt.export.failedTag")}`;
-        }
-        return base;
-      };
-
-      if (params.messageId) {
-        const msg = messages.find((m) => m.id === params.messageId);
-        if (!msg) return { ok: false, error: "未找到该条消息" };
-        const heading = msg.content
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^#+\s*/, "").trim())
-          .find(Boolean);
-        defaultName = `${safeFileTitle(heading || sess.title)}.md`;
-        markdown = [
-          `# ${heading || sess.title}`,
-          "",
-          t("rt.export.singleQuoteHeader", {
-            title: sess.title,
-            time: new Date(msg.createdAt).toLocaleString(locale),
-          }),
-          "",
-          formatExportedMessageBody(msg),
-          "",
-        ].join("\n");
-      } else {
-        const lines: string[] = [
-          `# ${sess.title}`,
-          "",
-          t("rt.export.metaProject", { name: project?.name ?? t("rt.export.localWorkspace") }),
-          t("rt.export.metaEngine", {
-            engine: `${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
-          }),
-          t("rt.export.metaTime", { time: new Date().toLocaleString(locale) }),
-          "",
-          "---",
-          "",
-        ];
-        for (const msg of messages) {
-          const roleName =
-            msg.role === "user"
-              ? t("rt.export.roleUser")
-              : msg.role === "assistant"
-                ? t("rt.export.roleAssistant")
-                : t("rt.export.roleSummary");
-          const ts = new Date(msg.createdAt).toLocaleTimeString(locale, {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-          lines.push(`## ${t("rt.export.turnHeading", { role: roleName, time: ts })}`, "");
-          lines.push(formatExportedMessageBody(msg), "", "---", "");
-        }
-        markdown = lines.join("\n");
-      }
+      const formatted = formatSessionMarkdownExport({
+        sess,
+        projectName: project?.name,
+        messages,
+        messageId: params.messageId,
+      });
+      if (!formatted.ok) return formatted;
+      const { markdown, defaultName } = formatted;
 
       if (params.saveToSpace && project) {
         try {

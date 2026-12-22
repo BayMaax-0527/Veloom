@@ -7,11 +7,80 @@ import {
   type DocxSectionSpec,
 } from "../../../packages/shared/src/OfficeDeliverables.js";
 import { getRenderableBlocks } from "../../../packages/shared/src/Timeline.js";
-import type { MessageRecord, PromptAttachment } from "../../../packages/shared/src/Types.js";
+import type { MessageRecord, PromptAttachment, SessionRecord } from "../../../packages/shared/src/Types.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
 import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
+
+export function formatSessionMarkdownExport(params: {
+  sess: SessionRecord;
+  projectName?: string | null;
+  messages: MessageRecord[];
+  messageId?: string;
+}): { ok: true; markdown: string; defaultName: string } | { ok: false; error: string } {
+  const { sess, projectName, messages, messageId } = params;
+  const safeFileTitle = (raw: string): string =>
+    raw
+      .replace(/[\\/:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 48) || t("rt.export.defaultFileTitle");
+  const locale = getActiveLocale();
+  const formatBody = (msg: MessageRecord): string => {
+    const base = msg.content.trim() || t("rt.export.emptyBody");
+    if (isCancelledAssistantMessage(msg)) return `${base}\n\n> ${t("rt.export.cancelledTag")}`;
+    if (isFailedUserTurnMessage(msg)) return `${base}\n\n> ${t("rt.export.failedTag")}`;
+    return base;
+  };
+  if (messageId) {
+    const msg = messages.find((m) => m.id === messageId);
+    if (!msg) return { ok: false, error: "未找到该条消息" };
+    const heading = msg.content
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, "").trim())
+      .find(Boolean);
+    return {
+      ok: true,
+      defaultName: `${safeFileTitle(heading || sess.title)}.md`,
+      markdown: [
+        `# ${heading || sess.title}`,
+        "",
+        t("rt.export.singleQuoteHeader", {
+          title: sess.title,
+          time: new Date(msg.createdAt).toLocaleString(locale),
+        }),
+        "",
+        formatBody(msg),
+        "",
+      ].join("\n"),
+    };
+  }
+  const lines: string[] = [
+    `# ${sess.title}`,
+    "",
+    t("rt.export.metaProject", { name: projectName ?? t("rt.export.localWorkspace") }),
+    t("rt.export.metaEngine", {
+      engine: `${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
+    }),
+    t("rt.export.metaTime", { time: new Date().toLocaleString(locale) }),
+    "",
+    "---",
+    "",
+  ];
+  for (const msg of messages) {
+    const roleName =
+      msg.role === "user"
+        ? t("rt.export.roleUser")
+        : msg.role === "assistant"
+          ? t("rt.export.roleAssistant")
+          : t("rt.export.roleSummary");
+    const ts = new Date(msg.createdAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    lines.push(`## ${t("rt.export.turnHeading", { role: roleName, time: ts })}`, "");
+    lines.push(formatBody(msg), "", "---", "");
+  }
+  return { ok: true, defaultName: `${safeFileTitle(sess.title)}.md`, markdown: lines.join("\n") };
+}
 
 function imageSection(attachment: PromptAttachment): DocxSectionSpec {
   const { dataBase64, name } = attachment;
