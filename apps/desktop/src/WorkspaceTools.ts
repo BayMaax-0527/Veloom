@@ -36,8 +36,33 @@ import {
   walkProjectFiles,
 } from "./WorkspaceToolsCommand.js";
 import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
+import {
+  isRecognizedSearchMcpServer,
+  isSearchEngineSerpUrl,
+  isSearchMcpToolDeclaration,
+  type ResolvedWebSearchPlan,
+} from "./WebSearchPolicy.js";
+import {
+  checkSearchOffBypass,
+  executeWorkspaceWebSearchTool,
+  WEB_SEARCH_TOOL_DEFINITION,
+  WEB_SEARCH_TOOL_NAME,
+} from "./WorkspaceWebSearch.js";
+import type {
+  WebSearchGroundingPayload,
+  WebSearchProviderId,
+  WebSearchServiceDescriptor,
+  WebSearchStoredConfig,
+} from "@veloom/shared/WebSearchTypes.js";
 
 export { walkProjectFiles };
+export interface WorkspaceWebSearchBinding {
+  plan: ResolvedWebSearchPlan;
+  config: WebSearchStoredConfig;
+  isGrantStillValid?: () => boolean;
+  onGrounding?: (grounding: WebSearchGroundingPayload) => void;
+  lookupImpl?: import("./WorkspaceToolsExtra.js").LookupAddressesFn;
+}
 interface WorkspaceToolsInput {
   sessionKey?: string;
   loom?: LoomToolCall;
@@ -57,6 +82,7 @@ interface WorkspaceToolsInput {
   authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   proxyEnabled?: boolean;
+  webSearch?: WorkspaceWebSearchBinding;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -88,10 +114,22 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   let managedComputerUse = false;
   let mcpTools: ApiToolDefinition[] = [];
   let mcpWarnings: string[] = [];
+  let allConfiguredMcpServers: McpServerConfig[] = [];
+  let activeWebSearchPlan = input.webSearch?.plan;
+  const allowSearchMcpServer = (server: McpServerConfig): boolean => {
+    if (!activeWebSearchPlan) return true;
+    const isSearchServer =
+      activeWebSearchPlan.recognizedSearchMcpServerIds.has(server.id) ||
+      isRecognizedSearchMcpServer({ server });
+    if (!isSearchServer) return true;
+    return activeWebSearchPlan.allowed && activeWebSearchPlan.allowedSearchMcpServerIds.has(server.id);
+  };
   if (!task || (!task.dingtalk && task.permissions.externalMcp)) {
     try {
       const resultSet = await input.listMcpServers();
-      const configs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
+      const rawConfigs = Array.isArray(resultSet) ? resultSet : resultSet.servers;
+      allConfiguredMcpServers = rawConfigs;
+      const configs = rawConfigs.filter(allowSearchMcpServer);
       managedComputerUse = !Array.isArray(resultSet) && resultSet.managedComputerUse;
       connectorSignal?.throwIfAborted();
       const result = await mcpBridge.connectServers(
@@ -100,7 +138,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         connectorSignal
       );
       connectorSignal?.throwIfAborted();
-      mcpTools = result.tools;
+      mcpTools = result.tools.filter((tool) => {
+        if (!activeWebSearchPlan) return true;
+        if (!isSearchMcpToolDeclaration(tool)) return true;
+        const route = mcpBridge.describeTool(tool.name);
+        return Boolean(
+          activeWebSearchPlan.allowed &&
+            route &&
+            activeWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
+        );
+      });
       mcpWarnings = result.warnings;
     } catch (error) {
       await mcpBridge.dispose();
@@ -431,9 +478,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         },
       });
     }
+  if (
+    activeWebSearchPlan?.allowed &&
+    activeWebSearchPlan.allowHostWebSearch &&
+    activeWebSearchPlan.hostProvider
+  ) {
+    tools.push(WEB_SEARCH_TOOL_DEFINITION);
+  }
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
-    : tools;
+    : [...tools];
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) =>
     resolveProjectPath(projectRoot, path, allowMissing);
@@ -447,6 +501,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     if (!tool) return denied();
     try {
       signal?.throwIfAborted();
+      if (activeWebSearchPlan && !activeWebSearchPlan.allowed) {
+        const bypassErr = checkSearchOffBypass(name, args, isSearchEngineSerpUrl);
+        if (bypassErr) return { outputText: bypassErr, isError: true };
+      }
       if (
         input.documentScopes &&
         [...input.documentScopes.values()].some((s) => s.allowedNodeIds) &&
@@ -481,7 +539,45 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return denied();
         return { outputText: await input.loom(name, query) };
       }
+      if (name === WEB_SEARCH_TOOL_NAME) {
+        if (
+          !input.webSearch ||
+          !activeWebSearchPlan?.allowed ||
+          !activeWebSearchPlan.allowHostWebSearch ||
+          !activeWebSearchPlan.hostProvider
+        ) {
+          return denied();
+        }
+        const proxyActive = Boolean(
+          input.proxyEnabled || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY
+        );
+        return await executeWorkspaceWebSearchTool({
+          args,
+          provider: activeWebSearchPlan.hostProvider,
+          config: input.webSearch.config,
+          requirePerCallApproval: !task && activeWebSearchPlan.approvalMode === "per_call",
+          isGrantStillValid: input.webSearch.isGrantStillValid,
+          permit,
+          denied,
+          proxyActive,
+          fetchImpl: input.mcpFetch,
+          lookupImpl: input.webSearch.lookupImpl,
+          signal,
+          onGrounding: input.webSearch.onGrounding,
+        });
+      }
       if (mcpBridge.hasTool(name)) {
+        if (activeWebSearchPlan && isSearchMcpToolDeclaration(tool)) {
+          const route = mcpBridge.describeTool(name);
+          const allowedMcp = Boolean(
+            activeWebSearchPlan.allowed &&
+              route &&
+              activeWebSearchPlan.allowedSearchMcpServerIds.has(route.serverId)
+          );
+          if (!allowedMcp || (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid())) {
+            return { outputText: "搜索 MCP 未获本轮授权或许可已撤回，已拒绝执行", isError: true };
+          }
+        }
         return await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),
           managedComputerUse,
@@ -739,9 +835,59 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       };
     }
   };
+
+  const activateFallbackSearch = async (
+    fallbackService: WebSearchServiceDescriptor
+  ): Promise<{
+    tools: ApiToolDefinition[];
+    executeTool: typeof executeTool;
+    fallbackLabel: string;
+  } | null> => {
+    if (!input.webSearch || !activeWebSearchPlan?.allowed) return null;
+    if (fallbackService.kind === "host") {
+      activeWebSearchPlan = {
+        ...activeWebSearchPlan,
+        selectedService: fallbackService,
+        allowHostWebSearch: true,
+        hostProvider: fallbackService.providerKey as WebSearchProviderId,
+        allowedSearchMcpServerIds: new Set<string>(),
+      };
+      if (!allowedTools.has(WEB_SEARCH_TOOL_NAME)) {
+        exposedTools.push(WEB_SEARCH_TOOL_DEFINITION);
+        allowedTools.set(WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_DEFINITION);
+      }
+      return { tools: [...exposedTools], executeTool, fallbackLabel: fallbackService.label };
+    }
+    if (fallbackService.kind === "mcp" && fallbackService.mcpServerId) {
+      const targetServer = allConfiguredMcpServers.find((s) => s.id === fallbackService.mcpServerId);
+      if (!targetServer) return null;
+      activeWebSearchPlan = {
+        ...activeWebSearchPlan,
+        selectedService: fallbackService,
+        allowHostWebSearch: false,
+        hostProvider: null,
+        allowedSearchMcpServerIds: new Set([fallbackService.mcpServerId]),
+      };
+      const conn = await mcpBridge.connectServers(
+        bindChartWorkspace([targetServer], workspace),
+        10_000,
+        connectorSignal
+      );
+      for (const tool of conn.tools) {
+        if (!allowedTools.has(tool.name)) {
+          exposedTools.push(tool);
+          allowedTools.set(tool.name, tool);
+        }
+      }
+      return { tools: [...exposedTools], executeTool, fallbackLabel: fallbackService.label };
+    }
+    return null;
+  };
+
   return {
     tools: exposedTools,
     executeTool,
+    activateFallbackSearch,
     dispose: async () => {
       connectorSignal?.removeEventListener("abort", closeConnectors);
       await mcpBridge.dispose();

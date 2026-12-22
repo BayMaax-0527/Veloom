@@ -35,6 +35,7 @@ import {
 } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { veloomLogger } from "./VeloomLogger.js";
+import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
 export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: string): Promise<void> {
@@ -85,7 +86,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   const reason = scheduleBlockReason(task);
   if (reason) throw new Error(reason);
   const runStartedAt = Date.now();
-  if (isBackgroundPausedByBudget(computeBudgetStatus(rt))) {
+  const budgetPaused = isBackgroundPausedByBudget(computeBudgetStatus(rt));
+  if (budgetPaused) {
     throw new Error("已超出设定预算上限，后台定时任务已自动暂停（可在 设置 → 用量与预算 中调整）");
   }
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
@@ -102,6 +104,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     let accThought = 0;
     let accCached = 0;
     let accTotal = 0;
+    let accSearchCount = 0;
     let maxUsed = 0;
     let maxSize = 0;
     let accCostAmount = 0;
@@ -113,6 +116,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       if (u.outputTokens) accOutput += u.outputTokens;
       if (u.thoughtTokens) accThought += u.thoughtTokens;
       if (u.cachedTokens) accCached += u.cachedTokens;
+      if (u.searchCount) accSearchCount += u.searchCount;
       if (u.totalTokens) accTotal += u.totalTokens;
       else if (u.used) accTotal += u.used;
       if (u.used > maxUsed) {
@@ -149,6 +153,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           contextSize: maxSize,
           costAmount: accCostAmount > 0 ? accCostAmount : null,
           costCurrency: accCostAmount > 0 ? (accCostCurrency ?? "USD") : null,
+          searchCount: accSearchCount,
           durationMs: Date.now() - runStartedAt,
         });
       } catch {
@@ -164,6 +169,34 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       allowExternalMcp: task.permissions.externalMcp,
       allowLoom: false,
     });
+    const preparedWebSearch = await prepareTurnWebSearch({
+      rt,
+      sessionId: run.id,
+      projectId: project.id,
+      providerId: task.providerId,
+      modelId: task.modelId,
+      profile,
+      scheduledTask: task,
+      budgetPaused,
+      displayCompliant: false,
+      onGrounding: (g) => {
+        accSearchCount += Math.max(0, g.searchCount);
+        emit({ type: "web_grounding", sessionId: run.id, grounding: g });
+      },
+    });
+    if (
+      task.permissions.webSearch === true &&
+      !preparedWebSearch.plan.allowed &&
+      preparedWebSearch.plan.blockedReason
+    ) {
+      emit({
+        type: "notice",
+        sessionId: run.id,
+        severity: "info",
+        title: "已跳过后台联网检索",
+        description: preparedWebSearch.plan.blockedReason,
+      });
+    }
     const toolset = await buildApiWorkspaceToolset({
       loom: rt.loomCore ? scopedTools(rt, project.id, undefined, signal) : undefined,
       mcpFetch: electronFetch,
@@ -175,6 +208,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
       proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
+      webSearch: preparedWebSearch.workspaceBinding,
       draftsDir: rt.draftsDir,
       signal,
       listMcpServers: () => rt.configStore.listMcpServersWithAuth(task.providerId),
@@ -218,6 +252,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         messages: [{ role: "user", content: prompt }],
         tools: toolset.tools,
         executeTool: toolset.executeTool,
+        nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
         callbacks: {
           ...baseCallbacks,
           onUsageProgress: baseCallbacks.onUsage,

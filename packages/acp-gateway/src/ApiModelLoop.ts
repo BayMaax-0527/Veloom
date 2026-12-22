@@ -12,6 +12,11 @@ import {
   type ApiToolExecResult,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
+import {
+  buildNativeSearchCapabilityKey,
+  isNativeSearchCapabilityIncompatibilityError,
+  recordNativeSearchIncompatibility,
+} from "./ApiNativeSearch.js";
 import { ApiMaterials, type Payload } from "./ApiMaterials.js";
 import { chatMessage, toolMessages } from "./ApiWireMessages.js";
 import { isCuaToolName } from "./McpBridge.js";
@@ -112,7 +117,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   const history: Array<() => Wire[]> = [];
   const features = { streamUsage: true };
   let native = findModelSpec(model)?.supportsTools !== false;
-  const definition = options.tools?.find((t) => t.name === reader);
+  let activeTools = options.tools;
+  let activeExecuteTool = options.executeTool;
+  let activeNativeSearch = options.nativeSearch;
+  let nativeSearchFallbackAttempted = false;
+  const definition = activeTools?.find((t) => t.name === reader);
   // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
   // material selections share an explicit user budget, never an implicit file endpoint.
   const maxRounds = options.maxToolRounds ?? Number.POSITIVE_INFINITY;
@@ -130,7 +139,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       gaps.push(round >= maxRounds ? "工具轮次已用完，仍有材料未送达" : "服务容量有限，仍有材料未送达");
     }
     if (paused) gaps.push(paused);
-    if (!native && options.tools?.length && !definition) gaps.push("当前模型不支持原生工具，未执行工具操作");
+    if (!native && activeTools?.length && !definition) gaps.push("当前模型不支持原生工具，未执行工具操作");
     if (gaps.length) {
       const label = `材料覆盖不完整。\n${gaps.join("\n")}`;
       callbacks?.onStage?.("responding", label);
@@ -143,7 +152,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     if (signal?.aborted) return { stopReason: "cancelled" };
     const canContinue = round < maxRounds && !paused;
     const canDispatch = canContinue && dispatched < toolBudget;
-    const weak = Boolean(!native && definition && options.executeTool);
+    const weak = Boolean(!native && definition && activeExecuteTool);
     const structured = weak || materials.segmented;
     const guidance = [
       materials.instructions(),
@@ -176,12 +185,15 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           : "工具已完成，等待模型继续…"
     );
     let step: Awaited<ReturnType<typeof requestCompletion>>;
+    const roundTools = canDispatch && native ? activeTools : undefined;
     try {
       step = await requestCompletion({
         ...options,
         wireMessages: wire,
         features,
-        tools: canDispatch && native ? options.tools : undefined,
+        tools: roundTools,
+        executeTool: activeExecuteTool,
+        nativeSearch: activeNativeSearch,
         callbacks: {
           ...callbacks,
           onUsage: (sample) => {
@@ -205,7 +217,40 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         if (raw) callbacks?.onTextDelta?.(raw);
         throw error;
       }
-      if (native && canDispatch && options.tools?.length && rejectsTools(error)) {
+      if (
+        activeNativeSearch?.enabled &&
+        !activeNativeSearch.forceDisable &&
+        dispatched === 0 &&
+        !nativeSearchFallbackAttempted &&
+        isNativeSearchCapabilityIncompatibilityError(error)
+      ) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const capKey = buildNativeSearchCapabilityKey({
+          protocol,
+          baseUrl: profile.baseUrl,
+          modelId: model,
+          toolNames: (roundTools ?? []).map((t) => t.name),
+        });
+        recordNativeSearchIncompatibility(capKey, reason);
+        nativeSearchFallbackAttempted = true;
+        activeNativeSearch = { ...activeNativeSearch, enabled: false };
+        if (activeNativeSearch.allowFallback && activeNativeSearch.onCapabilityFallback) {
+          const rebuilt = await activeNativeSearch.onCapabilityFallback(reason);
+          if (rebuilt) {
+            activeTools = rebuilt.tools;
+            activeExecuteTool = rebuilt.executeTool;
+            callbacks?.onStage?.(
+              "waiting_response",
+              `原生搜索参数不兼容，已切换至「${rebuilt.fallbackLabel}」并重试一次…`
+            );
+            continue;
+          }
+        }
+        throw new Error(
+          `未能联网核实：所选模型接口不兼容原生搜索参数（${reason}）。请切换已配置的宿主搜索/搜索 MCP，或关闭本轮搜索后重试。`
+        );
+      }
+      if (native && canDispatch && activeTools?.length && rejectsTools(error)) {
         native = false;
         callbacks?.onStage?.("waiting_response", "模型不支持原生工具，改用只读材料请求…");
         continue;
@@ -218,7 +263,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     materials.accept();
     if (step.calls?.length) {
       if (raw) callbacks?.onTextDelta?.(raw);
-      if (!native || !canDispatch || !options.executeTool || !step.assistant) {
+      if (!native || !canDispatch || !activeExecuteTool || !step.assistant) {
         paused ||= canDispatch ? "模型请求的工具不可用" : "工具轮次已用完";
         return finish(step.stopReason);
       }
@@ -228,6 +273,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       // acknowledged model round is evidence that a repeat made no progress.
       const previous = new Set(requested);
       requested.clear();
+      const roundExecOpts: RunApiTurnOptions = {
+        ...options,
+        tools: activeTools,
+        executeTool: activeExecuteTool,
+      };
       for (const call of step.calls) {
         if (signal?.aborted) return { stopReason: "cancelled" };
         if (cuaToolBudget > toolBudget && isCuaToolName(call.name)) {
@@ -245,7 +295,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           requested.clear();
           previous.clear();
         }
-        replies.push(await execute(options, call, materials));
+        replies.push(await execute(roundExecOpts, call, materials));
       }
       const assistant = step.assistant;
       history.push(() => [assistant, ...toolMessages(protocol, model, replies)]);

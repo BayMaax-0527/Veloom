@@ -31,5 +31,6 @@ export function apiTurnEvents(sessionId: string, emit: (event: StreamEvent) => v
     onToolCall: (tool) => emit({ type: "tool_call", sessionId, tool }),
     onToolCallUpdate: (update) => emit({ ...update, type: "tool_call_update", sessionId }),
     onUsage: (usage) => emit({ type: "usage_update", sessionId, usage }),
+    onWebGrounding: (grounding) => emit({ type: "web_grounding", sessionId, grounding }),
   };
 }

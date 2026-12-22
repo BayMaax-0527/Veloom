@@ -20,6 +20,7 @@ export interface UsageEventInput {
   costCurrency?: string | null;
   cumulativeCostSessionId?: string | null;
   tokensReported?: boolean;
+  searchCount?: number;
   durationMs?: number;
 }
 

@@ -297,6 +297,7 @@ export type LiteRequest =
       focusedCardIds?: string[];
       workId?: string;
       domain?: LiteDomain;
+      webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest;
     }
   | { op: "choose"; cardId: string; optionId: string }
   | { op: "dismiss"; cardId: string }

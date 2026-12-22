@@ -81,6 +81,7 @@ import {
   toggleMarketplaceSourceOp,
   upsertApiProfileOp,
 } from "./StoreProfiles.js";
+import { readWebSearchConfigOp, toPublicWebSearchConfig, updateWebSearchConfigOp } from "./StoreWebSearch.js";
 
 export { DEFAULT_APP_PREFERENCES, type McpAuthBinding, type McpOAuthGrant, type SecretCodec };
 
@@ -98,6 +99,7 @@ export class ConfigStore {
   private readonly marketplacesPath: string;
   private readonly mailAccountsPath: string;
   private readonly calendarFeedsPath: string;
+  private readonly webSearchPath: string;
   private readonly secretCodec?: SecretCodec;
 
   constructor(
@@ -118,6 +120,7 @@ export class ConfigStore {
     this.marketplacesPath = join(configDir, "plugin-marketplaces.json");
     this.mailAccountsPath = join(configDir, "mail-accounts.json");
     this.calendarFeedsPath = join(configDir, "calendar-feeds.json");
+    this.webSearchPath = join(configDir, "web-search.json");
   }
 
   isKeychainEncryptionActive(): boolean {
@@ -435,6 +438,22 @@ export class ConfigStore {
 
   deleteCalendarFeed(id: string): Promise<void> {
     return deleteCalendarFeedOp(this.connectorsContext(), id);
+  }
+
+  getWebSearchConfig(): Promise<import("@veloom/shared/WebSearchTypes.js").WebSearchPublicConfig> {
+    return this.serialize(async () =>
+      toPublicWebSearchConfig(await readWebSearchConfigOp(this.webSearchPath, this.secretCodec))
+    );
+  }
+
+  getWebSearchConfigWithSecrets(): Promise<import("@veloom/shared/WebSearchTypes.js").WebSearchStoredConfig> {
+    return this.serialize(() => readWebSearchConfigOp(this.webSearchPath, this.secretCodec));
+  }
+
+  setWebSearchConfig(
+    patch: import("@veloom/shared/WebSearchTypes.js").WebSearchConfigPatch
+  ): Promise<import("@veloom/shared/WebSearchTypes.js").WebSearchPublicConfig> {
+    return updateWebSearchConfigOp(this.webSearchPath, this.secretCodec, (op) => this.serialize(op), patch);
   }
 
   dirExists(p: string): Promise<boolean> {

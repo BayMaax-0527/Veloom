@@ -47,6 +47,7 @@ import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
+import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
 
 export { extractAcpPromptUsage } from "./AcpPromptUsage.js";
 export {
@@ -144,6 +145,7 @@ export interface MainRuntime {
   readonly loomiStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
+  readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
   readonly pendingElicitations: Map<
     string,
@@ -216,6 +218,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     loomiStreams: new Map(),
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
+    webSearchGrants: new WebSearchSessionGrantRegistry(),
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
     pendingElicitations: new Map<
       string,
@@ -346,6 +349,7 @@ export async function closeAllLiveSessions(
   options?: { preserveActiveTurns?: boolean }
 ): Promise<void> {
   rt.liveSessionRevision++;
+  rt.webSearchGrants.invalidateAll();
   invalidateProviderLaunchCache();
   const preserveActive = options?.preserveActiveTurns === true;
   if (!preserveActive) {
@@ -367,6 +371,7 @@ export async function revokeExtensionConnections(
   rt: MainRuntime,
   options?: { preserveActiveTurns?: boolean }
 ): Promise<void> {
+  rt.webSearchGrants.invalidateAll();
   rt.extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));
   rt.extensionConnections = new AbortController();
   await disposeAllSessionMcpPools().catch(() => {});

@@ -267,6 +267,7 @@ export interface ScheduledTaskPermissions {
   projectWrites: boolean;
   commands: boolean;
   externalMcp: boolean;
+  webSearch?: boolean;
   nativeAgent: boolean;
   loomWrites: boolean;
 }
@@ -491,5 +492,10 @@ export type StreamEvent =
       state: "progressing" | "completed" | "cancelled" | "interrupted";
     }
   | { type: "schedule_run_updated"; taskId: string; run: ScheduledTaskRunRecord }
+  | {
+      type: "web_grounding";
+      sessionId: string;
+      grounding: import("./WebSearchTypes.js").WebSearchGroundingPayload;
+    }
   | { type: "theme_changed"; resolvedTheme: "light" | "dark" }
   | { type: "plugin_auth_changed"; result: PluginAuthProbeResult };

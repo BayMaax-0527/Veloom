@@ -51,6 +51,32 @@ const SCHEMA_MIGRATIONS_DDL = `
   );
 `;
 
+const PHASE2_BRANCH_AND_SEARCH_SCHEMA_FP =
+  "phase2_v4:sessions(parent_session_id,parent_message_id,branch_origin_message_id,branch_model_label)+usage_events(search_count)";
+
+function applyPhase2BranchAndSearchSchema(db: DatabaseSync): void {
+  const hasColumn = (table: string, col: string): boolean => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    return cols.some((c) => c.name === col);
+  };
+  if (!hasColumn("sessions", "parent_session_id")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT");
+  }
+  if (!hasColumn("sessions", "parent_message_id")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN parent_message_id TEXT");
+  }
+  if (!hasColumn("sessions", "branch_origin_message_id")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN branch_origin_message_id TEXT");
+  }
+  if (!hasColumn("sessions", "branch_model_label")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN branch_model_label TEXT");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_sessions_parent_session ON sessions(parent_session_id)");
+  if (!hasColumn("usage_events", "search_count")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN search_count INTEGER NOT NULL DEFAULT 0");
+  }
+}
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -69,6 +95,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "local_surface_states",
     checksumSource: chatSurfaceSchema,
     up: (db) => db.exec(chatSurfaceSchema),
+  },
+  {
+    version: 4,
+    name: "phase2_branch_links_and_search_usage",
+    checksumSource: PHASE2_BRANCH_AND_SEARCH_SCHEMA_FP,
+    up: applyPhase2BranchAndSearchSchema,
   },
 ];
 

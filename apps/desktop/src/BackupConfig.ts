@@ -10,6 +10,7 @@ export const backupConfigFiles = new Set([
   "api-providers.json",
   "mail-accounts.json",
   "calendar-feeds.json",
+  "web-search.json",
 ]);
 
 type Fields = Record<string, unknown>;
@@ -83,6 +84,19 @@ export function sanitizeConfig(name: string, input: unknown): unknown {
         return { ...fields(scrub(p)), requiresKey: !!p.apiKey || p.requiresKey === true, requiredHeaders };
       }),
     };
+  }
+  if (name === "web-search.json") {
+    const root = fields(input);
+    const providers = fields(root.providers ?? {});
+    const cleanedProviders: Record<string, unknown> = {};
+    for (const [id, rawEntry] of Object.entries(providers)) {
+      const entry = fields(rawEntry);
+      cleanedProviders[id] = {
+        ...fields(scrub(entry)),
+        requiresKey: Boolean(entry.apiKey) || entry.requiresKey === true,
+      };
+    }
+    return { ...fields(scrub(root)), providers: cleanedProviders };
   }
   if (name !== "calendar-feeds.json") return scrub(input);
   if (!Array.isArray(input)) throw new Error("日历配置格式错误");
@@ -289,6 +303,26 @@ export function restoreConfig(
       });
     }
     result = { mcpServers: Object.fromEntries(restored) };
+  } else if (name === "web-search.json") {
+    const incomingRoot = fields(safe);
+    const incomingProviders = fields(incomingRoot.providers ?? {});
+    const localProviders = fields(fields(local ?? {}).providers ?? {});
+    const restoredProviders: Record<string, unknown> = {};
+    for (const [id, rawEntry] of Object.entries(incomingProviders)) {
+      if (["__proto__", "prototype", "constructor"].includes(id)) continue;
+      const item = fields(rawEntry);
+      const old = Object.hasOwn(localProviders, id) ? fields(localProviders[id]) : undefined;
+      const sameTarget = !old || (item.baseUrl ?? "") === (old.baseUrl ?? "");
+      const restoredKey = sameTarget && typeof old?.apiKey === "string" ? old.apiKey : "";
+      const missing =
+        (old?.credentialsUnavailable === true && !restoredKey) || (item.requiresKey === true && !restoredKey);
+      restoredProviders[id] = {
+        ...item,
+        ...(restoredKey ? { apiKey: restoredKey } : {}),
+        ...(missing ? { credentialsUnavailable: true, requiresKey: true } : {}),
+      };
+    }
+    result = { ...incomingRoot, providers: restoredProviders };
   }
   return { contents: Buffer.from(JSON.stringify(result, null, 2)), damagedOriginal };
 }

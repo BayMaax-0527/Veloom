@@ -17,6 +17,7 @@ export function taskPermissions(input?: Partial<ScheduledTaskPermissions> | null
     projectWrites: input?.projectWrites === true,
     commands: input?.commands === true,
     externalMcp: input?.externalMcp === true,
+    webSearch: input?.webSearch === true,
     nativeAgent: input?.nativeAgent === true,
     loomWrites: input?.loomWrites === true,
   };
@@ -49,6 +50,7 @@ export function scheduleBlockReason(task: ScheduleFlags): string | undefined {
     (typeof permissions !== "object" ||
       Array.isArray(permissions) ||
       (permissions.calendarSources !== undefined && !validCalendarSources(permissions.calendarSources)) ||
+      (Object.hasOwn(permissions, "webSearch") && typeof permissions.webSearch !== "boolean") ||
       (Object.hasOwn(permissions, "loomWrites") && typeof permissions.loomWrites !== "boolean"))
   ) {
     return invalidPermissions;
@@ -115,6 +117,8 @@ export function allowsScheduledTool(task: ScheduledTaskRecord, name: string, ext
     case "veloom_loom_work":
     case "veloom_read_skill":
       return true;
+    case "web_search":
+      return task.permissions.webSearch === true;
     case "web_fetch":
       return task.permissions.externalMcp;
     case "read_external_reference":
