@@ -1,4 +1,5 @@
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
+import { t } from "@veloom/shared/I18n.js";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -761,8 +762,8 @@ export async function executeExtraWorkspaceTool(
     if (
       !(await ctx.permit({
         kind: "edit",
-        title: `局部修改文件：${label}`,
-        summary: `在「${label}」中替换 ${applied.replacements} 处文本`,
+        title: t("rt.perm.editFileTitle", { label }),
+        summary: t("rt.perm.editFileSummary", { label, count: applied.replacements }),
         file: { path: targetPath, create: false },
         permKey: `edit::${label}`,
       }))

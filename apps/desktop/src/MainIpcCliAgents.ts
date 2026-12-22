@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { dialog } from "electron";
 import { z } from "zod";
 import { detectProviders, type DetectProvidersOptions } from "../../../packages/acp-gateway/src/Index.js";
+import { t } from "@veloom/shared/I18n.js";
 import type { CliInstallRequest, ProviderInfo } from "../../../packages/shared/src/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";
@@ -38,7 +39,7 @@ export function isolateCodex(
       ready: false,
       launchCommand: null,
       launchArgs: [],
-      label: p.label + "（临时会话仅验证了 CLI 0.172.0）",
+      label: p.label + t("rt.codex.isolatedVersionNote"),
     };
   const ephemeralPath = join(root, "dist/desktop/CodexEphemeral.mjs");
   if (requireAdapterExists && !existsSync(ephemeralPath)) {

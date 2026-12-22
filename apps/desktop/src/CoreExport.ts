@@ -1,4 +1,5 @@
 import { dialog, type BrowserWindow } from "electron";
+import { t } from "@veloom/shared/I18n.js";
 import { z } from "zod";
 import { disclosure } from "../../../packages/context-loom/src/core/Disclosure.js";
 import type { CoreDocument, CoreProposal, CoreState } from "../../../packages/shared/src/LoomCoreTypes.js";
@@ -138,15 +139,15 @@ async function confirm(owner: BrowserWindow, copies: Copy[]) {
     .join("、");
   const response = await dialog.showMessageBox(owner, {
     type: "warning",
-    title: "核对导出范围",
-    buttons: ["取消", "继续导出"],
+    title: t("rt.dialog.coreExportRiskTitle"),
+    buttons: [t("rt.dialog.cancel"), t("rt.dialog.coreExportContinue")],
     cancelId: 0,
     defaultId: 0,
-    message: "有 " + risky.length + " 篇文档可能包含敏感信息",
-    detail:
-      sample +
-      (risky.length > 3 ? "等" : "") +
-      "\n导出的标题和正文保留原文。请确认文件夹的共享权限，转发前核对接收人和披露范围。",
+    message: t("rt.dialog.coreExportRiskMsg", { count: risky.length }),
+    detail: t("rt.dialog.coreExportRiskDetail", {
+      sample,
+      more: risky.length > 3 ? t("rt.dialog.coreExportRiskMore") : "",
+    }),
   });
   return response.response === 1;
 }
@@ -192,12 +193,12 @@ export async function exportDocuments(
   try {
     const started = epoch(rt);
     const pick = await dialog.showOpenDialog(owner, {
-      title: preview ? "另存待审内容为 Markdown 副本" : "导出 " + selected.length + " 篇 Markdown 文档",
-      buttonLabel: "导出到此文件夹",
+      title: preview
+        ? t("rt.dialog.coreExportPickPreviewTitle")
+        : t("rt.dialog.coreExportPickDocsTitle", { count: selected.length }),
+      buttonLabel: t("rt.dialog.coreExportButton"),
       properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
-      message: preview
-        ? "只导出已保存的预览。同名时自动加序号。不会发送或标记为完成。"
-        : "每篇另存为一个文件。同名时自动加序号，保留原文件。",
+      message: preview ? t("rt.dialog.coreExportPreviewMsg") : t("rt.dialog.coreExportDocsMsg"),
     });
     if (pick.canceled || !active() || pick.filePaths.length !== 1) return canceled();
     const dir = await exportFolder(pick.filePaths[0]).catch(() => undefined);

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { t } from "@veloom/shared/I18n.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -203,7 +204,7 @@ export async function ensureLiveSession(
   };
 
   if (emitStartupStages) {
-    emitStage(rt, sessionId, entry, "connecting", `正在启动 ${provider.label} 引擎…`);
+    emitStage(rt, sessionId, entry, "connecting", t("rt.stage.launchingEngine", { label: provider.label }));
   }
 
   const checkChangedSelection = (previous: LiveSessionEntry["configState"]) => {
@@ -395,14 +396,16 @@ export async function ensureLiveSession(
         streamEvent = cleanUpdate;
       }
 
-      if (ev.type === "text_delta") emitStage(rt, eventSessionId, entry, "responding", "正在生成回复…");
-      if (ev.type === "thought_delta") emitStage(rt, eventSessionId, entry, "thinking", "思考中…");
-      if (ev.type === "plan_update") emitStage(rt, eventSessionId, entry, "planning", "正在更新任务计划…");
+      if (ev.type === "text_delta")
+        emitStage(rt, eventSessionId, entry, "responding", t("rt.stage.responding"));
+      if (ev.type === "thought_delta")
+        emitStage(rt, eventSessionId, entry, "thinking", t("rt.stage.thinking"));
+      if (ev.type === "plan_update") emitStage(rt, eventSessionId, entry, "planning", t("rt.stage.planning"));
       if (ev.type === "compaction_update" && ev.status === "in_progress") {
-        emitStage(rt, eventSessionId, entry, "compacting", "正在压缩上下文…");
+        emitStage(rt, eventSessionId, entry, "compacting", t("rt.stage.compacting"));
       }
       if (ev.type === "tool_call" && (ev.status === "pending" || ev.status === "in_progress")) {
-        emitStage(rt, eventSessionId, entry, "tooling", `正在执行：${ev.title}`);
+        emitStage(rt, eventSessionId, entry, "tooling", t("rt.stage.runningTool", { title: ev.title }));
       }
 
       const isTurnScopedEvent =
@@ -471,9 +474,15 @@ export async function ensureLiveSession(
         }
         const running = findActiveRunningTool(entry.currentBlocks);
         if (running) {
-          emitStage(rt, eventSessionId, entry, "tooling", `正在执行：${running.title}`);
+          emitStage(
+            rt,
+            eventSessionId,
+            entry,
+            "tooling",
+            t("rt.stage.runningTool", { title: running.title })
+          );
         } else if (ev.status === "completed" || ev.status === "failed") {
-          emitStage(rt, eventSessionId, entry, "waiting_response", "工具已完成，等待模型继续…");
+          emitStage(rt, eventSessionId, entry, "waiting_response", t("rt.stage.toolDoneWaiting"));
         }
       }
     },
@@ -525,7 +534,7 @@ export async function ensureLiveSession(
   try {
     const initialized = await client.connect();
     if (emitStartupStages) {
-      emitStage(rt, sessionId, entry, "creating_session", "正在建立 ACP 会话与挂载 MCP…");
+      emitStage(rt, sessionId, entry, "creating_session", t("rt.stage.creatingAcpSession"));
     }
     const extraMcpWithCua = await resolveAcpExtraMcpServersWithCua({
       rt,

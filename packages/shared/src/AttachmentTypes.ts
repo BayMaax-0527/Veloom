@@ -1,3 +1,4 @@
+import { t, type VeloomLocale } from "./I18n.js";
 import { isImageMediaExt, isPreviewableMediaExt, isVideoMediaExt } from "./MediaPortals.js";
 
 export type AttachmentKind =
@@ -242,16 +243,16 @@ const CODE_BADGE_BY_EXT: Record<string, string> = {
   ".prisma": "PRISMA",
 };
 
-export function formatAttachmentKindLabel(nameOrPath: string): string {
+export function formatAttachmentKindLabel(nameOrPath: string, locale?: VeloomLocale): string {
   const kind = classifyAttachmentKind(nameOrPath);
   const ext = extractLowerExt(nameOrPath);
   switch (kind) {
     case "markdown":
       return "Markdown";
     case "mindmap":
-      return "思维导图";
+      return t("rt.att.mindmap", undefined, locale);
     case "chart":
-      return "图表";
+      return t("rt.att.chart", undefined, locale);
     case "pdf":
       return "PDF";
     case "word":
@@ -265,19 +266,19 @@ export function formatAttachmentKindLabel(nameOrPath: string): string {
     case "html":
       return "HTML";
     case "code":
-      return CODE_BADGE_BY_EXT[ext] ?? "代码";
+      return CODE_BADGE_BY_EXT[ext] ?? t("rt.att.code", undefined, locale);
     case "image":
-      return "图片";
+      return t("rt.att.image", undefined, locale);
     case "video":
-      return "视频";
+      return t("rt.att.video", undefined, locale);
     case "text":
-      return "文本";
+      return t("rt.att.text", undefined, locale);
     case "archive":
-      return "压缩包";
+      return t("rt.att.archive", undefined, locale);
     case "audio":
-      return "音频";
+      return t("rt.att.audio", undefined, locale);
     default:
-      return ext ? ext.slice(1).toUpperCase().slice(0, 6) : "文件";
+      return ext ? ext.slice(1).toUpperCase().slice(0, 6) : t("rt.att.file", undefined, locale);
   }
 }
 

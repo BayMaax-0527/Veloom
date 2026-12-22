@@ -7,6 +7,7 @@ import type {
   TimelineBlock,
 } from "@veloom/shared/Types.js";
 import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
+import { t } from "@veloom/shared/I18n.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import { appendCancelledNoticeBlock } from "./ConversationHistory.js";
 import { electronFetch, sendEvent, type MainRuntime } from "./MainRuntime.js";
@@ -52,7 +53,7 @@ export function saveCancelledAssistant(params: {
   const saved = rt.db.addMessage({
     sessionId,
     role: "assistant",
-    content: summary.content || "（已手动停止生成）",
+    content: summary.content || t("rt.turn.cancelledBody"),
     thought: summary.thought,
     toolCalls: summary.toolCalls,
     blocks: persistedBlocks,

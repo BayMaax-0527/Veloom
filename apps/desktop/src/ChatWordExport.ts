@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import { nativeImage } from "electron";
 import {
   generateDocxBuffer,
@@ -14,7 +15,7 @@ import { assertInsideProject, type MainRuntime } from "./MainRuntime.js";
 
 function imageSection(attachment: PromptAttachment): DocxSectionSpec {
   const { dataBase64, name } = attachment;
-  const fallback = { paragraphs: [`图片：${name}`] };
+  const fallback = { paragraphs: [t("rt.export.imageLine", { name })] };
   if (!dataBase64) return fallback;
   const bytes = Buffer.from(dataBase64.replace(/^data:[^,]*;base64,/i, ""), "base64");
   let image: DocxSectionSpec["image"];
@@ -71,26 +72,36 @@ export async function generateChatWord(
           protectedFilePatterns: policy?.protectedFilePatterns,
         })
       : Promise.resolve(items);
+  const locale = getActiveLocale();
   for (const message of messages) {
     if (wholeSession) {
-      const role = message.role === "user" ? "用户" : message.role === "assistant" ? "AI 助手" : "上下文摘要";
-      const time = new Date(message.createdAt).toLocaleTimeString("zh-CN", {
+      const role =
+        message.role === "user"
+          ? t("rt.export.roleUser")
+          : message.role === "assistant"
+            ? t("rt.export.roleAssistant")
+            : t("rt.export.roleSummary");
+      const time = new Date(message.createdAt).toLocaleTimeString(locale, {
         hour: "2-digit",
         minute: "2-digit",
       });
-      sections.push({ heading: `${role}（${time}）`, level: 2 });
+      sections.push({ heading: t("rt.export.turnHeading", { role, time }), level: 2 });
     }
     const start = sections.length;
     const items = message.attachments?.length ? rt.db.getMessageAttachmentsForPrompt(message) : [];
     for (const att of await loadImages(items)) {
-      sections.push(att.kind === "image" ? imageSection(att) : { paragraphs: [`附件：${att.name}`] });
+      sections.push(
+        att.kind === "image"
+          ? imageSection(att)
+          : { paragraphs: [t("rt.export.attachmentLine", { name: att.name })] }
+      );
     }
     const blocks = getRenderableBlocks(message);
     for (const block of blocks) {
       if (block.type === "text") sections.push(...markdownToDocxSections(block.text));
       if (block.type !== "image") continue;
       const url = block.url ?? "";
-      const alt = block.alt || "对话图片";
+      const alt = block.alt || t("rt.export.chatImageAlt");
       const image: PromptAttachment = {
         id: block.id,
         kind: "image",
@@ -128,16 +139,16 @@ export async function generateChatWord(
       sections.push(...markdownToDocxSections(message.content));
     }
     if (isCancelledAssistantMessage(message)) {
-      sections.push({ paragraphs: ["[生成已中止]"] });
+      sections.push({ paragraphs: [t("rt.export.cancelledTag")] });
     }
     if (isFailedUserTurnMessage(message)) {
-      sections.push({ paragraphs: ["[发送失败]"] });
+      sections.push({ paragraphs: [t("rt.export.failedTag")] });
     }
-    if (start === sections.length) sections.push({ paragraphs: ["（无文本内容）"] });
+    if (start === sections.length) sections.push({ paragraphs: [t("rt.export.emptyBody")] });
   }
   return generateDocxBuffer({
     title,
-    subtitle: `导出自 Veloom · ${project?.name ?? "本地工作区"}`,
+    subtitle: t("rt.export.wordSubtitle", { name: project?.name ?? t("rt.export.localWorkspace") }),
     sections,
   });
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { t } from "@veloom/shared/I18n.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type {
   ApiProviderProfile,
@@ -42,7 +43,7 @@ export function localExcerpt(items: MessageRecord[]) {
   const earlier = items.slice(0, last);
   const excerpt = earlier.length > 8 ? [...earlier.slice(0, 2), ...earlier.slice(-6)] : earlier;
   return [
-    earlier.length ? "[本机摘录，省略部分早期内容]\n" + transcript(excerpt, true) : "",
+    earlier.length ? t("rt.handoff.excerptHeader") + transcript(excerpt, true) : "",
     transcript(items.slice(last)),
   ]
     .filter(Boolean)
@@ -66,15 +67,15 @@ async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: Abort
     sendEvent(rt, event);
   });
   signal.throwIfAborted();
-  if (!raw) throw new Error("已取消交接，本次没有发送。");
+  if (!raw) throw new Error(t("rt.handoff.cancelled"));
   const choice = JSON.parse(raw);
   if (!["full", "summary", "independent"].includes(choice?.mode) || !Array.isArray(choice.selected))
-    throw new Error("交接选择无效");
+    throw new Error(t("rt.handoff.invalidChoice"));
   if (
     (choice.mode === "full" ? event.full : choice.mode === "summary" ? event.summary : "").length >
     event.limit
   )
-    throw new Error("所选历史超过容量，请缩小范围。");
+    throw new Error(t("rt.handoff.overLimit"));
   return choice as { mode: "full" | "summary" | "independent"; selected: string[] };
 }
 
@@ -173,7 +174,7 @@ export async function prepareHandoff(
         sessionTitle: session.title,
         ...(projectName ? { projectName } : {}),
         requestId: randomUUID(),
-        source: source || "旧对话",
+        source: source || t("rt.handoff.priorConversation"),
         target,
         full,
         summary,
@@ -185,7 +186,7 @@ export async function prepareHandoff(
       signal
     );
     if (snapshot !== JSON.stringify([rt.db.historyScope(id), rt.db.listMessages(id)]))
-      throw new Error("对话已更改，请重新确认。");
+      throw new Error(t("rt.handoff.changedRetry"));
     for (const m of visible) {
       const key = historyId(m);
       if (m.attachments?.length)
@@ -218,17 +219,23 @@ export async function prepareHandoff(
       id: "handoff-" + stream,
       type: "notice",
       severity: "info",
-      title: { full: "带入历史正文", summary: "带入本机摘录", independent: "从这里独立开始" }[choice.mode],
+      title: {
+        full: t("rt.handoff.titleFull"),
+        summary: t("rt.handoff.titleSummary"),
+        independent: t("rt.handoff.titleIndependent"),
+      }[choice.mode],
       description: [
         target,
         choice.mode === "independent"
-          ? "不带入旧记录"
-          : "历史 " + visible.length + " 条" + (choice.mode === "summary" ? "（摘录）" : ""),
-        "历史附件 " +
-          materials.filter((a) => choice.mode === "full" && a.selectable && choice.selected.includes(a.id))
-            .length +
-          "/" +
-          materials.length,
+          ? t("rt.handoff.descNoPrior")
+          : t("rt.handoff.descPriorCount", { count: visible.length }) +
+            (choice.mode === "summary" ? t("rt.handoff.descExcerptSuffix") : ""),
+        t("rt.handoff.descAttachments", {
+          selected: materials.filter(
+            (a) => choice.mode === "full" && a.selectable && choice.selected.includes(a.id)
+          ).length,
+          total: materials.length,
+        }),
       ].join(" · "),
     };
   }

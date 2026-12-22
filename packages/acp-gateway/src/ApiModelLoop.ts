@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { t } from "@veloom/shared/I18n.js";
 import { findModelSpec } from "@veloom/shared/ModelRegistry.js";
 import {
   prepareMessagesForModelVision,
@@ -52,7 +53,7 @@ async function execute(
   const { id, name, parsed } = call;
   const definition = options.tools?.find((t) => t.name === name);
   const allowed = Boolean(definition && executeTool && parsed.ok);
-  callbacks?.onStage?.("tooling", `正在执行：${name}`);
+  callbacks?.onStage?.("tooling", t("rt.stage.runningTool", { title: name }));
   callbacks?.onToolCall?.({
     toolCallId: id,
     title: name,
@@ -179,10 +180,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     callbacks?.onStage?.(
       "waiting_response",
       materials.segmented
-        ? "正在核对材料范围…"
+        ? t("rt.stage.checkingMaterialScope")
         : round === 0
-          ? `正在请求 ${model}…`
-          : "工具已完成，等待模型继续…"
+          ? t("rt.stage.requestingModel", { model })
+          : t("rt.stage.toolDoneWaiting")
     );
     let step: Awaited<ReturnType<typeof requestCompletion>>;
     const roundTools = canDispatch && native ? activeTools : undefined;
@@ -246,10 +247,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           if (rebuilt) {
             activeTools = rebuilt.tools;
             activeExecuteTool = rebuilt.executeTool;
-            const fallbackNote = `原生搜索参数不兼容（${reason}），已受控降级至「${rebuilt.fallbackLabel}」并重试一次。`;
+            const fallbackNote = t("rt.search.fallbackNote", { reason, label: rebuilt.fallbackLabel });
             callbacks?.onStage?.(
               "waiting_response",
-              `原生搜索参数不兼容，已切换至「${rebuilt.fallbackLabel}」并重试一次…`
+              t("rt.stage.nativeSearchFallbackStage", { label: rebuilt.fallbackLabel })
             );
             callbacks?.onWebGrounding?.({
               provider: rebuilt.fallbackProvider ?? (protocol === "gemini" ? "gemini" : "openai"),
@@ -264,17 +265,15 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
             continue;
           }
         }
-        throw new Error(
-          `未能联网核实：所选模型接口不兼容原生搜索参数（${reason}）。请切换已配置的宿主搜索/搜索 MCP，或关闭本轮搜索后重试。`
-        );
+        throw new Error(t("rt.search.incompatError", { reason }));
       }
       if (native && canDispatch && activeTools?.length && rejectsTools(error)) {
         native = false;
-        callbacks?.onStage?.("waiting_response", "模型不支持原生工具，改用只读材料请求…");
+        callbacks?.onStage?.("waiting_response", t("rt.stage.fallbackReadOnly"));
         continue;
       }
       if (!materials.recover(error)) throw error;
-      callbacks?.onStage?.("waiting_response", "已达服务容量，正在重组未送达材料…");
+      callbacks?.onStage?.("waiting_response", t("rt.stage.reorganizingUndelivered"));
       continue;
     }
     if (signal?.aborted || step.stopReason === "cancelled") return { stopReason: "cancelled" };

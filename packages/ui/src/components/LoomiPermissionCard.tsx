@@ -24,10 +24,13 @@ function optionButtonClass(kind: string): string {
 export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
   const { locale, t } = useT();
   const [submitting, setSubmitting] = useState(false);
-  // i18n-allow-cjk: protocol prefix match from backend permission request title
-  const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
-  const isCuaRequest = isHighRisk || isComputerUsePermissionRequest(request);
-  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title) : null;
+  const isHighRisk =
+    Boolean(request.cua?.highRisk) ||
+    // i18n-allow-cjk: protocol prefix match from backend permission request title
+    request.title.startsWith("高危确认") ||
+    /^high[-\s]?risk/i.test(request.title);
+  const isCuaRequest = Boolean(request.cua) || isHighRisk || isComputerUsePermissionRequest(request);
+  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title, request.cua) : null;
   const displaySummary = request.summary
     ? request.summary
         .split("\n")

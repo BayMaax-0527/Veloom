@@ -3,6 +3,7 @@ import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
+import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -140,7 +141,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   handle("veloom:projects:pick", async () => {
     const result = await dialog.showOpenDialog({
-      title: "选择本地项目文件夹",
+      title: t("rt.dialog.pickProjectTitle"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -451,18 +452,19 @@ export function registerCoreIpc(rt: MainRuntime): void {
           .replace(/[\\/:*?"<>|]/g, "-")
           .replace(/\s+/g, " ")
           .trim()
-          .slice(0, 48) || "对话记录";
+          .slice(0, 48) || t("rt.export.defaultFileTitle");
 
+      const locale = getActiveLocale();
       let markdown = "";
       let defaultName = `${safeFileTitle(sess.title)}.md`;
 
       const formatExportedMessageBody = (msg: (typeof messages)[number]): string => {
-        const base = msg.content.trim() || "（无文本内容）";
+        const base = msg.content.trim() || t("rt.export.emptyBody");
         if (isCancelledAssistantMessage(msg)) {
-          return `${base}\n\n> [生成已中止]`;
+          return `${base}\n\n> ${t("rt.export.cancelledTag")}`;
         }
         if (isFailedUserTurnMessage(msg)) {
-          return `${base}\n\n> [发送失败]`;
+          return `${base}\n\n> ${t("rt.export.failedTag")}`;
         }
         return base;
       };
@@ -478,7 +480,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
         markdown = [
           `# ${heading || sess.title}`,
           "",
-          `> 导出自 Veloom 对话「${sess.title}」 · ${new Date(msg.createdAt).toLocaleString("zh-CN")}`,
+          t("rt.export.singleQuoteHeader", {
+            title: sess.title,
+            time: new Date(msg.createdAt).toLocaleString(locale),
+          }),
           "",
           formatExportedMessageBody(msg),
           "",
@@ -487,20 +492,27 @@ export function registerCoreIpc(rt: MainRuntime): void {
         const lines: string[] = [
           `# ${sess.title}`,
           "",
-          `- **所属项目**：${project?.name ?? "本地工作区"}`,
-          `- **模型引擎**：${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
-          `- **导出时间**：${new Date().toLocaleString("zh-CN")}`,
+          t("rt.export.metaProject", { name: project?.name ?? t("rt.export.localWorkspace") }),
+          t("rt.export.metaEngine", {
+            engine: `${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
+          }),
+          t("rt.export.metaTime", { time: new Date().toLocaleString(locale) }),
           "",
           "---",
           "",
         ];
         for (const msg of messages) {
-          const roleName = msg.role === "user" ? "用户" : msg.role === "assistant" ? "AI 助手" : "上下文摘要";
-          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", {
+          const roleName =
+            msg.role === "user"
+              ? t("rt.export.roleUser")
+              : msg.role === "assistant"
+                ? t("rt.export.roleAssistant")
+                : t("rt.export.roleSummary");
+          const ts = new Date(msg.createdAt).toLocaleTimeString(locale, {
             hour: "2-digit",
             minute: "2-digit",
           });
-          lines.push(`## ${roleName}（${ts}）`, "");
+          lines.push(`## ${t("rt.export.turnHeading", { role: roleName, time: ts })}`, "");
           lines.push(formatExportedMessageBody(msg), "", "---", "");
         }
         markdown = lines.join("\n");
@@ -531,7 +543,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       }
 
       const res = await dialog.showSaveDialog({
-        title: "导出对话为 Markdown",
+        title: t("rt.dialog.exportMdTitle"),
         defaultPath: project ? join(project.path, defaultName) : defaultName,
         filters: [{ name: "Markdown 文档", extensions: ["md"] }],
       });

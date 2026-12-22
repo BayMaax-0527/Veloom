@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
+import { t } from "@veloom/shared/I18n.js";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithResilience } from "./LlmResilience.js";
@@ -319,11 +320,11 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       const thoughtChunk = delta.reasoning_content ?? delta.reasoning;
       if (thoughtChunk) {
         assistantReasoning += thoughtChunk;
-        callbacks?.onStage?.("thinking", "思考中…");
+        callbacks?.onStage?.("thinking", t("rt.stage.thinking"));
         callbacks?.onThoughtDelta?.(thoughtChunk);
       }
       if (delta.content) {
-        callbacks?.onStage?.("responding", "正在生成回复…");
+        callbacks?.onStage?.("responding", t("rt.stage.responding"));
         assistantText += delta.content;
         callbacks?.onTextDelta?.(delta.content);
       }
@@ -574,13 +575,13 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
     for (const part of cand.content?.parts ?? []) {
       const thoughtSignature = typeof part.thoughtSignature === "string" ? part.thoughtSignature : undefined;
       if (part.thought && typeof part.text === "string") {
-        callbacks?.onStage?.("thinking", "思考中…");
+        callbacks?.onStage?.("thinking", t("rt.stage.thinking"));
         callbacks?.onThoughtDelta?.(part.text);
         if (thoughtSignature) {
           modelParts.push({ thought: true, text: part.text, thoughtSignature });
         }
       } else if (typeof part.text === "string") {
-        callbacks?.onStage?.("responding", "正在生成回复…");
+        callbacks?.onStage?.("responding", t("rt.stage.responding"));
         callbacks?.onTextDelta?.(part.text);
         modelParts.push(thoughtSignature ? { text: part.text, thoughtSignature } : { text: part.text });
       } else if (part.functionCall && typeof part.functionCall === "object") {

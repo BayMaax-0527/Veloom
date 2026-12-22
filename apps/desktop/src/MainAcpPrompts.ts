@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as acp from "@agentclientprotocol/sdk";
+import { t } from "@veloom/shared/I18n.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ElicitationDecisionPayload, PermissionRequestPayload } from "@veloom/shared/Types.js";
 import {
@@ -179,13 +180,19 @@ export async function handleAcpPermissionRequest(
       name:
         o.kind === "allow_always"
           ? allowOpt
-            ? "本会话同类操作始终允许"
-            : "允许引擎长期记住此决定 · " + o.name
+            ? t("rt.perm.allowSessionSimilar")
+            : t("rt.perm.allowEngineRemember", { name: o.name })
           : o.name,
       kind: o.kind,
     })),
   };
-  emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的确认：${verdict.title}`);
+  emitStage(
+    rt,
+    eventSessionId,
+    entry,
+    "waiting_permission",
+    t("rt.stage.waitingPermission", { title: verdict.title })
+  );
   const choice = new Promise<string | null>((resolveChoice) => {
     if (cancelSignal?.aborted) {
       sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
@@ -214,14 +221,14 @@ export async function handleAcpPermissionRequest(
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
     const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification("Veloom 需要你的权限确认", verdict.title, () =>
+    showDesktopNotification(t("rt.perm.notifTitle"), verdict.title, () =>
       sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
     );
   }
   const chosenOptionId = await choice;
   if (!chosenOptionId) {
     if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
-      emitStage(rt, eventSessionId, entry, "waiting_response", "已取消该操作，等待模型响应…");
+      emitStage(rt, eventSessionId, entry, "waiting_response", t("rt.stage.cancelledWaiting"));
     }
     return { outcome: { outcome: "cancelled" } };
   }
@@ -243,7 +250,13 @@ export async function handleAcpPermissionRequest(
     if (onceOpt) wireOptionId = onceOpt.optionId;
   }
   if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
-    emitStage(rt, eventSessionId, entry, "tooling", `已确认，继续执行：${verdict.title}`);
+    emitStage(
+      rt,
+      eventSessionId,
+      entry,
+      "tooling",
+      t("rt.stage.approvedContinuing", { title: verdict.title })
+    );
   }
   return { outcome: { outcome: "selected", optionId: wireOptionId } };
 }
@@ -289,8 +302,10 @@ export async function handleAcpElicitationRequest(
         type: "notice",
         sessionId: eventSessionId,
         severity: "warning",
-        title: "已拦截不安全的外部链接请求",
-        description: parsed.rawUrl ? `目标地址不在允许范围：${parsed.rawUrl}` : "目标地址格式无效",
+        title: t("rt.perm.unsafeUrlTitle"),
+        description: parsed.rawUrl
+          ? t("rt.perm.unsafeUrlDetail", { url: parsed.rawUrl })
+          : t("rt.perm.unsafeUrlInvalid"),
       });
       return { action: "decline" };
     }
@@ -298,7 +313,13 @@ export async function handleAcpElicitationRequest(
   }
 
   const payload = parsed.payload;
-  emitStage(rt, eventSessionId, entry, "waiting_permission", `等待你的输入：${payload.title}`);
+  emitStage(
+    rt,
+    eventSessionId,
+    entry,
+    "waiting_permission",
+    t("rt.stage.waitingInput", { title: payload.title })
+  );
   const reply = new Promise<ElicitationDecisionPayload>((resolveDecision) => {
     if (cancelSignal?.aborted) {
       sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
@@ -328,7 +349,7 @@ export async function handleAcpElicitationRequest(
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
     const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification("Veloom 需要你补充信息", payload.title, () =>
+    showDesktopNotification(t("rt.perm.elicitationNotifTitle"), payload.title, () =>
       sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
     );
   }
@@ -346,9 +367,15 @@ export async function handleAcpElicitationRequest(
   if (!current()) return { action: "cancel" };
   if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
     if (decision.action === "accept") {
-      emitStage(rt, eventSessionId, entry, "tooling", `已提交，继续执行：${payload.title}`);
+      emitStage(
+        rt,
+        eventSessionId,
+        entry,
+        "tooling",
+        t("rt.stage.submittedContinuing", { title: payload.title })
+      );
     } else {
-      emitStage(rt, eventSessionId, entry, "waiting_response", "已取消输入请求，等待模型响应…");
+      emitStage(rt, eventSessionId, entry, "waiting_response", t("rt.stage.cancelledInputWaiting"));
     }
   }
   return buildAcpElicitationResponse(payload, decision);

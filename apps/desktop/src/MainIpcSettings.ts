@@ -1,5 +1,5 @@
 import { getLoomiDisplayName } from "@veloom/shared";
-import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18n.js";
 import { app, dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
 import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
@@ -124,7 +124,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
   });
   handle("veloom:settings:pickCliExecutable", async () => {
     const result = await dialog.showOpenDialog({
-      title: "选择本机 CLI 可执行文件",
+      title: t("rt.dialog.pickCliTitle"),
       properties: ["openFile", "showHiddenFiles"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;

@@ -4,8 +4,14 @@
  * Claude models (including via third-party proxies/aggregators), and ~/.claude / Claude marketplace ingestion.
  */
 
+import { t, type VeloomLocale } from "./I18n.js";
+
 export const BLOCKED_CLAUDE_POLICY_REASON =
   "已禁用 Claude CLI 与 Anthropic / Claude 模型访问（项目安全与合规策略）。";
+
+export function getBlockedClaudePolicyReason(locale?: VeloomLocale): string {
+  return t("rt.policy.blockedClaude", undefined, locale);
+}
 
 export const BLOCKED_CLI_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "claude",
@@ -209,7 +215,7 @@ export function assertAllowedCliProvider(input: {
     isBlockedCliProviderId(input.providerId) ||
     isBlockedCliCommand(input.command, input.args, input.resolvedPath)
   ) {
-    throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    throw new Error(getBlockedClaudePolicyReason());
   }
 }
 
@@ -225,7 +231,7 @@ export function assertAllowedApiRequest(input: {
     hasBlockedAnthropicHeaders(input.headers) ||
     isBlockedModelId(input.modelId)
   ) {
-    throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    throw new Error(getBlockedClaudePolicyReason());
   }
 }
 
@@ -245,7 +251,7 @@ export function assertAllowedApiProfile(profile: {
   if (Array.isArray(profile.models)) {
     for (const model of profile.models) {
       if (isBlockedModelId(model)) {
-        throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+        throw new Error(getBlockedClaudePolicyReason());
       }
     }
   }

@@ -17,6 +17,7 @@ import { ZH_SPACE } from "./zh/Space.js";
 import { ZH_MARKDOWN_RICH } from "./zh/MarkdownRich.js";
 import { ZH_MINDMAP_SURFACE_CHARTS } from "./zh/MindmapSurfaceCharts.js";
 import { ZH_SCHEDULES } from "./zh/Schedules.js";
+import { ZH_DESKTOP_RUNTIME } from "./zh/DesktopRuntime.js";
 
 export const ZH_CN_MESSAGES = {
   ...ZH_COMMON,
@@ -38,4 +39,5 @@ export const ZH_CN_MESSAGES = {
   ...ZH_MARKDOWN_RICH,
   ...ZH_MINDMAP_SURFACE_CHARTS,
   ...ZH_SCHEDULES,
+  ...ZH_DESKTOP_RUNTIME,
 } as const;

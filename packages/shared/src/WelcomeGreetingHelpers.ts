@@ -387,8 +387,71 @@ export function extractPiggybackWelcomeGreetings(summaryText: string): string[] 
 
 export function buildWelcomeGreetingPrompt(
   snapshot: WelcomeContextSnapshot,
-  previousCandidates: readonly string[] = []
+  previousCandidates: readonly string[] = [],
+  localeOverride?: VeloomLocale
 ): { systemPrompt: string; workingMemoryPrompt: string } {
+  const locale = localeOverride ?? getActiveLocale();
+  if (locale === "en-US") {
+    const systemPrompt = [
+      'You are the personal assistant in the Veloom desktop workbench generating 3 centered welcome lines for the "New Chat" page.',
+      "Strict requirements:",
+      "1. Write in natural, concise English, 6–14 words per line (single centered line, never two sentences or a paragraph).",
+      "2. Tone: calm, capable, informed senior partner — no exclamation marks, no emoji, no hype, no customer-support clichés.",
+      "3. Focus each line on at most 1 real signal right now (a ready draft or decision, due items, a recent Loomi topic, a finished scheduled brief, or the Monday/Friday/month-end/late-night rhythm); do not list inventories or cram numbers.",
+      "4. Leave the next move open for the user's input box below; if the user has a name, include it naturally in at most 1–2 lines.",
+      "5. Never reveal private body content — only mention topic titles or work cadence.",
+      '6. Output strict JSON only with no explanation: {"candidates":["...","...","..."]}',
+    ].join("\n");
+    const periodEn: Record<WelcomeTimePeriod, string> = {
+      morning: "Early morning",
+      forenoon: "Morning",
+      noon: "Midday",
+      afternoon: "Afternoon",
+      evening: "Evening",
+      late_night: "Late night",
+    };
+    const lines: string[] = [
+      `Current time: ${snapshot.dayKey} ${periodEn[snapshot.period]}${snapshot.isMondayMorning ? " (Monday kickoff)" : ""}${snapshot.isFridayAfternoon ? " (Friday wrap-up)" : ""}${snapshot.isMonthEnd ? " (Month-end window)" : ""}`,
+      snapshot.ownerName
+        ? `User name: ${snapshot.ownerName}${snapshot.ownerRole ? ` (${snapshot.ownerRole})` : ""}`
+        : "User name: not set",
+      snapshot.projectName ? `Workspace: ${snapshot.projectName}` : "Workspace: Personal chat",
+    ];
+    if (snapshot.topTodos.length > 0) {
+      lines.push(
+        `Open items (${snapshot.openTodoCount} total, ${snapshot.dueTodayOrOverdueCount} due today/overdue, ${snapshot.draftReadyCount} with draft/plan):`
+      );
+      for (const item of snapshot.topTodos) {
+        const tags = [
+          item.dueTag === "overdue" ? "overdue" : item.dueTag === "today" ? "due today" : null,
+          item.hasDraftOrPlan ? "draft/plan ready" : null,
+        ].filter(Boolean);
+        lines.push(`- ${item.title}${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`);
+      }
+    } else {
+      lines.push("Open items: none urgent");
+    }
+    if (snapshot.recentDocs.length > 0) {
+      lines.push("Recent Loomi activity:");
+      for (const d of snapshot.recentDocs) {
+        const age =
+          d.hoursAgo < 1
+            ? "just now"
+            : d.hoursAgo < 24
+              ? `${Math.round(d.hoursAgo)}h ago`
+              : `${Math.round(d.hoursAgo / 24)}d ago`;
+        lines.push(`- "${d.title}" (${age})`);
+      }
+    }
+    if (snapshot.latestFinishedRun) {
+      lines.push(`Recent scheduled task output: "${snapshot.latestFinishedRun.taskName}" completed`);
+    }
+    if (previousCandidates.length > 0) {
+      lines.push(`Recently shown (avoid repeating): ${previousCandidates.slice(0, 3).join(" / ")}`);
+    }
+    return { systemPrompt, workingMemoryPrompt: lines.join("\n") };
+  }
+
   const systemPrompt = [
     "你是 Veloom 桌面工作台的个人助理，正在为用户「新对话」页面生成 3 条居中主欢迎语。",
     "严格要求：",

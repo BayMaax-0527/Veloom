@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as electron from "electron";
 import { app, dialog, shell, type BrowserWindow } from "electron";
+import { t } from "@veloom/shared/I18n.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
   CrashReloadTracker,
@@ -77,10 +78,10 @@ export function installMainProcessCrashGuards(rt: MainRuntime): void {
       void dialog
         .showMessageBox(rt.mainWindow, {
           type: "warning",
-          title: "Veloom 检测到主进程异常",
-          message: "主进程遇到未预期异常，建议保存当前文档后重启 Veloom。",
+          title: t("rt.dialog.crashMainTitle"),
+          message: t("rt.dialog.crashMainMsg"),
           detail: summary.slice(0, 320),
-          buttons: ["继续运行", "立即重启"],
+          buttons: [t("rt.dialog.crashContinue"), t("rt.dialog.crashRestart")],
           defaultId: 0,
           cancelId: 0,
         })
@@ -168,10 +169,10 @@ export function attachWindowResilience(
     void dialog
       .showMessageBox(win, {
         type: "error",
-        title: "Veloom 界面发生异常",
-        message: "界面渲染进程多次异常退出，是否尝试重新加载？",
-        detail: `原因：${details.reason}（退出码 ${details.exitCode}）。你的对话与脉络数据均保存在本地，不会丢失。`,
-        buttons: ["重新加载界面", "退出应用"],
+        title: t("rt.dialog.crashRendererTitle"),
+        message: t("rt.dialog.crashRendererMsg"),
+        detail: t("rt.dialog.crashRendererDetail", { reason: details.reason, code: details.exitCode }),
+        buttons: [t("rt.dialog.crashReload"), t("rt.dialog.crashQuit")],
         defaultId: 0,
         cancelId: 1,
       })

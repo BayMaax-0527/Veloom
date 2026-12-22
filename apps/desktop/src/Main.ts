@@ -198,8 +198,8 @@ async function openInteractive() {
         if (task) {
           showDesktopNotification(
             run.status === "succeeded"
-              ? `Veloom 定时任务完成：${task.name}`
-              : `Veloom 定时任务失败：${task.name}`,
+              ? t("rt.notif.scheduleSucceeded", { name: task.name })
+              : t("rt.notif.scheduleFailed", { name: task.name }),
             run.status === "succeeded" ? run.summary : run.error || run.summary,
             () =>
               sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })

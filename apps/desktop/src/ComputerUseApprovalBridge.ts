@@ -4,6 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { t } from "@veloom/shared/I18n.js";
 import { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
   ComputerUseMonitorHub,
@@ -309,10 +310,11 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         eventSessionId,
         {
           kind: "execute",
-          title: "允许本会话执行桌面操控脚本",
-          summary: msg.description || "执行桌面自动化操作",
+          title: t("rt.perm.cuaFallbackTitle"),
+          summary: msg.description || t("rt.perm.cuaFallbackDefaultSummary"),
           permKey: `cua_session_fallback::${poolSessionId}`,
           onceOnly: false,
+          cua: { highRisk: false },
         },
         turnSignal,
         poolSessionId
@@ -370,13 +372,13 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       const turnSignal =
         rt.activeTurns.get(eventSessionId)?.signal ?? rt.activeTurns.get(poolSessionId)?.signal;
       const title = verdict.highRiskOnceOnly
-        ? `高危确认：操控「${verdict.appName}」`
-        : `允许桌面操控「${verdict.appName}」`;
+        ? t("rt.perm.cuaHighRiskTitle", { app: verdict.appName })
+        : t("rt.perm.cuaAppTitle", { app: verdict.appName });
       const summary = verdict.highRiskOnceOnly
-        ? `${parsed.actionSummary}\n注意：该应用属于系统安全或支付高敏范围，仅允许本次授权，不可记住为始终允许。`
+        ? t("rt.perm.cuaHighRiskSummary", { action: parsed.actionSummary })
         : isGenericAppName || parsed.isPointerConsent
-          ? `${parsed.actionSummary}\n注意：本次操作仅允许单次授权，不自动保存为长期白名单。`
-          : `${parsed.actionSummary}\n本会话记住只在当前会话生效。长期授权请在「设置 → 权限与安全」中管理。`;
+          ? t("rt.perm.cuaOnceSummary", { action: parsed.actionSummary })
+          : t("rt.perm.cuaSessionSummary", { action: parsed.actionSummary });
 
       monitorHub.onPendingAuth(eventSessionId, {
         sessionId: eventSessionId,
@@ -397,6 +399,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           summary,
           permKey,
           onceOnly: forceOnceOnly,
+          cua: { targetApp: verdict.appName, highRisk: verdict.highRiskOnceOnly },
         },
         turnSignal,
         approvalCacheKey

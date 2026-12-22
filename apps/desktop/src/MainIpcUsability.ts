@@ -2,6 +2,7 @@ import { selectFiles } from "./LoomiFiles.js";
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, shell } from "electron";
+import { t } from "@veloom/shared/I18n.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
@@ -73,9 +74,9 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
       }
 
       const res = await dialog.showSaveDialog({
-        title: "导出对话为 Word (.docx)",
+        title: t("rt.dialog.exportWordTitle"),
         defaultPath: project ? join(project.path, defaultName) : defaultName,
-        filters: [{ name: "Word 文档", extensions: ["docx"] }],
+        filters: [{ name: t("rt.dialog.wordFilterName"), extensions: ["docx"] }],
       });
       if (res.canceled || !res.filePath) return { ok: false, canceled: true };
       await writeFile(res.filePath, buf);
@@ -107,7 +108,7 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
     if (popup) rt.pickingLoomiFile = true;
     try {
       const picked = await dialog.showOpenDialog(parent, {
-        title: "选择文件",
+        title: t("rt.dialog.pickFilesTitle"),
         properties: ["openFile", "multiSelections"],
       });
       if (picked.canceled) return [];

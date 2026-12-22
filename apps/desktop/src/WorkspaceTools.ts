@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { t } from "@veloom/shared/I18n.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import {
   resolveAuthorizedReadTarget,
@@ -312,7 +313,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           !task &&
           name !== "veloom_loom_watch" &&
           !(await permit({
-            title: "查询本项目的脉络",
+            title: t("rt.perm.queryLoom"),
             summary: query || projectName,
             kind: "read",
             permKey: JSON.stringify([name, projectRoot, query]),
@@ -366,8 +367,12 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             const searchQuery = extractUnambiguousSearchMcpQuery(args);
             const approved = await permit({
               kind: "search",
-              title: `网页搜索（MCP）· ${label}`,
-              summary: `搜索服务：${label}\n工具：${name}\n参数：${JSON.stringify(args, null, 2)}\n说明：仅发送上述公开查询参数；不会继承项目自动读权限。`,
+              title: t("rt.perm.webSearchMcpTitle", { label }),
+              summary: t("rt.perm.webSearchMcpSummary", {
+                label,
+                name,
+                args: JSON.stringify(args, null, 2),
+              }),
               permKey: JSON.stringify(["web_search_mcp", route!.serverId, name, args]),
               ...(searchQuery ? { searchQuery } : {}),
               isReadOnly: false,
@@ -417,8 +422,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         }
         const approved = await permit({
           kind: tool.kind,
-          title: name === "web_fetch" ? `读取网页内容` : `读取工作区 · ${name}`,
-          summary: `来源：${source}\n${JSON.stringify(args, null, 2)}`,
+          title: name === "web_fetch" ? t("rt.perm.readWeb") : t("rt.perm.readWorkspace", { name }),
+          summary: t("rt.perm.sourcePrefix", { source, args: JSON.stringify(args, null, 2) }),
           permKey: JSON.stringify(["read", projectRoot, source, name, args]),
           // Outbound network requests (`web_fetch`) are NOT local project reads and must not bypass confirmation via `autoApproveProjectReads`.
           isReadOnly: name !== "web_fetch",
@@ -532,8 +537,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         if (
           !(await permit({
             kind: "edit",
-            title: `写入文件：${label}`,
-            summary: `AI 请求写入项目文件「${label}」`,
+            title: t("rt.perm.writeFileTitle", { label }),
+            summary: t("rt.perm.writeFileSummary", { label }),
             file: { path, create: !previous },
             permKey: `edit::${label}`,
           }))

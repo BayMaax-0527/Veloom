@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import {
   assertAllowedApiProfile,
-  BLOCKED_CLAUDE_POLICY_REASON,
+  getBlockedClaudePolicyReason,
   isBlockedApiBaseUrl,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
@@ -192,7 +192,7 @@ export function SettingsApiProfileForm({
     setApiBaseUrl(nextRaw);
     setUrlHint(null);
     if (isBlockedApiBaseUrl(nextRaw)) {
-      setUrlHint(BLOCKED_CLAUDE_POLICY_REASON);
+      setUrlHint(getBlockedClaudePolicyReason());
       return;
     }
     const detected = detectProtocolFromUrl(nextRaw);
@@ -231,7 +231,7 @@ export function SettingsApiProfileForm({
     const blocked = incoming.filter((id) => isBlockedModelId(id));
     const allowed = incoming.filter((id) => !isBlockedModelId(id));
     if (blocked.length > 0) {
-      onNotice(BLOCKED_CLAUDE_POLICY_REASON);
+      onNotice(getBlockedClaudePolicyReason());
     }
     if (allowed.length === 0) return;
     setSelectedModels((prev) => {
@@ -280,7 +280,7 @@ export function SettingsApiProfileForm({
     }
     if (isBlockedApiBaseUrl(targetUrl)) {
       setAdvancedOpen(true);
-      onNotice(BLOCKED_CLAUDE_POLICY_REASON);
+      onNotice(getBlockedClaudePolicyReason());
       return;
     }
     if (sanitized.stripped && targetUrl !== apiBaseUrl.trim()) {

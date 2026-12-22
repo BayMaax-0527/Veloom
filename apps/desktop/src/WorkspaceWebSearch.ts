@@ -1,4 +1,5 @@
 import type { ApiToolDefinition } from "@veloom/acp-gateway";
+import { t } from "@veloom/shared/I18n.js";
 import {
   GOOGLE_CSE_SUNSET_ISO,
   isSafeCitationHttpUrl,
@@ -97,9 +98,9 @@ export function hostSearchProviderLabel(provider: WebSearchProviderId): string {
     case "searxng":
       return "SearXNG";
     case "duckduckgo":
-      return "DuckDuckGo（免 Key）";
+      return t("rt.search.hostDuckDuckGo");
     case "google_cse":
-      return "Google Custom Search（兼容模式）";
+      return t("rt.search.hostGoogleCse");
   }
 }
 
@@ -615,11 +616,16 @@ export async function executeWorkspaceWebSearchTool(params: {
   const normalized = normalizeWebSearchArgs(params.args);
   const label = hostSearchProviderLabel(params.provider);
   if (params.requirePerCallApproval) {
-    const rangeDesc = normalized.timeRange === "all" ? "不限时间" : normalized.timeRange;
+    const rangeDesc = normalized.timeRange === "all" ? t("rt.perm.webSearchAnyTime") : normalized.timeRange;
     const approved = await params.permit({
       kind: "search",
-      title: `网页搜索 · ${label}`,
-      summary: `搜索服务：${label}\n查询词：${normalized.query}\n结果条数：${normalized.maxResults} · 时间范围：${rangeDesc}\n说明：仅发送上述公开查询词；不会继承项目自动读权限。`,
+      title: t("rt.perm.webSearchTitle", { label }),
+      summary: t("rt.perm.webSearchSummary", {
+        label,
+        query: normalized.query,
+        maxResults: normalized.maxResults,
+        range: rangeDesc,
+      }),
       searchQuery: normalized.query,
       permKey: JSON.stringify(["web_search", params.provider, normalized.query, normalized.timeRange]),
       // Explicitly NOT a local project read — must never bypass confirmation via autoApproveProjectReads.
@@ -661,7 +667,7 @@ export async function executeWorkspaceWebSearchTool(params: {
     persistAllowed: true,
     searchCount: 1,
     ...(out.results.length === 0
-      ? { unverifiedNotice: `搜索「${out.query}」未返回公开结果，请谨慎核实。` }
+      ? { unverifiedNotice: t("rt.search.noPublicResults", { query: out.query }) }
       : {}),
   });
   return {

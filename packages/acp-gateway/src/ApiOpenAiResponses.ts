@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { t } from "@veloom/shared/I18n.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type { UsageInfo } from "@veloom/shared/CoreTypes.js";
 import {
@@ -333,7 +334,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       ) {
         const id = typeof parsed.item_id === "string" ? parsed.item_id : `ws_${seenSearchIds.size + 1}`;
         seenSearchIds.add(id);
-        callbacks?.onStage?.("tooling", "正在执行 OpenAI 原生网页搜索…");
+        callbacks?.onStage?.("tooling", t("rt.stage.openaiWebSearching"));
       } else if (evType === "response.web_search_call.completed") {
         const id = typeof parsed.item_id === "string" ? parsed.item_id : `ws_${seenSearchIds.size + 1}`;
         seenSearchIds.add(id);
@@ -344,10 +345,10 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
         failedSearchIds.add(id);
       } else if (evType === "response.reasoning_summary_text.delta" && typeof parsed.delta === "string") {
         assistantReasoning += parsed.delta;
-        callbacks?.onStage?.("thinking", "思考中…");
+        callbacks?.onStage?.("thinking", t("rt.stage.thinking"));
         callbacks?.onThoughtDelta?.(parsed.delta);
       } else if (evType === "response.output_text.delta" && typeof parsed.delta === "string") {
-        callbacks?.onStage?.("responding", "正在生成回复…");
+        callbacks?.onStage?.("responding", t("rt.stage.responding"));
         assistantText += parsed.delta;
         callbacks?.onTextDelta?.(parsed.delta);
       } else if (evType === "response.output_text.annotation.added") {
@@ -410,7 +411,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       failedSearchIds.size > 0 && completedSearchIds.size === 0 && citations.length === 0;
     const grounding: WebSearchGroundingPayload = {
       provider: "openai",
-      serviceLabel: "OpenAI 原生搜索（Responses API）",
+      serviceLabel: t("rt.search.openaiResponsesLabel"),
       channelKind: "native",
       ...(searchQueries.length ? { queries: Array.from(new Set(searchQueries)) } : {}),
       citations,
@@ -420,8 +421,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       costCurrency: roundUsage?.cost?.currency ?? (roundUsage?.searchCostAmount != null ? "USD" : null),
       ...(allSearchesFailed
         ? {
-            unverifiedNotice:
-              "未能联网核实：OpenAI 原生网页搜索工具返回失败，以下回复未获得可验证的实时来源。",
+            unverifiedNotice: t("rt.search.openaiFailedNotice"),
           }
         : {}),
     };
