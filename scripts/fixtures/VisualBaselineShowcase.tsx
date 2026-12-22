@@ -3,6 +3,7 @@ import AppBlock from "../../packages/ui/src/components/surface/AppBlock.js";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
+import { setActiveLocale } from "../../packages/shared/src/I18n.js";
 import "../../packages/ui/src/styles/Theme.css";
 import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
@@ -704,21 +705,23 @@ type SceneId =
   | "shell_chat"
   | "timeline_right"
   | "settings_general"
+  | "settings_general_en"
   | "settings_usage"
   | "loom_plugins"
   | "primitives_showcase"
   | "onboarding_step1"
+  | "onboarding_step1_en"
   | "onboarding_step2"
   | "onboarding_step3";
 
-function SceneOnboarding() {
+function SceneOnboarding({ locale }: { locale?: "zh-CN" | "en-US" }) {
   return (
     <OnboardingWizard
       open
       providers={[sampleProvider]}
       activeProject={null}
       themePreference="light"
-      preferences={samplePrefs}
+      preferences={locale ? { ...samplePrefs, locale } : samplePrefs}
       onOpenSettingsProviders={noop}
       onPickProject={async () => {}}
       onComplete={async () => {}}
@@ -737,10 +740,12 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   ],
   timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
   settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_general_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
   loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
   onboarding_step1: [".vl-onboarding-modal"],
+  onboarding_step1_en: [".vl-onboarding-modal"],
   onboarding_step2: [".vl-onboarding-modal"],
   onboarding_step3: [".vl-onboarding-modal"],
 };
@@ -759,6 +764,9 @@ declare global {
 }
 
 window.renderVisualScene = async (scene, theme, fontScale = 1) => {
+  const activeLocale = scene.endsWith("_en") ? "en-US" : "zh-CN";
+  setActiveLocale(activeLocale);
+  document.documentElement.lang = activeLocale;
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.setProperty("--vl-font-scale", String(fontScale));
   const node =
@@ -768,14 +776,14 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       <SurfaceScene />
     ) : scene === "timeline_right" ? (
       <SceneTimelineAndRightPane />
-    ) : scene === "settings_general" ? (
-      <SceneSettingsModal key="general" section="general" />
+    ) : scene === "settings_general" || scene === "settings_general_en" ? (
+      <SceneSettingsModal key={scene} section="general" />
     ) : scene === "settings_usage" ? (
       <SceneSettingsModal key="usage" section="usage" />
     ) : scene === "loom_plugins" ? (
       <SceneLoomPluginsSchedules />
     ) : scene.startsWith("onboarding_") ? (
-      <SceneOnboarding key="onboarding" />
+      <SceneOnboarding key={scene} locale={activeLocale} />
     ) : (
       <ScenePrimitivesShowcase />
     );
@@ -788,7 +796,8 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   await new Promise((r) => setTimeout(r, 150));
   if (scene.startsWith("onboarding_")) {
-    const index = Number(scene.slice(-1)) - 1;
+    const match = /onboarding_step(\d)/.exec(scene);
+    const index = match ? Number(match[1]) - 1 : 0;
     document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
     await new Promise((r) => setTimeout(r, 120));
   }
