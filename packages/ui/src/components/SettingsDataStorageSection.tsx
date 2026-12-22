@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { useT } from "../app/UseLocale.js";
 import {
   Archive,
   ChevronRight,
@@ -54,6 +55,7 @@ export function SettingsDataStorageSection({
   onPickProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
+  const { t } = useT();
   const [dataTab, setDataTab] = useState<SettingsDataTab>(requestedDate ? "storage" : initialTab);
   const [storage, setStorage] = useState<(StorageBreakdownResult & { lastBackupPartial?: boolean }) | null>(
     null
@@ -139,7 +141,7 @@ export function SettingsDataStorageSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>数据与环境</h2>
+        <h2>{t("settings.section.data")}</h2>
       </header>
 
       <div className="vl-settings-subtab-bar">

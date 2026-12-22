@@ -1,17 +1,21 @@
 import { getLoomiDisplayName } from "@veloom/shared";
+import { setActiveLocale, t as translate } from "@veloom/shared/I18n.js";
 import type { LiteDomain, LiteExecution, LiteRequest } from "@veloom/shared/LoomLite";
 import type {
   ElicitationDecisionPayload,
   ElicitationRequestPayload,
+  ExternalSelectionSnapshot,
   PermissionRequestPayload,
   VeloomApi,
 } from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
+import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
 import { loomiSurface } from "./surface/LoomiSurface.js";
 import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
@@ -28,6 +32,7 @@ type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
 
 /** This surface has no journal or delivery bridge. Only the most recent answer is displayed. */
 export function LoomiDialog() {
+  const { t } = useT();
   const { loomiPopup, quickInbox } = useVeloomClient();
   const [context, setContext] = useState<Awaited<ReturnType<Popup["context"]>>>();
   const [reply, setReply] = useState<PopupReply>();
@@ -38,6 +43,10 @@ export function LoomiDialog() {
   const [pending, setPending] = useState<"chat" | "create">();
   const [pendingPermissions, setPendingPermissions] = useState<PermissionRequestPayload[]>([]);
   const [pendingElicitations, setPendingElicitations] = useState<ElicitationRequestPayload[]>([]);
+  const [externalSelection, setExternalSelection] = useState<ExternalSelectionSnapshot | null>(null);
+  const lastMainEpochRef = useRef(0);
+  const dismissedMainEpochRef = useRef(0);
+  const lastProjectIdRef = useRef<string | null | undefined>(undefined);
   const drafts = useLoomiDrafts(context?.project?.id);
   const chatKeyRef = useRef(drafts.chatKey);
   chatKeyRef.current = drafts.chatKey;
@@ -109,6 +118,22 @@ export function LoomiDialog() {
     }
   }
 
+  function dropExternalSelection() {
+    dismissedMainEpochRef.current = lastMainEpochRef.current;
+    setExternalSelection(null);
+  }
+
+  useEffect(() => {
+    const nextProjectId = context?.project?.id ?? null;
+    if (lastProjectIdRef.current !== undefined && lastProjectIdRef.current !== nextProjectId) {
+      dropExternalSelection();
+    }
+    lastProjectIdRef.current = nextProjectId;
+    if (context?.importExternalSelection === false) {
+      dropExternalSelection();
+    }
+  }, [context?.project?.id, context?.importExternalSelection]);
+
   useEffect(() => {
     let active = true;
     async function load() {
@@ -118,6 +143,10 @@ export function LoomiDialog() {
         const ctx = await loomiPopup.context();
         if (!active || seq !== loadSeqRef.current) return;
         document.documentElement.dataset.theme = ctx.theme;
+        if (ctx.locale) {
+          setActiveLocale(ctx.locale);
+          syncDocumentLocale(ctx.locale);
+        }
         if (typeof ctx.contentFontSize === "number") {
           document.documentElement.style.setProperty(
             "--vl-content-font-size",
@@ -149,7 +178,7 @@ export function LoomiDialog() {
         requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
       } catch (e) {
         if (!active || seq !== loadSeqRef.current) return;
-        setError(formatIpcError(e, "无法读取设置"));
+        setError(formatIpcError(e, translate("error.loadSettingsFailed")));
       }
     }
     function clear() {
@@ -157,6 +186,8 @@ export function LoomiDialog() {
       loadSeqRef.current++;
       resumed.current = undefined;
       visit.current++;
+      dismissedMainEpochRef.current = lastMainEpochRef.current;
+      setExternalSelection(null);
       for (const domain of ["work", "personal"] as const) {
         const scope = loomiScope(chatKeyRef.current, domain);
         removeReferences(scope, references(scope));
@@ -177,6 +208,8 @@ export function LoomiDialog() {
         !document.querySelector('[role="menu"]')
       ) {
         cancelSpeechRef.current?.();
+        dismissedMainEpochRef.current = lastMainEpochRef.current;
+        setExternalSelection(null);
         if (!pinnedRef.current) clear();
         void loomiPopup.hide();
       }
@@ -184,6 +217,8 @@ export function LoomiDialog() {
     function visibility() {
       if (document.hidden) {
         cancelSpeechRef.current?.();
+        dismissedMainEpochRef.current = lastMainEpochRef.current;
+        setExternalSelection(null);
         if (!pinnedRef.current) clear();
       }
     }
@@ -207,9 +242,27 @@ export function LoomiDialog() {
         setPendingElicitations((prev) => prev.filter((item) => item.requestId !== ev.requestId));
       }
     });
+    const unsubExternalSelection = loomiPopup.onExternalSelection?.((ev) => {
+      if (!ev || typeof ev.epoch !== "number") return;
+      if (ev.epoch < lastMainEpochRef.current) return;
+      if (ev.epoch === lastMainEpochRef.current && ev.epoch === dismissedMainEpochRef.current) return;
+      lastMainEpochRef.current = ev.epoch;
+      if (!ev.snapshot || document.hidden) {
+        setExternalSelection(null);
+        return;
+      }
+      setExternalSelection(ev.snapshot);
+    });
+    const unsubLocale = loomiPopup.onLocaleChanged?.((payload) => {
+      if (!payload?.resolved) return;
+      setActiveLocale(payload.resolved);
+      syncDocumentLocale(payload.resolved);
+    });
     return () => {
       active = false;
       unsubEvent?.();
+      unsubExternalSelection?.();
+      unsubLocale?.();
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("focus", load);
@@ -363,7 +416,7 @@ export function LoomiDialog() {
         attachFiles(agent, paths, !!context?.enabled, context?.domain ?? "work");
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-label={`${loomiName} 对话小窗`}>
+      <div className={styles.dialog} role="dialog" aria-label={t("loomi.popup.dialogAria", { loomiName })}>
         <header>
           <LoomiAvatar
             appearance={context?.appearance}
@@ -374,9 +427,9 @@ export function LoomiDialog() {
           <b className={styles.brand}>{loomiName}</b>
           {context && !context.enabled && (
             <>
-              <small>未启用</small>
+              <small>{t("loomi.popup.notEnabled")}</small>
               <button type="button" className={styles.jump} onClick={() => void open({ openScope: true })}>
-                前往启用
+                {t("loomi.popup.goEnable")}
                 <ArrowUpRight size={12} />
               </button>
             </>
@@ -385,9 +438,9 @@ export function LoomiDialog() {
             <button
               type="button"
               className="vl-icon-button"
-              aria-label={pinned ? "取消钉住小窗" : "钉住小窗"}
+              aria-label={pinned ? t("loomi.popup.unpin") : t("loomi.popup.pin")}
               aria-pressed={pinned}
-              title={pinned ? "取消钉住（切去其他窗口后自动收起）" : "钉住小窗（跨窗口复制粘贴时不收起）"}
+              title={pinned ? t("loomi.popup.unpin") : t("loomi.popup.pin")}
               onClick={() => void togglePin()}
             >
               {pinned ? <PinOff size={14} /> : <Pin size={14} />}
@@ -395,7 +448,7 @@ export function LoomiDialog() {
             <button
               type="button"
               className="vl-icon-button"
-              aria-label="收起小窗"
+              aria-label={t("loomi.popup.close")}
               onClick={() => {
                 cancelSpeechRef.current?.();
                 void loomiPopup.hide();
@@ -414,11 +467,11 @@ export function LoomiDialog() {
             )}
             {agent.pending &&
               (pending === "create" ? (
-                "正在保存待办…"
+                t("loomi.popup.savingTodo")
               ) : (
                 <LoomiThinkingBubble
                   appearance={context?.appearance}
-                  activityLabel={execution?.label || "正在等待回复"}
+                  activityLabel={execution?.label || t("loomi.popup.waitingReply")}
                   onStop={requestId ? () => stop(requestId) : undefined}
                 />
               ))}
@@ -446,7 +499,7 @@ export function LoomiDialog() {
             )}
             {execution?.waitingForInput && !activePerm && !activeElicit && (
               <button type="button" className={styles.jump} onClick={() => void open({})}>
-                在主窗口填写
+                {t("loomi.popup.openInMain")}
                 <ArrowUpRight size={13} />
               </button>
             )}
@@ -501,6 +554,9 @@ export function LoomiDialog() {
             )}
           </div>
         )}
+        {externalSelection && (
+          <ExternalSelectionCard snapshot={externalSelection} onRemove={dropExternalSelection} />
+        )}
         {context && (
           <LoomiComposer
             agent={agent}
@@ -518,6 +574,8 @@ export function LoomiDialog() {
             listProjectFiles={loomiPopup.listProjectFiles}
             loomiAppearance={context.appearance}
             cancelSpeechRef={cancelSpeechRef}
+            externalSelection={externalSelection}
+            onConsumeExternalSelection={dropExternalSelection}
             onSpeechActiveChange={(active) => {
               speechActiveRef.current = active;
             }}

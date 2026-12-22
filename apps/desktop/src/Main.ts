@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
+import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
@@ -117,6 +118,7 @@ async function start() {
     (grant, signal) => refreshRemoteMcpGrant(grant, electronFetch, signal)
   );
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  setActiveLocale(resolveLocalePreference(rt.cachedPreferences.locale, app.getLocale()));
   powerMonitor.on("shutdown", () => {
     shutdownFromOS = true;
   });

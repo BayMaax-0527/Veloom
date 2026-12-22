@@ -10,6 +10,7 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
@@ -47,6 +48,7 @@ export function SettingsChatAgentSection({
   onOpenProviders,
   onNotice,
 }: SettingsChatAgentSectionProps) {
+  const { t } = useT();
   const agent = preferences.agent ?? {
     customInstructions: "",
     autoCompactEnabled: true,
@@ -140,7 +142,7 @@ export function SettingsChatAgentSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>对话与输入</h2>
+        <h2>{t("settings.section.chat")}</h2>
       </header>
 
       <section className="vl-settings-section">

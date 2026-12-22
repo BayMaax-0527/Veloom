@@ -1,5 +1,7 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useLocale } from "../app/UseLocale.js";
 import {
   BarChart3,
   Blocks,
@@ -137,15 +139,17 @@ function searchKindMeta(item: GlobalSearchItem, loomiName: string): string | nul
 }
 
 function resultGroup(entry: PaletteEntry, loomiName: string) {
-  if (entry.kind === "recent") return "最近访问";
-  if (entry.kind === "action") return entry.action.group || "快捷动作";
+  if (entry.kind === "recent") return t("palette.group.recent");
+  if (entry.kind === "action") return entry.action.group || t("palette.group.actions");
   if (entry.groupOverride) return entry.groupOverride;
-  if (entry.item.kind === "todo") return `${loomiName} 待办`;
-  if (entry.item.kind === "file") return "空间文件";
+  if (entry.item.kind === "todo") return t("palette.group.todo", { loomiName });
+  if (entry.item.kind === "file") return t("palette.group.files");
   if (entry.item.kind === "loom_note")
-    return entry.item.targetId.startsWith("doc:") ? `${loomiName} 文档` : `${loomiName} 事项`;
-  if (entry.item.kind === "quick_inbox") return "本机记录";
-  return "历史对话";
+    return entry.item.targetId.startsWith("doc:")
+      ? t("palette.group.docs", { loomiName })
+      : t("palette.group.matters", { loomiName });
+  if (entry.item.kind === "quick_inbox") return t("palette.group.quickInbox");
+  return t("palette.group.sessions");
 }
 
 function ActionIcon({
@@ -224,6 +228,7 @@ export function CommandPalette({
   onOpenRecentItem,
   onOpenSearchItem,
 }: CommandPaletteProps) {
+  useLocale();
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const [mode, setMode] = useState<CommandPaletteMode>("all");
   const [query, setQuery] = useState("");
@@ -572,17 +577,13 @@ export function CommandPalette({
           )}
           <input
             role="combobox"
-            aria-label={mode === "content" ? "在项目文件正文中搜索" : "搜索工作台"}
+            aria-label={mode === "content" ? t("palette.placeholderContent") : t("palette.placeholderAll")}
             aria-expanded="true"
             aria-controls="palette-results"
             aria-activedescendant={entries.length ? "palette-result-" + activeIndex : undefined}
             ref={inputRef}
             className="cmdk-input"
-            placeholder={
-              mode === "content"
-                ? `在「${projectName || "当前空间"}」代码、配置与文档正文中搜索…`
-                : `搜索对话、文件、${loomiName} 事项或命令…`
-            }
+            placeholder={mode === "content" ? t("palette.placeholderContent") : t("palette.placeholderAll")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

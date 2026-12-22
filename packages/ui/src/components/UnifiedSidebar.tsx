@@ -33,6 +33,7 @@ import {
   type LoomiAppearanceConfig,
 } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "../app/AppTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
@@ -75,7 +76,11 @@ export interface UnifiedSidebarProps {
   onOpenSettings: () => void;
 }
 
-function buildSections(sessions: SessionRecord[], org: ConversationOrganization) {
+function buildSections(
+  sessions: SessionRecord[],
+  org: ConversationOrganization,
+  labels: { pinned: string; ungrouped: string }
+) {
   let rows = sessions.filter((s) =>
     org.archive === "show" ? true : org.archive === "only" ? s.archived : !s.archived
   );
@@ -95,7 +100,7 @@ function buildSections(sessions: SessionRecord[], org: ConversationOrganization)
     group?: ConversationGroup;
     rows: SessionRecord[];
   }> = [];
-  if (pinned.length > 0) sections.push({ id: "pinned", name: "置顶", rows: pinned });
+  if (pinned.length > 0) sections.push({ id: "pinned", name: labels.pinned, rows: pinned });
   if (!org.grouped) {
     sections.push({ id: "all", name: "", rows: rest });
     return sections;
@@ -112,13 +117,14 @@ function buildSections(sessions: SessionRecord[], org: ConversationOrganization)
   }
   sections.push({
     id: "ungrouped",
-    name: org.groups.length > 0 ? "未分组" : "",
+    name: org.groups.length > 0 ? labels.ungrouped : "",
     rows: rest.filter((s) => !s.groupId || !groupIds.has(s.groupId)),
   });
   return sections;
 }
 
 export function UnifiedSidebar(props: UnifiedSidebarProps) {
+  const { locale, t } = useT();
   const {
     navTab,
     pendingTodoCount,
@@ -210,30 +216,40 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
     };
   }, []);
 
-  const sections = useMemo(() => buildSections(sessions, organization), [sessions, organization]);
+  const sections = useMemo(
+    () => buildSections(sessions, organization, { pinned: t("nav.pinned"), ungrouped: t("nav.ungrouped") }),
+    [sessions, organization, t]
+  );
   const allEmpty = sections.every((s) => s.rows.length === 0);
   const loomiName = getLoomiDisplayName(loomiAppearance);
 
   return (
-    <aside className="vl-unified-sidebar" ref={sidebarRef} aria-label="主导航与项目列表">
+    <aside
+      className="vl-unified-sidebar"
+      ref={sidebarRef}
+      aria-label={locale === "en-US" ? "Primary navigation & workspaces" : "主导航与项目列表"}
+    >
       {/* Band A: Top Global Primary Navigation */}
-      <nav className="vl-sidebar-primary-nav" aria-label="主导航">
+      <nav
+        className="vl-sidebar-primary-nav"
+        aria-label={locale === "en-US" ? "Primary navigation" : "主导航"}
+      >
         <button
           type="button"
           className="vl-sidebar-nav-item"
           disabled={!activeProject}
-          title="在当前项目发起新对话 (⌘N)"
+          title={locale === "en-US" ? "Start a new chat (⌘N)" : "在当前项目发起新对话 (⌘N)"}
           onClick={props.onNewSession}
         >
           <SquarePen size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">新对话</span>
+          <span className="vl-sidebar-nav-label">{locale === "en-US" ? t("nav.newChat") : "新对话"}</span>
         </button>
 
         <button
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "loom" || navTab === "todo" ? "page" : undefined}
-          title={`${loomiName}（主动助理 · ⌘2）`}
+          title={`${loomiName} (⌘2)`}
           onClick={() => onSelectNavTab("loom")}
         >
           <LoomiNavIcon appearance={loomiAppearance} size={16} strokeWidth={1.75} />
@@ -250,45 +266,53 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "space" ? "page" : undefined}
-          title="空间（文档 · 思维导图 · 文件管理 · ⌘3）"
+          title={`${t("nav.space")} (⌘3)`}
           onClick={() => onSelectNavTab("space")}
         >
           <Folder size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">空间</span>
+          <span className="vl-sidebar-nav-label">{t("nav.space")}</span>
         </button>
 
         <button
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "schedules" ? "page" : undefined}
-          title="定时任务 (⌘4)"
+          title={`${t("nav.schedules")} (⌘4)`}
           onClick={() => onSelectNavTab("schedules")}
         >
           <Clock size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">定时任务</span>
+          <span className="vl-sidebar-nav-label">{t("nav.schedules")}</span>
         </button>
 
         <button
           type="button"
           className="vl-sidebar-nav-item"
           aria-current={navTab === "plugins" ? "page" : undefined}
-          title="插件与技能市场 (⌘5)"
+          title={`${t("nav.plugins")} (⌘5)`}
           onClick={() => onSelectNavTab("plugins")}
         >
           <Blocks size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">插件</span>
+          <span className="vl-sidebar-nav-label">{t("nav.plugins")}</span>
         </button>
       </nav>
 
       {/* Band B: Inline Projects Tree & Sessions */}
       <div className="vl-sidebar-projects-header">
-        <span>{organization.archive === "only" ? "已归档" : "项目"}</span>
+        <span>
+          {organization.archive === "only"
+            ? locale === "en-US"
+              ? "Archived"
+              : "已归档"
+            : locale === "en-US"
+              ? t("nav.projects")
+              : "项目"}
+        </span>
         <div className="vl-sidebar-header-actions" data-popover-root>
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
-            title="打开本地文件夹…"
-            aria-label="打开本地文件夹"
+            title={t("nav.openProject")}
+            aria-label={t("nav.openProject")}
             onClick={props.onPickProject}
           >
             <Plus size={14} />
@@ -297,8 +321,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           <button
             type="button"
             className={`vl-icon-button vl-icon-button-xs ${searchOpen || searchQuery ? "active" : ""}`}
-            title="搜索当前项目对话"
-            aria-label="搜索当前项目对话"
+            title={t("nav.searchConversations")}
+            aria-label={t("nav.searchConversations")}
             disabled={!activeProject}
             onClick={() => {
               const nextOpen = !searchOpen;
@@ -843,20 +867,20 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           type="button"
           className="vl-sidebar-footer-main"
           aria-expanded={settingsOpen}
-          title="设置（外观 · 模型引擎 · 权限安全 · 用量 · ⌘,）"
+          title={`${t("nav.settings")} (⌘,)`}
           onClick={props.onOpenSettings}
         >
           <Settings size={15} strokeWidth={1.75} />
-          <span className="vl-sidebar-footer-name">设置</span>
+          <span className="vl-sidebar-footer-name">{t("nav.settings")}</span>
         </button>
 
         <div className="vl-sidebar-footer-actions">
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
-            data-tooltip="用量与费用统计"
+            data-tooltip={t("nav.usage")}
             data-tooltip-pos="top"
-            aria-label="用量与费用统计"
+            aria-label={t("nav.usage")}
             onClick={props.onOpenUsage}
           >
             <BarChart3 size={14} strokeWidth={1.75} />
@@ -864,9 +888,9 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
-            data-tooltip={theme === "light" ? "切换深色主题" : "切换浅色主题"}
+            data-tooltip={t("nav.toggleTheme")}
             data-tooltip-pos="top"
-            aria-label={theme === "light" ? "切换深色主题" : "切换浅色主题"}
+            aria-label={t("nav.toggleTheme")}
             onClick={props.onToggleTheme}
           >
             {theme === "light" ? <Moon size={14} strokeWidth={1.75} /> : <Sun size={14} strokeWidth={1.75} />}

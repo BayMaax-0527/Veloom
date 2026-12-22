@@ -275,6 +275,8 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
   promptTemplates: cloneDefaultPromptTemplates(),
   promptTemplatesCustomized: false,
+  loomiImportExternalSelection: false,
+  locale: "system",
   onboardingCompleted: false,
 };
 
@@ -710,6 +712,13 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         (raw as { veloAppearance?: Partial<AppPreferences["loomiAppearance"]> } | undefined)?.veloAppearance
     ),
     ...sanitizePromptTemplatesState(raw?.promptTemplates, raw?.promptTemplatesCustomized),
+    loomiImportExternalSelection: Boolean(raw?.loomiImportExternalSelection),
+    locale:
+      raw?.locale === "system" || raw?.locale === "zh-CN" || raw?.locale === "en-US"
+        ? raw.locale
+        : raw && typeof raw === "object"
+          ? "zh-CN"
+          : "system",
     onboardingCompleted: Boolean(raw?.onboardingCompleted),
   };
 }

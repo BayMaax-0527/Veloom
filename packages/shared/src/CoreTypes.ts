@@ -556,6 +556,8 @@ export interface AppPreferences {
   loomiAppearance?: import("./LoomiTypes.js").LoomiAppearanceConfig;
   promptTemplates?: import("./PromptTemplates.js").PromptTemplateItem[];
   promptTemplatesCustomized?: boolean;
+  loomiImportExternalSelection?: boolean;
+  locale?: import("./I18n.js").LocalePreference;
   onboardingCompleted?: boolean;
 }
 

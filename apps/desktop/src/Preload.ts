@@ -424,6 +424,7 @@ const api: VeloomApi = {
     cleanupStorage: () => ipcRenderer.invoke("veloom:settings:cleanupStorage"),
     runAutoBackupNow: () => ipcRenderer.invoke("veloom:settings:runAutoBackupNow"),
     getBudgetStatus: () => ipcRenderer.invoke("veloom:settings:getBudgetStatus"),
+    onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) =>
@@ -578,6 +579,8 @@ const api: VeloomApi = {
       invokeContract("veloom:loomi:respondElicitation", requestId, decision, sessionId),
     listProjectFiles: () => invokeContract("veloom:loomi:listProjectFiles"),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
+    onExternalSelection: (listener) => subscribePushEvent("veloom:loomi:externalSelection", listener),
+    onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   quickInbox: {
     setActiveProject: (projectId: string | null) =>

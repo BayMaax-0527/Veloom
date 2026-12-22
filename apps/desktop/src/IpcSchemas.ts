@@ -270,6 +270,8 @@ const appPreferencesPatchSchema = z.looseObject({
   globalShortcut: z.string().max(128).nullish(),
   promptTemplates: z.array(promptTemplateItemSchema).max(100).optional(),
   promptTemplatesCustomized: z.boolean().optional(),
+  loomiImportExternalSelection: z.boolean().optional(),
+  locale: z.enum(["system", "zh-CN", "en-US"]).optional(),
   onboardingCompleted: z.boolean().optional(),
   cliOverrides: z.record(z.string(), cliOverridePatchEntrySchema).optional(),
   notifications: z

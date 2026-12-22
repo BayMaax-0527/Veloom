@@ -17,6 +17,10 @@ export interface VeloomPushEventMap {
   "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
   "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
   "veloom:cua:monitor": ListenerPayload<VeloomApi["computerUse"]["onMonitorSnapshot"]>;
+  "veloom:loomi:externalSelection": ListenerPayload<
+    NonNullable<VeloomApi["loomiPopup"]["onExternalSelection"]>
+  >;
+  "veloom:settings:localeChanged": ListenerPayload<NonNullable<VeloomApi["settings"]["onLocaleChanged"]>>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;

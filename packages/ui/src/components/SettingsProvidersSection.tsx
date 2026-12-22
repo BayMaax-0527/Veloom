@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { useT } from "../app/UseLocale.js";
 import {
   Activity,
   CheckCircle2,
@@ -66,6 +67,7 @@ export function SettingsProvidersSection({
   onRefreshProviders: refreshProviders,
   onNotice,
 }: SettingsProvidersSectionProps) {
+  const { t } = useT();
   const onRefreshProviders = async () => {
     await refreshProviders();
     await loomi?.refresh?.();
@@ -233,7 +235,7 @@ export function SettingsProvidersSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>模型与用量</h2>
+        <h2>{t("settings.section.providers")}</h2>
       </header>
 
       <div className="vl-settings-subtab-bar">

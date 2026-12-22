@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
-import { ArrowRight, Check, CheckCircle2, FolderOpen, Sparkles, UserCheck } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, FolderOpen, Globe, Sparkles, UserCheck } from "lucide-react";
 import {
   normalizeLoomiAppearance,
   type AppPreferences,
@@ -12,8 +12,10 @@ import {
   type ThemePreference,
   type LoomiAppearancePatch,
 } from "@veloom/shared";
+import { resolveLocalePreference, setActiveLocale, type LocalePreference } from "@veloom/shared/I18n.js";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { OnboardingEngineStep } from "./OnboardingEngineStep.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
@@ -58,6 +60,7 @@ export function OnboardingWizard({
   onOpenLoomi,
   onClose,
 }: OnboardingWizardProps) {
+  const { t } = useT();
   const veloom = useVeloomClient();
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [loaded, setLoaded] = useState<CoreOptions | null>(null);
@@ -69,6 +72,7 @@ export function OnboardingWizard({
   const [workspaceDomain, setWorkspaceDomain] = useState<LoomDomainScope>("work");
 
   const [localTheme, setLocalTheme] = useState<ThemePreference>(themePreference);
+  const [localLocale, setLocalLocale] = useState<LocalePreference>(preferences?.locale ?? "system");
   const [localFontSize, setLocalFontSize] = useState<number>(preferences?.contentFontSize ?? 14);
   const [localEnterMode, setLocalEnterMode] = useState<"enter" | "cmd_enter">(
     preferences?.enterKeyMode ?? "enter"
@@ -96,10 +100,22 @@ export function OnboardingWizard({
   );
 
   const effectiveTheme = onChangeThemePreference ? themePreference : localTheme;
+  const effectiveLocale: LocalePreference = preferences?.locale ?? localLocale;
   const effectiveFontSize = preferences ? preferences.contentFontSize : localFontSize;
   const effectiveEnterMode = preferences ? preferences.enterKeyMode : localEnterMode;
   const appearance = preferences ? normalizeLoomiAppearance(preferences.loomiAppearance) : localAppearance;
   const loomiShortcutLabel = formatAcceleratorLabel(preferences?.globalShortcut ?? "Alt+Space");
+
+  function handleChangeLocale(next: LocalePreference) {
+    setLocalLocale(next);
+    const resolved = resolveLocalePreference(
+      next,
+      typeof navigator !== "undefined" ? navigator.language : "zh-CN"
+    );
+    setActiveLocale(resolved);
+    syncDocumentLocale(resolved);
+    void onUpdatePreferences?.({ locale: next });
+  }
 
   useEffect(() => {
     if (!open) {
@@ -141,7 +157,7 @@ export function OnboardingWizard({
         }
       })
       .catch((err) => {
-        if (current === generation.current) setError(formatIpcError(err, "读取 Loomi 设置失败"));
+        if (current === generation.current) setError(formatIpcError(err));
       });
   }, [open, initialStep, veloom]);
 
@@ -238,7 +254,7 @@ export function OnboardingWizard({
         if (openLoomiAfter && !skip) onOpenLoomi?.();
       }
     } catch (err) {
-      if (current === generation.current) setError(formatIpcError(err, "保存引导设置失败"));
+      if (current === generation.current) setError(formatIpcError(err));
     } finally {
       if (current === generation.current) setSaving(false);
     }
@@ -274,11 +290,11 @@ export function OnboardingWizard({
           }}
         >
           <div className="vl-onboarding-topbar">
-            <div className="vl-onboarding-steps" role="tablist" aria-label="引导步骤">
+            <div className="vl-onboarding-steps" role="tablist" aria-label={t("onboarding.stepsAria")}>
               {[
-                { id: 1 as const, label: "连接引擎" },
-                { id: 2 as const, label: "工作区与偏好" },
-                { id: 3 as const, label: "Loomi 设置" },
+                { id: 1 as const, label: t("onboarding.step1") },
+                { id: 2 as const, label: t("onboarding.step2") },
+                { id: 3 as const, label: t("onboarding.step3") },
               ].map((item) => {
                 const isActive = step === item.id;
                 const isDone = step > item.id;
@@ -300,14 +316,38 @@ export function OnboardingWizard({
                 );
               })}
             </div>
-            <button
-              type="button"
-              className="vl-modal-text-btn"
-              disabled={saving}
-              onClick={() => void handleFinish({ skip: true })}
-            >
-              跳过
-            </button>
+            <div className="vl-onboarding-inline-controls">
+              <div className="vl-onboarding-segmented" role="tablist" aria-label={t("locale.label")}>
+                {(
+                  [
+                    { id: "system", label: t("common.system") },
+                    { id: "zh-CN", label: "中文" },
+                    { id: "en-US", label: "EN" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveLocale === opt.id}
+                    className="vl-onboarding-seg-tab"
+                    disabled={saving}
+                    onClick={() => handleChangeLocale(opt.id)}
+                  >
+                    {opt.id === "system" && <Globe size={11} aria-hidden="true" />}
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="vl-modal-text-btn"
+                disabled={saving}
+                onClick={() => void handleFinish({ skip: true })}
+              >
+                {t("common.skip")}
+              </button>
+            </div>
           </div>
 
           <div className="vl-onboarding-stage">
@@ -328,17 +368,15 @@ export function OnboardingWizard({
               <div className="vl-onboarding-head">
                 {step === 2 ? (
                   <>
-                    <Dialog.Title className="vl-onboarding-title">工作区与基础偏好</Dialog.Title>
+                    <Dialog.Title className="vl-onboarding-title">{t("onboarding.step2Title")}</Dialog.Title>
                     <Dialog.Description className="vl-onboarding-desc">
-                      选一个本地项目文件夹，顺手定好外观、字号与发送习惯，全部留在本地。
+                      {t("onboarding.step2Desc")}
                     </Dialog.Description>
                   </>
                 ) : (
                   <>
-                    <h2 className="vl-onboarding-title">工作区与基础偏好</h2>
-                    <p className="vl-onboarding-desc">
-                      选一个本地项目文件夹，顺手定好外观、字号与发送习惯，全部留在本地。
-                    </p>
+                    <h2 className="vl-onboarding-title">{t("onboarding.step2Title")}</h2>
+                    <p className="vl-onboarding-desc">{t("onboarding.step2Desc")}</p>
                   </>
                 )}
               </div>
@@ -353,13 +391,13 @@ export function OnboardingWizard({
                   </span>
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title">
-                      {activeProject ? activeProject.name : "选择本地工作区文件夹"}
+                      {activeProject ? activeProject.name : t("onboarding.pickWorkspaceTitle")}
                     </div>
                     <p
                       className={`vl-onboarding-row-sub${activeProject ? " is-mono" : ""}`}
                       title={activeProject?.path}
                     >
-                      {activeProject ? activeProject.path : "文档、导图与交付物直接存在这里，绝不静默上传"}
+                      {activeProject ? activeProject.path : t("onboarding.pickWorkspaceDesc")}
                     </p>
                   </div>
                   <button
@@ -368,17 +406,21 @@ export function OnboardingWizard({
                     onClick={() => void onPickProject()}
                   >
                     <FolderOpen size={13} />
-                    <span>{activeProject ? "更换" : "选择文件夹…"}</span>
+                    <span>{activeProject ? t("onboarding.changeFolder") : t("onboarding.pickFolder")}</span>
                   </button>
                 </div>
 
                 <div className={`vl-onboarding-row is-compact${activeProject ? "" : " is-disabled"}`}>
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">让 Loomi 关注此工作区</div>
-                    <p className="vl-onboarding-row-sub">仅按授权梳理进展，工作与个人域严格隔离</p>
+                    <div className="vl-onboarding-row-title">{t("onboarding.watchWorkspaceTitle")}</div>
+                    <p className="vl-onboarding-row-sub">{t("onboarding.watchWorkspaceDesc")}</p>
                   </div>
                   <div className="vl-onboarding-inline-controls">
-                    <div className="vl-onboarding-segmented" role="tablist" aria-label="工作区归属域">
+                    <div
+                      className="vl-onboarding-segmented"
+                      role="tablist"
+                      aria-label={t("onboarding.workspaceDomainAria")}
+                    >
                       <button
                         type="button"
                         role="tab"
@@ -387,7 +429,7 @@ export function OnboardingWizard({
                         disabled={!domainEnabled}
                         onClick={() => setWorkspaceDomain("work")}
                       >
-                        工作
+                        {t("common.work")}
                       </button>
                       <button
                         type="button"
@@ -397,12 +439,12 @@ export function OnboardingWizard({
                         disabled={!domainEnabled}
                         onClick={() => setWorkspaceDomain("personal")}
                       >
-                        个人
+                        {t("common.personal")}
                       </button>
                     </div>
                     <Switch.Root
                       className="vl-switch"
-                      aria-label="将该工作区纳入 Loomi 视野"
+                      aria-label={t("onboarding.watchWorkspaceAria")}
                       checked={Boolean(activeProject) && includeWorkspaceInLoom}
                       disabled={saving || !loaded || !activeProject}
                       onCheckedChange={(checked) => {
@@ -419,13 +461,17 @@ export function OnboardingWizard({
 
               <div className="vl-onboarding-group">
                 <div className="vl-onboarding-row is-compact">
-                  <div className="vl-onboarding-row-title">界面外观</div>
-                  <div className="vl-onboarding-segmented" role="tablist" aria-label="界面外观">
+                  <div className="vl-onboarding-row-title">{t("settings.general.themeLabel")}</div>
+                  <div
+                    className="vl-onboarding-segmented"
+                    role="tablist"
+                    aria-label={t("settings.general.themeLabel")}
+                  >
                     {(
                       [
-                        { id: "light", label: "浅色" },
-                        { id: "dark", label: "深色" },
-                        { id: "system", label: "跟随系统" },
+                        { id: "light", label: t("common.light") },
+                        { id: "dark", label: t("common.dark") },
+                        { id: "system", label: t("common.system") },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -447,10 +493,14 @@ export function OnboardingWizard({
 
                 <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">正文字号</div>
-                    <p className="vl-onboarding-row-sub">对话正文与文档阅读字号</p>
+                    <div className="vl-onboarding-row-title">{t("settings.general.contentFont")}</div>
+                    <p className="vl-onboarding-row-sub">{t("settings.general.contentFontDesc")}</p>
                   </div>
-                  <div className="vl-onboarding-segmented" role="tablist" aria-label="正文字号">
+                  <div
+                    className="vl-onboarding-segmented"
+                    role="tablist"
+                    aria-label={t("settings.general.contentFont")}
+                  >
                     {[13, 14, 15, 16].map((sz) => (
                       <button
                         key={sz}
@@ -471,14 +521,18 @@ export function OnboardingWizard({
 
                 <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">发送消息快捷键</div>
+                    <div className="vl-onboarding-row-title">{t("settings.general.enterKey")}</div>
                     <p className="vl-onboarding-row-sub">
                       {effectiveEnterMode === "enter"
-                        ? "Enter 发送，Shift + Enter 换行"
-                        : "⌘Enter 发送，Enter 换行"}
+                        ? t("settings.general.enterOnboardingEnter")
+                        : t("settings.general.enterOnboardingCmd")}
                     </p>
                   </div>
-                  <div className="vl-onboarding-segmented" role="tablist" aria-label="发送消息快捷键">
+                  <div
+                    className="vl-onboarding-segmented"
+                    role="tablist"
+                    aria-label={t("settings.general.enterKey")}
+                  >
                     <button
                       type="button"
                       role="tab"
@@ -512,18 +566,20 @@ export function OnboardingWizard({
               <div className="vl-onboarding-head">
                 {step === 3 ? (
                   <>
-                    <Dialog.Title className="vl-onboarding-title">遇见你的 Loomi</Dialog.Title>
+                    <Dialog.Title className="vl-onboarding-title">{t("onboarding.step3Title")}</Dialog.Title>
                     <Dialog.Description className="vl-onboarding-desc">
-                      挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
-                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd> 呼出小窗。
+                      {t("onboarding.step3DescPrefix")}{" "}
+                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd>{" "}
+                      {t("onboarding.step3DescSuffix")}
                     </Dialog.Description>
                   </>
                 ) : (
                   <>
-                    <h2 className="vl-onboarding-title">遇见你的 Loomi</h2>
+                    <h2 className="vl-onboarding-title">{t("onboarding.step3Title")}</h2>
                     <p className="vl-onboarding-desc">
-                      挑一个喜欢的灵体伙伴，定好提醒节奏，随时按{" "}
-                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd> 呼出小窗。
+                      {t("onboarding.step3DescPrefix")}{" "}
+                      <kbd className="vl-onboarding-kbd">{loomiShortcutLabel}</kbd>{" "}
+                      {t("onboarding.step3DescSuffix")}
                     </p>
                   </>
                 )}
@@ -615,16 +671,16 @@ export function OnboardingWizard({
               <div className="vl-onboarding-group">
                 <div className="vl-onboarding-row is-compact">
                   <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title">启用 Loomi 主动整理</div>
+                    <div className="vl-onboarding-row-title">{t("onboarding.enableLoomTitle")}</div>
                     <p className="vl-onboarding-row-sub">
                       {preferences?.loomBackgroundDeferred
-                        ? "模型整理已暂停，可稍后在「设置 → Loomi」选择整理模型"
-                        : "仅处理授权来源，任何外发消息与邮件均需本人签发"}
+                        ? t("onboarding.enableLoomDeferred")
+                        : t("onboarding.enableLoomDesc")}
                     </p>
                   </div>
                   <Switch.Root
                     className="vl-switch"
-                    aria-label="启用 Loomi"
+                    aria-label={t("onboarding.enableLoomTitle")}
                     checked={enableLoom}
                     disabled={saving || !loaded}
                     onCheckedChange={(checked) => {
@@ -637,9 +693,13 @@ export function OnboardingWizard({
                 </div>
 
                 <div className={`vl-onboarding-row is-compact${enableLoom ? "" : " is-disabled"}`}>
-                  <div className="vl-onboarding-row-title">提醒节拍</div>
+                  <div className="vl-onboarding-row-title">{t("onboarding.reminderCadence")}</div>
                   <div className="vl-onboarding-inline-controls">
-                    <div className="vl-onboarding-segmented" role="tablist" aria-label="提醒节拍">
+                    <div
+                      className="vl-onboarding-segmented"
+                      role="tablist"
+                      aria-label={t("onboarding.reminderCadence")}
+                    >
                       <button
                         type="button"
                         role="tab"
@@ -648,7 +708,7 @@ export function OnboardingWizard({
                         disabled={!enableLoom || saving}
                         onClick={() => setReminderMode("instant")}
                       >
-                        及时提醒
+                        {t("onboarding.reminderInstant")}
                       </button>
                       <button
                         type="button"
@@ -658,12 +718,12 @@ export function OnboardingWizard({
                         disabled={!enableLoom || saving}
                         onClick={() => setReminderMode("digest")}
                       >
-                        每日汇总
+                        {t("onboarding.reminderDigest")}
                       </button>
                     </div>
                     {reminderMode === "digest" && (
                       <TimePickerPopover
-                        ariaLabel="每日汇总时间"
+                        ariaLabel={t("onboarding.reminderDigest")}
                         value={digestTime}
                         disabled={!enableLoom || saving}
                         onChange={setDigestTime}
@@ -674,13 +734,14 @@ export function OnboardingWizard({
 
                 <div className="vl-onboarding-row is-compact">
                   <label htmlFor="vl-onboarding-owner-name" className="vl-onboarding-row-title">
-                    怎么称呼你 <span className="vl-onboarding-optional">（可选）</span>
+                    {t("onboarding.ownerNameLabel")}{" "}
+                    <span className="vl-onboarding-optional">{t("common.optional")}</span>
                   </label>
                   <input
                     id="vl-onboarding-owner-name"
                     type="text"
                     className="vl-onboarding-input is-inline"
-                    placeholder="留空也可以，随时对话告诉它"
+                    placeholder={t("onboarding.ownerNamePlaceholder")}
                     value={ownerName}
                     disabled={saving || !loaded}
                     onChange={(e) => setOwnerName(e.target.value)}
@@ -699,7 +760,7 @@ export function OnboardingWizard({
           <div className="vl-onboarding-footer">
             {step === 1 ? (
               <span className="vl-onboarding-footer-hint">
-                {readyProviders.length > 0 ? "引擎已就绪 · 下一步选工作区与偏好" : "也可暂不配置，先看看界面"}
+                {readyProviders.length > 0 ? t("onboarding.footerReadyHint") : t("onboarding.footerSkipHint")}
               </span>
             ) : (
               <button
@@ -708,7 +769,7 @@ export function OnboardingWizard({
                 disabled={saving}
                 onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
               >
-                上一步
+                {t("common.back")}
               </button>
             )}
 
@@ -720,7 +781,11 @@ export function OnboardingWizard({
                   disabled={saving}
                   onClick={() => setStep(2)}
                 >
-                  <span>{readyProviders.length > 0 ? "下一步" : "暂不配置，继续"}</span>
+                  <span>
+                    {readyProviders.length > 0
+                      ? t("onboarding.step1NextReady")
+                      : t("onboarding.step1NextSkip")}
+                  </span>
                   <ArrowRight size={14} />
                 </button>
               )}
@@ -730,7 +795,9 @@ export function OnboardingWizard({
                   className="vl-modal-pill-btn is-primary vl-onboarding-nav-btn"
                   onClick={() => setStep(3)}
                 >
-                  <span>{activeProject ? "下一步：Loomi 设置" : "稍后选目录，继续"}</span>
+                  <span>
+                    {activeProject ? t("onboarding.step2NextReady") : t("onboarding.step2NextLater")}
+                  </span>
                   <ArrowRight size={14} />
                 </button>
               )}
@@ -743,7 +810,7 @@ export function OnboardingWizard({
                       disabled={saving}
                       onClick={() => void handleFinish({ openLoomiAfter: false })}
                     >
-                      先去对话
+                      {t("onboarding.goToChatFirst")}
                     </button>
                   )}
                   <button
@@ -753,7 +820,13 @@ export function OnboardingWizard({
                     onClick={() => void handleFinish({ openLoomiAfter: enableLoom })}
                   >
                     {activeProject ? <UserCheck size={14} /> : <Sparkles size={14} />}
-                    <span>{saving ? "正在保存…" : enableLoom ? "和 Loomi 打个招呼" : "完成并开始使用"}</span>
+                    <span>
+                      {saving
+                        ? t("onboarding.saving")
+                        : enableLoom
+                          ? t("onboarding.greetLoomi")
+                          : t("onboarding.finishAndStart")}
+                    </span>
                   </button>
                 </>
               )}

@@ -1,3 +1,4 @@
+import { getActiveLocale, t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { DeliveryReview } from "@veloom/shared/LoomDelivery.js";
 
 function formatAttachmentSize(bytes?: number): string {
@@ -5,97 +6,139 @@ function formatAttachmentSize(bytes?: number): string {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
-export function deliveryActionLabel(review: DeliveryReview): string {
-  if (review.channel === "calendar_write") return "写入 macOS 系统日历";
+export function deliveryActionLabel(review: DeliveryReview, locale?: VeloomLocale): string {
+  const active = locale ?? getActiveLocale();
+  if (review.channel === "calendar_write") return t("confirm.action.calendarWrite", undefined, active);
   if (review.channel === "plugin_cli" || review.channel === "plugin_mcp") {
-    return review.pluginActionLabel || "调用插件发送";
+    return review.pluginActionLabel || t("confirm.action.pluginSend", undefined, active);
   }
-  return review.kind === "draft" ? "发送邮件" : "修改文件";
+  return review.kind === "draft"
+    ? t("confirm.action.sendMail", undefined, active)
+    : t("confirm.action.editFile", undefined, active);
 }
 
 export function formatConfirmationFields(
   reviews: readonly DeliveryReview[],
-  window: { onlyIfPending?: true }
+  window: { onlyIfPending?: true },
+  locale?: VeloomLocale
 ): string[] {
+  const active = locale ?? getActiveLocale();
   const isPlugin = (review: DeliveryReview) =>
     review.channel === "plugin_cli" || review.channel === "plugin_mcp";
   const isCalendar = (review: DeliveryReview) => review.channel === "calendar_write";
+  const sep = active === "en-US" ? ", " : "、";
 
   return reviews.flatMap((review, index) => {
     const attachments = review.attachmentNames;
     return [
-      "第 " + (index + 1) + " 项 · " + deliveryActionLabel(review),
+      t("confirm.itemHeader", { index: index + 1, action: deliveryActionLabel(review, active) }, active),
       ...(window.onlyIfPending
-        ? [
-            "仅当到时核实该收件人仍未提交「" +
-              review.pendingSubject +
-              "」才发送。缺证、改期或内容变化均不发。",
-          ]
+        ? [t("confirm.onlyIfPending", { subject: review.pendingSubject ?? "" }, active)]
         : []),
-      ...(review.risk ? ["请核实披露与风险　" + review.risk] : []),
+      ...(review.risk ? [t("confirm.riskPrefix", { risk: review.risk }, active)] : []),
       ...(isCalendar(review)
         ? [
-            "目标账号　" + (review.calendarMeta?.account || review.from),
-            "目标日历　" + (review.calendarMeta?.calendarTitle || review.target),
-            "日程标题　" + review.subject,
-            "起止时间　" +
-              (review.calendarMeta
-                ? `${review.calendarMeta.startIso} 至 ${review.calendarMeta.endIso}${review.calendarMeta.allDay ? "（全天）" : ""}`
-                : "见下方详情"),
-            ...(review.calendarMeta?.timezone ? ["时区　" + review.calendarMeta.timezone] : []),
-            ...(review.calendarMeta?.location ? ["地点　" + review.calendarMeta.location] : []),
-            ...(review.calendarMeta?.duplicateRisk
-              ? ["重复与冲突风险　" + review.calendarMeta.duplicateRisk]
+            t("confirm.calendar.account", { value: review.calendarMeta?.account || review.from }, active),
+            t(
+              "confirm.calendar.calendar",
+              { value: review.calendarMeta?.calendarTitle || review.target },
+              active
+            ),
+            t("confirm.calendar.title", { value: review.subject }, active),
+            t(
+              "confirm.calendar.time",
+              {
+                value: review.calendarMeta
+                  ? `${review.calendarMeta.startIso}${active === "en-US" ? " → " : " 至 "}${review.calendarMeta.endIso}${review.calendarMeta.allDay ? t("confirm.calendar.allDay", undefined, active) : ""}`
+                  : t("confirm.calendar.seeBelow", undefined, active),
+              },
+              active
+            ),
+            ...(review.calendarMeta?.timezone
+              ? [t("confirm.calendar.timezone", { value: review.calendarMeta.timezone }, active)]
               : []),
-            review.calendarMeta?.syncNote ||
-              "仅创建本人日程，不自动发送参会邀请；如该日历已开启云端同步，变更将同步至云端。",
+            ...(review.calendarMeta?.location
+              ? [t("confirm.calendar.location", { value: review.calendarMeta.location }, active)]
+              : []),
+            ...(review.calendarMeta?.duplicateRisk
+              ? [t("confirm.calendar.duplicateRisk", { value: review.calendarMeta.duplicateRisk }, active)]
+              : []),
+            review.calendarMeta?.syncNote || t("confirm.calendar.defaultSyncNote", undefined, active),
             "",
             review.body,
           ]
         : isPlugin(review) && review.pluginTaskMeta
           ? [
-              "任务动作　" + (review.pluginActionLabel || "创建外部任务"),
-              "插件账户　" + review.from,
-              "任务标题　" + review.pluginTaskMeta.title,
-              ...(review.pluginTaskMeta.assignee ? ["负责人　" + review.pluginTaskMeta.assignee] : []),
-              ...(review.pluginTaskMeta.dueAt ? ["截止时间　" + review.pluginTaskMeta.dueAt] : []),
-              ...(review.pluginTaskMeta.listName ? ["目标清单　" + review.pluginTaskMeta.listName] : []),
-              "提交后无法从此处撤回。插件响应仅确认受理，最终任务状态请在目标平台核对。",
+              t(
+                "confirm.plugin.taskAction",
+                {
+                  value: review.pluginActionLabel || t("confirm.plugin.defaultTaskAction", undefined, active),
+                },
+                active
+              ),
+              t("confirm.plugin.account", { value: review.from }, active),
+              t("confirm.plugin.taskTitle", { value: review.pluginTaskMeta.title }, active),
+              ...(review.pluginTaskMeta.assignee
+                ? [t("confirm.plugin.assignee", { value: review.pluginTaskMeta.assignee }, active)]
+                : []),
+              ...(review.pluginTaskMeta.dueAt
+                ? [t("confirm.plugin.dueAt", { value: review.pluginTaskMeta.dueAt }, active)]
+                : []),
+              ...(review.pluginTaskMeta.listName
+                ? [t("confirm.plugin.listName", { value: review.pluginTaskMeta.listName }, active)]
+                : []),
+              t("confirm.plugin.taskWarning", undefined, active),
             ]
           : isPlugin(review)
             ? [
-                "插件账户　" + review.from,
-                "接收对象　" + review.target,
-                "提交后无法从此处撤回。插件响应只能确认受理，最终结果请在目标平台核对。",
+                t("confirm.plugin.account", { value: review.from }, active),
+                t("confirm.plugin.target", { value: review.target }, active),
+                t("confirm.plugin.sendWarning", undefined, active),
                 "",
                 review.body,
               ]
             : review.kind === "draft"
               ? [
-                  "发件账户　" + review.from,
-                  "主收件人　" + review.target,
-                  ...(review.cc?.length ? ["抄送（Cc）　" + review.cc.join("、")] : []),
-                  "主题　" + review.subject,
-                  review.thread ? "原邮件　" + review.thread : "独立发信",
+                  t("confirm.mail.from", { value: review.from }, active),
+                  t("confirm.mail.to", { value: review.target }, active),
+                  ...(review.cc?.length
+                    ? [t("confirm.mail.cc", { value: review.cc.join(sep) }, active)]
+                    : []),
+                  t("confirm.mail.subject", { value: review.subject }, active),
+                  review.thread
+                    ? t("confirm.mail.thread", { value: review.thread }, active)
+                    : t("confirm.mail.standalone", undefined, active),
                   ...(attachments?.length
                     ? attachments.map((name, i) => {
                         const version = review.attachmentVersions?.[i];
                         const sizeLabel = formatAttachmentSize(review.attachmentSizes?.[i]);
-                        return (
-                          "附件　" +
-                          name +
-                          (sizeLabel ? `（${sizeLabel}）` : "") +
-                          (version ? "　版本 " + version.slice(0, 12) : "")
+                        const sizePart = sizeLabel
+                          ? active === "en-US"
+                            ? ` (${sizeLabel})`
+                            : `（${sizeLabel}）`
+                          : "";
+                        const versionPart = version
+                          ? t("confirm.mail.version", { hash: version.slice(0, 12) }, active)
+                          : "";
+                        return t(
+                          "confirm.mail.attachment",
+                          { value: `${name}${sizePart}${versionPart}` },
+                          active
                         );
                       })
-                    : ["无附件。"]),
+                    : [t("confirm.mail.noAttachments", undefined, active)]),
                   review.cc?.length
-                    ? "仅向上述主收件人与抄送人发信（不支持密送）。提交后不能撤回。"
-                    : "无抄送或密送。提交后不能撤回。",
+                    ? t("confirm.mail.ccFooter", undefined, active)
+                    : t("confirm.mail.noCcFooter", undefined, active),
                   "",
                   review.body,
                 ]
-              : ["文件　" + review.target, "修改前的原件会移入系统废纸篓。", "", review.body]),
+              : [
+                  t("confirm.file.target", { value: review.target }, active),
+                  t("confirm.file.trashNote", undefined, active),
+                  "",
+                  review.body,
+                ]),
       "",
     ];
   });

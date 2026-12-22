@@ -1,5 +1,6 @@
 import { getLoomiDisplayName } from "@veloom/shared";
-import { dialog, nativeTheme, shell } from "electron";
+import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
+import { app, dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
 import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";
 import { invalidateProviderLaunchCache } from "./AcpProviderLaunchRegistry.js";
@@ -16,6 +17,7 @@ import {
 } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 
 export function registerCoreSettingsIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
@@ -106,6 +108,17 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     await applyPreferencesSideEffects(updated, false);
     if (getLoomiDisplayName(previous.loomiAppearance) !== getLoomiDisplayName(updated.loomiAppearance)) {
       rt.refreshTray?.();
+    }
+    if (previous.locale !== updated.locale || "locale" in patch) {
+      const preference = updated.locale ?? "system";
+      const resolved = resolveLocalePreference(preference, app.getLocale());
+      setActiveLocale(resolved);
+      rt.refreshTray?.();
+      sendTypedRendererEvent(rt.mainWindow, "veloom:settings:localeChanged", { preference, resolved });
+      sendTypedRendererEvent(rt.loomiPopup, "veloom:settings:localeChanged", { preference, resolved });
+    }
+    if (previous.loomiImportExternalSelection && !updated.loomiImportExternalSelection) {
+      rt.clearLoomiExternalSelection?.();
     }
     const cliEnvChanged =
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||

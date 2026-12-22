@@ -1,4 +1,5 @@
 import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
@@ -93,6 +94,25 @@ export const NAV_LABEL: Record<AppNavTab, string> = {
   plugins: "插件",
 };
 
+export function getNavLabel(
+  tab: AppNavTab,
+  locale?: import("../../../shared/src/I18n.js").VeloomLocale
+): string {
+  const key =
+    tab === "chat"
+      ? "nav.chat"
+      : tab === "todo"
+        ? "nav.todo"
+        : tab === "space"
+          ? "nav.space"
+          : tab === "loom"
+            ? "nav.loom"
+            : tab === "schedules"
+              ? "nav.schedules"
+              : "nav.plugins";
+  return t(key, undefined, locale);
+}
+
 export const SPACE_LABEL: Record<SpaceCategory, string> = SPACE_CATEGORY_TITLES;
 
 export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
@@ -167,6 +187,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
     pauseBackgroundOnLimit: false,
   },
   loomiAppearance: { ...DEFAULT_LOOMI_APPEARANCE },
+  loomiImportExternalSelection: false,
+  locale: "system",
 };
 
 /** Drafts retain an ID only. Revoked titles and old raw references cannot survive an overview refresh. */

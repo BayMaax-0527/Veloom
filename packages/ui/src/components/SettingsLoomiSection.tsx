@@ -10,6 +10,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { CoreSettingsModels } from "./CoreSettingsModels.js";
 import { included } from "./CoreSettingsScope.js";
@@ -51,6 +52,7 @@ export function SettingsLoomiSection({
   onOpenLoomiScope,
   onNotice,
 }: SettingsLoomiSectionProps) {
+  const { t } = useT();
   const [togglingEnabled, setTogglingEnabled] = useState(false);
 
   const visibleProviders = providers.filter((p) => !p.hidden);
@@ -98,9 +100,9 @@ export function SettingsLoomiSection({
               </div>
               <div className="vl-loomi-hero-copy">
                 <div className="vl-setting-label vl-loomi-hero-title">
-                  <span>{loomiName} 主动助理</span>
+                  <span>{t("settings.loomi.assistantTitle", { loomiName })}</span>
                   <span className={`vl-settings-status-pill${loomiEnabled ? " is-ok" : ""}`}>
-                    {options ? (loomiEnabled ? "运行中" : "已停用") : "待读取"}
+                    {options ? (loomiEnabled ? t("common.running") : t("common.disabled")) : "…"}
                   </span>
                 </div>
                 <p>
@@ -115,13 +117,13 @@ export function SettingsLoomiSection({
             <div className="vl-loomi-hero-actions">
               {onOpenLoomiScope && (
                 <button type="button" className="vl-modal-pill-btn" onClick={onOpenLoomiScope}>
-                  <span>打开视野</span>
+                  <span>{t("settings.loomi.openScope")}</span>
                   <ArrowUpRight size={13} />
                 </button>
               )}
               <Switch.Root
                 className="switch-root"
-                aria-label={`启用 ${loomiName} 主动助理`}
+                aria-label={t("settings.loomi.assistantTitle", { loomiName })}
                 disabled={!options || togglingEnabled || loomi?.saving}
                 checked={loomiEnabled}
                 onCheckedChange={(checked) => void handleToggleEnabled(checked)}
@@ -179,14 +181,14 @@ export function SettingsLoomiSection({
       <section className="vl-settings-section vl-loomi-models">
         <header>
           <div>
-            <h3>{loomiName} 模型</h3>
+            <h3>{t("settings.loomi.modelsGroup", { loomiName })}</h3>
             <p className="vl-settings-section-note">
               前台对话默认跟随常规对话，可在输入栏临时切换或固定模型。下方设置只用于后台初筛与整理。已授权的材料、身份和规则会交给所选模型。仅比对忙闲的日历留在本机。
             </p>
           </div>
           {onOpenProviders && (
             <button type="button" className="vl-modal-text-btn" onClick={onOpenProviders}>
-              <span>管理接入通道</span>
+              <span>{t("settings.loomi.manageChannels")}</span>
               <ArrowUpRight size={12} />
             </button>
           )}
@@ -206,7 +208,7 @@ export function SettingsLoomiSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>运行与边界</h3>
+          <h3>{t("settings.loomi.runtimeGroup")}</h3>
         </header>
         <div className="vl-settings-list">
           <LoomiShortcut
@@ -214,6 +216,26 @@ export function SettingsLoomiSection({
             onUpdatePreferences={updatePreferences}
             onNotice={onNotice}
           />
+          <div className="vl-settings-row" data-setting-id="loomi-external-selection">
+            <div>
+              <div className="vl-setting-label">
+                {t("settings.loomi.externalSelectionTitle", { loomiName })}
+              </div>
+              <p>{t("settings.loomi.externalSelectionDesc")}</p>
+            </div>
+            <Switch.Root
+              className="switch-root"
+              aria-label={t("settings.loomi.externalSelectionTitle", { loomiName })}
+              checked={Boolean(preferences.loomiImportExternalSelection)}
+              onCheckedChange={(checked) =>
+                void updatePreferences({ loomiImportExternalSelection: checked }).catch((error) =>
+                  onNotice(formatIpcError(error))
+                )
+              }
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+          </div>
           <LoomiCadenceRows loomi={loomi} status={loomState?.background} />
           <LoomiBackground loomi={loomi} showUnavailable={false} />
           <LoomiReminderRows loomi={loomi} />

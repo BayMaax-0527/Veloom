@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 
 const DEFAULT_SHELL_ALLOW = [
@@ -201,6 +202,7 @@ export function SettingsSecuritySection({
   onOpenLoomi,
   onNotice,
 }: SettingsSecuritySectionProps) {
+  const { t } = useT();
   const [policy, setPolicy] = useState<PermissionPolicy | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -263,7 +265,7 @@ export function SettingsSecuritySection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>权限与安全</h2>
+        <h2>{t("settings.section.security")}</h2>
       </header>
 
       <section className="vl-settings-section">
