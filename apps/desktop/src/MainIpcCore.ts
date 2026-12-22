@@ -1,8 +1,10 @@
+import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -22,7 +24,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
@@ -39,7 +41,6 @@ import {
   type MainRuntime,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
-import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./DatabaseMessages.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -80,7 +81,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         ? customPath
         : (rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null);
     const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
-    return testSingleCliProvider(
+    const res = await testSingleCliProvider(
       providerId,
       rt.appRoot,
       effectivePath,
@@ -91,6 +92,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
         dynamicRecipes,
       }
     );
+    if (
+      res.ok &&
+      providerId === "codex" &&
+      rt.cachedPreferences.codexSessionIsolation !== false &&
+      !CODEX_ISOLATED_CLI_VERSION_RE.test(res.version ?? "")
+    ) {
+      return {
+        ...res,
+        ok: false,
+        launchCommand: null,
+        error: "已开启 Codex 临时会话隔离，当前仅验证了 CLI 0.172.0，暂不可用于会话连接。",
+      };
+    }
+    return res;
   });
 
   handle(
@@ -126,7 +141,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
 
   handle("veloom:projects:pick", async () => {
     const result = await dialog.showOpenDialog({
-      title: "选择本地项目文件夹",
+      title: t("rt.dialog.pickProjectTitle"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
@@ -306,7 +321,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
           providerChanged ||
           (patch.modelId !== undefined &&
             patch.modelId !== current.modelId &&
-            rt.db.historyScope?.(sessionId))
+            rt.db.historyScope?.(sessionId)) ||
+          (patch.modeId === null &&
+            (current.modeId !== null || rt.liveSessions.get(sessionId)?.client.isConnected))
         )
           await closeLiveSession(rt, sessionId);
 
@@ -430,65 +447,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const project = rt.db.getProject(sess.projectId);
       const messages = rt.db.listMessages(params.sessionId);
 
-      const safeFileTitle = (raw: string): string =>
-        raw
-          .replace(/[\\/:*?"<>|]/g, "-")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 48) || "对话记录";
-
-      let markdown = "";
-      let defaultName = `${safeFileTitle(sess.title)}.md`;
-
-      const formatExportedMessageBody = (msg: (typeof messages)[number]): string => {
-        const base = msg.content.trim() || "（无文本内容）";
-        if (isCancelledAssistantMessage(msg)) {
-          return `${base}\n\n> [生成已中止]`;
-        }
-        if (isFailedUserTurnMessage(msg)) {
-          return `${base}\n\n> [发送失败]`;
-        }
-        return base;
-      };
-
-      if (params.messageId) {
-        const msg = messages.find((m) => m.id === params.messageId);
-        if (!msg) return { ok: false, error: "未找到该条消息" };
-        const heading = msg.content
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^#+\s*/, "").trim())
-          .find(Boolean);
-        defaultName = `${safeFileTitle(heading || sess.title)}.md`;
-        markdown = [
-          `# ${heading || sess.title}`,
-          "",
-          `> 导出自 Veloom 对话「${sess.title}」 · ${new Date(msg.createdAt).toLocaleString("zh-CN")}`,
-          "",
-          formatExportedMessageBody(msg),
-          "",
-        ].join("\n");
-      } else {
-        const lines: string[] = [
-          `# ${sess.title}`,
-          "",
-          `- **所属项目**：${project?.name ?? "本地工作区"}`,
-          `- **模型引擎**：${sess.providerId}${sess.modelId ? ` (${sess.modelId})` : ""}`,
-          `- **导出时间**：${new Date().toLocaleString("zh-CN")}`,
-          "",
-          "---",
-          "",
-        ];
-        for (const msg of messages) {
-          const roleName = msg.role === "user" ? "用户" : msg.role === "assistant" ? "AI 助手" : "上下文摘要";
-          const ts = new Date(msg.createdAt).toLocaleTimeString("zh-CN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
-          lines.push(`## ${roleName}（${ts}）`, "");
-          lines.push(formatExportedMessageBody(msg), "", "---", "");
-        }
-        markdown = lines.join("\n");
-      }
+      const formatted = formatSessionMarkdownExport({
+        sess,
+        projectName: project?.name,
+        messages,
+        messageId: params.messageId,
+      });
+      if (!formatted.ok) return formatted;
+      const { markdown, defaultName } = formatted;
 
       if (params.saveToSpace && project) {
         try {
@@ -515,7 +481,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       }
 
       const res = await dialog.showSaveDialog({
-        title: "导出对话为 Markdown",
+        title: t("rt.dialog.exportMdTitle"),
         defaultPath: project ? join(project.path, defaultName) : defaultName,
         filters: [{ name: "Markdown 文档", extensions: ["md"] }],
       });
@@ -578,6 +544,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
       const hasLoomNote = Boolean(nextAttachments?.some((a) => a.kind === "loom_note"));
+      const hasLibraryNote = Boolean(nextAttachments?.some((a) => a.kind === "loom_note" && a.library));
       if (hasLoomNote && !ownsLoomFrame(rt, _e)) {
         return { ok: false, error: "请从主窗口操作脉络资料" };
       }
@@ -585,7 +552,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         return { ok: false, error: "消息内容不能为空" };
       }
       let retryTarget = expected;
-      if (!retryTarget && hasLoomNote) {
+      if (!retryTarget && hasLoomNote && !hasLibraryNote) {
         const sess = rt.db.getSession(sessionId);
         const state = await rt.loomCore?.overview?.().catch(() => undefined);
         if (sess && state) {

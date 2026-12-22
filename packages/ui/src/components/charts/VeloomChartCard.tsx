@@ -13,6 +13,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
 import {
   CHART_CATALOG_SPECS,
   chartCategoryLabel,
@@ -26,14 +27,45 @@ import {
   type FlexibleChartInput,
   type VeloomChartBlock,
 } from "@veloom/shared/ChartEngine.js";
+import { useT } from "../../app/UseLocale.js";
 import styles from "./VeloomChartCard.module.css";
+
+const CHART_TYPE_LABEL_KEYS: Record<string, I18nKey> = {
+  line: "ms.chart.type.line",
+  area: "ms.chart.type.area",
+  column: "ms.chart.type.column",
+  bar: "ms.chart.type.bar",
+  combo: "ms.chart.type.combo",
+  pie: "ms.chart.type.pie",
+  donut: "ms.chart.type.donut",
+  ranking: "ms.chart.type.ranking",
+  funnel: "ms.chart.type.funnel",
+  waterfall: "ms.chart.type.waterfall",
+  heatmap: "ms.chart.type.heatmap",
+  treemap: "ms.chart.type.treemap",
+  pareto: "ms.chart.type.pareto",
+  boxplot: "ms.chart.type.boxplot",
+  histogram: "ms.chart.type.histogram",
+  scatter: "ms.chart.type.scatter",
+  radar: "ms.chart.type.radar",
+  progress: "ms.chart.type.progress",
+};
+
+export function getChartTypeLabel(
+  type: string,
+  tFn: (key: I18nKey, params?: Record<string, string | number>) => string
+): string {
+  const key = CHART_TYPE_LABEL_KEYS[type];
+  if (key) return tFn(key);
+  return CHART_CATALOG_SPECS.find((item) => item.type === type)?.label ?? type;
+}
 
 export type ChartParseOutcome = { ok: true; block: VeloomChartBlock } | { ok: false; error: string };
 
 export function tryPrepareVeloomChart(rawCode: string): ChartParseOutcome {
   const trimmed = rawCode.trim();
   if (!trimmed) {
-    return { ok: false, error: "图表定义内容为空。" };
+    return { ok: false, error: translate("ms.chart.emptyDefinition") };
   }
   let parsed: unknown;
   try {
@@ -41,11 +73,13 @@ export function tryPrepareVeloomChart(rawCode: string): ChartParseOutcome {
   } catch (err) {
     return {
       ok: false,
-      error: `JSON 语法解析失败：${err instanceof Error ? err.message : String(err)}`,
+      error: translate("ms.chart.jsonParseFailed", {
+        message: err instanceof Error ? err.message : String(err),
+      }),
     };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, error: "图表定义必须是 JSON 对象。" };
+    return { ok: false, error: translate("ms.chart.mustBeJsonObject") };
   }
   try {
     const block = prepareVeloomChartBlock(parsed as FlexibleChartInput);
@@ -194,6 +228,7 @@ export function VeloomChartCard({
   onAskAiAboutHotspot,
   onPreviewInWorkbench,
 }: VeloomChartCardProps) {
+  const { t } = useT();
   const reactUid = useId();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [scheme, setScheme] = useState<ChartDataScheme>(readDocumentThemeScheme);
@@ -231,10 +266,7 @@ export function VeloomChartCard({
     return () => ro.disconnect();
   }, []);
 
-  const spec = useMemo(
-    () => CHART_CATALOG_SPECS.find((item) => item.type === block.definition.type),
-    [block.definition.type]
-  );
+  const typeLabel = useMemo(() => getChartTypeLabel(block.definition.type, t), [block.definition.type, t]);
 
   const scene = useMemo(
     () =>
@@ -312,7 +344,7 @@ export function VeloomChartCard({
       className={`${styles.card}${flush ? ` ${styles.cardFlush}` : ""}`}
       data-chart-type={block.definition.type}
       data-chart-scheme={scheme}
-      aria-label={`图表：${block.title}`}
+      aria-label={t("ms.chart.ariaChart", { title: block.title })}
     >
       <header className={styles.header}>
         <div className={styles.titleGroup}>
@@ -320,28 +352,28 @@ export function VeloomChartCard({
             <h4 className={styles.title}>{block.title}</h4>
             <span className={styles.typeBadge}>
               <BarChart3 size={11} aria-hidden="true" />
-              <span>{spec?.label ?? block.definition.type}</span>
+              <span>{typeLabel}</span>
             </span>
           </div>
           {block.subtitle && <p className={styles.subtitle}>{block.subtitle}</p>}
           {block.description && <p className={styles.description}>{block.description}</p>}
         </div>
 
-        <div className={styles.actions} role="toolbar" aria-label="图表操作">
+        <div className={styles.actions} role="toolbar" aria-label={t("ms.chart.actionsAria")}>
           <button
             type="button"
             className={`${styles.actionBtn}${showTable ? ` ${styles.actionBtnActive}` : ""}`}
-            title={showTable ? "隐藏数据明细表" : "查看数据明细表"}
+            title={showTable ? t("ms.chart.hideDataTable") : t("ms.chart.showDataTable")}
             aria-pressed={showTable}
             onClick={() => setShowTable((v) => !v)}
           >
             <Table2 size={12} />
-            <span>数据</span>
+            <span>{t("ms.chart.data")}</span>
           </button>
           <button
             type="button"
             className={styles.actionBtn}
-            title="下载矢量 SVG 图表"
+            title={t("ms.chart.downloadSvg")}
             onClick={handleDownloadSvg}
           >
             {downloadedKind === "svg" ? <Check size={12} /> : <Download size={12} />}
@@ -350,7 +382,7 @@ export function VeloomChartCard({
           <button
             type="button"
             className={styles.actionBtn}
-            title="导出 2x Retina 高清 PNG 图片"
+            title={t("ms.chart.exportPng")}
             onClick={handleExportPng}
           >
             {downloadedKind === "png" ? <Check size={12} /> : <ImageDown size={12} />}
@@ -360,11 +392,11 @@ export function VeloomChartCard({
             <button
               type="button"
               className={styles.actionBtn}
-              title="在右侧工作台放大预览"
+              title={t("ms.chart.previewWorkbenchTitle")}
               onClick={onPreviewInWorkbench}
             >
               <Eye size={12} />
-              <span>右栏预览</span>
+              <span>{t("ms.chart.previewWorkbench")}</span>
             </button>
           )}
         </div>
@@ -375,7 +407,7 @@ export function VeloomChartCard({
           className={styles.svg}
           viewBox={`0 0 ${scene.width} ${scene.height}`}
           role="img"
-          aria-label={`${block.title}（${spec?.label ?? block.definition.type}）`}
+          aria-label={t("ms.chart.svgAria", { title: block.title, type: typeLabel })}
         >
           <g data-chart-scene="true">{svgNodes}</g>
           <g data-chart-hotspots="true">
@@ -451,7 +483,7 @@ export function VeloomChartCard({
             style={{ ["--vl-chart-swatch" as string]: selectedHotspot.color }}
           >
             <span className={styles.swatch} aria-hidden="true" />
-            <span>已选中：{selectedHotspot.summaryText}</span>
+            <span>{t("ms.chart.selectedItem", { summary: selectedHotspot.summaryText })}</span>
           </span>
           <div className={styles.actions}>
             {onAskAiAboutHotspot && (
@@ -461,14 +493,14 @@ export function VeloomChartCard({
                 onClick={() => onAskAiAboutHotspot(selectedHotspot)}
               >
                 <Sparkles size={11} />
-                <span>追问此项</span>
+                <span>{t("ms.chart.askAboutItem")}</span>
               </button>
             )}
             <button
               type="button"
               className={styles.actionBtn}
-              title="清除选中项"
-              aria-label="清除选中项"
+              title={t("ms.chart.clearSelection")}
+              aria-label={t("ms.chart.clearSelection")}
               onClick={() => {
                 if (selectedHotspotId === undefined) setInternalSelectedId(null);
                 onSelectHotspot?.(null);
@@ -526,10 +558,10 @@ export function VeloomChartCard({
 
       {(block.sourceNote || block.definition.unit) && (
         <footer className={styles.footer}>
-          <span>{block.sourceNote ? `来源：${block.sourceNote}` : ""}</span>
+          <span>{block.sourceNote ? t("ms.chart.sourceNote", { source: block.sourceNote }) : ""}</span>
           <span>
-            {block.definition.unit ? `单位：${block.definition.unit} · ` : ""}
-            {block.data.rows.length} 行数据
+            {block.definition.unit ? t("ms.chart.unitPrefix", { unit: block.definition.unit }) : ""}
+            {t("ms.chart.rowCount", { count: block.data.rows.length })}
           </span>
         </footer>
       )}
@@ -538,27 +570,28 @@ export function VeloomChartCard({
 }
 
 export function VeloomChartStreamingCard({ rawCode }: { rawCode: string }) {
+  const { t } = useT();
   const preview = useMemo(() => parseStreamingChartPreview(rawCode), [rawCode]);
-  const spec = useMemo(
-    () => (preview.type ? CHART_CATALOG_SPECS.find((s) => s.type === preview.type) : undefined),
-    [preview.type]
+  const specLabel = useMemo(
+    () => (preview.type ? getChartTypeLabel(preview.type, t) : undefined),
+    [preview.type, t]
   );
 
   return (
-    <section className={styles.card} aria-busy="true" aria-label="正在生成图表">
+    <section className={styles.card} aria-busy="true" aria-label={t("ms.chart.generatingAria")}>
       <header className={styles.header}>
         <div className={styles.titleGroup}>
           <div className={styles.titleRow}>
             <Loader2 size={14} className="spin" aria-hidden="true" />
-            <h4 className={styles.title}>{preview.title || "正在构建数据图表…"}</h4>
-            {spec && (
+            <h4 className={styles.title}>{preview.title || t("ms.chart.buildingChart")}</h4>
+            {specLabel && (
               <span className={styles.typeBadge}>
                 <BarChart3 size={11} aria-hidden="true" />
-                <span>{spec.label}</span>
+                <span>{specLabel}</span>
               </span>
             )}
           </div>
-          <p className={styles.subtitle}>正在校验字段不变量与计算 Oklab 确定性配色</p>
+          <p className={styles.subtitle}>{t("ms.chart.validatingSubtitle")}</p>
         </div>
       </header>
       <div className={styles.streamingBody}>
@@ -575,19 +608,20 @@ export function VeloomChartStreamingCard({ rawCode }: { rawCode: string }) {
 }
 
 export function VeloomChartErrorCard({ rawCode, errorMessage }: { rawCode: string; errorMessage: string }) {
+  const { t } = useT();
   const [showRaw, setShowRaw] = useState(false);
 
   return (
-    <section className={styles.card} role="alert" aria-label="图表数据校验未通过">
+    <section className={styles.card} role="alert" aria-label={t("ms.chart.validationFailedAria")}>
       <div className={styles.errorBox}>
         <div className={styles.errorHead}>
           <span className={styles.titleRow}>
             <AlertTriangle size={14} aria-hidden="true" />
-            <span>图表规范校验未通过</span>
+            <span>{t("ms.chart.validationFailed")}</span>
           </span>
           <button type="button" className={styles.actionBtn} onClick={() => setShowRaw((v) => !v)}>
             <Code2 size={12} />
-            <span>{showRaw ? "收起 JSON" : "查看 JSON"}</span>
+            <span>{showRaw ? t("ms.chart.hideJson") : t("ms.chart.viewJson")}</span>
           </button>
         </div>
         <div>{errorMessage}</div>

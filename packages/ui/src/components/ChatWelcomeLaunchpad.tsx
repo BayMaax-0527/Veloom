@@ -1,4 +1,5 @@
 import { CalendarClock, ChevronRight, FolderOpen, ListTodo, MessageSquarePlus } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
 import type { WelcomeCardRow, WelcomeLaunchpadCard } from "./ChatWelcomeLaunchpadModel.js";
@@ -29,10 +30,15 @@ export function ChatWelcomeLaunchpad({
   onOpenRow,
   onInsertPrompt,
 }: ChatWelcomeLaunchpadProps) {
+  const { t } = useT();
   if (cards.length === 0) return null;
 
   return (
-    <section className="vl-welcome-launchpad" data-card-count={cards.length} aria-label="当下动态与快捷直达">
+    <section
+      className="vl-welcome-launchpad"
+      data-card-count={cards.length}
+      aria-label={t("chat.welcome.launchpadAria")}
+    >
       {/* Wide & standard desktop layout: 1-3 restrained translucent cards */}
       <div className="vl-welcome-card-grid" data-count={cards.length}>
         {cards.map((card) => (
@@ -41,7 +47,7 @@ export function ChatWelcomeLaunchpad({
               type="button"
               className="vl-welcome-card-head"
               onClick={() => onOpenHeader(card.headerTarget)}
-              title={`查看全部${card.title}`}
+              title={t("chat.welcome.viewAll", { title: card.title })}
             >
               <span className="vl-welcome-card-title-wrap">
                 <span className="vl-welcome-card-icon" aria-hidden="true">
@@ -85,8 +91,8 @@ export function ChatWelcomeLaunchpad({
                     <button
                       type="button"
                       className="vl-welcome-row-ask"
-                      title="带入当前对话"
-                      aria-label={`将「${row.title}」带入当前对话`}
+                      title={t("chat.welcome.insertPrompt")}
+                      aria-label={t("chat.welcome.insertPromptAria", { title: row.title })}
                       onClick={(e) => {
                         e.stopPropagation();
                         onInsertPrompt(row.chatPrompt!, row);
@@ -103,19 +109,23 @@ export function ChatWelcomeLaunchpad({
       </div>
 
       {/* Narrow chat column fallback (e.g., when Right Workbench Pane is docked open) */}
-      <div className="vl-welcome-compact-strip" role="navigation" aria-label="快捷入口">
+      <div
+        className="vl-welcome-compact-strip"
+        role="navigation"
+        aria-label={t("chat.welcome.quickEntriesAria")}
+      >
         {cards.map((card) => (
           <button
             key={card.id}
             type="button"
             className="vl-welcome-compact-pill"
             onClick={() => onOpenHeader(card.headerTarget)}
-            title={`查看${card.title}`}
+            title={t("chat.welcome.view", { title: card.title })}
           >
             <span className="vl-welcome-card-icon" aria-hidden="true">
               <CardIcon id={card.id} />
             </span>
-            <span className="vl-welcome-compact-label">{card.title}</span>
+            <span>{card.title}</span>
             {card.headerMeta && <span className="vl-welcome-compact-meta">{card.headerMeta}</span>}
           </button>
         ))}

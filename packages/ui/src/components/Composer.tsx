@@ -2,6 +2,7 @@ import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickSourceItem } from "../app/AppTypes.js";
+import { useT } from "../app/UseLocale.js";
 import type {
   AvailableCommandItem,
   EnterKeyMode,
@@ -159,6 +160,7 @@ export function Composer({
   onQueueSend,
   onCancel,
 }: ComposerProps) {
+  const { t } = useT();
   const floatingToast = useFloatingToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -279,9 +281,9 @@ export function Composer({
   const allLoomCandidates = useMemo(
     () =>
       loomReferenceEnabled
-        ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState)
+        ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState, t)
         : [],
-    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled, libraryState]
+    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled, libraryState, t]
   );
 
   const allFileCandidates = useMemo(
@@ -297,8 +299,8 @@ export function Composer({
     conversations: allConversationCandidates,
     pluginSkillNames: providerPluginSkillNames,
   } = useMemo(
-    () => buildProviderMentionCandidates(scopedMentionContext, sessions, activeSessionId),
-    [scopedMentionContext, sessions, activeSessionId]
+    () => buildProviderMentionCandidates(scopedMentionContext, sessions, activeSessionId, t),
+    [scopedMentionContext, sessions, activeSessionId, t]
   );
 
   const mentionCandidates = useMemo(
@@ -395,7 +397,7 @@ export function Composer({
       const arr = Array.from(files ?? []);
       if (arr.length === 0 && extraPaths.length === 0) return;
       if (!canAcceptDrop) {
-        showToast("当前无法添加文件或文件夹");
+        showToast(t("cc.composer.cannotAttachNow"));
         return;
       }
 
@@ -405,7 +407,7 @@ export function Composer({
           mergeIncomingAttachments(res.attachments ?? [], res.warnings ?? []);
           return;
         } catch (err) {
-          showToast(err instanceof Error ? err.message : "添加文件或文件夹失败，请重试");
+          showToast(err instanceof Error ? err.message : t("cc.composer.attachFailed"));
           return;
         }
       }
@@ -416,23 +418,25 @@ export function Composer({
       for (const file of arr) {
         if (file.type.startsWith("image/")) {
           if (file.size > MAX_IMAGE_BYTES) {
-            warnings.push(`图片 ${file.name} 超过 15 MB`);
+            warnings.push(t("cc.composer.imageTooLarge", { name: file.name }));
             continue;
           }
           const att = await readFileAsImageAttachment(file);
           if (att) added.push(att);
         } else {
-          warnings.push(`无法获取「${file.name || "文件"}」的本地路径`);
+          warnings.push(
+            t("cc.composer.missingLocalPath", { name: file.name || t("cc.composer.genericFile") })
+          );
         }
       }
       mergeIncomingAttachments(added, warnings);
     },
-    [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast]
+    [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast, t]
   );
 
   const handlePickLocalFiles = useCallback(async () => {
     if (!canAcceptDrop) {
-      showToast("当前无法添加文件或文件夹");
+      showToast(t("cc.composer.cannotAttachNow"));
       return;
     }
     if (typeof window.veloom?.files?.pickLocalAttachments === "function") {
@@ -443,12 +447,12 @@ export function Composer({
         }
         return;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "选择本地文件或文件夹失败");
+        showToast(err instanceof Error ? err.message : t("cc.composer.pickFilesFailed"));
         return;
       }
     }
     fileInputRef.current?.click();
-  }, [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast]);
+  }, [canAcceptDrop, mergeIncomingAttachments, projectRoot, showToast, t]);
 
   useEffect(() => {
     return installDocumentDropEvents({
@@ -489,7 +493,7 @@ export function Composer({
           .split(/\r?\n/)
           .map((l) => l.trim())
           .find(Boolean)
-          ?.slice(0, 28) || "粘贴长文本";
+          ?.slice(0, 28) || t("cc.composer.pastedLongText");
       const nextAtt: PromptAttachment = {
         id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind: "pasted_text",
@@ -498,7 +502,7 @@ export function Composer({
         previewText: pastedText,
       };
       onChangeAttachments([...attachmentsRef.current, nextAtt]);
-      floatingToast.info(`已折叠长文本为附件胶囊（${pastedText.length} 字 · 点击可预览或展开）`);
+      floatingToast.info(t("cc.composer.foldedLongText", { count: pastedText.length }));
     }
   }
 
@@ -580,8 +584,8 @@ export function Composer({
       {dragActive && acceptDocumentDrop && (
         <ChatDropOverlay
           disabled={!canAcceptDrop}
-          title={canAcceptDrop ? "文件、图片或文件夹拖动到此处即可添加" : "当前无法添加文件或文件夹"}
-          desc="可添加本地文件、文件夹路径及图片"
+          title={canAcceptDrop ? t("cc.composer.dropTitle") : t("cc.composer.cannotAttachNow")}
+          desc={t("cc.composer.dropDesc")}
         />
       )}
 

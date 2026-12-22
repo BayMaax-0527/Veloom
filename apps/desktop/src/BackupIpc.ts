@@ -1,9 +1,12 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { app, dialog } from "electron";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
+import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
@@ -20,8 +23,11 @@ import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
 export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<string | undefined> {
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  setActiveLocale(resolveLocalePreference(rt.cachedPreferences.locale, app.getLocale()));
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.providerConfigCache.clear();
+  invalidateCoreAcpProviderCache(rt);
+  await closeCoreAcpPool(rt).catch(() => {});
   await revokeExtensionConnections(rt);
   rt.db.recoverInterruptedTaskRuns();
   let notice: string | undefined;
@@ -64,9 +70,9 @@ export function registerBackupIpc(rt: MainRuntime): void {
     backupAction(async () => {
       const stamp = new Date().toISOString().slice(0, 10);
       const picked = await dialog.showSaveDialog({
-        title: "导出脱敏配置与脉络备份 (.zip)",
+        title: t("rt.dialog.exportBackupTitle"),
         defaultPath: `veloom-backup-${stamp}.zip`,
-        filters: [{ name: "Veloom 脱敏备份包", extensions: ["zip"] }],
+        filters: [{ name: t("rt.dialog.backupFilterName"), extensions: ["zip"] }],
       });
       if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
       const archive = await runtimeArchive(rt);
@@ -85,9 +91,9 @@ export function registerBackupIpc(rt: MainRuntime): void {
     "veloom:settings:restoreBackup",
     backupAction(async () => {
       const picked = await dialog.showOpenDialog({
-        title: "选择 Veloom 脱敏备份包 (.zip)",
+        title: t("rt.dialog.restoreBackupTitle"),
         properties: ["openFile"],
-        filters: [{ name: "Veloom 备份包", extensions: ["zip"] }],
+        filters: [{ name: t("rt.dialog.restoreBackupFilterName"), extensions: ["zip"] }],
       });
       if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true };
       const fileInfo = await stat(picked.filePaths[0]);
@@ -125,9 +131,9 @@ export function registerBackupIpc(rt: MainRuntime): void {
     backupAction(async () => {
       const stamp = new Date().toISOString().slice(0, 10);
       const picked = await dialog.showSaveDialog({
-        title: "导出脱敏诊断报告",
+        title: t("rt.dialog.exportDiagTitle"),
         defaultPath: `veloom-diagnostics-${stamp}.md`,
-        filters: [{ name: "Markdown 报告", extensions: ["md"] }],
+        filters: [{ name: t("rt.dialog.mdReportFilterName"), extensions: ["md"] }],
       });
       if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
 

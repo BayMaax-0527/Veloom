@@ -52,10 +52,13 @@
   --vl-hover-danger: color-mix(in srgb, var(--vl-danger) 6%, transparent);
 
   /* ── Primary Monochrome & Color-Agnostic Accent Chain ── */
-  --primary-bg: var(--vl-palette-gray-950);
-  --primary-bg-hover: var(--vl-palette-gray-700);
-  --primary-fg: var(--vl-palette-white);
-  --vl-on-primary: var(--primary-fg);
+  --vl-primary-bg: var(--vl-palette-gray-950);
+  --vl-primary-bg-hover: var(--vl-palette-gray-700);
+  --vl-primary-fg: var(--vl-palette-white);
+  --primary-bg: var(--vl-primary-bg);
+  --primary-bg-hover: var(--vl-primary-bg-hover);
+  --primary-fg: var(--vl-primary-fg);
+  --vl-on-primary: var(--vl-primary-fg);
 
   --vl-accent: var(--vl-palette-blue-500);
   --vl-accent-hover: color-mix(in srgb, var(--vl-accent) 82%, var(--vl-palette-white));
@@ -85,6 +88,7 @@
   --vl-warn-border: color-mix(in srgb, var(--vl-warn) 30%, transparent);
 
   --vl-danger: var(--vl-palette-red-600);
+  --vl-danger-ink: var(--vl-palette-red-600);
   --vl-danger-soft: color-mix(in srgb, var(--vl-danger) 8%, var(--vl-bg));
   --vl-danger-border: color-mix(in srgb, var(--vl-danger) 28%, transparent);
   --vl-on-danger: var(--vl-palette-white);

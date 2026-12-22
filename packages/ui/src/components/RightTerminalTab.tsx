@@ -1,8 +1,10 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "../styles/vendor/VendorXterm.css";
 import { Eraser, RotateCw, Terminal as TerminalIcon } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
 interface RightTerminalTabProps {
@@ -56,6 +58,7 @@ export function RightTerminalTab({
   onRegisterSendAction,
   onSendTerminalOutputToChat,
 }: RightTerminalTabProps) {
+  const { t } = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -113,7 +116,7 @@ export function RightTerminalTab({
         term.write(ev.data);
       } else if (ev.type === "exit") {
         setExited(ev.exitCode);
-        term.writeln(`\r\n[进程已退出，退出码 ${ev.exitCode}]`);
+        term.writeln(`\r\n${translate("dr.term.exited", { code: ev.exitCode })}`);
       }
     };
 
@@ -166,14 +169,16 @@ export function RightTerminalTab({
             for (const item of queued) applyTerminalEvent(item);
           }
           setShellName(created.shell);
-          onTitleChangeRef.current?.(`终端 · ${created.shell}`);
+          onTitleChangeRef.current?.(translate("dr.term.title", { shell: created.shell }));
           syncSize();
           term.focus();
         })
         .catch((err) => {
           releaseEvents();
           if (!disposed) {
-            term.writeln(`终端启动失败: ${err instanceof Error ? err.message : String(err)}`);
+            term.writeln(
+              translate("dr.term.startFailed", { error: err instanceof Error ? err.message : String(err) })
+            );
           }
         });
     });
@@ -219,7 +224,7 @@ export function RightTerminalTab({
         if (!term) return false;
         const selected = term.getSelection().trim();
         let output = selected;
-        let label = "终端选中输出";
+        let label = t("dr.term.selectedOutput");
         if (!output) {
           const buf = term.buffer.active;
           const lines: string[] = [];
@@ -228,11 +233,11 @@ export function RightTerminalTab({
             if (line !== undefined) lines.push(line);
           }
           output = lines.join("\n").trim().split("\n").slice(-45).join("\n").trim();
-          label = "终端最近输出";
+          label = t("dr.term.recentOutput");
         }
         if (!output) return false;
         onSendTerminalOutputToChat(
-          `以下是内置终端（${shellName}）中的${label}：\n\`\`\`text\n${output.slice(0, 6000)}\n\`\`\`\n\n请帮我分析原因或给出下一步处理建议：`
+          t("dr.term.promptOutput", { shell: shellName, label, output: output.slice(0, 6000) })
         );
         return true;
       });
@@ -242,12 +247,12 @@ export function RightTerminalTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, shellName, onRegisterSendAction, onSendTerminalOutputToChat]);
+  }, [active, shellName, onRegisterSendAction, onSendTerminalOutputToChat, t]);
 
   const items: ToolbarActionItem[] = [
     {
       id: "clear",
-      label: "清屏",
+      label: t("dr.term.clear"),
       icon: <Eraser size={13} />,
       priority: 10,
       onSelect: () => {
@@ -257,16 +262,16 @@ export function RightTerminalTab({
     },
     {
       id: "restart",
-      label: "重启终端",
+      label: t("dr.term.restart"),
       icon: <RotateCw size={13} />,
       priority: 20,
-      onSelect: () => setRestartToken((t) => t + 1),
+      onSelect: () => setRestartToken((token) => token + 1),
     },
   ];
 
   return (
     <div className="dp-root vl-terminal-root" style={{ display: active ? "flex" : "none" }}>
-      <header className="rp-subtoolbar" role="toolbar" aria-label="内置终端工具栏">
+      <header className="rp-subtoolbar" role="toolbar" aria-label={t("dr.term.toolbarAria")}>
         <div className="editor-header-start">
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={projectRoot ?? ""}>
             <span className={`vl-term-dot ${exited === null ? "is-live" : "is-exit"}`} />
@@ -277,13 +282,13 @@ export function RightTerminalTab({
         </div>
 
         <div className="rp-subtoolbar-actions">
-          <ResponsiveToolbarActions items={items} menuLabel="更多终端操作" />
+          <ResponsiveToolbarActions items={items} menuLabel={t("dr.term.moreActions")} />
         </div>
       </header>
 
       <div className="dp-body vl-terminal-body">
         {!projectRoot ? (
-          <div className="dp-placeholder">请先选择一个项目空间后再打开终端。</div>
+          <div className="dp-placeholder">{t("dr.term.noProject")}</div>
         ) : (
           <div className="vl-xterm-host" ref={hostRef} onClick={() => termRef.current?.focus()} />
         )}

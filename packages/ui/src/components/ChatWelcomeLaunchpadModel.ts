@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import type {
   FileEntry,
   LoomActionItem,
@@ -12,6 +12,7 @@ import {
   chatContexts,
   documentId,
   libraryAttachment,
+  librarySensitive,
   libraryTitle,
   safeCaption,
   matchesLibraryPin,
@@ -81,12 +82,13 @@ export function welcomeReference(row: WelcomeCardRow): PromptAttachment | undefi
     if (!row.citation || !Number.isSafeInteger(row.citation.scope) || row.citation.scope < 0) return;
     const pin = { revision: row.citation.revision };
     if (!validLibraryPin(pin)) return;
+    const sensitiveBadge = t("cc.common.sensitiveBadge");
     return {
       kind: "loom_note",
       id,
       name: row.title,
       library: pin,
-      sourceLabel: row.badge === "可能含敏感信息" ? row.badge : "脉络文档",
+      sourceLabel: row.badge === sensitiveBadge ? sensitiveBadge : t("cc.launchpad.sourceLoomDoc"),
     };
   }
   if (/^(doc|track):/.test(docId) || row.citation) return;
@@ -100,7 +102,12 @@ export function verifiedWelcomeReference(row: WelcomeCardRow, state: CoreState) 
   const current = accessibleLibrary(state).find((doc) => "loom2:" + doc.id === reference.id);
   if (!current || !matchesLibraryPin(current, reference.library)) return;
   const fresh = libraryAttachment(current);
-  if (fresh.name === reference.name && fresh.sourceLabel === reference.sourceLabel) return fresh;
+  const expectedSourceLabel = librarySensitive(current)
+    ? t("cc.common.sensitiveBadge")
+    : t("cc.launchpad.sourceLoomDoc");
+  if (fresh.name === reference.name && expectedSourceLabel === reference.sourceLabel) {
+    return { ...fresh, sourceLabel: expectedSourceLabel };
+  }
 }
 
 // One prompt can refer to several explicitly selected documents. No title is left in the message after removal.
@@ -125,13 +132,13 @@ export function formatRelativeTimeCompact(
   if (!Number.isFinite(ms)) return "";
   const diffMs = Math.max(0, nowMs - ms);
   const mins = Math.floor(diffMs / 60_000);
-  if (mins < 2) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 2) return t("cc.launchpad.justNow");
+  if (mins < 60) return t("cc.launchpad.minsAgo", { count: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("cc.launchpad.hoursAgo", { count: hours });
   const days = Math.floor(hours / 24);
-  if (days === 1) return "昨天";
-  if (days < 7) return `${days} 天前`;
+  if (days === 1) return t("cc.launchpad.yesterday");
+  if (days < 7) return t("cc.launchpad.daysAgo", { count: days });
   const d = new Date(ms);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -140,24 +147,26 @@ function getTodoRowTag(
   action: LoomActionItem,
   now: Date
 ): { label: string; tone: "danger" | "accent" | "neutral" } | null {
-  if (action.reasoningView?.risks?.length) return { label: "可能含敏感信息", tone: "danger" };
+  if (action.reasoningView?.risks?.length) return { label: t("cc.common.sensitiveBadge"), tone: "danger" };
   if (action.dueAt) {
     const dueMs = Date.parse(action.dueAt);
     if (Number.isFinite(dueMs)) {
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
       const endOfToday = startOfToday + 24 * 60 * 60 * 1000 - 1;
       if (dueMs < now.getTime() && dueMs < startOfToday) {
-        return { label: "逾期", tone: "danger" };
+        return { label: t("cc.launchpad.tagOverdue"), tone: "danger" };
       }
       if (dueMs <= endOfToday) {
-        return { label: "今日", tone: "accent" };
+        return { label: t("cc.launchpad.tagToday"), tone: "accent" };
       }
     }
   }
-  if (action.status === "awaiting_review") return { label: "待验收", tone: "accent" };
-  if (action.status === "draft_saved" || action.aiDraftText) return { label: "草稿", tone: "neutral" };
-  if (action.status === "plan_saved" || action.aiExecutionPlan) return { label: "方案", tone: "neutral" };
-  if (action.actionKind === "decision") return { label: "待拍板", tone: "neutral" };
+  if (action.status === "awaiting_review") return { label: t("cc.launchpad.tagReview"), tone: "accent" };
+  if (action.status === "draft_saved" || action.aiDraftText)
+    return { label: t("cc.launchpad.tagDraft"), tone: "neutral" };
+  if (action.status === "plan_saved" || action.aiExecutionPlan)
+    return { label: t("cc.launchpad.tagPlan"), tone: "neutral" };
+  if (action.actionKind === "decision") return { label: t("cc.launchpad.tagDecision"), tone: "neutral" };
   return null;
 }
 
@@ -170,10 +179,10 @@ function isInterestingWorkspaceFile(entry: FileEntry): boolean {
 
 function documentPrompt(doc: WelcomeDocument) {
   if (documentId.test(doc.docId) && doc.citation) {
-    return { citation: doc.citation, chatPrompt: "请结合所选文档，帮我梳理接下来的重点。" };
+    return { citation: doc.citation, chatPrompt: t("cc.launchpad.promptDoc") };
   }
   if (/^(doc|track):/.test(doc.docId)) return {};
-  return { chatPrompt: "请结合所选脉络，帮我梳理接下来的重点。" };
+  return { chatPrompt: t("cc.launchpad.promptLoom") };
 }
 
 export function buildWelcomeLaunchpadCards(params: {
@@ -196,14 +205,14 @@ export function buildWelcomeLaunchpadCards(params: {
   if (openTodos.length > 0) {
     cards.push({
       id: "todos",
-      title: "待办",
-      headerMeta: `${openTodos.length} 项`,
+      title: t("cc.launchpad.cardTodos"),
+      headerMeta: t("cc.launchpad.metaItems", { count: openTodos.length }),
       headerTarget: "todo",
       rows: openTodos.slice(0, 2).map((action) => {
         const tag = getTodoRowTag(action, now);
         const rawTitle =
           action.origin === "ai" ? action.title.trim() : action.shortLabel?.trim() || action.title.trim();
-        const title = safeCaption(rawTitle, "敏感待办");
+        const title = safeCaption(rawTitle, t("cc.launchpad.sensitiveTodo"));
         return {
           id: action.actionId,
           title,
@@ -211,7 +220,9 @@ export function buildWelcomeLaunchpadCards(params: {
           badgeTone: tag?.tone,
           // A generated suggestion can be withdrawn. Never copy its title into an ordinary chat draft.
           chatPrompt:
-            action.origin === "user" && title === rawTitle ? `请帮我推进这条待办：「${title}」` : undefined,
+            action.origin === "user" && title === rawTitle
+              ? t("cc.launchpad.promptTodo", { title })
+              : undefined,
           target: { kind: "todo", actionId: action.actionId },
         };
       }),
@@ -228,8 +239,8 @@ export function buildWelcomeLaunchpadCards(params: {
     const newestLabel = formatRelativeTimeCompact(activeDocs[0]?.updatedAt, nowMs);
     cards.push({
       id: "loom",
-      title: "Loomi 动态",
-      headerMeta: newestLabel || `${activeDocs.length} 篇`,
+      title: t("cc.launchpad.cardLoom"),
+      headerMeta: newestLabel || t("cc.launchpad.metaDocs", { count: activeDocs.length }),
       headerTarget: "loom",
       rows: activeDocs.slice(0, 2).map((doc) => ({
         id: doc.docId,
@@ -237,7 +248,7 @@ export function buildWelcomeLaunchpadCards(params: {
         meta: formatRelativeTimeCompact(doc.updatedAt, nowMs),
         ...(doc.sensitivity === "confidential" ||
         params.actions.some((a) => a.threadKey === doc.docId && a.reasoningView?.risks?.length)
-          ? { badge: "可能含敏感信息", badgeTone: "danger" as const }
+          ? { badge: t("cc.common.sensitiveBadge"), badgeTone: "danger" as const }
           : {}),
         ...documentPrompt(doc),
         target: { kind: "loom_doc", docId: doc.docId },
@@ -258,25 +269,25 @@ export function buildWelcomeLaunchpadCards(params: {
   if (finishedRuns.length > 0) {
     cards.push({
       id: "schedule",
-      title: "定时产出",
+      title: t("cc.launchpad.cardSchedule"),
       headerMeta: formatRelativeTimeCompact(finishedRuns[0]?.finishedAt ?? finishedRuns[0]?.startedAt, nowMs),
       headerTarget: "schedules",
       rows: finishedRuns.slice(0, 2).map((run) => ({
         id: run.id,
-        title: run.taskName.trim() || "定时任务",
-        badge: run.status === "failed" ? "失败" : undefined,
+        title: run.taskName.trim() || t("cc.launchpad.defaultScheduleName"),
+        badge: run.status === "failed" ? t("cc.launchpad.badgeFailed") : undefined,
         badgeTone: run.status === "failed" ? "danger" : undefined,
         meta: formatRelativeTimeCompact(run.finishedAt ?? run.startedAt, nowMs),
         chatPrompt:
-          run.status === "failed"
-            ? "请根据这次运行记录分析失败原因，给出下一步建议。"
-            : "请根据所选定时产出，提炼需要立即处理的事项。",
+          run.status === "failed" ? t("cc.launchpad.promptRunFailed") : t("cc.launchpad.promptRunSuccess"),
         runReference: {
           id: run.id,
           kind: "schedule_run",
-          name: run.taskName.trim() || "定时任务",
+          name: run.taskName.trim() || t("cc.launchpad.defaultScheduleName"),
           sourceLabel:
-            (run.status === "failed" ? "失败记录" : "定时产出") +
+            (run.status === "failed"
+              ? t("cc.launchpad.sourceRunFailed")
+              : t("cc.launchpad.sourceRunSuccess")) +
             " · " +
             formatLocaleDateTime(new Date(run.finishedAt ?? run.startedAt), {
               month: "numeric",
@@ -297,14 +308,14 @@ export function buildWelcomeLaunchpadCards(params: {
     if (files.length > 0) {
       cards.push({
         id: "files",
-        title: "空间文档",
-        headerMeta: `${files.length} 份`,
+        title: t("cc.launchpad.cardFiles"),
+        headerMeta: t("cc.launchpad.metaFiles", { count: files.length }),
         headerTarget: "space",
         rows: files.slice(0, 2).map((file) => ({
           id: file.relativePath,
           title: file.name,
           meta: formatRelativeTimeCompact(file.mtimeMs, nowMs),
-          chatPrompt: `请结合工作区文件 \`${file.relativePath}\` 帮我继续推进。`,
+          chatPrompt: t("cc.launchpad.promptFile", { path: file.relativePath }),
           target: { kind: "space_file", relativePath: file.relativePath },
         })),
       });

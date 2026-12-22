@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
-import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18n.js";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
@@ -198,8 +198,8 @@ async function openInteractive() {
         if (task) {
           showDesktopNotification(
             run.status === "succeeded"
-              ? `Veloom 定时任务完成：${task.name}`
-              : `Veloom 定时任务失败：${task.name}`,
+              ? t("rt.notif.scheduleSucceeded", { name: task.name })
+              : t("rt.notif.scheduleFailed", { name: task.name }),
             run.status === "succeeded" ? run.summary : run.error || run.summary,
             () =>
               sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })

@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 
 export type DocumentText = Pick<CoreRevision, "title" | "body">;
@@ -27,7 +28,7 @@ export function reviewedHead(entries: CoreRevision[], base: CoreRevision, minimu
     head.revision <= base.revision ||
     head.revision < minimum
   ) {
-    throw new Error("无法核对原版本或最新版本。输入已保留，请检查读取范围后重试。");
+    throw new Error(t("cc.merge.cannotVerify"));
   }
   return head;
 }
@@ -60,7 +61,8 @@ function align(base: string[], text: string) {
 export function planDocumentMerge(
   base: DocumentText,
   mine: DocumentText,
-  latest: DocumentText
+  latest: DocumentText,
+  translateFn: typeof t = t
 ): DocumentMerge | undefined {
   const conflicts: Difference[] = [];
   function combine(label: string, original: string, local?: string, remote?: string): Part {
@@ -70,7 +72,7 @@ export function planDocumentMerge(
     conflicts.push(part);
     return part;
   }
-  const title = combine("标题", base.title, mine.title, latest.title);
+  const title = combine(translateFn("cc.merge.titleField"), base.title, mine.title, latest.title);
   const body: Part[] = [];
   if (mine.body === latest.body || latest.body === base.body) body.push(mine.body);
   else if (mine.body === base.body) body.push(latest.body);
@@ -90,7 +92,10 @@ export function planDocumentMerge(
         if (matched !== other.length) return;
       }
       for (const line of insert ?? other ?? []) body.push(line);
-      if (i < source.length) body.push(combine("第 " + (i + 1) + " 段", source[i], a.parts[i], b.parts[i]));
+      if (i < source.length)
+        body.push(
+          combine(translateFn("cc.merge.paragraphN", { index: i + 1 }), source[i], a.parts[i], b.parts[i])
+        );
     }
   }
   return {
@@ -110,8 +115,8 @@ export function planDocumentMerge(
 }
 
 export function invalidMerge(text: DocumentText) {
-  if (!text.title.trim()) return "标题不能为空，请修改下方输入。";
-  if (text.title.trim().length > 200 || text.body.length > 120000) return "合并后内容过长，请精简下方输入。";
+  if (!text.title.trim()) return t("cc.merge.titleEmpty");
+  if (text.title.trim().length > 200 || text.body.length > 120000) return t("cc.merge.contentTooLong");
 }
 
 // A successful stale save can include another writer's paragraphs. Rebase the

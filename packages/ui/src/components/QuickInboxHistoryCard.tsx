@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ExternalLink, FolderInput } from "lucide-react";
 import type { QuickInboxDayDetail, QuickInboxDaySummary } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -17,8 +18,9 @@ export function QuickInboxHistoryCard({
   requestedDate,
   embedded = false,
 }: QuickInboxHistoryCardProps) {
+  const { t } = useT();
   const activeDay = useRef<HTMLButtonElement>(null);
-  const [issue, setIssue] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [days, setDays] = useState<QuickInboxDaySummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(requestedDate ?? null);
   const [detail, setDetail] = useState<QuickInboxDayDetail | null>(null);
@@ -32,7 +34,7 @@ export function QuickInboxHistoryCard({
 
   useEffect(() => {
     let active = true;
-    setIssue("");
+    setLoadFailed(false);
     void window.veloom.quickInbox
       .listDays(projectId)
       .then((list) => {
@@ -42,7 +44,7 @@ export function QuickInboxHistoryCard({
       })
       .catch(() => {
         if (active) {
-          setIssue("无法读取本机记录，请稍后重试。");
+          setLoadFailed(true);
           setDays([]);
         }
       });
@@ -85,8 +87,8 @@ export function QuickInboxHistoryCard({
   const entries = detail?.preview?.entries ?? [];
   const selected = entries.filter((entry) => entry.domain === scope);
   const files = [...new Set(selected.flatMap((entry) => entry.externalPaths))];
-  const labels = { work: "工作", personal: "个人" };
-  const count = selected.length + " 条" + labels[scope] + "记录";
+  const labels = { work: t("cc.common.work"), personal: t("cc.common.personal") };
+  const count = t("cc.inbox.recordCount", { count: selected.length, domain: labels[scope] });
 
   async function handlePromote(date: string) {
     if (!target || target.id !== projectId || !selected.length || busy) return;
@@ -95,9 +97,9 @@ export function QuickInboxHistoryCard({
       if (
         scope !== target.domain &&
         !(await confirmAction({
-          title: "转存到" + labels[target.domain] + "项目？",
-          description: count + "会写入「" + target.name + "」的项目目录。",
-          confirmLabel: "确认转存",
+          title: t("cc.inbox.promoteTitle", { domain: labels[target.domain] }),
+          description: t("cc.inbox.promoteDesc", { summary: count, name: target.name }),
+          confirmLabel: t("cc.inbox.confirmPromote"),
         }))
       )
         return;
@@ -107,18 +109,18 @@ export function QuickInboxHistoryCard({
       });
       const path = res.path;
       if (res.ok && path) {
-        toast.show("已转存到「" + target.name + "」", {
+        toast.show(t("cc.inbox.promotedToast", { name: target.name }), {
           tone: "success",
           action: {
-            label: "显示文件",
+            label: t("cc.inbox.revealFile"),
             onClick: () => void window.veloom.files.revealInFinder(path, target.path),
           },
         });
       } else {
-        toast.error(res.error || "转存失败");
+        toast.error(res.error || t("cc.inbox.promoteFailed"));
       }
     } catch {
-      toast.error("转存失败，请重试");
+      toast.error(t("cc.inbox.promoteFailedRetry"));
     } finally {
       setBusy(false);
     }
@@ -127,11 +129,11 @@ export function QuickInboxHistoryCard({
   const content =
     days.length === 0 ? (
       <div className="vl-settings-row-empty">
-        {issue || "还没有记录。在 Loomi 输入框选择「记一条」，可以保留文字、截图和文件。"}
+        {loadFailed ? t("cc.inbox.loadFailed") : t("cc.inbox.emptyHint")}
       </div>
     ) : (
       <div className="vl-inbox-history">
-        <div className="vl-inbox-day-strip" role="tablist" aria-label="按日期查看本地收集原件">
+        <div className="vl-inbox-day-strip" role="tablist" aria-label={t("cc.inbox.daysAria")}>
           {days.map((day) => {
             const active = selectedDate === day.date;
             return (
@@ -145,7 +147,9 @@ export function QuickInboxHistoryCard({
                 onClick={() => setSelectedDate(active ? null : day.date)}
               >
                 <span>{day.date}</span>
-                <span className="vl-inbox-day-count">{day.entryCount} 条</span>
+                <span className="vl-inbox-day-count">
+                  {t("cc.inbox.entryCount", { count: day.entryCount })}
+                </span>
               </button>
             );
           })}
@@ -154,7 +158,7 @@ export function QuickInboxHistoryCard({
         {detail && detail.date === selectedDate && (
           <div className="vl-inbox-day-viewer">
             <div className="vl-inbox-day-viewer-head">
-              <div className="vl-inbox-day-actions" role="group" aria-label="查看记录范围">
+              <div className="vl-inbox-day-actions" role="group" aria-label={t("cc.inbox.scopeAria")}>
                 {(["work", "personal"] as const).map((domain) => {
                   const total = entries.filter((entry) => entry.domain === domain).length;
                   return total ? (
@@ -173,12 +177,12 @@ export function QuickInboxHistoryCard({
               <button
                 type="button"
                 className="vl-modal-text-btn"
-                title="在访达中显示当天原件"
+                title={t("cc.inbox.revealDayTooltip")}
                 onClick={() =>
                   void window.veloom.quickInbox.revealLocalPath(projectId, detail.filePath, detail.date)
                 }
               >
-                查看原件 <ArrowUpRight size={12} />
+                {t("cc.inbox.viewOriginal")} <ArrowUpRight size={12} />
               </button>
             </div>
             {detail.preview ? (
@@ -190,7 +194,7 @@ export function QuickInboxHistoryCard({
                           <time>{time}</time>　<span>{text}</span>
                         </div>
                       ))
-                    : "当天没有" + labels[scope] + "记录"}
+                    : t("cc.inbox.noDomainRecords", { domain: labels[scope] })}
                 </div>
                 {files.length > 0 && (
                   <div className="vl-inbox-ext-links">
@@ -220,15 +224,15 @@ export function QuickInboxHistoryCard({
                       onClick={() => void handlePromote(detail.date)}
                     >
                       <FolderInput size={12} />
-                      转存 {count}到「{target.name}」
+                      {t("cc.inbox.promoteBtn", { summary: count, name: target.name })}
                     </button>
                   ) : (
-                    <span className="vl-settings-row-empty">打开目标项目后可转存记录</span>
+                    <span className="vl-settings-row-empty">{t("cc.inbox.openProjectHint")}</span>
                   )}
                 </div>
               </>
             ) : (
-              <span className="vl-settings-row-empty">记录格式不完整，请查看原件</span>
+              <span className="vl-settings-row-empty">{t("cc.inbox.corruptFormat")}</span>
             )}
           </div>
         )}
@@ -240,7 +244,7 @@ export function QuickInboxHistoryCard({
   return (
     <section className="vl-settings-section vl-loom-embedded">
       <header>
-        <h3>Loomi 本机记录</h3>
+        <h3>{t("cc.inbox.sectionTitle")}</h3>
       </header>
       <div className="vl-settings-list">{content}</div>
     </section>

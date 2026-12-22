@@ -1,4 +1,6 @@
+import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   Check,
   ChevronRight,
@@ -62,6 +64,7 @@ export function QuickConversationOptions({
   onOpenTranscript,
   onOpenFullChat,
 }: QuickConversationOptionsProps) {
+  const { locale, t } = useT();
   const [open, setOpen] = useState(false);
   const [sessionQuery, setSessionQuery] = useState("");
   const submenu = useHoverSubmenuController<QuickSubmenuKey>(140);
@@ -112,17 +115,17 @@ export function QuickConversationOptions({
     const q = sessionQuery.trim().toLowerCase();
     const list = sessions.filter((s) => !s.archived);
     if (!q) return list.slice(0, 16);
-    return list.filter((s) => (s.title || "新对话").toLowerCase().includes(q)).slice(0, 16);
-  }, [sessions, sessionQuery]);
+    return list.filter((s) => formatSessionTitle(s.title, locale).toLowerCase().includes(q)).slice(0, 16);
+  }, [sessions, sessionQuery, locale]);
 
   return (
     <div className="vl-quick-opts-wrap" ref={rootRef}>
       <button
         type="button"
         className={`vl-quick-bar-icon-btn${open ? " is-active" : ""}`}
-        data-tooltip="对话选项与切换"
+        data-tooltip={t("cc.quickOpts.tooltip")}
         data-tooltip-pos="top"
-        aria-label="对话选项"
+        aria-label={t("cc.quickOpts.aria")}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -144,7 +147,7 @@ export function QuickConversationOptions({
           ref={menuRef}
           className="vl-quick-opts-menu"
           role="menu"
-          aria-label="快捷对话选项"
+          aria-label={t("cc.quickOpts.menuAria")}
           onMouseEnter={submenu.cancelClose}
           onMouseLeave={submenu.scheduleClose}
         >
@@ -171,8 +174,8 @@ export function QuickConversationOptions({
             }}
           >
             <MessageSquare size={14} />
-            <span className="vl-quick-opts-label">当前对话</span>
-            <span className="vl-quick-opts-value">{activeSession?.title || "新对话"}</span>
+            <span className="vl-quick-opts-label">{t("cc.quickOpts.currentChat")}</span>
+            <span className="vl-quick-opts-value">{formatSessionTitle(activeSession?.title, locale)}</span>
             <ChevronRight size={13} className="vl-quick-opts-arrow" />
           </button>
 
@@ -186,7 +189,9 @@ export function QuickConversationOptions({
           >
             <LoomiNavIcon size={14} />
             <span className="vl-quick-opts-label">Loomi</span>
-            <span className="vl-quick-opts-value">{loomReferenceEnabled ? "已开启" : "已关闭"}</span>
+            <span className="vl-quick-opts-value">
+              {loomReferenceEnabled ? t("cc.quickOpts.on") : t("cc.quickOpts.off")}
+            </span>
             {loomReferenceEnabled && <Check size={13} className="vl-quick-opts-check" />}
           </button>
 
@@ -204,7 +209,7 @@ export function QuickConversationOptions({
               }}
             >
               <PanelRightOpen size={14} />
-              <span className="vl-quick-opts-label">展开对话记录</span>
+              <span className="vl-quick-opts-label">{t("cc.quickOpts.expandTranscript")}</span>
             </button>
           )}
 
@@ -219,7 +224,7 @@ export function QuickConversationOptions({
             }}
           >
             <Expand size={14} />
-            <span className="vl-quick-opts-label">在完整对话中打开</span>
+            <span className="vl-quick-opts-label">{t("cc.quickOpts.openFullChat")}</span>
           </button>
         </div>
       )}
@@ -229,7 +234,7 @@ export function QuickConversationOptions({
         anchorEl={sessionRowRef.current}
         parentEl={menuRef.current}
         groupId={menuGroupId}
-        ariaLabel="切换对话"
+        ariaLabel={t("cc.quickOpts.switchChatAria")}
         preferSide="left"
         className="vl-quick-opts-flyout"
         onMouseEnter={submenu.cancelClose}
@@ -241,7 +246,7 @@ export function QuickConversationOptions({
             <input
               type="text"
               value={sessionQuery}
-              placeholder="搜索对话…"
+              placeholder={t("cc.quickOpts.searchPlaceholder")}
               onChange={(e) => setSessionQuery(e.target.value)}
             />
           </div>
@@ -256,12 +261,12 @@ export function QuickConversationOptions({
           }}
         >
           <Plus size={14} />
-          <span className="vl-quick-opts-label">新建对话</span>
+          <span className="vl-quick-opts-label">{t("cc.common.newConversation")}</span>
         </button>
         <div className="vl-quick-opts-sep" />
         <div className="vl-quick-opts-scroll">
           {filteredSessions.length === 0 ? (
-            <div className="vl-quick-opts-empty">暂无匹配的对话</div>
+            <div className="vl-quick-opts-empty">{t("cc.quickOpts.emptySearch")}</div>
           ) : (
             filteredSessions.map((s) => (
               <button
@@ -275,7 +280,7 @@ export function QuickConversationOptions({
                   submenu.closeSubmenuImmediate();
                 }}
               >
-                <span className="vl-quick-opts-label">{s.title || "新对话"}</span>
+                <span className="vl-quick-opts-label">{formatSessionTitle(s.title, locale)}</span>
                 {s.id === activeSessionId && <Check size={13} className="vl-quick-opts-check" />}
               </button>
             ))

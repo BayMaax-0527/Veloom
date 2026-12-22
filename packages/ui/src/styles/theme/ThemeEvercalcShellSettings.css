@@ -337,7 +337,12 @@
 }
 
 .vl-settings-row > div:first-child {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: min(180px, 100%);
+}
+
+.vl-settings-row.vl-settings-row-col > div:first-child {
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -586,8 +591,8 @@
 }
 
 .composer-send-circle.is-stop {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
 }
 
 .engine-trigger {

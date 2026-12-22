@@ -1,4 +1,4 @@
-import { t } from "@veloom/shared/I18n.js";
+import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import {
   KNOWN_BUILTIN_SLASH_COMMANDS,
@@ -7,7 +7,7 @@ import {
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
-import { accessibleLibrary, libraryAttachment } from "../../../shared/src/LibraryAccess.js";
+import { accessibleLibrary, libraryAttachment, librarySensitive } from "../../../shared/src/LibraryAccess.js";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AvailableCommandItem,
@@ -78,20 +78,21 @@ export interface TemplateUndoSnapshot {
   previousCaret: number;
 }
 
-const LOOM_ROLE_LABELS: Record<string, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  method: "方法与套路",
-  playbook: "方法与流程",
+const LOOM_ROLE_LABEL_KEYS: Record<string, I18nKey> = {
+  entity: "cc.composer.role.entity",
+  matter: "cc.composer.role.matter",
+  domain: "cc.composer.role.domain",
+  case: "cc.composer.role.case",
+  method: "cc.composer.role.method",
+  playbook: "cc.composer.role.playbook",
 };
 
 const SKILL_DESCRIPTION_HINT_RE =
   /(\buse when\b|\buse to\b|\buse for\b|\buse this skill\b|\buse skill when\b|\bcomprehensive guide\b|\bguides debugging\b|\buses chrome devtools\b|\bactivate this skill\b|\btrigger this skill\b|\bdo not use for\b)/i;
 
-export function formatLoomRoleLabel(role: string): string {
-  return LOOM_ROLE_LABELS[role] ?? role;
+export function formatLoomRoleLabel(role: string, translateFn: typeof t = t): string {
+  const key = LOOM_ROLE_LABEL_KEYS[role];
+  return key ? translateFn(key) : role;
 }
 
 export function normalizeSlashCommandKey(rawName: string): string {
@@ -139,7 +140,7 @@ export function readFileAsImageAttachment(file: File): Promise<PromptAttachment 
       resolve({
         id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         kind: "image",
-        name: file.name || "粘贴的图片.png",
+        name: file.name || t("cc.composer.pastedImageName"),
         mimeType: file.type || "image/png",
         dataBase64,
       });
@@ -185,17 +186,20 @@ export function buildLoomMentionCandidates(
   loomSpaceDir: string | null,
   loomEnabled: boolean,
   loomOverview: LoomOverview | null,
-  state?: CoreState | null
+  state?: CoreState | null,
+  translateFn: typeof t = t
 ): MentionOption[] {
   if (!loomEnabled || state?.options.enabled === false) return [];
   const library: MentionOption[] = state
     ? accessibleLibrary(state).map((doc) => {
         const attachment = libraryAttachment(doc);
-        const caution = attachment.sourceLabel === "可能含敏感信息" ? " · 可能含敏感信息" : "";
+        const roleLabel = formatLoomRoleLabel(doc.role, translateFn);
         return {
           ...attachment,
           kind: "loom_note",
-          subtitle: "文档 · " + formatLoomRoleLabel(doc.role) + caution,
+          subtitle: librarySensitive(doc)
+            ? translateFn("cc.composer.loomDocSensitiveSubtitle", { role: roleLabel })
+            : translateFn("cc.composer.loomDocSubtitle", { role: roleLabel }),
         };
       })
     : [];
@@ -208,7 +212,7 @@ export function buildLoomMentionCandidates(
       id: "loom2:" + doc.docId,
       kind: "loom_note" as const,
       name: doc.title,
-      subtitle: formatLoomRoleLabel(doc.role),
+      subtitle: formatLoomRoleLabel(doc.role, translateFn),
     }));
 }
 
@@ -271,7 +275,8 @@ export function buildFileMentionCandidates(
 export function buildProviderMentionCandidates(
   mentionContext: ProviderMentionContext | null,
   sessions: SessionRecord[],
-  activeSessionId: string | null
+  activeSessionId: string | null,
+  translateFn: typeof t = t
 ): {
   rules: MentionOption[];
   plugins: MentionOption[];
@@ -302,10 +307,10 @@ export function buildProviderMentionCandidates(
     .map((s) => ({
       id: `conversation:${s.id}`,
       kind: "conversation" as const,
-      name: s.title || "未命名对话",
-      subtitle: `历史对话 · ${s.updatedAt.slice(0, 10)}`,
+      name: s.title || translateFn("cc.composer.unnamedChat"),
+      subtitle: translateFn("cc.composer.pastChatSubtitle", { date: s.updatedAt.slice(0, 10) }),
       sessionId: s.id,
-      sourceLabel: "历史对话",
+      sourceLabel: translateFn("cc.composer.pastChatLabel"),
     }));
   const pluginSkillNames = (mentionContext?.plugins ?? []).flatMap((p) => p.skillNames ?? []);
   return { rules, plugins, conversations, pluginSkillNames };
@@ -385,11 +390,12 @@ export function buildSlashOptions(
       name: rawClean,
       displayName,
       description:
-        (cmd.description || "").replace(/\s+/g, " ").trim() || (isSkill ? "CLI 已加载技能" : "引擎内置命令"),
+        (cmd.description || "").replace(/\s+/g, " ").trim() ||
+        (isSkill ? t("cc.composer.cliSkillDesc") : t("cc.composer.builtinCmdDesc")),
       hint: cmd.hint?.trim() || undefined,
       category: isSkill ? "skill" : "command",
       source: isSkill ? "skill" : "acp",
-      sourceLabel: isSkill ? "引擎技能" : "内置",
+      sourceLabel: isSkill ? t("cc.composer.engineSkillBadge") : t("cc.composer.builtinBadge"),
     });
   }
 
@@ -397,10 +403,10 @@ export function buildSlashOptions(
     dedup.set("compact", {
       name: "compact",
       displayName: "compact",
-      description: "压缩较早历史消息为精简摘要，释放上下文窗口",
+      description: t("cc.composer.compactDesc"),
       category: "command",
       source: "acp",
-      sourceLabel: "内置",
+      sourceLabel: t("cc.composer.builtinBadge"),
     });
   }
 
@@ -414,7 +420,12 @@ export function buildSlashOptions(
       description: (sk.description || "").replace(/\s+/g, " ").trim() || `Agent Skill (${sk.scope})`,
       category: "skill",
       source: "skill",
-      sourceLabel: sk.scope === "project" ? "工作区" : sk.scope === "plugin" ? "插件" : "本地",
+      sourceLabel:
+        sk.scope === "project"
+          ? t("cc.composer.scopeProject")
+          : sk.scope === "plugin"
+            ? t("cc.composer.scopePlugin")
+            : t("cc.composer.scopeLocal"),
     });
   }
 
@@ -576,7 +587,7 @@ export function getVisionIncompatibleNotice(
     modelSupportsVision(modelId) === false &&
     items.some((item) => item.kind === "image")
   ) {
-    return `当前所选模型「${modelId}」不支持图片视觉识别，发送前请切换至支持视觉的模型或移除图片`;
+    return t("cc.composer.visionUnsupported", { model: modelId });
   }
   return null;
 }

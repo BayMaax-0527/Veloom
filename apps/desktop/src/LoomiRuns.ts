@@ -1,4 +1,5 @@
 import { surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { randomUUID } from "node:crypto";
 import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import { check, key } from "@veloom/context-loom/core/Contracts";
@@ -182,7 +183,7 @@ export class LoomiRuns {
       requestId: id,
       origin,
       startedAt: Date.now(),
-      label: "正在准备",
+      label: t("rt.stage.preparing"),
       sequence: 0,
     };
     const controller = new AbortController(),

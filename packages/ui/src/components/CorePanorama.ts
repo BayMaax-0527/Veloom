@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type {
   CoreDocument,
   CoreInsight,
@@ -13,21 +14,45 @@ import { currentSuggestions, hasSourceGap, isSensitiveMatter, pendingJudgment } 
 const day = 86_400_000;
 export type Period = "recent" | "background" | "other";
 export const sourceLabel: Record<SourceKind, string> = {
-  mail: "收件箱",
-  sent: "已发送",
-  workspace: "工作区",
-  calendar: "日历",
-  capture: "速记",
-  chat: "对话",
-  cli: "插件",
-  mcp: "插件",
+  get mail() {
+    return t("cm.panorama.source.mail");
+  },
+  get sent() {
+    return t("cm.panorama.source.sent");
+  },
+  get workspace() {
+    return t("cm.menu.workspace");
+  },
+  get calendar() {
+    return t("cm.panorama.source.calendar");
+  },
+  get capture() {
+    return t("cm.panorama.source.capture");
+  },
+  get chat() {
+    return t("nav.chat");
+  },
+  get cli() {
+    return t("nav.plugins");
+  },
+  get mcp() {
+    return t("nav.plugins");
+  },
 };
 
 export const insightLabel: Record<CoreInsight["kind"], string> = {
-  problem: "问题",
-  risk: "风险",
-  opportunity: "机会",
-  goal: "目标",
+  get problem() {
+    return t("cm.panorama.insight.problem");
+  },
+  get risk() {
+    return t("cm.learnMap.group.risk");
+  },
+  get opportunity() {
+    return t("cm.panorama.insight.opportunity");
+  },
+  get goal() {
+    return t("cm.learnMap.group.goal");
+  },
 };
 const relationRank: CoreLink["relation"][] = [
   "correction",
@@ -150,6 +175,7 @@ function personalLine(
         periodOf(e.when, at) === "recent" &&
         kind !== "sent" &&
         kind !== "chat" &&
+        // i18n-allow-cjk: match extracted Chinese second-person pronouns in mail evidence subject
         (e.subject === owner || (kind === "mail" && ["你", "您"].includes(e.subject)))
       );
     });
@@ -200,20 +226,14 @@ export function comparisonText({ link, evidence }: Compared, sources: Map<string
     Number(a.value) === Number(b.value)
   )
     return reason;
-  return (
-    sourceLabel[left] +
-    "提到 " +
-    a.value +
-    " " +
-    a.unit +
-    "，" +
-    sourceLabel[right] +
-    "提到 " +
-    b.value +
-    " " +
-    b.unit +
-    "，需核对。"
-  );
+  return t("cm.panorama.conflictCompare", {
+    leftSource: sourceLabel[left],
+    leftValue: a.value,
+    leftUnit: a.unit,
+    rightSource: sourceLabel[right],
+    rightValue: b.value,
+    rightUnit: b.unit,
+  });
 }
 
 function comparisonRank(a: Compared, b: Compared) {

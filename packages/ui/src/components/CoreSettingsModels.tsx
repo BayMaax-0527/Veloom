@@ -9,6 +9,7 @@ import type {
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import type { CoreOptions } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 
 type Route = "organize" | "screen";
 interface Props {
@@ -87,19 +88,20 @@ function RoutePicker({
   current?: ProviderInfo;
   options?: Snapshot;
 }) {
+  const { t } = useT();
   const light = route === "screen";
   const provider = (light ? preferences.loomLightProviderId : preferences.loomBackgroundProviderId) || "";
   const deferred = !light && !provider && preferences.loomBackgroundDeferred;
   const model = (light ? preferences.loomLightModelId : preferences.loomBackgroundModelId) || "";
   const thought = (light ? preferences.loomLightThoughtLevel : preferences.loomBackgroundThoughtLevel) || "";
-  const prefix = light ? "脉络初筛" : "后台脉络整理";
+  const prefix = light ? t("lt.models.prefixScreen") : t("lt.models.prefixOrganize");
   const cfg = options?.config ?? null;
   const loading = !!current?.ready && !options;
   const models = cfg?.models ?? [];
   const levels = thoughtLevelsForModel(cfg, provider ? model : preferences.defaultModelId);
   const change = (field: "provider" | "model" | "thought", value: string) =>
     update(modelChoice(route, field, value));
-  const inheritedOptionLabel = light ? "跟随整理模型" : "跟随默认对话模型";
+  const inheritedOptionLabel = light ? t("lt.models.followOrganize") : t("lt.models.followDefaultChat");
   const independent = light && !!provider;
   const id = independent ? effective?.lightProvider : effective?.provider;
   const actualModel = independent ? effective?.lightModel : effective?.model;
@@ -108,59 +110,66 @@ function RoutePicker({
   const unavailable = !!provider && !current?.ready;
   const summary = [
     engineLabel,
-    actualModel === "default" ? "引擎默认模型" : actualModel,
-    actualThought ? "思考强度 " + actualThought : "默认思考强度",
+    actualModel === "default" ? t("lt.common.engineDefaultModel") : actualModel,
+    actualThought
+      ? t("lt.models.thoughtLevelValue", { level: actualThought })
+      : t("lt.models.defaultThoughtLevel"),
   ]
     .filter(Boolean)
     .join(" · ");
   return (
     <div className="vl-settings-row">
       <div>
-        <div className="vl-setting-label">{light ? "初筛模型" : "整理模型"}</div>
-        <p>
-          {light ? "从大量材料中提取事实，建议选用成本较低的模型。" : "关联不同来源的信息，推理并起草回复。"}
-        </p>
+        <div className="vl-setting-label">
+          {light ? t("lt.models.screenTitle") : t("lt.models.organizeTitle")}
+        </div>
+        <p>{light ? t("lt.models.screenDesc") : t("lt.models.organizeDesc")}</p>
         {!deferred && effective?.enabled && id && !unavailable && (
           <p>
-            {effective.unavailable ? "当前配置" : "当前使用"} · {summary}
+            {effective.unavailable ? t("lt.models.currentConfig") : t("lt.models.currentUsing")} · {summary}
           </p>
         )}
         {unavailable && (
           <p role="status" className="vl-loomi-warning">
-            所选引擎不可用，不会自动换用其他模型。
+            {t("lt.models.engineUnavailable")}
           </p>
         )}
-        {deferred && <p role="status">已暂停依赖模型的整理，请先选择引擎。</p>}
+        {deferred && <p role="status">{t("lt.models.deferredNotice")}</p>}
         {!deferred && !light && !provider && !preferences.defaultProviderId && !id && (
-          <p role="status">请直接选择整理引擎，或先在「对话与输入」指定默认引擎。</p>
+          <p role="status">{t("lt.models.noDefaultEngine")}</p>
         )}
-        {independent && effective?.enabled && !id && !unavailable && <p>暂无来源使用此初筛设置。</p>}
-        {options && !cfg && <p role="status">无法读取模型列表，已保留原有选择。</p>}
+        {independent && effective?.enabled && !id && !unavailable && (
+          <p>{t("lt.models.noSourcesUsingScreen")}</p>
+        )}
+        {options && !cfg && <p role="status">{t("lt.models.loadModelsFailed")}</p>}
       </div>
       <div className="vl-loomi-route-controls">
         <select
           className="text-input vl-settings-select"
-          aria-label={prefix + "引擎"}
+          aria-label={t("lt.models.engineAria", { prefix })}
           disabled={saving}
           value={deferred ? DEFER_ORGANIZING : provider}
           onChange={(e) => void change("provider", e.target.value)}
         >
           <option value="">{inheritedOptionLabel}</option>
-          {!light && <option value={DEFER_ORGANIZING}>稍后配置 · 暂停整理</option>}
+          {!light && <option value={DEFER_ORGANIZING}>{t("lt.models.deferOption")}</option>}
           {provider && !current && (
             <option value={provider} disabled>
-              {provider} · 不可用
+              {t("lt.models.providerUnavailable", { provider })}
             </option>
           )}
           {providers.map((p) => (
             <option key={p.id} value={p.id} disabled={p.credentialsUnavailable}>
-              {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）
+              {t("lt.models.providerOption", {
+                label: p.label,
+                vendor: p.kind === "api" ? t("lt.models.directApi") : p.vendor,
+              })}
               {p.credentialsUnavailable
-                ? " · 待补密钥"
+                ? ` · ${t("lt.models.needsKey")}`
                 : p.authStatus === "needs_login"
-                  ? " · 待登录"
+                  ? ` · ${t("lt.models.needsLogin")}`
                   : !p.ready
-                    ? " · 未就绪"
+                    ? ` · ${t("lt.models.notReady")}`
                     : ""}
             </option>
           ))}
@@ -168,20 +177,24 @@ function RoutePicker({
         {provider && (
           <select
             className="text-input vl-settings-select"
-            aria-label={prefix + "模型"}
+            aria-label={t("lt.models.modelAria", { prefix })}
             value={model}
             disabled={saving || loading || !current?.ready || (!models.length && !model)}
             onChange={(e) => void change("model", e.target.value)}
           >
-            <option value="">{loading ? "读取模型中…" : "使用该引擎默认模型"}</option>
+            <option value="">
+              {loading ? t("lt.models.loadingModels") : t("lt.models.useEngineDefault")}
+            </option>
             {model && !models.some((m) => m.value === model) && (
               <option value={model}>
-                {model === "default" ? "引擎默认模型" : `${model} · ${loading ? "读取中" : "未在列表中"}`}
+                {model === "default"
+                  ? t("lt.common.engineDefaultModel")
+                  : `${model} · ${loading ? t("lt.common.loading") : t("lt.models.notInList")}`}
               </option>
             )}
             {models.map((m) => (
               <option key={m.value} value={m.value}>
-                {m.value === "default" && m.name === "default" ? "引擎默认模型" : m.name}
+                {m.value === "default" && m.name === "default" ? t("lt.common.engineDefaultModel") : m.name}
               </option>
             ))}
           </select>
@@ -189,20 +202,20 @@ function RoutePicker({
         {(!!provider || !light) && (levels.length > 0 || thought) && (
           <select
             className="text-input vl-settings-select"
-            aria-label={prefix + "思考强度"}
+            aria-label={t("lt.models.thoughtAria", { prefix })}
             value={thought}
             disabled={saving || loading}
             onChange={(e) => void change("thought", e.target.value)}
           >
-            <option value="">思考强度 · 跟随默认设置</option>
+            <option value="">{t("lt.models.thoughtDefault")}</option>
             {thought && !levels.some((l) => l.value === thought) && (
               <option value={thought}>
-                {thought} · {loading ? "读取中" : "未在列表中"}
+                {thought} · {loading ? t("lt.common.loading") : t("lt.models.notInList")}
               </option>
             )}
             {levels.map((l) => (
               <option key={l.value} value={l.value}>
-                思考强度 · {l.name}
+                {t("lt.models.thoughtOption", { name: l.name })}
               </option>
             ))}
           </select>
@@ -213,6 +226,7 @@ function RoutePicker({
 }
 
 export function CoreSettingsModels(props: Props) {
+  const { t } = useT();
   const { providers, preferences } = props;
   const organize = preferences.loomBackgroundDeferred
     ? undefined
@@ -229,7 +243,7 @@ export function CoreSettingsModels(props: Props) {
     try {
       await props.onUpdatePreferences(patch);
     } catch (error) {
-      props.onNotice(formatIpcError(error, "未能保存 Loomi 模型选择"));
+      props.onNotice(formatIpcError(error, t("lt.models.saveFailed")));
     } finally {
       pending.current = false;
       setSaving(false);

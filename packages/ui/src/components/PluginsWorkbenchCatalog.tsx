@@ -25,6 +25,9 @@ import {
   type MarketplaceSourceStatus,
   type ProviderId,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
+import { MarketplaceResults } from "./MarketplaceResults.js";
+import { normalizeUnifiedCategory } from "./PluginPresentation.js";
 import {
   engineScopeLabel,
   matchesEngineScope,
@@ -32,8 +35,6 @@ import {
   type InstalledPluginEntry,
   type PluginsNavView,
 } from "./PluginsSidebar.js";
-import { normalizeUnifiedCategory } from "./PluginPresentation.js";
-import { MarketplaceResults } from "./MarketplaceResults.js";
 import {
   ActionMenu,
   HOME_SECTION_TOP_LIMIT,
@@ -141,6 +142,7 @@ export function PluginsWorkbenchCatalog({
   runAction,
   showNotice,
 }: PluginsWorkbenchCatalogProps) {
+  const { t } = useT();
   const expandedCategory = activeView.category ?? null;
   const query = marketSearch.trim();
 
@@ -190,8 +192,8 @@ export function PluginsWorkbenchCatalog({
             <button
               type="button"
               className="vl-mp-card-icon-btn installed"
-              title="已安装，点击查看详情与配置"
-              aria-label={`查看 ${item.displayName} 详情`}
+              title={t("pc.catalog.installedTip")}
+              aria-label={t("pc.card.viewDetailAria", { name: item.displayName })}
               onClick={() => onOpenDetail(detailTargetKey, item)}
             >
               <MoreHorizontal size={16} />
@@ -201,7 +203,7 @@ export function PluginsWorkbenchCatalog({
               type="button"
               className="vl-mp-card-icon-btn"
               title={reason}
-              aria-label={`查看 ${item.displayName} 手动配置说明`}
+              aria-label={t("pc.catalog.manualGuideAria", { name: item.displayName })}
               onClick={() => onOpenDetail(detailTargetKey, item)}
             >
               <SlidersHorizontal size={15} />
@@ -210,8 +212,8 @@ export function PluginsWorkbenchCatalog({
             <button
               type="button"
               className="vl-mp-card-icon-btn"
-              title={`一键安装 ${item.displayName}`}
-              aria-label={`安装 ${item.displayName}`}
+              title={t("pc.catalog.installTip", { name: item.displayName })}
+              aria-label={t("pc.catalog.installAria", { name: item.displayName })}
               disabled={installing}
               onClick={() => void onInstallMarketItem(item, true)}
             >
@@ -240,7 +242,7 @@ export function PluginsWorkbenchCatalog({
           const category =
             selectedSourceId === "all"
               ? normalizeUnifiedCategory(item.category)
-              : item.category.trim() || "其他工具";
+              : item.category.trim() || t("pc.cat.other");
           return (
             (!expandedCategory ||
               activeView.categoryId === "__hot__" ||
@@ -259,15 +261,19 @@ export function PluginsWorkbenchCatalog({
 
   return (
     <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label={expandedCategory ?? "插件市场"}>
+      <div
+        className="vl-catalog-toolbar"
+        role="toolbar"
+        aria-label={expandedCategory ?? t("pc.nav.marketplace")}
+      >
         <div className="vl-catalog-start">
           {expandedCategory ? (
             <>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-                title="返回插件市场"
-                aria-label="返回插件市场"
+                title={t("pc.common.backToMarketplace")}
+                aria-label={t("pc.common.backToMarketplace")}
                 onClick={onBackToMarketplaceHome}
               >
                 <ArrowLeft size={15} />
@@ -281,7 +287,7 @@ export function PluginsWorkbenchCatalog({
             (navCapsule ?? (
               <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
                 <Blocks size={15} />
-                <span className="vl-capsule-title">插件市场</span>
+                <span className="vl-capsule-title">{t("pc.nav.marketplace")}</span>
               </h1>
             ))
           )}
@@ -294,15 +300,19 @@ export function PluginsWorkbenchCatalog({
               type="text"
               value={marketSearch}
               onChange={(e) => onMarketSearchChange(e.target.value)}
-              placeholder={expandedCategory ? `搜索「${expandedCategory}」` : "搜索插件"}
-              aria-label="搜索插件"
+              placeholder={
+                expandedCategory
+                  ? t("pc.common.searchIn", { label: expandedCategory })
+                  : t("pc.catalog.searchPlaceholder")
+              }
+              aria-label={t("pc.catalog.searchPlaceholder")}
             />
             {marketSearch && (
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title="清除插件搜索"
-                aria-label="清除插件搜索"
+                title={t("pc.catalog.clearSearch")}
+                aria-label={t("pc.catalog.clearSearch")}
                 onClick={() => onMarketSearchChange("")}
               >
                 <X size={13} />
@@ -313,8 +323,8 @@ export function PluginsWorkbenchCatalog({
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="刷新全部市场目录"
-            aria-label="刷新插件市场"
+            title={t("pc.catalog.refreshTip")}
+            aria-label={t("pc.catalog.refreshAria")}
             disabled={loadingCatalog}
             onClick={() => void onRefreshCatalog(true, marketSearch.trim())}
           >
@@ -324,8 +334,8 @@ export function PluginsWorkbenchCatalog({
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="管理市场源与刷新状态"
-            aria-label="管理市场源"
+            title={t("pc.catalog.manageSourcesTip")}
+            aria-label={t("pc.catalog.manageSourcesAria")}
             onClick={onOpenSourceManager}
           >
             <Settings2 size={15} />
@@ -334,7 +344,7 @@ export function PluginsWorkbenchCatalog({
           <ActionMenu
             trigger={
               <button type="button" className="vl-capsule-pill vl-capsule-primary">
-                <span>添加</span>
+                <span>{t("pc.common.add")}</span>
                 <ChevronDown size={14} />
               </button>
             }
@@ -351,7 +361,7 @@ export function PluginsWorkbenchCatalog({
                   }}
                 >
                   <FolderPlus size={14} />
-                  <span>导入本地插件 / 技能文件夹</span>
+                  <span>{t("pc.menu.importLocal")}</span>
                 </button>
                 <button
                   type="button"
@@ -363,7 +373,7 @@ export function PluginsWorkbenchCatalog({
                   }}
                 >
                   <Globe size={14} />
-                  <span>添加自定义市场源 (marketplace.json)</span>
+                  <span>{t("pc.menu.addSource")}</span>
                 </button>
                 <div className="vl-dropdown-sep" />
                 <button
@@ -376,7 +386,7 @@ export function PluginsWorkbenchCatalog({
                   }}
                 >
                   <Plug size={14} />
-                  <span>新增 MCP 服务 (Remote / Stdio)</span>
+                  <span>{t("pc.menu.addMcp")}</span>
                 </button>
                 <button
                   type="button"
@@ -388,7 +398,7 @@ export function PluginsWorkbenchCatalog({
                   }}
                 >
                   <Terminal size={14} />
-                  <span>登记本机 CLI 工具</span>
+                  <span>{t("pc.menu.registerCli")}</span>
                 </button>
               </>
             )}
@@ -405,7 +415,7 @@ export function PluginsWorkbenchCatalog({
               className="vl-inline-link"
               onClick={() => void onRefreshCatalog(true, marketSearch.trim())}
             >
-              重试
+              {t("pc.common.retry")}
             </button>
           </div>
         )}
@@ -418,14 +428,18 @@ export function PluginsWorkbenchCatalog({
               (catalog?.items ?? []).some((item) => item.engineScope !== "all")) && (
               <div className="vl-mp-pill-bar">
                 {availableSources.length > 1 && (
-                  <div className="vl-mp-source-pills" role="group" aria-label="市场来源切换">
+                  <div
+                    className="vl-mp-source-pills"
+                    role="group"
+                    aria-label={t("pc.catalog.sourceSwitchAria")}
+                  >
                     <button
                       type="button"
                       aria-pressed={selectedSourceId === "all"}
                       className={`vl-mp-pill ${selectedSourceId === "all" ? "active" : ""}`}
                       onClick={() => onSelectSourceId("all")}
                     >
-                      全部
+                      {t("pc.common.all")}
                     </button>
                     {availableSources.map((src) => (
                       <button
@@ -435,7 +449,11 @@ export function PluginsWorkbenchCatalog({
                         className={`vl-mp-pill ${selectedSourceId === src.id ? "active" : ""}`}
                         onClick={() => onSelectSourceId(src.id)}
                       >
-                        <span>{src.kind === "antigravity" ? `${src.name}（已装）` : src.name}</span>
+                        <span>
+                          {src.kind === "antigravity"
+                            ? t("pc.catalog.sourceInstalledSuffix", { name: src.name })
+                            : src.name}
+                        </span>
                         {src.count > 0 && (
                           <span className="vl-mp-pill-count">
                             {src.count}
@@ -452,10 +470,12 @@ export function PluginsWorkbenchCatalog({
                     type="button"
                     aria-pressed={engineFilterOnlyCurrent}
                     className={`vl-mp-engine-toggle ${engineFilterOnlyCurrent ? "active" : ""}`}
-                    title="按当前所选引擎过滤不兼容的厂商专属插件"
+                    title={t("pc.catalog.engineFilterTip")}
                     onClick={() => onToggleEngineFilter(!engineFilterOnlyCurrent)}
                   >
-                    {engineFilterOnlyCurrent ? `仅看 ${activeEngineLabel} 可用` : "全部引擎"}
+                    {engineFilterOnlyCurrent
+                      ? t("pc.catalog.engineOnlyCurrent", { engine: activeEngineLabel })
+                      : t("pc.catalog.engineAll")}
                   </button>
                 )}
               </div>
@@ -471,11 +491,8 @@ export function PluginsWorkbenchCatalog({
             {selectedSourceId === "antigravity" && (
               <div className="vl-mp-agy-banner">
                 <div className="vl-mp-agy-banner-text">
-                  <strong>Antigravity CLI（`agy`）目前仅开放已装插件列表与按标识安装</strong>
-                  <span>
-                    官方 CLI 暂未暴露全量远程目录查询接口；可在此直接输入官方标识、Git 仓库或本地目录调用 `agy
-                    plugin install` 安装。
-                  </span>
+                  <strong>{t("pc.catalog.agyBannerTitle")}</strong>
+                  <span>{t("pc.catalog.agyBannerDesc")}</span>
                 </div>
                 <form
                   className="vl-mp-agy-install-form"
@@ -487,13 +504,18 @@ export function PluginsWorkbenchCatalog({
                     try {
                       const res = await window.veloom.extensions.installAntigravityPlugin(target);
                       if (!res.ok) {
-                        showNotice(`安装 Antigravity 插件失败：${res.error || "未知错误"}`, "error");
+                        showNotice(
+                          t("pc.catalog.agyInstallFailed", {
+                            error: res.error || t("pc.common.unknownError"),
+                          }),
+                          "error"
+                        );
                         return;
                       }
                       onAgyInstallTargetChange("");
                       await onReloadExtensions();
                       await onRefreshCatalog(true);
-                      showNotice(`已通过 agy CLI 安装「${target}」。`);
+                      showNotice(t("pc.catalog.agyInstallSuccess", { target }));
                     } catch (err) {
                       showNotice(errorMessage(err), "error");
                     } finally {
@@ -505,7 +527,7 @@ export function PluginsWorkbenchCatalog({
                     type="text"
                     value={agyInstallTarget}
                     onChange={(e) => onAgyInstallTargetChange(e.target.value)}
-                    placeholder="如 plugin@marketplace 或本地/Git 路径"
+                    placeholder={t("pc.catalog.agyInputPlaceholder")}
                   />
                   <button
                     type="submit"
@@ -513,15 +535,15 @@ export function PluginsWorkbenchCatalog({
                     disabled={installingAgyTarget || !agyInstallTarget.trim()}
                   >
                     {installingAgyTarget ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
-                    <span>安装</span>
+                    <span>{t("pc.common.install")}</span>
                   </button>
                 </form>
               </div>
             )}
 
             {loadingCatalog && !query && baseMarketItems.length === 0 ? (
-              <div className="vl-mp-skeleton-stage" role="status" aria-label="正在加载插件目录">
-                <div className="vl-mp-skeleton-caption">正在同步 Veloom 插件库目录…</div>
+              <div className="vl-mp-skeleton-stage" role="status" aria-label={t("pc.catalog.skeletonAria")}>
+                <div className="vl-mp-skeleton-caption">{t("pc.catalog.skeletonCaption")}</div>
                 <div className="vl-mp-skeleton-grid" aria-hidden="true">
                   {Array.from({ length: 6 }).map((_, idx) => (
                     <div key={idx} className="vl-mp-skeleton-card">
@@ -540,21 +562,21 @@ export function PluginsWorkbenchCatalog({
             ) : allMarketSections.length === 0 ? (
               <div className="vl-mp-empty">
                 <Blocks size={22} />
-                <span>当前筛选条件下没有匹配的插件</span>
+                <span>{t("pc.catalog.emptyFilter")}</span>
               </div>
             ) : (
               <div className="vl-mp-sections">
                 {allMarketSections.map((sec) => {
                   const topSix = sec.items.slice(0, HOME_SECTION_TOP_LIMIT);
                   return (
-                    <section className="vl-mp-section" key={sec.id}>
+                    <section key={sec.id}>
                       <h2 className="vl-mp-section-heading">
                         <button
                           type="button"
                           className="vl-mp-section-btn"
                           data-market-category={sec.id}
-                          title={`展开分类 ${sec.title}`}
-                          aria-label={`展开分类 ${sec.title}`}
+                          title={t("pc.catalog.expandCategory", { title: sec.title })}
+                          aria-label={t("pc.catalog.expandCategory", { title: sec.title })}
                           onClick={() => onSelectCategory(sec.id, sec.title)}
                         >
                           <span>{sec.title}</span>

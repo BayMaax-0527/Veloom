@@ -185,6 +185,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         emit({ type: "web_grounding", sessionId: run.id, grounding: g });
       },
     });
+    if (preparedWebSearch.plan.forcedSearchModelWarning && !preparedWebSearch.nativeSearchOptions().enabled) {
+      throw new Error(preparedWebSearch.plan.forcedSearchModelWarning);
+    }
     if (
       task.permissions.webSearch === true &&
       !preparedWebSearch.plan.allowed &&

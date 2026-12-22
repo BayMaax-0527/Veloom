@@ -133,7 +133,7 @@
 }
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-track {
-  background: var(--primary-bg);
+  background: var(--vl-primary-bg);
 }
 
 .lv2-composer-loom-switch-thumb {
@@ -154,7 +154,7 @@
 
 .lv2-composer-loom-switch.is-active .lv2-composer-loom-switch-thumb {
   transform: translateX(11px);
-  background: var(--primary-fg);
+  background: var(--vl-primary-fg);
 }
 
 /* ── Loom Document Formatted Reading Surface ── */

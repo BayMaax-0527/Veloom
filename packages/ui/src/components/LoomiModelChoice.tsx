@@ -1,17 +1,18 @@
-import { useLocale } from "../app/UseLocale.js";
-import { TaskAccessMenu, useTaskAccess, taskLabel, type TaskMenu } from "./TaskAccessMenu.js";
-import { modelDisplayName } from "./ModelDisplay.js";
-import type React from "react";
+import { t as translate } from "@veloom/shared/I18n.js";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import { Check, ChevronRight, Cpu, Pin, RotateCcw, Search, X } from "lucide-react";
+import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   CascadingSubmenuPortal,
   isWithinCascadingGroup,
   useHoverSubmenuController,
 } from "./CascadingSubmenu.js";
-import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 import styles from "./LoomiComposer.module.css";
+import { modelDisplayName } from "./ModelDisplay.js";
+import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
+import { TaskAccessMenu, type TaskMenu, taskLabel, useTaskAccess } from "./TaskAccessMenu.js";
 
 type Model = NonNullable<LiteView["models"]>[number];
 type Choice = Pick<Model, "providerId" | "modelId">;
@@ -45,7 +46,7 @@ function savedChoice(): Choice | undefined {
   return undefined;
 }
 
-function parseModelEntry(model: Model): ParsedModelEntry {
+function parseModelEntry(model: Model, defaultModelLabel = translate("lc.defaultModel")): ParsedModelEntry {
   const sepIdx = model.label.indexOf(" · ");
   const providerLabel = sepIdx > 0 ? model.label.slice(0, sepIdx).trim() : model.label.trim();
   const rawSuffix = sepIdx > 0 ? model.label.slice(sepIdx + 3).trim() : "";
@@ -53,7 +54,7 @@ function parseModelEntry(model: Model): ParsedModelEntry {
   const modelName =
     sepIdx < 0 && model.modelId && model.modelId !== "default"
       ? model.label.trim() || model.modelId
-      : modelDisplayName(model.providerId, providerLabel, rawSuffix || model.modelId) || "默认模型";
+      : modelDisplayName(model.providerId, providerLabel, rawSuffix || model.modelId) || defaultModelLabel;
   return {
     providerId: model.providerId,
     providerLabel,
@@ -63,10 +64,13 @@ function parseModelEntry(model: Model): ParsedModelEntry {
   };
 }
 
-function groupModelsByProvider(models: LiteView["models"]): ProviderGroup[] {
+function groupModelsByProvider(
+  models: LiteView["models"],
+  defaultModelLabel = translate("lc.defaultModel")
+): ProviderGroup[] {
   const map = new Map<string, ProviderGroup>();
   for (const model of models ?? []) {
-    const entry = parseModelEntry(model);
+    const entry = parseModelEntry(model, defaultModelLabel);
     let group = map.get(entry.providerId);
     if (!group) {
       group = {
@@ -111,11 +115,12 @@ function LoomiModelPopover({
   onSelectOnce,
   onPin,
 }: LoomiModelPopoverProps) {
-  const en = useLocale().startsWith("en");
+  const { locale, t } = useT();
   const [open, setOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const submenu = useHoverSubmenuController<SubmenuKey>(140);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const rootMenuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<SubmenuKey, HTMLButtonElement | null>>({
     provider: null,
@@ -125,7 +130,7 @@ function LoomiModelPopover({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const menuGroupId = `loomi-engine-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
-  const groups = useMemo(() => groupModelsByProvider(models), [models]);
+  const groups = useMemo(() => groupModelsByProvider(models, t("lc.defaultModel")), [models, t]);
   const acpGroups = useMemo(() => groups.filter((g) => !g.isApi), [groups]);
   const apiGroups = useMemo(() => groups.filter((g) => g.isApi), [groups]);
 
@@ -133,7 +138,10 @@ function LoomiModelPopover({
     () => (choice ? groups.find((g) => g.id === choice.providerId) : undefined),
     [groups, choice]
   );
-  const currentEntry = useMemo(() => (current ? parseModelEntry(current) : undefined), [current]);
+  const currentEntry = useMemo(
+    () => (current ? parseModelEntry(current, t("lc.defaultModel")) : undefined),
+    [current, t]
+  );
 
   const visibleModelGroups = useMemo(() => {
     const base = activeGroup ? [activeGroup] : groups;
@@ -182,6 +190,7 @@ function LoomiModelPopover({
           setModelQuery("");
         } else {
           closeMenu();
+          triggerRef.current?.focus();
         }
       }
     };
@@ -221,18 +230,29 @@ function LoomiModelPopover({
   }
 
   function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const items = Array.from(
+        rootMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ??
+          []
+      );
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(e.currentTarget as HTMLButtonElement);
+      const step = e.key === "ArrowUp" ? -1 : 1;
+      items[(idx + step + items.length) % items.length]?.focus();
+      return;
+    }
     if (e.key === "ArrowRight") {
-      if (key === "mode")
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLButtonElement>(
-              `[data-vl-submenu-group="${menuGroupId}"] button[role="menuitemradio"]`
-            )
-            ?.focus()
-        );
       e.preventDefault();
       if (key === "model") setModelQuery("");
       submenu.openSubmenu(key);
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            `[data-vl-submenu-group="${menuGroupId}"] input[role="searchbox"], [data-vl-submenu-group="${menuGroupId}"] button[role^="menuitem"]:not(:disabled)`
+          )
+          ?.focus()
+      );
     } else if (e.key === "ArrowLeft" && submenu.activeKey === key) {
       e.preventDefault();
       submenu.closeSubmenuImmediate();
@@ -240,8 +260,10 @@ function LoomiModelPopover({
   }
 
   const api = access.value.providerId.startsWith("api:");
-  const providerCellValue = activeGroup?.label ?? (choice ? "所选不可用" : "跟随常规对话");
-  const modelCellValue = currentEntry?.modelName ?? (choice ? "所选不可用" : "默认模型");
+  const providerCellValue =
+    activeGroup?.label ?? (choice ? t("lc.mdl.selectedUnavailable") : t("lc.mdl.followChat"));
+  const modelCellValue =
+    currentEntry?.modelName ?? (choice ? t("lc.mdl.selectedUnavailable") : t("lc.defaultModel"));
   const activeSubmenu = submenu.activeKey;
 
   const renderProviderButton = (group: ProviderGroup) => {
@@ -272,7 +294,9 @@ function LoomiModelPopover({
         <span className="ec-engine-option-copy">
           <span className="ec-engine-option-name">{group.label}</span>
           <span className="ec-engine-option-desc">
-            {group.models.length > 1 ? `${group.models.length} 个模型` : firstModel?.modelName || "默认模型"}
+            {group.models.length > 1
+              ? t("lc.mdl.modelCount", { count: group.models.length })
+              : firstModel?.modelName || t("lc.defaultModel")}
           </span>
         </span>
         <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
@@ -287,7 +311,7 @@ function LoomiModelPopover({
           ref={rootMenuRef}
           className="engine-popover is-cascading"
           role="menu"
-          aria-label="选择前台模型"
+          aria-label={t("lc.mdl.chooseAria")}
           onMouseEnter={submenu.cancelClose}
           onMouseLeave={submenu.scheduleClose}
         >
@@ -305,7 +329,7 @@ function LoomiModelPopover({
               onClick={() => handleToggleRow("provider")}
               onKeyDown={(e) => handleRowKeyDown(e, "provider")}
             >
-              <span className="ec-engine-cell-label">{en ? "Provider" : "供应商"}</span>
+              <span className="ec-engine-cell-label">{t("lc.mdl.provider")}</span>
               <span className="ec-engine-cell-value ec-engine-cell-brand">
                 {activeGroup && (
                   <ProviderBrandIcon
@@ -337,7 +361,7 @@ function LoomiModelPopover({
               onClick={() => handleToggleRow("model")}
               onKeyDown={(e) => handleRowKeyDown(e, "model")}
             >
-              <span className="ec-engine-cell-label">{en ? "Model" : "模型"}</span>
+              <span className="ec-engine-cell-label">{t("lc.mdl.model")}</span>
               <span className="ec-engine-cell-value">{modelCellValue}</span>
               <ChevronRight size={13} className="ec-engine-cell-chevron" />
             </button>
@@ -355,12 +379,12 @@ function LoomiModelPopover({
               onClick={() => handleToggleRow("mode")}
               onKeyDown={(e) => handleRowKeyDown(e, "mode")}
             >
-              <span className="ec-engine-cell-label">{en ? "Permissions" : "授权模式"}</span>
+              <span className="ec-engine-cell-label">{t("lc.mdl.permissions")}</span>
               <span className="ec-engine-cell-value">
                 {api
-                  ? taskLabel(access, en)
+                  ? taskLabel(access, locale.startsWith("en"))
                   : (official?.modes?.find((m) => m.value === (access.modeId ?? official?.currentModeId))
-                      ?.name ?? (en ? "CLI default" : "跟随引擎"))}
+                      ?.name ?? t("lc.mdl.cliDefault"))}
               </span>
               <ChevronRight size={13} className="ec-engine-cell-chevron" />
             </button>
@@ -379,7 +403,7 @@ function LoomiModelPopover({
                     }}
                   >
                     <Pin size={13} />
-                    <span>设为 {loomiName} 默认模型</span>
+                    <span>{t("lc.mdl.pinDefault", { loomiName })}</span>
                   </button>
                 )}
                 {(saved || choice) && (
@@ -395,7 +419,7 @@ function LoomiModelPopover({
                     }}
                   >
                     <RotateCcw size={13} />
-                    <span>{saved ? "取消固定，恢复常规对话默认模型" : "跟随常规对话默认模型"}</span>
+                    <span>{saved ? t("lc.mdl.unpinDefault") : t("lc.followDefaultModel")}</span>
                   </button>
                 )}
               </div>
@@ -411,10 +435,10 @@ function LoomiModelPopover({
         groupId={menuGroupId}
         ariaLabel={
           activeSubmenu === "mode"
-            ? "授权模式"
+            ? t("lc.mdl.permissions")
             : activeSubmenu === "provider"
-              ? "选择供应商"
-              : `${providerCellValue} · 选择模型`
+              ? t("lc.mdl.selectProvider")
+              : t("lc.mdl.selectModelFor", { provider: providerCellValue })
         }
         className="ec-engine-flyout"
         onMouseEnter={submenu.cancelClose}
@@ -435,22 +459,22 @@ function LoomiModelPopover({
                 }}
               >
                 <span className="ec-engine-option-copy">
-                  <span className="ec-engine-option-name">跟随常规对话默认模型</span>
-                  <span className="ec-engine-option-desc">与当前对话引擎保持同步</span>
+                  <span className="ec-engine-option-name">{t("lc.followDefaultModel")}</span>
+                  <span className="ec-engine-option-desc">{t("lc.mdl.followChatDesc")}</span>
                 </span>
                 <span className="ec-engine-check">{!choice ? <Check size={14} /> : null}</span>
               </button>
 
               {acpGroups.length > 0 && (
                 <>
-                  <div className="ec-engine-group-label">本地 CLI (ACP)</div>
+                  <div className="ec-engine-group-label">{t("lc.mdl.localCli")}</div>
                   {acpGroups.map(renderProviderButton)}
                 </>
               )}
 
               {apiGroups.length > 0 && (
                 <>
-                  <div className="ec-engine-group-label">直连模型 API</div>
+                  <div className="ec-engine-group-label">{t("lc.mdl.directApi")}</div>
                   {apiGroups.map(renderProviderButton)}
                 </>
               )}
@@ -464,27 +488,52 @@ function LoomiModelPopover({
               {api ? (
                 <TaskAccessMenu menu={access} close={submenu.closeSubmenuImmediate} />
               ) : official?.modes?.length ? (
-                official.modes.map((m) => (
+                <>
                   <button
-                    key={m.value}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={(access.modeId ?? official.currentModeId) === m.value}
+                    aria-checked={access.modeId === undefined}
                     className="ec-engine-option"
-                    title={m.description || m.name}
                     onClick={() => {
-                      access.setMode(m.value);
+                      access.setMode(undefined);
                       submenu.closeSubmenuImmediate();
                     }}
                   >
-                    <span className="ec-engine-option-copy">{m.name}</span>
-                    {(access.modeId ?? official.currentModeId) === m.value && <Check size={14} />}
+                    <span className="ec-engine-option-copy">
+                      <span className="ec-engine-option-name">{t("lc.mdl.cliDefault")}</span>
+                    </span>
+                    <span className="ec-engine-check">
+                      {access.modeId === undefined ? <Check size={14} /> : null}
+                    </span>
                   </button>
-                ))
+                  {official.modes.map((m) => {
+                    const isSelected = access.modeId === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className="ec-engine-option"
+                        title={m.description || m.name}
+                        onClick={() => {
+                          access.setMode(m.value);
+                          submenu.closeSubmenuImmediate();
+                        }}
+                      >
+                        <span className="ec-engine-option-copy">
+                          <span className="ec-engine-option-name">{m.name}</span>
+                          {m.description ? (
+                            <span className="ec-engine-option-desc">{m.description}</span>
+                          ) : null}
+                        </span>
+                        <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
+                      </button>
+                    );
+                  })}
+                </>
               ) : (
-                <div className="ec-engine-empty">
-                  {en ? "The CLI manages permissions and network access." : "跟随引擎，内部联网由 CLI 管理"}
-                </div>
+                <div className="ec-engine-empty">{t("lc.mdl.cliManagesAccess")}</div>
               )}
             </div>
           </div>
@@ -498,9 +547,9 @@ function LoomiModelPopover({
                   ref={searchRef}
                   type="text"
                   role="searchbox"
-                  aria-label="搜索模型"
+                  aria-label={t("lc.mdl.searchAria")}
                   className="ec-engine-search-input"
-                  placeholder="搜索模型…"
+                  placeholder={t("lc.mdl.searchPlaceholder")}
                   value={modelQuery}
                   onChange={(e) => setModelQuery(e.target.value)}
                 />
@@ -508,8 +557,8 @@ function LoomiModelPopover({
                   <button
                     type="button"
                     className="ec-engine-search-clear"
-                    aria-label="清除搜索"
-                    title="清除搜索"
+                    aria-label={t("sidebar.clearSearch")}
+                    title={t("sidebar.clearSearch")}
                     onClick={() => {
                       setModelQuery("");
                       searchRef.current?.focus();
@@ -523,7 +572,7 @@ function LoomiModelPopover({
 
             <div className="ec-engine-scroll">
               {visibleModelGroups.length === 0 ? (
-                <div className="ec-engine-empty">未找到匹配的模型</div>
+                <div className="ec-engine-empty">{t("lc.mdl.noMatch")}</div>
               ) : (
                 visibleModelGroups.map((group) => (
                   <div key={group.id}>
@@ -563,9 +612,10 @@ function LoomiModelPopover({
       </CascadingSubmenuPortal>
 
       <button
+        ref={triggerRef}
         type="button"
         className={styles.mode}
-        aria-label={"选择前台模型，" + hint}
+        aria-label={t("lc.mdl.chooseWithHint", { hint })}
         aria-haspopup="menu"
         aria-expanded={open}
         title={hint}
@@ -597,21 +647,38 @@ export function useLoomiModel(
   loomiName = "Loomi",
   defaultProvider?: string | null,
   defaultModel?: string | null,
-  projectId?: string | null
+  projectId?: string | null,
+  taskContextKey = "loomi",
+  workspaceLabel?: string | null
 ) {
+  const { t } = useT();
   const [saved, setSaved] = useState(savedChoice);
   const [once, setOnce] = useState<Choice | null>();
   const choice = once === undefined ? saved : once;
   const matches = (model: Model) =>
     model.providerId === choice?.providerId && model.modelId === choice.modelId;
   const current = models?.find(matches);
-  const provider = choice?.providerId || defaultProvider || "";
-  const access = useTaskAccess("loomi", provider, choice?.modelId ?? defaultModel ?? null, projectId);
+  const fallbackModel = !choice && !defaultProvider ? models?.[0] : undefined;
+  const provider = choice?.providerId || defaultProvider || fallbackModel?.providerId || "";
+  const effectiveModel = choice
+    ? (choice.modelId ?? null)
+    : defaultProvider
+      ? (defaultModel ?? null)
+      : (fallbackModel?.modelId ?? defaultModel ?? null);
+  const access = useTaskAccess(
+    taskContextKey,
+    provider,
+    effectiveModel,
+    projectId,
+    undefined,
+    undefined,
+    workspaceLabel
+  );
   const official = current ?? models?.find((m) => m.providerId === provider);
   const permission = provider.startsWith("api:")
     ? { access: access.value }
     : access.modeId
-      ? { providerId: provider, modelId: choice?.modelId ?? defaultModel ?? undefined, modeId: access.modeId }
+      ? { providerId: provider, modelId: effectiveModel ?? undefined, modeId: access.modeId }
       : {};
   const missing = Boolean(choice && models && !current);
   useEffect(() => {
@@ -628,11 +695,16 @@ export function useLoomiModel(
       setSaved(next);
       setOnce(undefined);
     } catch {
-      onError("未能保存前台模型，本轮选择仍有效。");
+      onError(t("lc.mdl.saveFailed"));
     }
   }
-  const label = current?.label || (choice ? "所选模型不可用" : "跟随常规对话默认模型");
-  const hint = (once !== undefined ? "仅本轮 · " : saved ? "已固定 · " : "") + label;
+  const label = current?.label || (choice ? t("lc.mdl.unavailable") : t("lc.followDefaultModel"));
+  const hint =
+    once !== undefined
+      ? t("lc.mdl.oncePrefix", { label })
+      : saved
+        ? t("lc.mdl.pinnedPrefix", { label })
+        : label;
   const menu =
     models?.length || choice || saved ? (
       <LoomiModelPopover

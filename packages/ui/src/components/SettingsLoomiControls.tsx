@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { defaultEventBatchLimit, eventBatchLimits, eventBatchNames } from "@veloom/shared/LoomCoreTypes.js";
+import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
+import {
+  defaultEventBatchLimit,
+  type EventBatchLimit,
+  eventBatchLimits,
+} from "@veloom/shared/LoomCoreTypes.js";
 import type {
   BackgroundStatus,
   CoreAutomation,
@@ -10,9 +15,12 @@ import type {
 } from "@veloom/shared/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveLoomiSelection } from "../app/SaveLoomiSelection.js";
+import { useT } from "../app/UseLocale.js";
 import { manualOnly } from "./CoreSettingsScope.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 import { scopeTime } from "./LoomiScopeDetails.js";
+
+type TranslateFn = (key: I18nKey, params?: Record<string, string | number>) => string;
 
 export interface LoomiSettings {
   displayName?: string;
@@ -29,6 +37,7 @@ export function useLoomiSettings(
   notice: (message: string) => void,
   displayName = "Loomi"
 ): LoomiSettings {
+  const { t } = useT();
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const requested = useRef(false);
@@ -38,9 +47,9 @@ export function useLoomiSettings(
     try {
       await onRefresh?.();
     } catch (error) {
-      notice(formatIpcError(error, `无法刷新 ${displayName} 设置，请重试。`));
+      notice(formatIpcError(error, t("sc.loomi.refreshFailed", { name: displayName })));
     }
-  }, [onRefresh, notice, displayName]);
+  }, [onRefresh, notice, displayName, t]);
 
   useEffect(() => {
     if (!active || state) {
@@ -59,7 +68,7 @@ export function useLoomiSettings(
       await saveLoomiSelection(options, patch);
       return true;
     } catch (error) {
-      notice(formatIpcError(error, `未能保存 ${displayName} 设置`));
+      notice(formatIpcError(error, t("sc.loomi.saveFailed", { name: displayName })));
       return false;
     } finally {
       await refresh();
@@ -75,11 +84,11 @@ export function LoomiUnavailable({ loomi }: { loomi?: LoomiSettings }) {
     return (
       <div className="vl-settings-row">
         <div>
-          <p role="status">尚未读取 {loomi?.displayName ?? "Loomi"} 配置。</p>
+          <p role="status">{translate("sc.loomi.notLoaded", { name: loomi?.displayName ?? "Loomi" })}</p>
         </div>
         {loomi?.refresh && (
           <button type="button" className="vl-modal-pill-btn" onClick={() => void loomi.refresh?.()}>
-            重新读取
+            {translate("sc.loomi.reload")}
           </button>
         )}
       </div>
@@ -87,41 +96,54 @@ export function LoomiUnavailable({ loomi }: { loomi?: LoomiSettings }) {
   return null;
 }
 
-function settingsHint(options?: CoreOptions, displayName = "Loomi") {
+function settingsHint(t: TranslateFn, options?: CoreOptions, displayName = "Loomi") {
   if (!options) return null;
-  if (!options.enabled) return `请先在「视野」启用 ${displayName}。`;
-  if (options.scopeIssue) return "部分来源不可用，请先在「视野」核对。";
+  if (!options.enabled) return t("sc.loomi.enableInScope", { name: displayName });
+  if (options.scopeIssue) return t("sc.readers.hintScopeIssue");
   return null;
 }
 
 export function canConfigureLoomi(loomi?: LoomiSettings) {
-  return Boolean(loomi?.options && !settingsHint(loomi.options) && !loomi.saving && loomi.refresh);
+  return Boolean(
+    loomi?.options && loomi.options.enabled && !loomi.options.scopeIssue && !loomi.saving && loomi.refresh
+  );
 }
 
-const CADENCE_OPTIONS: Array<{ value: CoreAutomation["cadence"]; label: string }> = [
-  { value: "manual", label: "手动" },
-  { value: "daily", label: "每天 09:00" },
-  { value: "weekly", label: "每周一 09:00" },
+const CADENCE_OPTIONS: Array<{ value: CoreAutomation["cadence"]; labelKey: I18nKey }> = [
+  { value: "manual", labelKey: "sc.loomi.cadenceManual" },
+  { value: "daily", labelKey: "sc.loomi.cadenceDaily" },
+  { value: "weekly", labelKey: "sc.loomi.cadenceWeekly" },
 ];
 
+const EVENT_BATCH_LABEL_KEYS: Record<EventBatchLimit, I18nKey> = {
+  8: "sc.loomi.batchEco",
+  24: "sc.loomi.batchBalanced",
+  48: "sc.loomi.batchActive",
+};
+
 export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; status?: BackgroundStatus }) {
+  const t = translate;
   const settings = loomi?.options?.selection.automation ?? manualOnly;
   const disabled = !canConfigureLoomi(loomi);
   const name = loomi?.displayName ?? "Loomi";
-  const hint = settingsHint(loomi?.options, name);
+  const hint = settingsHint(t, loomi?.options, name);
   const limit = settings.eventBatchLimit ?? defaultEventBatchLimit;
   const quota = status?.eventQuota;
   const runnerSummary = loomi?.options?.enabled
     ? [
-        status?.running ? (status.independent ? "独立后台运行中" : "应用内运行中") : "后台待命",
-        status?.waiting ? `${status.waiting} 项等待` : "",
-        status?.pausedUntil ? `暂停至 ${scopeTime(status.pausedUntil)}` : "",
-        status?.nextUpdate ? `下次更新 ${scopeTime(status.nextUpdate)}` : "",
-        status?.lastScan ? `上次检查 ${scopeTime(status.lastScan)}` : "",
+        status?.running
+          ? status.independent
+            ? t("sc.loomi.statusIndependent")
+            : t("sc.loomi.statusInApp")
+          : t("sc.loomi.statusStandby"),
+        status?.waiting ? t("sc.loomi.statusWaiting", { count: status.waiting }) : "",
+        status?.pausedUntil ? t("sc.loomi.statusPausedUntil", { time: scopeTime(status.pausedUntil) }) : "",
+        status?.nextUpdate ? t("sc.loomi.statusNextUpdate", { time: scopeTime(status.nextUpdate) }) : "",
+        status?.lastScan ? t("sc.loomi.statusLastScan", { time: scopeTime(status.lastScan) }) : "",
       ]
         .filter(Boolean)
         .join(" · ")
-    : `启用 ${name} 后按此频率自动整理`;
+    : t("sc.loomi.cadenceEnableHint", { name });
 
   const patchAutomation = (value: Partial<CoreAutomation>) =>
     void loomi?.save({ automation: { ...settings, ...value } });
@@ -130,12 +152,12 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
     <>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">定期整理</div>
+          <div className="vl-setting-label">{t("sc.loomi.cadenceLabel")}</div>
           <p>{runnerSummary}</p>
           {status?.issue && <p>{status.issue}</p>}
           {hint && <p>{hint}</p>}
         </div>
-        <div className="vl-segmented" role="group" aria-label="定期整理">
+        <div className="vl-segmented" role="group" aria-label={t("sc.loomi.cadenceLabel")}>
           {CADENCE_OPTIONS.map((opt) => (
             <button
               key={opt.value}
@@ -145,7 +167,7 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
               disabled={disabled}
               onClick={() => settings.cadence !== opt.value && patchAutomation({ cadence: opt.value })}
             >
-              <span>{opt.label}</span>
+              <span>{t(opt.labelKey)}</span>
             </button>
           ))}
         </div>
@@ -153,12 +175,12 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
 
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">发现变化时自动更新</div>
-          <p>合并短时变化后再整理。自动更新会调用所选模型，可能产生费用。</p>
+          <div className="vl-setting-label">{t("sc.loomi.eventsLabel")}</div>
+          <p>{t("sc.loomi.eventsDesc")}</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="发现变化时自动更新"
+          aria-label={t("sc.loomi.eventsLabel")}
           disabled={disabled}
           checked={settings.events}
           onCheckedChange={(events) => patchAutomation({ events })}
@@ -168,19 +190,20 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">每日事件采集上限</div>
-          <p>按滚动 24 小时计算，普通批次至少间隔 5 分钟。手动交办、约定检查和定期整理单独计算。</p>
+          <div className="vl-setting-label">{t("sc.loomi.quotaLabel")}</div>
+          <p>{t("sc.loomi.quotaDesc")}</p>
           {settings.events && quota?.limit === limit && (
             <p>
-              还可采集 {quota.remaining} 批
               {!quota.remaining && quota.nextAvailableAt
-                ? `，${scopeTime(quota.nextAvailableAt)} 后继续`
-                : ""}
-              。
+                ? t("sc.loomi.quotaExhaustedUntil", {
+                    count: quota.remaining,
+                    time: scopeTime(quota.nextAvailableAt),
+                  })
+                : t("sc.loomi.quotaRemaining", { count: quota.remaining })}
             </p>
           )}
         </div>
-        <div className="vl-segmented" role="group" aria-label="每日事件采集上限">
+        <div className="vl-segmented" role="group" aria-label={t("sc.loomi.quotaLabel")}>
           {eventBatchLimits.map((value) => (
             <button
               key={value}
@@ -191,7 +214,7 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
               onClick={() => limit !== value && patchAutomation({ eventBatchLimit: value })}
             >
               <span>
-                {eventBatchNames[value]} {value} 批
+                {t("sc.loomi.batchOption", { name: t(EVENT_BATCH_LABEL_KEYS[value]), count: value })}
               </span>
             </button>
           ))}
@@ -199,12 +222,12 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">关联工作与个人资料</div>
-          <p>让整理模型核对两边的相关安排，例如出差和机票。仅本机资料除外，外发权限不变。</p>
+          <div className="vl-setting-label">{t("sc.loomi.crossDomainLabel")}</div>
+          <p>{t("sc.loomi.crossDomainDesc")}</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="关联工作与个人资料"
+          aria-label={t("sc.loomi.crossDomainLabel")}
           disabled={disabled}
           checked={settings.crossDomain === true}
           onCheckedChange={(crossDomain) => patchAutomation({ crossDomain })}
@@ -214,15 +237,12 @@ export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; sta
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">允许联网求证</div>
-          <p>
-            仅针对有原件依据的具体事件，向 Bing
-            发送经隐私复核的公开关键词并读取公开网页。未查到结果时可在限定期限内复查。
-          </p>
+          <div className="vl-setting-label">{t("sc.loomi.publicResearchLabel")}</div>
+          <p>{t("sc.loomi.publicResearchDesc")}</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="允许联网求证"
+          aria-label={t("sc.loomi.publicResearchLabel")}
           disabled={disabled}
           checked={settings.publicResearch === true}
           onCheckedChange={(publicResearch) => patchAutomation({ publicResearch })}
@@ -241,21 +261,22 @@ export function LoomiBackground({
   loomi?: LoomiSettings;
   showUnavailable?: boolean;
 }) {
+  const t = translate;
   const settings = loomi?.options?.selection.automation ?? manualOnly;
   const inactive = settings.cadence === "manual" && !settings.events;
   const name = loomi?.displayName ?? "Loomi";
-  const hint = settingsHint(loomi?.options, name);
+  const hint = settingsHint(t, loomi?.options, name);
   return (
     <>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">退出 Veloom 后继续运行 {name}</div>
-          <p>独立后台按已授权的范围和模型更新，可能产生费用。开机自动启动需另行开启。</p>
-          {hint ? <p>{hint}</p> : settings.independent && inactive && <p>尚未开启定期或变化更新。</p>}
+          <div className="vl-setting-label">{t("sc.loomi.bgLabel", { name })}</div>
+          <p>{t("sc.loomi.bgDesc")}</p>
+          {hint ? <p>{hint}</p> : settings.independent && inactive && <p>{t("sc.loomi.bgInactiveWarn")}</p>}
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label={`退出 Veloom 后继续运行 ${name}`}
+          aria-label={t("sc.loomi.bgLabel", { name })}
           disabled={!canConfigureLoomi(loomi)}
           checked={settings.independent}
           onCheckedChange={(independent) => void loomi?.save({ automation: { ...settings, independent } })}
@@ -269,10 +290,11 @@ export function LoomiBackground({
 }
 
 export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
+  const t = translate;
   const settings: CoreAutomation = loomi?.options?.selection.automation ?? manualOnly;
   const disabled = !canConfigureLoomi(loomi);
   const name = loomi?.displayName ?? "Loomi";
-  const hint = settingsHint(loomi?.options, name);
+  const hint = settingsHint(t, loomi?.options, name);
   const { digestTime, ...timely } = settings;
   const setTime = (time?: string) => {
     const automation = time ? { ...timely, digestTime: time } : timely;
@@ -282,16 +304,12 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
     <>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">提醒节拍</div>
-          <p>
-            {digestTime
-              ? "每天按本机时间汇总重要变化，减少打断。"
-              : "有重要变化时及时提醒，重复消息自动合并。"}
-          </p>
+          <div className="vl-setting-label">{t("sc.loomi.reminderCadenceLabel")}</div>
+          <p>{digestTime ? t("sc.loomi.reminderDigestDesc") : t("sc.loomi.reminderTimelyDesc")}</p>
           {hint && <p>{hint}</p>}
         </div>
         <div className="vl-loomi-reminder-controls">
-          <div className="vl-segmented" role="group" aria-label={`${name} 提醒时间`}>
+          <div className="vl-segmented" role="group" aria-label={t("sc.loomi.reminderTimeAria", { name })}>
             <button
               className="vl-segmented-tab"
               type="button"
@@ -299,7 +317,7 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
               disabled={disabled}
               onClick={() => digestTime && setTime()}
             >
-              及时提醒
+              {t("sc.loomi.reminderTimely")}
             </button>
             <button
               className="vl-segmented-tab"
@@ -308,12 +326,12 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
               disabled={disabled}
               onClick={() => !digestTime && setTime("09:00")}
             >
-              每天汇总
+              {t("sc.loomi.reminderDaily")}
             </button>
           </div>
           {digestTime && (
             <TimePickerPopover
-              ariaLabel="每天汇总时间"
+              ariaLabel={t("sc.loomi.digestTimeAria")}
               value={digestTime}
               disabled={disabled}
               onChange={setTime}
@@ -323,15 +341,12 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">{name} 桌面提醒</div>
-          <p>
-            仅展示重要变化数量，不含正文。普通提醒至少间隔 3 小时，24 小时内最多 2
-            次。请同时开启「后台对话完成与 {name} 提醒」。
-          </p>
+          <div className="vl-setting-label">{t("sc.loomi.desktopNotifyLabel", { name })}</div>
+          <p>{t("sc.loomi.desktopNotifyDesc", { name })}</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label={`${name} 桌面提醒`}
+          aria-label={t("sc.loomi.desktopNotifyLabel", { name })}
           disabled={disabled}
           checked={settings.notifications}
           onCheckedChange={(notifications) =>
@@ -343,14 +358,12 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
       </div>
       <div className="vl-settings-row">
         <div>
-          <div className="vl-setting-label">允许重大风险提醒突破勿扰</div>
-          <p>
-            仅当你现在能介入，且等到勿扰结束可能造成可避免的重大损失时提醒。仍遵守系统通知权限和专注模式。
-          </p>
+          <div className="vl-setting-label">{t("sc.loomi.quietOverrideLabel")}</div>
+          <p>{t("sc.loomi.quietOverrideDesc")}</p>
         </div>
         <Switch.Root
           className="switch-root"
-          aria-label="允许重大风险提醒突破勿扰"
+          aria-label={t("sc.loomi.quietOverrideLabel")}
           disabled={disabled}
           checked={settings.allowQuietOverride === true}
           onCheckedChange={(allowQuietOverride) =>
@@ -368,7 +381,7 @@ export function LoomiReminders({ loomi }: { loomi?: LoomiSettings }) {
   return (
     <section className="vl-settings-section">
       <header>
-        <h3>{loomi?.displayName ?? "Loomi"} 提醒</h3>
+        <h3>{translate("sc.loomi.remindersHeading", { name: loomi?.displayName ?? "Loomi" })}</h3>
       </header>
       <div className="vl-settings-list">
         {LoomiReminderRows({ loomi })}

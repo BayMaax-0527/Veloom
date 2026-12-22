@@ -16,6 +16,7 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -83,6 +84,7 @@ function DocumentPreviewFile({
   fileDrafts = [],
   onRefreshDrafts,
 }: DocumentPreviewTabProps) {
+  const { t } = useT();
   const [content, setContent] = useState("");
   const [revision, setRevision] = useState("");
   const [spreadsheetData, setSpreadsheetData] = useState<SpreadsheetPreviewData | null>(null);
@@ -193,14 +195,17 @@ function DocumentPreviewFile({
           setImageData(null);
         } else {
           setContent(
-            `暂不支持直接预览该二进制格式（${entry.ext || "未知"}）。\n你可以点击右上角在访达中打开，或在对话中让 AI 读取处理：${entry.relativePath}`
+            t("cm.doc.unsupportedBinary", {
+              ext: entry.ext || t("cm.doc.unknownExt"),
+              path: entry.relativePath,
+            })
           );
         }
         return true;
       } catch (err) {
         if (sequence !== loadSequence.current) return false;
         const message = err instanceof Error ? err.message : String(err);
-        if (replaceEditor) toast.error(`读取失败：${message}`);
+        if (replaceEditor) toast.error(t("cm.doc.readFailed", { message }));
         else setErrorText(message);
         return false;
       } finally {
@@ -227,6 +232,7 @@ function DocumentPreviewFile({
       handleDirtyChange,
       projectRoot,
       toast,
+      t,
     ]
   );
 
@@ -299,9 +305,9 @@ function DocumentPreviewFile({
       return;
     }
     void loadContent().then((ok) => {
-      if (ok) toast.info("已同步外部文件更新");
+      if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
     });
-  }, [fileChangedSignal, entry.path, dirty, loadContent, toast]);
+  }, [fileChangedSignal, entry.path, dirty, loadContent, toast, t]);
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -401,7 +407,7 @@ function DocumentPreviewFile({
           : null;
 
   const handleSaveText = async (nextContent: string) => {
-    if (retiredOrReloading()) throw new DOMException("已切换到磁盘版本", "AbortError");
+    if (retiredOrReloading()) throw new DOMException(t("cm.doc.switchedToDisk"), "AbortError");
     lastSelfSaveAtRef.current = Date.now();
     const saved = await window.veloom.files.writeText(
       entry.path,
@@ -448,11 +454,16 @@ function DocumentPreviewFile({
   };
 
   const handleRefineAiDraft = (aiDraft: CanvasDraftRecord, instruction: string) => {
-    const refinePrompt = `针对文件 \`${entry.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+    const refinePrompt = t("cm.doc.refineDraftPrompt", {
+      path: entry.relativePath,
+      original: aiDraft.originalText.slice(0, 320),
+      replacement: aiDraft.replacement.slice(0, 420),
+      instruction,
+    });
     if (onInlineAiRewrite) {
       void onInlineAiRewrite({
         filePath: entry.path,
-        label: `${entry.name} · 继续调整`,
+        label: t("cm.doc.refineLabel", { name: entry.name }),
         prompt: refinePrompt,
       });
     } else {
@@ -464,7 +475,7 @@ function DocumentPreviewFile({
     if (onInlineAiRewrite) {
       void onInlineAiRewrite({
         filePath: entry.path,
-        label: `${entry.name} · 选区改写`,
+        label: t("cm.doc.selectionRewriteLabel", { name: entry.name }),
         prompt,
       });
     } else {
@@ -501,7 +512,7 @@ function DocumentPreviewFile({
 
       {externalConflict && (
         <div className="disk-conflict-banner">
-          <span>该文件已在磁盘上被外部更新，当前有未保存改动：</span>
+          <span>{t("cm.doc.externalConflictMsg")}</span>
           <div className="disk-conflict-actions">
             <button
               type="button"
@@ -509,14 +520,14 @@ function DocumentPreviewFile({
               disabled={diskReloadPending}
               onClick={() => void loadContent(true)}
             >
-              加载磁盘最新
+              {t("cm.doc.loadLatestDisk")}
             </button>
             <button
               type="button"
               className="btn-ghost mm-tool-btn"
               onClick={() => setExternalConflict(false)}
             >
-              保留当前编辑
+              {t("cm.doc.keepCurrentEdits")}
             </button>
           </div>
         </div>
@@ -524,13 +535,13 @@ function DocumentPreviewFile({
 
       <div className="dp-body" key={editorGeneration} inert={diskReloadPending}>
         {loading ? (
-          <div className="dp-placeholder">正在读取文件…</div>
+          <div className="dp-placeholder">{t("cm.doc.loadingFile")}</div>
         ) : errorText ? (
           <div className="dp-placeholder">
-            读取失败：{errorText}
+            {t("cm.doc.readFailed", { message: errorText })}
             {isMap && (
               <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void loadContent()}>
-                重新读取
+                {t("cm.doc.reloadFile")}
               </button>
             )}
           </div>
@@ -576,7 +587,7 @@ function DocumentPreviewFile({
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: entry.path,
-                  label: `${entry.name} · 思维导图改写`,
+                  label: t("cm.doc.mindmapRewriteLabel", { name: entry.name }),
                   prompt,
                 });
               } else {
@@ -621,7 +632,7 @@ function DocumentPreviewFile({
             initialMode="edit"
             autoSaveScope="workbench"
             fileActions={fileActions}
-            backLabel="返回表格视图"
+            backLabel={t("cm.doc.backToTable")}
             onBack={() => {
               void flushAllAutoSaves("workbench").finally(() => {
                 setCsvSourceMode(false);
@@ -654,7 +665,7 @@ function DocumentPreviewFile({
                 ? [
                     {
                       id: "csv-source-edit",
-                      label: "源码编辑",
+                      label: t("cm.doc.sourceEdit"),
                       icon: <FileText size={14} />,
                       display: "pill",
                       priority: 8,
@@ -696,8 +707,10 @@ function DocumentPreviewFile({
               <img src={imageData.dataUrl} alt={entry.name} style={{ zoom: imageZoom }} />
             </div>
             <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">{mediaMeta || "图片"}</span>
-              <span className="vl-viewer-statusbar-right">{Math.round(imageZoom * 100)}% · 只读预览</span>
+              <span className="vl-viewer-statusbar-left">{mediaMeta || t("cm.doc.imageLabel")}</span>
+              <span className="vl-viewer-statusbar-right">
+                {t("cm.doc.zoomReadOnly", { percent: Math.round(imageZoom * 100) })}
+              </span>
             </footer>
           </div>
         ) : isVideo ? (
@@ -713,8 +726,8 @@ function DocumentPreviewFile({
               />
             </div>
             <footer className="vl-viewer-statusbar">
-              <span className="vl-viewer-statusbar-left">{mediaMeta || "视频"}</span>
-              <span className="vl-viewer-statusbar-right">只读预览</span>
+              <span className="vl-viewer-statusbar-left">{mediaMeta || t("cm.doc.videoLabel")}</span>
+              <span className="vl-viewer-statusbar-right">{t("cm.doc.readOnlyPreview")}</span>
             </footer>
           </div>
         ) : isMarkdownDoc ? (
@@ -743,9 +756,13 @@ function DocumentPreviewFile({
             onSelectionChange={handleTextSelection}
             onAskAiForSelection={(selected, instruction) => {
               const request = instruction
-                ? `改写要求：${instruction}\n请直接针对这段文字按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
-                : "请帮我优化这段表达，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-              const prompt = `针对文件 \`${entry.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`;
+                ? t("cm.doc.rewriteWithInstruction", { instruction })
+                : t("cm.doc.rewriteOptimize");
+              const prompt = t("cm.doc.selectionRewritePrompt", {
+                path: entry.relativePath,
+                selected: selected.slice(0, 400),
+                request,
+              });
               handleAskSelectionRewrite(prompt);
             }}
             onOpenLocalFile={onOpenLocalFile}
@@ -783,9 +800,9 @@ function DocumentPreviewFile({
             <footer className="vl-viewer-statusbar">
               <span className="vl-viewer-statusbar-left">
                 <FileText size={12} />
-                <span>{entry.ext ? entry.ext.replace(/^\./, "").toUpperCase() : "文件"}</span>
+                <span>{entry.ext ? entry.ext.replace(/^\./, "").toUpperCase() : t("cm.att.typeFile")}</span>
               </span>
-              <span className="vl-viewer-statusbar-right">只读预览</span>
+              <span className="vl-viewer-statusbar-right">{t("cm.doc.readOnlyPreview")}</span>
             </footer>
           </div>
         )}

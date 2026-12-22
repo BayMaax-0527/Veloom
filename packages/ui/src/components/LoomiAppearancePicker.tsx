@@ -17,6 +17,7 @@ import {
   LOOMI_SPECIES_CATALOG,
 } from "./LoomiCatalog.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { useT } from "../app/UseLocale.js";
 import styles from "./LoomiAppearancePicker.module.css";
 
 export interface LoomiAppearancePickerProps {
@@ -39,6 +40,7 @@ function navigate(event: KeyboardEvent<HTMLDivElement>, columns = 1) {
 }
 
 export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePickerProps) {
+  const { t } = useT();
   const appearance = normalizeLoomiAppearance(value);
   const displayName = getLoomiDisplayName(appearance);
   const [editing, setEditing] = useState(false);
@@ -131,7 +133,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
                 value={draft}
                 placeholder={DEFAULT_LOOMI_NAME}
                 maxLength={MAX_LOOMI_NAME_LENGTH}
-                aria-label="修改伙伴名称"
+                aria-label={t("lc.appear.renameAria")}
                 onChange={(event) => {
                   draftRef.current = event.target.value;
                   setDraft(event.target.value);
@@ -151,8 +153,8 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
             <button
               type="button"
               className={styles.namePill}
-              aria-label={`修改伙伴名称，当前为 ${displayName}`}
-              title="点击修改名称"
+              aria-label={t("lc.appear.renameCurrentAria", { name: displayName })}
+              title={t("lc.appear.renameTitle")}
               onClick={startEdit}
             >
               <span className={styles.nameText}>{displayName}</span>
@@ -163,8 +165,8 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
         <button
           className={styles.preview}
           type="button"
-          aria-label={"切换侧栏图标，当前为" + current.label}
-          title={"切换侧栏图标为" + next.label}
+          aria-label={t("lc.appear.iconCurrentAria", { label: current.label })}
+          title={t("lc.appear.iconNextTitle", { label: next.label })}
           onClick={() => void onChange({ iconStyle: next.id })}
         >
           <LoomiNavIcon appearance={appearance} />
@@ -174,7 +176,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
       <div
         className={styles.species}
         role="radiogroup"
-        aria-label={`选择 ${displayName} 伙伴生物`}
+        aria-label={t("lc.appear.speciesAria", { name: displayName })}
         onKeyDown={(event) => navigate(event, 4)}
       >
         {LOOMI_SPECIES_CATALOG.map((item) => (
@@ -202,7 +204,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
         <div
           className={styles.swatches}
           role="radiogroup"
-          aria-label={`选择 ${displayName} 色系`}
+          aria-label={t("lc.appear.paletteAria", { name: displayName })}
           onKeyDown={navigate}
         >
           {LOOMI_PALETTE_CATALOG.map((item) => (
@@ -223,7 +225,12 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
         <span className={styles.mouthLabel} aria-hidden="true">
           {LOOMI_MOUTH_CATALOG.find((item) => item.id === appearance.mouth)?.label}
         </span>
-        <div className={styles.mouths} role="radiogroup" aria-label="头像嘴型" onKeyDown={navigate}>
+        <div
+          className={styles.mouths}
+          role="radiogroup"
+          aria-label={t("lc.appear.mouthAria")}
+          onKeyDown={navigate}
+        >
           {LOOMI_MOUTH_CATALOG.map((item) => (
             <button
               key={item.id}

@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 import type { QuickSourceItem } from "./AppTypes.js";
 
@@ -21,7 +22,7 @@ export async function createSendingSession(
     ? await create(projectId, providerId, undefined, "fresh")
     : await create(projectId, providerId, todo?.label.slice(0, 36));
   if (created.projectId !== projectId || (brief && created.id === p.activeSessionId)) {
-    throw new Error("对话目标已变化，请重新打开简报");
+    throw new Error(t("ah.send.targetChanged"));
   }
   if (
     !brief &&
@@ -46,7 +47,7 @@ export async function createSendingSession(
     session.projectId !== projectId ||
     (brief && (session.providerId !== providerId || session.loomReferenceEnabled || session.linkedActionId))
   ) {
-    throw new Error("未能确认新对话的设置，请重新核对");
+    throw new Error(t("ah.send.configUnconfirmed"));
   }
   return session;
 }

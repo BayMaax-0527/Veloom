@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import {
   AlertTriangle,
   Calendar,
@@ -19,6 +19,7 @@ import type {
   LoomDeliveryBridge,
 } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { previewIdentity } from "./CorePreviewAccess.js";
 import { DisclosureNotice } from "./CoreRedaction.js";
 import { CoreDeliveryImpact } from "./CoreDeliveryImpact.js";
@@ -65,11 +66,11 @@ export function deliveryWindow(schedule: Schedule | null, now: number): Timing {
     localMinute(begin) !== schedule.start ||
     localMinute(end) !== schedule.end
   ) {
-    throw new Error("请填写完整、有效的本地时间。");
+    throw new Error(translate("dr.win.invalidLocal"));
   }
-  if (begin <= now) throw new Error("开始时间已过，请调整时段或选择立即执行。");
-  if (begin >= now + horizon || end > now + horizon) throw new Error("请选择未来 24 小时内的时段。");
-  if (end <= begin) throw new Error("截止时间须晚于开始时间。");
+  if (begin <= now) throw new Error(translate("dr.win.startPassed"));
+  if (begin >= now + horizon || end > now + horizon) throw new Error(translate("dr.win.within24h"));
+  if (end <= begin) throw new Error(translate("dr.win.endAfterStart"));
   return {
     notBefore: new Date(begin).toISOString(),
     expiresAt: new Date(end).toISOString(),
@@ -86,7 +87,7 @@ export const time = (iso: string) =>
         minute: "2-digit",
         hour12: false,
       })
-    : "时间待核实";
+    : translate("dr.timePending");
 export const canRevoke = (s: DeliveryStatus) => s === "authorized" || s === "attempting";
 export const canVerify = (s: DeliveryStatus) => s === "unknown" || s === "accepted";
 export const needsAttention = (r: DeliveryReceipt) => canRevoke(r.status) || canVerify(r.status);
@@ -162,7 +163,7 @@ export async function readReviews(
               ? !(view.target === targetLabel(proposal) || view.target === proposal.target)
               : view.target !== targetLabel(proposal))))
       ) {
-        throw new Error("内容或对象已变化，请刷新后重新审阅。");
+        throw new Error(translate("dr.err.contentChangedRefresh"));
       }
       return { proposal, view };
     })
@@ -171,7 +172,12 @@ export async function readReviews(
   const errors: string[] = [];
   results.forEach((result, i) => {
     if (result.status === "fulfilled") ready.push(result.value);
-    else errors.push(itemLabel(choices[i]) + " · " + formatIpcError(result.reason, "无法核实，请更新脉络。"));
+    else
+      errors.push(
+        itemLabel(choices[i]) +
+          " · " +
+          formatIpcError(result.reason, translate("dr.err.cannotVerifyRefreshLoom"))
+      );
   });
   return { ready, errors };
 }
@@ -224,7 +230,7 @@ export async function recheckReviews(
     ready.push({ proposal, view: { ...view, expiresAt }, basis: reviewBasis(doc, proposal) });
   }
   const count = previous.length - ready.length;
-  return { ready, errors: count ? [count + " 项内容或依据已变化，已移出本次签发。请重新选择并审阅。"] : [] };
+  return { ready, errors: count ? [translate("dr.err.recheckRemoved", { count })] : [] };
 }
 
 // The host alone derives the condition. A title, suggested recipient or a
@@ -265,11 +271,11 @@ export async function requestDelivery(
     views.length > deliveryLimit ||
     views.some(({ view }) => !(Date.parse(view.expiresAt) > now))
   ) {
-    throw new Error("审阅已过期，请重新核对。");
+    throw new Error(translate("dr.err.reviewExpired"));
   }
   const window = deliveryWindow(schedule, now);
   if (window.onlyIfPending && !canSchedulePending(views))
-    throw new Error("未能核实原邮件、收件人或待交内容，请重新选择并审阅。");
+    throw new Error(translate("dr.err.pendingUnverified"));
   const reviewIds = views.map((v) => v.view.reviewId);
   const results =
     views.length === 1
@@ -289,15 +295,14 @@ export async function requestDelivery(
       r.kind !== view.kind ||
       (window.onlyIfPending && r.pendingSubject !== view.pendingSubject)
     ) {
-      errors.push(
-        itemLabel(proposal) + " · " + (matches[0]?.error || "回执待核实，请刷新记录，切勿重复提交。")
-      );
+      errors.push(itemLabel(proposal) + " · " + (matches[0]?.error || translate("dr.err.receiptPending")));
     } else receipts.push(r);
   }
   return { receipts, errors };
 }
 
 export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; fallbackRisk?: string }) {
+  const { t } = useT();
   const { view, proposal } = entry;
   const isCalendarWrite = view.channel === "calendar_write" && Boolean(view.calendarMeta);
   const outbound = view.kind === "draft" && !isCalendarWrite;
@@ -319,12 +324,12 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
         <b>{view.title}</b>
         <small>
           {isCalendarWrite
-            ? "写入 macOS 日历"
+            ? t("dr.cal.writeMac")
             : view.pluginActionLabel
-              ? `${view.pluginActionLabel} · ${proposal.edited ? "本人已修改" : "AI 起草"}`
+              ? `${view.pluginActionLabel} · ${proposal.edited ? t("dr.author.editedByMe") : t("dr.author.aiDrafted")}`
               : proposal.edited
-                ? "本人已修改"
-                : "AI 起草"}
+                ? t("dr.author.editedByMe")
+                : t("dr.author.aiDrafted")}
         </small>
       </div>
       <DisclosureNotice
@@ -336,31 +341,31 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
       <dl className="lc-delivery-addresses">
         {isCalendarWrite && view.calendarMeta ? (
           <>
-            <dt>日历账号</dt>
+            <dt>{t("dr.cal.account")}</dt>
             <dd>
               <bdi>{view.calendarMeta.account}</bdi>
             </dd>
-            <dt>目标日历</dt>
+            <dt>{t("dr.cal.targetCalendar")}</dt>
             <dd>
               <strong>
                 <bdi>{view.calendarMeta.calendarTitle}</bdi>
               </strong>
             </dd>
-            <dt>日程标题</dt>
+            <dt>{t("dr.cal.eventTitle")}</dt>
             <dd>
               <bdi>{view.subject}</bdi>
             </dd>
-            <dt>起止时间</dt>
+            <dt>{t("dr.cal.timeRange")}</dt>
             <dd>
               <bdi dir="ltr">
                 {time(view.calendarMeta.startIso)} – {time(view.calendarMeta.endIso)}
                 {view.calendarMeta.timezone ? ` (${view.calendarMeta.timezone})` : ""}
-                {view.calendarMeta.allDay ? " · 全天" : ""}
+                {view.calendarMeta.allDay ? ` · ${t("dr.cal.allDay")}` : ""}
               </bdi>
             </dd>
             {view.calendarMeta.location && (
               <>
-                <dt>地点</dt>
+                <dt>{t("dr.cal.location")}</dt>
                 <dd>
                   <bdi>{view.calendarMeta.location}</bdi>
                 </dd>
@@ -368,32 +373,44 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
             )}
             {view.calendarMeta.duplicateRisk && (
               <>
-                <dt>冲突提示</dt>
+                <dt>{t("dr.cal.conflictNote")}</dt>
                 <dd>{view.calendarMeta.duplicateRisk}</dd>
               </>
             )}
             {view.calendarMeta.syncNote && (
               <>
-                <dt>写入说明</dt>
+                <dt>{t("dr.cal.writeNote")}</dt>
                 <dd>{view.calendarMeta.syncNote}</dd>
               </>
             )}
           </>
         ) : (
           <>
-            <dt>{pluginChannel ? "接收对象" : outbound ? "收件人" : "原文件"}</dt>
+            <dt>
+              {pluginChannel
+                ? t("dr.field.receiver")
+                : outbound
+                  ? t("dr.field.recipient")
+                  : t("dr.field.originalFile")}
+            </dt>
             <dd>
               <bdi dir="ltr">
                 <strong>{view.target}</strong>
               </bdi>
             </dd>
-            <dt>{pluginChannel ? "发送通道" : outbound ? "发件人" : "工作区"}</dt>
+            <dt>
+              {pluginChannel
+                ? t("dr.field.sendChannel")
+                : outbound
+                  ? t("dr.field.sender")
+                  : t("dr.field.workspace")}
+            </dt>
             <dd>
               <bdi dir="ltr">{view.from}</bdi>
             </dd>
             {!!view.cc?.length && (
               <>
-                <dt>抄送 (Cc)</dt>
+                <dt>{t("dr.field.ccParen")}</dt>
                 <dd>
                   <bdi dir="ltr">{view.cc.join(", ")}</bdi>
                 </dd>
@@ -401,7 +418,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
             )}
             {!!view.attachmentNames?.length && (
               <>
-                <dt>附件</dt>
+                <dt>{t("dr.field.attachments")}</dt>
                 <dd>
                   {view.attachmentNames.map((name, index) => (
                     <div key={index}>
@@ -418,7 +435,9 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                     </div>
                   ))}
                   {typeof view.attachmentLimitBytes === "number" && (
-                    <small>单封核验上限 {formatAttachmentSize(view.attachmentLimitBytes)}</small>
+                    <small>
+                      {t("dr.mail.verifyLimit", { size: formatAttachmentSize(view.attachmentLimitBytes) })}
+                    </small>
                   )}
                 </dd>
               </>
@@ -427,7 +446,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
               <>
                 {view.pluginTargetMeta.chatId && (
                   <>
-                    <dt>目标群 ID</dt>
+                    <dt>{t("dr.plugin.chatId")}</dt>
                     <dd>
                       <bdi dir="ltr">{view.pluginTargetMeta.chatId}</bdi>
                     </dd>
@@ -435,13 +454,17 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                 )}
                 {view.pluginTargetMeta.identityKind && view.pluginTargetMeta.identityKind !== "unknown" && (
                   <>
-                    <dt>发送身份</dt>
-                    <dd>{view.pluginTargetMeta.identityKind === "bot" ? "机器人身份" : "个人身份"}</dd>
+                    <dt>{t("dr.plugin.identity")}</dt>
+                    <dd>
+                      {view.pluginTargetMeta.identityKind === "bot"
+                        ? t("dr.plugin.botIdentity")
+                        : t("dr.plugin.personalIdentity")}
+                    </dd>
                   </>
                 )}
                 {view.pluginTargetMeta.originSnippet && (
                   <>
-                    <dt>来源消息</dt>
+                    <dt>{t("dr.plugin.originMessage")}</dt>
                     <dd>
                       <bdi>{view.pluginTargetMeta.originSnippet}</bdi>
                     </dd>
@@ -451,13 +474,13 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
             )}
             {view.pluginTaskMeta && (
               <>
-                <dt>任务标题</dt>
+                <dt>{t("dr.plugin.taskTitle")}</dt>
                 <dd>
                   <bdi>{view.pluginTaskMeta.title}</bdi>
                 </dd>
                 {view.pluginTaskMeta.assignee && (
                   <>
-                    <dt>负责人</dt>
+                    <dt>{t("dr.field.assignee")}</dt>
                     <dd>
                       <bdi>{view.pluginTaskMeta.assignee}</bdi>
                     </dd>
@@ -465,7 +488,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                 )}
                 {view.pluginTaskMeta.dueAt && (
                   <>
-                    <dt>截止时间</dt>
+                    <dt>{t("dr.field.dueAt")}</dt>
                     <dd>
                       <bdi dir="ltr">{view.pluginTaskMeta.dueAt}</bdi>
                     </dd>
@@ -473,7 +496,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                 )}
                 {view.pluginTaskMeta.listName && (
                   <>
-                    <dt>任务清单</dt>
+                    <dt>{t("dr.plugin.taskList")}</dt>
                     <dd>
                       <bdi>{view.pluginTaskMeta.listName}</bdi>
                     </dd>
@@ -483,13 +506,13 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
             )}
             {outbound && (
               <>
-                <dt>{pluginChannel ? "关联事项" : "主题"}</dt>
+                <dt>{pluginChannel ? t("dr.plugin.linkedMatter") : t("dr.field.subject")}</dt>
                 <dd>
                   <bdi>{view.subject}</bdi>
                 </dd>
                 {view.thread && (
                   <>
-                    <dt>原线程</dt>
+                    <dt>{t("dr.mail.originThread")}</dt>
                     <dd className="lc-delivery-thread">
                       <bdi dir="ltr">{view.thread}</bdi>
                     </dd>
@@ -505,12 +528,12 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
         role="group"
         aria-label={
           isCalendarWrite
-            ? "日程详情"
+            ? t("dr.cal.eventDetail")
             : pluginChannel
-              ? view.pluginActionLabel || "通道发送内容"
+              ? view.pluginActionLabel || t("dr.plugin.channelContent")
               : outbound
-                ? "回复正文"
-                : "文件修改对比"
+                ? t("dr.mail.replyBody")
+                : t("dr.file.diffAria")
         }
       >
         {split < 0 ? (
@@ -526,16 +549,46 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
   );
 }
 
+const STATUS_KEYS: Record<DeliveryStatus, I18nKey> = {
+  authorized: "dr.status.authorized",
+  attempting: "dr.status.attempting",
+  accepted: "dr.status.accepted",
+  verified: "dr.status.verified",
+  unknown: "dr.status.unknown",
+  rejected: "dr.status.rejected",
+  expired: "dr.status.expired",
+  revoked: "dr.status.revoked",
+  changed: "dr.status.changed",
+};
+
 export const statuses: Record<DeliveryStatus, string> = {
-  authorized: "已授权，等待执行",
-  attempting: "正在执行",
-  accepted: "已受理",
-  verified: "已核验",
-  unknown: "结果未知",
-  rejected: "未获接受",
-  expired: "授权已过期",
-  revoked: "已撤回",
-  changed: "复核未通过",
+  get authorized() {
+    return translate(STATUS_KEYS.authorized);
+  },
+  get attempting() {
+    return translate(STATUS_KEYS.attempting);
+  },
+  get accepted() {
+    return translate(STATUS_KEYS.accepted);
+  },
+  get verified() {
+    return translate(STATUS_KEYS.verified);
+  },
+  get unknown() {
+    return translate(STATUS_KEYS.unknown);
+  },
+  get rejected() {
+    return translate(STATUS_KEYS.rejected);
+  },
+  get expired() {
+    return translate(STATUS_KEYS.expired);
+  },
+  get revoked() {
+    return translate(STATUS_KEYS.revoked);
+  },
+  get changed() {
+    return translate(STATUS_KEYS.changed);
+  },
 };
 
 export function ReceiptLine({
@@ -553,6 +606,7 @@ export function ReceiptLine({
   act: (r: DeliveryReceipt) => void;
   open?: (id: string) => void;
 }) {
+  const { t } = useT();
   const mail = r.kind === "draft";
   const matched =
     r.status === "authorized" &&
@@ -565,20 +619,31 @@ export function ReceiptLine({
       : undefined;
   const matchedProposal = p ?? doc.proposals.find((item) => item.id === r.item.proposal);
   const pluginChannel = matchedProposal ? isPluginChannelProposal(doc, matchedProposal) : false;
-  const name = p ? itemLabel(p) : pluginChannel ? "外部通道发送" : mail ? "原邮件回复" : "文件修改";
+  const name = p
+    ? itemLabel(p)
+    : pluginChannel
+      ? t("dr.receipt.channelSend")
+      : mail
+        ? t("dr.receipt.mailReply")
+        : t("dr.receipt.fileEdit");
   const verify = r.readback !== "manual" && canVerify(r.status);
   const canCancel = canRevoke(r.status);
-  const status = statuses[r.status];
-  const detail = r.detail.startsWith(status + "，") ? r.detail.slice(status.length + 1) : r.detail;
+  const status = t(STATUS_KEYS[r.status]);
+  const zhStatus = translate(STATUS_KEYS[r.status], undefined, "zh-CN");
+  const detail = r.detail.startsWith(status + "，")
+    ? r.detail.slice(status.length + 1)
+    : r.detail.startsWith(zhStatus + "，")
+      ? r.detail.slice(zhStatus.length + 1)
+      : r.detail;
   const action = verify
     ? pluginChannel
-      ? "核对发送状态"
+      ? t("dr.receipt.verifyChannel")
       : mail
-        ? "核对已发送"
-        : "核对原文件"
+        ? t("dr.receipt.verifyMail")
+        : t("dr.receipt.verifyFile")
     : r.status === "attempting"
-      ? "尝试撤回"
-      : "撤回授权";
+      ? t("dr.receipt.tryRevoke")
+      : t("dr.receipt.revokeAuth");
   return (
     <div className="lc-delivery-receipt" data-state={r.status}>
       <div className="lc-delivery-result">
@@ -599,17 +664,17 @@ export function ReceiptLine({
           {status}
         </strong>
         {(canCancel || r.pendingSubject) && (
-          <small>
-            {time(r.notBefore)} 至 {time(r.expiresAt)} · 本地时间
-          </small>
+          <small>{t("dr.receipt.windowLocal", { start: time(r.notBefore), end: time(r.expiresAt) })}</small>
         )}
         {r.pendingSubject && (
           <small>
-            仅当「<bdi>{r.pendingSubject}</bdi>」届时仍未交才发送
+            {t("dr.receipt.onlyIfPendingPre")}
+            <bdi>{r.pendingSubject}</bdi>
+            {t("dr.receipt.onlyIfPendingPost")}
           </small>
         )}
         <small>{detail}</small>
-        {r.readback === "manual" && <small>请在原服务核对结果</small>}
+        {r.readback === "manual" && <small>{t("dr.receipt.manualCheck")}</small>}
         {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open} />}
       </div>
       {(verify || canCancel) && (
@@ -622,7 +687,7 @@ export function ReceiptLine({
           onClick={() => act(r)}
         >
           {verify ? <Search size={14} /> : <Undo2 size={14} />}
-          {waiting ? (verify ? "核对中…" : "撤回中…") : action}
+          {waiting ? (verify ? t("dr.receipt.verifying") : t("dr.receipt.revoking")) : action}
         </button>
       )}
     </div>

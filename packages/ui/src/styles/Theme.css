@@ -30,6 +30,8 @@
 @import "./theme/ThemeRightDevWorkbench.css" layer(components);
 @import "./theme/ThemeRightDevWorkbenchPart2.css" layer(components);
 @import "./theme/ThemeCliAgents.css" layer(components);
+@import "./theme/ThemeCascadingSubmenu.css" layer(components);
+@import "./theme/ThemeEnginePicker.css" layer(components);
 @import "./theme/ThemeOfficeEnhancements.css" layer(components);
 @import "./theme/ThemeTodoAndSettings.css" layer(components);
 @import "./theme/ThemeFloatingToast.css" layer(components);
@@ -43,7 +45,6 @@
 @import "./LoomV2.css";
 @import "./theme/ThemeUnifiedDocStage.css" layer(components);
 @import "./theme/ThemeChatWelcomeHero.css" layer(components);
-@import "./theme/ThemeCascadingSubmenu.css" layer(components);
 @import "./ComponentStyles.css";
 @import "./theme/ThemeDisclosure.css";
 @import "./theme/ThemeCapsuleGlide.css";

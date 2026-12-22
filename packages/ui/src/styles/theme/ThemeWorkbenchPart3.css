@@ -85,9 +85,9 @@
 }
 
 .tl-notice[data-severity="error"] {
-  background: var(--danger-soft);
-  border-color: var(--danger-soft);
-  color: var(--danger);
+  background: var(--vl-danger-soft);
+  border-color: var(--vl-danger-soft);
+  color: var(--vl-danger);
 }
 
 .tl-notice-body {
@@ -119,7 +119,7 @@
 }
 
 .tl-compaction-error {
-  color: var(--danger);
+  color: var(--vl-danger);
 }
 
 /* Jump to bottom floating circle (DSH ChatView .toBottom parity) */

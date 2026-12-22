@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -100,7 +101,7 @@ export function useLoomState(params: UseLoomStateParams) {
       setSelectedTodoActionId((prev) => (prev && nonDeleted.some((a) => a.actionId === prev) ? prev : null));
     } catch (e) {
       if (latestLoomRequest.current !== request) return;
-      setLoom2Error(formatIpcError(e, "读取 Loomi 状态失败"));
+      setLoom2Error(formatIpcError(e, t("ah.loom.loadStateFailed")));
       setLoom2Snapshot(null);
       setLoom2Actions([]);
     } finally {
@@ -138,7 +139,7 @@ export function useLoomState(params: UseLoomStateParams) {
         setLoom2Feedback({ tone: report.status === "failed" ? "error" : "info", text: progressText(report) });
       }
     } catch (e) {
-      setLoom2Feedback({ tone: "error", text: formatIpcError(e, "更新失败") });
+      setLoom2Feedback({ tone: "error", text: formatIpcError(e, t("ah.loom.updateFailed")) });
     } finally {
       await refreshLoom2State();
       setLoom2RunningCycle(false);
@@ -243,14 +244,14 @@ export function useLoomState(params: UseLoomStateParams) {
           domainScope,
           text: sourceLabel + "\n" + snippet,
         });
-        if (!saved.ok) throw new Error(saved.error || "未能收集");
+        if (!saved.ok) throw new Error(saved.error || t("ah.loom.captureFailedShort"));
         setSessionToast(
           loom2Snapshot?.options.selection.captures
-            ? "已存入 Loomi 记录，下次更新时归纳"
-            : "已存入 Loomi 记录，尚未在视野中开启读取"
+            ? t("ah.loom.capturedWillDistill")
+            : t("ah.loom.capturedScopeOff")
         );
       } catch (error) {
-        setSessionToast(formatIpcError(error, "收集失败"));
+        setSessionToast(formatIpcError(error, t("ah.loom.captureFailed")));
       }
     },
     [activeProjectId, loom2Snapshot, setSessionToast]
@@ -262,7 +263,7 @@ export function useLoomState(params: UseLoomStateParams) {
         .split(/\r?\n/)
         .map((line) => line.replace(/^#+\s*|^\s*[-*•]\s*|\*\*/g, "").trim())
         .find((line) => line.length > 0);
-      const rawTitle = firstLine || sourceLabel || "对话跟进事项";
+      const rawTitle = firstLine || sourceLabel || t("ah.loom.defaultFollowUpTitle");
       const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
       const notes = snippet.trim().slice(0, 1500);
       try {
@@ -273,9 +274,18 @@ export function useLoomState(params: UseLoomStateParams) {
         });
         await refreshLoom2State();
         setSelectedTodoActionId(created.actionId);
-        setSessionToast(`已转为「${domainScope === "personal" ? "个人" : "工作"}」待办：${title}`);
+        setSessionToast(
+          t("ah.loom.convertedToTodo", {
+            domain: t(domainScope === "personal" ? "ah.personal" : "ah.work"),
+            title,
+          })
+        );
       } catch (err) {
-        setSessionToast(err instanceof Error ? `创建待办失败：${err.message}` : "创建待办失败");
+        setSessionToast(
+          err instanceof Error
+            ? t("ah.loom.createTodoFailedDetail", { detail: err.message })
+            : t("ah.loom.createTodoFailed")
+        );
       }
     },
     [refreshLoom2State, setSessionToast]

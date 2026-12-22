@@ -1,4 +1,4 @@
-import { formatLocaleDateTime, getActiveLocale } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
   LiteCardView,
@@ -11,6 +11,7 @@ import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, 
 import { useEffect, useRef, useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -23,6 +24,7 @@ import {
   DialogTitle,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
+import { Select } from "../primitives/Select.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { Receipt, useDeliveryHistory } from "./AgentDelivery.js";
 import {
@@ -52,7 +54,7 @@ async function copyContent(text: string, okMsg: string) {
     await navigator.clipboard.writeText(text);
     pushFloatingToast(okMsg, { tone: "success" });
   } catch {
-    pushFloatingToast("复制失败，请手动选中复制", { tone: "error" });
+    pushFloatingToast(translate("dr.copyFailed"), { tone: "error" });
   }
 }
 
@@ -69,6 +71,7 @@ export function TableInspector({
   originals: LiteCitation[];
   stale: boolean;
 }) {
+  const { t } = useT();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: string; descending: boolean }>();
   const [editing, setEditing] = useState<EditableTable>();
@@ -107,16 +110,21 @@ export function TableInspector({
               <h2 className={insp.cardTitleLg}>{table.title}</h2>
               <div className={insp.propRow}>
                 <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                  {table.columns.length} 列 × {table.totalRows ?? table.rows.length} 行
+                  {t("dr.insp.tableSize", {
+                    cols: table.columns.length,
+                    rows: table.totalRows ?? table.rows.length,
+                  })}
                 </span>
                 {table.revision !== undefined && (
                   <span className={cardStyles.tag}>
                     v{table.revision}
-                    {table.edited && " · 已编辑"}
+                    {table.edited && t("dr.editedSuffix")}
                   </span>
                 )}
                 {partial && (
-                  <span className={cardStyles.tag}>仅载入 {table.rows.length} 行，无法复制全表</span>
+                  <span className={cardStyles.tag}>
+                    {t("dr.insp.tablePartial", { count: table.rows.length })}
+                  </span>
                 )}
                 {table.sourceLabel && <span className={cardStyles.tag}>{table.sourceLabel}</span>}
               </div>
@@ -124,8 +132,8 @@ export function TableInspector({
           </div>
           <div className={cardStyles.body}>
             <Input
-              aria-label="筛选表格内容"
-              placeholder="筛选表格内容…"
+              aria-label={t("dr.insp.tableFilterAria")}
+              placeholder={t("dr.insp.tableFilterPlaceholder")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -186,10 +194,10 @@ export function TableInspector({
                   size="sm"
                   variant="ghost"
                   disabled={partial}
-                  onClick={() => void copyContent(tableToMarkdown(table), "已复制 Markdown 表格")}
+                  onClick={() => void copyContent(tableToMarkdown(table), t("dr.insp.tableCopied"))}
                 >
                   <Copy size={13} />
-                  复制表格
+                  {t("dr.insp.copyTable")}
                 </Button>
                 {!partial && card && table.revision !== undefined && !stale && card.state === "open" && (
                   <Button
@@ -197,7 +205,7 @@ export function TableInspector({
                     disabled={!!agent.pending}
                     onClick={() => setEditing({ cardId: card.id, table, revision: table.revision! })}
                   >
-                    编辑表格
+                    {t("dr.insp.editTable")}
                   </Button>
                 )}
               </div>
@@ -224,6 +232,7 @@ export function EventInspector({
   originals: LiteCitation[];
   stale: boolean;
 }) {
+  const { t } = useT();
   const client = useVeloomClient();
   const core = client.loom2.core;
   const [preferSuggested, setPreferSuggested] = useState(false);
@@ -298,7 +307,7 @@ export function EventInspector({
         targetCalendarId: nextCalId,
       });
     } catch (e) {
-      setCalError(formatIpcError(e, "绑定目标系统日历失败，请重试。"));
+      setCalError(formatIpcError(e, t("dr.insp.bindCalFailed")));
     } finally {
       setBindingCal(false);
     }
@@ -315,7 +324,7 @@ export function EventInspector({
         revision: event.revision ?? 1,
       });
       if (!(Date.parse(view.expiresAt) > Date.now())) {
-        throw new Error("审阅已过期，请重新核对。");
+        throw new Error(t("dr.err.reviewExpired"));
       }
       setCalReview({
         view,
@@ -333,7 +342,7 @@ export function EventInspector({
         },
       });
     } catch (e) {
-      setCalError(formatIpcError(e, "暂无法审阅系统日历写入，请先在「视野」核实日历权限或改用 .ics 导出。"));
+      setCalError(formatIpcError(e, t("dr.insp.calReviewFailed")));
     } finally {
       setCalBusy(false);
     }
@@ -343,7 +352,7 @@ export function EventInspector({
     if (!calReview || calBusy) return;
     if (!(Date.parse(calReview.view.expiresAt) > Date.now())) {
       setCalReview(null);
-      setCalError("审阅已过期，请重新点击「写入系统日历」核对。");
+      setCalError(t("dr.insp.calReviewExpired"));
       return;
     }
     setCalBusy(true);
@@ -357,21 +366,30 @@ export function EventInspector({
       }
       history.reload();
     } catch (e) {
-      setCalError(formatIpcError(e, "写入系统日历失败，请检查回执，切勿重复写入。"));
+      setCalError(formatIpcError(e, t("dr.insp.calWriteFailed")));
       history.reload();
     } finally {
       setCalBusy(false);
     }
   }
   const rescheduleDraftText = suggested
-    ? `关于「${event.title}」：原时段（${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}）与「${event.conflict?.title ?? "已有日程"}」重叠，建议改期至 ${formatEventSpan(suggested.startAt, suggested.endAt)}，方便确认吗？`
+    ? t("dr.insp.rescheduleDraft", {
+        title: event.title,
+        start: clockFmt.format(event.startAt),
+        end: clockFmt.format(event.endAt),
+        conflictTitle: event.conflict?.title ?? t("dr.insp.existingEvent"),
+        suggestedSpan: formatEventSpan(suggested.startAt, suggested.endAt),
+      })
     : "";
 
   const fillReschedulePrompt = () => {
     if (!suggested) return;
     agent.setMode("chat");
     agent.edit(agent.chatKey, {
-      text: `请帮我起草改期回复，把「${event.title}」改到 ${formatEventSpan(suggested.startAt, suggested.endAt)}`,
+      text: t("dr.insp.reschedulePrompt", {
+        title: event.title,
+        suggestedSpan: formatEventSpan(suggested.startAt, suggested.endAt),
+      }),
     });
     document.getElementById("agent-input")?.focus();
   };
@@ -392,14 +410,16 @@ export function EventInspector({
                     <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
                       <span className={cardStyles.statusDot} />
                       {event.conflict.overlapMinutes
-                        ? `与 1 项日程重叠 ${event.conflict.overlapMinutes} 分钟`
-                        : "存在日程冲突"}
+                        ? t("dr.insp.overlapMinutes", { minutes: event.conflict.overlapMinutes })
+                        : t("dr.insp.hasConflict")}
                     </span>
                   ) : (
-                    <span className={cardStyles.tag}>忙闲待核实</span>
+                    <span className={cardStyles.tag}>{t("dr.insp.busyUnverified")}</span>
                   )}
                   {canWriteMacCalendar && (
-                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>支持写入 macOS 日历</span>
+                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
+                      {t("delivery.calendar.writeBadge")}
+                    </span>
                   )}
                   {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
                 </div>
@@ -407,23 +427,28 @@ export function EventInspector({
             </div>
 
             <div className={cardStyles.body}>
-              <div className={insp.calTimeline} role="group" aria-label="日程时段对照">
+              <div className={insp.calTimeline} role="group" aria-label={t("dr.insp.timelineAria")}>
                 <div className={`${insp.calSlot}${event.conflict ? ` ${insp.calSlotConflict}` : ""}`}>
                   <span className={insp.calSlotTime}>
                     {event.allDay
-                      ? "全天"
+                      ? t("dr.cal.allDay")
                       : `${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}`}
                   </span>
                   <div className={insp.calSlotMain}>
                     <strong>{event.title}</strong>
                     <small>
-                      {[event.location, event.organizer ? `${event.organizer} 发起` : ""]
+                      {[
+                        event.location,
+                        event.organizer ? t("dr.insp.organizedBy", { organizer: event.organizer }) : "",
+                      ]
                         .filter(Boolean)
                         .join(" · ") || formatEventSpan(event.startAt, event.endAt, event.allDay)}
                     </small>
                   </div>
                   {!preferSuggested && (
-                    <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>原时段</span>
+                    <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
+                      {t("dr.insp.originalSlot")}
+                    </span>
                   )}
                 </div>
 
@@ -434,7 +459,7 @@ export function EventInspector({
                     </span>
                     <div className={insp.calSlotMain}>
                       <strong>{event.conflict.title}</strong>
-                      <small>已有日程</small>
+                      <small>{t("dr.insp.existingEvent")}</small>
                     </div>
                   </div>
                 )}
@@ -450,15 +475,15 @@ export function EventInspector({
                       {clockFmt.format(suggested.startAt)}–{clockFmt.format(suggested.endAt)}
                     </span>
                     <div className={insp.calSlotMain}>
-                      <strong>推荐改期时段</strong>
+                      <strong>{t("dr.insp.suggestedSlot")}</strong>
                       <small>
                         {preferSuggested
-                          ? "已选中此空闲时段，改期草稿卡已联动生成"
-                          : suggested.note || "点击选用该空闲时段"}
+                          ? t("dr.insp.slotSelectedHint")
+                          : suggested.note || t("dr.insp.slotSelectHint")}
                       </small>
                     </div>
                     <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
-                      {preferSuggested ? "已选" : "空闲"}
+                      {preferSuggested ? t("dr.insp.selected") : t("dr.insp.free")}
                     </span>
                   </button>
                 )}
@@ -470,28 +495,31 @@ export function EventInspector({
                     checked={includeAttendeeEmails}
                     onChange={(e) => setIncludeAttendeeEmails(e.target.checked)}
                   />{" "}
-                  导出 .ics 时附带已核实参会邮箱（{event.attendeeEmails.length} 个）
+                  {t("dr.insp.includeAttendees", { count: event.attendeeEmails.length })}
                 </label>
               )}
               {canBindCalendar && writableCalendars.length > 0 && (
-                <label className={common.meta}>
-                  <span>写入目标 macOS 日历：</span>
-                  <select
-                    aria-label="选择写入目标 macOS 日历"
+                <label className={common.meta} htmlFor={`target-cal-${event.id}`}>
+                  <span>{t("dr.insp.bindCalLabel")}</span>
+                  <Select
+                    id={`target-cal-${event.id}`}
+                    size="sm"
+                    aria-label={t("dr.insp.bindCalAria")}
                     value={event.targetCalendarId ?? ""}
                     disabled={bindingCal || calBusy || hasBlockingReceipt}
                     onChange={(e) => {
                       if (e.target.value) void handleBindTargetCalendar(e.target.value);
                     }}
                   >
-                    <option value="">暂不绑定（仅导出 .ics）</option>
+                    <option value="">{t("dr.insp.noBindCal")}</option>
                     {writableCalendars.map((feed) => (
                       <option key={feed.id} value={feed.id}>
-                        {feed.name}
-                        {feed.sourceTitle ? `（${feed.sourceTitle}）` : ""}
+                        {feed.sourceTitle
+                          ? t("dr.insp.calOptionWithSource", { name: feed.name, source: feed.sourceTitle })
+                          : feed.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {shownReceipts.map((r) => (
@@ -519,7 +547,7 @@ export function EventInspector({
                     }}
                   >
                     <Download size={13} />
-                    {exportingIcs ? "导出中…" : "导出 .ics"}
+                    {exportingIcs ? t("dr.insp.exporting") : t("dr.insp.exportIcs")}
                   </Button>
                   {canWriteMacCalendar && (
                     <Button
@@ -530,7 +558,7 @@ export function EventInspector({
                       onClick={() => void reviewCalendarWrite()}
                     >
                       <Calendar size={13} />
-                      写入系统日历
+                      {t("delivery.calendar.writeButton")}
                     </Button>
                   )}
                 </div>
@@ -541,7 +569,7 @@ export function EventInspector({
                       variant={preferSuggested ? "primary" : "secondary"}
                       onClick={fillReschedulePrompt}
                     >
-                      提议改至 {clockFmt.format(suggested.startAt)}
+                      {t("dr.insp.proposeMoveTo", { time: clockFmt.format(suggested.startAt) })}
                     </Button>
                   </div>
                 )}
@@ -557,8 +585,8 @@ export function EventInspector({
             >
               <DialogContent className="lc" size="lg">
                 <DialogHeader showClose={!calBusy}>
-                  <DialogTitle>审阅写入 macOS 日历</DialogTitle>
-                  <DialogDescription>仅写入已绑定的个人日历，不向他人发送参会邀请。</DialogDescription>
+                  <DialogTitle>{t("delivery.calendar.writeTitle")}</DialogTitle>
+                  <DialogDescription>{t("dr.insp.calWriteDesc")}</DialogDescription>
                 </DialogHeader>
                 <DialogBody>
                   <ReviewContent entry={calReview} />
@@ -570,10 +598,10 @@ export function EventInspector({
                 </DialogBody>
                 <DialogFooter>
                   <Button disabled={calBusy} onClick={() => setCalReview(null)}>
-                    取消
+                    {t("common.cancel")}
                   </Button>
                   <Button variant="primary" loading={calBusy} onClick={() => void issueCalendarWrite()}>
-                    确认写入…
+                    {t("dr.insp.confirmWrite")}
                   </Button>
                 </DialogFooter>
               </DialogContent>
@@ -583,18 +611,18 @@ export function EventInspector({
           {preferSuggested && suggested && (
             <article
               className={`${cardStyles.card} ${insp.paneCard} ${insp.cardFocused} ${insp.cardSynced}`}
-              aria-label="改期建议草稿"
+              aria-label={t("dr.insp.rescheduleCardAria")}
             >
               <div className={cardStyles.head}>
                 <span className={`${cardStyles.icon} ${cardStyles.toneComm}`}>
                   <Mail size={15} />
                 </span>
                 <div className={cardStyles.headMain}>
-                  <div className={insp.cardTitle}>改期建议消息草稿</div>
+                  <div className={insp.cardTitle}>{t("dr.insp.rescheduleCardTitle")}</div>
                   <div className={cardStyles.metaRow}>
                     <span className={`${cardStyles.tag} ${cardStyles.tagAccent}`}>
-                      <span className={cardStyles.statusDot} />随 {clockFmt.format(suggested.startAt)}{" "}
-                      时段自动编排
+                      <span className={cardStyles.statusDot} />
+                      {t("dr.insp.autoArrangedSlot", { time: clockFmt.format(suggested.startAt) })}
                     </span>
                   </div>
                 </div>
@@ -603,11 +631,11 @@ export function EventInspector({
                 <dl className={cardStyles.kvBox}>
                   {event.organizer && (
                     <>
-                      <dt>发起人</dt>
+                      <dt>{t("dr.insp.organizer")}</dt>
                       <dd>{event.organizer}</dd>
                     </>
                   )}
-                  <dt>建议时段</dt>
+                  <dt>{t("dr.insp.proposedTime")}</dt>
                   <dd>{formatEventSpan(suggested.startAt, suggested.endAt)}</dd>
                 </dl>
                 <div className={insp.draftCopy}>{rescheduleDraftText}</div>
@@ -618,15 +646,15 @@ export function EventInspector({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => void copyContent(rescheduleDraftText, "已复制改期建议")}
+                      onClick={() => void copyContent(rescheduleDraftText, t("dr.insp.rescheduleCopied"))}
                     >
                       <Copy size={13} />
-                      复制消息
+                      {t("dr.insp.copyMessage")}
                     </Button>
                   </div>
                   <div className={insp.footGroup}>
                     <Button size="sm" variant="primary" onClick={fillReschedulePrompt}>
-                      在对话中起草回复
+                      {t("dr.insp.draftInChat")}
                     </Button>
                   </div>
                 </div>
@@ -660,6 +688,7 @@ export function ArtifactInspector({
   project?: { id: string; path: string } | null;
   loomiName?: string;
 }) {
+  const { t } = useT();
   const [htmlMode, setHtmlMode] = useState<"preview" | "code">("preview");
   const [editing, setEditing] = useState<WorkProductEdit>();
   const pinned =
@@ -703,13 +732,13 @@ export function ArtifactInspector({
                 {safeHtml && (
                   <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
                     <span className={cardStyles.statusDot} />
-                    CSP 沙箱隔离
+                    {t("dr.insp.cspSandbox")}
                   </span>
                 )}
                 {pinned && (
                   <span className={cardStyles.tag}>
                     v{pinned.revision}
-                    {artifact.edited && " · 已编辑"}
+                    {artifact.edited && t("dr.editedSuffix")}
                   </span>
                 )}
                 {artifact.meta && artifact.meta !== artifact.title && (
@@ -718,7 +747,7 @@ export function ArtifactInspector({
               </div>
             </div>
             {isHtml && artifact.content && (
-              <div className={insp.deckPills} role="tablist" aria-label="HTML 视图模式">
+              <div className={insp.deckPills} role="tablist" aria-label={t("dr.insp.htmlViewModeAria")}>
                 <button
                   type="button"
                   role="tab"
@@ -726,7 +755,7 @@ export function ArtifactInspector({
                   className={insp.deckPill}
                   onClick={() => setHtmlMode("preview")}
                 >
-                  <span>实时预览</span>
+                  <span>{t("dr.insp.livePreview")}</span>
                 </button>
                 <button
                   type="button"
@@ -735,7 +764,7 @@ export function ArtifactInspector({
                   className={insp.deckPill}
                   onClick={() => setHtmlMode("code")}
                 >
-                  <span>查看源码</span>
+                  <span>{t("dr.insp.viewSource")}</span>
                 </button>
               </div>
             )}
@@ -767,7 +796,9 @@ export function ArtifactInspector({
                 {artifact.branches.map((b, idx) => (
                   <div key={idx} className={cardStyles.mapBranch}>
                     <span>{b.title}</span>
-                    {typeof b.count === "number" && <small>{b.count} 节点</small>}
+                    {typeof b.count === "number" && (
+                      <small>{t("dr.insp.nodeCount", { count: b.count })}</small>
+                    )}
                   </div>
                 ))}
               </div>
@@ -789,12 +820,12 @@ export function ArtifactInspector({
                       onClick={() =>
                         void copyContent(
                           artifact.content || artifact.summary || artifact.title,
-                          isHtml ? "已复制 HTML 源码" : "已复制内容"
+                          isHtml ? t("dr.insp.htmlCopied") : t("dr.insp.contentCopied")
                         )
                       }
                     >
                       <Copy size={13} />
-                      {isHtml ? "复制源码" : "复制内容"}
+                      {isHtml ? t("dr.insp.copySource") : t("dr.insp.copyContent")}
                     </Button>
                   )}
                 </div>
@@ -820,7 +851,7 @@ export function ArtifactInspector({
                           })
                         }
                       >
-                        编辑文档
+                        {t("dr.editDoc")}
                       </Button>
                     )}
                   {artifact.filePath && !stale && (
@@ -832,12 +863,12 @@ export function ArtifactInspector({
                           disabled={!!agent.pending}
                           onClick={() => void agent.run({ op: "saveProduct", ...pinned })}
                         >
-                          另存为
+                          {t("dr.insp.saveAs")}
                         </Button>
                       )}
                       {workbench ? (
                         <Button size="sm" variant="primary" onClick={() => onOpenFile?.(artifact.filePath!)}>
-                          在工作台打开
+                          {t("dr.insp.openInWorkbench")}
                         </Button>
                       ) : pinned && card?.state === "open" ? (
                         <Button
@@ -846,15 +877,15 @@ export function ArtifactInspector({
                           disabled={!!agent.pending}
                           onClick={() => void agent.run({ op: "openProduct", ...pinned })}
                         >
-                          在本机查看
+                          {t("dr.insp.viewLocally")}
                         </Button>
                       ) : (
-                        <span className={common.meta}>请在原项目查看</span>
+                        <span className={common.meta}>{t("dr.insp.viewInOriginProject")}</span>
                       )}
                     </>
                   )}
                   {artifact.filePath && stale && (
-                    <span className={common.meta}>历史版本，仅显示当时的记录</span>
+                    <span className={common.meta}>{t("dr.insp.staleHistoryNote")}</span>
                   )}
                 </div>
               </div>

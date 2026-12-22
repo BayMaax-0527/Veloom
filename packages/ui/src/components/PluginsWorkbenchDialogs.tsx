@@ -1,15 +1,16 @@
-import type React from "react";
-import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Switch from "@radix-ui/react-switch";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   CliProbeResult,
   MarketplaceCatalogResponse,
   MarketplaceSourceConfig,
 } from "../../../shared/src/Types.js";
-import type { InstalledPluginEntry } from "./PluginsSidebar.js";
+import { useT } from "../app/UseLocale.js";
 import { readArgs } from "./PluginPresentation.js";
+import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 import { parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
 
 export interface PluginsWorkbenchDialogsProps {
@@ -53,6 +54,7 @@ export function PluginsWorkbenchDialogs({
   onReloadExtensions,
   onRefreshCatalog,
 }: PluginsWorkbenchDialogsProps) {
+  const { t } = useT();
   const [sourcesList, setSourcesList] = useState<MarketplaceSourceConfig[]>([]);
   const [newSourceName, setNewSourceName] = useState("");
   const [newSourceUrl, setNewSourceUrl] = useState("");
@@ -97,13 +99,13 @@ export function PluginsWorkbenchDialogs({
         url: newSourceUrl.trim(),
       });
       if (!res.ok) {
-        showNotice(res.error || "添加市场源失败", "error");
+        showNotice(res.error || t("pc.dialogs.addSourceFailed"), "error");
         return;
       }
       setSourcesList(res.sources ?? []);
       setNewSourceName("");
       setNewSourceUrl("");
-      showNotice("已添加自定义市场源，正在拉取目录…");
+      showNotice(t("pc.dialogs.addSourceSuccess"));
       await onRefreshCatalog(true);
     } finally {
       setAddingSource(false);
@@ -135,9 +137,9 @@ export function PluginsWorkbenchDialogs({
       setNewMcpArgs("");
       setNewMcpEnv("");
       await onReloadExtensions();
-      showNotice(`已新增 MCP 服务「${cleanName}」。`);
+      showNotice(t("pc.dialogs.addMcpSuccess", { name: cleanName }));
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : "新增 MCP 服务失败", "error");
+      showNotice(error instanceof Error ? error.message : t("pc.dialogs.addMcpFailed"), "error");
     }
   }
 
@@ -149,11 +151,11 @@ export function PluginsWorkbenchDialogs({
         name: newCliName.trim(),
         command: newCliCommand.trim(),
         versionArgs: readArgs(newCliVersionArgs),
-        description: newCliDesc.trim() || `本机 CLI 工具（${newCliCommand.trim()}）`,
+        description: newCliDesc.trim() || t("pc.dialogs.cliDefaultDesc", { command: newCliCommand.trim() }),
         instructions: newCliInstructions.trim() || undefined,
       });
       if (!res.ok) {
-        showNotice(res.error || "登记本机 CLI 失败", "error");
+        showNotice(res.error || t("pc.dialogs.addCliFailed"), "error");
         return;
       }
       const createdName = newCliName.trim();
@@ -165,9 +167,9 @@ export function PluginsWorkbenchDialogs({
       setNewCliInstructions("");
       setNewCliProbe(null);
       await onReloadExtensions();
-      showNotice(`已登记本机 CLI 插件「${createdName}」。`);
+      showNotice(t("pc.dialogs.addCliSuccess", { name: createdName }));
     } catch (error) {
-      showNotice(error instanceof Error ? error.message : "登记本机 CLI 失败", "error");
+      showNotice(error instanceof Error ? error.message : t("pc.dialogs.addCliFailed"), "error");
     }
   }
 
@@ -188,12 +190,14 @@ export function PluginsWorkbenchDialogs({
             onCloseAutoFocus={restoreDialogFocus}
             className="vl-dialog-content vl-mp-dialog vl-plugin-confirm"
           >
-            <Dialog.Title>卸载{uninstallTarget?.displayName}</Dialog.Title>
-            <Dialog.Description>将从本机移除此插件的安装配置。</Dialog.Description>
+            <Dialog.Title>
+              {t("pc.dialogs.uninstallTitle", { name: uninstallTarget?.displayName ?? "" })}
+            </Dialog.Title>
+            <Dialog.Description>{t("pc.dialogs.uninstallDesc")}</Dialog.Description>
             <div className="vl-dialog-footer">
               <Dialog.Close asChild>
                 <button className="vl-mp-secondary-btn" type="button" autoFocus>
-                  取消
+                  {t("common.cancel")}
                 </button>
               </Dialog.Close>
               <button
@@ -206,7 +210,7 @@ export function PluginsWorkbenchDialogs({
                   void runAction(entry.key, () => onConfirmUninstall(entry));
                 }}
               >
-                确认卸载
+                {t("pc.dialogs.uninstallConfirm")}
               </button>
             </div>
           </Dialog.Content>
@@ -218,20 +222,20 @@ export function PluginsWorkbenchDialogs({
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
-              <Dialog.Title>管理插件市场源</Dialog.Title>
+              <Dialog.Title>{t("pc.dialogs.sourcesTitle")}</Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   className="vl-settings-close"
-                  data-tooltip="关闭 (Esc)"
-                  aria-label="关闭"
+                  data-tooltip={t("pc.common.closeEsc")}
+                  aria-label={t("common.close")}
                 >
                   <X size={14} />
                 </button>
               </Dialog.Close>
             </div>
             <Dialog.Description className="vl-mp-dialog-desc">
-              管理内置 Veloom 插件库，并支持添加符合标准格式的自定义 marketplace.json 市场源。
+              {t("pc.dialogs.sourcesDesc")}
             </Dialog.Description>
 
             {notice?.kind === "error" && (
@@ -247,17 +251,29 @@ export function PluginsWorkbenchDialogs({
                     <div className="vl-mp-source-meta">
                       <div className="vl-mp-source-name">
                         <span>{src.name}</span>
-                        {src.builtin && <span className="vl-mp-scope-tag">内置</span>}
-                        {st && !st.available && <span className="vl-mp-scope-tag">本机未安装</span>}
+                        {src.builtin && (
+                          <span className="vl-mp-scope-tag">{t("pc.dialogs.sourceBuiltin")}</span>
+                        )}
+                        {st && !st.available && (
+                          <span className="vl-mp-scope-tag">{t("pc.dialogs.sourceNotInstalled")}</span>
+                        )}
                       </div>
                       <div className="vl-mp-source-sub">
-                        {src.url ? src.url : st ? `已发现 ${st.count} 项` : "通过官方 CLI 自动发现"}
+                        {src.url
+                          ? src.url
+                          : st
+                            ? t("pc.dialogs.sourceDiscoveredCount", { count: st.count })
+                            : t("pc.dialogs.sourceAutoDiscover")}
                       </div>
                     </div>
                     <div className="vl-mp-source-ops">
                       <Switch.Root
-                        title={src.enabled ? `停用 ${src.name}` : `启用 ${src.name}`}
-                        aria-label={`启用 ${src.name}`}
+                        title={
+                          src.enabled
+                            ? t("pc.dialogs.disableSource", { name: src.name })
+                            : t("pc.dialogs.enableSource", { name: src.name })
+                        }
+                        aria-label={t("pc.dialogs.enableSource", { name: src.name })}
                         disabled={busyKeys.has("sources") || addingSource}
                         className="vl-switch"
                         checked={src.enabled}
@@ -278,7 +294,7 @@ export function PluginsWorkbenchDialogs({
                         <button
                           type="button"
                           className="vl-icon-button vl-icon-btn-xs"
-                          title="删除自定义市场源"
+                          title={t("pc.dialogs.deleteSource")}
                           disabled={busyKeys.has("sources") || addingSource}
                           onClick={() =>
                             void runAction("sources", async () => {
@@ -304,19 +320,19 @@ export function PluginsWorkbenchDialogs({
                 void runAction("sources", () => handleAddCustomSource(e));
               }}
             >
-              <h4>添加自定义市场源（marketplace.json）</h4>
+              <h4>{t("pc.dialogs.addSourceHeading")}</h4>
               <div className="vl-detail-config-grid">
                 <input
                   type="text"
                   value={newSourceName}
                   onChange={(e) => setNewSourceName(e.target.value)}
-                  placeholder="显示名称（可选，如团队插件库）"
+                  placeholder={t("pc.dialogs.sourceNamePlaceholder")}
                 />
                 <input
                   type="text"
                   value={newSourceUrl}
                   onChange={(e) => setNewSourceUrl(e.target.value)}
-                  placeholder="https://.../marketplace.json 或本地路径"
+                  placeholder={t("pc.dialogs.sourceUrlPlaceholder")}
                   required
                 />
               </div>
@@ -327,7 +343,7 @@ export function PluginsWorkbenchDialogs({
                   disabled={addingSource || busyKeys.has("sources") || !newSourceUrl.trim()}
                 >
                   {addingSource ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
-                  <span>添加并拉取</span>
+                  <span>{t("pc.dialogs.addAndFetch")}</span>
                 </button>
               </div>
             </form>
@@ -343,21 +359,19 @@ export function PluginsWorkbenchDialogs({
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
-              <Dialog.Title>新增 MCP 服务</Dialog.Title>
+              <Dialog.Title>{t("pc.dialogs.mcpTitle")}</Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   className="vl-settings-close"
-                  data-tooltip="关闭 (Esc)"
-                  aria-label="关闭"
+                  data-tooltip={t("pc.common.closeEsc")}
+                  aria-label={t("common.close")}
                 >
                   <X size={14} />
                 </button>
               </Dialog.Close>
             </div>
-            <Dialog.Description className="vl-mp-dialog-desc">
-              支持标准 Remote MCP (Streamable HTTP) 与本机 Stdio 命令，一次配置全引擎共享。
-            </Dialog.Description>
+            <Dialog.Description className="vl-mp-dialog-desc">{t("pc.dialogs.mcpDesc")}</Dialog.Description>
             {notice?.kind === "error" && (
               <p role="alert" className="vl-detail-test-out err">
                 {notice.text}
@@ -372,23 +386,23 @@ export function PluginsWorkbenchDialogs({
             >
               <div className="vl-detail-config-grid">
                 <label className="vl-field">
-                  <span>服务名称</span>
+                  <span>{t("pc.dialogs.mcpNameLabel")}</span>
                   <input
                     type="text"
                     value={newMcpName}
                     onChange={(e) => setNewMcpName(e.target.value)}
-                    placeholder="如 github / internal-docs"
+                    placeholder={t("pc.dialogs.mcpNamePlaceholder")}
                     required
                   />
                 </label>
                 <label className="vl-field">
-                  <span>传输协议</span>
+                  <span>{t("pc.dialogs.mcpTransportLabel")}</span>
                   <select
                     value={newMcpTransport}
                     onChange={(e) => setNewMcpTransport(e.target.value as "http" | "stdio")}
                   >
                     <option value="http">Remote MCP (HTTP / HTTPS)</option>
-                    <option value="stdio">本机进程 (Stdio)</option>
+                    <option value="stdio">{t("pc.dialogs.mcpTransportStdio")}</option>
                   </select>
                 </label>
               </div>
@@ -405,7 +419,7 @@ export function PluginsWorkbenchDialogs({
                     />
                   </label>
                   <label className="vl-field">
-                    <span>自定义 Header（可选，每行 Header: Value）</span>
+                    <span>{t("pc.dialogs.mcpHeadersLabel")}</span>
                     <textarea
                       rows={2}
                       value={newMcpHeaders}
@@ -417,7 +431,7 @@ export function PluginsWorkbenchDialogs({
               ) : (
                 <>
                   <label className="vl-field">
-                    <span>命令</span>
+                    <span>{t("pc.dialogs.mcpCommandLabel")}</span>
                     <input
                       type="text"
                       value={newMcpCommand}
@@ -427,7 +441,7 @@ export function PluginsWorkbenchDialogs({
                     />
                   </label>
                   <label className="vl-field">
-                    <span>参数（JSON 字符串数组）</span>
+                    <span>{t("pc.mcpAuth.argsLabel")}</span>
                     <input
                       type="text"
                       value={newMcpArgs}
@@ -436,7 +450,7 @@ export function PluginsWorkbenchDialogs({
                     />
                   </label>
                   <label className="vl-field">
-                    <span>环境变量（可选，每行 KEY=VALUE）</span>
+                    <span>{t("pc.dialogs.mcpEnvLabel")}</span>
                     <textarea
                       rows={2}
                       value={newMcpEnv}
@@ -452,10 +466,10 @@ export function PluginsWorkbenchDialogs({
                   className="vl-mp-secondary-btn"
                   onClick={() => onMcpModalOpenChange(false)}
                 >
-                  取消
+                  {t("common.cancel")}
                 </button>
                 <button type="submit" className="vl-mp-primary-btn">
-                  保存并启用
+                  {t("pc.dialogs.saveAndEnable")}
                 </button>
               </div>
             </form>
@@ -471,21 +485,19 @@ export function PluginsWorkbenchDialogs({
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content onCloseAutoFocus={restoreDialogFocus} className="vl-dialog-content vl-mp-dialog">
             <div className="vl-mp-dialog-head">
-              <Dialog.Title>登记本机 CLI 工具插件</Dialog.Title>
+              <Dialog.Title>{t("pc.dialogs.cliTitle")}</Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   className="vl-settings-close"
-                  data-tooltip="关闭 (Esc)"
-                  aria-label="关闭"
+                  data-tooltip={t("pc.common.closeEsc")}
+                  aria-label={t("common.close")}
                 >
                   <X size={14} />
                 </button>
               </Dialog.Close>
             </div>
-            <Dialog.Description className="vl-mp-dialog-desc">
-              把本机已安装的命令行工具（如 gh、gcloud、ffmpeg）封装为标准 Skill 插件，全引擎可用。
-            </Dialog.Description>
+            <Dialog.Description className="vl-mp-dialog-desc">{t("pc.dialogs.cliDesc")}</Dialog.Description>
             {notice?.kind === "error" && (
               <p role="alert" className="vl-detail-test-out err">
                 {notice.text}
@@ -500,17 +512,17 @@ export function PluginsWorkbenchDialogs({
             >
               <div className="vl-detail-config-grid">
                 <label className="vl-field">
-                  <span>插件名称</span>
+                  <span>{t("pc.dialogs.cliNameLabel")}</span>
                   <input
                     type="text"
                     value={newCliName}
                     onChange={(e) => setNewCliName(e.target.value)}
-                    placeholder="如 GitHub CLI"
+                    placeholder={t("pc.dialogs.cliNamePlaceholder")}
                     required
                   />
                 </label>
                 <label className="vl-field">
-                  <span>命令名 / 路径</span>
+                  <span>{t("pc.dialogs.cliCommandLabel")}</span>
                   <div className="vl-field-inline">
                     <input
                       type="text"
@@ -539,7 +551,7 @@ export function PluginsWorkbenchDialogs({
                         })
                       }
                     >
-                      探测
+                      {t("pc.dialogs.probeBtn")}
                     </button>
                   </div>
                 </label>
@@ -547,26 +559,29 @@ export function PluginsWorkbenchDialogs({
               {newCliProbe && (
                 <div className={`vl-detail-test-out ${newCliProbe.installed ? "ok" : "err"}`}>
                   {newCliProbe.installed
-                    ? `已找到：${newCliProbe.cliPath}${newCliProbe.version ? ` (${newCliProbe.version})` : ""}`
-                    : newCliProbe.error || "未找到该命令"}
+                    ? t("pc.cli.found", {
+                        path: newCliProbe.cliPath ?? "",
+                        version: newCliProbe.version ? ` (${newCliProbe.version})` : "",
+                      })
+                    : newCliProbe.error || t("pc.dialogs.cliNotFound")}
                 </div>
               )}
               <label className="vl-field">
-                <span>简介</span>
+                <span>{t("pc.cli.descLabel")}</span>
                 <input
                   type="text"
                   value={newCliDesc}
                   onChange={(e) => setNewCliDesc(e.target.value)}
-                  placeholder="一句话说明这个工具的用途"
+                  placeholder={t("pc.dialogs.cliDescPlaceholder")}
                 />
               </label>
               <label className="vl-field">
-                <span>AI 使用指引（自动生成 SKILL.md）</span>
+                <span>{t("pc.dialogs.cliInstructionsLabel")}</span>
                 <textarea
                   rows={3}
                   value={newCliInstructions}
                   onChange={(e) => setNewCliInstructions(e.target.value)}
-                  placeholder="列出推荐子命令、输出格式与只读/写入边界…"
+                  placeholder={t("pc.dialogs.cliInstructionsPlaceholder")}
                 />
               </label>
               <div className="vl-dialog-footer">
@@ -575,10 +590,10 @@ export function PluginsWorkbenchDialogs({
                   className="vl-mp-secondary-btn"
                   onClick={() => onCliModalOpenChange(false)}
                 >
-                  取消
+                  {t("common.cancel")}
                 </button>
                 <button type="submit" className="vl-mp-primary-btn">
-                  创建插件
+                  {t("pc.dialogs.createPlugin")}
                 </button>
               </div>
             </form>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, Search, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 interface JsonNodeProps {
   name?: string;
@@ -31,6 +32,7 @@ export function JsonTreeNode({
   copiedPath,
   onCopyPath,
 }: JsonNodeProps) {
+  const { t } = useT();
   const isObj = value !== null && typeof value === "object";
   const isArr = Array.isArray(value);
   const [open, setOpen] = useState(depth < defaultOpenDepth);
@@ -69,7 +71,7 @@ export function JsonTreeNode({
         <button
           type="button"
           className="vl-json-copy-path"
-          title={`复制路径 ${path}`}
+          title={t("sf.json.copyPath", { path })}
           onClick={() => onCopyPath(path)}
         >
           {copiedPath === path ? <Check size={11} /> : <Copy size={11} />}
@@ -84,13 +86,13 @@ export function JsonTreeNode({
   const summary = isArr ? `Array(${entries.length})` : `{ ${entries.length} }`;
 
   return (
-    <div className="vl-json-branch">
+    <div>
       <div className="vl-json-row" style={{ paddingInlineStart: depth * 16 + 8 }}>
         <button
           type="button"
           className="vl-json-toggle"
-          title={open ? "折叠节点" : "展开节点"}
-          aria-label={open ? "折叠节点" : "展开节点"}
+          title={open ? t("sf.json.collapseNode") : t("sf.json.expandNode")}
+          aria-label={open ? t("sf.json.collapseNode") : t("sf.json.expandNode")}
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
@@ -106,7 +108,7 @@ export function JsonTreeNode({
         <button
           type="button"
           className="vl-json-copy-path"
-          title={`复制路径 ${path}`}
+          title={t("sf.json.copyPath", { path })}
           onClick={() => onCopyPath(path)}
         >
           {copiedPath === path ? <Check size={11} /> : <Copy size={11} />}
@@ -160,6 +162,7 @@ export function CodeFileEditorJsonTree({
   onCopyPath,
   onSwitchToSource,
 }: CodeFileEditorJsonTreeProps) {
+  const { t } = useT();
   return (
     <div className="vl-json-tree-wrap">
       <div className="vl-json-tree-bar">
@@ -168,30 +171,30 @@ export function CodeFileEditorJsonTree({
           <input
             value={jsonFilter}
             onChange={(e) => onJsonFilterChange(e.target.value)}
-            placeholder="筛选键名或值…"
-            aria-label="筛选 JSON 节点"
+            placeholder={t("sf.json.filterPlaceholder")}
+            aria-label={t("sf.json.filterAria")}
           />
           {jsonFilter && (
             <button
               type="button"
               className="vl-capsule-search-clear"
               onClick={() => onJsonFilterChange("")}
-              title="清除"
-              aria-label="清除"
+              title={t("sf.common.clear")}
+              aria-label={t("sf.common.clear")}
             >
               <X size={12} />
             </button>
           )}
         </div>
         <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onToggleOpenDepth}>
-          <span>{jsonOpenDepth >= 8 ? "全部折叠" : "全部展开"}</span>
+          <span>{jsonOpenDepth >= 8 ? t("sf.json.collapseAll") : t("sf.json.expandAll")}</span>
         </button>
       </div>
       {parsedJson && !parsedJson.ok ? (
         <div className="vl-json-error">
-          <span>JSON 语法错误：{parsedJson.error}</span>
+          <span>{t("sf.json.syntaxError", { error: parsedJson.error })}</span>
           <button type="button" className="btn-primary mm-tool-btn" onClick={onSwitchToSource}>
-            切换到源码修复
+            {t("sf.json.switchToSourceFix")}
           </button>
         </div>
       ) : parsedJson ? (

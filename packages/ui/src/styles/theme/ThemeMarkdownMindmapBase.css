@@ -348,8 +348,8 @@
 }
 
 .draft-diff-old {
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
 }
 
 .draft-diff-new {
@@ -587,5 +587,5 @@
 }
 
 .sched-run-status[data-status="failed"] {
-  color: var(--danger);
+  color: var(--vl-danger);
 }

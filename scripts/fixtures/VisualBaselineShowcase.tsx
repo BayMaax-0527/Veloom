@@ -16,10 +16,16 @@ import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
 import {
   Badge,
   Button,
+  Card,
+  CardBody,
+  CardHeader,
   Icon,
   Input,
   Popover,
   SearchInput,
+  Select,
+  SettingRow,
+  SettingSection,
   Switch,
   Tabs,
   TabsContent,
@@ -27,11 +33,13 @@ import {
   TabsTrigger,
 } from "../../packages/ui/src/primitives/Index.js";
 import { VeloomClientProvider } from "../../packages/ui/src/services/VeloomClient.js";
+import { auditRenderedScene } from "./VisualBaselineAudit.js";
 
 import {
   noop,
   noopAsync,
   sampleCoreState,
+  sampleCoreStateEn,
   samplePrefs,
   sampleProject,
   sampleProvider,
@@ -312,14 +320,19 @@ function SceneTimelineAndRightPane() {
   );
 }
 
+type SettingsShowcaseSection = "general" | "loomi" | "chat" | "security" | "usage" | "data";
+
 function SceneSettingsModal({
   section,
   locale,
 }: {
-  section: "general" | "usage";
+  section: SettingsShowcaseSection;
   locale?: "zh-CN" | "en-US";
 }) {
-  const [cur, setCur] = useState<"general" | "providers">(section === "usage" ? "providers" : "general");
+  const initialSection = section === "usage" ? "providers" : section;
+  const [cur, setCur] = useState<
+    "general" | "loomi" | "chat" | "providers" | "security" | "notifications" | "data"
+  >(initialSection);
   const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
     section === "usage" ? "usage" : "acp"
   );
@@ -330,12 +343,12 @@ function SceneSettingsModal({
         onOpenChange={noop}
         section={cur}
         providersTab={providersTab}
-        onChangeSection={(s) => setCur(s === "providers" ? "providers" : "general")}
+        onChangeSection={setCur}
         onNavigateSection={(s, opts) => {
-          setCur(s === "providers" ? "providers" : "general");
+          setCur(s);
           if (opts?.providersTab) setProvidersTab(opts.providersTab);
         }}
-        loomState={sampleCoreState}
+        loomState={locale === "en-US" ? sampleCoreStateEn : sampleCoreState}
         themePreference="light"
         onChangeThemePreference={noop}
         preferences={locale ? { ...samplePrefs, locale } : samplePrefs}
@@ -349,6 +362,8 @@ function SceneSettingsModal({
 }
 
 function SceneLoomPluginsSchedules() {
+  const { locale } = useT();
+  const isEn = locale === "en-US";
   return (
     <div
       style={{
@@ -364,32 +379,40 @@ function SceneLoomPluginsSchedules() {
       }}
     >
       <div className="lc" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-        <LoomCoverageCard state={sampleCoreState} />
+        <LoomCoverageCard state={isEn ? sampleCoreStateEn : sampleCoreState} />
         <DisclosureNotice
-          body="对外发送前请确认收件范围与脱敏项"
-          risk="含客户联系信息"
+          body={
+            isEn
+              ? "Confirm recipients and redactions before sending externally"
+              : "对外发送前请确认收件范围与脱敏项"
+          }
+          risk={isEn ? "Contains client contact details" : "含客户联系信息"}
           recipient="team@example.test"
         />
         <div className="lc-proposal">
-          <h3>审阅提案</h3>
-          <p>将所有组件暗色补丁迁移至语义 Token 层，保持 0.5px hairline 与 4/8 网格。</p>
+          <h3>{isEn ? "Review Proposal" : "审阅提案"}</h3>
+          <p>
+            {isEn
+              ? "Migrate component dark patches to semantic tokens with 0.5px hairlines and a 4/8px grid."
+              : "将所有组件暗色补丁迁移至语义 Token 层，保持 0.5px hairline 与 4/8 网格。"}
+          </p>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             <Button variant="primary" size="sm">
-              批准并应用
+              {isEn ? "Approve & Apply" : "批准并应用"}
             </Button>
             <Button variant="secondary" size="sm">
-              稍后再看
+              {isEn ? "Review Later" : "稍后再看"}
             </Button>
           </div>
         </div>
         <div className="lb-strip">
-          <strong>今日推进摘要</strong>
-          <span>4 项进行中</span>
+          <strong>{isEn ? "Today's Progress" : "今日推进摘要"}</strong>
+          <span>{isEn ? "4 active items" : "4 项进行中"}</span>
         </div>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-        <div className="vl-mp-section-title">插件市场</div>
+        <div className="vl-mp-section-title">{isEn ? "Plugin Marketplace" : "插件市场"}</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <div
             className="vl-market-card"
@@ -397,13 +420,13 @@ function SceneLoomPluginsSchedules() {
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>GitHub MCP</strong>
-              <Badge tone="accent">官方</Badge>
+              <Badge tone="accent">{isEn ? "Official" : "官方"}</Badge>
             </div>
             <p style={{ margin: "6px 0 10px", fontSize: 12, color: "var(--vl-muted)" }}>
-              管理仓库议题与代码评审
+              {isEn ? "Manage repo issues and code reviews" : "管理仓库议题与代码评审"}
             </p>
             <Button variant="primary" size="sm">
-              安装
+              {isEn ? "Install" : "安装"}
             </Button>
           </div>
           <div
@@ -413,14 +436,14 @@ function SceneLoomPluginsSchedules() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong>Calendar Sync</strong>
               <Badge tone="success" dot>
-                已就绪
+                {isEn ? "Ready" : "已就绪"}
               </Badge>
             </div>
             <p style={{ margin: "6px 0 10px", fontSize: 12, color: "var(--vl-muted)" }}>
-              同步日程冲突与会议提醒
+              {isEn ? "Sync schedule conflicts and meeting alerts" : "同步日程冲突与会议提醒"}
             </p>
             <Button variant="secondary" size="sm">
-              已启用
+              {isEn ? "Enabled" : "已启用"}
             </Button>
           </div>
         </div>
@@ -436,25 +459,29 @@ function SceneLoomPluginsSchedules() {
           }}
         >
           <div>
-            <div className="schedule-detail-title">定时巡检任务</div>
-            <Badge tone="success">运行中</Badge>
+            <div className="schedule-detail-title">{isEn ? "Scheduled Patrol" : "定时巡检任务"}</div>
+            <Badge tone="success">{isEn ? "Running" : "运行中"}</Badge>
           </div>
-          <Switch checked aria-label="定时巡检开关" />
+          <Switch checked aria-label={isEn ? "Scheduled patrol toggle" : "定时巡检开关"} />
         </div>
         <div
           className="cmdk-dialog"
           style={{ position: "relative", transform: "none", inset: "auto", width: "100%" }}
         >
           <div className="cmdk-input-row">
-            <input className="cmdk-input" readOnly value="搜索命令、文件或设置..." />
+            <input
+              className="cmdk-input"
+              readOnly
+              value={isEn ? "Search commands, files, or settings..." : "搜索命令、文件或设置..."}
+            />
           </div>
           <div className="cmdk-list">
             <div className="cmdk-item active">
-              <span>切换深色 / 浅色主题</span>
+              <span>{isEn ? "Switch Dark / Light Theme" : "切换深色 / 浅色主题"}</span>
               <kbd className="cmdk-kbd">⌘K</kbd>
             </div>
             <div className="cmdk-item">
-              <span>打开设置面板</span>
+              <span>{isEn ? "Open Settings" : "打开设置面板"}</span>
               <kbd className="cmdk-kbd">⌘,</kbd>
             </div>
           </div>
@@ -557,6 +584,18 @@ function ScenePrimitivesShowcase() {
           <Input aria-label="常规输入" defaultValue="https://api.example.com/v1" />
           <Input aria-label="错误输入" invalid defaultValue="格式无效的代理地址" />
         </div>
+        <SettingSection title="复合设置行原语" ariaLabel="复合设置行原语">
+          <SettingRow label="首选搜索渠道" description="防挤压弹性布局，超长说明也不会被压成竖条">
+            <Select aria-label="首选搜索渠道" defaultValue="auto">
+              <option value="auto">自动（原生 → 搜索 MCP → 宿主）</option>
+              <option value="host">优先宿主受控搜索源</option>
+            </Select>
+          </SettingRow>
+        </SettingSection>
+        <Card tone="tinted" padding="sm">
+          <CardHeader title="Card 原语" subtitle="统一圆角与发丝描边" />
+          <CardBody>复用语义 Token，亮暗主题自动适配</CardBody>
+        </Card>
         <Tabs defaultValue="u1" variant="compact">
           <TabsList aria-label="紧凑胶囊分段示例">
             <TabsTrigger value="u1">概览</TabsTrigger>
@@ -725,8 +764,15 @@ type SceneId =
   | "timeline_right"
   | "settings_general"
   | "settings_general_en"
+  | "settings_data"
+  | "settings_data_en"
+  | "settings_security_en"
+  | "settings_chat_en"
+  | "settings_loomi_en"
   | "settings_usage"
+  | "settings_usage_en"
   | "loom_plugins"
+  | "loom_plugins_en"
   | "primitives_showcase"
   | "onboarding_step1"
   | "onboarding_step1_en"
@@ -763,8 +809,15 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   timeline_right: [".md-code-block", ".dp-subbar", ".vl-floating-toast"],
   settings_general: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_general_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_data: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_data_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_security_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_chat_en: [".vl-settings-panel", ".vl-settings-active-title"],
+  settings_loomi_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
+  settings_usage_en: [".vl-settings-panel"],
   loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
+  loom_plugins_en: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
   onboarding_step1: [".vl-onboarding-modal"],
   onboarding_step1_en: [".vl-onboarding-modal"],
@@ -802,10 +855,18 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       <SceneTimelineAndRightPane />
     ) : scene === "settings_general" || scene === "settings_general_en" ? (
       <SceneSettingsModal key={scene} section="general" locale={activeLocale} />
-    ) : scene === "settings_usage" ? (
-      <SceneSettingsModal key="usage" section="usage" locale={activeLocale} />
-    ) : scene === "loom_plugins" ? (
-      <SceneLoomPluginsSchedules />
+    ) : scene === "settings_data" || scene === "settings_data_en" ? (
+      <SceneSettingsModal key={scene} section="data" locale={activeLocale} />
+    ) : scene === "settings_security_en" ? (
+      <SceneSettingsModal key={scene} section="security" locale={activeLocale} />
+    ) : scene === "settings_chat_en" ? (
+      <SceneSettingsModal key={scene} section="chat" locale={activeLocale} />
+    ) : scene === "settings_loomi_en" ? (
+      <SceneSettingsModal key={scene} section="loomi" locale={activeLocale} />
+    ) : scene === "settings_usage" || scene === "settings_usage_en" ? (
+      <SceneSettingsModal key={scene} section="usage" locale={activeLocale} />
+    ) : scene === "loom_plugins" || scene === "loom_plugins_en" ? (
+      <SceneLoomPluginsSchedules key={scene} />
     ) : scene.startsWith("onboarding_") ? (
       <SceneOnboarding key={scene} locale={activeLocale} />
     ) : (
@@ -824,105 +885,17 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
     const index = match ? Number(match[1]) - 1 : 0;
     document.querySelectorAll<HTMLButtonElement>(".vl-onboarding-step-pill")[index]?.click();
     await new Promise((r) => setTimeout(r, 120));
+  } else if (scene === "settings_data" || scene === "settings_data_en") {
+    const tabs = document.querySelectorAll<HTMLButtonElement>(".vl-settings-panel [role='tab']");
+    tabs[1]?.click();
+    await new Promise((r) => setTimeout(r, 160));
+    const scrollEl = document.querySelector<HTMLElement>(".vl-settings-body");
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    await new Promise((r) => setTimeout(r, 60));
   }
 
-  const probes = [
-    "[data-veloom-surface]",
-    "[data-chart-type]",
-    "aside [data-veloom-surface]",
-    "[data-loomi-suggestion]",
-    ".vl-window-chrome",
-    ".vl-sidebar-nav-item",
-    ".vl-welcome-card",
-    ".vl-welcome-row-badge.tone-danger",
-    ".vl-welcome-row-badge.tone-accent",
-    ".composer-box",
-    ".composer-send-circle",
-    ".dp-subbar",
-    ".dp-path",
-    ".rp-send-ai-btn",
-    ".md-code-block",
-    ".vl-settings-panel",
-    ".vl-settings-nav-cell",
-    ".vl-settings-active-title",
-    ".lc-coverage",
-    ".lc-proposal",
-    ".cmdk-dialog",
-    ".vl-floating-toast",
-    '[data-testid="primitives-showcase"]',
-    ".vl-onboarding-modal",
-  ];
-
-  const measured: Record<string, unknown> = {};
-  const overflowViolations: string[] = [];
-  for (const sel of probes) {
-    const el = document.querySelector<HTMLElement>(sel);
-    if (!el) continue;
-    const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    const isIntentionalHorizontalScroll = cs.overflowX === "auto" || cs.overflowX === "scroll";
-    const overflowX = !isIntentionalHorizontalScroll && el.scrollWidth > el.clientWidth + 2;
-    if (overflowX) overflowViolations.push(`${sel} (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
-    measured[sel] = {
-      width: Math.round(rect.width * 10) / 10,
-      height: Math.round(rect.height * 10) / 10,
-      fontSize: cs.fontSize,
-      fontWeight: cs.fontWeight,
-      lineHeight: cs.lineHeight,
-      borderRadius: cs.borderRadius,
-      color: cs.color,
-      backgroundColor: cs.backgroundColor,
-      borderTopWidth: cs.borderTopWidth,
-      overflowX,
-    };
-  }
-
-  const strictAllSelectors = [
-    ".vl-settings-nav-label",
-    ".vl-segmented-tab",
-    ".vl-onboarding-step-pill",
-    ".vl-onboarding-seg-tab",
-    ".vl-onboarding-topbar",
-  ];
-  for (const sel of strictAllSelectors) {
-    const nodes = document.querySelectorAll<HTMLElement>(sel);
-    nodes.forEach((el, idx) => {
-      const cs = getComputedStyle(el);
-      if (cs.visibility === "hidden" || cs.display === "none") return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      if (el.scrollWidth > el.clientWidth + 2) {
-        overflowViolations.push(`${sel}[${idx}] (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
-      }
-    });
-  }
-  const onboardingModal = document.querySelector<HTMLElement>(".vl-onboarding-modal");
-  if (onboardingModal) {
-    const mRect = onboardingModal.getBoundingClientRect();
-    onboardingModal
-      .querySelectorAll<HTMLElement>(".vl-onboarding-topbar button, .vl-onboarding-topbar [role='tablist']")
-      .forEach((el, idx) => {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && (r.right > mRect.right + 1 || r.left < mRect.left - 1)) {
-          overflowViolations.push(
-            `.vl-onboarding-topbar child[${idx}] clipped outside modal (${Math.round(r.right)} > ${Math.round(mRect.right)})`
-          );
-        }
-      });
-  }
-
-  const missingProbes = SCENE_REQUIRED_PROBES[scene].filter((sel) => {
-    const el = document.querySelector<HTMLElement>(sel);
-    if (!el) return true;
-    const rect = el.getBoundingClientRect();
-    return rect.width <= 0 || rect.height <= 0;
-  });
-
-  const viewportOverflowX = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
-  return {
-    viewportOverflowX,
-    overflowViolations,
-    missingProbes,
-    probes: measured,
-  };
+  return auditRenderedScene({
+    requiredProbes: SCENE_REQUIRED_PROBES[scene],
+    checkResidualCjk: activeLocale === "en-US",
+  }) as unknown as Record<string, unknown>;
 };

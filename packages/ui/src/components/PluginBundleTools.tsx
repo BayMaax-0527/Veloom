@@ -1,8 +1,10 @@
-import { getVeloomClient } from "../services/VeloomClient.js";
 import { useState } from "react";
 import type { McpServerConfig, McpTestResult } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 
 export function BundleService({ server, enabled }: { server: McpServerConfig; enabled: boolean }) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<McpTestResult | null>(null);
   const [error, setError] = useState("");
@@ -27,13 +29,15 @@ export function BundleService({ server, enabled }: { server: McpServerConfig; en
             }
           }}
         >
-          {busy ? "测试中…" : "测试连接"}
+          {busy ? t("pc.common.testing") : t("pc.common.testConnection")}
         </button>
       </div>
       {(result || error) && (
         <p role="status">
           {error ||
-            (result?.ok ? `已连通 · ${result.tools.length} 个工具 · ${result.latencyMs} ms` : result?.error)}
+            (result?.ok
+              ? t("pc.bundle.connected", { count: result.tools.length, latencyMs: result.latencyMs })
+              : result?.error)}
         </p>
       )}
     </div>

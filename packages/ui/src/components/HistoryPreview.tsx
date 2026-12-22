@@ -1,20 +1,22 @@
 import { useState, useEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { HistoryPreviewEvent } from "@veloom/shared/Types.js";
-import { useLocale } from "../app/UseLocale.js";
+import { useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./HistoryPreview.module.css";
 
 export function HistoryPreview() {
   const [queue, setQueue] = useState<HistoryPreviewEvent[]>([]);
-  useEffect(
-    () =>
-      window.veloom.chat.onEvent((event) => {
-        if (event.type === "history_preview") setQueue((q) => [...q, event]);
-        if (event.type === "permission_resolved")
-          setQueue((q) => q.filter((item) => item.requestId !== event.requestId));
-      }),
-    []
-  );
+  useEffect(() => {
+    const client = tryGetVeloomClient();
+    if (!client?.chat?.onEvent) return;
+    return client.chat.onEvent((event) => {
+      if (event.type === "history_preview") setQueue((q) => [...q, event]);
+      if (event.type === "permission_resolved")
+        setQueue((q) => q.filter((item) => item.requestId !== event.requestId));
+      if (event.type === "app_state_restored") setQueue([]);
+    });
+  }, []);
   const item = queue[0];
   return item ? (
     <Handoff
@@ -25,7 +27,7 @@ export function HistoryPreview() {
   ) : null;
 }
 function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => void }) {
-  const en = useLocale().startsWith("en");
+  const { t } = useT();
   const [mode, select] = useState<"full" | "summary" | "independent">(
     !item.full
       ? "independent"
@@ -36,24 +38,32 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
           : "independent"
   );
   const [selected, setSelected] = useState<string[]>([]);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const pending = useRef(false);
   const answer = async (allow: boolean) => {
     if (pending.current) return;
     pending.current = true;
+    setSubmitFailed(false);
     try {
-      await window.veloom.chat.respondPermission(
+      const res = await tryGetVeloomClient()?.chat?.respondPermission(
         item.requestId,
         allow ? JSON.stringify({ mode, selected }) : null
       );
+      if (res && res.ok === false) {
+        setSubmitFailed(true);
+        return;
+      }
       dismiss();
+    } catch {
+      setSubmitFailed(true);
     } finally {
       pending.current = false;
     }
   };
   const options = [
-    ["full", en ? "Full text" : "完整正文", item.full],
-    ["summary", en ? "Local excerpt" : "本机摘录", item.summary],
-    ["independent", en ? "Start fresh" : "独立开始", ""],
+    ["full", t("cm.handoff.modeFull"), item.full],
+    ["summary", t("cm.handoff.modeSummary"), item.summary],
+    ["independent", t("cm.handoff.modeIndependent"), ""],
   ] as const;
   return (
     <Dialog.Root
@@ -66,92 +76,87 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
         <Dialog.Overlay className="vl-dialog-overlay" />
         <Dialog.Content className={"vl-dialog-content " + styles.panel}>
           <Dialog.Title className="vl-dialog-title">
-            {item.retryText !== undefined
-              ? en
-                ? "Review before resending"
-                : "确认重新发送的内容"
-              : en
-                ? "Choose what to share"
-                : "要带入哪些对话记录？"}
+            {item.retryText !== undefined ? t("cm.handoff.titleResend") : t("cm.handoff.titleShare")}
           </Dialog.Title>
           <Dialog.Description className="vl-dialog-desc">
+            {item.projectName || item.sessionTitle ? (
+              <>
+                <strong>{[item.projectName, item.sessionTitle].filter(Boolean).join(" · ")}</strong>
+                {" — "}
+              </>
+            ) : null}
             {item.source} → <strong>{item.target}</strong>
           </Dialog.Description>
           <div className={styles.scroll}>
             {item.full && (
-              <fieldset className={styles.modes}>
-                <legend>{en ? "History to share" : "要发送的历史"}</legend>
-                {options.map(([key, label, value]) => (
-                  <label key={key}>
-                    <input
-                      type="radio"
-                      name="history"
-                      checked={mode === key}
-                      disabled={value.length > item.limit}
-                      onChange={() => select(key)}
-                    />
-                    {label}
-                    {value.length > item.limit ? (en ? " (too long)" : "（超限）") : ""}
-                  </label>
-                ))}
+              <fieldset className={styles.group}>
+                <legend className={styles.legend}>{t("cm.handoff.historyLegend")}</legend>
+                <div className={styles.modes}>
+                  {options.map(([key, label, value]) => (
+                    <label key={key} className={styles.modeOption}>
+                      <input
+                        type="radio"
+                        name="history"
+                        checked={mode === key}
+                        disabled={value.length > item.limit}
+                        onChange={() => select(key)}
+                      />
+                      <span>
+                        {label}
+                        {value.length > item.limit ? t("cm.handoff.tooLongSuffix") : ""}
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </fieldset>
             )}
             {mode === "independent" ? (
-              <p>
-                {en
-                  ? "Earlier messages stay here. Future turns start from this message."
-                  : "原记录留在当前对话，后续从本条消息开始。"}
-              </p>
+              <p className={styles.note}>{t("cm.handoff.independentNote")}</p>
             ) : (
               <pre className={styles.preview}>{item[mode]}</pre>
             )}
             {item.retryText !== undefined && (
               <>
-                <strong>{en ? "Resending this question" : "本次重新发送的问题"}</strong>
+                <span className={styles.sectionTitle}>{t("cm.handoff.resendingQuestion")}</span>
                 <pre className={styles.preview}>{item.retryText}</pre>
               </>
             )}
             {!!item.current.length && (
-              <p>
-                {en ? "Sending now" : "本轮随消息发送"} · {item.current.join("、")}
+              <p className={styles.note}>
+                {t("cm.handoff.sendingNow", { items: item.current.join(t("cm.common.listSep")) })}
               </p>
             )}
             {item.materials.length > 0 && (
-              <fieldset>
-                <legend>
-                  {en
-                    ? "Past attachments · select unavailable items again in the composer"
-                    : "历史附件 · 灰色项目需在输入框重新添加"}
-                </legend>
-                {item.materials.map((a) => (
-                  <label key={a.id}>
-                    <input
-                      type="checkbox"
-                      disabled={!a.selectable || mode !== "full"}
-                      checked={mode === "full" && selected.includes(a.id)}
-                      onChange={(e) =>
-                        setSelected(
-                          e.target.checked ? [...selected, a.id] : selected.filter((id) => id !== a.id)
-                        )
-                      }
-                    />
-                    {a.name}
-                  </label>
-                ))}
+              <fieldset className={styles.group}>
+                <legend className={styles.legend}>{t("cm.handoff.pastAttachmentsLegend")}</legend>
+                <div className={styles.materialList}>
+                  {item.materials.map((a) => (
+                    <label key={a.id} className={styles.materialItem}>
+                      <input
+                        type="checkbox"
+                        disabled={!a.selectable || mode !== "full"}
+                        checked={mode === "full" && selected.includes(a.id)}
+                        onChange={(e) =>
+                          setSelected(
+                            e.target.checked ? [...selected, a.id] : selected.filter((id) => id !== a.id)
+                          )
+                        }
+                      />
+                      <span>{a.name}</span>
+                    </label>
+                  ))}
+                </div>
               </fieldset>
             )}
-            <p>
-              {en
-                ? "Messages may contain quotes or file names. Tool permissions are separate."
-                : "正文可能包含引用和文件名。工具权限需要另行审批。"}
-            </p>
+            {submitFailed && <p className={styles.note}>{t("ah.sendFailed")}</p>}
+            <p className={styles.note}>{t("cm.handoff.footerNote")}</p>
           </div>
           <div className="vl-dialog-footer">
             <button type="button" className="vl-modal-text-btn" onClick={() => void answer(false)}>
-              {en ? "Cancel" : "取消"}
+              {t("common.cancel")}
             </button>
-            <button type="button" className="vl-modal-pill-btn" onClick={() => void answer(true)}>
-              {en ? "Send" : "确认发送"}
+            <button type="button" className="vl-modal-pill-btn is-primary" onClick={() => void answer(true)}>
+              {t("cm.handoff.confirmSend")}
             </button>
           </div>
         </Dialog.Content>

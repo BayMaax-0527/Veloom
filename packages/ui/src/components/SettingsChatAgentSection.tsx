@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import type {
   ApiProviderProfile,
@@ -16,19 +17,10 @@ import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
 import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
-const INSTRUCTION_PRESETS: ReadonlyArray<{ label: string; text: string }> = [
-  {
-    label: "办公精炼汇报",
-    text: "回复始终使用简体中文，结论先行、要点分条呈现；涉及文档或方案输出时优先给出可执行步骤、责任人与风险提示，避免冗余客套。",
-  },
-  {
-    label: "严谨研发协作",
-    text: "修改代码或脚本前先说明改动范围与潜在影响；命令与路径保持准确，优先复用现有工具与约定，不引入多余依赖。",
-  },
-  {
-    label: "双语商务沟通",
-    text: "默认使用简体中文沟通；如遇英文邮件、合同或技术文档，先给出中文核心摘要，再保留关键英文原文术语。",
-  },
+const INSTRUCTION_PRESET_SPECS: ReadonlyArray<{ id: string; labelKey: I18nKey; textKey: I18nKey }> = [
+  { id: "office", labelKey: "sc.chat.presetOfficeLabel", textKey: "sc.chat.presetOfficeText" },
+  { id: "dev", labelKey: "sc.chat.presetDevLabel", textKey: "sc.chat.presetDevText" },
+  { id: "bilingual", labelKey: "sc.chat.presetBilingualLabel", textKey: "sc.chat.presetBilingualText" },
 ];
 
 interface SettingsChatAgentSectionProps {
@@ -126,18 +118,25 @@ export function SettingsChatAgentSection({
   });
 
   const enabledApiProfiles = apiProfiles.filter((p) => p.enabled);
-  const matchedPreset = INSTRUCTION_PRESETS.find((p) => p.text === instructions.trim());
+  const instructionPresets = INSTRUCTION_PRESET_SPECS.map((spec) => ({
+    id: spec.id,
+    label: t(spec.labelKey),
+    text: t(spec.textKey),
+  }));
+  const matchedPreset = instructionPresets.find((p) => p.text === instructions.trim());
   const instructionSummary = instructions.trim()
     ? matchedPreset
-      ? `当前模板：${matchedPreset.label}（${instructions.length} 字）`
-      : `自定义指令（${instructions.length} 字）`
-    : "未设置，点击展开套用模板或自定义回答风格";
+      ? t("sc.chat.instSummaryPreset", { label: matchedPreset.label, count: instructions.length })
+      : t("sc.chat.instSummaryCustom", { count: instructions.length })
+    : t("sc.chat.instSummaryEmpty");
 
-  const advancedSummary = `${
-    agent.autoCompactEnabled
-      ? `满 ${agent.autoCompactThresholdPercent}% 自动压缩 · 保留近 ${agent.autoCompactKeepRecentMessages} 条`
-      : "已关闭自动压缩"
-  } · 单轮最多 ${agent.maxToolRounds} 步`;
+  const advancedSummary = agent.autoCompactEnabled
+    ? t("sc.chat.advSummaryOn", {
+        pct: agent.autoCompactThresholdPercent,
+        keep: agent.autoCompactKeepRecentMessages,
+        rounds: agent.maxToolRounds,
+      })
+    : t("sc.chat.advSummaryOff", { rounds: agent.maxToolRounds });
 
   return (
     <div className="vl-settings-stack">
@@ -160,15 +159,15 @@ export function SettingsChatAgentSection({
           {readyProviders.length === 0 && onOpenProviders && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">尚未就绪任何模型服务</div>
-                <p>请先在「模型与用量」登录本机 CLI (ACP) 或添加直连 API 通道。</p>
+                <div className="vl-setting-label">{t("sc.chat.noReadyTitle")}</div>
+                <p>{t("sc.chat.noReadyDesc")}</p>
               </div>
               <button
                 type="button"
                 className="vl-modal-pill-btn is-primary"
                 onClick={() => onOpenProviders("api")}
               >
-                <span>前往配置</span>
+                <span>{t("sc.chat.goConfigure")}</span>
               </button>
             </div>
           )}
@@ -176,7 +175,7 @@ export function SettingsChatAgentSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.chat.defaultEngineLabel")}</div>
-              <p>新建会话与定时任务默认使用，可在输入框随时切换</p>
+              <p>{t("sc.chat.defaultEngineDesc")}</p>
             </div>
             <select
               className="text-input vl-settings-select"
@@ -191,17 +190,24 @@ export function SettingsChatAgentSection({
                 });
               }}
             >
-              <option value="">自动选择首个就绪引擎</option>
+              <option value="">{t("sc.chat.autoFirstReady")}</option>
               {preferences.defaultProviderId &&
                 !visibleProviders.some((p) => p.id === preferences.defaultProviderId) && (
                   <option value={preferences.defaultProviderId} disabled>
-                    {preferences.defaultProviderId} · 不可用
+                    {t("sc.chat.providerUnavailable", { id: preferences.defaultProviderId })}
                   </option>
                 )}
               {visibleProviders.map((p) => (
                 <option key={p.id} value={p.id} disabled={!p.ready}>
-                  {p.label}（{p.kind === "api" ? "直连 API" : p.vendor}）
-                  {p.credentialsUnavailable ? " · 待补密钥" : p.ready ? "" : " · 未就绪"}
+                  {t("sc.chat.providerOption", {
+                    label: p.label,
+                    kind: p.kind === "api" ? t("sc.chat.directApi") : p.vendor,
+                    status: p.credentialsUnavailable
+                      ? t("sc.chat.statusMissingKey")
+                      : p.ready
+                        ? ""
+                        : t("sc.chat.statusNotReady"),
+                  })}
                 </option>
               ))}
             </select>
@@ -212,16 +218,16 @@ export function SettingsChatAgentSection({
               <div className="vl-setting-label">{t("settings.chat.defaultModelLabel")}</div>
               <p>
                 {loadingDefaultCfg
-                  ? "正在读取该引擎可用模型列表…"
-                  : defaultProviderCfg?.models.length
-                    ? `当前引擎已发现 ${defaultProviderCfg.models.length} 个可用模型`
-                    : "将跟随目标引擎的默认模型"}
+                  ? t("sc.chat.loadingModels")
+                  : defaultProviderCfg?.models?.length
+                    ? t("sc.chat.foundModels", { count: defaultProviderCfg.models.length })
+                    : t("sc.chat.followEngineDefault")}
               </p>
             </div>
             <select
               className="text-input vl-settings-select"
               aria-label={t("settings.chat.defaultModelLabel")}
-              disabled={loadingDefaultCfg || !defaultProviderCfg?.models.length}
+              disabled={loadingDefaultCfg || !defaultProviderCfg?.models?.length}
               value={preferences.defaultModelId ?? ""}
               onChange={(e) => {
                 const nextModelId = e.target.value || null;
@@ -239,13 +245,15 @@ export function SettingsChatAgentSection({
             >
               <option value="">
                 {defaultProviderCfg?.currentModelId
-                  ? `跟随引擎 · ${defaultProviderCfg.currentModelId}`
-                  : "使用引擎默认模型"}
+                  ? t("sc.chat.followEngineCurrent", { model: defaultProviderCfg.currentModelId })
+                  : t("sc.chat.useEngineDefault")}
               </option>
               {preferences.defaultModelId &&
-                !defaultProviderCfg?.models.some((m) => m.value === preferences.defaultModelId) && (
+                !defaultProviderCfg?.models?.some((m) => m.value === preferences.defaultModelId) && (
                   <option value={preferences.defaultModelId} disabled>
-                    {preferences.defaultModelId} · {loadingDefaultCfg ? "读取中" : "未在列表中"}
+                    {loadingDefaultCfg
+                      ? t("sc.chat.modelLoading", { id: preferences.defaultModelId })
+                      : t("sc.chat.modelUnlisted", { id: preferences.defaultModelId })}
                   </option>
                 )}
               {(defaultProviderCfg?.models ?? []).map((m) => (
@@ -267,7 +275,7 @@ export function SettingsChatAgentSection({
                 value={preferences.defaultThoughtLevel ?? ""}
                 onChange={(e) => void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })}
               >
-                <option value="">使用引擎默认档位</option>
+                <option value="">{t("sc.chat.useDefaultThought")}</option>
                 {defaultThoughtLevels.map((lvl) => (
                   <option key={lvl.value} value={lvl.value}>
                     {lvl.name}
@@ -279,16 +287,12 @@ export function SettingsChatAgentSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">Codex 临时会话</div>
-              <p>
-                保留 Veloom 本地记录。仅启用已验证的 Codex CLI
-                0.172.0，无法确认隔离时停止连接。关闭后或使用其他 CLI
-                时，会话可能出现在原客户端。授权模式在对话模型菜单中选择。
-              </p>
+              <div className="vl-setting-label">{t("sc.chat.codexIsolationLabel")}</div>
+              <p>{t("sc.chat.codexIsolationDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="Codex 临时会话"
+              aria-label={t("sc.chat.codexIsolationLabel")}
               checked={preferences.codexSessionIsolation !== false}
               onCheckedChange={(codexSessionIsolation) => void onUpdatePreferences({ codexSessionIsolation })}
             >
@@ -305,17 +309,17 @@ export function SettingsChatAgentSection({
             </summary>
             <div className="vl-disclosure-body vl-disclosure-stack">
               <div className="vl-settings-preset-chips">
-                {INSTRUCTION_PRESETS.map((preset) => {
+                {instructionPresets.map((preset) => {
                   const isActive = instructions.trim() === preset.text;
                   return (
                     <button
-                      key={preset.label}
+                      key={preset.id}
                       type="button"
                       className={`vl-modal-pill-btn${isActive ? " is-active" : ""}`}
                       onClick={() => {
                         setInstructions(preset.text);
                         void onUpdatePreferences({ agent: { customInstructions: preset.text } });
-                        onNotice?.(`已套用「${preset.label}」全局指令模板`);
+                        onNotice?.(t("sc.chat.presetAppliedNotice", { label: preset.label }));
                       }}
                     >
                       {preset.label}
@@ -329,26 +333,26 @@ export function SettingsChatAgentSection({
                     onClick={() => {
                       setInstructions("");
                       void onUpdatePreferences({ agent: { customInstructions: "" } });
-                      onNotice?.("已清空全局自定义指令");
+                      onNotice?.(t("sc.chat.instClearedNotice"));
                     }}
                   >
                     <RotateCcw size={12} />
-                    <span>清空</span>
+                    <span>{t("sc.chat.clear")}</span>
                   </button>
                 )}
               </div>
               <textarea
                 className="text-input vl-settings-textarea"
                 rows={4}
-                aria-label="全局自定义指令"
-                placeholder="例如：默认使用简体中文、结论先行；生成周报和方案时按「背景 / 结论 / 行动项」结构输出…"
+                aria-label={t("settings.chat.instructionsLabel")}
+                placeholder={t("sc.chat.instPlaceholder")}
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
                 onBlur={() => void flushInstructions()}
               />
               <div className="vl-settings-inline-hint">
-                <span>{instructions.length} / 6000 字</span>
-                <span>{instructionsDirty ? "自动保存中…" : "已自动保存"}</span>
+                <span>{t("sc.chat.instCharCount", { count: instructions.length })}</span>
+                <span>{instructionsDirty ? t("sc.chat.autoSaving") : t("sc.chat.autoSaved")}</span>
               </div>
             </div>
           </details>
@@ -379,18 +383,18 @@ export function SettingsChatAgentSection({
                 <span className="vl-setting-label">{t("settings.chat.contextLabel")}</span>
                 <span className="vl-disclosure-summary-sub">{advancedSummary}</span>
               </div>
-              <span className="pill-tag">高级</span>
+              <span className="pill-tag">{t("sc.chat.advancedBadge")}</span>
               <ChevronRight size={14} />
             </summary>
             <div className="vl-disclosure-rows">
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">自动上下文压缩</div>
-                  <p>当单次会话的上下文占用达到阈值后，自动浓缩早期轮次并保留最近消息</p>
+                  <div className="vl-setting-label">{t("sc.chat.autoCompactLabel")}</div>
+                  <p>{t("sc.chat.autoCompactDesc")}</p>
                 </div>
                 <Switch.Root
                   className="switch-root"
-                  aria-label="自动上下文压缩"
+                  aria-label={t("sc.chat.autoCompactLabel")}
                   checked={agent.autoCompactEnabled}
                   onCheckedChange={(checked) =>
                     void onUpdatePreferences({ agent: { autoCompactEnabled: checked } })
@@ -404,10 +408,14 @@ export function SettingsChatAgentSection({
                 <>
                   <div className="vl-settings-row">
                     <div>
-                      <div className="vl-setting-label">自动压缩触发阈值</div>
-                      <p>上下文占用达到该比例时在当前轮完成后浓缩</p>
+                      <div className="vl-setting-label">{t("sc.chat.compactThresholdLabel")}</div>
+                      <p>{t("sc.chat.compactThresholdDesc")}</p>
                     </div>
-                    <div className="vl-segmented" role="tablist" aria-label="自动压缩触发阈值">
+                    <div
+                      className="vl-segmented"
+                      role="tablist"
+                      aria-label={t("sc.chat.compactThresholdLabel")}
+                    >
                       {[65, 75, 80, 90].map((pct) => (
                         <button
                           key={pct}
@@ -427,10 +435,10 @@ export function SettingsChatAgentSection({
 
                   <div className="vl-settings-row">
                     <div>
-                      <div className="vl-setting-label">压缩后保留最近消息条数</div>
-                      <p>保留近期轮次细节同时释放早期上下文</p>
+                      <div className="vl-setting-label">{t("sc.chat.keepRecentLabel")}</div>
+                      <p>{t("sc.chat.keepRecentDesc")}</p>
                     </div>
-                    <div className="vl-segmented" role="tablist" aria-label="保留最近消息条数">
+                    <div className="vl-segmented" role="tablist" aria-label={t("sc.chat.keepRecentAria")}>
                       {[4, 6, 8, 12].map((count) => (
                         <button
                           key={count}
@@ -442,7 +450,7 @@ export function SettingsChatAgentSection({
                             void onUpdatePreferences({ agent: { autoCompactKeepRecentMessages: count } })
                           }
                         >
-                          <span>{count} 条</span>
+                          <span>{t("sc.chat.messageCount", { count })}</span>
                         </button>
                       ))}
                     </div>
@@ -452,16 +460,17 @@ export function SettingsChatAgentSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">对话摘要与上下文压缩专用模型</div>
+                  <div className="vl-setting-label">{t("sc.chat.summaryModelLabel")}</div>
                   <p>
-                    自动压缩和 <code>/compact</code> 使用当前对话模型。CLI
-                    使用当前登录。指定的模型与当前对话不符时保留原文。
+                    {t("sc.chat.summaryModelDescBefore")}
+                    <code>/compact</code>
+                    {t("sc.chat.summaryModelDescAfter")}
                   </p>
                 </div>
                 <div className="vl-settings-select-col">
                   <select
                     className="text-input vl-settings-select"
-                    aria-label="对话摘要与压缩引擎"
+                    aria-label={t("sc.chat.summaryEngineAria")}
                     value={preferences.summaryProviderId ?? ""}
                     onChange={(e) =>
                       void onUpdatePreferences({
@@ -470,10 +479,13 @@ export function SettingsChatAgentSection({
                       })
                     }
                   >
-                    <option value="">跟随当前对话模型（API 或 CLI）</option>
+                    <option value="">{t("sc.chat.followChatModel")}</option>
                     {enabledApiProfiles.map((p) => (
                       <option key={p.id} value={`api:${p.id}`} disabled={p.credentialsUnavailable}>
-                        {p.name}（直连 API）{p.credentialsUnavailable ? " · 待补密钥" : ""}
+                        {t("sc.chat.summaryApiOption", {
+                          name: p.name,
+                          status: p.credentialsUnavailable ? t("sc.chat.statusMissingKey") : "",
+                        })}
                       </option>
                     ))}
                   </select>
@@ -491,11 +503,13 @@ export function SettingsChatAgentSection({
                     return (
                       <select
                         className="text-input vl-settings-select"
-                        aria-label="对话摘要与压缩模型"
+                        aria-label={t("sc.chat.summaryModelAria")}
                         value={preferences.summaryModelId ?? ""}
                         onChange={(e) => void onUpdatePreferences({ summaryModelId: e.target.value || null })}
                       >
-                        <option value="">使用该通道默认模型（{matchedProfile.defaultModel}）</option>
+                        <option value="">
+                          {t("sc.chat.useChannelDefaultModel", { model: matchedProfile.defaultModel })}
+                        </option>
                         {matchedProfile.models.map((m) => (
                           <option key={m} value={m}>
                             {m}
@@ -509,10 +523,10 @@ export function SettingsChatAgentSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">单轮最大工具调用步数</div>
-                  <p>限制直连 API 模式下 AI 单轮连续调用工具的上限</p>
+                  <div className="vl-setting-label">{t("sc.chat.maxRoundsLabel")}</div>
+                  <p>{t("sc.chat.maxRoundsDesc")}</p>
                 </div>
-                <div className="vl-segmented" role="tablist" aria-label="单轮最大工具调用步数">
+                <div className="vl-segmented" role="tablist" aria-label={t("sc.chat.maxRoundsLabel")}>
                   {[6, 12, 20, 30].map((rounds) => (
                     <button
                       key={rounds}
@@ -522,7 +536,7 @@ export function SettingsChatAgentSection({
                       className="vl-segmented-tab"
                       onClick={() => void onUpdatePreferences({ agent: { maxToolRounds: rounds } })}
                     >
-                      <span>{rounds} 步</span>
+                      <span>{t("sc.chat.roundsCount", { count: rounds })}</span>
                     </button>
                   ))}
                 </div>

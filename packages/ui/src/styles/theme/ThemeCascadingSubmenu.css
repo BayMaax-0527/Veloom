@@ -1,6 +1,7 @@
 /* Shared Hover-Cascading Side Flyout Submenu Surface (macOS NSMenu parity) */
 .vl-cascading-flyout {
   box-sizing: border-box;
+  z-index: var(--vl-z-picker);
   display: flex;
   flex-direction: column;
   gap: 0;

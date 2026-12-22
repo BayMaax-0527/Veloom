@@ -31,11 +31,17 @@ import {
   type MindMapLayout,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
 import type { MindMapExportFormat } from "./Export.js";
 import { MINDMAP_HIGHLIGHTS, MINDMAP_INK_COLORS } from "./Layout.js";
-import { LAYOUT_ICONS, MINDMAP_TOOL_PRIORITY, type InteractionMode } from "./MindMapTypes.js";
+import {
+  LAYOUT_ICONS,
+  MINDMAP_LAYOUT_LABEL_KEYS,
+  MINDMAP_TOOL_PRIORITY,
+  type InteractionMode,
+} from "./MindMapTypes.js";
 
 export interface MindMapToolbarProps {
   fileName: string;
@@ -124,12 +130,15 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     onCreateFromMap,
   } = props;
 
+  const { t } = useT();
   const CurrentLayoutIcon = LAYOUT_ICONS[doc.layout] ?? GitFork;
-  const currentLayoutName = MINDMAP_LAYOUTS.find(([k]) => k === doc.layout)?.[1] ?? "思维导图";
+  const currentLayoutName = MINDMAP_LAYOUT_LABEL_KEYS[doc.layout]
+    ? t(MINDMAP_LAYOUT_LABEL_KEYS[doc.layout])
+    : t("ms.mm.layout.mind");
 
   const exportSubmenu: ToolbarActionItem[] = (["png", "pdf", "html", "markdown"] as const).map((format) => ({
     id: `export-${format}`,
-    label: `导出 ${format === "markdown" ? "Markdown" : format.toUpperCase()}`,
+    label: t("ms.mm.exportFormat", { format: format === "markdown" ? "Markdown" : format.toUpperCase() }),
     icon: <Download size={14} />,
     disabled: exporting,
     onSelect: () => onExport(format),
@@ -140,7 +149,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       ? [
           {
             id: "create-from-map",
-            label: "以此创作",
+            label: t("ms.mm.createFromMap"),
             icon: <Wand2 size={14} />,
             display: "pill" as const,
             priority: 10,
@@ -153,7 +162,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       ? [
           {
             id: "ask-here",
-            label: "在此询问",
+            label: t("ms.chart.askHereBtn"),
             icon: <Sparkles size={14} />,
             display: "pill" as const,
             priority: 20,
@@ -164,14 +173,14 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       : []),
     {
       id: "export",
-      label: "导出",
+      label: t("ms.mm.export"),
       icon: <Download size={14} />,
       menuOnly: true,
       submenu: exportSubmenu,
     },
     {
       id: "keys",
-      label: "快捷键",
+      label: t("ms.mm.shortcuts"),
       icon: <Keyboard size={14} />,
       menuOnly: true,
       onSelect: onOpenKeysDialog,
@@ -182,34 +191,34 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     <button
       type="button"
       className="vl-capsule-pill vl-capsule-neutral"
-      title="完成编辑并返回阅读（内容已自动保存）"
+      title={t("ms.mm.doneEditingTitle")}
       onClick={onExitEditMode}
     >
       <Check size={14} />
-      <span>{saving ? "保存中…" : "完成"}</span>
+      <span>{saving ? t("ms.mm.saving") : t("ms.common.done")}</span>
     </button>
   ) : (
     <button
       type="button"
       className="vl-capsule-pill vl-capsule-primary"
-      title="编辑"
+      title={t("ms.common.edit")}
       disabled={recoveryPending}
       onClick={onEnterEditMode}
     >
       <Edit3 size={14} />
-      <span>编辑</span>
+      <span>{t("ms.common.edit")}</span>
     </button>
   );
 
   return (
-    <header className="editor-header" aria-label="脑图工具栏">
+    <header className="editor-header" aria-label={t("ms.mm.toolbarAria")}>
       <div className="editor-header-start">
         {editing ? (
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="返回阅读"
-            aria-label="返回阅读"
+            title={t("ms.mm.backToRead")}
+            aria-label={t("ms.mm.backToRead")}
             onClick={onExitEditMode}
           >
             <ArrowLeft size={15} />
@@ -233,7 +242,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
       {editing && (
         <EditorToolStrip
           className="editor-map-tools"
-          label="更多脑图编辑工具"
+          label={t("ms.mm.moreEditTools")}
           priority={MINDMAP_TOOL_PRIORITY}
           labeledThreshold={420}
         >
@@ -243,7 +252,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="undo"
               className="mm-ico-btn"
               disabled={pastCount === 0}
-              title="撤销 (Cmd+Z)"
+              title={t("ms.mm.undoTitle")}
               onClick={onUndo}
             >
               <Undo2 size={14} />
@@ -253,7 +262,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="redo"
               className="mm-ico-btn"
               disabled={futureCount === 0}
-              title="重做 (Cmd+Shift+Z)"
+              title={t("ms.mm.redoTitle")}
               onClick={onRedo}
             >
               <Redo2 size={14} />
@@ -265,7 +274,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
             <button
               type="button"
               className={`mm-pill-btn ${openMenu === "layout" ? "open" : ""}`}
-              title="切换思维导图结构（5 种布局）"
+              title={t("ms.mm.switchLayoutTitle")}
               onClick={() => onToggleMenu("layout")}
             >
               <CurrentLayoutIcon size={13} />
@@ -274,7 +283,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
             </button>
             {openMenu === "layout" && (
               <div className="mm-menu-pop">
-                {MINDMAP_LAYOUTS.map(([key, label]) => {
+                {MINDMAP_LAYOUTS.map(([key]) => {
                   const IconComp = LAYOUT_ICONS[key];
                   return (
                     <button
@@ -287,7 +296,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                       }}
                     >
                       <IconComp size={13} />
-                      <span>{label}</span>
+                      <span>{t(MINDMAP_LAYOUT_LABEL_KEYS[key])}</span>
                       {doc.layout === key && <Check size={12} className="mm-menu-check" />}
                     </button>
                   );
@@ -301,11 +310,11 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
             <button
               type="button"
               className={`mm-pill-btn ${openMenu === "wire" ? "open" : ""}`}
-              title="连线形状与彩虹分支配色"
+              title={t("ms.mm.wireStyleTitle")}
               onClick={() => onToggleMenu("wire")}
             >
               <Spline size={13} />
-              <span>连线</span>
+              <span>{t("ms.mm.wire")}</span>
               <ChevronDown size={12} />
             </button>
             {openMenu === "wire" && (
@@ -319,7 +328,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                   }}
                 >
                   <Spline size={13} />
-                  <span>平滑曲线</span>
+                  <span>{t("ms.mm.wireCurve")}</span>
                   {doc.edgeStyle === "curve" && <Check size={12} className="mm-menu-check" />}
                 </button>
                 <button
@@ -331,7 +340,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                   }}
                 >
                   <CornerDownRight size={13} />
-                  <span>直角折线</span>
+                  <span>{t("ms.mm.wireOrthogonal")}</span>
                   {doc.edgeStyle === "orthogonal" && <Check size={12} className="mm-menu-check" />}
                 </button>
                 <div className="mm-menu-sep" />
@@ -344,7 +353,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                   }}
                 >
                   <Rainbow size={13} />
-                  <span>彩虹分支</span>
+                  <span>{t("ms.mm.rainbowBranches")}</span>
                   {doc.rainbow && <Check size={12} className="mm-menu-check" />}
                 </button>
               </div>
@@ -358,7 +367,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="child"
               className="mm-ico-btn"
               disabled={!isSingleSelected}
-              title="添加子主题 (Tab)"
+              title={t("ms.mm.addChildTitle")}
               onClick={() => onAddNode(false)}
             >
               <CornerDownRight size={14} />
@@ -368,7 +377,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="sibling"
               className="mm-ico-btn"
               disabled={!isSingleSelected || !primaryNode?.parentId}
-              title="添加同级主题 (Enter)"
+              title={t("ms.mm.addSiblingTitle")}
               onClick={() => onAddNode(true)}
             >
               <Rows3 size={14} />
@@ -382,7 +391,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                 type="button"
                 className="mm-ico-btn"
                 disabled={selected.length === 0}
-                title="节点文字颜色（支持选中局部文字着色）"
+                title={t("ms.mm.nodeColorTooltip")}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onToggleMenu("color")}
               >
@@ -390,9 +399,9 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               </button>
               {openMenu === "color" && (
                 <div className="mm-menu-pop">
-                  {MINDMAP_INK_COLORS.map(([label, hex]) => (
+                  {MINDMAP_INK_COLORS.map(([labelKey, hex]) => (
                     <button
-                      key={label}
+                      key={labelKey}
                       type="button"
                       className="mm-menu-item"
                       onMouseDown={(e) => e.preventDefault()}
@@ -402,7 +411,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                       }}
                     >
                       {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
-                      <span>{label}</span>
+                      <span>{t(labelKey)}</span>
                     </button>
                   ))}
                 </div>
@@ -414,7 +423,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                 type="button"
                 className="mm-ico-btn"
                 disabled={selected.length === 0}
-                title="节点文字高亮底色"
+                title={t("ms.mm.nodeHighlightTooltip")}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onToggleMenu("highlight")}
               >
@@ -422,9 +431,9 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               </button>
               {openMenu === "highlight" && (
                 <div className="mm-menu-pop">
-                  {MINDMAP_HIGHLIGHTS.map(([label, hex]) => (
+                  {MINDMAP_HIGHLIGHTS.map(([labelKey, hex]) => (
                     <button
-                      key={label}
+                      key={labelKey}
                       type="button"
                       className="mm-menu-item"
                       onMouseDown={(e) => e.preventDefault()}
@@ -434,7 +443,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
                       }}
                     >
                       {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
-                      <span>{label}</span>
+                      <span>{t(labelKey)}</span>
                     </button>
                   ))}
                 </div>
@@ -449,7 +458,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="url"
               className="mm-ico-btn"
               disabled={!isSingleSelected}
-              title="插入网页链接"
+              title={t("ms.mm.insertWebLink")}
               onClick={() => onOpenLinkDialog("url")}
             >
               <Link2 size={14} />
@@ -459,7 +468,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="filePath"
               className="mm-ico-btn"
               disabled={!isSingleSelected}
-              title="挂载附件 / 参考文件"
+              title={t("ms.mm.attachRefFileTitle")}
               onClick={() => onOpenLinkDialog("filePath")}
             >
               <Paperclip size={14} />
@@ -469,7 +478,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-tool-id="image"
               className="mm-ico-btn"
               disabled={!isSingleSelected}
-              title="插入节点图片（≤ 10 MB，保存至 assets/）"
+              title={t("ms.mm.insertNodeImageTooltip")}
               onClick={() => {
                 if (primaryNode) onPickImageForNode(primaryNode.id);
               }}
@@ -482,7 +491,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-active={mode?.kind === "link" || undefined}
               className={`mm-ico-btn ${mode?.kind === "link" ? "active" : ""}`}
               disabled={!isSingleSelected}
-              title="跨节点连接线（点击后选择目标节点）"
+              title={t("ms.mm.crossLinkTooltip")}
               onClick={(e) => {
                 if (primaryNode) onToggleLinkMode(e, primaryNode.id);
               }}
@@ -495,7 +504,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
               data-active={mode?.kind === "frame" || undefined}
               className={`mm-ico-btn ${mode?.kind === "frame" ? "active" : ""}`}
               disabled={selected.length === 0}
-              title="外框分组（框选或多选 2 个及以上节点）"
+              title={t("ms.mm.frameGroupTooltip")}
               onClick={onTriggerFrameMode}
             >
               <Group size={14} />
@@ -515,7 +524,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
         <ResponsiveToolbarActions
           items={headerItems}
           primary={primaryButton}
-          menuLabel="更多脑图操作"
+          menuLabel={t("ms.mm.moreMapActions")}
           extraMenuChildren={fileActions}
         />
       </div>

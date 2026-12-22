@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { t as translateGlobal, type I18nKey } from "@veloom/shared/I18n.js";
 import {
   CodeMirrorEditor,
   readOnly$,
@@ -7,9 +8,9 @@ import {
   type CodeBlockEditorProps,
 } from "@mdxeditor/editor";
 import { Check, ChevronDown, Copy, Trash2 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 
-export const VELOOM_CODE_LANGUAGES: Record<string, string> = {
-  text: "纯文本",
+const STATIC_CODE_LANGUAGES: Record<string, string> = {
   ts: "TypeScript",
   tsx: "TSX",
   js: "JavaScript",
@@ -26,22 +27,33 @@ export const VELOOM_CODE_LANGUAGES: Record<string, string> = {
   rust: "Rust",
 };
 
-const LANGUAGE_ENTRIES = Object.entries(VELOOM_CODE_LANGUAGES).map(([id, label]) => ({
-  id,
-  label,
-}));
+export function getVeloomCodeLanguages(
+  translate: (key: I18nKey) => string = (key) => translateGlobal(key)
+): Record<string, string> {
+  return {
+    text: translate("mr.code.plainText"),
+    ...STATIC_CODE_LANGUAGES,
+  };
+}
 
 export function VeloomCodeBlock(props: CodeBlockEditorProps) {
+  const { t } = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const readOnly = useCellValue(readOnly$);
   const { parentEditor, lexicalNode, setLanguage } = useCodeBlockEditorContext();
 
+  const languages = useMemo(() => getVeloomCodeLanguages(t), [t]);
+  const languageEntries = useMemo(
+    () => Object.entries(languages).map(([id, label]) => ({ id, label })),
+    [languages]
+  );
+
   const currentLang = props.language || "text";
-  const currentLabel = VELOOM_CODE_LANGUAGES[currentLang] ?? currentLang;
-  const entries = LANGUAGE_ENTRIES.some((l) => l.id === currentLang)
-    ? LANGUAGE_ENTRIES
-    : [{ id: currentLang, label: currentLang }, ...LANGUAGE_ENTRIES];
+  const currentLabel = languages[currentLang] ?? currentLang;
+  const entries = languageEntries.some((l) => l.id === currentLang)
+    ? languageEntries
+    : [{ id: currentLang, label: currentLang }, ...languageEntries];
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -76,13 +88,13 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
         <div
           className={`vl-block-hover-tools vl-code-block-tools ${menuOpen ? "is-open" : ""}`}
           role="toolbar"
-          aria-label="代码块操作"
+          aria-label={t("mr.code.actionsAria")}
         >
           <div className="vl-code-lang-wrap">
             <button
               type="button"
               className="vl-block-tool-pill"
-              title="切换代码语言"
+              title={t("mr.code.switchLanguage")}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onMouseDown={(e) => e.preventDefault()}
@@ -116,7 +128,7 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
           <button
             type="button"
             className="vl-block-tool-btn"
-            title={copied ? "已复制代码" : "复制代码"}
+            title={copied ? t("mr.code.copied") : t("mr.code.copy")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleCopy}
           >
@@ -125,7 +137,7 @@ export function VeloomCodeBlock(props: CodeBlockEditorProps) {
           <button
             type="button"
             className="vl-block-tool-btn danger"
-            title="删除代码块"
+            title={t("mr.code.delete")}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleDelete}
           >

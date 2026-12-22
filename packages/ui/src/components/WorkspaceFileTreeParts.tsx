@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { FileEntry } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 const CODE_EXTS = new Set([
@@ -114,22 +115,29 @@ export function FileTreeCreateBox({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useT();
+  const targetTemplate = t(
+    creatingState.kind === "markdown"
+      ? "sf.tree.createMarkdownIn"
+      : creatingState.kind === "mindmap"
+        ? "sf.tree.createMindmapIn"
+        : "sf.tree.createFolderIn",
+    { parent: "\0" }
+  );
+  const [beforeParent, afterParent] = targetTemplate.split("\0");
   return (
     <div className="rft-create-box">
       <div className="rft-create-target">
         <span>
-          在 <code>{creatingState.parentLabel}</code> 中新建
-          {creatingState.kind === "markdown"
-            ? " Markdown"
-            : creatingState.kind === "mindmap"
-              ? "思维导图"
-              : "文件夹"}
+          {beforeParent}
+          <code>{creatingState.parentLabel}</code>
+          {afterParent}
         </span>
         <button
           type="button"
           className="icon-btn-xs"
-          title="取消新建"
-          aria-label="取消新建"
+          title={t("sf.tree.cancelCreate")}
+          aria-label={t("sf.tree.cancelCreate")}
           onClick={onCancel}
         >
           <X size={11} />
@@ -138,13 +146,13 @@ export function FileTreeCreateBox({
       <div className="create-map-bar" style={{ padding: 0, borderBottom: "none" }}>
         <input
           className="text-input"
-          style={{ height: 28, fontSize: 12 }}
+          style={{ height: "var(--vl-control-md)", fontSize: "var(--vl-text-xs)" }}
           placeholder={
             creatingState.kind === "markdown"
-              ? "输入 Markdown 文档名称…"
+              ? t("sf.tree.createMarkdownPlaceholder")
               : creatingState.kind === "mindmap"
-                ? "输入思维导图名称…"
-                : "输入新建文件夹名称…"
+                ? t("sf.tree.createMindmapPlaceholder")
+                : t("sf.tree.createFolderPlaceholder")
           }
           value={newItemName}
           onChange={(e) => onNameChange(e.target.value)}
@@ -160,7 +168,7 @@ export function FileTreeCreateBox({
           style={{ flexShrink: 0 }}
           onClick={onSubmit}
         >
-          创建
+          {t("sf.common.create")}
         </button>
       </div>
     </div>
@@ -192,16 +200,17 @@ export function FileTreeSearchResults({
   renderRenameInput: (entry: FileEntry) => React.ReactNode;
   renderMoreButton: (entry: FileEntry) => React.ReactNode;
 }) {
+  const { t } = useT();
   const trimmed = searchQuery.trim();
   if (loadingSearch) {
-    return <div className="rft-sub-note">搜索工作区中…</div>;
+    return <div className="rft-sub-note">{t("sf.tree.searchingWorkspace")}</div>;
   }
   if (searchHits.length === 0) {
-    return <div className="rft-sub-note">未找到匹配「{trimmed}」的文件</div>;
+    return <div className="rft-sub-note">{t("sf.tree.noSearchMatches", { query: trimmed })}</div>;
   }
   return (
     <>
-      <div className="rft-search-count">找到 {searchHits.length} 个匹配文件</div>
+      <div className="rft-search-count">{t("sf.tree.searchMatchesCount", { count: searchHits.length })}</div>
       {searchHits.map((entry, idx) => (
         <div key={entry.path} className="rft-row-wrap" onContextMenu={(event) => onContextMenu(entry, event)}>
           {renamingEntry?.path === entry.path ? (

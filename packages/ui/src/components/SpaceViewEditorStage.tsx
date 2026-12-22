@@ -32,6 +32,7 @@ import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
 import { classifyFileEntry, fileQuestion, formatBytes, type CanvasAnchor } from "./SpaceViewHelpers.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
+import { useT } from "../app/UseLocale.js";
 
 export type SpaceAskAiHandler = (
   promptText: string,
@@ -114,6 +115,7 @@ export function SpaceViewEditorStage({
   onOpenInlineAiReply,
   onOpenFullChat,
 }: SpaceViewEditorStageProps) {
+  const { t } = useT();
   const projectRoot = project.path;
   const revisionRef = React.useRef(revision);
   revisionRef.current = revision;
@@ -146,7 +148,7 @@ export function SpaceViewEditorStage({
 
   async function saveText(content: string) {
     // A retired editor must not save its buffer against the revision the user chose to load.
-    if (reloading.current) throw new DOMException("已切换到磁盘版本", "AbortError");
+    if (reloading.current) throw new DOMException(t("sf.stage.switchedToDisk"), "AbortError");
     const saved = await window.veloom.files.writeText(
       openFile.path,
       project.path,
@@ -183,7 +185,7 @@ export function SpaceViewEditorStage({
   function createFromOpenFile(nodeIds?: string[]) {
     const scopedNodes = nodeIds && nodeIds.length > 0 ? nodeIds : undefined;
     const sourceLabel = scopedNodes
-      ? `${openFile.name} · 所选分支 (${scopedNodes.length} 节点)`
+      ? t("sf.stage.selectedBranchLabel", { name: openFile.name, count: scopedNodes.length })
       : openFile.name;
     onAskAiInChat("", openFile.path, {
       nodeIds: scopedNodes,
@@ -207,27 +209,36 @@ export function SpaceViewEditorStage({
       });
     } else if (projectRoot) {
       void window.veloom.files.revealInFinder(p, projectRoot).catch(() => {
-        onStatusMessage(`外部路径：${p}`);
+        onStatusMessage(t("sf.stage.externalPath", { path: p }));
       });
     }
+  }
+
+  function buildRefineDraftPrompt(aiDraft: CanvasDraftRecord, instruction: string) {
+    return t("sf.stage.refineDraftPrompt", {
+      path: openFile.relativePath,
+      original: aiDraft.originalText.slice(0, 320),
+      replacement: aiDraft.replacement.slice(0, 420),
+      instruction,
+    });
   }
 
   const fileMenu: FileMenuItem[] = [
     ...(onOpenFullChat
       ? [
           {
-            label: "在完整对话中打开",
+            label: t("sf.stage.openInFullChat"),
             icon: <MessageSquare size={14} />,
             run: () => askAboutFile(onOpenFullChat),
           },
         ]
       : []),
     {
-      label: "在访达中显示",
+      label: t("sf.common.showInFinder"),
       icon: <ExternalLink size={14} />,
       run: () => void window.veloom.files.revealInFinder(openFile.path, project.path),
     },
-    { label: "返回文件列表", icon: <ArrowLeft size={14} />, run: onReturnToDirectory },
+    { label: t("sf.common.backToFiles"), icon: <ArrowLeft size={14} />, run: onReturnToDirectory },
   ];
 
   const fileActions = fileMenu.map(
@@ -243,13 +254,13 @@ export function SpaceViewEditorStage({
   return (
     <div className="space-page space-editor-page">
       {!hasDocumentToolbar && (
-        <div className="vl-catalog-toolbar vl-asset-toolbar file-view-toolbar" key={String(active)}>
+        <div className="vl-catalog-toolbar file-view-toolbar" key={String(active)}>
           <div className="vl-catalog-start">
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回文件列表"
-              aria-label="返回文件列表"
+              title={t("sf.common.backToFiles")}
+              aria-label={t("sf.common.backToFiles")}
               onClick={onReturnToDirectory}
             >
               <ArrowLeft size={15} />
@@ -285,31 +296,36 @@ export function SpaceViewEditorStage({
           </div>
           <div className="vl-catalog-actions">
             {(() => {
+              const zoomPct = Math.round(mediaZoom * 100);
               const spaceViewerItems: ToolbarActionItem[] = [
                 ...(kind === "media" && isImageMediaExt(openFile.ext)
                   ? [
                       {
                         id: "image-zoom",
-                        label: `缩放 (${Math.round(mediaZoom * 100)}%)`,
+                        label: t("sf.common.zoomPct", { pct: zoomPct }),
                         icon: <ZoomIn size={14} />,
                         priority: 20,
                         control: (
-                          <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+                          <div
+                            className="vl-capsule-view"
+                            role="group"
+                            aria-label={t("sf.stage.imageZoomAria")}
+                          >
                             <button
                               type="button"
                               className="vl-capsule-view-btn"
-                              title="缩小"
-                              aria-label="缩小"
+                              title={t("sf.common.zoomOut")}
+                              aria-label={t("sf.common.zoomOut")}
                               onClick={() => onChangeMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
                             >
                               <ZoomOut size={13} />
                             </button>
-                            <span className="dp-zoom-label">{Math.round(mediaZoom * 100)}%</span>
+                            <span className="dp-zoom-label">{zoomPct}%</span>
                             <button
                               type="button"
                               className="vl-capsule-view-btn"
-                              title="放大"
-                              aria-label="放大"
+                              title={t("sf.common.zoomIn")}
+                              aria-label={t("sf.common.zoomIn")}
                               onClick={() => onChangeMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
                             >
                               <ZoomIn size={13} />
@@ -319,19 +335,19 @@ export function SpaceViewEditorStage({
                         submenu: [
                           {
                             id: "image-zoom-in",
-                            label: `放大 (${Math.round(mediaZoom * 100)}%)`,
+                            label: t("sf.common.zoomInPct", { pct: zoomPct }),
                             icon: <ZoomIn size={14} />,
                             onSelect: () => onChangeMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
                           },
                           {
                             id: "image-zoom-out",
-                            label: "缩小",
+                            label: t("sf.common.zoomOut"),
                             icon: <ZoomOut size={14} />,
                             onSelect: () => onChangeMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
                           },
                           {
                             id: "image-zoom-reset",
-                            label: "重置为 100%",
+                            label: t("sf.common.zoomReset"),
                             onSelect: () => onChangeMediaZoom(1),
                           },
                         ],
@@ -340,7 +356,7 @@ export function SpaceViewEditorStage({
                   : []),
                 {
                   id: "ask-here",
-                  label: "在此询问",
+                  label: t("sf.common.askHere"),
                   icon: <Sparkles size={14} />,
                   display: "pill",
                   priority: 10,
@@ -350,7 +366,7 @@ export function SpaceViewEditorStage({
               return (
                 <ResponsiveToolbarActions
                   items={spaceViewerItems}
-                  menuLabel="更多文件操作"
+                  menuLabel={t("sf.stage.moreFileActions")}
                   extraMenuChildren={fileActions}
                 />
               );
@@ -361,7 +377,7 @@ export function SpaceViewEditorStage({
 
       {externalConflict && (
         <div className="disk-conflict-banner">
-          <span>该文件已在磁盘上被外部修改，当前有未保存内容：</span>
+          <span>{t("sf.stage.externalConflict")}</span>
           <div className="disk-conflict-actions">
             <button
               type="button"
@@ -369,10 +385,10 @@ export function SpaceViewEditorStage({
               disabled={diskReloadPending}
               onClick={() => void reloadDiskVersion()}
             >
-              加载磁盘最新
+              {t("sf.stage.loadDiskLatest")}
             </button>
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onDismissConflict}>
-              保留当前编辑
+              {t("sf.stage.keepCurrentEdits")}
             </button>
           </div>
         </div>
@@ -412,7 +428,7 @@ export function SpaceViewEditorStage({
               if (!res.ok) throw new Error(res.error);
               if (accept && mergedJson && res.revision) {
                 revisionRef.current = res.revision;
-                onUpdateSavedContent(mergedJson, res.revision, "已采纳 AI 思维导图修订并保存");
+                onUpdateSavedContent(mergedJson, res.revision, t("sf.stage.mindmapDraftAccepted"));
               }
               await onRefreshDrafts?.();
             }}
@@ -429,7 +445,7 @@ export function SpaceViewEditorStage({
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 思维导图改写`,
+                  label: t("sf.stage.mindmapRewriteLabel", { name: openFile.name }),
                   prompt,
                 });
               } else {
@@ -473,7 +489,7 @@ export function SpaceViewEditorStage({
             initialMode="edit"
             autoSaveScope="space"
             fileActions={fileActions}
-            backLabel="返回表格视图"
+            backLabel={t("sf.stage.backToTableView")}
             onBack={() => {
               void flushAllAutoSaves("space").then((flushed) => {
                 if (!flushed) return;
@@ -509,11 +525,11 @@ export function SpaceViewEditorStage({
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 继续调整`,
+                  label: t("sf.stage.refineLabel", { name: openFile.name }),
                   prompt: refinePrompt,
                 });
               } else {
@@ -537,7 +553,7 @@ export function SpaceViewEditorStage({
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 选区改写`,
+                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
                   prompt,
                 });
               } else {
@@ -554,7 +570,7 @@ export function SpaceViewEditorStage({
             target={location?.kind === "spreadsheet" ? location : undefined}
             filePath={openFile.path}
             projectRoot={project.path}
-            askLabel="在此询问"
+            askLabel={t("sf.common.askHere")}
             onBack={onReturnToDirectory}
             fileActions={fileActions}
             extraToolbarItems={
@@ -562,7 +578,7 @@ export function SpaceViewEditorStage({
                 ? [
                     {
                       id: "csv-source-edit",
-                      label: "源码编辑",
+                      label: t("sf.stage.sourceEdit"),
                       icon: <FileText size={14} />,
                       display: "pill",
                       priority: 8,
@@ -618,7 +634,9 @@ export function SpaceViewEditorStage({
                 {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
               </span>
               <span className="vl-viewer-statusbar-right">
-                {isImageMediaExt(openFile.ext) ? `${Math.round(mediaZoom * 100)}% · ` : ""}只读预览
+                {isImageMediaExt(openFile.ext)
+                  ? t("sf.stage.mediaReadOnly", { pct: Math.round(mediaZoom * 100) })
+                  : t("sf.common.readOnlyPreview")}
               </span>
             </footer>
           </div>
@@ -650,7 +668,7 @@ export function SpaceViewEditorStage({
               });
               if (!res.ok) throw new Error(res.error);
               if (res.revision) revisionRef.current = res.revision;
-              onUpdateSavedContent(nextContent, res.revision, "已采纳 AI 修订并写回文件");
+              onUpdateSavedContent(nextContent, res.revision, t("sf.stage.docDraftAccepted"));
               await onRefreshDrafts?.();
             }}
             onRejectAiDraft={async (draftId) => {
@@ -663,11 +681,11 @@ export function SpaceViewEditorStage({
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 继续调整`,
+                  label: t("sf.stage.refineLabel", { name: openFile.name }),
                   prompt: refinePrompt,
                 });
               } else {
@@ -679,13 +697,17 @@ export function SpaceViewEditorStage({
             onSelectionChange={(selected) => onRecordAnchor({ selectedText: selected || undefined })}
             onAskAiForSelection={(selected, instruction) => {
               const request = instruction
-                ? `改写要求：${instruction}\n请直接按要求修订，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
-                : "请帮我优化这段表达，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-              const prompt = `针对文件 \`${openFile.relativePath}\` 中选中的片段：\n> ${selected.slice(0, 400)}\n\n${request}`;
+                ? t("sf.stage.mdSelectionReqWithInstr", { instruction })
+                : t("sf.stage.mdSelectionReqDefault");
+              const prompt = t("sf.stage.mdSelectionPrompt", {
+                path: openFile.relativePath,
+                excerpt: selected.slice(0, 400),
+                request,
+              });
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 选区改写`,
+                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
                   prompt,
                 });
               } else {
@@ -722,7 +744,7 @@ export function SpaceViewEditorStage({
               });
               if (!res.ok) throw new Error(res.error);
               if (res.revision) revisionRef.current = res.revision;
-              onUpdateSavedContent(nextContent, res.revision, "已采纳 AI 代码修订并写回文件");
+              onUpdateSavedContent(nextContent, res.revision, t("sf.stage.codeDraftAccepted"));
               await onRefreshDrafts?.();
             }}
             onRejectAiDraft={async (draftId) => {
@@ -735,11 +757,11 @@ export function SpaceViewEditorStage({
               await onRefreshDrafts?.();
             }}
             onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = `针对文件 \`${openFile.relativePath}\` 的修订建议：\n原句：${aiDraft.originalText.slice(0, 320)}\n建议稿：${aiDraft.replacement.slice(0, 420)}\n\n请按以下要求继续调整并重新通过 \`veloom_propose_edit\` 提交修订草稿：${instruction}`;
+              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 继续调整`,
+                  label: t("sf.stage.refineLabel", { name: openFile.name }),
                   prompt: refinePrompt,
                 });
               } else {
@@ -753,7 +775,7 @@ export function SpaceViewEditorStage({
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({
                   filePath: openFile.path,
-                  label: `${openFile.name} · 选区改写`,
+                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
                   prompt,
                 });
               } else {
@@ -767,10 +789,7 @@ export function SpaceViewEditorStage({
               <FileText size={28} color="var(--vl-muted)" />
               <div>
                 <strong>{openFile.name}</strong>
-                <p>
-                  当前文件类型（{openFile.ext || "二进制"}）暂不支持内置直接编辑，可在访达打开或直接让 AI
-                  读取处理。
-                </p>
+                <p>{t("sf.stage.binaryUnsupported", { ext: openFile.ext || t("sf.stage.binaryKind") })}</p>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <button
@@ -779,17 +798,20 @@ export function SpaceViewEditorStage({
                   onClick={() => void window.veloom.files.revealInFinder(openFile.path, project.path)}
                 >
                   <ExternalLink size={13} />
-                  在访达中显示
+                  {t("sf.common.showInFinder")}
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
                   onClick={() =>
-                    onAskAiInChat(`请帮我读取并分析项目文件 \`${openFile.relativePath}\`：`, openFile.path)
+                    onAskAiInChat(
+                      t("sf.stage.binaryAskPrompt", { path: openFile.relativePath }),
+                      openFile.path
+                    )
                   }
                 >
                   <Sparkles size={13} />
-                  在此询问
+                  {t("sf.common.askHere")}
                 </button>
               </div>
             </div>
@@ -797,11 +819,11 @@ export function SpaceViewEditorStage({
               <span className="vl-viewer-statusbar-left">
                 <FileText size={12} />
                 <span>
-                  {openFile.ext ? openFile.ext.replace(/^\./, "").toUpperCase() : "二进制文件"}
+                  {openFile.ext ? openFile.ext.replace(/^\./, "").toUpperCase() : t("sf.stage.binaryFile")}
                   {openFile.size > 0 ? ` · ${formatBytes(openFile.size)}` : ""}
                 </span>
               </span>
-              <span className="vl-viewer-statusbar-right">外部打开</span>
+              <span className="vl-viewer-statusbar-right">{t("sf.stage.externalOpen")}</span>
             </footer>
           </div>
         )}

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { MessageRecord } from "../../../shared/src/Types.js";
 
 export interface ChatInPageSearchBarProps {
@@ -41,6 +42,7 @@ export function ChatInPageSearchBar({
   onClose,
   onJumpToMessage,
 }: ChatInPageSearchBarProps) {
+  const { t } = useT();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const matchedIds = useMemo(() => findMatchingChatMessageIds(messages, query), [messages, query]);
 
@@ -71,14 +73,14 @@ export function ChatInPageSearchBar({
   };
 
   return (
-    <div className="vl-chat-find-bar" role="search" aria-label="在当前对话中查找">
+    <div className="vl-chat-find-bar" role="search" aria-label={t("cm.find.barAria")}>
       <Search size={14} className="vl-chat-find-icon" aria-hidden="true" />
       <input
         ref={inputRef}
         type="text"
         className="vl-chat-find-input"
-        placeholder="在当前对话中查找…"
-        aria-label="在当前对话中查找"
+        placeholder={t("cm.find.placeholder")}
+        aria-label={t("cm.find.barAria")}
         value={query}
         onChange={(e) => {
           onChangeQuery(e.target.value);
@@ -98,14 +100,14 @@ export function ChatInPageSearchBar({
         {query.trim()
           ? matchedIds.length > 0
             ? `${Math.min(activeIndex + 1, matchedIds.length)} / ${matchedIds.length}`
-            : "0 结果"
+            : t("cm.find.noResults")
           : ""}
       </span>
       <button
         type="button"
         className="icon-btn-sm"
-        title="上一处 (Shift+Enter)"
-        aria-label="上一处"
+        title={t("cm.find.prevTitle")}
+        aria-label={t("cm.find.prevAria")}
         disabled={matchedIds.length === 0}
         onClick={() => step(-1)}
       >
@@ -114,8 +116,8 @@ export function ChatInPageSearchBar({
       <button
         type="button"
         className="icon-btn-sm"
-        title="下一处 (Enter)"
-        aria-label="下一处"
+        title={t("cm.find.nextTitle")}
+        aria-label={t("cm.find.nextAria")}
         disabled={matchedIds.length === 0}
         onClick={() => step(1)}
       >
@@ -124,8 +126,8 @@ export function ChatInPageSearchBar({
       <button
         type="button"
         className="icon-btn-sm"
-        title="关闭查找 (Esc)"
-        aria-label="关闭查找"
+        title={t("cm.find.closeTitle")}
+        aria-label={t("cm.find.closeAria")}
         onClick={onClose}
       >
         <X size={14} />

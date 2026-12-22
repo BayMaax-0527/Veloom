@@ -1,5 +1,3 @@
-import { Copy, ExternalLink, KeyRound, Loader2, LogIn } from "lucide-react";
-import { useEffect, useState } from "react";
 import {
   buildStaticOAuthCallbackUrl,
   DEFAULT_STATIC_OAUTH_CALLBACK_PORT,
@@ -9,6 +7,9 @@ import {
   type McpServerConfig,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
+import { Copy, ExternalLink, KeyRound, Loader2, LogIn } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 
 export interface PluginsHttpMcpAuthFieldsProps {
   server: McpServerConfig;
@@ -63,6 +64,7 @@ export function PluginsHttpMcpAuthFields({
   onOpenExternalUrl,
   onCopyCallbackUri,
 }: PluginsHttpMcpAuthFieldsProps) {
+  const { t } = useT();
   const tokenGuide = resolveRemoteMcpTokenGuide(inlineMcpUrl || server.url, homepageUrl);
   const supportsDirectDcrOAuth = Boolean(
     authProbe?.canOpenLoginWindow && !authProbe?.requiresOAuthClientConfig
@@ -86,8 +88,8 @@ export function PluginsHttpMcpAuthFields({
       {supportsDirectDcrOAuth && onOpenBrowserLogin && (
         <div className="vl-detail-browser-auth-callout">
           <div className="vl-detail-browser-auth-copy">
-            <strong>支持系统默认浏览器一键 OAuth 授权</strong>
-            <span>直接拉起你的默认浏览器完成账号确认，无需手填密钥或终端命令。</span>
+            <strong>{t("pc.mcpAuth.dcrTitle")}</strong>
+            <span>{t("pc.mcpAuth.dcrDesc")}</span>
           </div>
           <button
             type="button"
@@ -97,7 +99,11 @@ export function PluginsHttpMcpAuthFields({
           >
             {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
             <span>
-              {loggingIn ? "等待浏览器授权…" : server.hasOAuthToken ? "重新在浏览器登录" : "在默认浏览器登录"}
+              {loggingIn
+                ? t("pc.auth.waitingBrowser")
+                : server.hasOAuthToken
+                  ? t("pc.mcpAuth.reloginBrowser")
+                  : t("pc.auth.loginInBrowser")}
             </span>
           </button>
         </div>
@@ -115,11 +121,7 @@ export function PluginsHttpMcpAuthFields({
                   onClick={onImportGithubCliToken}
                 >
                   {importingGhCli ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
-                  <span>
-                    {importingGhCli
-                      ? "正在通过浏览器 / GitHub CLI 授权…"
-                      : "一键通过 GitHub CLI 拉起浏览器授权"}
-                  </span>
+                  <span>{importingGhCli ? t("pc.mcpAuth.ghCliImporting") : t("pc.mcpAuth.ghCliImport")}</span>
                 </button>
               )}
               {tokenGuide.browserTokenUrl && tokenGuide.browserButtonLabel && (
@@ -137,8 +139,9 @@ export function PluginsHttpMcpAuthFields({
 
           <label className="vl-field">
             <span>
-              访问令牌（Bearer Token，加密存储
-              {server.hasAuthToken && !server.hasOAuthToken ? " · 已保存令牌" : ""}）
+              {server.hasAuthToken && !server.hasOAuthToken
+                ? t("pc.mcpAuth.bearerLabelSaved")
+                : t("pc.mcpAuth.bearerLabel")}
             </span>
             <input
               type="password"
@@ -146,17 +149,12 @@ export function PluginsHttpMcpAuthFields({
               onChange={(e) => onChangeBearerToken(e.target.value)}
               placeholder={
                 server.hasAuthToken && !server.hasOAuthToken
-                  ? "已保存加密令牌（留空保持不变，粘贴新令牌可覆盖）"
+                  ? t("pc.mcpAuth.bearerSavedPlaceholder")
                   : tokenGuide.tokenPlaceholder
               }
             />
           </label>
-          {isGoogleEndpoint && (
-            <p className="vl-field-hint">
-              Google 官方 MCP 服务如需自动续期 OAuth，可展开下方高级选项填入 Google Cloud 桌面客户端 Client ID
-              后点击「保存并登录」拉起默认浏览器授权（邮箱快速收发也可直接使用「通用 - 邮箱」连接器）。
-            </p>
-          )}
+          {isGoogleEndpoint && <p className="vl-field-hint">{t("pc.mcpAuth.googleHint")}</p>}
         </div>
       )}
 
@@ -175,28 +173,28 @@ export function PluginsHttpMcpAuthFields({
         open={advancedOpen}
         onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
       >
-        <summary>高级：自定义 OAuth 应用（Client ID / 回调端口）与附加请求头</summary>
+        <summary>{t("pc.mcpAuth.advancedSummary")}</summary>
         <div className="vl-detail-advanced-body">
           <label className="vl-field">
-            <span>OAuth Client ID（未开放动态注册的服务使用自有 OAuth 应用时填写）</span>
+            <span>{t("pc.mcpAuth.clientIdLabel")}</span>
             <input
               type="text"
               value={inlineOAuthClientId}
               onChange={(e) => onChangeOAuthClientId(e.target.value)}
-              placeholder="填写应用 OAuth Client ID"
+              placeholder={t("pc.mcpAuth.clientIdPlaceholder")}
             />
           </label>
           <label className="vl-field">
-            <span>OAuth Client Secret（可选，服务要求时填写，加密保存）</span>
+            <span>{t("pc.mcpAuth.clientSecretLabel")}</span>
             <input
               type="password"
               value={inlineOAuthClientSecret}
               onChange={(e) => onChangeOAuthClientSecret(e.target.value)}
-              placeholder="保留掩码、填写新值或清空移除"
+              placeholder={t("pc.mcpAuth.clientSecretPlaceholder")}
             />
           </label>
           <label className="vl-field">
-            <span>OAuth 回调地址（在对应服务商 OAuth 应用中登记此 Redirect URI）</span>
+            <span>{t("pc.mcpAuth.callbackUrlLabel")}</span>
             <div className="vl-detail-config-row">
               <input
                 type="text"
@@ -213,13 +211,13 @@ export function PluginsHttpMcpAuthFields({
                 }
               >
                 <Copy size={13} />
-                <span>复制</span>
+                <span>{t("pc.common.copy")}</span>
               </button>
             </div>
           </label>
           <div className="vl-detail-config-grid">
             <label className="vl-field">
-              <span>OAuth 回调端口（默认 {DEFAULT_STATIC_OAUTH_CALLBACK_PORT}）</span>
+              <span>{t("pc.mcpAuth.callbackPortLabel", { port: DEFAULT_STATIC_OAUTH_CALLBACK_PORT })}</span>
               <input
                 type="number"
                 min={1024}
@@ -230,19 +228,19 @@ export function PluginsHttpMcpAuthFields({
               />
             </label>
             <label className="vl-field">
-              <span>OAuth Scopes（可选，空格分隔）</span>
+              <span>{t("pc.mcpAuth.scopesLabel")}</span>
               <input
                 type="text"
                 value={inlineOAuthScopes}
                 onChange={(e) => onChangeOAuthScopes(e.target.value)}
                 placeholder={
-                  authProbe?.oauthScopesSupported?.slice(0, 2).join(" ") || "留空自动使用服务声明的权限范围"
+                  authProbe?.oauthScopesSupported?.slice(0, 2).join(" ") || t("pc.mcpAuth.scopesPlaceholder")
                 }
               />
             </label>
           </div>
           <label className="vl-field">
-            <span>自定义请求头（每行 Header: Value；保留掩码、填写新值或删除整行）</span>
+            <span>{t("pc.mcpAuth.headersLabel")}</span>
             <textarea
               rows={2}
               value={inlineMcpHeaders}
@@ -283,11 +281,12 @@ export function PluginsStdioMcpAuthFields({
   onChangeExtraEnv,
   onOpenExternalUrl,
 }: PluginsStdioMcpAuthFieldsProps) {
+  const { t } = useT();
   if (structuredKeys.length === 0) {
     return (
       <>
         <label className="vl-field">
-          <span>启动命令</span>
+          <span>{t("pc.mcpAuth.commandLabel")}</span>
           <input
             type="text"
             value={inlineMcpCommand}
@@ -296,7 +295,7 @@ export function PluginsStdioMcpAuthFields({
           />
         </label>
         <label className="vl-field">
-          <span>参数（JSON 字符串数组）</span>
+          <span>{t("pc.mcpAuth.argsLabel")}</span>
           <input
             type="text"
             value={inlineMcpArgs}
@@ -305,7 +304,7 @@ export function PluginsStdioMcpAuthFields({
           />
         </label>
         <label className="vl-field">
-          <span>环境变量（每行 KEY=VALUE；保留掩码、填写新值或删除整行）</span>
+          <span>{t("pc.mcpAuth.envLabel")}</span>
           <textarea
             rows={3}
             value={extraMcpEnv}
@@ -328,7 +327,7 @@ export function PluginsStdioMcpAuthFields({
           <div className="vl-detail-config-row">
             <span className="vl-detail-token-lead">
               <KeyRound size={13} />
-              <span>所需凭据与服务参数（加密保存在本机安全存储）</span>
+              <span>{t("pc.mcpAuth.structuredCredsLead")}</span>
             </span>
             <button
               type="button"
@@ -357,11 +356,11 @@ export function PluginsStdioMcpAuthFields({
       </div>
 
       <details className="vl-detail-advanced-disclosure">
-        <summary>高级：启动命令与附加环境变量</summary>
+        <summary>{t("pc.mcpAuth.stdioAdvancedSummary")}</summary>
         <div className="vl-detail-advanced-body">
           <div className="vl-detail-config-grid">
             <label className="vl-field">
-              <span>启动命令</span>
+              <span>{t("pc.mcpAuth.commandLabel")}</span>
               <input
                 type="text"
                 value={inlineMcpCommand}
@@ -370,7 +369,7 @@ export function PluginsStdioMcpAuthFields({
               />
             </label>
             <label className="vl-field">
-              <span>参数（JSON 字符串数组）</span>
+              <span>{t("pc.mcpAuth.argsLabel")}</span>
               <input
                 type="text"
                 value={inlineMcpArgs}
@@ -380,7 +379,7 @@ export function PluginsStdioMcpAuthFields({
             </label>
           </div>
           <label className="vl-field">
-            <span>附加环境变量（每行 KEY=VALUE）</span>
+            <span>{t("pc.mcpAuth.extraEnvLabel")}</span>
             <textarea
               rows={2}
               value={extraMcpEnv}

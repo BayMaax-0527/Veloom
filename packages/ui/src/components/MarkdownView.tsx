@@ -1,8 +1,10 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Copy, Eye } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type {
   Code as MdastCode,
   Heading as MdastHeading,
@@ -70,6 +72,7 @@ function CodeBlock({
   isStreaming?: boolean;
   onPreviewArtifact?: PreviewArtifact;
 }) {
+  const { t: tr } = useT();
   const [copied, setCopied] = useState(false);
   const lowerLang = (lang || "").trim().toLowerCase();
   const isChartFence = lowerLang === VELOOM_CHART_FENCE_LANG || lowerLang === EVERCALC_COMPAT_FENCE_LANG;
@@ -121,16 +124,16 @@ function CodeBlock({
             <button
               type="button"
               className="md-code-copy"
-              title="在右侧工作台实时渲染预览"
+              title={tr("cm.md.previewRightTitle")}
               onClick={() => onPreviewArtifact(artifactLang, code)}
             >
               <Eye size={12} />
-              <span>右栏预览</span>
+              <span>{tr("cm.md.previewRight")}</span>
             </button>
           )}
           <button type="button" className="md-code-copy" onClick={handleCopy}>
             {copied ? <Check size={12} /> : <Copy size={12} />}
-            <span>{copied ? "已复制" : "复制"}</span>
+            <span>{copied ? tr("cm.common.copied") : tr("cm.common.copy")}</span>
           </button>
         </div>
       </div>
@@ -154,6 +157,7 @@ function DocumentImage({
   documentFilePath?: string;
   projectRoot?: string;
 }) {
+  const { t: tr } = useT();
   const direct = isSafeDocumentImage(url);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(direct);
 
@@ -176,7 +180,7 @@ function DocumentImage({
   }, [url, direct, documentFilePath, projectRoot]);
 
   if (!resolvedSrc) {
-    return <span className="md-inline-code">[图片: {alt || url}]</span>;
+    return <span className="md-inline-code">{tr("cm.md.imageFallback", { label: alt || url })}</span>;
   }
   const sized = parseDocumentImageSize(title);
   return (
@@ -336,7 +340,7 @@ function renderInlineNodes(
               key={key}
               className="md-link"
               href={href}
-              title={`在右侧内置浏览器打开：${href}`}
+              title={t("cm.md.openWebUrlTitle", { href })}
               onClick={(e) => {
                 e.preventDefault();
                 ctx.onOpenWebUrl?.(href);
@@ -348,7 +352,7 @@ function renderInlineNodes(
         }
         if (!isSafeDocumentUrl(href)) {
           return (
-            <span key={key} className="md-link-disabled" title="已拦截不安全链接协议">
+            <span key={key} className="md-link-disabled" title={t("cm.md.unsafeUrlBlocked")}>
               {children}
             </span>
           );
@@ -361,7 +365,9 @@ function renderInlineNodes(
       }
       case "image": {
         const img = node as MdastImage;
-        if (ctx.passive) return <span key={key}>[图片] {img.alt || img.url}</span>;
+        if (ctx.passive) {
+          return <span key={key}>{t("cm.md.passiveImage", { label: img.alt || img.url })}</span>;
+        }
         return (
           <DocumentImage
             key={key}
@@ -374,7 +380,9 @@ function renderInlineNodes(
         );
       }
       case "imageReference":
-        return ctx.passive ? <span key={key}>[图片] {node.alt || node.label}</span> : null;
+        return ctx.passive ? (
+          <span key={key}>{t("cm.md.passiveImage", { label: node.alt || node.label || "" })}</span>
+        ) : null;
       case "footnoteReference":
         return ctx.passive ? <sup key={key}>{node.label}</sup> : null;
       case "html":
@@ -652,6 +660,7 @@ function renderTopLevelBlocks(nodes: Nodes[], ctx: RenderContext): React.ReactNo
 export { separateCompactTables };
 
 export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: string }) {
+  useT();
   const hasSurface = !!ctx.surface;
   const nodes = useMemo(() => {
     try {

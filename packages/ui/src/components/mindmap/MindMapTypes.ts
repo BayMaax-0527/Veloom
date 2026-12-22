@@ -1,3 +1,4 @@
+import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { createContext } from "react";
 import { AlignHorizontalSpaceAround, GitFork, ListTree, Network, Rows3 } from "lucide-react";
@@ -113,6 +114,14 @@ export const LAYOUT_ICONS: Record<MindMapLayout, React.ComponentType<{ size?: nu
   timeline: AlignHorizontalSpaceAround,
 };
 
+export const MINDMAP_LAYOUT_LABEL_KEYS: Record<MindMapLayout, I18nKey> = {
+  mind: "ms.mm.layout.mind",
+  logic: "ms.mm.layout.logic",
+  catalog: "ms.mm.layout.catalog",
+  org: "ms.mm.layout.org",
+  timeline: "ms.mm.layout.timeline",
+};
+
 export interface TopicNodeData extends Record<string, unknown> {
   box: MindMapBox;
 }
@@ -193,7 +202,15 @@ export function buildMindMapAiPrompt(params: {
     .map((n) => `${n.id}: ${n.label}`)
     .join(" | ");
 
-  return `基于思维导图 \`${relativePath}\`（范围：${scopeLabel}，根节点 ID：\`${doc.rootId}\`${
-    scopeIds && scopeIds.length > 0 ? `，选中节点 ID：${scopeIds.join(", ")}` : ""
-  }）：\n\n\`\`\`markdown\n${outlineText.slice(0, 3000)}\n\`\`\`\n\n节点 ID 索引：${idIndex.slice(0, 1200)}\n\n用户指令：${instruction}\n\n（如需直接修改或扩充导图结构，请优先调用 \`veloom_propose_mindmap_edit\` 工具提交结构化增改删操作，便于我在导图画布中逐项勾选采纳。）`;
+  const selectedPart =
+    scopeIds && scopeIds.length > 0 ? t("ms.mm.aiPromptSelectedNodes", { ids: scopeIds.join(", ") }) : "";
+  return t("ms.mm.aiPromptTemplate", {
+    path: relativePath,
+    scope: scopeLabel,
+    rootId: doc.rootId,
+    selectedPart,
+    outline: outlineText.slice(0, 3000),
+    idIndex: idIndex.slice(0, 1200),
+    instruction,
+  });
 }

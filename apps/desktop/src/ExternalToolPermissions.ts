@@ -14,6 +14,10 @@ export interface ToolPermission {
   isReadOnly?: boolean;
   onceOnly?: boolean;
   readTrustKey?: string;
+  cua?: {
+    targetApp?: string;
+    highRisk?: boolean;
+  };
 }
 
 interface ScheduledReadGrants {

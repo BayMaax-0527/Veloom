@@ -85,6 +85,21 @@ const conversationScopeSchema = `
   ) WHERE EXISTS (SELECT 1 FROM messages WHERE session_id=sessions.id);
 `;
 
+function applyConversationScopeSchema(db: DatabaseSync): void {
+  const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name?: string }>;
+  if (!cols.some((c) => c.name === "history_scope_json")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN history_scope_json TEXT");
+  }
+  db.exec(`
+    UPDATE sessions SET history_scope_json = json_object(
+      'stream',lower(hex(randomblob(16))), 'recipient','unverified',
+      'provider',provider_id,'model',model_id,'exclude',json_array(),'materials',json_object()
+    )
+    WHERE history_scope_json IS NULL
+      AND EXISTS (SELECT 1 FROM messages WHERE session_id=sessions.id);
+  `);
+}
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -114,7 +129,7 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     version: 5,
     name: "conversation_history_scope",
     checksumSource: conversationScopeSchema,
-    up: (db) => db.exec(conversationScopeSchema),
+    up: applyConversationScopeSchema,
   },
 ];
 

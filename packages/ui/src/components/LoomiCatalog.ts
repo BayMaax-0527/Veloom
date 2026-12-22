@@ -1,5 +1,5 @@
 import type { LoomiIconStyle, LoomiMouthStyle, LoomiPaletteId, LoomiSpeciesId } from "@veloom/shared";
-import type { VeloomLocale } from "@veloom/shared/I18n.js";
+import { type I18nKey, t, type VeloomLocale } from "@veloom/shared/I18n.js";
 
 export interface LoomiSpeciesMeta {
   id: LoomiSpeciesId;
@@ -34,13 +34,43 @@ export interface LoomiIconStyleMeta {
   enLabel: string;
 }
 
+const SPECIES_NAME_KEYS: Record<LoomiSpeciesId, I18nKey> = {
+  miu: "lc.species.miu.name",
+  puff: "lc.species.puff.name",
+  koko: "lc.species.koko.name",
+  pip: "lc.species.pip.name",
+  nori: "lc.species.nori.name",
+  mori: "lc.species.mori.name",
+  bloop: "lc.species.bloop.name",
+  foxy: "lc.species.foxy.name",
+};
+
+const PALETTE_LABEL_KEYS: Record<LoomiPaletteId, I18nKey> = {
+  sky: "lc.palette.sky",
+  mint: "lc.palette.mint",
+  iris: "lc.palette.iris",
+  peach: "lc.palette.peach",
+};
+
+const MOUTH_LABEL_KEYS: Record<LoomiMouthStyle, I18nKey> = {
+  smile: "lc.mouth.smile",
+  cat: "lc.mouth.cat",
+  none: "lc.mouth.none",
+};
+
 export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   {
     id: "miu",
-    name: "云猫",
+    get name() {
+      return t("lc.species.miu.name");
+    },
     enName: "Miu",
-    tag: "经典默认",
-    description: "圆润双耳的轻盈海玻璃云灵，沉静亲和、百搭耐看",
+    get tag() {
+      return t("lc.species.miu.tag");
+    },
+    get description() {
+      return t("lc.species.miu.desc");
+    },
     eyeY: 31.5,
     mouthY: 35.6,
     eyeSpread: 7.2,
@@ -48,10 +78,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "puff",
-    name: "垂耳兔",
+    get name() {
+      return t("lc.species.puff.name");
+    },
     enName: "Puff",
-    tag: "软萌灵动",
-    description: "一耳微歪的长耳云灵，思考时右耳轻晃，活泼有好奇心",
+    get tag() {
+      return t("lc.species.puff.tag");
+    },
+    get description() {
+      return t("lc.species.puff.desc");
+    },
     eyeY: 35,
     mouthY: 39,
     eyeSpread: 6.8,
@@ -59,10 +95,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "koko",
-    name: "糯米熊",
+    get name() {
+      return t("lc.species.koko.name");
+    },
     enName: "Koko",
-    tag: "沉稳治愈",
-    description: "小圆耳软糯轮廓，可靠踏实的日常守护感",
+    get tag() {
+      return t("lc.species.koko.tag");
+    },
+    get description() {
+      return t("lc.species.koko.desc");
+    },
     eyeY: 32,
     mouthY: 36.2,
     eyeSpread: 7,
@@ -70,10 +112,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "pip",
-    name: "雪团雀",
+    get name() {
+      return t("lc.species.pip.name");
+    },
     enName: "Pip",
-    tag: "银喉山雀",
-    description: "蓬松小羽冠与迷你喙点，活跃时侧翼轻轻扑扇",
+    get tag() {
+      return t("lc.species.pip.tag");
+    },
+    get description() {
+      return t("lc.species.pip.desc");
+    },
     eyeY: 31.5,
     mouthY: 34.4,
     eyeSpread: 7.5,
@@ -82,10 +130,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "nori",
-    name: "露珠鲸",
+    get name() {
+      return t("lc.species.nori.name");
+    },
     enName: "Nori",
-    tag: "海洋微光",
-    description: "翘尾小云鲸，头顶伴生一颗失重悬停小露珠",
+    get tag() {
+      return t("lc.species.nori.tag");
+    },
+    get description() {
+      return t("lc.species.nori.desc");
+    },
     eyeY: 33.8,
     mouthY: 37.8,
     eyeSpread: 6.4,
@@ -95,10 +149,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "mori",
-    name: "嫩芽灵",
+    get name() {
+      return t("lc.species.mori.name");
+    },
     enName: "Mori",
-    tag: "吉卜力感",
-    description: "头顶半透新芽随呼吸轻摆，自带森系生机感",
+    get tag() {
+      return t("lc.species.mori.tag");
+    },
+    get description() {
+      return t("lc.species.mori.desc");
+    },
     eyeY: 34.5,
     mouthY: 38.6,
     eyeSpread: 6.8,
@@ -106,10 +166,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "bloop",
-    name: "晴空水母",
+    get name() {
+      return t("lc.species.bloop.name");
+    },
     enName: "Bloop",
-    tag: "漂浮轻盈",
-    description: "半透圆伞配三缕柔和光带随波轻摆，极致失重",
+    get tag() {
+      return t("lc.species.bloop.tag");
+    },
+    get description() {
+      return t("lc.species.bloop.desc");
+    },
     eyeY: 28.5,
     mouthY: 32.6,
     eyeSpread: 6.6,
@@ -117,10 +183,16 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
   },
   {
     id: "foxy",
-    name: "云尾狐",
+    get name() {
+      return t("lc.species.foxy.name");
+    },
     enName: "Foxy",
-    tag: "机敏干练",
-    description: "微尖灵耳配一角柔光云尾，敏锐利落",
+    get tag() {
+      return t("lc.species.foxy.tag");
+    },
+    get description() {
+      return t("lc.species.foxy.desc");
+    },
     eyeY: 31.5,
     mouthY: 35.6,
     eyeSpread: 7,
@@ -129,34 +201,94 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
 ];
 
 export const LOOMI_PALETTE_CATALOG: ReadonlyArray<LoomiPaletteMeta> = [
-  { id: "sky", label: "晴空蓝", enLabel: "Sky Blue" },
-  { id: "mint", label: "薄荷露", enLabel: "Mint Dew" },
-  { id: "iris", label: "星云紫", enLabel: "Nebula Iris" },
-  { id: "peach", label: "暖云桃", enLabel: "Warm Peach" },
+  {
+    id: "sky",
+    get label() {
+      return t("lc.palette.sky");
+    },
+    enLabel: "Sky Blue",
+  },
+  {
+    id: "mint",
+    get label() {
+      return t("lc.palette.mint");
+    },
+    enLabel: "Mint Dew",
+  },
+  {
+    id: "iris",
+    get label() {
+      return t("lc.palette.iris");
+    },
+    enLabel: "Nebula Iris",
+  },
+  {
+    id: "peach",
+    get label() {
+      return t("lc.palette.peach");
+    },
+    enLabel: "Warm Peach",
+  },
 ];
 
 export const LOOMI_MOUTH_CATALOG: ReadonlyArray<LoomiMouthMeta> = [
-  { id: "smile", label: "轻盈浅笑", enLabel: "Smile" },
-  { id: "cat", label: "精致小嘴", enLabel: "Cat" },
-  { id: "none", label: "极简无嘴", enLabel: "Minimal" },
+  {
+    id: "smile",
+    get label() {
+      return t("lc.mouth.smile");
+    },
+    enLabel: "Smile",
+  },
+  {
+    id: "cat",
+    get label() {
+      return t("lc.mouth.cat");
+    },
+    enLabel: "Cat",
+  },
+  {
+    id: "none",
+    get label() {
+      return t("lc.mouth.none");
+    },
+    enLabel: "Minimal",
+  },
 ];
 
 export const LOOMI_ICON_STYLE_CATALOG: ReadonlyArray<LoomiIconStyleMeta> = [
-  { id: "eyes", label: "极简双眸", enLabel: "Eyes" },
-  { id: "smile", label: "浅弧微弯", enLabel: "Smile" },
-  { id: "clean", label: "纯净剪影", enLabel: "Clean" },
+  {
+    id: "eyes",
+    get label() {
+      return t("lc.iconStyle.eyes");
+    },
+    enLabel: "Eyes",
+  },
+  {
+    id: "smile",
+    get label() {
+      return t("lc.iconStyle.smile");
+    },
+    enLabel: "Smile",
+  },
+  {
+    id: "clean",
+    get label() {
+      return t("lc.iconStyle.clean");
+    },
+    enLabel: "Clean",
+  },
 ];
 
 export function getLoomiSpeciesLabel(meta: LoomiSpeciesMeta, locale: VeloomLocale): string {
-  return locale === "en-US" ? meta.enName : meta.name;
+  return locale === "en-US" ? meta.enName : t(SPECIES_NAME_KEYS[meta.id], undefined, locale);
 }
 
 export function getLoomiPaletteLabel(meta: LoomiPaletteMeta, locale: VeloomLocale): string {
-  return locale === "en-US" ? meta.enLabel : meta.label;
+  return locale === "en-US" ? meta.enLabel : t(PALETTE_LABEL_KEYS[meta.id], undefined, locale);
 }
 
 export function getLoomiMouthLabel(meta: LoomiMouthMeta, locale: VeloomLocale): string {
-  return locale === "en-US" ? meta.enLabel : meta.label;
+  return locale === "en-US" ? meta.enLabel : t(MOUTH_LABEL_KEYS[meta.id], undefined, locale);
 }
 
 const SPECIES_BY_ID = new Map<LoomiSpeciesId, LoomiSpeciesMeta>(

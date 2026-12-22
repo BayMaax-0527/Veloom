@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   GLOBAL_LOOM_ID,
   type LoomDocSummaryCard,
@@ -81,12 +82,16 @@ export function changedPreview(doc: CoreDocument) {
 export function verifiedSummary(doc: CoreDocument) {
   const completed = doc.verifiedActions;
   if (!completed?.length) return "";
-  if (completed.length > 1) return completed.length + " 项签发结果已核验";
-  return completed[0] === "patch" ? "文件修改已核验" : "已在已发送邮件中核验回复";
+  if (completed.length > 1) return t("lt.overview.verifiedMultiple", { count: completed.length });
+  return completed[0] === "patch" ? t("lt.overview.verifiedPatch") : t("lt.overview.verifiedMail");
 }
 export function judgmentText(doc: CoreDocument) {
   const status = verifiedSummary(doc);
-  const label = changedPreview(doc) ? "上次更新时的判断" : status ? "签发前判断" : "";
+  const label = changedPreview(doc)
+    ? t("lt.overview.lastUpdateJudgment")
+    : status
+      ? t("lt.overview.preDeliveryJudgment")
+      : "";
   return [status, label, doc.conclusion].filter(Boolean).join(" · ");
 }
 
@@ -107,19 +112,19 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
     .map((doc) => ({
       docId: doc.id,
       slug: doc.id,
-      title: safeCaption(doc.title, "查看判断"),
+      title: safeCaption(doc.title, t("lt.overview.viewJudgment")),
       role: "matter",
       lifecycle: doc.unknowns.length ? "disputed" : "active",
       temperature: doc.proposals.length ? "hot" : "warm",
       cadence: "one_off",
       rhythm: null,
       sensitivity: isSensitiveMatter(doc) ? "confidential" : "internal",
-      semanticSummary: changedPreview(doc) ? "旧预览已失效，需重新核实" : judgmentText(doc),
+      semanticSummary: changedPreview(doc) ? t("lt.overview.stalePreviewNeedRecheck") : judgmentText(doc),
       eventAt: doc.createdAt,
       bodyCharCount: doc.body.length,
       semanticStale: changedPreview(doc),
       salienceScore: doc.proposals.length ? 1 : 0.4,
-      tags: [doc.group, doc.period].filter(Boolean).map((v) => safeCaption(v, "敏感信息")),
+      tags: [doc.group, doc.period].filter(Boolean).map((v) => safeCaption(v, t("lt.common.sensitiveInfo"))),
       updatedAt: doc.createdAt,
     }));
   const privateDocs = sensitiveDocuments(library);
@@ -135,12 +140,12 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
       cadence: "one_off",
       rhythm: null,
       sensitivity: privateText ? "confidential" : "internal",
-      semanticSummary: privateText ? "可能含敏感信息" : memoryExcerpt(doc.body, 100),
+      semanticSummary: privateText ? t("lt.common.maybeSensitive") : memoryExcerpt(doc.body, 100),
       eventAt: doc.createdAt,
       bodyCharCount: doc.body.length,
       semanticStale: doc.status === "pending",
       salienceScore: 0.4,
-      tags: [doc.group, doc.period].filter(Boolean).map((v) => safeCaption(v, "敏感信息")),
+      tags: [doc.group, doc.period].filter(Boolean).map((v) => safeCaption(v, t("lt.common.sensitiveInfo"))),
       updatedAt: doc.createdAt,
     };
   });
@@ -169,11 +174,21 @@ export function toSnapshot(state: CoreState): LoomWorkspaceSnapshot {
   };
 }
 export const stageText = {
-  S0: "核对来源",
-  S1: "理解新增资料",
-  S2: "核对工作进展",
-  S3: "整理结果",
-  S4: "保存进度",
+  get S0() {
+    return t("lt.overview.stageS0");
+  },
+  get S1() {
+    return t("lt.overview.stageS1");
+  },
+  get S2() {
+    return t("lt.overview.stageS2");
+  },
+  get S3() {
+    return t("lt.overview.stageS3");
+  },
+  get S4() {
+    return t("lt.overview.stageS4");
+  },
 };
 
 function formatElapsedSeconds(totalSeconds: number): string {
@@ -181,9 +196,9 @@ function formatElapsedSeconds(totalSeconds: number): string {
   if (sec >= 60) {
     const mins = Math.floor(sec / 60);
     const rem = sec % 60;
-    return `${mins} 分 ${rem} 秒`;
+    return t("lt.overview.elapsedMinSec", { mins, sec: rem });
   }
-  return `${sec} 秒`;
+  return t("lt.overview.elapsedSec", { sec });
 }
 
 export function progressText(p: CoreProgress, nowMs?: number) {
@@ -191,9 +206,12 @@ export function progressText(p: CoreProgress, nowMs?: number) {
     case "running": {
       const active = p.activeCalls ?? [];
       if (active.length > 0) {
-        const modelLabel = active.length === 1 ? active[0]!.model || "模型" : `${active.length} 个并发模型`;
+        const modelLabel =
+          active.length === 1
+            ? active[0]!.model || t("lt.overview.modelFallback")
+            : t("lt.overview.concurrentModels", { count: active.length });
         const meta: string[] = [];
-        if (p.calls.length > 0) meta.push(`已完成 ${p.calls.length} 次`);
+        if (p.calls.length > 0) meta.push(t("lt.overview.callsDone", { count: p.calls.length }));
         if (nowMs !== undefined) {
           const earliest = active.reduce((min, item) => {
             const ts = Date.parse(item.startedAt);
@@ -201,30 +219,47 @@ export function progressText(p: CoreProgress, nowMs?: number) {
           }, Number.POSITIVE_INFINITY);
           if (Number.isFinite(earliest)) {
             const sec = Math.max(0, Math.floor((nowMs - earliest) / 1000));
-            if (sec >= 1) meta.push(`已等待 ${formatElapsedSeconds(sec)}`);
+            if (sec >= 1) meta.push(t("lt.overview.waited", { elapsed: formatElapsedSeconds(sec) }));
           }
         }
-        return `${stageText[p.stage]} · 正在调用 ${modelLabel}${meta.length ? `（${meta.join(" · ")}）` : ""}`;
+        return meta.length
+          ? t("lt.overview.callingModelWithMeta", {
+              stage: stageText[p.stage],
+              model: modelLabel,
+              meta: meta.join(" · "),
+            })
+          : t("lt.overview.callingModel", { stage: stageText[p.stage], model: modelLabel });
       }
-      if (p.stage === "S0") return "正在核对来源…";
-      if (p.calls.length > 0) return `${stageText[p.stage]} · 已完成 ${p.calls.length} 次模型调用`;
+      if (p.stage === "S0") return t("lt.overview.checkingSources");
+      if (p.calls.length > 0)
+        return t("lt.overview.stageCallsDone", { stage: stageText[p.stage], count: p.calls.length });
       return `${stageText[p.stage]}…`;
     }
     case "cancelled":
-      return "已停止，保留已完成部分";
+      return t("lt.overview.cancelled");
     case "failed":
-      return p.issues[0] || "未能完成本次更新";
+      return p.issues[0] || t("lt.overview.failed");
     case "interrupted":
-      return "上次更新中断，可以继续";
+      return t("lt.overview.interrupted");
     case "partial":
-      return "本次更新未完成，可继续更新";
+      return t("lt.overview.partial");
     case "completed":
-      return p.calls.length === 0 ? "已检查，没有需要重新判断的变化" : "更新完成";
+      return p.calls.length === 0 ? t("lt.overview.completedNoChange") : t("lt.overview.completed");
   }
 }
 
 const order = { critical: 0, high: 1, normal: 2 };
-export const priorityLabel = { critical: "紧急", high: "重要", normal: "" };
+export const priorityLabel = {
+  get critical() {
+    return t("lt.priority.critical");
+  },
+  get high() {
+    return t("lt.priority.high");
+  },
+  get normal() {
+    return "";
+  },
+};
 
 export function currentSuggestions(doc: CoreDocument) {
   return doc.status !== "current"
@@ -240,18 +275,18 @@ export function panoramaOrder(doc: CoreDocument) {
 }
 
 export function pendingJudgment(doc: CoreDocument) {
-  if (doc.status === "pending") return "依据已变，待重新核实";
+  if (doc.status === "pending") return t("lt.overview.pendingSourceChanged");
   if (doc.status !== "current") return "";
-  if (changedPreview(doc)) return "旧预览已失效";
+  if (changedPreview(doc)) return t("lt.overview.pendingOldPreview");
   const { pendingStage } = doc;
-  if (pendingStage === "S3" || !doc.conclusion.trim()) return "判断尚未完成";
+  if (pendingStage === "S3" || !doc.conclusion.trim()) return t("lt.overview.pendingJudgment");
   if (
     pendingStage === "S4" ||
     doc.proposals.some(
       (p) => p.state === "pending" && ["draft", "document", "plan", "patch"].includes(p.kind)
     )
   ) {
-    return "预览尚未完成";
+    return t("lt.overview.pendingPreview");
   }
   return "";
 }
@@ -260,7 +295,8 @@ export function progressWarning(
   state: Pick<CoreState, "coverage" | "progress" | "documents"> & {
     options?: Pick<CoreState["options"], "scopeIssue">;
   },
-  label: "判断" | "事项" = "事项"
+  // i18n-allow-cjk: legacy union discriminator accepted from callers
+  label: "判断" | "事项" | "judgment" | "matter" = "事项"
 ) {
   const { progress, coverage, documents } = state;
   const unread = coverage.filter((s) => !s.paused && (s.status !== "complete" || s.gaps.length || s.next));
@@ -275,16 +311,31 @@ export function progressWarning(
     const labels = unread
       .slice(0, 2)
       .map((s) => s.label)
-      .join("、");
-    const suffix = unread.length > 2 ? "等 " + unread.length + " 处" : "";
-    parts.push(labels + suffix + (unread.every((s) => s.status === "pending") ? "尚未读取" : "未完整读取"));
+      .join(t("lt.common.listSep"));
+    const allPending = unread.every((s) => s.status === "pending");
+    if (unread.length > 2) {
+      parts.push(
+        t(allPending ? "lt.overview.unreadPendingMany" : "lt.overview.unreadPartialMany", {
+          labels,
+          count: unread.length,
+        })
+      );
+    } else {
+      parts.push(t(allPending ? "lt.overview.unreadPending" : "lt.overview.unreadPartial", { labels }));
+    }
   }
-  if (blocks) parts.push(blocks + " 段未归纳");
-  if (pending) parts.push(pending + (label === "事项" ? " 个事项" : " 项判断") + "待核实或重试");
+  if (blocks) parts.push(t("lt.overview.blocksRemaining", { count: blocks }));
+  // i18n-allow-cjk: legacy union discriminator comparison
+  const isMatter = label === "事项" || label === "matter";
+  if (pending) {
+    parts.push(
+      t(isMatter ? "lt.overview.pendingMatters" : "lt.overview.pendingJudgments", { count: pending })
+    );
+  }
   if (state.options?.scopeIssue) parts.push(state.options.scopeIssue);
   if (progress?.status === "partial" && !parts.length)
     parts.push(progress.issues[0] || progressText(progress));
-  return parts.join("，");
+  return parts.join(t("lt.overview.warningSep"));
 }
 
 export function hasSourceGap(s: SourceCoverage) {
@@ -292,15 +343,15 @@ export function hasSourceGap(s: SourceCoverage) {
 }
 
 const BACKLOG_CONTINUATION_PHRASES = [
-  "达到本轮调用上限",
-  "已达本轮调用上限",
-  "已达本轮归纳限额",
-  "已达本轮关联限额",
-  "尚有未读取的分页",
-  "还有较早的速记待归纳",
-  "存在未签收或未归纳的材料",
-  "达到本轮时间上限",
-  "分页超出范围，稍后继续",
+  "达到本轮调用上限", // i18n-allow-cjk: backend continuation phrase
+  "已达本轮调用上限", // i18n-allow-cjk: backend continuation phrase
+  "已达本轮归纳限额", // i18n-allow-cjk: backend continuation phrase
+  "已达本轮关联限额", // i18n-allow-cjk: backend continuation phrase
+  "尚有未读取的分页", // i18n-allow-cjk: backend continuation phrase
+  "还有较早的速记待归纳", // i18n-allow-cjk: backend continuation phrase
+  "存在未签收或未归纳的材料", // i18n-allow-cjk: backend continuation phrase
+  "达到本轮时间上限", // i18n-allow-cjk: backend continuation phrase
+  "分页超出范围，稍后继续", // i18n-allow-cjk: backend continuation phrase
 ] as const;
 
 export const MAX_AUTO_CONTINUATION_ROUNDS = 5;

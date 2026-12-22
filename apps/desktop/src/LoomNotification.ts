@@ -1,4 +1,5 @@
 import { getLoomiDisplayName } from "@veloom/shared";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { CoreAutomation } from "@veloom/shared/LoomCoreTypes.js";
 import { showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
@@ -35,7 +36,7 @@ export function notifyCompletedReply(
     return;
   }
   showDesktopNotification(
-    report ? getLoomiDisplayName(rt.cachedPreferences.loomiAppearance) : "Veloom 对话已完成",
+    report ? getLoomiDisplayName(rt.cachedPreferences.loomiAppearance) : t("rt.notif.chatDoneTitle"),
     body,
     open,
     report?.release,
@@ -50,9 +51,14 @@ export function notifyLoomReply(
   quietOverride = false,
   count?: number
 ) {
-  notifyCompletedReply(rt, count ? `有 ${count} 条新汇报，点击查看` : "有新回复，点击查看", rt.openBrief, {
-    settings,
-    release,
-    quietOverride,
-  });
+  notifyCompletedReply(
+    rt,
+    count ? t("rt.notif.loomBriefCount", { count }) : t("rt.notif.loomReplyReady"),
+    rt.openBrief,
+    {
+      settings,
+      release,
+      quietOverride,
+    }
+  );
 }

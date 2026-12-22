@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { PermissionRequestPayload } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";
@@ -103,15 +104,22 @@ export async function requestDirectPermission(
     title: params.title,
     kind: params.kind,
     summary: params.summary,
+    ...(params.cua ? { cua: params.cua } : {}),
     options: [
       ...(params.grantTask
-        ? [{ optionId: "allow_task", name: "本任务允许", kind: "allow_once" as const }]
+        ? [{ optionId: "allow_task", name: t("rt.perm.allowTask"), kind: "allow_once" as const }]
         : []),
-      { optionId: "allow_once", name: "本次允许", kind: "allow_once" },
+      { optionId: "allow_once", name: t("rt.perm.allowOnce"), kind: "allow_once" },
       ...(allowRemember
-        ? [{ optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" as const }]
+        ? [
+            {
+              optionId: "allow_always",
+              name: t("rt.perm.allowSessionSimilar"),
+              kind: "allow_always" as const,
+            },
+          ]
         : []),
-      { optionId: "reject", name: "拒绝", kind: "reject_once" },
+      { optionId: "reject", name: t("rt.perm.reject"), kind: "reject_once" },
     ],
   };
 
@@ -143,7 +151,7 @@ export async function requestDirectPermission(
     type: "turn_stage",
     sessionId,
     stage: "waiting_permission",
-    label: `等待你的确认：${params.title}`,
+    label: t("rt.stage.waitingPermission", { title: params.title }),
   });
   sendEvent(rt, { type: "permission_request", sessionId, request: payload });
   if (
@@ -152,7 +160,7 @@ export async function requestDirectPermission(
     (!rt.mainWindow || rt.mainWindow.isDestroyed() || !rt.mainWindow.isFocused())
   ) {
     const targetSess = rt.db.getSession(sessionId);
-    showDesktopNotification("Veloom 需要你的权限确认", params.title, () =>
+    showDesktopNotification(t("rt.perm.notifTitle"), params.title, () =>
       sendAppNavigate(rt, { tab: "chat", projectId: targetSess?.projectId, sessionId })
     );
   }
@@ -174,7 +182,7 @@ export async function requestDirectPermission(
       type: "turn_stage",
       sessionId,
       stage: "tooling",
-      label: `已确认，继续执行：${params.title}`,
+      label: t("rt.stage.approvedContinuing", { title: params.title }),
     });
     return true;
   }
@@ -184,7 +192,7 @@ export async function requestDirectPermission(
       type: "turn_stage",
       sessionId,
       stage: "waiting_response",
-      label: "已拒绝该操作，等待模型继续…",
+      label: t("rt.stage.deniedWaiting"),
     });
   }
   return false;

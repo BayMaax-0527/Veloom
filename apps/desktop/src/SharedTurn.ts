@@ -1,5 +1,6 @@
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { COMPUTER_USE_PLUGIN_ID } from "@veloom/shared/ComputerUseTypes.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
@@ -284,7 +285,7 @@ export async function executeNative({
   entry.turnScreenshotBudget = createTurnScreenshotBudget();
   entry.lastStageKey = null;
   entry.lastTurnUsage = null;
-  emitStage(rt, sessionId, entry, "waiting_response", "等待模型响应…");
+  emitStage(rt, sessionId, entry, "waiting_response", t("rt.stage.waitingResponse"));
 
   const commandName = /^\/([^\s/]+)/u.exec(trimmed)?.[1].toLowerCase();
   const nativeCommand = Boolean(commandName && entry.nativeCommands.has(commandName));

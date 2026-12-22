@@ -1,10 +1,12 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { diffLines } from "diff";
+import { Download, FileSearch, History, Maximize2, RotateCcw, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { diffLines } from "diff";
-import * as Dialog from "@radix-ui/react-dialog";
-import { Download, FileSearch, History, Maximize2, RotateCcw, X } from "lucide-react";
-import type { CoreDocument, LibraryDocument, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { librarySensitive } from "../../../shared/src/LibraryAccess.js";
+import type { CoreDocument, CoreRevision, LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { CoreExport } from "./CoreExport.js";
 import { CoreEvidenceDialog, EvidenceList, shortTime } from "./LoomStarMapCanvas.js";
 import { previewChange } from "./CoreOverview.js";
@@ -13,13 +15,13 @@ import { LoomLibraryReader, MemoryParagraph } from "./LoomLibraryReader.js";
 import { selectedParagraph, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
 import { MarkdownEditor } from "./LazyMarkdownEditor.js";
 
-function comparison(before: string, after: string) {
+function comparison(before: string, after: string, diffAria = translate("lc.ver.diffAria")) {
   const parts = diffLines(before + "\n", after + "\n", { timeout: 80 }) ?? [
     { value: before, removed: true, added: false },
     { value: after, added: true, removed: false },
   ];
   return (
-    <div className="lc-diff" aria-label="版本差异">
+    <div className="lc-diff" aria-label={diffAria}>
       {parts.map((part, i) => {
         if (part.added)
           return (
@@ -39,7 +41,17 @@ function comparison(before: string, after: string) {
   );
 }
 
-export const AUTHOR_LABELS = { human: "本人编辑", decision: "本人拍板", model: "AI 归纳" };
+export const AUTHOR_LABELS = {
+  get human() {
+    return translate("lc.ver.author.human");
+  },
+  get decision() {
+    return translate("lc.ver.author.decision");
+  },
+  get model() {
+    return translate("lc.ver.author.model");
+  },
+};
 const versionText = (v: Pick<CoreRevision, "title" | "body">) => v.title + "\n\n" + v.body;
 export function Versions({
   entries,
@@ -54,14 +66,15 @@ export function Versions({
   restore?(entry: CoreRevision): void;
   disabled?: boolean;
 }) {
+  const { t } = useT();
   const [index, setIndex] = useState(() =>
     Math.max(0, entries.length - (entries.at(-1)?.editedPreview ? 1 : 2))
   );
   const preview = previewChange(entries, index);
   const entry = entries[index];
   const changes = useMemo(
-    () => entry && comparison(versionText(entry), versionText(head)),
-    [entry, head.title, head.body]
+    () => entry && comparison(versionText(entry), versionText(head), t("lc.ver.diffAria")),
+    [entry, head.title, head.body, t]
   );
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -70,46 +83,46 @@ export function Versions({
   return (
     <section className="lc-versions" ref={section}>
       <div className="lc-bar">
-        <b>历史版本与当前内容</b>
+        <b>{t("lc.ver.heading")}</b>
         {!restore && (
           <button type="button" className="vl-modal-text-btn" onClick={onClose}>
-            收起
+            {t("common.collapse")}
           </button>
         )}
       </div>
       <select
         className="vl-settings-select"
         value={index}
-        aria-label="选择历史版本"
+        aria-label={t("lc.ver.selectAria")}
         disabled={disabled}
         onChange={(e) => setIndex(Number(e.target.value))}
       >
         {entries.map((v, i) => (
           <option key={v.revision} value={i}>
             v{v.revision} · {AUTHOR_LABELS[v.author]} · {shortTime(v.createdAt)}
-            {v.unresolvedDelivery ? " · 签发结果待核实" : ""} · {v.note}
+            {v.unresolvedDelivery ? t("lc.ver.unresolvedSuffix") : ""} · {v.note}
           </option>
         ))}
       </select>
       {entry?.unresolvedDelivery && (
         <p className="lc-alert" role="status">
-          当时的签发结果仍待核实，请以原邮箱或文件记录为准。旧签发已失效，不会重新执行。
+          {t("lc.ver.unresolvedAlert")}
         </p>
       )}
-      <small>红色为旧内容，绿色为新增内容</small>
+      <small>{t("lc.ver.legend")}</small>
       {preview && (
         <div className="lc-history-preview">
-          <h3>待审内容 · {preview.title}</h3>
+          <h3>{t("lc.ver.pendingPreview", { title: preview.title })}</h3>
           {!!preview.target && <small>{preview.target}</small>}
-          <p className="lc-alert">历史预览可能含敏感信息，请核对外发范围</p>
+          <p className="lc-alert">{t("lc.ver.sensitivePreview")}</p>
           {preview.before !== undefined ? (
             <>
-              <small>本次手改前后 · 仅供回看</small>
+              <small>{t("lc.ver.manualBeforeAfter")}</small>
               {comparison(preview.before, preview.body)}
             </>
           ) : (
             <>
-              <small>当时保存的版本 · 未保留修改前原稿</small>
+              <small>{t("lc.ver.savedNoBefore")}</small>
               <div className="lc-draft">{preview.body}</div>
             </>
           )}
@@ -118,7 +131,7 @@ export function Versions({
       {entry &&
         (!sameText(entry, head) ? (
           <>
-            <h3>{restore ? "文档正文" : "事项正文"} · 对比当前内容</h3>
+            <h3>{restore ? t("lc.ver.docBodyCompare") : t("lc.ver.matterBodyCompare")}</h3>
             {changes}
             {restore && (
               <div className="lc-footer">
@@ -129,15 +142,15 @@ export function Versions({
                   onClick={() => restore(entry)}
                 >
                   <RotateCcw size={14} />
-                  恢复为新版本
+                  {t("lc.ver.restoreAsNew")}
                 </button>
               </div>
             )}
           </>
         ) : (
-          <p className="lc-secondary">{restore ? "文档标题和正文未变化" : "事项标题和正文未变化"}</p>
+          <p className="lc-secondary">{restore ? t("lc.ver.docUnchanged") : t("lc.ver.matterUnchanged")}</p>
         ))}
-      {!entry && <p className="lc-secondary">当前没有可读取的历史版本。</p>}
+      {!entry && <p className="lc-secondary">{t("lc.ver.none")}</p>}
     </section>
   );
 }
@@ -219,6 +232,7 @@ export function LoomLibraryDocArticle({
   discardInput: () => Promise<void>;
   deliveryPanel?: React.ReactNode;
 }) {
+  const { t } = useT();
   const hit = readyLibrary && selectedParagraph(readyLibrary, highlight);
   const selection =
     hit && readyLibrary && !dirty && readyLibrary.paragraphs.map((p) => p.text).join("\n\n") === body
@@ -240,7 +254,7 @@ export function LoomLibraryDocArticle({
             compact={compact}
             value={body}
             documentTitle={title}
-            placeholder="补充这篇记忆…"
+            placeholder={t("lc.ver.placeholder")}
             managed={{
               id: doc.id,
               navigation,
@@ -252,10 +266,10 @@ export function LoomLibraryDocArticle({
               titleInput: (
                 <input
                   className="vl-capsule-pill vl-capsule-identity lc-title-input"
-                  aria-label="文档标题"
+                  aria-label={t("lc.ver.docTitle")}
                   value={title}
                   maxLength={200}
-                  placeholder="文档标题"
+                  placeholder={t("lc.ver.docTitle")}
                   readOnly={resolving || restoring}
                   onChange={(e) => updateInput({ ...currentInput.current, title: e.target.value })}
                 />
@@ -265,7 +279,7 @@ export function LoomLibraryDocArticle({
                   ? [
                       {
                         id: "sources",
-                        label: "文档来源",
+                        label: t("lc.ver.docSources"),
                         icon: <FileSearch size={15} />,
                         priority: 1,
                         disabled: dirty || !readyLibrary,
@@ -277,7 +291,7 @@ export function LoomLibraryDocArticle({
                   ? [
                       {
                         id: "maximize",
-                        label: "在脉络中查看",
+                        label: t("lc.ver.openInLoom"),
                         icon: <Maximize2 size={15} />,
                         menuOnly: true,
                         onSelect: maximize,
@@ -286,7 +300,7 @@ export function LoomLibraryDocArticle({
                   : []),
                 {
                   id: "history",
-                  label: "历史差异",
+                  label: t("lc.historyDiff"),
                   icon: <History size={15} />,
                   menuOnly: true,
                   disabled: !!conflict || restoring,
@@ -294,7 +308,7 @@ export function LoomLibraryDocArticle({
                 },
                 {
                   id: "export-memory",
-                  label: "导出 Markdown",
+                  label: t("lc.ver.exportMd"),
                   icon: <Download size={15} />,
                   menuOnly: true,
                   disabled,
@@ -336,23 +350,23 @@ export function LoomLibraryDocArticle({
                       onClick={discardInput}
                       disabled={saving || resolving}
                     >
-                      放弃本次输入
+                      {t("lc.discardInput")}
                     </button>
                   </div>
                 )}
-                {library.compactReview && <p className="lc-warn">正文较长，请在保留关键信息的前提下精简。</p>}
+                {library.compactReview && <p className="lc-warn">{t("lc.ver.compactWarn")}</p>}
                 {librarySensitive(library) && (
                   <p className="lc-alert">
-                    <b>可能含敏感信息，请核对外发范围</b> {doc.risk}
+                    <b>{t("lc.sensitiveOutbound")}</b> {doc.risk}
                   </p>
                 )}
                 {doc.status !== "current" && (
                   <p className="lc-alert">
                     {doc.status === "history"
                       ? library.archivedAt
-                        ? "备份于 " + shortTime(library.archivedAt) + "，仅供历史参考，未核对当前原件。"
-                        : "历史记录，已不参与当前判断"
-                      : "依据已变化，等待重新核对。"}
+                        ? t("lc.ver.archivedBackup", { time: shortTime(library.archivedAt) })
+                        : t("lc.noUnresolvedHistory")
+                      : t("lc.ver.evidenceChanged")}
                   </p>
                 )}
               </>
@@ -373,13 +387,15 @@ export function LoomLibraryDocArticle({
           <Dialog.Overlay className="vl-dialog-overlay lc-sheet-overlay" />
           <Dialog.Content className="lc vl-dialog-content lc-reading-sheet" aria-describedby={undefined}>
             <header className="lc-bar">
-              <Dialog.Title className="vl-dialog-title">{history ? "历史差异" : "文档来源"}</Dialog.Title>
+              <Dialog.Title className="vl-dialog-title">
+                {history ? t("lc.historyDiff") : t("lc.ver.docSources")}
+              </Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   className="vl-settings-close"
                   disabled={restoring}
-                  aria-label={history ? "关闭历史" : "关闭来源"}
+                  aria-label={history ? t("lc.ver.closeHistory") : t("lc.ver.closeSources")}
                 >
                   <X size={16} />
                 </button>

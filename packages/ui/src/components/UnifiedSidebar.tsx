@@ -1,3 +1,4 @@
+import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -235,7 +236,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           onClick={props.onNewSession}
         >
           <SquarePen size={16} strokeWidth={1.75} />
-          <span className="vl-sidebar-nav-label">{locale === "en-US" ? t("nav.newChat") : "新对话"}</span>
+          <span className="vl-sidebar-nav-label">{t("cc.common.newChat")}</span>
         </button>
 
         <button
@@ -658,11 +659,11 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                               <button
                                 type="button"
                                 className="vl-session-open"
-                                title={item.title}
+                                title={formatSessionTitle(item.title, locale)}
                                 onClick={() => props.onSelectSession(item.id)}
                               >
                                 <span>
-                                  {item.title}
+                                  {formatSessionTitle(item.title, locale)}
                                   {item.archived ? t("sidebar.archivedSuffix") : ""}
                                 </span>
                                 {isRunning && (
@@ -719,7 +720,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                           className="vl-menu-item"
                                           onClick={() => {
                                             setOpenRowMenu(null);
-                                            setRenameValue(item.title);
+                                            setRenameValue(formatSessionTitle(item.title, locale));
                                             setRenameModal(item);
                                           }}
                                         >

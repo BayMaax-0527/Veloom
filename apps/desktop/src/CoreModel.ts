@@ -1,4 +1,8 @@
 import { apiSessionProfile, openAiUsage } from "../../../packages/acp-gateway/src/ApiClientStream.js";
+import {
+  decorateOpenAiChatRequestForSearch,
+  inspectNativeSearchCapability,
+} from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
 import { geminiThinkingConfig } from "../../../packages/acp-gateway/src/GeminiThinking.js";
 import {
   check,
@@ -400,8 +404,16 @@ export async function coreCompletion(
     );
     imageMime = detected;
   }
+  const searchCap = inspectNativeSearchCapability({ profile, modelId: model });
+  check(
+    !(searchCap.forcedByModel && !searchCap.canDisableSearch),
+    `后台分析模型「${model}」在服务端强制联网且无法关闭搜索，已阻止发送私有材料`
+  );
   const capKey = endpointModelCacheKey(profile.baseUrl, protocol, model);
   const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
+  if (protocol === "openai-compatible") {
+    decorateOpenAiChatRequestForSearch(payload, searchCap, { enabled: false, forceDisable: true });
+  }
   const learnedCap = resilience ? getLearnedMaxOutputTokens(capKey) : undefined;
   if (learnedCap !== undefined && protocol === "openai-compatible" && payload.max_tokens === undefined) {
     payload.max_tokens = learnedCap;

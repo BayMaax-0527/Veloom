@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { saveLoomiSelection } from "../app/SaveLoomiSelection.js";
+import { useT } from "../app/UseLocale.js";
 import { Popover } from "../primitives/Popover.js";
 import { Switch } from "../primitives/Switch.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -66,12 +67,16 @@ type ScopeProps = {
 
 const ALL_CATEGORIES: ScopeCategory[] = ["workspace", "chat", "capture", "mail", "calendar", "plugins"];
 const CAPTURE_MODES = ["text", "local", "vision"] as const;
-const CAPTURE_LABELS = { text: "仅文字", local: "识字", vision: "识图" } as const;
-const CADENCE_ITEMS: Array<{ value: CoreAutomation["cadence"]; label: string }> = [
-  { value: "manual", label: "手动" },
-  { value: "daily", label: "每日" },
-  { value: "weekly", label: "每周" },
-];
+const CAPTURE_LABEL_KEYS = {
+  text: "lc.textOnly",
+  local: "lc.scope.cap.local",
+  vision: "lc.scope.cap.vision",
+} as const;
+const CADENCE_ITEMS = [
+  { value: "manual" as CoreAutomation["cadence"], labelKey: "lc.scope.cadence.manual" },
+  { value: "daily" as CoreAutomation["cadence"], labelKey: "lc.scope.cadence.daily" },
+  { value: "weekly" as CoreAutomation["cadence"], labelKey: "lc.scope.cadence.weekly" },
+] as const;
 
 export function LoomiScope({
   grants,
@@ -88,6 +93,7 @@ export function LoomiScope({
   buttonClassName,
   loomiName = "Loomi",
 }: ScopeProps) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [addingOpen, setAddingOpen] = useState(false);
   const [writeOnlyInstances, setWriteOnlyInstances] = useState<ReadonlySet<string>>(() => new Set());
@@ -103,7 +109,7 @@ export function LoomiScope({
     key,
     ...(options ? sourceSummary(options, key) : { active: false, status: "" }),
   }));
-  const count = !options ? "…" : !enabled ? "关" : rows.filter((r) => r.active).length;
+  const count = !options ? "…" : !enabled ? t("lc.scope.offShort") : rows.filter((r) => r.active).length;
   const missingSources = snapshot?.coverage.filter(hasSourceGap) ?? [];
   const automation = options?.selection.automation ?? manualOnly;
   const ready =
@@ -191,30 +197,36 @@ export function LoomiScope({
   );
 
   const statusLabel = !enabled
-    ? "已停用"
+    ? t("common.disabled")
     : paused
-      ? "暂停至 " + scopeTime(paused)
+      ? t("lc.scope.pausedUntil", { time: scopeTime(paused) })
       : busy
-        ? "整理中"
+        ? t("lc.scope.organizing")
         : background?.running
-          ? "运行中"
-          : "待机";
+          ? t("common.running")
+          : t("lc.scope.idle");
 
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
       align="end"
-      ariaLabel={`${loomiName} 视野`}
+      ariaLabel={t("lc.scope.title", { loomiName })}
       panelClassName={styles.panel}
       trigger={({ toggle, open: visible, ...aria }) => (
         <button
           type="button"
           className={buttonClassName}
           onClick={toggle}
-          aria-label={"视野 " + count}
+          aria-label={t("lc.scope.triggerAria", { count })}
           data-active={visible || undefined}
-          data-tooltip={!options ? "视野" : !enabled ? "视野（未启用）" : `视野（已启用 ${count} 类）`}
+          data-tooltip={
+            !options
+              ? t("lc.scope")
+              : !enabled
+                ? t("lc.scope.tipDisabled")
+                : t("lc.scope.tipCount", { count })
+          }
           data-tooltip-align="end"
           {...aria}
         >
@@ -224,7 +236,7 @@ export function LoomiScope({
     >
       <div className={styles.head}>
         <div className={styles.titleWrap}>
-          <h3>{loomiName} 视野</h3>
+          <h3>{t("lc.scope.title", { loomiName })}</h3>
           {options && (
             <span className={styles.statusBadge}>
               <span
@@ -243,8 +255,8 @@ export function LoomiScope({
               className={styles.iconBtn}
               disabled={locked}
               onClick={() => run(paused ? "resume" : "pause")}
-              aria-label={paused ? "恢复自动更新" : "暂停自动更新 1 小时"}
-              data-tooltip={paused ? "恢复自动更新" : "暂停 1 小时"}
+              aria-label={paused ? t("lc.resumeAutoUpdate") : t("lc.scope.pause1hAria")}
+              data-tooltip={paused ? t("lc.resumeAutoUpdate") : t("lc.scope.pause1hTip")}
             >
               {paused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
             </button>
@@ -255,15 +267,15 @@ export function LoomiScope({
               className={styles.iconBtn}
               disabled={!busy && (locked || !ready)}
               onClick={() => run()}
-              aria-label={busy ? "停止更新" : "立即更新"}
-              data-tooltip={busy ? "停止更新" : "立即更新"}
+              aria-label={busy ? t("lc.stopUpdate") : t("lc.updateNow")}
+              data-tooltip={busy ? t("lc.stopUpdate") : t("lc.updateNow")}
             >
               {busy ? <Square size={12} aria-hidden /> : <RefreshCw size={13} aria-hidden />}
             </button>
           )}
           <Switch
             size="sm"
-            aria-label={`启用 ${loomiName}`}
+            aria-label={t("lc.scope.enableAria", { loomiName })}
             checked={enabled}
             disabled={!options || locked || busy}
             onCheckedChange={(next) => {
@@ -287,7 +299,7 @@ export function LoomiScope({
             onClick={changes.refresh}
             disabled={changes.saving}
           >
-            刷新
+            {t("loomi.refresh")}
           </button>
         </div>
       )}
@@ -299,7 +311,7 @@ export function LoomiScope({
           onClick={changes.refresh}
           disabled={changes.saving}
         >
-          重新加载视野
+          {t("lc.scope.reload")}
         </button>
       ) : (
         <>
@@ -307,7 +319,7 @@ export function LoomiScope({
             <div className={styles.noticeStrip}>
               <span className={styles.noticeText}>
                 <span className={styles.warnDot} />
-                <span>模型已变更，需确认自动整理</span>
+                <span>{t("lc.scope.modelChangedNotice")}</span>
               </span>
               <button
                 type="button"
@@ -319,13 +331,13 @@ export function LoomiScope({
                     patch: {},
                     approvedPlan: options.automationReview,
                     review: {
-                      title: "恢复自动整理",
-                      detail: "模型已变化。确认后会按原有范围和频率继续整理，可能产生费用。",
+                      title: t("lc.scope.resumeAutoTitle"),
+                      detail: t("lc.scope.resumeAutoDetail"),
                     },
                   })
                 }
               >
-                核对并恢复
+                {t("lc.scope.checkAndResume")}
               </button>
             </div>
           )}
@@ -339,7 +351,7 @@ export function LoomiScope({
                 disabled={locked}
                 onClick={() => patch({})}
               >
-                核对
+                {t("lc.check")}
               </button>
             </div>
           )}
@@ -348,7 +360,7 @@ export function LoomiScope({
             <div className={styles.alertStrip}>
               <span className={styles.noticeText}>{options.unavailable}</span>
               <button type="button" className={styles.stripAction} onClick={() => settings("models")}>
-                模型设置
+                {t("lc.scope.modelSettings")}
               </button>
             </div>
           )}
@@ -357,33 +369,35 @@ export function LoomiScope({
             <div className={styles.noticeStrip}>
               <span className={styles.noticeText}>
                 <span className={styles.warnDot} />
-                <span>{missingSources.length} 个来源未完整读取</span>
+                <span>{t("lc.scope.gapsNotice", { count: missingSources.length })}</span>
               </span>
               <button
                 type="button"
                 className={styles.stripAction}
                 disabled={busy || locked || Boolean(options.unavailable)}
-                aria-label={`补查 ${Math.min(missingSources.length, 160)} 个来源`}
+                aria-label={t("lc.scope.retryGapsAria", { count: Math.min(missingSources.length, 160) })}
                 onClick={() => void retryGaps()}
               >
-                补查
+                {t("lc.scope.retryGaps")}
               </button>
             </div>
           )}
 
           {enabled && grants?.length ? (
             <details className={styles.grants}>
-              <summary>持续委托与临时关注 · {grants.length}</summary>
+              <summary>{t("lc.scope.grantsSummary", { count: grants.length })}</summary>
               {grants.map(({ id, kind, title, domain, detail, until }) => {
-                const action = kind === "temporary" ? "停止关注" : "撤销委托";
+                const action = kind === "temporary" ? t("lc.scope.stopWatch") : t("lc.scope.revokeGrant");
                 return (
                   <div className={styles.row} key={id}>
                     <div className={styles.grantInfo}>
                       <span>{title}</span>
                       <small>{detail}</small>
                       <small>
-                        {domain === "work" ? "工作" : "个人"} ·{" "}
-                        {until <= Date.now() ? "正在收尾" : "至 " + scopeTime(new Date(until).toISOString())}
+                        {domain === "work" ? t("common.work") : t("common.personal")} ·{" "}
+                        {until <= Date.now()
+                          ? t("lc.scope.wrappingUp")
+                          : t("lc.scope.untilTime", { time: scopeTime(new Date(until).toISOString()) })}
                       </small>
                     </div>
                     <button
@@ -433,20 +447,20 @@ export function LoomiScope({
           )}
 
           {!enabled ? (
-            <div className={styles.disabledHint}>
-              开启后即可在此一键勾选允许 {loomiName} 读取的项目、速记与账号。
-            </div>
+            <div className={styles.disabledHint}>{t("lc.scope.disabledHint", { loomiName })}</div>
           ) : (
             <fieldset className={styles.details} disabled={locked}>
               {canQuickAddCurrentProject && activeProject && (
                 <div className={styles.quickStrip}>
-                  <span className={styles.noticeText}>当前项目「{activeProject.name}」未纳入</span>
+                  <span className={styles.noticeText}>
+                    {t("lc.scope.quickAddProject", { name: activeProject.name })}
+                  </span>
                   <button
                     type="button"
                     className={styles.stripAction}
                     onClick={() => patch(chooseProject(form, activeProject.id, true))}
                   >
-                    纳入视野
+                    {t("lc.scope.addToScope")}
                   </button>
                 </div>
               )}
@@ -469,29 +483,29 @@ export function LoomiScope({
                               type="button"
                               className={styles.microTag}
                               aria-pressed={office}
-                              aria-label={p.name + "读取 Office 和 PDF 正文"}
-                              data-tooltip={office ? "已包含 Office / PDF 正文" : "点击同时读取 Office / PDF"}
+                              aria-label={t("lc.scope.officeAria", { name: p.name })}
+                              data-tooltip={office ? t("lc.scope.officeOnTip") : t("lc.scope.officeOffTip")}
                               onClick={() =>
                                 patch({
                                   officeProjectIds: selectId(form.officeProjectIds, p.id, !office),
                                 })
                               }
                             >
-                              文档
+                              {t("lc.document")}
                             </button>
                             <button
                               type="button"
                               className={styles.microTag}
                               data-lit="true"
-                              aria-label={p.name + "归属"}
-                              data-tooltip="点击切换工作/个人归属"
+                              aria-label={t("lc.scope.itemDomainAria", { name: p.name })}
+                              data-tooltip={t("lc.toggleDomainTip")}
                               onClick={() =>
                                 patch({
                                   personalProjectIds: selectId(form.personalProjectIds, p.id, !isPersonal),
                                 })
                               }
                             >
-                              {isPersonal ? "个人" : "工作"}
+                              {isPersonal ? t("common.personal") : t("common.work")}
                             </button>
                           </>
                         )}
@@ -507,9 +521,9 @@ export function LoomiScope({
                 })}
 
                 <div className={styles.row} data-on={form.captures || undefined}>
-                  <div className={styles.rowLead} title="工作与个人速记">
+                  <div className={styles.rowLead} title={t("lc.scope.capturesTip")}>
                     <Inbox size={15} className={styles.rowIcon} aria-hidden />
-                    <span className={styles.rowTitle}>速记与收集</span>
+                    <span className={styles.rowTitle}>{t("lc.scope.capturesTitle")}</span>
                   </div>
                   <div className={styles.rowTrail}>
                     {form.captures && (
@@ -517,8 +531,8 @@ export function LoomiScope({
                         type="button"
                         className={styles.microTag}
                         data-lit="true"
-                        aria-label={`${loomiName} 记录读取范围`}
-                        data-tooltip="点击切换附件读取方式（仅文字 / 本机识字 / 模型识图）"
+                        aria-label={t("lc.scope.captureModeAria", { loomiName })}
+                        data-tooltip={t("lc.scope.captureModeTip")}
                         onClick={() => {
                           const cur = form.captureAttachments ?? "text";
                           const nextMode =
@@ -528,12 +542,12 @@ export function LoomiScope({
                           });
                         }}
                       >
-                        {CAPTURE_LABELS[form.captureAttachments ?? "text"]}
+                        {t(CAPTURE_LABEL_KEYS[form.captureAttachments ?? "text"])}
                       </button>
                     )}
                     <Switch
                       size="sm"
-                      aria-label="工作和个人速记"
+                      aria-label={t("lc.scope.capturesSwitchAria")}
                       checked={form.captures}
                       onCheckedChange={(next) => patch({ captures: next, captureAttachments: undefined })}
                     />
@@ -541,17 +555,14 @@ export function LoomiScope({
                 </div>
 
                 <div className={styles.row} data-on={Boolean(form.autoProjectChats) || undefined}>
-                  <div
-                    className={styles.rowLead}
-                    title={`自动纳入已授权项目中开启了 ${loomiName} 引用的对话（仅读取你输入的文字）`}
-                  >
+                  <div className={styles.rowLead} title={t("lc.scope.autoChatsTip", { loomiName })}>
                     <MessagesSquare size={15} className={styles.rowIcon} aria-hidden />
-                    <span className={styles.rowTitle}>项目内对话</span>
+                    <span className={styles.rowTitle}>{t("lc.scope.autoChatsTitle")}</span>
                   </div>
                   <div className={styles.rowTrail}>
                     <Switch
                       size="sm"
-                      aria-label="自动纳入已授权项目的对话"
+                      aria-label={t("lc.autoProjectChatsTitle")}
                       checked={Boolean(form.autoProjectChats)}
                       onCheckedChange={(next) => patch(chooseAutoProjectChats(form, next))}
                     />
@@ -597,15 +608,11 @@ export function LoomiScope({
                               type="button"
                               className={styles.microTag}
                               data-lit="true"
-                              aria-label={c.name + "读取方式"}
-                              data-tooltip={
-                                busyOnly
-                                  ? "仅本机比对忙闲，点击切换为读取详情"
-                                  : "允许整理日程详情，点击切回仅忙闲"
-                              }
+                              aria-label={t("lc.scope.calModeAria", { name: c.name })}
+                              data-tooltip={busyOnly ? t("lc.scope.calBusyTip") : t("lc.scope.calDetailTip")}
                               onClick={() => patch(chooseCalendar(form, c.id, true, !busyOnly))}
                             >
-                              {busyOnly ? "忙闲" : "详情"}
+                              {busyOnly ? t("lc.scope.busyShort") : t("lc.scope.detailShort")}
                             </button>
                           )}
                           <Switch
@@ -632,8 +639,8 @@ export function LoomiScope({
                           type="button"
                           className={styles.microTag}
                           data-lit="true"
-                          aria-label={acc.title + "归属"}
-                          data-tooltip="点击切换工作/个人归属"
+                          aria-label={t("lc.scope.itemDomainAria", { name: acc.title })}
+                          data-tooltip={t("lc.toggleDomainTip")}
                           onClick={() =>
                             patch(
                               chooseAccountGrants(
@@ -645,7 +652,7 @@ export function LoomiScope({
                             )
                           }
                         >
-                          {acc.domain === "personal" ? "个人" : "工作"}
+                          {acc.domain === "personal" ? t("common.personal") : t("common.work")}
                         </button>
                         <Switch
                           size="sm"
@@ -662,9 +669,9 @@ export function LoomiScope({
               )}
 
               <div className={styles.cadenceBar}>
-                <span className={styles.cadenceLabel}>自动整理</span>
+                <span className={styles.cadenceLabel}>{t("lc.scope.autoOrganize")}</span>
                 <div className={styles.cadenceRight}>
-                  <div className={styles.segmented} role="group" aria-label="定期整理">
+                  <div className={styles.segmented} role="group" aria-label={t("lc.scope.cadenceAria")}>
                     {CADENCE_ITEMS.map((item) => (
                       <button
                         key={item.value}
@@ -682,7 +689,7 @@ export function LoomiScope({
                           }
                         }}
                       >
-                        {item.label}
+                        {t(item.labelKey)}
                       </button>
                     ))}
                   </div>
@@ -690,8 +697,8 @@ export function LoomiScope({
                     type="button"
                     className={styles.livePill}
                     aria-pressed={automation.events}
-                    aria-label="变化时自动整理"
-                    data-tooltip="来源有新变化时自动增量整理"
+                    aria-label={t("lc.scope.liveAria")}
+                    data-tooltip={t("lc.scope.liveTip")}
                     onClick={() =>
                       patch({
                         automation: {
@@ -701,7 +708,7 @@ export function LoomiScope({
                       })
                     }
                   >
-                    实时
+                    {t("lc.scope.liveShort")}
                   </button>
                 </div>
               </div>
@@ -743,7 +750,7 @@ export function LoomiScope({
                 onClick={() => setAddingOpen((v) => !v)}
               >
                 {addingOpen ? <ChevronDown size={13} aria-hidden /> : <Plus size={13} aria-hidden />}
-                <span>{addingOpen ? "收起添加" : "添加来源"}</span>
+                <span>{addingOpen ? t("lc.scope.collapseAdd") : t("lc.scope.addSource")}</span>
                 {!addingOpen && addSummary.addableCount > 0 && (
                   <span className={styles.footerCount}>{addSummary.addableCount}</span>
                 )}
@@ -751,11 +758,11 @@ export function LoomiScope({
             ) : (
               <button type="button" className={styles.footerLink} onClick={() => settings("plugins")}>
                 <Plus size={13} aria-hidden />
-                <span>管理插件</span>
+                <span>{t("lc.scope.managePlugins")}</span>
               </button>
             )}
             <button type="button" className={styles.footerLink} onClick={() => settings("models")}>
-              <span>更多范围与规则</span>
+              <span>{t("lc.scope.moreRules")}</span>
               <ArrowUpRight size={13} aria-hidden />
             </button>
           </div>

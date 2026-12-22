@@ -59,6 +59,7 @@ export async function cachedAcpProviders(rt: MainRuntime): Promise<ProviderInfo[
     rt.cachedPreferences?.cliOverrides ?? null,
     rt.cachedPreferences?.hiddenCliProviders ?? null,
     rt.cachedPreferences?.cliInstallDir ?? "",
+    rt.cachedPreferences?.codexSessionIsolation !== false,
   ]);
   const now = Date.now();
   const hit = coreAcpProviderCache.get(rt);

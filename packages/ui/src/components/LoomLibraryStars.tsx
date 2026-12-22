@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { analysisLabel, targetFor, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
 import { pendingJudgment } from "./CoreOverview.js";
 import { LoomDocumentMap, starLabels as labels } from "./LoomDocumentMap.js";
@@ -79,7 +80,12 @@ interface Props {
 
 // An independent analysis or a recheck notice may exist without any task.
 // Expose it only on the owning document, never on another selection's preview.
-function documentAnalyses(catalog: LoomCatalog, node: StarNode, focused?: string | null) {
+function documentAnalyses(
+  t: ReturnType<typeof useT>["t"],
+  catalog: LoomCatalog,
+  node: StarNode,
+  focused?: string | null
+) {
   if (node.kind !== "document" || node.masked || (focused && node.id !== focused)) return [];
   const doc = catalog.library.get(node.id);
   if (!doc) return [];
@@ -92,12 +98,15 @@ function documentAnalyses(catalog: LoomCatalog, node: StarNode, focused?: string
     const label =
       warning ||
       (!catalog.relatedTasks.has(c.id) &&
-        (c.verifiedActions?.length ? "执行记录" : !catalog.relatedMatters.has(c.id) && analysisLabel(c)));
+        (c.verifiedActions?.length
+          ? t("lt.stars.executionRecord")
+          : !catalog.relatedMatters.has(c.id) && analysisLabel(c)));
     return label ? [{ id: c.id, label, warning }] : [];
   });
 }
 
 export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, inspect, focused }: Props) {
+  const { t } = useT();
   const [list, setList] = useState(false);
   const [query, setQuery] = useState("");
   const [relations, setRelations] = useState(false);
@@ -283,12 +292,12 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
   }, [!!graph.nodes.length, list]);
   if (!graph.nodes.length && !focused)
     return (
-      <section className="lc-stars" aria-label="脉络星图">
+      <section className="lc-stars" aria-label={t("lt.stars.title")}>
         <header className="lc-bar">
-          <h2>脉络星图</h2>
+          <h2>{t("lt.stars.title")}</h2>
         </header>
         <div className="lc-sky lc-sky-empty">
-          <p role="status">更新脉络后，星图会显示已归纳的文档、段落和依据。</p>
+          <p role="status">{t("lt.stars.emptyHint")}</p>
         </div>
       </section>
     );
@@ -368,7 +377,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
     if (active?.kind === kind) setSelected(null);
   }
   const neighbors = active ? near(active.id) : [];
-  const analyses = active ? documentAnalyses(catalog, active, focused) : [];
+  const analyses = active ? documentAnalyses(t, catalog, active, focused) : [];
   const left = !list && (positions.find((p) => p.node.id === active?.id)?.x ?? 0) > size.width / 2;
   function toggleList() {
     if (list && active && !canvasGraph.nodes.some((n) => n.id === active.id)) focus(active.id);
@@ -385,7 +394,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
     <section
       ref={frame}
       className={"lc-stars" + (large ? " is-expanded" : "")}
-      aria-label="脉络星图"
+      aria-label={t("lt.stars.title")}
       onKeyDown={key}
     >
       <header className="lc-bar">
@@ -393,10 +402,10 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
           {focused ? (
             <button type="button" className="lc-star-back" onClick={() => focus(null)}>
               <ArrowLeft size={14} />
-              回到全景
+              {t("lt.stars.backToOverview")}
             </button>
           ) : (
-            <h2>脉络星图</h2>
+            <h2>{t("lt.stars.title")}</h2>
           )}
           {center && (
             <h2 className="lc-star-focus" title={center.label} aria-live="polite">
@@ -408,9 +417,8 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               <Search className="vl-capsule-search-icon" size={14} />
               <input
                 type="search"
-                className="vl-matter-search"
-                placeholder="搜索节点"
-                aria-label="搜索节点"
+                placeholder={t("lt.stars.searchNode")}
+                aria-label={t("lt.stars.searchNode")}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -428,33 +436,33 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                 <button
                   type="button"
                   className="lc-icon lc-star-paths"
-                  aria-label="显示全部连线"
-                  title={allLinks ? "只显示主要连线" : "显示全部连线"}
+                  aria-label={t("lt.stars.showAllLinks")}
+                  title={allLinks ? t("lt.stars.showPrimaryLinks") : t("lt.stars.showAllLinks")}
                   aria-pressed={allLinks}
                   onClick={() => showAllLinks(!allLinks)}
                 >
                   <Waypoints aria-hidden size={16} />
-                  <span>全部连线</span>
+                  <span>{t("lt.stars.allLinks")}</span>
                 </button>
               )}
               <button
                 type="button"
                 className="lc-icon"
-                title="缩小"
-                aria-label="缩小星图"
+                title={t("lt.stars.zoomOut")}
+                aria-label={t("lt.stars.zoomOutAria")}
                 onClick={() => zoom(0.8)}
                 disabled={camera.zoom <= 0.45}
               >
                 <Minus size={15} />
               </button>
-              <button type="button" className="lc-star-scale" onClick={reset} title="复位星图">
+              <button type="button" className="lc-star-scale" onClick={reset} title={t("lt.stars.resetAria")}>
                 {Math.round(camera.zoom * 100)}%
               </button>
               <button
                 type="button"
                 className="lc-icon"
-                title="放大"
-                aria-label="放大星图"
+                title={t("lt.stars.zoomIn")}
+                aria-label={t("lt.stars.zoomInAria")}
                 onClick={() => zoom(1.25)}
                 disabled={camera.zoom >= 3.5}
               >
@@ -463,8 +471,8 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               <button
                 type="button"
                 className="lc-icon"
-                title="适应画布"
-                aria-label="复位星图"
+                title={t("lt.stars.fitCanvas")}
+                aria-label={t("lt.stars.resetAria")}
                 onClick={reset}
               >
                 <Scan size={15} />
@@ -472,8 +480,8 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               <button
                 type="button"
                 className="lc-icon"
-                title={large ? "还原" : "展开星图"}
-                aria-label={large ? "还原星图" : "展开星图"}
+                title={large ? t("lt.stars.restore") : t("lt.stars.expand")}
+                aria-label={large ? t("lt.stars.restoreAria") : t("lt.stars.expand")}
                 onClick={() => {
                   expand(!large);
                   reset();
@@ -484,16 +492,20 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               </button>
             </>
           )}
-          <button type="button" aria-label={list ? "以星图查看" : "以列表查看"} onClick={toggleList}>
+          <button
+            type="button"
+            aria-label={list ? t("lt.stars.viewAsGraph") : t("lt.stars.viewAsList")}
+            onClick={toggleList}
+          >
             {list ? (
               <>
                 <Network size={14} />
-                星图
+                {t("lt.stars.graphMode")}
               </>
             ) : (
               <>
                 <List size={14} />
-                列表
+                {t("lt.stars.listMode")}
               </>
             )}
           </button>
@@ -517,7 +529,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
             ref={area}
             className="lc-sky"
             role="group"
-            aria-label="文档及相关工作"
+            aria-label={t("lt.stars.stageAria")}
             onPointerDown={press}
             onPointerMove={move}
             onPointerCancel={() => {
@@ -535,7 +547,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
           >
             <canvas ref={surface} aria-hidden="true" />
             {!shown.nodes.length && (
-              <p role="status">{focused ? "关联已变化，当前无法聚焦。" : "未选择任何节点类型。"}</p>
+              <p role="status">{focused ? t("lt.stars.focusLost") : t("lt.stars.noKindsSelected")}</p>
             )}
             {positions.map(({ node: n, x, y, radius, label, w, left, offset }) => (
               <button
@@ -595,13 +607,13 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
             key={active.id + relations}
             className="lc-star-inspector"
             data-left={left}
-            aria-label="节点详情"
+            aria-label={t("lt.stars.nodeDetailsAria")}
           >
             <div className="lc-bar">
               {relations ? (
                 <button type="button" className="lc-star-back" onClick={() => setRelations(false)}>
                   <ArrowLeft size={14} />
-                  返回
+                  {t("lt.common.back")}
                 </button>
               ) : (
                 <small>
@@ -610,7 +622,12 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                   {active.status && active.status !== labels[active.kind] ? " · " + active.status : ""}
                 </small>
               )}
-              <button type="button" className="lc-icon" aria-label="关闭节点详情" onClick={dismiss}>
+              <button
+                type="button"
+                className="lc-icon"
+                aria-label={t("lt.stars.closeDetailsAria")}
+                onClick={dismiss}
+              >
                 <X size={15} />
               </button>
             </div>
@@ -618,7 +635,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
             {!relations && (
               <>
                 {active.masked ? (
-                  <p className="lc-warn">可能含敏感信息，打开后查看。</p>
+                  <p className="lc-warn">{t("lt.stars.sensitiveOpenHint")}</p>
                 ) : (
                   active.summary && active.summary !== active.label && <p>{active.summary}</p>
                 )}
@@ -628,7 +645,9 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                     className="vl-modal-pill-btn is-primary"
                     onClick={(e) => go(active, e.currentTarget)}
                   >
-                    {active.kind === "observation" ? "查看依据" : "查看" + labels[active.kind]}
+                    {active.kind === "observation"
+                      ? t("lt.common.viewEvidence")
+                      : t("lt.stars.viewKind", { kind: labels[active.kind] })}
                     <ArrowUpRight size={13} />
                   </button>
                   {active.focusId && active.id !== graph.focusId && (
@@ -640,7 +659,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                       }}
                     >
                       <Focus size={14} />
-                      聚焦
+                      {t("lt.stars.focus")}
                     </button>
                   )}
                 </div>
@@ -667,8 +686,12 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                         >
                           <ArrowUpRight size={13} />
                           <span>
-                            查看{node.masked ? "对应段落" : node.label.split(" · ")[0]}的原文
-                            {passages.length > 1 ? " " + (i + 1) : ""}
+                            {t("lt.stars.viewOriginalPassage", {
+                              target: node.masked
+                                ? t("lt.stars.matchingPassage")
+                                : node.label.split(" · ")[0],
+                              index: passages.length > 1 ? " " + (i + 1) : "",
+                            })}
                           </span>
                         </button>
                       )) ?? []
@@ -680,7 +703,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
                     onClick={() => setRelations(true)}
                   >
                     <Network size={15} />
-                    <span>查看关联（{neighbors.length}）</span>
+                    <span>{t("lt.stars.viewLinksCount", { count: neighbors.length })}</span>
                     <ChevronRight size={14} />
                   </button>
                 )}
@@ -705,7 +728,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
           </aside>
         )}
       </div>
-      <footer className="lc-row" aria-label="星图图例与筛选">
+      <footer className="lc-row" aria-label={t("lt.stars.legendAria")}>
         {types.map(({ kind, node }) => (
           <button
             type="button"
@@ -719,7 +742,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
           </button>
         ))}
         {graph.omitted > 0 && (
-          <small className="lc-star-hint">另有 {graph.omitted} 个节点可在列表中查看</small>
+          <small className="lc-star-hint">{t("lt.stars.omittedHint", { count: graph.omitted })}</small>
         )}
         {!!hidden.size && (
           <button
@@ -729,7 +752,7 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               reset();
             }}
           >
-            显示全部
+            {t("lt.stars.showAll")}
           </button>
         )}
       </footer>

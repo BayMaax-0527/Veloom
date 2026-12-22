@@ -1,8 +1,9 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import type { CoreDocument, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 
@@ -11,8 +12,8 @@ export async function recheckSaved(item: MatterRecheck) {
   if (result.status !== "completed") {
     throw Error(
       result.status === "cancelled"
-        ? "已停止核对，本人记录已保留。"
-        : result.issues[0] || "尚未完成核对，请更新脉络后再看。"
+        ? t("cm.recheck.cancelled")
+        : result.issues[0] || t("cm.recheck.incomplete")
     );
   }
 }
@@ -37,6 +38,7 @@ export function CoreRecheck({
   disabled: boolean;
   onRefresh(): Promise<void>;
 }) {
+  const { t: tr } = useT();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const item = doc.recheck;
@@ -55,14 +57,14 @@ export function CoreRecheck({
     try {
       if (!(await flushAllAutoSaves("loom"))) return;
       await recheckSaved(target);
-      pushFloatingToast("已按这件事的已读依据重新核对。");
+      pushFloatingToast(tr("cm.recheck.doneToast"));
     } catch (e) {
-      pushFloatingToast(formatIpcError(e, "核对未完成，记录已保留。"), { tone: "error" });
+      pushFloatingToast(formatIpcError(e, tr("cm.recheck.failedToast")), { tone: "error" });
     } finally {
       try {
         await onRefresh();
       } catch {
-        pushFloatingToast("未能刷新事项，请重新打开。", { tone: "error" });
+        pushFloatingToast(tr("cm.recheck.refreshFailedToast"), { tone: "error" });
       }
       lock.current = false;
       setBusy(false);
@@ -70,14 +72,14 @@ export function CoreRecheck({
   }
   return (
     <div className="lc-bar">
-      <small>只用 {date.format(Date.parse(item.readAt))} 已读材料和本人的补充，可调用所选模型。</small>
+      <small>{tr("cm.recheck.scopeNote", { time: date.format(Date.parse(item.readAt)) })}</small>
       <button
         className="vl-modal-pill-btn"
         type="button"
         disabled={disabled || busy}
         onClick={() => void check(item)}
       >
-        {busy ? "正在核对…" : "只核对这一项"}
+        {busy ? tr("cm.recheck.checkingBtn") : tr("cm.recheck.checkOnlyBtn")}
       </button>
     </div>
   );

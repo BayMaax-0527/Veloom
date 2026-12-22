@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useRef } from "react";
 import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
@@ -29,7 +30,7 @@ export function useTodoAutoSave(params: UseTodoAutoSaveParams) {
     const p = params;
     if (!p.action || !p.isUserEditableTodo || p.isClosed) return;
     const cleanTitle = p.editTitle.trim();
-    if (!cleanTitle) throw new Error("待办标题不能为空");
+    if (!cleanTitle) throw new Error(t("cm.todoSave.emptyTitle"));
     savedRevision.current = await window.veloom.loom2.updateManualTodo({
       actionId: p.action.actionId,
       title: cleanTitle,

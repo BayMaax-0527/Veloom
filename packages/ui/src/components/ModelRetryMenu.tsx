@@ -15,6 +15,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import { AlertTriangle, ArrowLeft, ArrowUpRight, ChevronDown, GitBranch, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ModelRetryMenu.module.css";
 
@@ -43,6 +44,7 @@ export function ModelRetryMenu({
   disabled = false,
   onRetryWithModel,
 }: ModelRetryMenuProps) {
+  const { t } = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [options, setOptions] = useState<ReadyModelOption[]>([]);
@@ -139,10 +141,13 @@ export function ModelRetryMenu({
     };
   }, [menuOpen, loadReadyModels]);
 
+  const previewSeqRef = useRef(0);
+
   const fetchPreview = useCallback(
     async (option: ReadyModelOption, nextMode: ModelRetryMode) => {
       const client = tryGetVeloomClient();
       if (!client?.chat?.previewModelRetry) return;
+      const seq = ++previewSeqRef.current;
       setLoadingPreview(true);
       try {
         const res = await client.chat.previewModelRetry({
@@ -151,8 +156,9 @@ export function ModelRetryMenu({
           target: option.target,
           mode: nextMode,
         });
-        setPreview(res);
+        if (seq === previewSeqRef.current) setPreview(res);
       } catch (error) {
+        if (seq !== previewSeqRef.current) return;
         setPreview({
           ok: false,
           error: error instanceof Error ? error.message : String(error),
@@ -169,7 +175,7 @@ export function ModelRetryMenu({
           disclosureWarnings: [],
         });
       } finally {
-        setLoadingPreview(false);
+        if (seq === previewSeqRef.current) setLoadingPreview(false);
       }
     },
     [sessionId, messageId]
@@ -199,17 +205,18 @@ export function ModelRetryMenu({
     }
     submittingRef.current = true;
     setSubmitting(true);
+    const targetReq: ModelRetryExecuteRequest = {
+      sessionId,
+      messageId,
+      target: selectedOption.target,
+      mode,
+      confirmedDisclosure:
+        preview.hasLocalOnlyMaterial && preview.disclosureWarnings.length > 0 ? confirmedDisclosure : true,
+    };
+    // Close before invoking so HistoryPreview never stacks behind this modal dialog.
+    setSelectedOption(null);
     try {
-      const targetReq: ModelRetryExecuteRequest = {
-        sessionId,
-        messageId,
-        target: selectedOption.target,
-        mode,
-        confirmedDisclosure:
-          preview.hasLocalOnlyMaterial && preview.disclosureWarnings.length > 0 ? confirmedDisclosure : true,
-      };
-      const ok = await onRetryWithModel(targetReq);
-      if (ok) setSelectedOption(null);
+      await onRetryWithModel(targetReq);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -228,8 +235,8 @@ export function ModelRetryMenu({
         type="button"
         className={styles.chevronBtn}
         disabled={disabled}
-        title="换模型重答"
-        aria-label="换模型重答"
+        title={t("cc.retry.trigger")}
+        aria-label={t("cc.retry.trigger")}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         onClick={() => setMenuOpen((prev) => !prev)}
@@ -238,16 +245,16 @@ export function ModelRetryMenu({
       </button>
 
       {menuOpen && (
-        <div className={styles.dropdown} role="menu" aria-label="选择可用模型重答">
+        <div className={styles.dropdown} role="menu" aria-label={t("cc.retry.menuAria")}>
           {loadingOptions ? (
-            <div className={styles.emptyText}>正在加载可用模型…</div>
+            <div className={styles.emptyText}>{t("cc.retry.loadingModels")}</div>
           ) : options.length === 0 ? (
-            <div className={styles.emptyText}>暂无其他已就绪的可用模型</div>
+            <div className={styles.emptyText}>{t("cc.retry.noModels")}</div>
           ) : (
             <>
               {apiOptions.length > 0 && (
                 <>
-                  <div className={styles.groupLabel}>直连 API 模型</div>
+                  <div className={styles.groupLabel}>{t("cc.retry.apiGroup")}</div>
                   {apiOptions.map((opt) => (
                     <button
                       type="button"
@@ -257,14 +264,14 @@ export function ModelRetryMenu({
                       onClick={() => handlePickOption(opt)}
                     >
                       <span className={styles.optionLabel}>{opt.label}</span>
-                      {opt.isCurrent && <span className={styles.optionTag}>当前</span>}
+                      {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
                     </button>
                   ))}
                 </>
               )}
               {acpOptions.length > 0 && (
                 <>
-                  <div className={styles.groupLabel}>本机 CLI (ACP) 引擎</div>
+                  <div className={styles.groupLabel}>{t("cc.retry.acpGroup")}</div>
                   {acpOptions.map((opt) => (
                     <button
                       type="button"
@@ -274,7 +281,7 @@ export function ModelRetryMenu({
                       onClick={() => handlePickOption(opt)}
                     >
                       <span className={styles.optionLabel}>{opt.label}</span>
-                      {opt.isCurrent && <span className={styles.optionTag}>当前</span>}
+                      {opt.isCurrent && <span className={styles.optionTag}>{t("cc.common.current")}</span>}
                     </button>
                   ))}
                 </>
@@ -294,13 +301,13 @@ export function ModelRetryMenu({
           <Dialog.Overlay className={styles.dialogOverlay} />
           <Dialog.Content className={styles.dialogPanel} aria-describedby="model-retry-desc">
             <Dialog.Title className={styles.dialogTitle}>
-              使用「{selectedOption?.label ?? ""}」重答
+              {t("cc.retry.dialogTitle", { label: selectedOption?.label ?? "" })}
             </Dialog.Title>
             <Dialog.Description id="model-retry-desc" className={styles.dialogDesc}>
-              将以此轮用户提问为锚点，不携带原模型回答及后续对话。确认前请核对范围与权限变化。
+              {t("cc.retry.dialogDesc")}
             </Dialog.Description>
 
-            <div className={styles.modeGroup} role="radiogroup" aria-label="重答方式">
+            <div className={styles.modeGroup} role="radiogroup" aria-label={t("cc.retry.modeAria")}>
               <label
                 className={`${styles.modeCard}${mode === "new_branch" ? ` ${styles.modeCardActive}` : ""}`}
               >
@@ -311,10 +318,8 @@ export function ModelRetryMenu({
                   onChange={() => handleChangeMode("new_branch")}
                 />
                 <span className={styles.modeCardCopy}>
-                  <span className={styles.modeCardTitle}>在新分支回答（推荐）</span>
-                  <span className={styles.modeCardSub}>
-                    保留原对话与原模型设置完整不变，建立双向跳转分支方便并排对比。
-                  </span>
+                  <span className={styles.modeCardTitle}>{t("cc.retry.newBranchRecommended")}</span>
+                  <span className={styles.modeCardSub}>{t("cc.retry.newBranchSub")}</span>
                 </span>
               </label>
 
@@ -328,24 +333,22 @@ export function ModelRetryMenu({
                   onChange={() => handleChangeMode("in_place")}
                 />
                 <span className={styles.modeCardCopy}>
-                  <span className={styles.modeCardTitle}>在当前会话重答</span>
-                  <span className={styles.modeCardSub}>
-                    新回复成功后才更新当前会话与模型配置；若存在后续轮次将自动先备份原对话。
-                  </span>
+                  <span className={styles.modeCardTitle}>{t("cc.retry.inPlace")}</span>
+                  <span className={styles.modeCardSub}>{t("cc.retry.inPlaceSub")}</span>
                 </span>
               </label>
             </div>
 
             {loadingPreview ? (
               <div className={styles.emptyText}>
-                <Loader2 size={13} className="spin" /> 正在核对模型能力、附件与权限边界…
+                <Loader2 size={13} className="spin" /> {t("cc.retry.checkingPreview")}
               </div>
             ) : (
               preview && (
                 <>
                   <div className={styles.summaryGrid}>
                     <div className={styles.summaryCell}>
-                      <span className={styles.summaryKey}>目标模型</span>
+                      <span className={styles.summaryKey}>{t("cc.retry.targetModel")}</span>
                       <span className={styles.summaryVal}>
                         {preview.targetModelId
                           ? `${preview.targetProviderLabel} · ${preview.targetModelId}`
@@ -353,21 +356,28 @@ export function ModelRetryMenu({
                       </span>
                     </div>
                     <div className={styles.summaryCell}>
-                      <span className={styles.summaryKey}>携带历史范围</span>
-                      <span className={styles.summaryVal}>前 {preview.historyMessageCount} 条消息</span>
-                    </div>
-                    <div className={styles.summaryCell}>
-                      <span className={styles.summaryKey}>携带附件</span>
+                      <span className={styles.summaryKey}>{t("cc.retry.historyScope")}</span>
                       <span className={styles.summaryVal}>
-                        {preview.attachmentCount > 0
-                          ? `${preview.attachmentCount} 个${preview.imageAttachmentCount > 0 ? `（含 ${preview.imageAttachmentCount} 张图片）` : ""}`
-                          : "无附件"}
+                        {t("cc.retry.historyCount", { count: preview.historyMessageCount })}
                       </span>
                     </div>
                     <div className={styles.summaryCell}>
-                      <span className={styles.summaryKey}>通道类型</span>
+                      <span className={styles.summaryKey}>{t("cc.retry.attachments")}</span>
                       <span className={styles.summaryVal}>
-                        {preview.targetKind === "acp" ? "本机 CLI (ACP)" : "直连 API"}
+                        {preview.attachmentCount > 0
+                          ? preview.imageAttachmentCount > 0
+                            ? t("cc.retry.attachmentCountWithImages", {
+                                count: preview.attachmentCount,
+                                images: preview.imageAttachmentCount,
+                              })
+                            : t("cc.retry.attachmentCount", { count: preview.attachmentCount })
+                          : t("cc.retry.noAttachments")}
+                      </span>
+                    </div>
+                    <div className={styles.summaryCell}>
+                      <span className={styles.summaryKey}>{t("cc.retry.channelKind")}</span>
+                      <span className={styles.summaryVal}>
+                        {preview.targetKind === "acp" ? t("cc.retry.channelAcp") : t("cc.retry.channelApi")}
                       </span>
                     </div>
                   </div>
@@ -375,7 +385,7 @@ export function ModelRetryMenu({
                   {(!preview.ok || preview.capabilityError) && (
                     <div className={styles.errorBox} role="alert">
                       <AlertTriangle size={14} />
-                      <span>{preview.capabilityError || preview.error || "无法切换至目标模型"}</span>
+                      <span>{preview.capabilityError || preview.error || t("cc.retry.cannotSwitch")}</span>
                     </div>
                   )}
 
@@ -397,7 +407,7 @@ export function ModelRetryMenu({
                         checked={confirmedDisclosure}
                         onChange={(e) => setConfirmedDisclosure(e.target.checked)}
                       />
-                      <span>我已核对并确认将上述历史消息与附件发送给目标模型。</span>
+                      <span>{t("cc.retry.confirmDisclosure")}</span>
                     </label>
                   )}
                 </>
@@ -411,7 +421,7 @@ export function ModelRetryMenu({
                 disabled={submitting}
                 onClick={() => setSelectedOption(null)}
               >
-                取消
+                {t("cc.common.cancel")}
               </button>
               <button
                 type="button"
@@ -419,7 +429,11 @@ export function ModelRetryMenu({
                 disabled={!canConfirm}
                 onClick={() => void handleConfirm()}
               >
-                {submitting ? "正在提交…" : mode === "new_branch" ? "在新分支回答" : "在当前会话重答"}
+                {submitting
+                  ? t("cc.retry.submitting")
+                  : mode === "new_branch"
+                    ? t("cc.retry.newBranch")
+                    : t("cc.retry.inPlace")}
               </button>
             </div>
           </Dialog.Content>
@@ -436,13 +450,17 @@ export function BranchOriginBanner({
   session: SessionRecord;
   onJumpToParent: (parentSessionId: string, parentMessageId: string | null) => void;
 }) {
+  const { t } = useT();
   if (!session.parentSessionId) return null;
   const parentId = session.parentSessionId;
   return (
-    <div className={styles.originBanner} role="region" aria-label="分支来源">
+    <div className={styles.originBanner} role="region" aria-label={t("cc.retry.originAria")}>
       <span className={styles.originMeta}>
         <GitBranch size={13} />
-        <span>换模型分支{session.branchModelLabel ? ` · ${session.branchModelLabel}` : ""}</span>
+        <span>
+          {t("cc.retry.branchLabel")}
+          {session.branchModelLabel ? ` · ${session.branchModelLabel}` : ""}
+        </span>
       </span>
       <button
         type="button"
@@ -450,7 +468,7 @@ export function BranchOriginBanner({
         onClick={() => onJumpToParent(parentId, session.parentMessageId ?? null)}
       >
         <ArrowLeft size={12} />
-        <span>回到原问题</span>
+        <span>{t("cc.retry.returnOrigin")}</span>
       </button>
     </div>
   );
@@ -463,9 +481,10 @@ export function ChildBranchesStrip({
   branches: SessionBranchLink[];
   onJumpToBranch: (branchSessionId: string, branchOriginMessageId: string | null) => void;
 }) {
+  const { t } = useT();
   if (branches.length === 0) return null;
   return (
-    <div className={styles.childStrip} role="region" aria-label="其他模型分支回答">
+    <div className={styles.childStrip} role="region" aria-label={t("cc.retry.childBranchesAria")}>
       {branches.map((branch) => (
         <button
           type="button"
@@ -474,7 +493,7 @@ export function ChildBranchesStrip({
           onClick={() => onJumpToBranch(branch.sessionId, branch.branchOriginMessageId)}
         >
           <GitBranch size={11} />
-          <span>查看分支回答 · {branch.branchModelLabel || branch.title}</span>
+          <span>{t("cc.retry.viewBranch", { label: branch.branchModelLabel || branch.title })}</span>
           <ArrowUpRight size={11} />
         </button>
       ))}

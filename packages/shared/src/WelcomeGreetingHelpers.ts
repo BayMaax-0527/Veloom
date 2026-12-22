@@ -1,3 +1,4 @@
+import { getActiveLocale, type VeloomLocale } from "./I18nRuntime.js";
 import type {
   LoomActionItem,
   LoomActionStatus,
@@ -318,6 +319,14 @@ function truncateTopic(raw: string, maxChars = 11): string {
 
 const EMOJI_OR_HYPE_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
 
+function containsHanChar(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x4e00 && code <= 0x9fff) return true;
+  }
+  return false;
+}
+
 export function sanitizeWelcomeGreetingLine(raw: string): string | null {
   let s = raw
     .replace(EMOJI_OR_HYPE_RE, "")
@@ -327,7 +336,8 @@ export function sanitizeWelcomeGreetingLine(raw: string): string | null {
     .trim();
   s = s.replace(/[!！]+$/g, "").trim();
   if (!s || s.includes("\n")) return null;
-  if (s.length < 6 || s.length > 32) return null;
+  const maxLen = containsHanChar(s) ? 32 : 68;
+  if (s.length < 6 || s.length > maxLen) return null;
   return s;
 }
 
@@ -377,8 +387,71 @@ export function extractPiggybackWelcomeGreetings(summaryText: string): string[] 
 
 export function buildWelcomeGreetingPrompt(
   snapshot: WelcomeContextSnapshot,
-  previousCandidates: readonly string[] = []
+  previousCandidates: readonly string[] = [],
+  localeOverride?: VeloomLocale
 ): { systemPrompt: string; workingMemoryPrompt: string } {
+  const locale = localeOverride ?? getActiveLocale();
+  if (locale === "en-US") {
+    const systemPrompt = [
+      'You are the personal assistant in the Veloom desktop workbench generating 3 centered welcome lines for the "New Chat" page.',
+      "Strict requirements:",
+      "1. Write in natural, concise English, 6–14 words per line (single centered line, never two sentences or a paragraph).",
+      "2. Tone: calm, capable, informed senior partner — no exclamation marks, no emoji, no hype, no customer-support clichés.",
+      "3. Focus each line on at most 1 real signal right now (a ready draft or decision, due items, a recent Loomi topic, a finished scheduled brief, or the Monday/Friday/month-end/late-night rhythm); do not list inventories or cram numbers.",
+      "4. Leave the next move open for the user's input box below; if the user has a name, include it naturally in at most 1–2 lines.",
+      "5. Never reveal private body content — only mention topic titles or work cadence.",
+      '6. Output strict JSON only with no explanation: {"candidates":["...","...","..."]}',
+    ].join("\n");
+    const periodEn: Record<WelcomeTimePeriod, string> = {
+      morning: "Early morning",
+      forenoon: "Morning",
+      noon: "Midday",
+      afternoon: "Afternoon",
+      evening: "Evening",
+      late_night: "Late night",
+    };
+    const lines: string[] = [
+      `Current time: ${snapshot.dayKey} ${periodEn[snapshot.period]}${snapshot.isMondayMorning ? " (Monday kickoff)" : ""}${snapshot.isFridayAfternoon ? " (Friday wrap-up)" : ""}${snapshot.isMonthEnd ? " (Month-end window)" : ""}`,
+      snapshot.ownerName
+        ? `User name: ${snapshot.ownerName}${snapshot.ownerRole ? ` (${snapshot.ownerRole})` : ""}`
+        : "User name: not set",
+      snapshot.projectName ? `Workspace: ${snapshot.projectName}` : "Workspace: Personal chat",
+    ];
+    if (snapshot.topTodos.length > 0) {
+      lines.push(
+        `Open items (${snapshot.openTodoCount} total, ${snapshot.dueTodayOrOverdueCount} due today/overdue, ${snapshot.draftReadyCount} with draft/plan):`
+      );
+      for (const item of snapshot.topTodos) {
+        const tags = [
+          item.dueTag === "overdue" ? "overdue" : item.dueTag === "today" ? "due today" : null,
+          item.hasDraftOrPlan ? "draft/plan ready" : null,
+        ].filter(Boolean);
+        lines.push(`- ${item.title}${tags.length > 0 ? ` (${tags.join(", ")})` : ""}`);
+      }
+    } else {
+      lines.push("Open items: none urgent");
+    }
+    if (snapshot.recentDocs.length > 0) {
+      lines.push("Recent Loomi activity:");
+      for (const d of snapshot.recentDocs) {
+        const age =
+          d.hoursAgo < 1
+            ? "just now"
+            : d.hoursAgo < 24
+              ? `${Math.round(d.hoursAgo)}h ago`
+              : `${Math.round(d.hoursAgo / 24)}d ago`;
+        lines.push(`- "${d.title}" (${age})`);
+      }
+    }
+    if (snapshot.latestFinishedRun) {
+      lines.push(`Recent scheduled task output: "${snapshot.latestFinishedRun.taskName}" completed`);
+    }
+    if (previousCandidates.length > 0) {
+      lines.push(`Recently shown (avoid repeating): ${previousCandidates.slice(0, 3).join(" / ")}`);
+    }
+    return { systemPrompt, workingMemoryPrompt: lines.join("\n") };
+  }
+
   const systemPrompt = [
     "你是 Veloom 桌面工作台的个人助理，正在为用户「新对话」页面生成 3 条居中主欢迎语。",
     "严格要求：",
@@ -440,9 +513,12 @@ export function buildWelcomeGreetingPrompt(
   };
 }
 
-export function buildFallbackWelcomeGreetings(snapshot: WelcomeContextSnapshot): string[] {
+export function buildFallbackWelcomeGreetings(
+  snapshot: WelcomeContextSnapshot,
+  localeOverride?: VeloomLocale
+): string[] {
+  const locale = localeOverride ?? getActiveLocale();
   const out: string[] = [];
-  const namePrefix = snapshot.ownerName ? `${snapshot.ownerName}，` : "";
   const push = (text: string) => {
     const clean = sanitizeWelcomeGreetingLine(text);
     if (clean && !out.includes(clean)) out.push(clean);
@@ -450,6 +526,56 @@ export function buildFallbackWelcomeGreetings(snapshot: WelcomeContextSnapshot):
 
   const topTodo = snapshot.topTodos[0];
   const freshDoc = snapshot.recentDocs.find((d) => d.hoursAgo <= 48) ?? snapshot.recentDocs[0];
+
+  if (locale === "en-US") {
+    const namePrefix = snapshot.ownerName ? `${snapshot.ownerName}, ` : "";
+    if (snapshot.period === "late_night") {
+      push(`${namePrefix}late night—jot down a quick thought or wrap up.`);
+      if (topTodo) push(`Save a note on "${truncateTopic(topTodo.title, 20)}" for tomorrow.`);
+    }
+    if (topTodo?.kind === "decision") {
+      const title = topTodo.title.trim();
+      if (title.length <= 40) push(`Decision needed on "${title}"`);
+      else push("A decision is waiting—want to compare the trade-offs?");
+    } else if (topTodo?.hasDraftOrPlan && topTodo.kind === "plan") {
+      push(`Plan ready to review for "${truncateTopic(topTodo.title, 22)}"`);
+    } else if (topTodo?.hasDraftOrPlan) {
+      push(`Draft ready for "${truncateTopic(topTodo.title, 22)}"—review it first?`);
+    } else if (snapshot.dueTodayOrOverdueCount > 0) {
+      push(
+        `${namePrefix}${snapshot.dueTodayOrOverdueCount} item${snapshot.dueTodayOrOverdueCount === 1 ? "" : "s"} due today—where to start?`
+      );
+    } else if (topTodo) {
+      push(`${namePrefix}tackle "${truncateTopic(topTodo.title, 22)}" or start fresh?`);
+    }
+    if (snapshot.latestFinishedRun) {
+      push(`"${truncateTopic(snapshot.latestFinishedRun.taskName, 22)}" finished—take a quick look?`);
+    }
+    if (freshDoc) {
+      const subject = truncateTopic(matterTitleParts(freshDoc.title)?.[3] ?? freshDoc.title, 24);
+      if (freshDoc.hoursAgo <= 24) push(`"${subject}" just updated—want to review it?`);
+      else push(`Continue "${subject}" or start something new?`);
+    }
+    if (snapshot.isFridayAfternoon) {
+      push(`${namePrefix}wrapping up the week—what's left to close out?`);
+    } else if (snapshot.isMondayMorning) {
+      push(`${namePrefix}fresh week—what should we kick off first?`);
+    } else if (snapshot.isMonthEnd) {
+      push(`${namePrefix}month-end window—want to review key priorities?`);
+    }
+    if (snapshot.openTodoCount === 0 && !freshDoc) {
+      if (snapshot.projectName) {
+        push(`In "${truncateTopic(snapshot.projectName, 22)}", where would you like to start?`);
+      }
+      push(`${namePrefix}your queue is clear—good time to move a big goal forward.`);
+      push("What would you like to work on?");
+    } else if (out.length < 2) {
+      push(`${namePrefix}what would you like to start with?`);
+    }
+    return out.slice(0, 3);
+  }
+
+  const namePrefix = snapshot.ownerName ? `${snapshot.ownerName}，` : "";
 
   if (snapshot.period === "late_night") {
     push(`${namePrefix}夜深了，记下想法或收个尾就行`);
@@ -510,12 +636,15 @@ export function selectDisplayWelcomeGreeting(params: {
   snapshot: WelcomeContextSnapshot;
   rotationSeed: number;
   nowMs?: number;
+  locale?: VeloomLocale;
 }): { text: string; source: "llm" | "local" } {
+  const locale = params.locale ?? getActiveLocale();
   const nowMs = params.nowMs ?? Date.now();
   const { cache, snapshot, rotationSeed } = params;
   const cacheUsable = (() => {
     if (!cache || cache.candidates.length === 0) return false;
     if (cache.source !== "llm") return false;
+    if (locale === "en-US" && cache.candidates.some((c) => containsHanChar(c))) return false;
     const generatedMs = Date.parse(cache.generatedAt);
     if (!Number.isFinite(generatedMs)) return false;
     // Allow slightly stale cached LLM greetings within 12h same-day to avoid jarring fallback drop
@@ -529,7 +658,10 @@ export function selectDisplayWelcomeGreeting(params: {
     return { text: cache.candidates[idx]!, source: "llm" };
   }
 
-  const fallbacks = buildFallbackWelcomeGreetings(snapshot);
+  const fallbacks = buildFallbackWelcomeGreetings(snapshot, locale);
   const idx = Math.abs(rotationSeed) % Math.max(1, fallbacks.length);
-  return { text: fallbacks[idx] ?? "准备从哪件事开始？", source: "local" };
+  return {
+    text: fallbacks[idx] ?? (locale === "en-US" ? "What would you like to work on?" : "准备从哪件事开始？"),
+    source: "local",
+  };
 }

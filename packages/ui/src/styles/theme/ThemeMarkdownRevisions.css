@@ -58,11 +58,11 @@
 }
 
 .vl-rich-menu-item.danger {
-  color: var(--danger);
+  color: var(--vl-danger);
 }
 
 .vl-rich-menu-item.danger:hover:not(:disabled) {
-  background: var(--danger-soft);
+  background: var(--vl-danger-soft);
 }
 
 /* Empty-line left '+' quick insert handle */
@@ -87,9 +87,9 @@
 }
 
 .vl-empty-plus-btn:hover {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
 }
 
 /* Custom CodeBlock & Image Hover Tools */
@@ -183,8 +183,8 @@
 }
 
 .vl-block-tool-btn.danger:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
 }
 
 .vl-code-lang-wrap {
@@ -312,7 +312,7 @@
   flex-wrap: wrap;
   padding: 6px 12px;
   border-bottom: var(--vl-border-width) solid var(--vl-border-strong);
-  background: color-mix(in srgb, var(--running-blue) 7%, var(--vl-surface));
+  background: color-mix(in srgb, var(--vl-accent) 7%, var(--vl-surface));
   color: var(--vl-ink);
   font-size: var(--vl-text-xs);
   flex-shrink: 0;
@@ -363,7 +363,7 @@
   corner-shape: round;
   border: 1px solid var(--vl-border-strong);
   background: var(--vl-surface);
-  color: var(--running-blue);
+  color: var(--vl-accent);
   font-size: var(--vl-text-2xs);
   font-weight: 600;
   cursor: pointer;
@@ -372,9 +372,9 @@
 
 .vl-rev-marker-btn:hover,
 .vl-rev-marker-btn.active {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
 }
 
 .vl-rev-popover {
@@ -571,9 +571,9 @@
 }
 
 .vl-rev-marker-btn.ai-mark {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
   font-weight: 600;
   font-size: var(--vl-text-2xs);
   gap: 4px;
@@ -739,15 +739,15 @@
 }
 
 .mm-ai-diff-badge.kind-add_node {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
 }
 
 .mm-ai-diff-badge.kind-delete_node {
-  background: var(--danger-soft);
-  color: var(--danger);
-  border-color: var(--danger);
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
+  border-color: var(--vl-danger);
 }
 
 .mm-ai-diff-body {

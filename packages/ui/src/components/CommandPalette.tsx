@@ -1,5 +1,5 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
-import { t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { formatSessionTitle, t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
@@ -771,7 +771,14 @@ export function CommandPalette({
                                 caseSensitive
                               )
                             : renderHighlightedText(
-                                action?.label ?? recent?.title ?? item?.title ?? "",
+                                action?.label ??
+                                  (recent
+                                    ? recent.kind === "session"
+                                      ? formatSessionTitle(recent.title, locale)
+                                      : recent.title
+                                    : item?.kind === "session"
+                                      ? formatSessionTitle(item.title, locale)
+                                      : (item?.title ?? "")),
                                 mode === "all" ? trimmedQuery : "",
                                 undefined,
                                 false
@@ -816,7 +823,7 @@ export function CommandPalette({
             <kbd className="cmdk-kbd-cap">⌘⇧F</kbd>
           ) : (
             <span className="cmdk-footer-hint">
-              <kbd className="cmdk-kbd-cap">Esc</kbd> 关闭
+              <kbd className="cmdk-kbd-cap">Esc</kbd> {t("cc.common.close")}
             </span>
           )}
         </div>

@@ -10,6 +10,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { extractPureUserChatTextForLoom } from "../../../packages/shared/src/ChatUserTextFilter.js";
 import { splitChatImagePayloads } from "./ChatAttachments.js";
+import { parseHistoryScope, scopedHistory } from "./ConversationHistory.js";
 import { deleteMessageFtsByIds, type FtsState, indexMessageFts, runTransaction } from "./DatabaseSchema.js";
 
 export interface MessageSearchHit {
@@ -189,12 +190,17 @@ export function addMessageRow(db: DatabaseSync, fts: FtsState, params: MessageIn
         // Writers that only supplied the mention identity still need a fixed snapshot at insert time.
         if (item.kind !== "conversation" || !item.sessionId || item.resolvedReferenceText !== undefined)
           return item;
-        const source = db.prepare("SELECT title FROM sessions WHERE id = ?").get(item.sessionId);
+        const source = db
+          .prepare("SELECT title, history_scope_json FROM sessions WHERE id = ?")
+          .get(item.sessionId) as { title?: unknown; history_scope_json?: unknown } | undefined;
         return source
           ? snapshotConversation(
               item,
               String(source.title || item.name),
-              listMessagesRows(db, item.sessionId)
+              scopedHistory(
+                listMessagesRows(db, item.sessionId),
+                parseHistoryScope(source.history_scope_json)
+              )
             )
           : item;
       })

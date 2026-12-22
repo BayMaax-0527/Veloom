@@ -10,6 +10,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 
 export interface MarkdownDraftRecoveryBannerProps {
@@ -23,19 +24,21 @@ export function MarkdownDraftRecoveryBanner({
   onRestore,
   onIgnore,
 }: MarkdownDraftRecoveryBannerProps) {
+  const { t, locale } = useT();
   return (
     <div className="vl-draft-recovery-banner">
       <span>
-        检测到上次未保存的本地草稿（
-        {formatLocaleDateTime(savedAt, { hour: "2-digit", minute: "2-digit" })}）
+        {t("mr.overlay.draftRecovery", {
+          time: formatLocaleDateTime(savedAt, { hour: "2-digit", minute: "2-digit" }, locale),
+        })}
       </span>
       <div style={{ display: "flex", gap: 6 }}>
         <button type="button" className="btn-primary mm-tool-btn" onClick={onRestore}>
           <RotateCcw size={11} />
-          <span>恢复草稿</span>
+          <span>{t("mr.overlay.restoreDraft")}</span>
         </button>
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onIgnore}>
-          忽略
+          {t("mr.common.ignore")}
         </button>
       </div>
     </div>
@@ -67,13 +70,14 @@ export function MarkdownFindReplaceBar({
   onReplaceAll,
   onClose,
 }: MarkdownFindReplaceBarProps) {
+  const { t } = useT();
   return (
     <div className="mde-find-bar">
       <div className="mde-find-row">
         <input
           className="text-input mm-input"
           style={{ flex: 1 }}
-          placeholder="查找内容…"
+          placeholder={t("mr.find.placeholder")}
           value={findQuery}
           onChange={(e) => onFindQueryChange(e.target.value)}
           onKeyDown={(e) => {
@@ -90,7 +94,7 @@ export function MarkdownFindReplaceBar({
           className="icon-btn-sm"
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(-1)}
-          title="上一个"
+          title={t("mr.common.prev")}
         >
           <ChevronUp size={13} />
         </button>
@@ -99,11 +103,11 @@ export function MarkdownFindReplaceBar({
           className="icon-btn-sm"
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(1)}
-          title="下一个"
+          title={t("mr.common.next")}
         >
           <ChevronDown size={13} />
         </button>
-        <button type="button" className="icon-btn-sm" onClick={onClose} title="关闭">
+        <button type="button" className="icon-btn-sm" onClick={onClose} title={t("mr.common.close")}>
           <X size={13} />
         </button>
       </div>
@@ -111,7 +115,7 @@ export function MarkdownFindReplaceBar({
         <input
           className="text-input mm-input"
           style={{ flex: 1 }}
-          placeholder="替换为…"
+          placeholder={t("mr.find.replacePlaceholder")}
           value={replaceQuery}
           onChange={(e) => onReplaceQueryChange(e.target.value)}
         />
@@ -122,7 +126,7 @@ export function MarkdownFindReplaceBar({
           onClick={onReplaceCurrent}
         >
           <Replace size={11} />
-          <span>替换</span>
+          <span>{t("mr.common.replace")}</span>
         </button>
         <button
           type="button"
@@ -130,7 +134,7 @@ export function MarkdownFindReplaceBar({
           disabled={!findQuery || matchCount === 0}
           onClick={onReplaceAll}
         >
-          <span>全部</span>
+          <span>{t("mr.common.all")}</span>
         </button>
       </div>
     </div>
@@ -148,12 +152,13 @@ export function MarkdownOutlineSidebar({
   minHeadingLevel,
   onJumpToHeading,
 }: MarkdownOutlineSidebarProps) {
+  const { t } = useT();
   return (
     <aside className="mde-outline">
-      <div className="mde-outline-title">标题大纲 ({headings.length})</div>
+      <div className="mde-outline-title">{t("mr.overlay.outlineTitle", { count: headings.length })}</div>
       {headings.length === 0 ? (
         <div className="sched-hint" style={{ padding: "6px 8px" }}>
-          暂无 Markdown 标题
+          {t("mr.overlay.noHeadings")}
         </div>
       ) : (
         <div className="mde-outline-list">
@@ -164,7 +169,7 @@ export function MarkdownOutlineSidebar({
               className="mde-outline-item"
               style={{ paddingLeft: `${8 + Math.max(0, h.level - minHeadingLevel) * 10}px` }}
               onClick={() => onJumpToHeading(i, h)}
-              title={`第 ${h.line} 行`}
+              title={t("mr.overlay.lineNum", { line: h.line })}
             >
               {h.text}
             </button>
@@ -186,6 +191,8 @@ export function MarkdownRevisionExitModal({
   onCancel,
   onConfirm,
 }: MarkdownRevisionExitModalProps) {
+  const { t } = useT();
+  const [beforeCount, afterCount] = t("mr.overlay.exitRevisionBody", { count: "\u0000" }).split("\u0000");
   return (
     <div
       className="mm-modal-backdrop"
@@ -193,23 +200,35 @@ export function MarkdownRevisionExitModal({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="mm-modal-box" role="dialog" aria-modal="true" aria-label="关闭修订模式">
+      <div
+        className="mm-modal-box"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("mr.overlay.exitRevisionTitle")}
+      >
         <div className="mm-modal-head">
-          <span>关闭修订模式</span>
-          <button type="button" className="icon-btn-sm" title="关闭" aria-label="关闭" onClick={onCancel}>
+          <span>{t("mr.overlay.exitRevisionTitle")}</span>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            title={t("mr.common.close")}
+            aria-label={t("mr.common.close")}
+            onClick={onCancel}
+          >
             <X size={14} />
           </button>
         </div>
         <div className="mm-modal-body">
-          当前仍有 <strong>{pendingCount}</strong>{" "}
-          处尚未逐条处理的修订。关闭修订模式后，当前正文修改会保留在草稿中，仅清除修订标记。
+          {beforeCount}
+          <strong>{pendingCount}</strong>
+          {afterCount}
         </div>
         <div className="mm-modal-foot">
           <button type="button" className="btn-ghost" onClick={onCancel}>
-            继续审阅
+            {t("mr.overlay.continueReview")}
           </button>
           <button type="button" className="btn-primary" onClick={onConfirm}>
-            保留修改并关闭
+            {t("mr.overlay.keepAndExit")}
           </button>
         </div>
       </div>
@@ -232,10 +251,11 @@ export function MarkdownSelectionBar({
   onAskHere,
   onAskAiForSelection,
 }: MarkdownSelectionBarProps) {
+  const { t } = useT();
   return (
     <div className="selection-bar">
       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        已选中 {selectedLength} 字
+        {t("mr.overlay.selectedChars", { count: selectedLength })}
       </span>
       <div className="selection-bar-actions">
         {onSaveAsTodo && (
@@ -246,7 +266,7 @@ export function MarkdownSelectionBar({
             onClick={onSaveAsTodo}
           >
             <ListTodo size={12} />
-            <span>存为待办</span>
+            <span>{t("mr.selection.saveAsTodo")}</span>
           </button>
         )}
         {onSendToLoom && (
@@ -257,7 +277,7 @@ export function MarkdownSelectionBar({
             onClick={onSendToLoom}
           >
             <Inbox size={12} />
-            <span>投入脉络</span>
+            <span>{t("mr.selection.sendToLoom")}</span>
           </button>
         )}
         {onAskHere && (
@@ -268,13 +288,13 @@ export function MarkdownSelectionBar({
             onClick={onAskHere}
           >
             <MessageCircle size={12} />
-            在此询问
+            {t("mr.header.askHere")}
           </button>
         )}
         {onAskAiForSelection && (
           <button type="button" className="btn-primary mm-tool-btn" onClick={onAskAiForSelection}>
             <Sparkles size={12} />
-            <span>定点让 AI 修改</span>
+            <span>{t("mr.overlay.targetedAiEdit")}</span>
           </button>
         )}
       </div>
@@ -307,25 +327,28 @@ export function MarkdownStatusBar({
   saving = false,
   manualSave,
 }: MarkdownStatusBarProps) {
+  const { t } = useT();
   const statusText = saving
-    ? "保存中…"
+    ? t("mr.common.saving")
     : manualSave
       ? dirty
-        ? "尚未保存"
+        ? t("mr.status.unsaved")
         : ""
       : dirty
-        ? "待自动保存…"
+        ? t("mr.status.pendingAutoSave")
         : readOnly
-          ? "只读预览"
-          : "已自动保存";
+          ? t("mr.status.readOnly")
+          : t("mr.status.autoSaved");
   return (
     <div className="mde-statusbar">
       <span>
-        {lineCount} 行 · {charCount} 字
-        {isMarkdown && readingMinutes > 0 ? ` · 约 ${readingMinutes} 分钟阅读` : ""}
+        {t("mr.status.linesChars", { lines: lineCount, chars: charCount })}
+        {isMarkdown && readingMinutes > 0 ? t("mr.status.readingMinutes", { minutes: readingMinutes }) : ""}
       </span>
       <span>
-        {revisionActive && pendingRevisionCount > 0 ? `${pendingRevisionCount} 处修订待审 · ` : ""}
+        {revisionActive && pendingRevisionCount > 0
+          ? t("mr.status.pendingRevisionsPrefix", { count: pendingRevisionCount })
+          : ""}
         {statusText}
       </span>
     </div>

@@ -39,20 +39,20 @@ import { highlightMark } from "micromark-extension-highlight-mark";
 export const MD_FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32] as const;
 
 export const MD_TEXT_COLORS = [
-  { id: "red", name: "红色", value: "#a92b3a" },
-  { id: "orange", name: "橙色", value: "#8c4810" },
-  { id: "green", name: "绿色", value: "#216347" },
-  { id: "blue", name: "蓝色", value: "#23519f" },
-  { id: "purple", name: "紫色", value: "#693696" },
-  { id: "gray", name: "灰色", value: "#525966" },
+  { id: "red", nameKey: "mr.color.red", value: "#a92b3a" },
+  { id: "orange", nameKey: "mr.color.orange", value: "#8c4810" },
+  { id: "green", nameKey: "mr.color.green", value: "#216347" },
+  { id: "blue", nameKey: "mr.color.blue", value: "#23519f" },
+  { id: "purple", nameKey: "mr.color.purple", value: "#693696" },
+  { id: "gray", nameKey: "mr.color.gray", value: "#525966" },
 ] as const;
 
 export const MD_HIGHLIGHT_COLORS = [
-  { id: "yellow", name: "黄色", value: "#fae399" },
-  { id: "green", name: "绿色", value: "#cef0d7" },
-  { id: "blue", name: "蓝色", value: "#d1e6ff" },
-  { id: "pink", name: "粉色", value: "#f6d4e4" },
-  { id: "purple", name: "紫色", value: "#e8dcf8" },
+  { id: "yellow", nameKey: "mr.color.yellow", value: "#fae399" },
+  { id: "green", nameKey: "mr.color.green", value: "#cef0d7" },
+  { id: "blue", nameKey: "mr.color.blue", value: "#d1e6ff" },
+  { id: "pink", nameKey: "mr.color.pink", value: "#f6d4e4" },
+  { id: "purple", nameKey: "mr.color.purple", value: "#e8dcf8" },
 ] as const;
 
 export const MD_ALIGNMENTS = ["left", "center", "right", "justify"] as const;

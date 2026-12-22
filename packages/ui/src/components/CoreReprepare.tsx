@@ -6,6 +6,7 @@ import { planReview } from "../../../shared/src/PlanChanges.js";
 import { recheckSaved } from "./CoreRecheck.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { CoreDocument, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { previewChange, requestFor, type RequestTicket } from "./CoreOverview.js";
@@ -21,6 +22,7 @@ interface Props {
 }
 
 function DraftDiff({ before, after, reversing }: { before: string; after: string; reversing?: boolean }) {
+  const { t } = useT();
   const parts = useMemo(
     () =>
       diffLines(before + "\n", after + "\n", { timeout: 80 }) ?? [
@@ -33,12 +35,12 @@ function DraftDiff({ before, after, reversing }: { before: string; after: string
     <>
       <small>
         {reversing
-          ? "红色是当前文字，绿色是撤销后将恢复的文字。"
+          ? t("cm.reprepare.diffReversing")
           : before === after
-            ? "两版文字相同，仍需核对本次依据。"
-            : "红色为旧稿，绿色为新内容。"}
+            ? t("cm.reprepare.diffSame")
+            : t("cm.reprepare.diffDefault")}
       </small>
-      <div className="lc-diff" aria-label="稿件差异">
+      <div className="lc-diff" aria-label={t("cm.reprepare.diffAria")}>
         {parts.map((part, i) => {
           if (part.added)
             return (
@@ -171,6 +173,7 @@ function PlanReview({
   locked: boolean;
   save: (accept: number[]) => void;
 }) {
+  const { t } = useT();
   const review = useMemo(() => planReview(p.body, p.replacement!), [p.body, p.replacement]);
   const [choices, setChoices] = useState<Map<number, boolean>>(() => new Map());
   const { changes } = review;
@@ -189,14 +192,14 @@ function PlanReview({
     <>
       <div className="lc-bar lc-plan-decisions">
         <small role="status">
-          {choices.size} / {changes.length} 处已核对
+          {t("cm.reprepare.reviewedCount", { done: choices.size, total: changes.length })}
         </small>
         <div className="lc-row">
           <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={() => all(true)}>
-            全部采纳
+            {t("cm.reprepare.acceptAll")}
           </button>
           <button type="button" className="vl-modal-pill-btn" disabled={locked} onClick={() => all(false)}>
-            全部保留
+            {t("cm.reprepare.keepAll")}
           </button>
         </div>
       </div>
@@ -205,7 +208,11 @@ function PlanReview({
         const same = section === changes[index - 1]?.section;
         const why = !same && p.planReasons?.find((r) => r.section === section)?.why;
         return (
-          <section className="lc-plan-change" aria-label={section + "变更 " + (index + 1)} key={index}>
+          <section
+            className="lc-plan-change"
+            aria-label={t("cm.reprepare.sectionChangeAria", { section, num: index + 1 })}
+            key={index}
+          >
             <div className="lc-bar">
               <b>
                 {section}
@@ -221,7 +228,7 @@ function PlanReview({
                       disabled={locked}
                       onClick={() => set(index, true)}
                     >
-                      采纳
+                      {t("cm.reprepare.accept")}
                     </button>
                     <button
                       type="button"
@@ -229,19 +236,19 @@ function PlanReview({
                       disabled={locked}
                       onClick={() => set(index, false)}
                     >
-                      保留原文
+                      {t("cm.reprepare.keepOriginal")}
                     </button>
                   </>
                 ) : (
                   <>
-                    <small>{choice ? "已采纳" : "已保留"}</small>
+                    <small>{choice ? t("cm.reprepare.accepted") : t("cm.reprepare.kept")}</small>
                     <button
                       type="button"
                       className="vl-modal-pill-btn"
                       disabled={locked}
                       onClick={() => set(index)}
                     >
-                      撤销
+                      {t("cm.common.undo")}
                     </button>
                   </>
                 )}
@@ -249,12 +256,12 @@ function PlanReview({
             </div>
             <div className="lc-diff">
               {before && (
-                <del className="tl-diff-line is-del lc-del" aria-label="我的原文">
+                <del className="tl-diff-line is-del lc-del" aria-label={t("cm.reprepare.myOriginal")}>
                   {before}
                 </del>
               )}
               {after && (
-                <ins className="tl-diff-line is-add lc-add" aria-label="AI 建议">
+                <ins className="tl-diff-line is-add lc-add" aria-label={t("cm.reprepare.aiSuggestion")}>
                   {after}
                 </ins>
               )}
@@ -266,10 +273,10 @@ function PlanReview({
       <div className="lc-bar">
         <small>
           {!valid
-            ? "选择后有空段，请核对。"
+            ? t("cm.reprepare.emptySectionHint")
             : complete
-              ? "仅更新这份方案，原稿保留在历史中。"
-              : "核对后保存，未改动的原文会保留。"}
+              ? t("cm.reprepare.savePlanReadyHint")
+              : t("cm.reprepare.savePlanPendingHint")}
         </small>
         <button
           type="button"
@@ -277,7 +284,7 @@ function PlanReview({
           disabled={locked || !complete || !valid}
           onClick={() => save(accept)}
         >
-          保存方案
+          {t("cm.reprepare.savePlan")}
         </button>
       </div>
     </>
@@ -285,6 +292,7 @@ function PlanReview({
 }
 
 function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standalone }: Props) {
+  const { t } = useT();
   const [compare, setCompare] = useState(false);
   const [history, setHistory] = useState<ReturnType<typeof matchingEdits>>([]);
   const [undo, setUndo] = useState<ReturnType<typeof previewUndo>>();
@@ -367,7 +375,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         const entries = await window.veloom.loom2.core.history(doc.id);
         if (seq !== sequence.current || !active.current) return;
         const edits = matchingEdits(doc, p, entries);
-        if (!edits.length) throw new Error("这份手改记录已不可用，请刷新事项。");
+        if (!edits.length) throw new Error(t("cm.reprepare.editUnavailable"));
         setHistory(edits);
         setUndo(previewUndo(doc, p, entries));
         setVersion(p.previousRevision);
@@ -378,11 +386,13 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         if (active.current) setOutdated(false);
         return;
       }
-      if (!(await flushAllAutoSaves(standalone ? "todo" : "loom"))) throw new Error("请先处理未保存的修改。");
+      if (!(await flushAllAutoSaves(standalone ? "todo" : "loom"))) {
+        throw new Error(t("cm.common.handleUnsavedFirst"));
+      }
       if (seq !== sequence.current || !active.current) return;
       if (action === "update") {
         await run();
-        if (active.current) setNotice("如仍无新稿，请核对来源及更新结果。");
+        if (active.current) setNotice(t("cm.reprepare.noNewDraftHint"));
         return;
       }
       const core = window.veloom.loom2.core;
@@ -395,11 +405,11 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         try {
           const current = (await core.overview()).documents.find((d) => d.id === doc.id);
           if (!current?.recheck || current.revision !== saved.revision)
-            throw Error("依据已变化，请更新脉络后再看。");
+            throw Error(t("cm.reprepare.basisChanged"));
           await recheckSaved(current.recheck);
-          pushFloatingToast("已核对方案，手改原文已保留。");
+          pushFloatingToast(t("cm.reprepare.planCheckedToast"));
         } catch (e) {
-          pushFloatingToast(formatIpcError(e, "核对未完成，手改原文已保留。"), { tone: "error" });
+          pushFloatingToast(formatIpcError(e, t("cm.reprepare.planCheckFailed")), { tone: "error" });
         } finally {
           await onRefresh?.();
         }
@@ -409,7 +419,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         const latest = previewUndo(doc, p, await core.history(doc.id));
         if (!active.current || seq !== sequence.current) return;
         if (!latest || latest.revision !== undo?.revision || latest.before !== undo.before) {
-          throw new Error("版本或授权已变化，请刷新后重新核对手改记录。");
+          throw new Error(t("cm.reprepare.undoChanged"));
         }
       } else if (!ready || !compare) return;
       const input =
@@ -423,16 +433,21 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
       setApplied(true);
       setHistory([]);
       setUndo(undefined);
-      setNotice("已保存 v" + saved.revision + "，旧稿仍在历史中。");
+      setNotice(t("cm.reprepare.savedVersionNotice", { revision: saved.revision }));
       try {
         await onRefresh?.();
       } catch {
-        if (active.current) setError("已保存，暂未能刷新事项。");
+        if (active.current) setError(t("cm.reprepare.savedRefreshFailed"));
       }
     } catch (e) {
       if (!active.current) return;
-      const message = formatIpcError(e, "操作失败，请重试。");
-      if (/已变化|已更新|无权|权限|已撤回|已失效|授权|基线|停用|已不可用/.test(message)) {
+      const message = formatIpcError(e, t("cm.common.actionFailedDot"));
+      if (
+        /已变化|已更新|无权|权限|已撤回|已失效|授权|基线|停用|已不可用/.test(message) ||
+        /\b(changed|updated|permission|unauthorized|revoked|expired|unavailable|disabled|outdated)\b/i.test(
+          message
+        )
+      ) {
         setCompare(false);
         setHistory([]);
         setUndo(undefined);
@@ -448,8 +463,8 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
 
   const reviewing = ready && !mustRefresh && compare && selecting && (
     <div className="lc-reprepare-review">
-      <b>我的原文与 AI 建议 · v{doc.revision}</b>
-      <small className="lc-reprepare-risk">方案可能包含敏感信息，请核对外发范围。</small>
+      <b>{t("cm.reprepare.originalVsAi", { revision: doc.revision })}</b>
+      <small className="lc-reprepare-risk">{t("cm.reprepare.planSensitiveRisk")}</small>
       {!p.planReasons?.length && p.why && <small>{p.why}</small>}
       <PlanReview p={p} locked={locked} save={(accept) => void act("apply", accept)} />
     </div>
@@ -461,10 +476,10 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           className="vl-modal-pill-btn"
           type="button"
           disabled={locked}
-          title="只核对这份方案，可调用所选模型。调整建议由你决定是否采纳。"
+          title={t("cm.reprepare.adjustTitle")}
           onClick={() => void act("adjust")}
         >
-          按我的修改联动调整
+          {t("cm.reprepare.adjustBtn")}
         </button>
       )}
       {ready && (!standalone || !compare) && !mustRefresh && (
@@ -479,7 +494,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
             setCompare(!compare);
           }}
         >
-          {compare ? "收起对比" : "比较并重新准备"}
+          {compare ? t("cm.reprepare.hideCompare") : t("cm.reprepare.compareAndReprepare")}
         </button>
       )}
       {canUpdate && !mustRefresh && (
@@ -489,7 +504,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           disabled={locked}
           onClick={() => void act("update")}
         >
-          更新依据并重新准备
+          {t("cm.reprepare.updateBasisReprepare")}
         </button>
       )}
       {!!p.previousRevision && (!standalone || (!viewed && !pending)) && !mustRefresh && (
@@ -504,7 +519,11 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           }}
         >
           <History size={14} />
-          {viewed ? "收起手改记录" : supportsUndo(doc, p) ? "对比手改记录与撤销" : "对比手改记录"}
+          {viewed
+            ? t("cm.reprepare.hideEditHistory")
+            : supportsUndo(doc, p)
+              ? t("cm.reprepare.compareEditsUndo")
+              : t("cm.reprepare.compareEdits")}
         </button>
       )}
       {mustRefresh && onRefresh && (
@@ -514,7 +533,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           disabled={locked}
           onClick={() => void act("refresh")}
         >
-          刷新事项
+          {t("cm.common.refreshMatter")}
         </button>
       )}
       {standalone
@@ -535,7 +554,12 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
                   <div className="lc-bar lc-modal-head">
                     <Dialog.Title className="vl-dialog-title">{p.title}</Dialog.Title>
                     <Dialog.Close asChild>
-                      <button className="vl-settings-close" type="button" aria-label="关闭" disabled={locked}>
+                      <button
+                        className="vl-settings-close"
+                        type="button"
+                        aria-label={t("common.close")}
+                        disabled={locked}
+                      >
                         <X size={16} />
                       </button>
                     </Dialog.Close>
@@ -554,8 +578,8 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           )}
       {ready && !mustRefresh && compare && !selecting && (
         <div className="lc-reprepare-review">
-          <b>手改旧稿与新预览 · v{doc.revision}</b>
-          <small className="lc-reprepare-risk">按当前依据准备。旧稿可能含敏感信息，请核对外发范围。</small>
+          <b>{t("cm.reprepare.oldVsNewPreview", { revision: doc.revision })}</b>
+          <small className="lc-reprepare-risk">{t("cm.reprepare.newPreviewRisk")}</small>
           <DraftDiff before={p.body} after={p.replacement!} />
           <div className="lc-row">
             <button
@@ -564,9 +588,9 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
               disabled={locked}
               onClick={() => void act("apply")}
             >
-              使用新预览
+              {t("cm.reprepare.useNewPreview")}
             </button>
-            <small>手改旧稿保留在历史中。新稿可继续编辑，不会发送或沿用旧签发。</small>
+            <small>{t("cm.reprepare.useNewPreviewNote")}</small>
           </div>
         </div>
       )}
@@ -574,7 +598,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
         <div className="lc-reprepare-review">
           <select
             className="vl-settings-select"
-            aria-label="选择手改稿"
+            aria-label={t("cm.reprepare.selectEditAria")}
             value={version}
             disabled={locked}
             onChange={(e) => setVersion(Number(e.target.value))}
@@ -585,15 +609,15 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
               </option>
             ))}
           </select>
-          <div className="lc-alert">历史稿可能含敏感信息，请核对外发范围</div>
+          <div className="lc-alert">{t("cm.reprepare.historySensitiveAlert")}</div>
           {!reversing && supportsUndo(doc, p) && viewed.revision === p.previousRevision && (
-            <small>无法核对最新一次手改前的原文和版本，仅供回看。</small>
+            <small>{t("cm.reprepare.undoReadonlyHint")}</small>
           )}
           {reversing ? (
             <>
-              <b>撤销 v{undo.revision} 手改后的变化</b>
+              <b>{t("cm.reprepare.undoPreviewTitle", { revision: undo.revision })}</b>
               <DraftDiff before={p.body} after={undo.before} reversing />
-              {!undo.before.trim() && <div className="lc-alert">撤销后正文为空。</div>}
+              {!undo.before.trim() && <div className="lc-alert">{t("cm.reprepare.undoEmptyAlert")}</div>}
               <div className="lc-row">
                 <button
                   className="vl-modal-pill-btn"
@@ -601,19 +625,19 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
                   disabled={locked}
                   onClick={() => void act("undo")}
                 >
-                  撤销这次手改并存为新版
+                  {t("cm.reprepare.undoSaveBtn")}
                 </button>
-                <small>只改这份待审正文。不会发送、写入文件或恢复旧签发。</small>
+                <small>{t("cm.reprepare.undoSaveNote")}</small>
               </div>
             </>
           ) : changed ? (
             <>
-              <b>手改稿与上方稿件对比</b>
+              <b>{t("cm.reprepare.compareWithAbove")}</b>
               <DraftDiff before={viewed.preview.body} after={p.body} />
             </>
           ) : viewed.preview.before !== undefined ? (
             <>
-              <b>本次手改前后</b>
+              <b>{t("cm.reprepare.beforeAfterEdit")}</b>
               <DraftDiff before={viewed.preview.before} after={viewed.preview.body} />
             </>
           ) : (
@@ -621,7 +645,7 @@ function Review({ doc, proposal: p, disabled, run, onRefresh, onWriting, standal
           )}
         </div>
       )}
-      {(pending || notice) && <small role="status">{pending ? "处理中…" : notice}</small>}
+      {(pending || notice) && <small role="status">{pending ? t("cm.common.processing") : notice}</small>}
       {error && (
         <div className="lc-alert" role="alert">
           {error}

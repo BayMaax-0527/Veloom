@@ -13,9 +13,11 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt, DeliveryStatus } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { canRevoke, canVerify, isPluginChannelProposal, itemLabel, time } from "./CoreDeliveryReviewParts.js";
 import { FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
@@ -29,23 +31,23 @@ import type { LoomActionItem } from "../../../shared/src/Types.js";
 
 type DeliveryFilter = "all" | "scheduled" | "unverified" | "history";
 
-const FILTER_LABELS: Record<DeliveryFilter, string> = {
-  all: "全部记录",
-  scheduled: "待执行（可撤回）",
-  unverified: "待核实结果",
-  history: "已核验与已撤回",
+const FILTER_LABEL_KEYS: Record<DeliveryFilter, I18nKey> = {
+  all: "lt.deliveries.filterAll",
+  scheduled: "lt.deliveries.filterScheduled",
+  unverified: "lt.deliveries.filterUnverified",
+  history: "lt.deliveries.filterHistory",
 };
 
-const DELIVERY_STATUS_TEXT: Record<DeliveryStatus, string> = {
-  authorized: "已授权，等待执行",
-  attempting: "正在提交执行",
-  accepted: "已受理，待核验",
-  verified: "已核验完成",
-  unknown: "结果待核实",
-  rejected: "未获接受",
-  expired: "授权时段已过期",
-  revoked: "已撤回授权",
-  changed: "依据变化，复核未通过",
+const DELIVERY_STATUS_KEYS: Record<DeliveryStatus, I18nKey> = {
+  authorized: "lt.deliveries.stAuthorized",
+  attempting: "lt.deliveries.stAttempting",
+  accepted: "lt.deliveries.stAccepted",
+  verified: "lt.deliveries.stVerified",
+  unknown: "lt.deliveries.stUnknown",
+  rejected: "lt.deliveries.stRejected",
+  expired: "lt.deliveries.stExpired",
+  revoked: "lt.deliveries.stRevoked",
+  changed: "lt.deliveries.stChanged",
 };
 
 const STATUS_RANK: Record<DeliveryStatus, number> = {
@@ -81,6 +83,7 @@ export function TodoDeliveriesPanel({
   onOpenLoomDoc,
   onRefresh,
 }: TodoDeliveriesPanelProps) {
+  const { t } = useT();
   const toast = useFloatingToast();
   const [records, setRecords] = useState<DeliveryReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -112,14 +115,14 @@ export function TodoDeliveriesPanel({
       setReadError("");
     } catch (e) {
       if (aliveRef.current && seqRef.current === reqId) {
-        setReadError(formatIpcError(e, "读取签发与执行记录失败"));
+        setReadError(formatIpcError(e, t("lt.deliveries.loadFailed")));
       }
     } finally {
       if (aliveRef.current && seqRef.current === reqId) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -150,13 +153,13 @@ export function TodoDeliveriesPanel({
       const title = proposal
         ? itemLabel(proposal)
         : doc
-          ? `${doc.title} · ${pluginChannel ? "外部通道发送" : r.kind === "draft" ? "邮件回复" : "文件修改"}`
+          ? `${doc.title} · ${pluginChannel ? t("lt.deliveries.kindPlugin") : r.kind === "draft" ? t("lt.deliveries.kindMail") : t("lt.deliveries.kindFile")}`
           : r.kind === "draft"
-            ? "预约/受控邮件回复"
-            : "受控工作区文件修改";
+            ? t("lt.deliveries.fallbackMail")
+            : t("lt.deliveries.fallbackFile");
       return { doc, proposal, pluginChannel, title };
     },
-    [docMap]
+    [docMap, t]
   );
 
   const visibleRecords = useMemo(() => {
@@ -172,13 +175,13 @@ export function TodoDeliveriesPanel({
         doc?.title ?? "",
         r.detail,
         r.pendingSubject ?? "",
-        DELIVERY_STATUS_TEXT[r.status],
+        t(DELIVERY_STATUS_KEYS[r.status]),
       ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [records, filter, searchQuery, describeReceipt]);
+  }, [records, filter, searchQuery, describeReceipt, t]);
 
   const handleAct = async (r: DeliveryReceipt) => {
     const client = tryGetVeloomClient();
@@ -197,19 +200,21 @@ export function TodoDeliveriesPanel({
       await loadReceipts();
       if (revoke) {
         if (updated.status === "revoked") {
-          toast.success("已撤回签发授权，原草稿已退回待处理列表");
+          toast.success(t("lt.deliveries.revokedToast"));
         } else if (updated.status === "attempting") {
-          toast.info("该签发已开始提交，无法撤回，请核对执行结果");
+          toast.info(t("lt.deliveries.alreadyAttemptingToast"));
         }
       } else {
-        toast.info(`最新状态：${DELIVERY_STATUS_TEXT[updated.status]}`);
+        toast.info(t("lt.deliveries.latestStatusToast", { status: t(DELIVERY_STATUS_KEYS[updated.status]) }));
       }
     } catch (e) {
-      toast.error(formatIpcError(e, revoke ? "撤回签发失败，请刷新重试" : "核实回执失败，请查看原位置"));
+      toast.error(
+        formatIpcError(e, revoke ? t("lt.deliveries.revokeFailed") : t("lt.deliveries.verifyFailed"))
+      );
     } finally {
       inFlightTicketsRef.current.delete(r.ticket);
       if (aliveRef.current) {
-        setPendingTickets((prev) => prev.filter((t) => t !== r.ticket));
+        setPendingTickets((prev) => prev.filter((item) => item !== r.ticket));
       }
     }
   };
@@ -230,11 +235,11 @@ export function TodoDeliveriesPanel({
 
   return (
     <div className="lv2-page vl-management-page vl-todo-catalog-page">
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="签发与执行记录操作">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("lt.deliveries.toolbarAria")}>
         <div className="vl-catalog-start">
           {onSelectCategory ? (
             <FileMenuButton
-              label="切换视图"
+              label={t("lt.deliveries.switchView")}
               className="vl-capsule-pill vl-capsule-identity"
               items={statusMenu}
             >
@@ -249,8 +254,8 @@ export function TodoDeliveriesPanel({
             </div>
           )}
           <div className="vl-capsule-seg">
-            <div className="vl-capsule-seg-track" role="tablist" aria-label="签发记录状态筛选">
-              {(Object.keys(FILTER_LABELS) as DeliveryFilter[]).map((key) => (
+            <div className="vl-capsule-seg-track" role="tablist" aria-label={t("lt.deliveries.filterAria")}>
+              {(Object.keys(FILTER_LABEL_KEYS) as DeliveryFilter[]).map((key) => (
                 <button
                   key={key}
                   type="button"
@@ -259,7 +264,7 @@ export function TodoDeliveriesPanel({
                   className="vl-capsule-seg-btn"
                   onClick={() => setFilter(key)}
                 >
-                  {FILTER_LABELS[key]}
+                  {t(FILTER_LABEL_KEYS[key])}
                 </button>
               ))}
             </div>
@@ -270,8 +275,8 @@ export function TodoDeliveriesPanel({
             <Search size={15} className="vl-capsule-search-icon" />
             <input
               type="text"
-              placeholder="搜索收件人、事项或回执状态"
-              aria-label="搜索签发与执行记录"
+              placeholder={t("lt.deliveries.searchPlaceholder")}
+              aria-label={t("lt.deliveries.searchAria")}
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
             />
@@ -279,8 +284,8 @@ export function TodoDeliveriesPanel({
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title="清空搜索"
-                aria-label="清空搜索"
+                title={t("lt.common.clearSearch")}
+                aria-label={t("lt.common.clearSearch")}
                 onClick={() => onSearchQueryChange("")}
               >
                 <X size={13} />
@@ -293,7 +298,7 @@ export function TodoDeliveriesPanel({
             onClick={() => void loadReceipts()}
           >
             <RefreshCw size={14} />
-            <span>刷新回执</span>
+            <span>{t("lt.deliveries.refresh")}</span>
           </button>
         </div>
       </div>
@@ -303,7 +308,7 @@ export function TodoDeliveriesPanel({
           <div className="lc-alert" role="alert">
             <span>{readError}</span>
             <button type="button" className="vl-modal-pill-btn" onClick={() => void loadReceipts()}>
-              重试
+              {t("lt.common.retry")}
             </button>
           </div>
         </div>
@@ -316,24 +321,27 @@ export function TodoDeliveriesPanel({
               <Send size={32} />
               <h3>
                 {loading
-                  ? "正在读取签发与执行记录…"
+                  ? t("lt.deliveries.loading")
                   : searchQuery.trim() || filter !== "all"
-                    ? "没有符合筛选条件的执行记录"
-                    : "暂无受控签发或预约执行记录"}
+                    ? t("lt.deliveries.emptyFiltered")
+                    : t("lt.deliveries.empty")}
               </h3>
-              <p>在这里可以随时查看预约时段待发送的邮件和待写入的文件修改，并在到期提交前一键撤回授权。</p>
+              <p>{t("lt.deliveries.emptyDesc")}</p>
             </div>
           </div>
         </div>
       ) : (
         <div className="lc-scroll">
-          <div className="lc-wrap lc" role="list" aria-label="受控签发与执行记录列表">
+          <div className="lc-wrap lc" role="list" aria-label={t("lt.deliveries.listAria")}>
             {visibleRecords.map((r) => {
               const { doc, pluginChannel, title } = describeReceipt(r);
               const revocable = canRevoke(r.status);
               const verifiable = canVerify(r.status);
               const waiting = pendingTickets.includes(r.ticket);
-              const statusLabel = DELIVERY_STATUS_TEXT[r.status];
+              const statusLabel = t(DELIVERY_STATUS_KEYS[r.status]);
+              const [condBefore, condAfter] = r.pendingSubject
+                ? t("lt.deliveries.triggerCondition", { subject: "\u0000" }).split("\u0000")
+                : ["", ""];
               return (
                 <div key={r.ticket} role="listitem" className="lc-delivery-receipt" data-state={r.status}>
                   <div className="lc-delivery-result">
@@ -347,7 +355,10 @@ export function TodoDeliveriesPanel({
                       )}
                       <b>{title}</b>
                       <small>
-                        v{r.item.revision} · 更新于 {time(r.updatedAt)}
+                        {t("lt.deliveries.updatedAt", {
+                          revision: r.item.revision,
+                          time: time(r.updatedAt),
+                        })}
                       </small>
                     </div>
                     <strong className="lc-delivery-state">
@@ -362,12 +373,14 @@ export function TodoDeliveriesPanel({
                     </strong>
                     {(revocable || r.pendingSubject) && (
                       <small>
-                        计划执行窗口：{time(r.notBefore)} 至 {time(r.expiresAt)}（本地时间）
+                        {t("lt.deliveries.window", { start: time(r.notBefore), end: time(r.expiresAt) })}
                       </small>
                     )}
                     {r.pendingSubject && (
                       <small>
-                        触发条件：仅当「<bdi>{r.pendingSubject}</bdi>」届时仍未提交才执行
+                        {condBefore}
+                        <bdi>{r.pendingSubject}</bdi>
+                        {condAfter}
                       </small>
                     )}
                     {r.detail && <small>{r.detail}</small>}
@@ -380,7 +393,7 @@ export function TodoDeliveriesPanel({
                         onClick={() => onOpenLoomDoc(r.item.id, r.item.proposal)}
                       >
                         <ArrowUpRight size={14} />
-                        查看事项
+                        {t("lt.deliveries.viewMatter")}
                       </button>
                     )}
                     {(revocable || verifiable) && (
@@ -396,17 +409,17 @@ export function TodoDeliveriesPanel({
                         {revocable ? <Undo2 size={14} /> : <Search size={14} />}
                         {waiting
                           ? revocable
-                            ? "撤回中…"
-                            : "核对中…"
+                            ? t("lt.deliveries.revoking")
+                            : t("lt.deliveries.verifying")
                           : revocable
                             ? r.status === "attempting"
-                              ? "尝试撤回"
-                              : "撤回授权"
+                              ? t("lt.deliveries.tryRevoke")
+                              : t("lt.deliveries.revoke")
                             : pluginChannel
-                              ? "核对发送状态"
+                              ? t("lt.deliveries.verifyPlugin")
                               : r.kind === "draft"
-                                ? "核对已发送"
-                                : "核对原文件"}
+                                ? t("lt.deliveries.verifyMail")
+                                : t("lt.deliveries.verifyFile")}
                       </button>
                     )}
                   </div>

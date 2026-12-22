@@ -1,3 +1,4 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteState } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
@@ -18,6 +19,7 @@ import {
   PencilLine,
 } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { type AgentController, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { Popover } from "../primitives/Popover.js";
@@ -40,12 +42,12 @@ import { LoomiDuePill } from "./LoomiDuePill.js";
 import { LoomiOutcomeList, VersionLinks } from "./LoomiOutcomeList.js";
 import { products } from "./LoomiProducts.js";
 
-const progress: Record<LiteState, string> = {
-  open: "待处理",
-  acknowledged: "已知悉",
-  in_progress: "进行中",
-  done: "已完成",
-  cancelled: "已取消",
+const progressKeys: Record<LiteState, I18nKey> = {
+  open: "dr.work.stateOpen",
+  acknowledged: "dr.work.stateAck",
+  in_progress: "dr.work.stateInProgress",
+  done: "dr.work.stateDone",
+  cancelled: "dr.work.stateCancelled",
 };
 
 interface Props {
@@ -70,6 +72,7 @@ function Advice({
   agent: AgentController;
   onChosen?: () => void;
 }) {
+  const { t } = useT();
   const { advice, chosenOptionId } = card.facets;
   const available = card.state === "open" || card.state === "prepared";
   if (!advice) return null;
@@ -77,7 +80,7 @@ function Advice({
     <>
       {advice.summary && <MarkdownView passive content={advice.summary} />}
       {advice.options && advice.options.length > 0 && (
-        <div className={cardStyles.options} role="group" aria-label="建议方案">
+        <div className={cardStyles.options} role="group" aria-label={t("dr.work.adviceOptionsAria")}>
           {advice.options.map((o) => {
             const selected = o.id === chosenOptionId;
             return (
@@ -95,9 +98,9 @@ function Advice({
                 <span className={cardStyles.radioDot} aria-hidden="true" />
                 <span className={cardStyles.optionTitle}>{o.title}</span>
                 {selected ? (
-                  <Check size={15} aria-label="已选择" className={cardStyles.optionBadge} />
+                  <Check size={15} aria-label={t("dr.work.chosen")} className={cardStyles.optionBadge} />
                 ) : (
-                  <small className={cardStyles.footHint}>选择</small>
+                  <small className={cardStyles.footHint}>{t("dr.work.choose")}</small>
                 )}
               </button>
             );
@@ -105,7 +108,7 @@ function Advice({
         </div>
       )}
       {!!advice.options?.length && available && (
-        <small className={styles.meta}>选择后更新方案，配套草稿与文件改动同步联动，外发需另行确认。</small>
+        <small className={styles.meta}>{t("dr.work.chooseHint")}</small>
       )}
       {!!advice.steps?.length && (
         <ol className={insp.stepsList}>
@@ -141,6 +144,7 @@ function OrchestratedDeliverables({
   syncTick: number;
   stale: boolean;
 }) {
+  const { t } = useT();
   const history = useDeliveryHistory(refreshSignal, agent.refresh, card.id);
   const draftTotal = allProducts.filter((p) => "bodyText" in p).length;
   const fileTotal = allProducts.length - draftTotal;
@@ -151,17 +155,17 @@ function OrchestratedDeliverables({
     const isDraft = "bodyText" in p;
     const label = isDraft
       ? draftTotal === 1
-        ? "回信草稿"
-        : `回信 ${++draftTabIdx}`
+        ? t("dr.replyDraft")
+        : t("dr.work.draftTabN", { n: ++draftTabIdx })
       : fileTotal === 1
-        ? "文件改动"
-        : `文件 ${++fileTabIdx}`;
+        ? t("dr.work.fileChangeTab")
+        : t("dr.work.fileTabN", { n: ++fileTabIdx });
     const orderLabel = isDraft
       ? draftTotal === 1
         ? p.channel === "plugin"
-          ? "消息草稿"
-          : "回信草稿"
-        : `回信草稿 ${draftTabIdx}`
+          ? t("dr.messageDraft")
+          : t("dr.replyDraft")
+        : t("dr.work.replyDraftN", { n: draftTabIdx })
       : undefined;
     return { product: p, isDraft, label, orderLabel };
   });
@@ -171,10 +175,10 @@ function OrchestratedDeliverables({
   const deckBar = (
     <div className={insp.deckBar}>
       <span className={insp.deckLabel}>
-        {focusedProduct ? "当前聚焦卡片" : `配套交付编排 · ${allProducts.length} 张展开卡`}
+        {focusedProduct ? t("dr.work.focusedCard") : t("dr.work.deckCount", { count: allProducts.length })}
       </span>
       {showDeckTabs && (
-        <div className={insp.deckPills} role="tablist" aria-label="事项视图切换">
+        <div className={insp.deckPills} role="tablist" aria-label={t("dr.work.viewSwitchAria")}>
           <button
             type="button"
             role="tab"
@@ -182,7 +186,7 @@ function OrchestratedDeliverables({
             className={insp.deckPill}
             onClick={() => agent.focus({ workId: agent.selection?.workId, cardId: card.id })}
           >
-            <span>概览</span>
+            <span>{t("dr.work.overview")}</span>
           </button>
           {tabMeta.map(({ product: p, isDraft, label }) => {
             const selected = focusedProduct?.id === p.id;
@@ -251,6 +255,7 @@ function AgentDetails({
   project,
   loomiName,
 }: Props) {
+  const { t } = useT();
   const { card, work, run, selection } = agent;
   const [editingWork, setEditingWork] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductEdit>();
@@ -279,32 +284,35 @@ function AgentDetails({
   const subViewActive = Boolean(product || selectedTable || selectedEvent || selectedArtifact);
   const topTitle = product
     ? "bodyText" in product
-      ? "回信草稿"
-      : "文件调整预览"
+      ? t("dr.replyDraft")
+      : t("dr.work.fileAdjustPreview")
     : selectedTable
-      ? "数据表格"
+      ? t("dr.work.dataTable")
       : selectedEvent
-        ? "日程详情"
+        ? t("dr.cal.eventDetail")
         : selectedArtifact
           ? selectedArtifact.kind === "mindmap"
-            ? "思维导图"
+            ? t("dr.work.mindmap")
             : selectedArtifact.kind === "html"
-              ? "HTML 预览"
-              : "文档阅读"
-          : "事项详情";
+              ? t("dr.work.htmlPreview")
+              : t("dr.work.docReader")
+          : t("dr.work.matterDetail");
 
   const status = stale
-    ? "历史版本"
+    ? t("dr.work.historyVersion")
     : card?.state === "handled"
-      ? "已处理"
+      ? t("dr.work.handled")
       : work && !unfinished(work)
-        ? progress[work.progress]
-        : card?.statusBadge || (work && progress[work.progress]);
+        ? t(progressKeys[work.progress])
+        : card?.statusBadge || (work && t(progressKeys[work.progress]));
   const due = card?.dueLabel || work?.dueLabel || (work?.dueAt ? date.format(work.dueAt) : "");
   const warning = risk ? (
     <div className={cardStyles.riskBar} role="alert">
       <AlertTriangle size={14} />
-      <span>可能含敏感信息，请核对外发范围。{risk}</span>
+      <span>
+        {t("dr.sensitiveWarnPrefix")}
+        {risk}
+      </span>
     </div>
   ) : null;
 
@@ -342,7 +350,7 @@ function AgentDetails({
       <button
         type="button"
         className={`${cardStyles.check}${isDone ? ` ${cardStyles.checkChecked}` : ""}`}
-        aria-label={isDone ? "重新打开工作" : "快捷标记完成"}
+        aria-label={isDone ? t("dr.work.reopenWorkAria") : t("dr.work.quickDoneAria")}
         disabled={!!agent.pending}
         onClick={() => update({ progress: isDone ? "open" : "done" })}
       >
@@ -382,14 +390,14 @@ function AgentDetails({
         (work && !stale ? (
           <Popover
             align="start"
-            ariaLabel="切换工作状态"
+            ariaLabel={t("dr.work.switchStatusAria")}
             panelClassName={cardStyles.duePanel}
             trigger={({ toggle, open: _, ...props }) => (
               <button
                 type="button"
                 {...props}
                 disabled={!!agent.pending}
-                aria-label={`切换工作状态，当前${status}`}
+                aria-label={t("dr.work.switchStatusCurrentAria", { status })}
                 className={`${cardStyles.tag} ${statusTone} ${insp.statusPopBtn}`}
                 onClick={toggle}
               >
@@ -402,9 +410,9 @@ function AgentDetails({
               <>
                 {(
                   [
-                    ["open", "待处理", insp.statusMenuDotOpen],
-                    ["in_progress", "进行中", insp.statusMenuDotProgress],
-                    ["done", "已完成", insp.statusMenuDotDone],
+                    ["open", t("dr.work.stateOpen"), insp.statusMenuDotOpen],
+                    ["in_progress", t("dr.work.stateInProgress"), insp.statusMenuDotProgress],
+                    ["done", t("dr.work.stateDone"), insp.statusMenuDotDone],
                   ] as const
                 ).map(([nextState, label, dotCls]) => (
                   <button
@@ -441,8 +449,12 @@ function AgentDetails({
       ) : (
         due && <span className={cardStyles.tag}>{due}</span>
       )}
-      <span className={cardStyles.tag}>{domain === "personal" ? "个人" : "工作"}</span>
-      {risk && <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>需核对敏感信息</span>}
+      <span className={cardStyles.tag}>
+        {domain === "personal" ? t("common.personal") : t("common.work")}
+      </span>
+      {risk && (
+        <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>{t("dr.work.checkSensitiveTag")}</span>
+      )}
     </div>
   );
 
@@ -466,23 +478,23 @@ function AgentDetails({
             <button
               type="button"
               className={insp.backBtn}
-              aria-label="返回概览"
+              aria-label={t("dr.work.backOverviewAria")}
               onClick={() => agent.focus({ workId: selection?.workId, cardId: selection?.cardId })}
             >
               <ChevronLeft size={14} />
-              <span>概览</span>
+              <span>{t("dr.work.overview")}</span>
             </button>
           ) : (
             onShowWorkbench && (
               <button
                 type="button"
                 className={insp.backBtn}
-                data-tooltip="返回事项列表"
-                aria-label="返回事项列表"
+                data-tooltip={t("dr.work.backMatters")}
+                aria-label={t("dr.work.backMatters")}
                 onClick={onShowWorkbench}
               >
                 <ChevronLeft size={14} />
-                <span>事项</span>
+                <span>{t("dr.matters")}</span>
               </button>
             )
           )}
@@ -497,8 +509,8 @@ function AgentDetails({
               type="button"
               className="vl-icon-button"
               onClick={onToggle}
-              title={fullscreen ? "恢复分栏" : "放大右栏"}
-              aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
+              title={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
+              aria-label={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
             >
               {fullscreen ? (
                 <Minimize size={16} strokeWidth={1.75} />
@@ -511,9 +523,9 @@ function AgentDetails({
             type="button"
             className="vl-icon-button"
             onClick={close}
-            data-tooltip="收起右侧栏"
+            data-tooltip={t("dr.pane.collapseRight")}
             data-tooltip-align="end"
-            aria-label="收起右侧栏"
+            aria-label={t("dr.pane.collapseRight")}
           >
             <PanelRight size={16} strokeWidth={1.75} />
           </button>
@@ -521,7 +533,7 @@ function AgentDetails({
       </div>
 
       {!work && !card ? (
-        <div className={styles.empty}>{agent.view ? "当前范围内没有这项工作" : "正在读取…"}</div>
+        <div className={styles.empty}>{agent.view ? t("dr.work.notInScope") : t("loomi.loading")}</div>
       ) : selectedTable ? (
         <TableInspector
           key={selectedTable.id}
@@ -592,9 +604,9 @@ function AgentDetails({
                       <button
                         type="button"
                         className={`${cardStyles.iconBtn}${work.muted ? ` ${cardStyles.iconBtnMuted}` : ""}`}
-                        aria-label={work.muted ? "恢复提醒" : "静音提醒"}
+                        aria-label={work.muted ? t("dr.work.unmuteAria") : t("dr.work.mute")}
                         aria-pressed={work.muted}
-                        title={work.muted ? "已静音，点击恢复提醒" : "静音提醒"}
+                        title={work.muted ? t("dr.work.mutedTooltip") : t("dr.work.mute")}
                         disabled={!!agent.pending}
                         onClick={() => update({ muted: !work.muted })}
                       >
@@ -603,8 +615,8 @@ function AgentDetails({
                       <button
                         type="button"
                         className={cardStyles.iconBtn}
-                        aria-label="内联编辑工作"
-                        title="编辑标题与截止时间"
+                        aria-label={t("dr.work.inlineEditAria")}
+                        title={t("dr.work.editTitleDueTooltip")}
                         disabled={!!agent.pending}
                         onClick={() => setEditingWork((v) => !v)}
                       >
@@ -631,7 +643,7 @@ function AgentDetails({
                                   <button
                                     type="button"
                                     className={styles.pathPill}
-                                    title={"在工作台预览 " + p}
+                                    title={t("dr.work.previewInWorkbench", { path: p })}
                                     onClick={() => onOpenFile(p)}
                                   >
                                     <FileText size={13} />
@@ -648,8 +660,8 @@ function AgentDetails({
                                   <button
                                     type="button"
                                     className="vl-icon-button"
-                                    aria-label={"在访达中定位 " + p}
-                                    title="在文件管理器中显示"
+                                    aria-label={t("dr.work.revealInFinderAria", { path: p })}
+                                    title={t("dr.work.showInFileManager")}
                                     onClick={() => onRevealFile(p)}
                                   >
                                     <FolderOpen size={13} />
@@ -680,7 +692,7 @@ function AgentDetails({
                             disabled={!!agent.pending}
                             onClick={() => update({ progress: "cancelled" })}
                           >
-                            取消工作
+                            {t("dr.work.cancelWork")}
                           </Button>
                         )}
                         {canDismiss && card && (
@@ -692,7 +704,7 @@ function AgentDetails({
                               if (await run({ op: "dismiss", cardId: card.id })) close();
                             }}
                           >
-                            {card.workId ? "忽略并静音" : "忽略这条建议"}
+                            {card.workId ? t("dr.work.dismissMute") : t("dr.work.dismissSuggestion")}
                           </Button>
                         )}
                       </div>
@@ -707,10 +719,10 @@ function AgentDetails({
                             {unfinished(work) ? (
                               <>
                                 <Check size={14} />
-                                标记完成
+                                {t("dr.work.markDone")}
                               </>
                             ) : (
-                              "重新打开"
+                              t("dr.work.reopen")
                             )}
                           </Button>
                         )}

@@ -2,6 +2,7 @@ import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type { CoreOptions, CoreSelection, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { Pause, Play, Sparkles } from "lucide-react";
 import { useEffect, useId, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { DomainPicker, isMail, pauseGroup, type ScopeProps } from "./CoreSettingsScope.js";
@@ -31,14 +32,15 @@ export function LoomiSourceActions({
   disabled: boolean;
   clear(item: SourceOption): Promise<void>;
 }) {
+  const { t } = useT();
   const item = group[0];
   const paused = group.every((s) => form.paused?.includes(s.source) ?? s.paused);
   const label = sourceLabel(item, options);
-  const state = paused ? "恢复" : "暂停";
+  const state = paused ? t("lc.scope.resume") : t("lc.scope.pause");
   const metaText = [
-    item.domain === "work" ? "工作" : "个人",
-    isMail(item) && "收件箱和已发送",
-    paused && "已暂停",
+    item.domain === "work" ? t("common.work") : t("common.personal"),
+    isMail(item) && t("lc.scope.inboxAndSent"),
+    paused && t("loomi.statusPaused"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -62,11 +64,11 @@ export function LoomiSourceActions({
           <button
             type="button"
             className={`${styles.sourceActionBtn} ${styles.sourceActionDanger}`}
-            aria-label={"清除 " + label + " 的 Loomi 数据"}
+            aria-label={t("lc.scope.clearSourceAria", { label })}
             disabled={disabled}
             onClick={() => clear(item)}
           >
-            <span>清除…</span>
+            <span>{t("lc.scope.clearEllipsis")}</span>
           </button>
         </div>
       </div>
@@ -88,23 +90,30 @@ export function LoomiReadReview({
   cancel(): void;
   stale: boolean;
 }) {
+  const { t } = useT();
   const { review, options, patch } = change;
   const [domain, setDomain] = useState(review?.domain);
   const describe = (id: string, model?: string) =>
-    [options.engines?.find((e) => e.id === id)?.label ?? id, model === "default" ? "默认模型" : model]
+    [
+      options.engines?.find((e) => e.id === id)?.label ?? id,
+      model === "default" ? t("lc.defaultModel") : model,
+    ]
       .filter(Boolean)
       .join(" · ");
   const models = [
     describe(options.provider, options.model),
     options.defaultReader
-      ? "初筛 " + describe(options.defaultReader.provider, options.defaultReader.model)
-      : options.lightProvider && "初筛 " + describe(options.lightProvider, options.lightModel),
+      ? t("lc.readerPrefix", { model: describe(options.defaultReader.provider, options.defaultReader.model) })
+      : options.lightProvider &&
+        t("lc.readerPrefix", { model: describe(options.lightProvider, options.lightModel) }),
     ...new Set(
-      options.selection.readers?.map((reader) => "指定初筛 " + describe(reader.provider, reader.model))
+      options.selection.readers?.map((reader) =>
+        t("lc.scope.assignedReader", { model: describe(reader.provider, reader.model) })
+      )
     ),
   ]
     .filter(Boolean)
-    .join("，");
+    .join(t("lc.commaSep"));
 
   return (
     <div className={`${styles.reviewBanner} lc-config`}>
@@ -114,34 +123,36 @@ export function LoomiReadReview({
           <p className={styles.reviewText}>{review.detail}</p>
           {domain && (
             <div className={styles.reviewRow}>
-              <span>归属</span>
+              <span>{t("lc.domainLabel")}</span>
               {review.setDomain ? (
                 <DomainPicker label={review.title} domain={domain} change={setDomain} />
               ) : (
-                <span>{domain === "work" ? "工作" : "个人"}</span>
+                <span>{domain === "work" ? t("common.work") : t("common.personal")}</span>
               )}
             </div>
           )}
           {!review.localOnly && (
             <p className={styles.reviewText}>
-              更新时，授权材料、身份与规则会交给所选模型，工作和个人分开整理。
-              {models && "默认模型：" + models}
-              {!!options.selection.readers?.length && "；已单独指定的初筛模型优先。"}
+              {t("lc.scope.reviewModelNote")}
+              {models && t("lc.scope.defaultModelsPrefix", { models })}
+              {!!options.selection.readers?.length && t("lc.scope.customReaderPriority")}
             </p>
           )}
         </>
       )}
       {options.scopeIssue && (
-        <div className={styles.reviewWarn}>{options.scopeIssue} 确认后将移除这些失效授权。</div>
+        <div className={styles.reviewWarn}>
+          {t("lc.scope.issueRemoveSpace", { issue: options.scopeIssue })}
+        </div>
       )}
       {stale && (
         <p className={styles.reviewWarn} role="alert">
-          视野已变化，请取消后重新核对。
+          {t("lc.scope.staleRecheck")}
         </p>
       )}
       <div className={styles.reviewFooter}>
         <Button size="sm" variant="ghost" onClick={cancel}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button
           size="sm"
@@ -149,7 +160,7 @@ export function LoomiReadReview({
           disabled={stale}
           onClick={() => void save(options, { ...patch, ...(domain && review?.setDomain?.(domain)) })}
         >
-          {review ? "确认授权" : "确认移除失效授权"}
+          {review ? t("lc.confirmAuth") : t("lc.confirmRemoveStale")}
         </Button>
       </div>
     </div>
@@ -157,6 +168,7 @@ export function LoomiReadReview({
 }
 
 export function LoomiIdentity({ options, save }: { options: CoreOptions; save: Save }) {
+  const { t } = useT();
   const nameId = useId();
   const roleId = useId();
   const rulesId = useId();
@@ -201,25 +213,25 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
       <div className={styles.identityGrid}>
         <div className={styles.field}>
           <label htmlFor={nameId} className={styles.fieldLabel}>
-            我的姓名
+            {t("lc.id.nameLabel")}
           </label>
           <Input
             id={nameId}
             maxLength={80}
             value={draft.name}
-            placeholder="材料中如何称呼你"
+            placeholder={t("lc.id.namePlaceholder")}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
         </div>
         <div className={styles.field}>
           <label htmlFor={roleId} className={styles.fieldLabel}>
-            职责
+            {t("lc.id.roleLabel")}
           </label>
           <Input
             id={roleId}
             maxLength={180}
             value={draft.role}
-            placeholder="例如：项目负责人"
+            placeholder={t("lc.id.rolePlaceholder")}
             onChange={(e) => setDraft({ ...draft, role: e.target.value })}
           />
         </div>
@@ -228,8 +240,12 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
       {!draft.name.trim() && suggestion && (
         <div className={styles.suggestionBar}>
           <span>
-            <Sparkles size={12} aria-hidden /> 未填姓名时，Loomi 会使用{suggestion.source}中的「
-            {suggestion.name}」{suggestion.role && !draft.role.trim() ? ` · ${suggestion.role}` : ""}
+            <Sparkles size={12} aria-hidden />{" "}
+            {t("lc.id.suggestion", {
+              source: suggestion.source,
+              name: suggestion.name,
+              roleSuffix: suggestion.role && !draft.role.trim() ? ` · ${suggestion.role}` : "",
+            })}
           </span>
           <Button
             size="sm"
@@ -242,14 +258,14 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
               })
             }
           >
-            填入
+            {t("lc.id.fill")}
           </Button>
         </div>
       )}
 
       <div className={styles.field}>
         <label htmlFor={rulesId} className={styles.fieldLabel}>
-          需要遵守的规则
+          {t("lc.id.rulesLabel")}
         </label>
         <textarea
           id={rulesId}
@@ -257,19 +273,19 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
           rows={3}
           maxLength={2000}
           value={draft.rules}
-          placeholder="例如：实名名册不发群；仅同步与我直接相关的评审结论"
+          placeholder={t("lc.id.rulesPlaceholder")}
           onChange={(e) => setDraft({ ...draft, rules: e.target.value })}
         />
       </div>
 
       {stale && (
         <div className={styles.reviewWarn} role="alert">
-          视野配置已在别处更新，请先加载最新内容后再保存。
+          {t("lc.id.staleAlert")}
         </div>
       )}
 
       <div className={styles.formFooter}>
-        <p className={styles.formHint}>身份与规则会交给整理模型；外发限制请在「权限与安全」中设置。</p>
+        <p className={styles.formHint}>{t("lc.id.footerHint")}</p>
         <div className={styles.formActions}>
           {stale && (
             <Button
@@ -284,7 +300,7 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
                 });
               }}
             >
-              加载最新
+              {t("lc.id.loadLatest")}
             </Button>
           )}
           <Button
@@ -293,7 +309,7 @@ export function LoomiIdentity({ options, save }: { options: CoreOptions; save: S
             disabled={stale || !modified || saving}
             onClick={() => void handleSave()}
           >
-            {saving ? "保存中…" : "保存身份与规则"}
+            {saving ? t("lc.id.saving") : t("lc.id.saveBtn")}
           </Button>
         </div>
       </div>

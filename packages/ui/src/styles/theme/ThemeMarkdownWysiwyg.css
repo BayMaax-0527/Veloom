@@ -40,8 +40,8 @@
   --baseBorderHover: var(--vl-ink-2);
   --baseText: var(--vl-ink-2);
   --baseTextContrast: var(--vl-ink);
-  --accentSolid: var(--primary-bg);
-  --accentSolidHover: var(--primary-bg-hover);
+  --accentSolid: var(--vl-primary-bg);
+  --accentSolidHover: var(--vl-primary-bg-hover);
   --accentText: var(--vl-ink);
   --accentTextContrast: var(--vl-ink);
   --accentBg: var(--vl-subtle);
@@ -66,7 +66,7 @@
   --baseBorder: var(--vl-border-strong);
   --baseText: var(--vl-ink-2);
   --baseTextContrast: var(--vl-ink);
-  --accentSolid: var(--primary-bg);
+  --accentSolid: var(--vl-primary-bg);
   --accentText: var(--vl-ink);
   --accentBg: var(--vl-subtle);
   --accentBgHover: var(--vl-hover);
@@ -149,12 +149,12 @@
 }
 
 .vl-mdx-page li[role="checkbox"][aria-checked="true"]::before {
-  background-color: var(--primary-bg) !important;
-  border-color: var(--primary-bg) !important;
+  background-color: var(--vl-primary-bg) !important;
+  border-color: var(--vl-primary-bg) !important;
 }
 
 .vl-mdx-page li[role="checkbox"][aria-checked="true"]::after {
-  border-color: var(--primary-fg) !important;
+  border-color: var(--vl-primary-fg) !important;
 }
 
 .vl-mdx-page h1 {

@@ -1,4 +1,4 @@
-import { formatLocaleDateTime, getActiveLocale, t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, getActiveLocale, t, type VeloomLocale } from "@veloom/shared/I18nRuntime.js";
 
 export function formatTrayScanTime(
   lastScan?: string,

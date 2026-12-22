@@ -2,6 +2,7 @@ import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { basename, join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import { buildHostWindowCsp } from "@veloom/shared/HtmlPreviewCsp.js";
 import {
@@ -73,7 +74,7 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
   guestSession.setPermissionCheckHandler(() => false);
   guestSession.on("will-download", (_event, item) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const rawFileName = item.getFilename() || "下载文件";
+    const rawFileName = item.getFilename() || t("rt.download.fallbackName");
     const safeFileName =
       basename(rawFileName)
         .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")

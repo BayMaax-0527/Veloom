@@ -251,13 +251,13 @@
   .primaryBtn {
     border-color: var(--vl-accent);
     background: var(--vl-accent);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-accent);
   }
 
   .dangerBtn {
     border-color: var(--vl-danger);
     background: var(--vl-danger);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-danger);
   }
 
   .empty {

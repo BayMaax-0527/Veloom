@@ -15,6 +15,7 @@ import {
 } from "@mdxeditor/editor";
 import { $getNodeByKey, getNearestEditorFromDOMNode } from "lexical";
 import { ImagePlus, Pencil, Trash2, X } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { isAcceptedDocumentImageSource } from "./RichFormatting.js";
 
 function ImageModalForm({
@@ -26,6 +27,7 @@ function ImageModalForm({
   editing: boolean;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const id = useId();
   const pickerRef = useRef<HTMLInputElement | null>(null);
   const embedded = initial.src?.startsWith("data:image/") ? initial.src : "";
@@ -70,11 +72,17 @@ function ImageModalForm({
         className="mm-modal-box"
         role="dialog"
         aria-modal="true"
-        aria-label={editing ? "编辑图片" : "插入图片"}
+        aria-label={editing ? t("mr.image.edit") : t("mr.insert.image")}
       >
         <div className="mm-modal-head">
-          <span>{editing ? "编辑图片" : "插入图片"}</span>
-          <button type="button" className="icon-btn-sm" onClick={onClose} disabled={busy} title="关闭">
+          <span>{editing ? t("mr.image.edit") : t("mr.insert.image")}</span>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            onClick={onClose}
+            disabled={busy}
+            title={t("mr.common.close")}
+          >
             <X size={14} />
           </button>
         </div>
@@ -100,18 +108,18 @@ function ImageModalForm({
               onClick={() => pickerRef.current?.click()}
             >
               <ImagePlus size={13} />
-              <span>选择本地图片</span>
+              <span>{t("mr.image.chooseLocal")}</span>
             </button>
             <span className="vl-img-file-hint">
-              {file?.[0]?.name ?? (embedded ? "已嵌入本地图片" : "支持 PNG / JPG / WebP / GIF，≤ 8 MB")}
+              {file?.[0]?.name ?? (embedded ? t("mr.image.embeddedHint") : t("mr.image.formatHint"))}
             </span>
           </div>
 
           <label className="vl-field-group">
-            <span>图片地址或项目相对路径</span>
+            <span>{t("mr.image.srcLabel")}</span>
             <input
               className="text-input"
-              placeholder="https://... 或 ./assets/diagram.png"
+              placeholder={t("mr.image.srcPlaceholder")}
               value={source}
               disabled={busy}
               autoFocus
@@ -125,10 +133,10 @@ function ImageModalForm({
           </label>
 
           <label className="vl-field-group">
-            <span>替代文字（Alt）</span>
+            <span>{t("mr.image.altLabel")}</span>
             <input
               className="text-input"
-              placeholder="可选：图片说明文字"
+              placeholder={t("mr.image.altPlaceholder")}
               value={altText}
               disabled={busy}
               onChange={(e) => setAltText(e.target.value)}
@@ -136,27 +144,25 @@ function ImageModalForm({
           </label>
 
           <label className="vl-field-group">
-            <span>图片标题（Title）</span>
+            <span>{t("mr.image.titleLabel")}</span>
             <input
               className="text-input"
-              placeholder="可选：悬浮提示标题"
+              placeholder={t("mr.image.titlePlaceholder")}
               value={title}
               disabled={busy}
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
 
-          {invalidAddress && (
-            <div className="mm-modal-error">请输入有效的图片 URL（https://）或相对图片路径。</div>
-          )}
+          {invalidAddress && <div className="mm-modal-error">{t("mr.image.invalidSrc")}</div>}
           {upload === "error" && file?.length ? (
-            <div className="mm-modal-error">图片未能读取，请选择 8 MB 以内的常见图片格式。</div>
+            <div className="mm-modal-error">{t("mr.image.uploadError")}</div>
           ) : null}
         </form>
 
         <div className="mm-modal-foot">
           <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
-            取消
+            {t("mr.common.cancel")}
           </button>
           <button
             type="submit"
@@ -164,7 +170,7 @@ function ImageModalForm({
             className="btn-primary"
             disabled={busy || (!file?.length && !address)}
           >
-            {busy ? "正在读取…" : "保存"}
+            {busy ? t("mr.image.reading") : t("mr.common.save")}
           </button>
         </div>
       </div>
@@ -201,6 +207,7 @@ export function VeloomImageTools({
   width?: number | "inherit";
   height?: number | "inherit";
 }) {
+  const { t } = useT();
   const readOnly = useCellValue(readOnly$);
   const openEdit = usePublisher(openEditImageDialog$);
   const activate = usePublisher(activeEditor$);
@@ -234,11 +241,11 @@ export function VeloomImageTools({
   }
 
   return (
-    <div className="vl-block-hover-tools" role="toolbar" aria-label="图片操作">
+    <div className="vl-block-hover-tools" role="toolbar" aria-label={t("mr.image.actionsAria")}>
       <button
         type="button"
         className="vl-block-tool-btn"
-        title="编辑图片"
+        title={t("mr.image.edit")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleEdit}
       >
@@ -247,7 +254,7 @@ export function VeloomImageTools({
       <button
         type="button"
         className="vl-block-tool-btn danger"
-        title="删除图片"
+        title={t("mr.image.delete")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleRemove}
       >

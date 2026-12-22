@@ -266,7 +266,9 @@ export function createAcpMcpApprovalTracker() {
       tool,
       title,
       summary: summaryParts.join("\n"),
-      permKey: correlated ? JSON.stringify(["acp_mcp", server, tool]) : null,
+      permKey: correlated
+        ? JSON.stringify(argsPreview ? ["acp_mcp", server, tool, argsPreview] : ["acp_mcp", server, tool])
+        : null,
     };
   }
 

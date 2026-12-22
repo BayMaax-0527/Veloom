@@ -1,5 +1,6 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../../app/UseLocale.js";
 import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
 import {
   applyTextareaChange,
@@ -84,6 +85,7 @@ export function useMarkdownSourceOps({
   updateSelection,
   flashToast,
 }: UseMarkdownSourceOpsParams) {
+  const { t } = useT();
   const [findQuery, setFindQuery] = useState("");
   const [replaceQuery, setReplaceQuery] = useState("");
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
@@ -173,7 +175,7 @@ export function useMarkdownSourceOps({
     e.target.value = "";
     if (!file) return;
     if (file.size > 10_000_000) {
-      flashToast("图片超过 10 MB 限制");
+      flashToast(t("mr.source.imageTooLarge"));
       return;
     }
     const reader = new FileReader();
@@ -192,7 +194,7 @@ export function useMarkdownSourceOps({
           })
           .then((saved) => {
             insertSnippet(`![${alt}](${saved.markdownPath})\n`);
-            flashToast(`图片已保存至 ${saved.relativePath}`);
+            flashToast(t("mr.source.imageSavedTo", { path: saved.relativePath }));
           })
           .catch(() => {
             insertSnippet(`![${alt}](${dataUrl})\n`);
@@ -292,17 +294,17 @@ export function useMarkdownSourceOps({
     }
     if (isMarkdown && mod && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      applyWrap("**", "**", "加粗文本");
+      applyWrap("**", "**", t("mr.source.sampleBold"));
       return;
     }
     if (isMarkdown && mod && e.key.toLowerCase() === "i") {
       e.preventDefault();
-      applyWrap("*", "*", "斜体文本");
+      applyWrap("*", "*", t("mr.source.sampleItalic"));
       return;
     }
     if (isMarkdown && mod && e.key.toLowerCase() === "u") {
       e.preventDefault();
-      applyWrap("<u>", "</u>", "下划线文本");
+      applyWrap("<u>", "</u>", t("mr.source.sampleUnderline"));
       return;
     }
     if (isMarkdown && mod && e.key.toLowerCase() === "e") {

@@ -1,3 +1,4 @@
+import { subscribeLocale, t } from "@veloom/shared/I18n.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import React from "react";
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
@@ -31,9 +32,20 @@ interface ErrorBoundaryState {
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
+  private unsubscribeLocale?: () => void;
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return { error };
+  }
+
+  componentDidMount(): void {
+    this.unsubscribeLocale = subscribeLocale(() => {
+      if (this.state.error) this.forceUpdate();
+    });
+  }
+
+  componentWillUnmount(): void {
+    this.unsubscribeLocale?.();
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
@@ -71,14 +83,13 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     const variant = this.props.variant ?? "panel";
     const staleChunk = isStaleChunkError(error);
     const title = staleChunk
-      ? "界面资源已更新"
-      : (this.props.title ?? (variant === "page" ? "界面遇到未预期异常" : "当前视图加载异常"));
+      ? t("cc.errBoundary.staleTitle")
+      : (this.props.title ??
+        (variant === "page" ? t("cc.errBoundary.pageTitle") : t("cc.errBoundary.panelTitle")));
     const description = staleChunk
-      ? "当前窗口加载的是较早版本的构建产物，刷新窗口即可恢复正常显示，本地数据不受影响。"
+      ? t("cc.errBoundary.staleDesc")
       : (this.props.description ??
-        (variant === "page"
-          ? "本地对话、文件与脉络数据均已安全保存，你可以尝试恢复或重新加载界面。"
-          : "该面板出现渲染异常，但其他区域与本地数据未受影响。"));
+        (variant === "page" ? t("cc.errBoundary.pageDesc") : t("cc.errBoundary.panelDesc")));
     const detail = error.message || String(error);
 
     return (
@@ -102,12 +113,12 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             {staleChunk ? (
               <button type="button" className="vl-error-boundary-btn primary" onClick={this.handleHardReload}>
                 <RefreshCw size={13} aria-hidden="true" />
-                <span>刷新窗口</span>
+                <span>{t("cc.errBoundary.refreshWindow")}</span>
               </button>
             ) : (
               <button type="button" className="vl-error-boundary-btn primary" onClick={this.handleReset}>
                 <RotateCcw size={13} aria-hidden="true" />
-                <span>重试恢复</span>
+                <span>{t("cc.errBoundary.retryRecover")}</span>
               </button>
             )}
             {this.props.secondaryAction && (
@@ -124,7 +135,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             )}
             {!staleChunk && variant === "page" && (
               <button type="button" className="vl-error-boundary-btn" onClick={this.handleHardReload}>
-                重新加载窗口
+                {t("cc.errBoundary.reloadWindow")}
               </button>
             )}
           </div>

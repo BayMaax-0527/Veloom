@@ -126,7 +126,19 @@ export function exportDatabase(
           : db.prepare("SELECT * FROM sessions WHERE loom_reference_enabled = 1").all();
       tables.sessions = sessionRows.map((row) => {
         const saved = serializeRow(row as Record<string, unknown>);
-        const scope = parseHistoryScope(saved.history_scope_json);
+        let scope: ReturnType<typeof parseHistoryScope> = null;
+        try {
+          scope = parseHistoryScope(saved.history_scope_json);
+        } catch {
+          scope = {
+            provider: String(saved.provider_id ?? ""),
+            model: typeof saved.model_id === "string" ? saved.model_id : null,
+            recipient: "unverified",
+            stream: "offline",
+            exclude: [],
+            materials: {},
+          };
+        }
         if (scope) {
           if (scope.summary) scope.summary.text = redactSensitiveText(scope.summary.text);
           saved.history_scope_json = JSON.stringify({
@@ -320,6 +332,14 @@ function isolateDivergedSessionHistories(db: DatabaseSync, tables: Tables): Tabl
   };
 }
 
+function sameStringSet(a?: readonly string[], b?: readonly string[]): boolean {
+  const sa = new Set(a ?? []);
+  const sb = new Set(b ?? []);
+  if (sa.size !== sb.size) return false;
+  for (const item of sa) if (!sb.has(item)) return false;
+  return true;
+}
+
 // A restore may merge two versions of the same timeline. Keep the narrower
 // range, drop stale account bindings and never resume a provider's old thread.
 function restoredHistoryScope(local: unknown, row: Row) {
@@ -330,7 +350,21 @@ function restoredHistoryScope(local: unknown, row: Row) {
     materials[id] = materials[id]?.filter((index) => indices.includes(index)) ?? indices;
   }
   const exclude = [...new Set([...(prior?.exclude ?? []), ...(incoming?.exclude ?? [])])];
-  const sameRange = !prior || JSON.stringify(prior.exclude) === JSON.stringify(incoming?.exclude);
+  const localIndependentBoundary = Boolean(prior && !prior.summary && prior.exclude.length > 0);
+  let summary: ReturnType<typeof parseHistoryScope> extends infer S
+    ? S extends { summary?: infer T }
+      ? T
+      : undefined
+    : undefined;
+  if (localIndependentBoundary) {
+    summary = undefined;
+  } else if (!incoming) {
+    summary = prior?.summary;
+  } else if (!prior) {
+    summary = incoming.summary;
+  } else if (sameStringSet(prior.exclude, incoming.exclude) && prior.summary && incoming.summary) {
+    summary = incoming.summary;
+  }
   return JSON.stringify({
     provider: String(row.provider_id),
     model: typeof row.model_id === "string" ? row.model_id : null,
@@ -338,7 +372,7 @@ function restoredHistoryScope(local: unknown, row: Row) {
     stream: randomUUID(),
     materials,
     exclude,
-    summary: sameRange ? incoming?.summary : undefined,
+    summary,
   });
 }
 
@@ -410,6 +444,9 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
       }
       let effectiveRow = row;
       let restoredScope: string | undefined;
+      if (table === "sessions") {
+        parseHistoryScope(row.history_scope_json);
+      }
       if (table === "sessions" && dataRoot) {
         const local = db.prepare("SELECT history_scope_json FROM sessions WHERE id=?").get(decode(row.id));
         restoredScope = restoredHistoryScope(local?.history_scope_json, row);

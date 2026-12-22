@@ -13,6 +13,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -42,24 +43,25 @@ export function DocumentPreviewFileActions({
   onOpenFileTree,
   onReloadFromDisk,
 }: DocumentPreviewFileActionsProps) {
+  const { t } = useT();
   return (
     <>
       {onOpenInSpace && (
         <button type="button" onClick={() => onOpenInSpace(entry.path)}>
           <Maximize2 size={14} />
-          在空间打开
+          {t("cc.preview.openInSpace")}
         </button>
       )}
       {onOpenCatalog && (
         <button type="button" onClick={onOpenCatalog}>
           <Layers size={14} />
-          项目内容索引
+          {t("cc.preview.catalog")}
         </button>
       )}
       {onOpenFileTree && (
         <button type="button" onClick={onOpenFileTree}>
           <FolderTree size={14} />
-          在文件树中定位
+          {t("cc.preview.locateInTree")}
         </button>
       )}
       <button
@@ -67,7 +69,7 @@ export function DocumentPreviewFileActions({
         onClick={() => void getVeloomClient().files.revealInFinder(entry.path, projectRoot)}
       >
         <FolderOpen size={14} />
-        在访达中显示
+        {t("cc.preview.revealInFinder")}
       </button>
       <button
         type="button"
@@ -75,9 +77,9 @@ export function DocumentPreviewFileActions({
           void (async () => {
             if (dirty) {
               const ok = await confirmAction({
-                title: "放弃未保存修改？",
-                description: "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
-                confirmLabel: "放弃并重新读取",
+                title: t("cc.preview.discardTitle"),
+                description: t("cc.preview.discardDesc"),
+                confirmLabel: t("cc.preview.discardConfirm"),
                 tone: "danger",
               });
               if (!ok) return;
@@ -87,7 +89,7 @@ export function DocumentPreviewFileActions({
         }}
       >
         <RefreshCw size={14} />
-        从磁盘重新读取
+        {t("cc.preview.reloadFromDisk")}
       </button>
     </>
   );
@@ -120,31 +122,33 @@ export function DocumentPreviewHeader({
   setImageZoom,
   fileActions,
 }: DocumentPreviewHeaderProps) {
+  const { t } = useT();
+  const zoomPercent = Math.round(imageZoom * 100);
   const previewToolbarItems: ToolbarActionItem[] =
     isImage && hasImageData && !loading && !errorText
       ? [
           {
             id: "img-zoom",
-            label: `缩放 (${Math.round(imageZoom * 100)}%)`,
+            label: t("cc.preview.zoomLabel", { percent: zoomPercent }),
             icon: <ZoomIn size={14} />,
             priority: 10,
             control: (
-              <div className="vl-capsule-view" role="group" aria-label="图片缩放">
+              <div className="vl-capsule-view" role="group" aria-label={t("cc.preview.imageZoomAria")}>
                 <button
                   type="button"
                   className="vl-capsule-view-btn"
-                  title="缩小"
-                  aria-label="缩小"
+                  title={t("cc.preview.zoomOut")}
+                  aria-label={t("cc.preview.zoomOut")}
                   onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
                 >
                   <ZoomOut size={13} />
                 </button>
-                <span className="dp-zoom-label">{Math.round(imageZoom * 100)}%</span>
+                <span className="dp-zoom-label">{zoomPercent}%</span>
                 <button
                   type="button"
                   className="vl-capsule-view-btn"
-                  title="放大"
-                  aria-label="放大"
+                  title={t("cc.preview.zoomIn")}
+                  aria-label={t("cc.preview.zoomIn")}
                   onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
                 >
                   <ZoomIn size={13} />
@@ -154,19 +158,19 @@ export function DocumentPreviewHeader({
             submenu: [
               {
                 id: "img-zoom-in",
-                label: `放大 (${Math.round(imageZoom * 100)}%)`,
+                label: t("cc.preview.zoomInPercent", { percent: zoomPercent }),
                 icon: <ZoomIn size={14} />,
                 onSelect: () => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
               },
               {
                 id: "img-zoom-out",
-                label: "缩小",
+                label: t("cc.preview.zoomOut"),
                 icon: <ZoomOut size={14} />,
                 onSelect: () => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
               },
               {
                 id: "img-zoom-reset",
-                label: "重置为 100%",
+                label: t("cc.preview.zoomReset"),
                 onSelect: () => setImageZoom(1),
               },
             ],
@@ -175,7 +179,7 @@ export function DocumentPreviewHeader({
       : [];
 
   return (
-    <header className="rp-subtoolbar" role="toolbar" aria-label="文件预览操作">
+    <header className="rp-subtoolbar" role="toolbar" aria-label={t("cc.preview.toolbarAria")}>
       <div className="editor-header-start">
         <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={entry.path}>
           {isSheet ? (
@@ -194,7 +198,7 @@ export function DocumentPreviewHeader({
       <div className="rp-subtoolbar-actions">
         <ResponsiveToolbarActions
           items={previewToolbarItems}
-          menuLabel="更多文件操作"
+          menuLabel={t("cc.preview.moreFileActions")}
           extraMenuChildren={fileActions}
         />
       </div>

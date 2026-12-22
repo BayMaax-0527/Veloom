@@ -36,6 +36,7 @@ import {
   Undo2,
   Wand2,
 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import type { MarkdownExportFormat } from "./Export.js";
 import { SOURCE_TOOL_PRIORITY, type MarkdownEditorMode } from "./MarkdownEditorHelpers.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
@@ -140,18 +141,19 @@ export function MarkdownEditorHeader({
   onExport,
   onSave,
 }: MarkdownEditorHeaderProps) {
+  const { t } = useT();
   const exportSubmenu: ToolbarActionItem[] = isMarkdown
     ? (
         [
-          ["docx", "导出 Word"],
-          ["pdf", "导出 PDF"],
-          ["html", "导出 HTML"],
-          ["markdown", "另存 Markdown"],
-          ["print", "打印文档"],
+          ["docx", "mr.header.exportWord"],
+          ["pdf", "mr.header.exportPdf"],
+          ["html", "mr.header.exportHtml"],
+          ["markdown", "mr.header.saveMarkdown"],
+          ["print", "mr.header.printDoc"],
         ] as const
-      ).map(([format, label]) => ({
+      ).map(([format, labelKey]) => ({
         id: `export-${format}`,
-        label,
+        label: t(labelKey),
         icon: format === "print" ? <Printer size={14} /> : <Download size={14} />,
         disabled: exporting,
         onSelect: () => onExport(format),
@@ -164,7 +166,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "create-from-doc",
-            label: "以此创作",
+            label: t("mr.header.createFromDoc"),
             icon: <Wand2 size={14} />,
             display: "pill" as const,
             priority: 10,
@@ -177,7 +179,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "rewrite-doc",
-            label: rewriteDocumentLabel || "AI 整理",
+            label: rewriteDocumentLabel || t("mr.header.aiOrganize"),
             icon: <Wand2 size={14} />,
             display: "pill" as const,
             priority: 12,
@@ -191,7 +193,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "ask-here",
-            label: "在此询问",
+            label: t("mr.header.askHere"),
             icon: <Sparkles size={14} />,
             display: "pill" as const,
             priority: 15,
@@ -204,13 +206,13 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "outline",
-            label: "标题大纲",
+            label: t("mr.header.outline"),
             icon: <ListTree size={15} />,
             display: "icon" as const,
             priority: 20,
             menuOnly: mode !== "preview",
             active: showOutline,
-            activeHint: "标题大纲已打开",
+            activeHint: t("mr.header.outlineOpen"),
             onSelect: onToggleOutline,
           },
         ]
@@ -219,7 +221,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "mode-rich",
-            label: "可视化编辑",
+            label: t("mr.header.modeRich"),
             icon: <Edit3 size={14} />,
             menuOnly: true,
             disabled: recoveryPending,
@@ -231,7 +233,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "mode-source",
-            label: "源码编辑",
+            label: t("mr.header.modeSource"),
             icon: <Code2 size={14} />,
             menuOnly: true,
             disabled: recoveryPending,
@@ -243,7 +245,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "mode-split",
-            label: "分栏预览",
+            label: t("mr.header.modeSplit"),
             icon: <Columns2 size={14} />,
             menuOnly: true,
             disabled: recoveryPending,
@@ -253,31 +255,31 @@ export function MarkdownEditorHeader({
       : []),
     {
       id: "find",
-      label: "查找与替换",
+      label: t("mr.header.findReplace"),
       icon: <Search size={14} />,
       menuOnly: true,
       disabled: recoveryPending,
       active: showFind,
-      activeHint: "查找栏已打开",
+      activeHint: t("mr.header.findOpen"),
       onSelect: onToggleFind,
     },
     ...(isMarkdown
       ? [
           {
             id: "revision",
-            label: revisionActive ? "管理修订" : "开启修订",
+            label: revisionActive ? t("mr.header.manageRevision") : t("mr.header.startRevision"),
             icon: <FileDiff size={14} />,
             menuOnly: true,
             disabled: recoveryPending,
             active: revisionActive,
-            activeHint: "修订模式已开启",
+            activeHint: t("mr.header.revisionActive"),
             onSelect: onToggleRevisionMode,
           },
         ]
       : []),
     {
       id: "copy-all",
-      label: copiedAll ? "已复制全文" : "复制全文",
+      label: copiedAll ? t("mr.header.copiedAll") : t("mr.header.copyAll"),
       icon: copiedAll ? <Check size={14} /> : <Copy size={14} />,
       menuOnly: true,
       dividerBefore: true,
@@ -287,7 +289,7 @@ export function MarkdownEditorHeader({
       ? [
           {
             id: "export",
-            label: "导出与打印",
+            label: t("mr.header.exportPrint"),
             icon: <Download size={14} />,
             menuOnly: true,
             submenu: exportSubmenu,
@@ -303,31 +305,33 @@ export function MarkdownEditorHeader({
           type="button"
           className="vl-capsule-pill vl-capsule-primary"
           disabled={recoveryPending}
-          title="编辑"
+          title={t("mr.common.edit")}
           onClick={() => onSetMode(isMarkdown ? "rich" : "edit")}
         >
           <Edit3 size={14} />
-          <span>编辑</span>
+          <span>{t("mr.common.edit")}</span>
         </button>
       ) : (
         <button
           type="button"
           className="vl-capsule-pill vl-capsule-neutral"
-          title={manualSave ? "预览当前修改" : "完成编辑并返回阅读（内容已自动保存）"}
+          title={manualSave ? t("mr.header.previewChanges") : t("mr.header.doneAutoSaved")}
           onClick={() => {
             if (dirty && !manualSave) onSave();
             onSetMode("preview");
           }}
         >
           <Check size={14} />
-          <span>{saving ? "保存中…" : manualSave ? "预览" : "完成"}</span>
+          <span>
+            {saving ? t("mr.common.saving") : manualSave ? t("mr.common.preview") : t("mr.common.done")}
+          </span>
         </button>
       )}
     </>
   );
 
   return (
-    <header className="editor-header" aria-label="文档工具栏">
+    <header className="editor-header" aria-label={t("mr.header.ariaToolbar")}>
       <div className="editor-header-start">
         {headerStart ?? (
           <>
@@ -335,8 +339,8 @@ export function MarkdownEditorHeader({
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-                title="返回阅读"
-                aria-label="返回阅读"
+                title={t("mr.header.backToPreview")}
+                aria-label={t("mr.header.backToPreview")}
                 onClick={() => onSetMode("preview")}
               >
                 <ArrowLeft size={15} />
@@ -362,13 +366,13 @@ export function MarkdownEditorHeader({
       </div>
       {isRichMode && <div className="editor-rich-seat" ref={setToolbarHost} />}
       {isSourceEditing && (
-        <EditorToolStrip label="更多源码格式" priority={SOURCE_TOOL_PRIORITY}>
+        <EditorToolStrip label={t("mr.header.moreSourceFormat")} priority={SOURCE_TOOL_PRIORITY}>
           <button
             type="button"
             data-tool-id="undo"
             className="mde-fmt-btn"
             disabled={!canUndo}
-            title="撤销 (Cmd+Z)"
+            title={t("mr.format.undoShortcut")}
             onClick={onUndo}
           >
             <Undo2 size={13} />
@@ -378,7 +382,7 @@ export function MarkdownEditorHeader({
             data-tool-id="redo"
             className="mde-fmt-btn"
             disabled={!canRedo}
-            title="重做 (Cmd+Shift+Z)"
+            title={t("mr.format.redoShortcut")}
             onClick={onRedo}
           >
             <Redo2 size={13} />
@@ -391,7 +395,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="h1"
                 className="mde-fmt-btn"
-                title="一级标题"
+                title={t("mr.block.heading1")}
                 onClick={() => onApplyLinePrefix("# ")}
               >
                 <Heading1 size={13} />
@@ -400,7 +404,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="h2"
                 className="mde-fmt-btn"
-                title="二级标题"
+                title={t("mr.block.heading2")}
                 onClick={() => onApplyLinePrefix("## ")}
               >
                 <Heading2 size={13} />
@@ -409,7 +413,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="h3"
                 className="mde-fmt-btn"
-                title="三级标题"
+                title={t("mr.block.heading3")}
                 onClick={() => onApplyLinePrefix("### ")}
               >
                 <Heading3 size={13} />
@@ -420,8 +424,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="bold"
                 className="mde-fmt-btn"
-                title="粗体 (Cmd+B)"
-                onClick={() => onApplyWrap("**", "**", "加粗文本")}
+                title={t("mr.format.boldSourceShortcut")}
+                onClick={() => onApplyWrap("**", "**", t("mr.source.sampleBold"))}
               >
                 <Bold size={13} />
               </button>
@@ -429,8 +433,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="italic"
                 className="mde-fmt-btn"
-                title="斜体 (Cmd+I)"
-                onClick={() => onApplyWrap("*", "*", "斜体文本")}
+                title={t("mr.format.italicShortcut")}
+                onClick={() => onApplyWrap("*", "*", t("mr.source.sampleItalic"))}
               >
                 <Italic size={13} />
               </button>
@@ -438,8 +442,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="underline"
                 className="mde-fmt-btn"
-                title="下划线 (Cmd+U)"
-                onClick={() => onApplyWrap("<u>", "</u>", "下划线文本")}
+                title={t("mr.format.underlineShortcut")}
+                onClick={() => onApplyWrap("<u>", "</u>", t("mr.source.sampleUnderline"))}
               >
                 <Underline size={13} />
               </button>
@@ -447,8 +451,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="strike"
                 className="mde-fmt-btn"
-                title="删除线"
-                onClick={() => onApplyWrap("~~", "~~", "删除文本")}
+                title={t("mr.format.strikethrough")}
+                onClick={() => onApplyWrap("~~", "~~", t("mr.source.sampleStrike"))}
               >
                 <Strikethrough size={13} />
               </button>
@@ -456,8 +460,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="highlight"
                 className="mde-fmt-btn"
-                title="文字高亮"
-                onClick={() => onApplyWrap("==", "==", "重点高亮")}
+                title={t("mr.format.highlight")}
+                onClick={() => onApplyWrap("==", "==", t("mr.source.sampleHighlight"))}
               >
                 <Highlighter size={13} />
               </button>
@@ -465,7 +469,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="code"
                 className="mde-fmt-btn"
-                title="行内代码 (Cmd+E)"
+                title={t("mr.format.inlineCodeShortcut")}
                 onClick={() => onApplyWrap("`", "`", "code")}
               >
                 <Code size={13} />
@@ -476,8 +480,14 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="align"
                 className="mde-fmt-btn"
-                title="居中对齐块"
-                onClick={() => onApplyWrap('<div style="text-align: center">\n\n', "\n\n</div>", "居中内容")}
+                title={t("mr.align.centerBlock")}
+                onClick={() =>
+                  onApplyWrap(
+                    '<div style="text-align: center">\n\n',
+                    "\n\n</div>",
+                    t("mr.source.sampleCentered")
+                  )
+                }
               >
                 <AlignCenter size={13} />
               </button>
@@ -485,7 +495,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="list"
                 className="mde-fmt-btn"
-                title="无序列表"
+                title={t("mr.block.bulletList")}
                 onClick={() => onApplyLinePrefix("- ")}
               >
                 <List size={13} />
@@ -494,7 +504,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="list-ordered"
                 className="mde-fmt-btn"
-                title="有序列表"
+                title={t("mr.block.numberList")}
                 onClick={() => onApplyLinePrefix("1. ")}
               >
                 <ListOrdered size={13} />
@@ -503,7 +513,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="check"
                 className="mde-fmt-btn"
-                title="待办清单"
+                title={t("mr.block.todoList")}
                 onClick={() => onApplyLinePrefix("- [ ] ")}
               >
                 <CheckSquare size={13} />
@@ -512,7 +522,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="quote"
                 className="mde-fmt-btn"
-                title="引用"
+                title={t("mr.block.quote")}
                 onClick={() => onApplyLinePrefix("> ")}
               >
                 <Quote size={13} />
@@ -521,7 +531,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="codeblock"
                 className="mde-fmt-btn"
-                title="代码块"
+                title={t("mr.block.codeBlock")}
                 onClick={() => onInsertSnippet("```\n\n```\n")}
               >
                 <Code2 size={13} />
@@ -530,10 +540,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="table"
                 className="mde-fmt-btn"
-                title="插入表格"
-                onClick={() =>
-                  onInsertSnippet("| 列 1 | 列 2 | 列 3 |\n| :--- | :--- | :--- |\n| 内容 | 内容 | 内容 |\n")
-                }
+                title={t("mr.insert.table")}
+                onClick={() => onInsertSnippet(t("mr.source.tableSnippet"))}
               >
                 <Table2 size={13} />
               </button>
@@ -541,8 +549,8 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="link"
                 className="mde-fmt-btn"
-                title="插入链接"
-                onClick={() => onApplyWrap("[", "](https://)", "链接文字")}
+                title={t("mr.insert.link")}
+                onClick={() => onApplyWrap("[", "](https://)", t("mr.source.sampleLinkText"))}
               >
                 <Link2 size={13} />
               </button>
@@ -551,7 +559,7 @@ export function MarkdownEditorHeader({
                   type="button"
                   data-tool-id="attachment"
                   className="mde-fmt-btn"
-                  title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
+                  title={t("mr.insert.attachmentHint")}
                   onClick={onOpenAttachmentPicker}
                 >
                   <Paperclip size={13} />
@@ -562,7 +570,7 @@ export function MarkdownEditorHeader({
                   type="button"
                   data-tool-id="image"
                   className="mde-fmt-btn"
-                  title="插入本地图片"
+                  title={t("mr.insert.localImage")}
                   onClick={onOpenImageUpload}
                 >
                   <ImagePlus size={13} />
@@ -572,7 +580,7 @@ export function MarkdownEditorHeader({
                 type="button"
                 data-tool-id="hr"
                 className="mde-fmt-btn"
-                title="分隔线"
+                title={t("mr.block.divider")}
                 onClick={() => onInsertSnippet("---\n")}
               >
                 <Minus size={13} />
@@ -594,7 +602,7 @@ export function MarkdownEditorHeader({
         <ResponsiveToolbarActions
           items={headerItems}
           primary={primaryButton}
-          menuLabel="更多文档操作"
+          menuLabel={t("mr.header.moreActions")}
           extraMenuChildren={fileActions}
         />
       </div>

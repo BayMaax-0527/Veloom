@@ -229,21 +229,27 @@
     margin-bottom: 8px;
     background: var(--vl-subtle);
     border-radius: var(--vl-radius-md);
-    padding: 0 12px;
+    padding: 0;
+    overflow: hidden;
     font-size: var(--vl-text-xs);
   }
 
   .grants summary {
     cursor: pointer;
-    padding: 8px 0;
+    padding: 8px 12px;
     font-weight: var(--vl-weight-medium);
+    transition: background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .grants summary:hover {
+    background: var(--vl-hover);
   }
 
   .grantInfo {
     display: grid;
     gap: 4px;
     min-width: 0;
-    padding: 8px 0;
+    padding: 8px 12px;
   }
 
   .grantInfo small {

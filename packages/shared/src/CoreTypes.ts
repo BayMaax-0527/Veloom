@@ -670,6 +670,10 @@ export interface PermissionRequestPayload {
   kind: string;
   summary: string;
   options: PermissionOption[];
+  cua?: {
+    targetApp?: string;
+    highRisk?: boolean;
+  };
 }
 
 export interface ElicitationEnumOption {

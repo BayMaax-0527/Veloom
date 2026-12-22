@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/Theme.css";
 import { LoomiDialog } from "./components/LoomiDialog.js";
 import { App } from "./App.js";
+import { useT } from "./app/UseLocale.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { GlobalCapsuleGlide } from "./components/GlobalCapsuleGlide.js";
 import { GlobalOpticalTooltip } from "./components/GlobalOpticalTooltip.js";
@@ -34,16 +35,24 @@ window.addEventListener("unhandledrejection", (event) => {
 
 const popup = window.location.hash === "#loomi";
 if (popup) document.documentElement.dataset.loomiPopup = "true";
+
+function RootEntry() {
+  const { t } = useT();
+  return (
+    <ErrorBoundary variant="page" title={popup ? t("ah.main.loomiDialogError") : t("ah.main.appError")}>
+      {popup ? <LoomiDialog /> : <App />}
+      <GlobalCapsuleGlide />
+      <GlobalOpticalTooltip />
+    </ErrorBoundary>
+  );
+}
+
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <React.StrictMode>
       <VeloomClientProvider>
-        <ErrorBoundary variant="page" title={popup ? "Loomi 对话遇到异常" : "Veloom 主界面遇到异常"}>
-          {popup ? <LoomiDialog /> : <App />}
-          <GlobalCapsuleGlide />
-          <GlobalOpticalTooltip />
-        </ErrorBoundary>
+        <RootEntry />
       </VeloomClientProvider>
     </React.StrictMode>
   );

@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   MAX_SELECTION_QUOTE_CHARS,
   isValidQuoteSelectionText,
@@ -279,7 +280,7 @@ export function inspectDomSelection(
   if (intersecting.length > 1 && (unreliable || quotes.length === 0)) {
     return {
       kind: "unreliable",
-      reason: "跨消息选区无法可靠定位，请缩小范围",
+      reason: t("cm.quote.unreliableRange"),
       rect,
     };
   }

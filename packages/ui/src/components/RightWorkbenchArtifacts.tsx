@@ -3,6 +3,7 @@ import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import { useEffect, useId, useMemo, useState } from "react";
 import { BarChart3, Eye } from "lucide-react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import { useT } from "../app/UseLocale.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./charts/VeloomChartCard.js";
@@ -29,6 +30,7 @@ export function ArtifactPreviewTab({
   onRegisterSendAction?: (fn: (() => Promise<boolean> | boolean) | null) => void;
   onSendToChat?: (prompt: string) => void | boolean | Promise<void | boolean>;
 }) {
+  const { t } = useT();
   const fallbackGroupId = useId();
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const isChart = lang === "veloom-chart";
@@ -44,10 +46,8 @@ export function ArtifactPreviewTab({
     if (!onRegisterSendAction) return;
     if (active && onSendToChat && !surface) {
       onRegisterSendAction(() => {
-        const label = isChart ? "数据图表" : `${lang.toUpperCase()} 原型`;
-        onSendToChat(
-          `参考当前预览的${label}「${title}」：\n\`\`\`${lang}\n${code.slice(0, 4000)}\n\`\`\`\n\n请按以下要求继续迭代优化：`
-        );
+        const label = isChart ? t("dr.art.dataChart") : t("dr.art.prototype", { lang: lang.toUpperCase() });
+        onSendToChat(t("dr.art.promptIterate", { label, title, lang, code: code.slice(0, 4000) }));
         return true;
       });
     } else if (active) {
@@ -56,13 +56,13 @@ export function ArtifactPreviewTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat, surface]);
+  }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat, surface, t]);
 
   const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
-      <header className="rp-subtoolbar" role="toolbar" aria-label="原型预览工具栏">
+      <header className="rp-subtoolbar" role="toolbar" aria-label={t("dr.art.toolbarAria")}>
         <div className="editor-header-start">
           <span className="vl-capsule-pill vl-capsule-identity editor-identity" title={title}>
             {isChart ? <BarChart3 size={13} /> : <Eye size={13} />}
@@ -72,18 +72,18 @@ export function ArtifactPreviewTab({
         </div>
         <div className="rp-subtoolbar-actions">
           <ViewFilterStrip
-            ariaLabel="预览或源码"
+            ariaLabel={t("dr.art.modeSwitchAria")}
             groupKey={`artifact-mode:${tabId ?? fallbackGroupId}`}
             items={[
               {
                 id: "preview",
-                label: "预览",
+                label: t("common.preview"),
                 active: mode === "preview",
                 onSelect: () => setMode("preview"),
               },
               {
                 id: "source",
-                label: "源码",
+                label: t("dr.art.source"),
                 active: mode === "source",
                 onSelect: () => setMode("source"),
               },
@@ -127,7 +127,10 @@ export function ArtifactPreviewTab({
                     onSendToChat
                       ? (hs) =>
                           onSendToChat(
-                            `关于当前预览图表「${chartParsed.block.title}」中的数据项（${hs.summaryText}），请继续分析或调整：`
+                            t("dr.art.promptHotspot", {
+                              title: chartParsed.block.title,
+                              summary: hs.summaryText,
+                            })
                           )
                       : undefined
                   }
@@ -145,7 +148,7 @@ export function ArtifactPreviewTab({
             srcDoc={injectSrcDocCsp(code)}
           />
         ) : (
-          <div className="dp-image-view vl-svg-preview-stage">
+          <div className="dp-image-view">
             <div className="dp-image-stage">
               <img src={svgSrc} alt={title} />
             </div>
@@ -156,10 +159,12 @@ export function ArtifactPreviewTab({
         <span className="vl-viewer-statusbar-left">
           {isChart ? <BarChart3 size={12} /> : <Eye size={12} />}
           <span>
-            {badgeText} · {mode === "source" ? "源码视图" : "可视化预览"}
+            {badgeText} · {mode === "source" ? t("dr.art.sourceView") : t("dr.art.visualPreview")}
           </span>
         </span>
-        <span className="vl-viewer-statusbar-right">{surface ? "本地交互" : "只读预览"}</span>
+        <span className="vl-viewer-statusbar-right">
+          {surface ? t("dr.art.localInteractive") : t("dr.art.readonlyPreview")}
+        </span>
       </footer>
     </div>
   );
@@ -171,12 +176,13 @@ interface LoomNoteRightTabProps {
 }
 
 export function LoomNoteRightTab({ onOpenCatalog, active }: LoomNoteRightTabProps) {
+  const { t } = useT();
   if (!active) return null;
   return (
-    <div className="vl-empty">
-      <p>此旧版引用已停止使用。</p>
-      <button className="vl-btn" type="button" onClick={onOpenCatalog}>
-        选择当前事项
+    <div className="empty-state">
+      <p>{t("dr.art.legacyRemoved")}</p>
+      <button className="vl-modal-pill-btn" type="button" onClick={onOpenCatalog}>
+        {t("dr.art.selectCurrentMatter")}
       </button>
     </div>
   );

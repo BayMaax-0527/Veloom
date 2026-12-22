@@ -42,6 +42,7 @@ import { projectLoomStars } from "./LoomStarProjection.js";
 import { LoomLibraryStars } from "./LoomLibraryStars.js";
 import { LoomReadingSheet } from "./LoomReadingSheet.js";
 import { librarySensitive } from "../../../shared/src/LibraryAccess.js";
+import { useT } from "../app/UseLocale.js";
 
 export { CoreEvidenceDialog, EvidenceList, kindLabel, relationLabel, sharedPassages, shortTime };
 
@@ -102,6 +103,7 @@ function RecentChanges({
   open: Props["open"];
   inspect(doc: CoreDocument, evidence: EvidenceView, trigger: HTMLElement): void;
 }) {
+  const { t } = useT();
   const trigger = useRef<HTMLButtonElement>(null);
   const recent = useMemo(() => recentDocuments(catalog, view), [catalog, view]);
   const headline =
@@ -112,13 +114,13 @@ function RecentChanges({
   if (!headline) return null;
   return (
     <LoomReadingSheet
-      title="近期变化"
+      title={t("lc.map.recentChanges")}
       trigger={
         <button ref={trigger} className="lc-recent-change" type="button">
           <CalendarDays size={15} />
-          <b>近 7 天</b>
+          <b>{t("lc.recent7d")}</b>
           <span>{memoryExcerpt(headline, 160)}</span>
-          {view.incomplete && <small>仅据已读部分</small>}
+          {view.incomplete && <small>{t("lc.map.partialRead")}</small>}
           <ChevronRight size={14} />
         </button>
       }
@@ -179,6 +181,7 @@ export function LoomStarMapCanvas({
   visibleActions,
   catalog,
 }: Props) {
+  const { t } = useT();
   const [inspection, setInspection] = useState<{
     id: string;
     ref: string;
@@ -230,12 +233,12 @@ export function LoomStarMapCanvas({
   const hasRecent = view.matters.some((m) => m.period === "recent");
 
   const graph = useMemo(
-    () => (catalog && !catalog.legacy ? projectLoomStars(catalog, focused) : undefined),
-    [catalog, focused]
+    () => (catalog && !catalog.legacy ? projectLoomStars(catalog, focused, false, t) : undefined),
+    [catalog, focused, t]
   );
   if (catalog && graph)
     return (
-      <div className="lc-map" aria-label="脉络全景">
+      <div className="lc-map" aria-label={t("lc.map.panoramaAria")}>
         {!focused && (
           <RecentChanges
             key={catalog.scopeRevision}
@@ -266,27 +269,33 @@ export function LoomStarMapCanvas({
     );
 
   return (
-    <div className="lc-map" aria-label="脉络全景">
+    <div className="lc-map" aria-label={t("lc.map.panoramaAria")}>
       {focusDoc && (
         <div className="lc-bar lc-map-head">
-          <h2>聚焦事项</h2>
+          <h2>{t("lc.map.focusedMatter")}</h2>
           <button type="button" onClick={() => focus(null)}>
-            回到全景
+            {t("lc.map.backToPanorama")}
           </button>
         </div>
       )}
       <CorePanoramaHighlights view={view} labels={relationLabel} open={open} inspect={inspect} />
       {(!focusDoc || !highlights) && (
         <div className="lc-bar lc-map-head">
-          {!focusDoc && <h2>{highlights ? "事项脉络" : hasRecent ? "近期进展" : "当前事项"}</h2>}
+          {!focusDoc && (
+            <h2>
+              {highlights
+                ? t("lc.map.matterLoom")
+                : hasRecent
+                  ? t("lc.map.recentProgress")
+                  : t("lc.map.currentMatters")}
+            </h2>
+          )}
           {!highlights && !!view.matters.length && <AsOf view={view} />}
         </div>
       )}
       {!view.matters.length && (
         <div className="lc-summary">
-          {progress
-            ? "还没有可核实的当前事项。可在脉络设置中查看已读范围和未读原因。"
-            : "首次更新将从近 7 天的工作开始。可在脉络设置中核对读取范围。"}
+          {progress ? t("lc.map.emptyWithProgress") : t("lc.map.emptyInitial")}
         </div>
       )}
       {view.matters.map(({ doc: d, suggestions, pending, latest, period, masked }) => {
@@ -296,7 +305,11 @@ export function LoomStarMapCanvas({
           groups.get(item.origin)!.push(item);
         }
         const periodName =
-          period === "recent" ? "近 7 天" : period === "background" ? "第 8 至 30 天 · 背景" : "原件";
+          period === "recent"
+            ? t("lc.recent7d")
+            : period === "background"
+              ? t("lc.map.periodBackground")
+              : t("lc.original");
         const personal = d.domain === "personal";
         const sensitive = !!d.risk || !!d.lookback?.risk || d.proposals.some((p) => !!p.risk);
         return (
@@ -308,20 +321,24 @@ export function LoomStarMapCanvas({
                 const Icon = src ? sourceIcon[src.category] : FileText;
                 const background = period === "recent" && periodOf(e.when, view.at) === "background";
                 const label = masked
-                  ? (src ? sourceLabel[src.category] : "原件") + " " + (i + 1)
+                  ? (src ? sourceLabel[src.category] : t("lc.original")) + " " + (i + 1)
                   : src?.category === "sent"
-                    ? "已发送"
+                    ? t("lc.map.sent")
                     : e.title;
                 return (
                   <button
                     type="button"
                     key={e.origin}
-                    title={label + (masked ? " · 在事项内查看" : " · 查看原件")}
+                    title={
+                      masked
+                        ? t("lc.map.sourceTitleInMatter", { label })
+                        : t("lc.map.sourceTitleOriginal", { label })
+                    }
                     onClick={(event) => (masked ? open(d.id, e.id) : inspect(d, e, event.currentTarget))}
                   >
                     <Icon size={15} />
                     <span>{label}</span>
-                    {background && <small>背景</small>}
+                    {background && <small>{t("lc.map.backgroundBadge")}</small>}
                     <small>{group.length}</small>
                   </button>
                 );
@@ -330,11 +347,11 @@ export function LoomStarMapCanvas({
             <div className="lc-pivot">
               <div className="lc-row lc-secondary">
                 <span>
-                  {personal ? "个人" : "工作"}
+                  {personal ? t("common.personal") : t("common.work")}
                   {!masked && (
                     <>
                       {" · "}
-                      {d.group || "未指定团队"}
+                      {d.group || t("lc.map.unspecifiedTeam")}
                       {d.period && " · " + d.period}
                     </>
                   )}
@@ -344,26 +361,32 @@ export function LoomStarMapCanvas({
                     {periodName} · {shortTime(latest)}
                   </time>
                 ) : (
-                  <span>原件时间待核实</span>
+                  <span>{t("lc.map.timePending")}</span>
                 )}
               </div>
               <button type="button" className="lc-link-title" onClick={() => open(d.id)}>
-                {masked ? (personal ? "查看个人事项" : "查看敏感事项") : matterName(d)}
+                {masked
+                  ? personal
+                    ? t("lc.map.viewPersonalMatter")
+                    : t("lc.map.viewSensitiveMatter")
+                  : matterName(d)}
                 <ArrowRight size={15} />
               </button>
-              {!masked && <p>{judgmentText(d) || "判断待核实"}</p>}
+              {!masked && <p>{judgmentText(d) || t("lc.map.judgmentPending")}</p>}
               <div className="lc-row lc-minor">
                 <button type="button" onClick={() => open(d.id, d.evidence[0]?.id)}>
-                  {d.evidence.length} 条依据 · {d.links.length} 处关联
+                  {t("lc.map.evidenceLinks", { evidence: d.evidence.length, links: d.links.length })}
                 </button>
                 {d.lookback && !masked && (
                   <button type="button" onClick={() => open(d.id, "lookback")}>
-                    {d.lookback.status === "matched" ? "历史原件已核对" : "历史原件未核实"}
+                    {d.lookback.status === "matched"
+                      ? t("lc.map.lookbackMatched")
+                      : t("lc.map.lookbackUnverified")}
                   </button>
                 )}
                 {current.length > 1 && !focusDoc && (
                   <button type="button" onClick={() => focus(d.id)}>
-                    聚焦
+                    {t("lc.map.focus")}
                   </button>
                 )}
               </div>
@@ -377,12 +400,12 @@ export function LoomStarMapCanvas({
                     )}
                     {kindLabel[p.kind]}
                   </b>
-                  {masked ? "在事项内查看" : p.title}
+                  {masked ? t("lc.viewInMatter") : p.title}
                   {!masked && p.due && <small>{p.due}</small>}
                   {p.risk && (
                     <span className="lc-risk">
                       <AlertTriangle size={13} />
-                      可能含敏感信息
+                      {t("lc.sensitiveHint")}
                     </span>
                   )}
                 </button>
@@ -393,17 +416,17 @@ export function LoomStarMapCanvas({
                 !suggestions.length && (
                   <span>
                     {!masked && verifiedSummary(d)
-                      ? "暂无其他建议"
+                      ? t("lc.map.noMoreSuggestions")
                       : !masked && d.insights?.length
-                        ? "仅供了解"
-                        : "暂无行动建议"}
+                        ? t("lc.map.fyiOnly")
+                        : t("lc.map.noActionSuggestions")}
                   </span>
                 )
               )}
               {sensitive && !suggestions.some((p) => p.risk) && (
                 <span className="lc-risk">
                   <AlertTriangle size={13} />
-                  可能含敏感信息
+                  {t("lc.sensitiveHint")}
                 </span>
               )}
             </div>

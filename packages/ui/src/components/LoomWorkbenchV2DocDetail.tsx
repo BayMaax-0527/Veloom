@@ -4,6 +4,7 @@ import React, { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { History, Pencil, Save } from "lucide-react";
 import type { CoreDocument, CoreProposal, CoreRevision } from "../../../shared/src/LoomCoreTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { flushAllAutoSaves, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { CoreEvidenceDialog, EvidenceList, shortTime } from "./LoomStarMapCanvas.js";
 import {
@@ -66,6 +67,7 @@ export function LoomWorkbenchV2DocDetail({
   retryRead,
   onWritten,
 }: Props) {
+  const { t } = useT();
   const core = getVeloomClient().loom2.core;
   const library = catalog?.library.get(doc.id);
   const historicalJudgment = doc.status === "history" && doc.id.startsWith("backup:");
@@ -110,10 +112,10 @@ export function LoomWorkbenchV2DocDetail({
         {
           ...detached,
           state: "changed" as const,
-          title: "未保存的输入",
+          title: t("lc.doc.unsavedInput"),
           target: "",
           refs: [],
-          risk: "请先核对文字和披露范围。",
+          risk: t("lc.doc.checkTextRisk"),
         },
       ]
     : doc.proposals;
@@ -176,7 +178,7 @@ export function LoomWorkbenchV2DocDetail({
     try {
       await onSaved?.();
     } catch {
-      if (activeDocIdRef.current === doc.id) setError("修改已保存，刷新失败，请稍后重试");
+      if (activeDocIdRef.current === doc.id) setError(t("lc.doc.savedRefreshFailed"));
     }
   }
 
@@ -294,11 +296,11 @@ export function LoomWorkbenchV2DocDetail({
     autoEnabled: !!title.trim() && !conflict && !hidden,
     changeKey: JSON.stringify([doc.id, title, body]),
     onSave: async () => {
-      if (hidden) throw new Error("读取权限待核对，已暂停保存");
-      if (blocked.current || submitting.current) throw new Error("请先核对修改并保存合并结果。输入已保留");
+      if (hidden) throw new Error(t("lc.doc.scopePausedSave"));
+      if (blocked.current || submitting.current) throw new Error(t("lc.doc.mergeRequired"));
       const sent = currentInput.current;
       if (sameText(sent, committed.current)) return;
-      if (!sent.title.trim()) throw new Error("标题不能为空，输入已保留");
+      if (!sent.title.trim()) throw new Error(t("lc.doc.titleRequired"));
       const targetDocId = doc.id;
       const scope = scopeSeq.current;
       const revision = revisionRef.current;
@@ -312,14 +314,14 @@ export function LoomWorkbenchV2DocDetail({
       const next = scope === scopeSeq.current && afterDocumentSave(sent, currentInput.current, v);
       if (!next) {
         compare(sent);
-        throw new Error("保存期间又有修改，请核对后保存。输入已保留");
+        throw new Error(t("lc.doc.concurrentEdit"));
       }
       accept(v, next);
       if (sameText(v, sent)) onWritten?.(v.revision);
       await refreshAfterSave();
     },
     onError: (e) => {
-      const msg = formatIpcError(e, "保存失败，输入已保留");
+      const msg = formatIpcError(e, t("lc.doc.saveFailedKept"));
       setError(msg);
       if (/基线|无权|撤回|授权变更|已停用/.test(msg)) setUnavailable(true);
       else if (!blocked.current && /同一段|顺序或插入位置/.test(msg)) compare(committed.current);
@@ -337,12 +339,11 @@ export function LoomWorkbenchV2DocDetail({
     try {
       const items = await core.history(doc.id);
       if (historySeq.current === seq && activeDocIdRef.current === doc.id) {
-        if (items.some((entry) => entry.id !== doc.id))
-          throw new Error("无法核对该文档的历史版本，请刷新后重试。");
+        if (items.some((entry) => entry.id !== doc.id)) throw new Error(t("lc.doc.historyVerifyFailed"));
         setHistory(items);
       }
     } catch (e) {
-      if (historySeq.current === seq) setError(formatIpcError(e, "读取历史版本失败"));
+      if (historySeq.current === seq) setError(formatIpcError(e, t("lc.doc.historyLoadFailed")));
     }
   }
   async function restore(entry: CoreRevision) {
@@ -369,10 +370,10 @@ export function LoomWorkbenchV2DocDetail({
     setRestoring(true);
     try {
       const ok = await confirmAction({
-        title: "恢复 v" + entry.revision + " 的标题和正文？",
-        description: "将保存为新的文档版本，原有历史保留。采用了改动段落的判断需要重新核实。",
-        confirmLabel: "确认恢复",
-        cancelLabel: "取消",
+        title: t("lc.doc.restoreTitle", { revision: entry.revision }),
+        description: t("lc.doc.restoreDesc"),
+        confirmLabel: t("lc.doc.restoreConfirm"),
+        cancelLabel: t("common.cancel"),
       });
       if (!ok || !valid()) return;
       const fresh = await core.history(doc.id);
@@ -388,7 +389,7 @@ export function LoomWorkbenchV2DocDetail({
         !sameText(latest, head)
       ) {
         setHistory(null);
-        setError("版本或读取范围已变化，请重新比较后再恢复。");
+        setError(t("lc.doc.restoreStale"));
         await retryRead?.();
         return;
       }
@@ -411,7 +412,7 @@ export function LoomWorkbenchV2DocDetail({
       panel.current?.scrollIntoView({ block: "start" });
     } catch (e) {
       if (!valid()) return;
-      const message = formatIpcError(e, "未能恢复，请刷新并重新比较。");
+      const message = formatIpcError(e, t("lc.doc.restoreFailed"));
       setHistory(null);
       setError(message);
       if (/基线|无权|授权|撤回|权限|停用/.test(message)) setUnavailable(true);
@@ -447,7 +448,7 @@ export function LoomWorkbenchV2DocDetail({
       setMergedRevision(v.revision);
     } catch (e) {
       if (current()) {
-        const message = formatIpcError(e, "合并失败，输入已保留");
+        const message = formatIpcError(e, t("lc.doc.mergeFailedKept"));
         setError(message);
         if (/基线|无权|撤回|授权变更|已停用/.test(message)) setUnavailable(true);
         setReview((n) => n + 1);
@@ -465,10 +466,10 @@ export function LoomWorkbenchV2DocDetail({
     const valid = () =>
       seq === historySeq.current && activeDocIdRef.current === doc.id && snapshot === currentInput.current;
     const ok = await confirmAction({
-      title: "放弃本次未保存的输入？",
-      description: "输入框中的未保存修改会丢失。库中版本保持不变。",
-      confirmLabel: "确认放弃",
-      cancelLabel: "保留输入",
+      title: t("lc.doc.discardTitle"),
+      description: t("lc.doc.discardDesc"),
+      confirmLabel: t("lc.doc.discardConfirm"),
+      cancelLabel: t("lc.doc.keepInput"),
       tone: "danger",
     });
     if (!ok || !valid() || submitting.current) return;
@@ -604,20 +605,20 @@ export function LoomWorkbenchV2DocDetail({
         <>
           <div className="lc-bar lc-toolbar">
             <small aria-live="polite">
-              判断 · v{head.revision} ·{" "}
+              {t("lc.judgment")} · v{head.revision} ·{" "}
               {save.saving || resolving || restoring
-                ? "保存中"
+                ? t("lc.doc.statusSaving")
                 : conflict
-                  ? "待核对"
+                  ? t("lc.doc.statusNeedsCheck")
                   : dirty
-                    ? "待保存"
+                    ? t("lc.doc.statusUnsaved")
                     : save.lastSavedAt || head.revision === mergedRevision
-                      ? "已保存"
+                      ? t("lc.doc.statusSaved")
                       : AUTHOR_LABELS[head.author]}
             </small>
             <div className="lc-row">
               <CoreExport
-                contextLabel={isContext ? "判断" : undefined}
+                contextLabel={isContext ? t("lc.judgment") : undefined}
                 documents={[{ ...doc, ...head }]}
                 disabled={dirty || save.saving || !!draft || !!busy || restoring}
               />
@@ -628,7 +629,7 @@ export function LoomWorkbenchV2DocDetail({
                   onClick={discardInput}
                   disabled={save.saving || resolving}
                 >
-                  放弃本次输入
+                  {t("lc.discardInput")}
                 </button>
               ) : (
                 <button
@@ -639,7 +640,7 @@ export function LoomWorkbenchV2DocDetail({
                   aria-pressed={!!history}
                 >
                   <History size={14} />
-                  历史差异
+                  {t("lc.historyDiff")}
                 </button>
               )}
               {editing && !conflict && (
@@ -650,7 +651,7 @@ export function LoomWorkbenchV2DocDetail({
                   onClick={() => save.flushNow()}
                 >
                   <Save size={14} />
-                  保存
+                  {t("common.save")}
                 </button>
               )}
               {!historicalJudgment && (
@@ -662,7 +663,11 @@ export function LoomWorkbenchV2DocDetail({
                   aria-pressed={editing}
                 >
                   <Pencil size={14} />
-                  {editing ? "阅读" : isContext && run && proposals.length ? "编辑判断" : "编辑"}
+                  {editing
+                    ? t("lc.reading")
+                    : isContext && run && proposals.length
+                      ? t("lc.doc.editJudgment")
+                      : t("lc.edit")}
                 </button>
               )}
             </div>
@@ -682,12 +687,12 @@ export function LoomWorkbenchV2DocDetail({
             />
           )}
           <div className="lc-secondary">
-            {doc.domain === "personal" ? "个人" : "工作"}
+            {doc.domain === "personal" ? t("common.personal") : t("common.work")}
             {doc.period && " · " + doc.period} · {shortTime(head.createdAt)}
           </div>
           {!library && doc.risk && !compact && (editing || !run || !proposals.some((p) => p.risk)) && (
             <p className="lc-alert">
-              <b>可能含敏感信息，请核对外发范围</b> {doc.risk}
+              <b>{t("lc.sensitiveOutbound")}</b> {doc.risk}
             </p>
           )}
           {doc.status !== "current" && (
@@ -695,23 +700,23 @@ export function LoomWorkbenchV2DocDetail({
               {doc.status === "history"
                 ? historicalJudgment
                   ? doc.note
-                  : "历史记录，已不参与当前判断"
+                  : t("lc.noUnresolvedHistory")
                 : doc.recheck
-                  ? "已收起原判断，可按已读材料核对这一项，也可更新脉络获取新进展。"
-                  : "依据或决定已变化，相关判断已撤下。更新后重新核对。"}
+                  ? t("lc.doc.recheckBanner")
+                  : t("lc.doc.withdrawnBanner")}
             </p>
           )}
           {editing ? (
             <div className="lc-editor">
               <input
-                aria-label="事项标题"
+                aria-label={t("lc.doc.matterTitleAria")}
                 value={title}
                 maxLength={200}
                 readOnly={resolving || restoring}
                 onChange={(e) => updateInput({ ...currentInput.current, title: e.target.value })}
               />
               <textarea
-                aria-label="事项正文"
+                aria-label={t("lc.doc.matterBodyAria")}
                 ref={area}
                 value={body}
                 maxLength={120000}
@@ -726,10 +731,10 @@ export function LoomWorkbenchV2DocDetail({
                 <div className="lc-summary">
                   <b>
                     {changedPreview(doc)
-                      ? "上次更新时的判断"
+                      ? t("lc.doc.prevUpdateJudgment")
                       : verifiedSummary(doc)
-                        ? verifiedSummary(doc) + " · 签发前判断"
-                        : "当前判断"}
+                        ? t("lc.doc.preSignJudgment", { summary: verifiedSummary(doc) })
+                        : t("lc.doc.currentJudgment")}
                   </b>
                   <p>{doc.conclusion}</p>
                 </div>
@@ -740,8 +745,8 @@ export function LoomWorkbenchV2DocDetail({
               {doc.status === "current" && pending && (
                 <p role="status" className="lc-alert">
                   {doc.proposals.some((p) => p.replacement)
-                    ? "已按当前依据准备新预览，比较后可选用。旧稿保留在历史中。"
-                    : pending + "，更新后继续核对。"}
+                    ? t("lc.doc.newPreviewReady")
+                    : t("lc.doc.pendingRecheck", { pending })}
                 </p>
               )}
             </>
@@ -803,7 +808,7 @@ export function LoomWorkbenchV2DocDetail({
           </div>
           {!library && !!doc.reasons.length && (
             <details>
-              <summary>为什么这样判断</summary>
+              <summary>{t("lc.doc.whyJudgment")}</summary>
               {doc.reasons.map((r, i) => (
                 <p key={i}>{r}</p>
               ))}

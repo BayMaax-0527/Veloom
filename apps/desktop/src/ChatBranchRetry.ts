@@ -269,12 +269,19 @@ export async function previewModelSwitchRetry(
   const sourceProviderLabel = sourceMeta.label || session.providerId;
   const sourceModelId = session.modelId ?? sourceMeta.modelId;
 
+  const anchorImageCount = (anchor.userMsg.attachments ?? []).filter((a) => a.kind === "image").length;
+  const historicalImageCount = Math.max(0, imageAttachmentCount - anchorImageCount);
   let capabilityError: string | undefined;
-  if (imageAttachmentCount > 0 && targetMeta.modelId && modelSupportsVision(targetMeta.modelId) === false) {
-    capabilityError = `历史问题包含 ${imageAttachmentCount} 张图片，但目标模型（${targetMeta.modelId}）不支持识图，无法换用该模型重答。`;
+  if (anchorImageCount > 0 && targetMeta.modelId && modelSupportsVision(targetMeta.modelId) === false) {
+    capabilityError = `当前重答提问包含 ${anchorImageCount} 张图片，但目标模型（${targetMeta.modelId}）不支持识图，无法换用该模型重答。`;
   }
 
   const disclosureWarnings: string[] = [];
+  if (historicalImageCount > 0 && targetMeta.modelId && modelSupportsVision(targetMeta.modelId) === false) {
+    disclosureWarnings.push(
+      `较早历史包含 ${historicalImageCount} 张图片，目标模型（${targetMeta.modelId}）不支持识图；交接历史时将默认省略历史图片。`
+    );
+  }
   if (sourceMeta.kind === "api" && sourceMeta.localEndpoint && !targetMeta.localEndpoint) {
     disclosureWarnings.push(
       `将从本机模型切换到云端服务「${targetMeta.label}」，前 ${prefix.length} 条消息${attachmentCount > 0 ? `与 ${attachmentCount} 个附件` : ""}将发送至该云端端点。`
@@ -286,6 +293,14 @@ export async function previewModelSwitchRetry(
   } else if (sourceMeta.kind === "acp" && targetMeta.kind === "api") {
     disclosureWarnings.push(
       `将从本机 CLI 切换到直连 API「${targetMeta.label}」，原 CLI 会话内部状态不会继承，仅携带前 ${prefix.length} 条可见消息。`
+    );
+  } else if (
+    sourceMeta.kind === "acp" &&
+    targetMeta.kind === "acp" &&
+    session.providerId !== req.target.providerId
+  ) {
+    disclosureWarnings.push(
+      `将从本机 CLI「${sourceProviderLabel}」切换到另一 CLI 引擎「${targetMeta.label}」，原会话内部状态不会继承，前 ${prefix.length} 条可见消息将交由新引擎处理。`
     );
   } else if (
     sourceMeta.kind === "api" &&
@@ -377,6 +392,7 @@ export async function executeModelSwitchRetry(
     const anchorText = anchor.userMsg.content;
     const anchorAttachments = rt.db.getMessageAttachmentsForPrompt(anchor.userMsg);
     const hasLoomNote = anchorAttachments.some((a) => a.kind === "loom_note");
+    const hasLibraryNote = anchorAttachments.some((a) => a.kind === "loom_note" && a.library);
     if (hasLoomNote && event && !ownsLoomFrame(rt, event)) {
       return { ok: false, error: "请从主窗口操作脉络资料" };
     }
@@ -385,7 +401,7 @@ export async function executeModelSwitchRetry(
     }
 
     let retryExpected = req.expected;
-    if (!retryExpected && hasLoomNote) {
+    if (!retryExpected && hasLoomNote && !hasLibraryNote) {
       const sess = rt.db.getSession(req.sessionId);
       const state = await rt.loomCore?.overview?.().catch(() => undefined);
       if (sess && state) {
@@ -418,11 +434,7 @@ export async function executeModelSwitchRetry(
         target: normalizedTarget,
         targetLabel,
       });
-      sendEvent(rt, {
-        type: "session_updated",
-        sessionId: forked.session.id,
-        session: forked.session,
-      });
+      let turnStarted = false;
       const forkedMessages = rt.db.listMessages(forked.session.id);
       const forkedAnchorIdx = forkedMessages.findIndex((m) => m.id === forked.anchorUserMessageId);
       const turnRes = await executeChatTurn(
@@ -434,11 +446,29 @@ export async function executeModelSwitchRetry(
           messages: forkedMessages,
           fromIndex: forkedAnchorIdx >= 0 ? forkedAnchorIdx : forkedMessages.length - 1,
           appendToExistingAnchor: true,
+          onTurnStarted: () => {
+            turnStarted = true;
+            sendEvent(rt, {
+              type: "session_updated",
+              sessionId: forked.session.id,
+              session: rt.db.getSession(forked.session.id) ?? forked.session,
+            });
+          },
         },
         retryExpected,
         req.webSearch,
         req.access
       );
+      if (!turnStarted && !turnRes.ok) {
+        rt.db.deleteSession(forked.session.id);
+        return {
+          ok: false,
+          ...(turnRes.error ? { error: turnRes.error } : {}),
+          mode: "new_branch",
+          originalSessionId: req.sessionId,
+          originalUserMessageId: forked.originalUserMessageId,
+        };
+      }
       return {
         ok: turnRes.ok,
         ...(turnRes.error ? { error: turnRes.error } : {}),

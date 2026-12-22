@@ -9,6 +9,7 @@ import {
   PanelRight,
   Search,
 } from "lucide-react";
+import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
@@ -84,7 +85,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
   const committingRef = useRef(false);
 
   const canInlineRename = navTab === "chat" && Boolean(activeSession && onRenameSession);
-  const currentTitle = activeSession?.title || t("titlebar.newChat");
+  const currentTitle = formatSessionTitle(activeSession?.title, locale);
   const breadcrumbs =
     navTab === "chat"
       ? null

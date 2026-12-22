@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   chatScope,
   references,
@@ -195,10 +196,10 @@ export function useChatSessionMemory({
   });
 
   const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
-  const current = useRef({ key, activeSession });
+  const current = useRef({ key, activeSession, task });
   useLayoutEffect(() => {
-    current.current = { key, activeSession };
-  }, [key, activeSession]);
+    current.current = { key, activeSession, task };
+  }, [key, activeSession, task]);
 
   // A removed grant is final for this selection. A future release, even after reauthorization
   // with the same document ID, must not send either the old request or a stripped-down version.
@@ -258,7 +259,7 @@ export function useChatSessionMemory({
         entry.review ? entry : entry.expected ? pause(entry) : { ...entry, review: "draft" as const }
       );
       replaceQueue(sessionId, paused);
-      pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
+      pushFloatingToast(t("ah.queue.pausedAfterFailure"));
       return true;
     };
 
@@ -280,12 +281,31 @@ export function useChatSessionMemory({
           attempt.started = false;
           attempt.outcome = undefined;
           try {
-            const outbound = item.panels?.length
-              ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
-              : item;
+            const liveTask = current.current.task;
+            const effectiveTask =
+              item.task && liveTask && liveTask.providerId === item.task.providerId
+                ? {
+                    ...liveTask,
+                    preset:
+                      liveTask.preset === "ask" || item.task.preset === "ask"
+                        ? ("ask" as const)
+                        : ("assist" as const),
+                    readOnly: Boolean(item.task.readOnly || liveTask.readOnly),
+                    noCommands: Boolean(item.task.noCommands || liveTask.noCommands),
+                    noExtensions: Boolean(item.task.noExtensions || liveTask.noExtensions),
+                    noDesktop: Boolean(item.task.noDesktop || liveTask.noDesktop),
+                    noNetwork: Boolean(item.task.noNetwork || liveTask.noNetwork),
+                  }
+                : item.task;
+            const outbound = {
+              ...(item.panels?.length
+                ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
+                : item),
+              ...(effectiveTask ? { task: effectiveTask } : {}),
+            };
             if (!mounted) break;
             const result = await sendQueued(sessionId, outbound);
-            if (!result.ok) throw new Error(result.error || "发送失败");
+            if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
             if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
               if (mounted) pausePendingQueue(sessionId);
               break;
@@ -294,15 +314,13 @@ export function useChatSessionMemory({
             if (mounted) {
               // A started turn owns its message in history. A refused selection becomes edit-only.
               if (!attempt.started) {
-                const failed = item.expected
-                  ? pause(item)
-                  : item.panels?.length
-                    ? { ...item, review: "draft" as const }
-                    : item;
+                const failed = item.expected ? pause(item) : { ...item, review: "draft" as const };
                 replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
               }
               pushFloatingToast(
-                `排队消息发送失败：${error instanceof Error ? error.message : String(error)}`,
+                t("ah.queue.sendFailedDetail", {
+                  detail: error instanceof Error ? error.message : String(error),
+                }),
                 { tone: "error" }
               );
             }
@@ -354,11 +372,11 @@ export function useChatSessionMemory({
     )
       return;
     if (attachments.some((a) => a.fileIdentity === "pending")) {
-      pushFloatingToast("正在核对附件，请稍后再加入队列。");
+      pushFloatingToast(t("ah.queue.verifyingAttachments"));
       return;
     }
     if (hasBrief(attachments)) {
-      pushFloatingToast("简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。");
+      pushFloatingToast(t("ah.queue.briefNeedsNewChat"));
       return;
     }
     const item: FollowUp = {
@@ -401,7 +419,7 @@ export function useChatSessionMemory({
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");
-    pushFloatingToast("已加入发送队列，本轮回复完成后将自动发送");
+    pushFloatingToast(t("ah.queue.enqueued"));
   }, [
     activeProjectId,
     activeSessionId,
@@ -430,7 +448,7 @@ export function useChatSessionMemory({
         review: reselect ? "reselect" : "draft",
       };
       replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
-      pushFloatingToast("未发送的内容已保留在原对话，可在输入框上方找回。");
+      pushFloatingToast(t("ah.queue.retainedUnsent"));
     },
     [replaceQueue]
   );
@@ -462,7 +480,7 @@ export function useChatSessionMemory({
       if (item.attachments.length > 0) {
         setAttachments((prev) => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
       }
-      if (item.review === "reselect") pushFloatingToast("请重新选择需要引用的脉络事项，确认后再发送。");
+      if (item.review === "reselect") pushFloatingToast(t("ah.queue.reselectMatter"));
     },
     [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]
   );

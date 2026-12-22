@@ -4,18 +4,20 @@
   .providerGrid {
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-2);
-    padding: var(--vl-space-3);
+    border-top: var(--vl-border-width) solid var(--vl-modal-hair);
   }
 
   .card {
     display: flex;
     flex-direction: column;
     gap: var(--vl-space-2);
-    padding: var(--vl-space-3);
-    border-radius: var(--vl-radius-md);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-surface);
+    padding: 14px var(--vl-disclosure-px);
+    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+    background: transparent;
+  }
+
+  .card:last-child {
+    border-bottom: 0;
   }
 
   .cardHead {
@@ -30,11 +32,12 @@
     align-items: center;
     gap: var(--vl-space-2);
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .cardTitle {
     font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-semibold);
+    font-weight: var(--vl-weight-medium);
     color: var(--vl-ink);
   }
 
@@ -46,6 +49,7 @@
     align-items: center;
     padding: var(--vl-space-0-5) var(--vl-space-2);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
   }
@@ -74,7 +78,7 @@
     margin: 0;
     font-size: var(--vl-text-xs);
     line-height: var(--vl-leading-snug);
-    color: var(--vl-ink-2);
+    color: var(--vl-muted);
   }
 
   .fields {
@@ -90,14 +94,24 @@
     flex-wrap: wrap;
   }
 
+  .inputRow :global(.vl-modal-pill-btn) {
+    height: var(--vl-control-lg);
+  }
+
+  .inputRow :global(.vl-modal-pill-btn.is-icon) {
+    width: var(--vl-control-lg);
+    height: var(--vl-control-lg);
+    padding: 0;
+  }
+
   .inputGrow {
     flex: 1;
     min-width: 180px;
   }
 
   .testResult {
-    padding: var(--vl-space-2);
-    border-radius: var(--vl-radius-sm);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-subtle);
     font-size: var(--vl-text-xs);

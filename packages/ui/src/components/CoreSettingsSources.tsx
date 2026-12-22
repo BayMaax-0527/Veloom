@@ -1,3 +1,4 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { CalendarDays, Folder, Inbox, Mail, MessagesSquare, Plug } from "lucide-react";
 import { useRef, useState } from "react";
 import {
@@ -6,6 +7,7 @@ import {
   connectorReadGrantSchema,
 } from "../../../shared/src/ConnectorReadTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import {
   chooseAccountGrants,
@@ -30,12 +32,13 @@ interface SourceProps extends ScopeProps {
 }
 
 function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category, actions }: SourceProps) {
+  const { t } = useT();
   return (
     <>
       {(!category || category === "workspace") && (
-        <CoreSettingsSection title="工作区" icon={Folder}>
-          <p className="lc-settings-hint">读取 Markdown、纯文本和表格文本。跳过链接、隐藏目录和备份。</p>
-          {!options.projects.length && <small>还没有可选的工作区，请先在空间中打开一个文件夹。</small>}
+        <CoreSettingsSection title={t("lt.sources.workspaceTitle")} icon={Folder}>
+          <p className="lc-settings-hint">{t("lt.sources.workspaceHint")}</p>
+          {!options.projects.length && <small>{t("lt.sources.workspaceEmpty")}</small>}
           {options.projects.map((p) => {
             const checked = form.projectIds.includes(p.id);
             const office = !!form.officeProjectIds?.includes(p.id);
@@ -70,15 +73,15 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
                     <label>
                       <input
                         type="checkbox"
-                        aria-label={p.name + "读取 Office 和 PDF 正文"}
+                        aria-label={t("lt.sources.readOfficeAria", { name: p.name })}
                         checked={office}
                         onChange={(e) =>
                           patch({ officeProjectIds: selectId(form.officeProjectIds, p.id, e.target.checked) })
                         }
                       />
                       <span>
-                        也读取 Word、Excel、PPT 和 PDF 正文
-                        {office && <small>仅提取可读文字。图片、公式和复杂版式可能不完整。</small>}
+                        {t("lt.sources.readOfficeLabel")}
+                        {office && <small>{t("lt.sources.readOfficeHint")}</small>}
                       </span>
                     </label>
                   </div>
@@ -90,11 +93,9 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
         </CoreSettingsSection>
       )}
       {(!category || category === "mail") && (
-        <CoreSettingsSection title="邮箱" icon={Mail}>
-          <p className="lc-settings-hint">
-            只读收件箱和已发送。邮件可能包含附件，仅归纳正文，不改变已读状态。
-          </p>
-          {!options.mail.length && <small>可在插件的邮箱设置里添加账户。</small>}
+        <CoreSettingsSection title={t("lt.sources.mailTitle")} icon={Mail}>
+          <p className="lc-settings-hint">{t("lt.sources.mailHint")}</p>
+          {!options.mail.length && <small>{t("lt.sources.mailEmpty")}</small>}
           {options.mail.map((m) => (
             <div className="lc-source-choice" key={m.id}>
               <div className="lc-check">
@@ -117,7 +118,7 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
         </CoreSettingsSection>
       )}
       {(!category || category === "capture") && (
-        <CoreSettingsSection title={`${loomiName} 记录`} icon={Inbox}>
+        <CoreSettingsSection title={t("lt.sources.captureTitle", { loomiName })} icon={Inbox}>
           <div className="lc-check">
             <label>
               <input
@@ -125,12 +126,12 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
                 checked={form.captures}
                 onChange={(e) => patch({ captures: e.target.checked, captureAttachments: undefined })}
               />
-              工作和个人速记
+              {t("lt.sources.captureLabel")}
             </label>
             {form.captures && (
               <select
                 className="vl-settings-select"
-                aria-label={`${loomiName} 记录读取范围`}
+                aria-label={t("lt.sources.captureScopeAria", { loomiName })}
                 value={form.captureAttachments ?? "text"}
                 onChange={(e) =>
                   patch({
@@ -143,22 +144,19 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
                   })
                 }
               >
-                <option value="text">仅文字</option>
-                <option value="local">本机提取附件文字</option>
-                <option value="vision">必要时允许模型识图</option>
+                <option value="text">{t("lt.sources.captureTextOnly")}</option>
+                <option value="local">{t("lt.sources.captureLocal")}</option>
+                <option value="vision">{t("lt.sources.captureVision")}</option>
               </select>
             )}
           </div>
           {form.captures && actions?.("captures")}
-          {form.captures && (
-            <p className="lc-settings-hint">超过 30 天的未归纳速记会分批补入记忆，保留记录原时间。</p>
-          )}
+          {form.captures && <p className="lc-settings-hint">{t("lt.sources.captureBackfillHint")}</p>}
           {form.captures && form.captureAttachments && (
             <p className="lc-settings-hint">
-              速记和附件提取的文字会交给所选模型归纳。
               {form.captureAttachments === "vision"
-                ? "本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
-                : "原图和扫描页仅在本机读取。"}
+                ? t("lt.sources.captureAttachHintVision")
+                : t("lt.sources.captureAttachHintLocal")}
             </p>
           )}
         </CoreSettingsSection>
@@ -168,15 +166,20 @@ function WorkspaceSources({ loomiName = "Loomi", form, options, patch, category,
 }
 
 function CalendarSources({ form, options, patch, actions }: SourceProps) {
+  const { t } = useT();
   const calendars = options.calendars ?? [];
   const kind = (name: string) =>
-    name === "macos_calendar" ? "系统日历" : name === "ics_file" ? "日历文件" : "订阅日历";
+    name === "macos_calendar"
+      ? t("lt.sources.calendarKindMacos")
+      : name === "ics_file"
+        ? t("lt.sources.calendarKindIcs")
+        : t("lt.sources.calendarKindSub");
   return (
-    <CoreSettingsSection title="日历" icon={CalendarDays}>
+    <CoreSettingsSection title={t("lt.sources.calendarTitle")} icon={CalendarDays}>
       {calendars.length ? (
-        <p className="lc-settings-hint">查看最近 30 天和未来 7 天的日程。仅比对忙闲时，时段留在本机。</p>
+        <p className="lc-settings-hint">{t("lt.sources.calendarHint")}</p>
       ) : (
-        <small>可在插件的日历设置中添加文件、订阅或已授权的系统日历。</small>
+        <small>{t("lt.sources.calendarEmpty")}</small>
       )}
       {calendars.map((c) => {
         const checked = !!form.calendarIds?.includes(c.id);
@@ -195,31 +198,31 @@ function CalendarSources({ form, options, patch, actions }: SourceProps) {
                 <span>
                   {c.name}
                   <small>
-                    {c.domain === "personal" ? "个人" : "工作"} · {kind(c.kind)}
+                    {c.domain === "personal" ? t("lt.common.personal") : t("lt.common.work")} · {kind(c.kind)}
                   </small>
                 </span>
               </label>
               {checked && (
                 <select
                   className="vl-settings-select"
-                  aria-label={c.name + "读取方式"}
+                  aria-label={t("lt.sources.calendarModeAria", { name: c.name })}
                   value={busy ? "busy" : "detail"}
                   onChange={(e) => patch(chooseCalendar(form, c.id, true, e.target.value === "busy"))}
                 >
-                  <option value="busy">只在本机比对忙闲</option>
-                  <option value="detail">交给模型整理详情</option>
+                  <option value="busy">{t("lt.sources.calendarModeBusy")}</option>
+                  <option value="detail">{t("lt.sources.calendarModeDetail")}</option>
                 </select>
               )}
             </div>
             {checked && actions?.(c.id)}
             {checked && !busy && c.domain === "personal" && (
-              <p className="lc-warn lc-child-choice">此个人日历的标题、地点和描述等内容会交给所选模型。</p>
+              <p className="lc-warn lc-child-choice">{t("lt.sources.calendarPersonalWarn")}</p>
             )}
           </div>
         );
       })}
       {calendars.some((c) => c.kind === "macos_calendar") && (
-        <small>系统日历须已有读取权限，且完整名称仅对应一本日历。</small>
+        <small>{t("lt.sources.calendarMacosNote")}</small>
       )}
     </CoreSettingsSection>
   );
@@ -233,6 +236,7 @@ function ConversationSources({
   hideAutoChatToggle,
   actions,
 }: SourceProps) {
+  const { t } = useT();
   const [search, setSearch] = useState("");
   const chats = options.chats ?? [];
   const needle = search.trim().toLocaleLowerCase();
@@ -244,10 +248,8 @@ function ConversationSources({
         .includes(needle)
   );
   return (
-    <CoreSettingsSection title="对话" icon={MessagesSquare}>
-      <p className="lc-settings-hint">
-        仅列出开启了 {loomiName} 引用的对话。只读取你输入的文字，排除模型回复和附件。
-      </p>
+    <CoreSettingsSection title={t("lt.sources.chatTitle")} icon={MessagesSquare}>
+      <p className="lc-settings-hint">{t("lt.sources.chatHint", { loomiName })}</p>
       {!hideAutoChatToggle && (
         <div className="lc-source-choice">
           <div className="lc-check">
@@ -258,8 +260,8 @@ function ConversationSources({
                 onChange={(e) => patch(chooseAutoProjectChats(form, e.target.checked))}
               />
               <span>
-                自动纳入已授权项目的对话
-                <small>已授权项目内开启 {loomiName} 引用的新旧对话自动生效，沿用项目归属</small>
+                {t("lt.sources.autoProjectChats")}
+                <small>{t("lt.sources.autoProjectChatsDesc", { loomiName })}</small>
               </span>
             </label>
           </div>
@@ -268,13 +270,15 @@ function ConversationSources({
       {chats.length > 8 && (
         <input
           type="search"
-          aria-label="查找对话"
-          placeholder="按对话或工作区名称查找"
+          aria-label={t("lt.sources.searchChatAria")}
+          placeholder={t("lt.sources.searchChatPlaceholder")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       )}
-      {!visible.length && <small>{needle ? "没有匹配的对话。" : "当前没有符合条件的对话。"}</small>}
+      {!visible.length && (
+        <small>{needle ? t("lt.sources.noMatchingChats") : t("lt.sources.noEligibleChats")}</small>
+      )}
       {visible.map((c) => {
         const autoCovered = !!form.autoProjectChats && form.projectIds.includes(c.projectId);
         const explicitChosen = !!form.chatIds?.includes(c.id);
@@ -304,9 +308,13 @@ function ConversationSources({
                   }}
                 />
                 <span>
-                  {c.name || "未命名对话"}
+                  {c.name || t("lt.sources.untitledChat")}
                   {project && (
-                    <small>{autoCovered ? project.name + " · 已跟随项目自动纳入" : project.name}</small>
+                    <small>
+                      {autoCovered
+                        ? t("lt.sources.autoIncludedWithProject", { name: project.name })
+                        : project.name}
+                    </small>
                   )}
                 </span>
               </label>
@@ -342,9 +350,9 @@ export function inspectedGrants(base: ConnectorReadOption, rows: ConnectorReadOp
           row.grant.instance === base.instance &&
           row.grant.kind === base.kind))
   );
-  if (matching.length !== rows.length) throw new Error("插件实例已变化，请重新打开设置核对。");
+  if (matching.length !== rows.length) throw new Error(translate("lt.sources.pluginInstanceChanged"));
   const ids = matching.flatMap((row) => (row.grant ? [grantIdentity(row.grant)] : []));
-  if (new Set(ids).size !== ids.length) throw new Error("同一账户的工具版本不唯一，请重新检查。");
+  if (new Set(ids).size !== ids.length) throw new Error(translate("lt.sources.duplicateToolVersion"));
   return matching;
 }
 
@@ -360,6 +368,7 @@ function Connector({
   defaults: ConnectorReadOption[];
   ambiguous: boolean;
 }) {
+  const { t } = useT();
   // Discovery is an explicit foreground action. It can populate choices but can never grant a read.
   const [results, setResults] = useState<ConnectorReadOption[]>();
   const [pending, setPending] = useState(false);
@@ -376,10 +385,10 @@ function Connector({
         await getVeloomClient().loom2.core.inspectConnector(base.instance)
       );
       setResults(checked);
-      if (!checked.length) setError("没有可用的只读工具，请核对插件设置和登录状态。");
+      if (!checked.length) setError(t("lt.sources.noReadOnlyTools"));
     } catch (e) {
       setResults([]);
-      setError(formatIpcError(e, "未能检查这项连接"));
+      setError(formatIpcError(e, t("lt.sources.inspectFailed")));
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -401,7 +410,7 @@ function Connector({
       const prior = defaults.find((r) => r.grant && grantIdentity(r.grant) === grantIdentity(old));
       catalog.set(grantIdentity(old), {
         grant: old,
-        issue: pending || error ? undefined : results ? "本次未能核实，仍可移除" : prior?.unavailable,
+        issue: pending || error ? undefined : results ? t("lt.sources.unverifiedGrant") : prior?.unavailable,
         rowLabel: prior?.label,
       });
     }
@@ -417,7 +426,7 @@ function Connector({
           {title}{" "}
           <small>
             {base.kind.toUpperCase()}
-            {base.events ? " · 支持变化检查" : ""}
+            {base.events ? t("lt.sources.supportsEvents") : ""}
           </small>
         </span>
         {defaults.some((row) => row.inspect || row.grant) && (
@@ -426,9 +435,13 @@ function Connector({
             className="vl-modal-pill-btn"
             onClick={inspect}
             disabled={pending}
-            aria-label={"检查 " + title + " 的账户与工具"}
+            aria-label={t("lt.sources.inspectConnectorAria", { title })}
           >
-            {pending ? "检查中…" : results ? "重新检查" : "检查账户与工具"}
+            {pending
+              ? t("lt.sources.inspecting")
+              : results
+                ? t("lt.sources.reinspect")
+                : t("lt.sources.inspectAccountsTools")}
           </button>
         )}
       </div>
@@ -436,7 +449,7 @@ function Connector({
       {error && (
         <small role="alert" className="lc-warn">
           {error}
-          {!!granted.length && " 已有授权仍可移除。"}
+          {!!granted.length && ` ${t("lt.sources.existingGrantRemovable")}`}
         </small>
       )}
       {(() => {
@@ -474,7 +487,7 @@ function Connector({
                   <span>
                     {label}
                     {!pending && !error && issue && <small>{issue}</small>}
-                    {changed && <small>工具版本已变化，请撤销授权，重新检查后再授权。</small>}
+                    {changed && <small>{t("lt.sources.toolRevisionChanged")}</small>}
                   </span>
                 </label>
                 {chosen && (
@@ -516,8 +529,8 @@ function Connector({
                     />
                     <span>
                       {effect === "markRead"
-                        ? "允许此工具将消息标为已读，可能发出已读回执"
-                        : "允许此工具留下他人可能看见的访问记录"}
+                        ? t("lt.sources.effectMarkRead")
+                        : t("lt.sources.effectLeaveTrace")}
                     </span>
                   </label>
                 ))}
@@ -544,7 +557,7 @@ function Connector({
                 <label>
                   <input
                     type="checkbox"
-                    aria-label={"授权账户 " + account + " 的全部只读能力"}
+                    aria-label={t("lt.sources.authorizeAccountAllAria", { account })}
                     checked={accountChecked}
                     disabled={
                       ((pending || !!error) && !accountChecked) ||
@@ -565,8 +578,11 @@ function Connector({
                     {account}
                     <small>
                       {chosenGrants.length
-                        ? `已启用 ${chosenGrants.length}/${entries.length} 项只读能力`
-                        : `一键启用 ${healthyGrants.length} 项只读能力`}
+                        ? t("lt.sources.accountEnabledCount", {
+                            enabled: chosenGrants.length,
+                            total: entries.length,
+                          })
+                        : t("lt.sources.accountEnableAllCount", { count: healthyGrants.length })}
                     </small>
                   </span>
                 </label>
@@ -579,7 +595,7 @@ function Connector({
                 )}
               </div>
               <details className="lc-child-choice">
-                <summary>查看 {entries.length} 项工具明细</summary>
+                <summary>{t("lt.sources.viewToolDetails", { count: entries.length })}</summary>
                 {entries.map(renderToolRow)}
               </details>
             </div>
@@ -587,6 +603,20 @@ function Connector({
         });
       })()}
     </div>
+  );
+}
+
+function PluginsSection({ hasChoices, children }: { hasChoices: boolean; children: React.ReactNode }) {
+  const { t } = useT();
+  return (
+    <CoreSettingsSection title={t("lt.sources.pluginsTitle")} icon={Plug}>
+      {hasChoices ? (
+        <p className="lc-settings-hint">{t("lt.sources.pluginsHint")}</p>
+      ) : (
+        <small>{t("lt.sources.pluginsEmpty")}</small>
+      )}
+      {children}
+    </CoreSettingsSection>
   );
 }
 
@@ -605,12 +635,7 @@ export function CoreSettingsSources(props: SourceProps) {
       {(!category || category === "calendar") && <CalendarSources {...props} />}
       {(!category || category === "chat") && <ConversationSources {...props} />}
       {(!category || category === "plugins") && (
-        <CoreSettingsSection title="插件和 MCP" icon={Plug}>
-          {choices.length ? (
-            <p className="lc-settings-hint">点击检查后才会连接插件。按账户和工具授权，确认后才允许读取。</p>
-          ) : (
-            <small>没有可选的 CLI 或 MCP 只读连接。</small>
-          )}
+        <PluginsSection hasChoices={choices.length > 0}>
           {choices.map((rows) => (
             <Connector
               {...props}
@@ -623,7 +648,7 @@ export function CoreSettingsSources(props: SourceProps) {
               )}
             />
           ))}
-        </CoreSettingsSection>
+        </PluginsSection>
       )}
     </>
   );

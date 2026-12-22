@@ -1,5 +1,14 @@
 import type React from "react";
-import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useT } from "../../app/UseLocale.js";
 import {
   MDXEditor,
   addTopAreaChild$,
@@ -23,7 +32,7 @@ import "../../styles/vendor/VendorMdxEditor.css";
 import { isSafeDocumentUrl, resolveDocumentImagePreviewUrl, richMarkdownPlugin } from "./RichFormatting.js";
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
-import { VELOOM_CODE_LANGUAGES, VeloomCodeBlock } from "./CodeBlockSurface.js";
+import { getVeloomCodeLanguages, VeloomCodeBlock } from "./CodeBlockSurface.js";
 import { veloomSyntaxHighlighting } from "../CodeHighlightStyle.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import {
@@ -87,11 +96,11 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     {
       value,
       isolateResources,
-      documentTitle = "未命名文档",
+      documentTitle,
       documentFilePath,
       projectRoot,
       compact = false,
-      placeholder = "开始编写内容，空行点击左侧 + 或输入 / 可快速插入块…",
+      placeholder,
       showFind,
       onCloseFind,
       onChange,
@@ -111,6 +120,14 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     },
     ref
   ) {
+    const { t, locale } = useT();
+    const resolvedTitle = documentTitle ?? t("mr.doc.untitled");
+    const resolvedPlaceholder = placeholder ?? t("mr.surface.placeholder");
+    const translateEditor = useCallback(
+      (key: string, label: string, values?: Record<string, string | number>) =>
+        translateZh(key, label, values, locale),
+      [locale]
+    );
     const editorRef = useRef<MDXEditorMethods | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
     const lastExternalValueRef = useRef(value);
@@ -253,7 +270,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
           codeBlockEditorDescriptors: [{ priority: 2, match: () => true, Editor: VeloomCodeBlock }],
         }),
         codeMirrorPlugin({
-          codeBlockLanguages: VELOOM_CODE_LANGUAGES,
+          codeBlockLanguages: getVeloomCodeLanguages(),
           codeMirrorExtensions: CODE_BLOCK_EXTENSIONS,
         }),
         markdownShortcutPlugin(),
@@ -267,7 +284,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
     const bridgeValue = useMemo<SurfaceBridge>(
       () => ({
         containerRef,
-        documentTitle,
+        documentTitle: resolvedTitle,
         compact,
         showFind,
         onCloseFind,
@@ -283,7 +300,7 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
         onOpenAttachmentPicker,
       }),
       [
-        documentTitle,
+        resolvedTitle,
         compact,
         showFind,
         onCloseFind,
@@ -316,9 +333,9 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
       return (
         <div className="vl-mdx-fallback">
           <div className="vl-mdx-fallback-banner">
-            <span>当前文档包含可视化编辑器暂不支持的语法，已安全切回源码编辑。</span>
+            <span>{t("mr.surface.parseErrorBanner")}</span>
             <button type="button" className="btn-ghost mm-tool-btn" onClick={() => setParseError(false)}>
-              重试可视化模式
+              {t("mr.surface.retryVisualMode")}
             </button>
           </div>
           <textarea
@@ -344,9 +361,9 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
             ref={editorRef}
             className="vl-mdx-editor mdxeditor-full-height"
             markdown={value}
-            placeholder={placeholder}
+            placeholder={resolvedPlaceholder}
             suppressHtmlProcessing
-            translation={translateZh}
+            translation={translateEditor}
             iconComponentFor={renderEditorIcon}
             contentEditableClassName="vl-mdx-page"
             onChange={(next, initialNormalization) => {

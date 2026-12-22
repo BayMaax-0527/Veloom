@@ -1,3 +1,4 @@
+import { t } from "./I18nRuntime.js";
 import type { MessageRecord, StreamEvent, TimelineBlock, ToolCallItem } from "./Types.js";
 
 let blockSeq = 0;
@@ -108,7 +109,7 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
     // Some ACP adapters emit tool_call_update directly without a prior tool_call
     const synthesized: ToolCallItem = {
       toolCallId: event.toolCallId,
-      title: event.title ?? event.name ?? "执行工具",
+      title: event.title ?? event.name ?? t("rt.timeline.fallbackToolTitle"),
       name: event.name,
       kind: event.kind ?? "other",
       status: event.status ?? "in_progress",
@@ -305,9 +306,7 @@ export function sanitizeBlocksForPersistence(blocks: TimelineBlock[]): TimelineB
             channelKind: block.grounding.channelKind,
             citations: [],
             persistAllowed: false,
-            retentionNotice:
-              block.grounding.retentionNotice ??
-              "该厂商检索依据仅限当前会话即时展示，遵循服务条款未写入本地持久记录、脉络或备份。",
+            retentionNotice: block.grounding.retentionNotice ?? t("rt.search.defaultRetentionNotice"),
             searchCount: block.grounding.searchCount,
             ...(block.grounding.unverifiedNotice
               ? { unverifiedNotice: block.grounding.unverifiedNotice }

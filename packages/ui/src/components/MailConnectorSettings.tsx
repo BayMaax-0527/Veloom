@@ -1,6 +1,4 @@
-import type React from "react";
-import { useState } from "react";
-import { CheckCircle2, Globe, Loader2, LogOut, Mail, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import {
   MAIL_PROVIDER_PRESETS,
   hasSameMailCredentialBinding,
@@ -9,9 +7,23 @@ import {
   type MailConnectionTestResult,
   type MailProviderPreset,
 } from "@veloom/shared/OfficeConnectorTypes";
+import { CheckCircle2, Globe, Loader2, LogOut, Mail, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import type React from "react";
+import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import styles from "./OfficeConnectors.module.css";
+
+const MAIL_PRESET_KEYS: Record<MailProviderPreset, { label: I18nKey; hint: I18nKey }> = {
+  gmail: { label: "pc.mail.preset.gmail.label", hint: "pc.mail.preset.gmail.hint" },
+  outlook: { label: "pc.mail.preset.outlook.label", hint: "pc.mail.preset.outlook.hint" },
+  aliyun_ent: { label: "pc.mail.preset.aliyun_ent.label", hint: "pc.mail.preset.aliyun_ent.hint" },
+  tencent_ent: { label: "pc.mail.preset.tencent_ent.label", hint: "pc.mail.preset.tencent_ent.hint" },
+  qq: { label: "pc.mail.preset.qq.label", hint: "pc.mail.preset.qq.hint" },
+  netease_163: { label: "pc.mail.preset.netease_163.label", hint: "pc.mail.preset.netease_163.hint" },
+  custom: { label: "pc.mail.preset.custom.label", hint: "pc.mail.preset.custom.hint" },
+};
 
 const EMPTY_MAIL_FORM: MailAccountUpsertInput = {
   name: "",
@@ -36,15 +48,17 @@ export function mailAccountStatus(
     "hasPassword" | "enabled" | "lastError" | "authType" | "oauthNeedsReauth" | "capabilities"
   >
 ): string {
-  if (!account.enabled) return "已停用";
+  if (!account.enabled) return translate("common.disabled");
   if (account.authType === "xoauth2") {
-    if (account.oauthNeedsReauth || !account.hasPassword) return "需重新登录";
-    if (account.lastError) return "需检查连接";
-    if (account.capabilities && account.capabilities.smtp === false) return "已登录（仅只读）";
-    return "已登录";
+    if (account.oauthNeedsReauth || !account.hasPassword)
+      return translate("connector.mail.oauthNeedsReauthBadge");
+    if (account.lastError) return translate("pc.mail.statusCheckConnection");
+    if (account.capabilities && account.capabilities.smtp === false)
+      return translate("connector.mail.oauthReadOnlyBadge");
+    return translate("connector.mail.oauthLoggedInBadge");
   }
-  if (!account.hasPassword) return "需补充密码或授权码";
-  return account.lastError ? "需检查凭据" : "账号已启用";
+  if (!account.hasPassword) return translate("pc.mail.statusNeedPassword");
+  return account.lastError ? translate("pc.mail.statusCheckCredentials") : translate("pc.mail.statusEnabled");
 }
 
 function isOAuthPreset(preset: MailProviderPreset): preset is "gmail" | "outlook" {
@@ -64,6 +78,7 @@ export function MailConnectorSettings({
   onReload,
   onChanged,
 }: MailConnectorSettingsProps) {
+  const { t } = useT();
   const [showMailForm, setShowMailForm] = useState(false);
   const [mailForm, setMailForm] = useState<MailAccountUpsertInput>(EMPTY_MAIL_FORM);
   const [usernameEdited, setUsernameEdited] = useState(false);
@@ -145,7 +160,7 @@ export function MailConnectorSettings({
           : oauthIncludeSmtp,
       });
       if (!res.ok) {
-        setOauthError(res.error || "浏览器 OAuth 登录未完成");
+        setOauthError(res.error || t("pc.mail.oauthIncomplete"));
         return;
       }
       if (res.testResult) setTestResult(res.testResult);
@@ -170,7 +185,7 @@ export function MailConnectorSettings({
       const client = getVeloomClient();
       const res = await client.extensions.revokeMailOAuth(accountId);
       if (!res.ok) {
-        setOauthError("撤销 OAuth 授权失败");
+        setOauthError(t("pc.mail.oauthRevokeFailed"));
         return;
       }
       await onReload();
@@ -273,12 +288,27 @@ export function MailConnectorSettings({
   );
   const supportsBrowserOAuth = isOAuthPreset(mailForm.preset);
 
+  const testPassedDetails = testResult?.ok
+    ? [
+        t("pc.mail.testImapOk"),
+        ...(typeof testResult.mailboxMessages === "number"
+          ? [t("pc.mail.testInboxCount", { count: testResult.mailboxMessages })]
+          : []),
+        ...(testResult.sentOk ? [t("pc.mail.testSentOk")] : []),
+        ...(testResult.smtpOk
+          ? [t("pc.mail.testSmtpOk")]
+          : testResult.smtpRestrictedReason
+            ? [t("pc.mail.testReadOnlyReason", { reason: testResult.smtpRestrictedReason })]
+            : []),
+      ].join(t("pc.sep.comma"))
+    : "";
+
   return (
-    <section className={cardClass} aria-label="通用邮箱直连">
+    <section className={cardClass} aria-label={t("pc.mail.title")}>
       <div className="lv2-card-title">
         <span className={styles.titleGroup}>
           <Mail size={15} />
-          通用邮箱直连
+          {t("pc.mail.title")}
         </span>
         <button
           type="button"
@@ -294,16 +324,15 @@ export function MailConnectorSettings({
           }}
         >
           <Plus size={13} />
-          添加邮箱
+          {t("pc.mail.add")}
         </button>
       </div>
 
       <p className={styles.intro}>
-        默认不采集。请在「Loomi → 视野」核实并勾选账号，授权后才会通过 IMAP
-        只读访问收件箱和已发送邮件，将正文交给所选模型整理。
+        {t("pc.mail.introRead")}
         <br />
-        <strong>外发前请核对收件人和正文。</strong>单独签发后，脉络可通过 SMTP
-        在原线程回复原发件人，或向经原件核实的单一对象发送独立邮件，支持手动添加抄送（Cc）与附带已授权空间附件（不支持群发或密送）。
+        <strong>{t("pc.mail.introSendStrong")}</strong>
+        {t("pc.mail.introSendDetail")}
       </p>
 
       {oauthError && !showMailForm && (
@@ -315,18 +344,27 @@ export function MailConnectorSettings({
       {showMailForm && (
         <form className={`lv2-thought-block ${styles.form}`} onSubmit={(e) => void handleSaveMail(e)}>
           <div className="lv2-chip-row">
-            {MAIL_PROVIDER_PRESETS.map((item) => (
-              <button
-                key={item.preset}
-                type="button"
-                className={`lv2-btn sm ${mailForm.preset === item.preset ? "primary" : ""}`}
-                onClick={() => applyMailPreset(item.preset)}
-              >
-                {item.label}
-              </button>
-            ))}
+            {MAIL_PROVIDER_PRESETS.map((item) => {
+              const presetKeys = MAIL_PRESET_KEYS[item.preset];
+              return (
+                <button
+                  key={item.preset}
+                  type="button"
+                  className={`lv2-btn sm ${mailForm.preset === item.preset ? "primary" : ""}`}
+                  onClick={() => applyMailPreset(item.preset)}
+                >
+                  {presetKeys ? t(presetKeys.label) : item.label}
+                </button>
+              );
+            })}
           </div>
-          {activePresetDef && <span className={styles.hint}>{activePresetDef.hint}</span>}
+          {activePresetDef && (
+            <span className={styles.hint}>
+              {MAIL_PRESET_KEYS[activePresetDef.preset]
+                ? t(MAIL_PRESET_KEYS[activePresetDef.preset].hint)
+                : activePresetDef.hint}
+            </span>
+          )}
 
           {supportsBrowserOAuth && (
             <div className={styles.oauthBanner}>
@@ -334,12 +372,10 @@ export function MailConnectorSettings({
                 <div className={styles.oauthCopy}>
                   <strong>
                     {mailForm.preset === "gmail"
-                      ? "Gmail OAuth 2.0 浏览器登录（推荐）"
-                      : "Microsoft 365 / Outlook OAuth 2.0 浏览器登录（推荐）"}
+                      ? t("pc.mail.oauthBannerGmailTitle")
+                      : t("pc.mail.oauthBannerOutlookTitle")}
                   </strong>
-                  <span>
-                    使用系统浏览器完成授权与 PKCE 校验，无需保存明文密码；令牌加密存储于本机，到期前自动刷新。
-                  </span>
+                  <span>{t("pc.mail.oauthBannerDesc")}</span>
                 </div>
                 <button
                   type="button"
@@ -348,7 +384,11 @@ export function MailConnectorSettings({
                   onClick={() => void handleOAuthBrowserLogin()}
                 >
                   {oauthBusy ? <Loader2 size={13} className="spin" /> : <Globe size={13} />}
-                  {oauthBusy ? "等待浏览器完成授权…" : isEditingOAuth ? "重新用浏览器登录" : "用浏览器登录"}
+                  {oauthBusy
+                    ? t("connector.mail.oauthLoggingIn")
+                    : isEditingOAuth
+                      ? t("connector.mail.relogin")
+                      : t("connector.mail.browserLogin")}
                 </button>
               </div>
               <label className={styles.checkboxRow}>
@@ -357,17 +397,17 @@ export function MailConnectorSettings({
                   checked={oauthIncludeSmtp}
                   onChange={(e) => setOauthIncludeSmtp(e.target.checked)}
                 />
-                <span>同时申请发件权限（取消勾选则仅只读收件箱与已发送）</span>
+                <span>{t("pc.mail.oauthIncludeSmtp")}</span>
               </label>
               <details className={styles.advancedDetails}>
-                <summary>高级：自定义桌面应用 Client ID（可选）</summary>
+                <summary>{t("pc.mail.oauthAdvancedSummary")}</summary>
                 <div className={styles.advancedBody}>
                   <input
                     className="lv2-input"
                     placeholder={
                       mailForm.preset === "gmail"
-                        ? "Google Cloud Desktop OAuth Client ID（留空使用内置配置）"
-                        : "Microsoft Entra 桌面应用 Client ID（留空使用内置配置）"
+                        ? t("pc.mail.oauthClientIdGmailPlaceholder")
+                        : t("pc.mail.oauthClientIdOutlookPlaceholder")
                     }
                     value={oauthClientId}
                     onChange={(e) => setOauthClientId(e.target.value)}
@@ -379,7 +419,7 @@ export function MailConnectorSettings({
 
           <div className="lv2-form-grid">
             <label className="lv2-field">
-              <span>邮箱地址</span>
+              <span>{t("pc.mail.fieldEmail")}</span>
               <input
                 className="lv2-input"
                 required
@@ -396,16 +436,16 @@ export function MailConnectorSettings({
               />
             </label>
             <label className="lv2-field">
-              <span>显示名称（可选）</span>
+              <span>{t("pc.mail.fieldName")}</span>
               <input
                 className="lv2-input"
-                placeholder="例如：工作邮箱"
+                placeholder={t("pc.mail.fieldNamePlaceholder")}
                 value={mailForm.name}
                 onChange={(e) => setMailForm((p) => ({ ...p, name: e.target.value }))}
               />
             </label>
             <label className="lv2-field">
-              <span>邮箱用途（工作与个人事项分开整理）</span>
+              <span>{t("pc.mail.fieldScope")}</span>
               <select
                 className="lv2-input"
                 value={mailForm.domainScope ?? "work"}
@@ -416,15 +456,15 @@ export function MailConnectorSettings({
                   }))
                 }
               >
-                <option value="work">工作</option>
-                <option value="personal">个人</option>
+                <option value="work">{t("common.work")}</option>
+                <option value="personal">{t("common.personal")}</option>
               </select>
             </label>
             <label className="lv2-field">
-              <span>登录账号</span>
+              <span>{t("pc.mail.fieldUsername")}</span>
               <input
                 className="lv2-input"
-                placeholder="通常与邮箱地址相同"
+                placeholder={t("pc.mail.fieldUsernamePlaceholder")}
                 value={mailForm.username}
                 onChange={(e) => {
                   setUsernameEdited(true);
@@ -434,18 +474,22 @@ export function MailConnectorSettings({
             </label>
             {!isEditingOAuth && (
               <label className="lv2-field">
-                <span>应用专用密码 / 授权码</span>
+                <span>{t("pc.mail.fieldPassword")}</span>
                 <input
                   className="lv2-input"
                   type="password"
-                  placeholder={canReusePassword ? "留空沿用已保存的密码" : "填入应用专用密码或授权码"}
+                  placeholder={
+                    canReusePassword
+                      ? t("pc.mail.passwordReusePlaceholder")
+                      : t("pc.mail.passwordPlaceholder")
+                  }
                   value={mailForm.password ?? ""}
                   onChange={(e) => setMailForm((p) => ({ ...p, password: e.target.value }))}
                 />
               </label>
             )}
             <label className="lv2-field">
-              <span>IMAP 服务器 : 端口</span>
+              <span>{t("pc.mail.fieldImap")}</span>
               <div className={styles.inlineRow}>
                 <input
                   className="lv2-input"
@@ -463,7 +507,7 @@ export function MailConnectorSettings({
               </div>
             </label>
             <label className="lv2-field">
-              <span>SMTP 服务器 : 端口</span>
+              <span>{t("pc.mail.fieldSmtp")}</span>
               <div className={styles.inlineRow}>
                 <input
                   className="lv2-input"
@@ -483,9 +527,7 @@ export function MailConnectorSettings({
 
           {!isEditingOAuth && !canReusePassword && !mailForm.password?.trim() && (
             <p className="vl-field-hint">
-              {supportsBrowserOAuth
-                ? "推荐使用上方「用浏览器登录」；若走应用密码模式，未填写密码时脉络无法读取邮件。"
-                : "未填写密码或授权码时可以保存账号，但脉络无法读取邮件。"}
+              {supportsBrowserOAuth ? t("pc.mail.hintNoPasswordOAuth") : t("pc.mail.hintNoPassword")}
             </p>
           )}
 
@@ -500,20 +542,12 @@ export function MailConnectorSettings({
               {testResult.ok ? (
                 <span>
                   <CheckCircle2 size={13} className={styles.statusIcon} />
-                  连接校验通过（IMAP 正常
-                  {typeof testResult.mailboxMessages === "number"
-                    ? `，收件箱 ${testResult.mailboxMessages} 封`
-                    : ""}
-                  {testResult.sentOk ? "，已发箱可用" : ""}
-                  {testResult.smtpOk
-                    ? "，SMTP 连接正常，未发信"
-                    : testResult.smtpRestrictedReason
-                      ? `，仅只读（${testResult.smtpRestrictedReason}）`
-                      : ""}
-                  ）
+                  {t("pc.mail.testPassed", { details: testPassedDetails })}
                 </span>
               ) : (
-                <span>连接失败：{testResult.error || "请检查服务器地址、端口或凭据"}</span>
+                <span>
+                  {t("pc.mail.testFailed", { error: testResult.error || t("pc.mail.testFailedDefault") })}
+                </span>
               )}
             </div>
           )}
@@ -526,14 +560,14 @@ export function MailConnectorSettings({
               onClick={() => void handleTestMail()}
             >
               <Wifi size={13} />
-              {testingMail ? "测试中…" : "测试连接"}
+              {testingMail ? t("pc.common.testing") : t("pc.common.testConnection")}
             </button>
             <div className="lv2-action-group">
               <button type="button" className="lv2-btn sm" onClick={() => setShowMailForm(false)}>
-                取消
+                {t("common.cancel")}
               </button>
               <button type="submit" className="lv2-btn sm primary" disabled={savingMail}>
-                {savingMail ? "保存中…" : "加密保存"}
+                {savingMail ? t("pc.common.saving") : t("pc.mail.saveEncrypted")}
               </button>
             </div>
           </div>
@@ -553,9 +587,9 @@ export function MailConnectorSettings({
                   <div className="lv2-chip-row">
                     <strong>{acc.name}</strong>
                     <span className={`lv2-badge ${acc.domainScope === "personal" ? "tone-blue" : ""}`}>
-                      {acc.domainScope === "personal" ? "个人" : "工作"}
+                      {acc.domainScope === "personal" ? t("common.personal") : t("common.work")}
                     </span>
-                    <span className="lv2-badge">{isOAuth ? "OAuth 2.0" : "应用密码"}</span>
+                    <span className="lv2-badge">{isOAuth ? "OAuth 2.0" : t("pc.mail.authAppPassword")}</span>
                     <span className={styles.mutedMeta}>{acc.email}</span>
                     <span className={`lv2-badge ${hasWarn ? "tone-warn" : ""}`}>
                       {mailAccountStatus(acc)}
@@ -574,7 +608,7 @@ export function MailConnectorSettings({
                         ) : (
                           <RefreshCw size={12} />
                         )}
-                        {needsRelogin ? "重新登录" : "刷新授权"}
+                        {needsRelogin ? t("pc.mail.reloginBtn") : t("pc.mail.refreshAuthBtn")}
                       </button>
                     )}
                     {isOAuth && acc.hasPassword && !acc.oauthNeedsReauth && (
@@ -582,24 +616,24 @@ export function MailConnectorSettings({
                         type="button"
                         className="lv2-btn sm"
                         disabled={oauthBusy}
-                        aria-label={`撤销 ${acc.email} 的 OAuth 授权`}
+                        aria-label={t("pc.mail.revokeAria", { email: acc.email })}
                         onClick={() => void handleRevokeOAuth(acc.id)}
                       >
                         <LogOut size={12} />
-                        撤销授权
+                        {t("pc.mail.revokeBtn")}
                       </button>
                     )}
                     <button type="button" className="lv2-btn sm" onClick={() => startEditMail(acc)}>
-                      编辑
+                      {t("pc.common.edit")}
                     </button>
                     <button type="button" className="lv2-btn sm" onClick={() => void handleToggleMail(acc)}>
-                      {acc.enabled ? "停用" : "启用"}
+                      {acc.enabled ? t("pc.common.disable") : t("pc.common.enable")}
                     </button>
                     <button
                       type="button"
                       className="lv2-btn sm danger"
-                      data-tooltip={`删除邮箱 ${acc.email}`}
-                      aria-label={`删除邮箱 ${acc.email}`}
+                      data-tooltip={t("pc.mail.deleteAria", { email: acc.email })}
+                      aria-label={t("pc.mail.deleteAria", { email: acc.email })}
                       onClick={() => void handleDeleteMail(acc.id)}
                     >
                       <Trash2 size={12} />
@@ -608,20 +642,33 @@ export function MailConnectorSettings({
                 </div>
                 {acc.capabilities && (
                   <div className={styles.capRow}>
-                    <span>收件箱：{acc.capabilities.inbox ? "可用" : "不可用"}</span>
-                    <span>已发箱：{acc.capabilities.sent ? "可用" : "未就绪"}</span>
                     <span>
-                      发件：
-                      {acc.capabilities.smtp
-                        ? "可用"
-                        : `仅只读${acc.capabilities.smtpRestrictedReason ? `（${acc.capabilities.smtpRestrictedReason}）` : ""}`}
+                      {t("pc.mail.capInboxStatus", {
+                        status: acc.capabilities.inbox
+                          ? t("pc.common.available")
+                          : t("pc.common.unavailable"),
+                      })}
+                    </span>
+                    <span>
+                      {t("pc.mail.capSentStatus", {
+                        status: acc.capabilities.sent ? t("pc.common.available") : t("pc.common.notReady"),
+                      })}
+                    </span>
+                    <span>
+                      {t("pc.mail.capSmtpStatus", {
+                        status: acc.capabilities.smtp
+                          ? t("pc.common.available")
+                          : acc.capabilities.smtpRestrictedReason
+                            ? t("pc.mail.testReadOnlyReason", {
+                                reason: acc.capabilities.smtpRestrictedReason,
+                              })
+                            : t("pc.mail.readOnlyOnly"),
+                      })}
                     </span>
                   </div>
                 )}
                 {smtpRestricted && !acc.capabilities?.smtpRestrictedReason && (
-                  <div className={styles.warnText}>
-                    当前账号发件通道受限，已自动保持只读模式（不影响收发箱整理）。
-                  </div>
+                  <div className={styles.warnText}>{t("pc.mail.smtpRestrictedWarn")}</div>
                 )}
                 {acc.lastError && <div className={styles.errorText}>{acc.lastError}</div>}
               </div>

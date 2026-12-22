@@ -204,9 +204,9 @@
 }
 
 .vl-att-cat-pill.is-active {
-  border-color: var(--primary-bg);
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  border-color: var(--vl-primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
 }
 
 .vl-att-cat-count {
@@ -321,7 +321,7 @@
 
 .mm-modal-error {
   font-size: var(--vl-text-xs);
-  color: var(--danger);
+  color: var(--vl-danger);
 }
 
 .mm-key-grid {

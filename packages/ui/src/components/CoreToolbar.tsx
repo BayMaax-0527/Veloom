@@ -1,6 +1,7 @@
 import type React from "react";
 import { BookOpen, Layers, RefreshCw, Search, Settings2, Square, X } from "lucide-react";
 import type { CoreDocument } from "@veloom/shared/LoomCoreTypes";
+import { useT } from "../app/UseLocale.js";
 import { CoreExport } from "./CoreExport.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -23,22 +24,23 @@ interface Props {
 }
 
 export function CoreNavigation(props: Pick<Props, "view" | "matterCount" | "libraryCount" | "navigate">) {
+  const { t } = useT();
   const { view, navigate } = props;
   return (
     <ViewFilterStrip
-      ariaLabel="脉络视图"
+      ariaLabel={t("lt.toolbar.navAria")}
       items={[
         {
           id: "graph",
-          label: "全景",
-          title: "脉络星图与近期进展",
+          label: t("lt.toolbar.panorama"),
+          title: t("lt.toolbar.panoramaTitle"),
           icon: LoomGraphIcon,
           active: view === "graph",
           onSelect: () => navigate("graph"),
         },
         {
           id: "matters",
-          label: "事项",
+          label: t("lt.toolbar.matters"),
           icon: Layers,
           count: props.matterCount,
           active: view === "matters",
@@ -46,7 +48,7 @@ export function CoreNavigation(props: Pick<Props, "view" | "matterCount" | "libr
         },
         {
           id: "docs",
-          label: "文档",
+          label: t("lt.toolbar.docs"),
           icon: BookOpen,
           count: props.libraryCount,
           active: view === "docs",
@@ -58,10 +60,11 @@ export function CoreNavigation(props: Pick<Props, "view" | "matterCount" | "libr
 }
 
 export function CoreToolbar(props: Props) {
+  const { t } = useT();
   const { documents, view, busy, search, setSearch } = props;
-  const searchLabel = view === "docs" ? "搜索文档" : "搜索事项";
+  const searchLabel = view === "docs" ? t("lt.toolbar.searchDocs") : t("lt.toolbar.searchMatters");
   return (
-    <div className="vl-catalog-toolbar lc-catalog" role="toolbar" aria-label="脉络操作">
+    <div className="vl-catalog-toolbar lc-catalog" role="toolbar" aria-label={t("lt.toolbar.actionsAria")}>
       <div className="vl-catalog-start">
         <CoreNavigation {...props} />
       </div>
@@ -72,11 +75,10 @@ export function CoreToolbar(props: Props) {
             <div className="vl-capsule-search">
               <Search size={15} className="vl-capsule-search-icon" />
               <input
-                className="vl-matter-search"
                 type="text"
                 aria-label={searchLabel}
                 placeholder={searchLabel}
-                title={view === "docs" ? "搜索标题或正文" : "搜索标题、进展或决定"}
+                title={view === "docs" ? t("lt.toolbar.searchDocsTitle") : t("lt.toolbar.searchMattersTitle")}
                 value={search}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setSearch("");
@@ -87,8 +89,8 @@ export function CoreToolbar(props: Props) {
                 <button
                   type="button"
                   className="vl-capsule-search-clear"
-                  title="清空搜索"
-                  aria-label="清空搜索"
+                  title={t("lt.common.clearSearch")}
+                  aria-label={t("lt.common.clearSearch")}
                   onClick={() => setSearch("")}
                 >
                   <X size={13} />
@@ -102,27 +104,27 @@ export function CoreToolbar(props: Props) {
           <>
             <button
               type="button"
-              aria-label="脉络设置"
-              title="脉络设置"
+              aria-label={t("lt.toolbar.loomSettings")}
+              title={t("lt.toolbar.loomSettings")}
               className="vl-capsule-pill vl-capsule-neutral"
               onClick={props.settings}
             >
               <Settings2 size={15} />
-              范围
+              {t("lt.toolbar.scope")}
             </button>
           </>
         )}
         {busy ? (
           <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={props.stop}>
             <Square size={13} />
-            停止
+            {t("lt.common.stop")}
           </button>
         ) : (
           view === "graph" &&
           props.canRun && (
             <button type="button" className="vl-capsule-pill vl-capsule-primary" onClick={props.refresh}>
               <RefreshCw size={14} />
-              更新脉络
+              {t("lt.toolbar.refreshLoom")}
             </button>
           )
         )}

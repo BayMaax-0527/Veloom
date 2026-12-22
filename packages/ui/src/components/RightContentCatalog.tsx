@@ -28,6 +28,7 @@ import type {
   LoomDocSummaryCard,
   PromptAttachment,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { findDocuments, findMatters, isOutput, statusLabel, type LoomCatalog } from "./LoomCatalog.js";
 import { LOOM_ROLE_LABEL } from "./LoomRoleLabels.js";
 import {
@@ -135,6 +136,7 @@ export function RightContentCatalog({
   onAttachFileToChat,
   onOpenFileTree,
 }: RightContentCatalogProps) {
+  const { t } = useT();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
@@ -214,8 +216,8 @@ export function RightContentCatalog({
         const hit = hits?.get(d.docId);
         const number = hit?.anchor && loomCatalog?.paragraphs.get(hit.anchor)?.number;
         const masked = loomCatalog?.privateDocs.has(d.docId);
-        const label = number ? `第 ${number} 段` : LOOM_ROLE_LABEL[d.role];
-        let summary = masked ? "可能含敏感信息" : d.semanticSummary;
+        const label = number ? t("dr.cat.paragraphN", { n: number }) : LOOM_ROLE_LABEL[d.role];
+        let summary = masked ? t("dr.sensitivePossible") : d.semanticSummary;
         if (hit?.anchor && !masked) {
           // A narrow row only has room for a few words before the match.
           const start = hit.snippet.toLowerCase().indexOf(lowerQuery);
@@ -244,10 +246,10 @@ export function RightContentCatalog({
       buckets.matters = findMatters(loomCatalog, lowerQuery).map((m) => ({
         id: "matter:" + m.id,
         kind: "loom2_doc",
-        title: safeCaption(m.title, "敏感事项"),
+        title: safeCaption(m.title, t("dr.sensitiveMatter")),
         loom2DocId: m.id,
         subtitle: loomCatalog.privateMatter(m)
-          ? "可能含敏感信息"
+          ? t("dr.sensitivePossible")
           : [statusLabel[m.status], m.summary].filter(Boolean).join(" · "),
       }));
     }
@@ -256,17 +258,19 @@ export function RightContentCatalog({
       const actionItems: CatalogItem[] = openActions.map((a) => {
         const task = loomCatalog?.tasks.get(a.actionId);
         const count = task?.proposals.filter((p) => isOutput(p) && p.state !== "changed").length;
-        const summary = [count ? count + " 份稿件" : "", task?.primary.due].filter(Boolean).join(" · ");
+        const summary = [count ? t("dr.cat.draftCount", { count }) : "", task?.primary.due]
+          .filter(Boolean)
+          .join(" · ");
         const detail = [a.reasoningView?.goal, a.shortLabel].find((s) => s && s !== a.title);
         return {
           id: `todo:${a.actionId}`,
           kind: "loom2_action",
-          title: safeCaption(a.title, "敏感待办"),
+          title: safeCaption(a.title, t("titlebar.bcTodoSensitive")),
           subtitle:
             (task && loomCatalog?.privateTask(task)) ||
             a.reasoningView?.risks?.length ||
             privateText(a.title + "\n" + (detail ?? ""))
-              ? "可能含敏感信息"
+              ? t("dr.sensitivePossible")
               : summary || detail,
           loom2ActionId: a.actionId,
         };
@@ -281,9 +285,9 @@ export function RightContentCatalog({
     }
 
     const defs: Array<{ key: CategoryKey; label: string; title?: string }> = [
-      { key: "todo", label: "待办与草稿" },
-      { key: "matters", label: "脉络事项" },
-      { key: "loom", label: loomCatalog?.legacy ? "脉络事项" : "脉络文档" },
+      { key: "todo", label: t("dr.cat.todoAndDrafts") },
+      { key: "matters", label: t("dr.loomMatters") },
+      { key: "loom", label: loomCatalog?.legacy ? t("dr.loomMatters") : t("dr.loomDocs") },
       ...SPACE_FILE_CATEGORIES.map((cat) => ({
         key: cat.id,
         label: cat.label,
@@ -292,7 +296,7 @@ export function RightContentCatalog({
     ];
 
     return defs.map((d) => ({ ...d, items: buckets[d.key] })).filter((s) => s.items.length > 0);
-  }, [files, lowerQuery, loom2Docs, loom2Actions, loomCatalog]);
+  }, [files, lowerQuery, loom2Docs, loom2Actions, loomCatalog, t]);
 
   const totalCount = useMemo(() => sections.reduce((sum, s) => sum + s.items.length, 0), [sections]);
 
@@ -324,26 +328,29 @@ export function RightContentCatalog({
     return (
       <div className="rft-empty">
         <Layers size={22} />
-        <div>先在左侧打开一个本地项目文件夹，即可按类型查看文档、导图、表格与媒体目录。</div>
+        <div>{t("dr.cat.emptyNoProject")}</div>
       </div>
     );
   }
 
   return (
     <div className="rcat-root">
-      <div className="rp-subtoolbar rcat-toolbar" role="toolbar" aria-label="内容索引工具栏">
-        <span className="vl-capsule-pill vl-capsule-identity rcat-identity" title={projectRoot || "脉络记忆"}>
+      <div className="rp-subtoolbar rcat-toolbar" role="toolbar" aria-label={t("dr.cat.toolbarAria")}>
+        <span
+          className="vl-capsule-pill vl-capsule-identity rcat-identity"
+          title={projectRoot || t("dr.cat.loomMemory")}
+        >
           <Folder size={13} />
           <span className="vl-capsule-title">
-            {projectName || (projectRoot ? projectRoot.split("/").pop() : "内容索引")}
+            {projectName || (projectRoot ? projectRoot.split("/").pop() : t("dr.contentCatalog"))}
           </span>
         </span>
         <div className="vl-capsule-search rcat-search-capsule">
           <Search size={13} className="vl-capsule-search-icon" />
           <input
             className="rcat-search-input"
-            aria-label="筛选内容目录"
-            placeholder="筛选内容目录…"
+            aria-label={t("dr.cat.filterAria")}
+            placeholder={t("dr.cat.filterPlaceholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -354,8 +361,8 @@ export function RightContentCatalog({
             <button
               type="button"
               className="vl-capsule-search-clear"
-              title="清空筛选"
-              aria-label="清空筛选"
+              title={t("dr.cat.clearFilter")}
+              aria-label={t("dr.cat.clearFilter")}
               onClick={() => setQuery("")}
             >
               <X size={12} />
@@ -367,8 +374,8 @@ export function RightContentCatalog({
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={allCollapsed ? "展开全部分类" : "折叠全部分类"}
-              aria-label={allCollapsed ? "展开全部分类" : "折叠全部分类"}
+              title={allCollapsed ? t("dr.cat.expandAll") : t("dr.cat.collapseAll")}
+              aria-label={allCollapsed ? t("dr.cat.expandAll") : t("dr.cat.collapseAll")}
               onClick={toggleAllCategories}
             >
               {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
@@ -377,8 +384,8 @@ export function RightContentCatalog({
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="刷新内容索引"
-            aria-label="刷新内容索引"
+            title={t("dr.cat.refreshCatalog")}
+            aria-label={t("dr.cat.refreshCatalog")}
             onClick={() => void handleRefresh()}
           >
             <RefreshCw size={13} className={loading ? "spin" : undefined} />
@@ -388,18 +395,16 @@ export function RightContentCatalog({
 
       <div className="rcat-scroll">
         {loading && totalCount === 0 ? (
-          <div className="rft-sub-note">正在索引项目内容…</div>
+          <div className="rft-sub-note">{t("dr.cat.indexing")}</div>
         ) : sections.length === 0 ? (
           <div className="rft-empty">
             <Layers size={20} />
             <div>
-              {trimmedQuery
-                ? `未找到匹配「${trimmedQuery}」的内容`
-                : "当前项目暂无可索引内容，可前往「本地文件」新建文档或思维导图。"}
+              {trimmedQuery ? t("dr.cat.noMatch", { query: trimmedQuery }) : t("dr.cat.emptyIndexed")}
             </div>
             {!trimmedQuery && onOpenFileTree && (
               <button type="button" className="btn-ghost" onClick={onOpenFileTree}>
-                打开本地文件树
+                {t("dr.cat.openFileTree")}
               </button>
             )}
           </div>
@@ -483,7 +488,7 @@ export function RightContentCatalog({
                                   <button
                                     type="button"
                                     className="icon-btn-xs"
-                                    title="引用到当前对话 (@文件)"
+                                    title={t("dr.cat.attachToChat")}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       const fe = item.fileEntry!;
@@ -502,7 +507,7 @@ export function RightContentCatalog({
                                 <button
                                   type="button"
                                   className="icon-btn-xs"
-                                  title="在访达中显示"
+                                  title={t("dr.cat.revealInFinder")}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     void window.veloom.files.revealInFinder(

@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import { accessibleLibrary, accessibleMatters, safeCaption } from "../../../shared/src/LibraryAccess.js";
 import type { AppNavTab } from "./AppTypes.js";
@@ -187,14 +188,25 @@ export function loadRecentPaletteItems(state?: PaletteState | null): RecentPalet
           ? [
               {
                 ...item,
-                title: safeCaption(found.title, isDoc ? "敏感文档" : "敏感事项"),
-                subtitle: isDoc ? "脉络文档" : "脉络事项",
+                title: safeCaption(
+                  found.title,
+                  isDoc ? t("sf.session.sensitiveDoc") : t("sf.session.sensitiveMatter")
+                ),
+                subtitle: isDoc ? t("sf.session.loomDoc") : t("sf.session.loomMatter"),
               },
             ]
           : [];
       }
       const doc = state?.documents.find((d) => d.id === item.targetId && d.status === "current");
-      return doc ? [{ ...item, title: safeCaption(doc.title, "查看判断"), subtitle: "脉络 · 事项" }] : [];
+      return doc
+        ? [
+            {
+              ...item,
+              title: safeCaption(doc.title, t("sf.session.viewJudgment")),
+              subtitle: t("sf.session.loomMatterSubtitle"),
+            },
+          ]
+        : [];
     }
     if (item.kind === "todo") {
       const task = state?.actions.find(
@@ -207,8 +219,8 @@ export function loadRecentPaletteItems(state?: PaletteState | null): RecentPalet
         ? [
             {
               ...item,
-              title: safeCaption(task.title, "敏感待办"),
-              subtitle: task.origin === "user" ? "自建待办" : "待办事项",
+              title: safeCaption(task.title, t("sf.session.sensitiveTodo")),
+              subtitle: task.origin === "user" ? t("sf.session.userTodo") : t("sf.session.todoSubtitle"),
             },
           ]
         : [];

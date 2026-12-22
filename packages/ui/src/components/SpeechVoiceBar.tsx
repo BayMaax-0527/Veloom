@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { ArrowRight, Check, Loader2, Mic, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { SPEECH_WAVE_BAR_COUNT, type SpeechRecorderController } from "./UseSpeechRecorder.js";
 
 export function formatSpeechBytes(bytes: number): string {
@@ -23,11 +24,16 @@ export function SpeechMicButton({
   withLabel = false,
   className = "",
 }: SpeechMicButtonProps) {
+  const { t } = useT();
   if (!speech.available) return null;
   const isRecording = speech.phase === "recording";
   const isBusy = speech.phase === "starting" || speech.phase === "finalizing";
 
-  const title = isRecording ? "点击完成语音输入" : isBusy ? "正在处理语音…" : "语音输入（自动转文字）";
+  const title = isRecording
+    ? t("cm.voice.clickFinish")
+    : isBusy
+      ? t("cm.voice.processing")
+      : t("cm.voice.inputTitle");
 
   return (
     <button
@@ -44,7 +50,15 @@ export function SpeechMicButton({
       ) : (
         <Mic size={compact ? 14 : 15} strokeWidth={1.9} />
       )}
-      {withLabel && <span>{isRecording ? "完成说话" : isBusy ? "转写中…" : "语音"}</span>}
+      {withLabel && (
+        <span>
+          {isRecording
+            ? t("cm.voice.finishSpeaking")
+            : isBusy
+              ? t("cm.voice.transcribing")
+              : t("cm.voice.voiceLabel")}
+        </span>
+      )}
     </button>
   );
 }
@@ -56,6 +70,7 @@ export interface SpeechVoiceCapsuleProps {
 }
 
 export function SpeechVoiceCapsule({ speech, size = "default", className = "" }: SpeechVoiceCapsuleProps) {
+  const { t } = useT();
   const micClipId = useId();
   const isRecording = speech.phase === "recording";
   const isFinalizing = speech.phase === "finalizing";
@@ -72,7 +87,7 @@ export function SpeechVoiceCapsule({ speech, size = "default", className = "" }:
       className={`vl-speech-capsule${size !== "default" ? ` is-${size}` : ""}${isFinalizing ? " is-finalizing" : ""}${className ? ` ${className}` : ""}`}
       role="status"
       aria-live="polite"
-      aria-label={isFinalizing ? "正在完成语音转写" : "语音输入中"}
+      aria-label={isFinalizing ? t("cm.voice.finalizingAria") : t("cm.voice.recordingAria")}
     >
       <span className="vl-speech-capsule-mic" aria-hidden="true">
         <svg width={micSize} height={micSize} viewBox="0 0 24 24" fill="none">
@@ -138,8 +153,8 @@ export function SpeechVoiceCapsule({ speech, size = "default", className = "" }:
         <button
           type="button"
           className="vl-speech-capsule-btn is-cancel"
-          title="取消语音输入 (Esc)"
-          aria-label="取消语音输入"
+          title={t("cm.voice.cancelTitle")}
+          aria-label={t("cm.voice.cancelAria")}
           disabled={isFinalizing}
           onClick={() => void speech.cancel()}
         >
@@ -148,8 +163,8 @@ export function SpeechVoiceCapsule({ speech, size = "default", className = "" }:
         <button
           type="button"
           className="vl-speech-capsule-btn is-confirm"
-          title="完成语音输入（停顿 5 秒自动完成）"
-          aria-label="完成语音输入"
+          title={t("cm.voice.confirmTitle")}
+          aria-label={t("cm.voice.confirmAria")}
           disabled={isFinalizing}
           onClick={() => void speech.stop()}
         >
@@ -171,6 +186,7 @@ export interface SpeechInlineOverlaysProps {
 }
 
 export function SpeechInlineOverlays({ speech, compact = false, onOpenSettings }: SpeechInlineOverlaysProps) {
+  const { t } = useT();
   const showSetupNotice = speech.needsInstallPrompt || speech.installing;
 
   if (!showSetupNotice && !speech.error) {
@@ -197,19 +213,19 @@ export function SpeechInlineOverlays({ speech, compact = false, onOpenSettings }
           )}
           <span className="vl-speech-notice-text">
             {speech.installing && speech.installProgress
-              ? `离线语音包下载中（${speech.installProgress.percent}%）`
-              : "语音输入尚未就绪，前往设置开启本地离线包或云端转写"}
+              ? t("cm.voice.downloadingPack", { percent: speech.installProgress.percent })
+              : t("cm.voice.notReadyHint")}
           </span>
           <button type="button" className="vl-speech-notice-link" onClick={handleOpenSettings}>
-            <span>{speech.installing ? "查看进度" : "前往语音设置"}</span>
+            <span>{speech.installing ? t("cm.voice.viewProgress") : t("cm.voice.openVoiceSettings")}</span>
             <ArrowRight size={12} />
           </button>
           {!speech.installing && (
             <button
               type="button"
               className="vl-speech-install-close"
-              data-tooltip="关闭提醒"
-              aria-label="关闭提醒"
+              data-tooltip={t("cm.voice.dismissNotice")}
+              aria-label={t("cm.voice.dismissNotice")}
               onClick={speech.dismissInstallPrompt}
             >
               <X size={12} />
@@ -224,8 +240,8 @@ export function SpeechInlineOverlays({ speech, compact = false, onOpenSettings }
           <button
             type="button"
             className="vl-speech-install-close"
-            data-tooltip="关闭错误提示"
-            aria-label="关闭错误提示"
+            data-tooltip={t("cm.voice.dismissError")}
+            aria-label={t("cm.voice.dismissError")}
             onClick={speech.clearError}
           >
             <X size={12} />

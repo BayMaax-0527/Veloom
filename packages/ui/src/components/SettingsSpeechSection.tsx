@@ -1,3 +1,4 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -25,6 +26,7 @@ import type {
   SpeechRuntimeStatus,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsSpeechSectionProps {
@@ -35,12 +37,16 @@ interface SettingsSpeechSectionProps {
   onNotice?: (message: string | null) => void;
 }
 
-const LANGUAGE_OPTIONS: ReadonlyArray<{ value: SpeechLanguage; label: string }> = [
-  { value: "auto", label: "自动检测（中英混合）" },
-  { value: "zh", label: "中文（普通话）" },
+const LANGUAGE_OPTIONS: ReadonlyArray<{
+  value: SpeechLanguage;
+  label?: string;
+  labelKey?: I18nKey;
+}> = [
+  { value: "auto", labelKey: "sp.speech.langAuto" },
+  { value: "zh", labelKey: "sp.speech.langZh" },
   { value: "en", label: "English" },
-  { value: "yue", label: "粤语" },
-  { value: "ja", label: "日本語" },
+  { value: "yue", labelKey: "sp.speech.langYue" },
+  { value: "ja", labelKey: "sp.speech.langJa" },
   { value: "ko", label: "한국어" },
 ];
 
@@ -51,6 +57,7 @@ export function SettingsSpeechSection({
   onOpenApiProviders,
   onNotice,
 }: SettingsSpeechSectionProps) {
+  const { t } = useT();
   const speechPref = preferences.speech ?? {
     engine: "local_sensevoice" as SpeechEngineMode,
     downloadSource: "auto" as SpeechDownloadSource,
@@ -177,7 +184,7 @@ export function SettingsSpeechSection({
         if (isStale()) return;
         setMicPermission(perm.status);
         if (!perm.granted) {
-          setMicTestError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
+          setMicTestError(t("sp.speech.micPermDeniedErr"));
           return;
         }
       }
@@ -265,7 +272,7 @@ export function SettingsSpeechSection({
       if (createdCtx) void createdCtx.close().catch(() => {});
       stopMicTest();
       if (micTestMountedRef.current) {
-        setMicTestError(err instanceof Error ? err.message : "无法打开麦克风设备");
+        setMicTestError(err instanceof Error ? err.message : t("sp.speech.micOpenFailed"));
       }
     }
   }
@@ -275,7 +282,7 @@ export function SettingsSpeechSection({
       await onUpdatePreferences({ speech: patch });
       void loadStatus();
     } catch (err) {
-      onNotice?.(formatIpcError(err, "保存语音设置失败"));
+      onNotice?.(formatIpcError(err, t("sp.speech.saveFailed")));
     }
   }
 
@@ -287,15 +294,15 @@ export function SettingsSpeechSection({
       if (res.status) setStatus(res.status);
       if (res.ok) {
         setProgress(null);
-        onNotice?.("官方离线语音包已下载并校验完成");
+        onNotice?.(t("sp.speech.installSuccess"));
       } else if (res.canceled) {
         setProgress(null);
-        onNotice?.("已取消语音包下载");
+        onNotice?.(t("sp.speech.installCanceled"));
       } else {
-        onNotice?.(res.error || "离线语音包下载失败");
+        onNotice?.(res.error || t("sp.speech.installFailed"));
       }
     } catch (err) {
-      onNotice?.(formatIpcError(err, "离线语音包下载失败"));
+      onNotice?.(formatIpcError(err, t("sp.speech.installFailed")));
     } finally {
       setBusyAction(null);
     }
@@ -309,12 +316,12 @@ export function SettingsSpeechSection({
       if (res.status) setStatus(res.status);
       setProgress(null);
       if (res.ok) {
-        onNotice?.("已卸载离线语音包并释放本地磁盘空间");
+        onNotice?.(t("sp.speech.uninstallSuccess"));
       } else {
-        onNotice?.(res.error || "卸载失败");
+        onNotice?.(res.error || t("sp.speech.uninstallFailed"));
       }
     } catch (err) {
-      onNotice?.(formatIpcError(err, "卸载失败"));
+      onNotice?.(formatIpcError(err, t("sp.speech.uninstallFailed")));
     } finally {
       setBusyAction(null);
     }
@@ -327,23 +334,25 @@ export function SettingsSpeechSection({
     progress?.state === "verifying";
 
   const isInstalled = status?.state === "ready";
+  const cloudProfiles = status?.cloudProfiles ?? [];
+  const speechSources = status?.sources ?? [];
   const selectedCloudProfile =
-    status?.cloudProfiles.find((p) => p.id === speechPref.cloudProfileId) ?? status?.cloudProfiles[0] ?? null;
+    cloudProfiles.find((p) => p.id === speechPref.cloudProfileId) ?? cloudProfiles[0] ?? null;
 
   const permLabel =
     micPermission === "granted"
-      ? "已授权"
+      ? t("sp.common.granted")
       : micPermission === "denied" || micPermission === "restricted"
-        ? "未授权（需在系统设置中开启）"
-        : "首次录音时请求";
+        ? t("sp.speech.permDenied")
+        : t("sp.speech.permOnFirstRecord");
 
   const speechContent = (
     <section className="vl-settings-section">
       <header>
-        <h3>{embedded ? "语音输入" : "识别引擎与麦克风"}</h3>
+        <h3>{embedded ? t("sp.speech.titleVoiceInput") : t("sp.speech.titleEngineAndMic")}</h3>
         {speechPref.engine === "cloud_api" && onOpenApiProviders && (
           <button type="button" className="vl-modal-text-btn" onClick={onOpenApiProviders}>
-            <span>前往模型与用量</span>
+            <span>{t("sp.speech.goToProviders")}</span>
             <ArrowUpRight size={12} />
           </button>
         )}
@@ -351,14 +360,14 @@ export function SettingsSpeechSection({
       <div className="vl-settings-list">
         <div className="vl-settings-row">
           <div>
-            <div className="vl-setting-label">转写模式</div>
+            <div className="vl-setting-label">{t("sp.speech.modeLabel")}</div>
             <p>
               {speechPref.engine === "local_sensevoice"
-                ? "SenseVoiceSmall 本机离线识别，语音数据不离机"
-                : "免下载本地模型，直接复用已配置的 OpenAI / Gemini API 进行云端转写"}
+                ? t("sp.speech.modeLocalDesc")
+                : t("sp.speech.modeCloudDesc")}
             </p>
           </div>
-          <div className="vl-segmented" role="tablist" aria-label="语音转写模式">
+          <div className="vl-segmented" role="tablist" aria-label={t("sp.speech.modeTabsAria")}>
             <button
               type="button"
               role="tab"
@@ -367,7 +376,7 @@ export function SettingsSpeechSection({
               onClick={() => void patchSpeech({ engine: "local_sensevoice" })}
             >
               <Cpu size={13} />
-              <span>本地离线</span>
+              <span>{t("sp.speech.modeLocal")}</span>
             </button>
             <button
               type="button"
@@ -377,7 +386,7 @@ export function SettingsSpeechSection({
               onClick={() => void patchSpeech({ engine: "cloud_api" })}
             >
               <Cloud size={13} />
-              <span>云端直连</span>
+              <span>{t("sp.speech.modeCloud")}</span>
             </button>
           </div>
         </div>
@@ -387,20 +396,24 @@ export function SettingsSpeechSection({
             <div className="vl-settings-row">
               <div className="vl-settings-flex-fill">
                 <div className="vl-setting-label vl-settings-inline-row">
-                  <span>离线语音包状态</span>
+                  <span>{t("sp.speech.packStatusLabel")}</span>
                   {isInstalled && (
                     <span className="vl-speech-badge is-ready">
                       <CheckCircle2 size={11} />
-                      已就绪 · {formatSpeechBytes(status.installedBytes)}
+                      {t("common.ready")} · {formatSpeechBytes(status.installedBytes)}
                     </span>
                   )}
                 </div>
                 <p>
                   {status?.platformSupported === false
-                    ? `当前平台（${status.platformLabel}）暂不支持官方预编译离线运行时，请切换为云端直连模式`
+                    ? t("sp.speech.platformUnsupported", { platform: status.platformLabel })
                     : isInstalled
-                      ? `已安装至本机数据目录（${status.activeSourceLabel || "官方源校验通过"}），不占用应用安装包体积`
-                      : `尚未下载 · 预计下载约 ${formatSpeechBytes(status?.expectedTotalBytes ?? 255 * 1024 * 1024)}（按需下载并校验哈希）`}
+                      ? t("sp.speech.installedDesc", {
+                          source: status.activeSourceLabel || t("sp.speech.officialVerified"),
+                        })
+                      : t("sp.speech.notDownloadedDesc", {
+                          size: formatSpeechBytes(status?.expectedTotalBytes ?? 255 * 1024 * 1024),
+                        })}
                 </p>
 
                 {isDownloading && progress && (
@@ -433,7 +446,7 @@ export function SettingsSpeechSection({
                     onClick={() => void window.veloom.speech.cancelInstall()}
                   >
                     <X size={13} />
-                    <span>取消下载</span>
+                    <span>{t("sp.common.cancelDownload")}</span>
                   </button>
                 ) : isInstalled ? (
                   <button
@@ -447,7 +460,7 @@ export function SettingsSpeechSection({
                     ) : (
                       <Trash2 size={12} />
                     )}
-                    <span>卸载</span>
+                    <span>{t("sp.speech.uninstall")}</span>
                   </button>
                 ) : (
                   <button
@@ -457,7 +470,7 @@ export function SettingsSpeechSection({
                     onClick={() => void handleInstall()}
                   >
                     <Download size={13} />
-                    <span>下载安装</span>
+                    <span>{t("sp.speech.downloadInstall")}</span>
                   </button>
                 )}
               </div>
@@ -466,15 +479,19 @@ export function SettingsSpeechSection({
             <details className="vl-settings-disclosure">
               <summary>
                 <div className="vl-disclosure-summary-copy">
-                  <span className="vl-setting-label">下载源与组件校验清单</span>
+                  <span className="vl-setting-label">{t("sp.speech.sourceDisclosureLabel")}</span>
                   <span className="vl-disclosure-summary-sub">
-                    当前源：
-                    {speechPref.downloadSource === "official"
-                      ? "官方直连"
-                      : speechPref.downloadSource === "mirror"
-                        ? "国内镜像"
-                        : "自动择优"}
-                    {status && status.sources.length > 0 ? ` · ${status.sources.length} 个官方组件` : ""}
+                    {t("sp.speech.currentSource", {
+                      source:
+                        speechPref.downloadSource === "official"
+                          ? t("sp.speech.sourceOfficial")
+                          : speechPref.downloadSource === "mirror"
+                            ? t("sp.speech.sourceMirror")
+                            : t("sp.speech.sourceAuto"),
+                    })}
+                    {speechSources.length > 0
+                      ? ` · ${t("sp.speech.sourceComponentsCount", { count: speechSources.length })}`
+                      : ""}
                   </span>
                 </div>
                 <ChevronRight size={14} />
@@ -482,15 +499,19 @@ export function SettingsSpeechSection({
               <div className="vl-disclosure-body vl-disclosure-stack">
                 <div className="vl-settings-row vl-settings-row-flush">
                   <div>
-                    <div className="vl-setting-label">官方下载源</div>
-                    <p>全部组件校验官方 SHA-512 / SHA-256 摘要，不通过立即中止</p>
+                    <div className="vl-setting-label">{t("sp.speech.officialDownloadSource")}</div>
+                    <p>{t("sp.speech.checksumDesc")}</p>
                   </div>
-                  <div className="vl-segmented" role="tablist" aria-label="官方下载源">
+                  <div
+                    className="vl-segmented"
+                    role="tablist"
+                    aria-label={t("sp.speech.officialDownloadSource")}
+                  >
                     {(
                       [
-                        { id: "auto", label: "自动择优" },
-                        { id: "official", label: "官方直连" },
-                        { id: "mirror", label: "国内镜像" },
+                        { id: "auto", labelKey: "sp.speech.sourceAuto" },
+                        { id: "official", labelKey: "sp.speech.sourceOfficial" },
+                        { id: "mirror", labelKey: "sp.speech.sourceMirror" },
                       ] as const
                     ).map((item) => (
                       <button
@@ -502,14 +523,14 @@ export function SettingsSpeechSection({
                         disabled={isDownloading}
                         onClick={() => void patchSpeech({ downloadSource: item.id })}
                       >
-                        <span>{item.label}</span>
+                        <span>{t(item.labelKey)}</span>
                       </button>
                     ))}
                   </div>
                 </div>
-                {status && status.sources.length > 0 && (
-                  <div className="vl-speech-manifest-list" aria-label="官方组件来源清单">
-                    {status.sources.map((src) => (
+                {speechSources.length > 0 && (
+                  <div className="vl-speech-manifest-list" aria-label={t("sp.speech.manifestListAria")}>
+                    {speechSources.map((src) => (
                       <div className="vl-speech-manifest-item" key={src.id}>
                         <div className="vl-speech-manifest-info">
                           <span className="vl-speech-manifest-name">
@@ -525,7 +546,9 @@ export function SettingsSpeechSection({
                             {src.integrityType}
                           </span>
                           <span className="vl-speech-badge">{formatSpeechBytes(src.approxBytes)}</span>
-                          {src.installed && <span className="vl-speech-badge is-ready">已安装</span>}
+                          {src.installed && (
+                            <span className="vl-speech-badge is-ready">{t("sp.speech.installed")}</span>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -538,41 +561,41 @@ export function SettingsSpeechSection({
           <>
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">复用云端转写通道</div>
+                <div className="vl-setting-label">{t("sp.speech.cloudChannelLabel")}</div>
                 <p>
-                  {status && status.cloudProfiles.length > 0
-                    ? "复用你在「模型与用量 → 直连 API」中已启用的 OpenAI / Gemini 密钥"
-                    : "尚未检测到可用的 OpenAI 或 Gemini API 配置，请先在「模型与用量」添加"}
+                  {cloudProfiles.length > 0
+                    ? t("sp.speech.cloudChannelDesc")
+                    : t("sp.speech.cloudChannelEmptyDesc")}
                 </p>
               </div>
               <select
                 className="vl-settings-select"
-                aria-label="云端语音 API 配置"
-                disabled={!status || status.cloudProfiles.length === 0}
+                aria-label={t("sp.speech.cloudProfileAria")}
+                disabled={cloudProfiles.length === 0}
                 value={selectedCloudProfile?.id ?? ""}
                 onChange={(e) => void patchSpeech({ cloudProfileId: e.target.value || null })}
               >
-                {status && status.cloudProfiles.length > 0 ? (
-                  status.cloudProfiles.map((p) => (
+                {cloudProfiles.length > 0 ? (
+                  cloudProfiles.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.protocol === "openai" ? "OpenAI" : "Gemini"})
                     </option>
                   ))
                 ) : (
-                  <option value="">暂无可用配置</option>
+                  <option value="">{t("sp.speech.noCloudProfile")}</option>
                 )}
               </select>
             </div>
 
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">转写模型（可选）</div>
-                <p>留空则使用默认模型（OpenAI 默认 whisper-1，Gemini 默认当前配置模型）</p>
+                <div className="vl-setting-label">{t("sp.speech.cloudModelLabel")}</div>
+                <p>{t("sp.speech.cloudModelDesc")}</p>
               </div>
               <input
                 type="text"
                 className="vl-speech-input-pill"
-                aria-label="云端转写模型"
+                aria-label={t("sp.speech.cloudModelAria")}
                 placeholder={selectedCloudProfile?.defaultModel || "whisper-1 / gemini-2.5-flash"}
                 value={cloudModelDraft}
                 onChange={(e) => setCloudModelDraft(e.target.value)}
@@ -594,18 +617,18 @@ export function SettingsSpeechSection({
 
         <div className="vl-settings-row">
           <div>
-            <div className="vl-setting-label">识别语言</div>
-            <p>默认自动识别中英混说，也可锁定单一语种</p>
+            <div className="vl-setting-label">{t("sp.speech.languageLabel")}</div>
+            <p>{t("sp.speech.languageDesc")}</p>
           </div>
           <select
             className="vl-settings-select"
-            aria-label="语音识别语言"
+            aria-label={t("sp.speech.languageAria")}
             value={speechPref.language}
             onChange={(e) => void patchSpeech({ language: e.target.value as SpeechLanguage })}
           >
             {LANGUAGE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label}
+                {opt.labelKey ? t(opt.labelKey) : opt.label}
               </option>
             ))}
           </select>
@@ -613,13 +636,15 @@ export function SettingsSpeechSection({
 
         <div className="vl-settings-row">
           <div className="vl-settings-flex-fill">
-            <div className="vl-setting-label">麦克风与电平测试</div>
+            <div className="vl-setting-label">{t("sp.speech.micTestLabel")}</div>
             <p>
               {micTestError ||
-                (testingMic ? "请对着麦克风说话，观察下方实时音量条" : `系统麦克风权限：${permLabel}`)}
+                (testingMic
+                  ? t("sp.speech.micSpeakHint")
+                  : t("sp.speech.micPermStatus", { status: permLabel }))}
             </p>
             {testingMic && (
-              <div className="vl-speech-mic-meter-wrap" aria-label="麦克风实时音量">
+              <div className="vl-speech-mic-meter-wrap" aria-label={t("sp.speech.micLevelAria")}>
                 <Volume2 size={13} className="vl-settings-muted-icon" />
                 <div className="vl-speech-mic-meter-track">
                   <div ref={meterFillRef} className="vl-speech-mic-meter-fill" />
@@ -630,22 +655,22 @@ export function SettingsSpeechSection({
           <div className="vl-settings-inline-actions">
             <select
               className="vl-settings-select"
-              aria-label="麦克风输入设备"
+              aria-label={t("sp.speech.micDeviceAria")}
               value={speechPref.inputDeviceId ?? ""}
               onChange={(e) => void patchSpeech({ inputDeviceId: e.target.value || null })}
             >
-              <option value="">跟随系统默认麦克风</option>
+              <option value="">{t("sp.speech.micSystemDefault")}</option>
               {devices.map((dev, idx) => (
                 <option key={dev.deviceId || idx} value={dev.deviceId}>
-                  {dev.label || `麦克风 ${idx + 1}`}
+                  {dev.label || t("sp.speech.micFallback", { index: idx + 1 })}
                 </option>
               ))}
             </select>
             <button
               type="button"
               className="vl-modal-pill-btn is-icon"
-              data-tooltip="刷新麦克风列表"
-              aria-label="刷新麦克风列表"
+              data-tooltip={t("sp.speech.refreshMics")}
+              aria-label={t("sp.speech.refreshMics")}
               onClick={() => void loadMicInfo(false)}
             >
               <RefreshCw size={13} />
@@ -656,7 +681,7 @@ export function SettingsSpeechSection({
               onClick={() => void handleStartMicTest()}
             >
               <Mic size={13} />
-              <span>{testingMic ? "停止" : "测试"}</span>
+              <span>{testingMic ? t("common.stop") : t("sp.speech.test")}</span>
             </button>
           </div>
         </div>
@@ -669,7 +694,7 @@ export function SettingsSpeechSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>语音输入</h2>
+        <h2>{t("sp.speech.titleVoiceInput")}</h2>
       </header>
       {speechContent}
     </div>

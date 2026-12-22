@@ -1,3 +1,4 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
@@ -10,6 +11,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { movedPath, publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
@@ -117,6 +119,7 @@ export function RightWorkbenchPane({
   onOpenInSpace,
   onOpenGlobalSearch,
 }: RightWorkbenchPaneProps) {
+  const { t: tr } = useT();
   const [tabs, setTabs] = useState<RightTabItem[]>(
     () =>
       initialState?.tabs
@@ -193,7 +196,7 @@ export function RightWorkbenchPane({
       if (replaceGuideId) setTabs((prev) => prev.filter((t) => t.id !== replaceGuideId));
       return;
     }
-    const catTab: RightTabItem = { id: "catalog", kind: "catalog", title: "内容索引" };
+    const catTab: RightTabItem = { id: "catalog", kind: "catalog", title: translate("dr.contentCatalog") };
     setTabs((prev) => {
       if (prev.some((t) => t.kind === "catalog")) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
@@ -210,7 +213,7 @@ export function RightWorkbenchPane({
       if (replaceGuideId) setTabs((prev) => prev.filter((t) => t.id !== replaceGuideId));
       return;
     }
-    const filesTab: RightTabItem = { id: "files", kind: "files", title: "本地文件" };
+    const filesTab: RightTabItem = { id: "files", kind: "files", title: translate("dr.localFiles") };
     setTabs((prev) => {
       if (prev.some((t) => t.kind === "files")) {
         return replaceGuideId ? prev.filter((t) => t.id !== replaceGuideId) : prev;
@@ -226,7 +229,7 @@ export function RightWorkbenchPane({
     const changesTab: RightTabItem = {
       id: "changes",
       kind: "changes",
-      title: "变更审阅",
+      title: translate("dr.pane.changesReview"),
       initialSubTab: subTab,
       subTabSeq: 1,
     };
@@ -246,7 +249,7 @@ export function RightWorkbenchPane({
 
   const openTerminalTab = useCallback((replaceGuideId?: string) => {
     const id = `terminal:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-    const tab: RightTabItem = { id, kind: "terminal", title: "内置终端" };
+    const tab: RightTabItem = { id, kind: "terminal", title: translate("dr.pane.terminal") };
     setTabs((prev) => {
       if (replaceGuideId) return prev.map((t) => (t.id === replaceGuideId ? tab : t));
       return [...prev, tab];
@@ -378,14 +381,14 @@ export function RightWorkbenchPane({
     const title =
       requestedArtifact.title ||
       (requestedArtifact.lang === "veloom-ui"
-        ? "交互面板"
+        ? translate("dr.pane.artUi")
         : requestedArtifact.lang === "veloom-app"
-          ? "离线应用"
+          ? translate("dr.pane.artApp")
           : requestedArtifact.lang === "veloom-chart"
-            ? "图表预览"
+            ? translate("dr.pane.artChart")
             : requestedArtifact.lang === "svg"
-              ? "SVG 预览"
-              : "HTML 原型预览");
+              ? translate("dr.pane.artSvg")
+              : translate("dr.pane.artHtml"));
     const nextTab: RightTabItem = {
       id,
       kind: "artifact",
@@ -436,9 +439,9 @@ export function RightWorkbenchPane({
     ) {
       if (!(await flushAllAutoSaves("workbench"))) {
         const discard = await confirmAction({
-          title: "标签页自动保存失败",
-          description: "是否放弃当前标签页未保存的修改并关闭？",
-          confirmLabel: "放弃并关闭",
+          title: tr("dr.pane.autosaveFailTitle"),
+          description: tr("dr.pane.autosaveFailDesc"),
+          confirmLabel: tr("dr.pane.discardAndClose"),
           tone: "danger",
         });
         if (!discard) return;
@@ -542,10 +545,13 @@ export function RightWorkbenchPane({
     if (!projectRoot) return;
     const res = await window.veloom.files.applyDraft(draft.draftId, projectRoot);
     if (!res.ok) {
-      pushFloatingToast(res.error || "采纳草稿失败", { scope: "right", tone: "error" });
+      pushFloatingToast(res.error || tr("dr.pane.applyDraftFailed"), { scope: "right", tone: "error" });
       return;
     }
-    pushFloatingToast(`已采纳修订并写回：${draft.targetId}`, { scope: "right", tone: "success" });
+    pushFloatingToast(tr("dr.pane.applyDraftOk", { target: draft.targetId }), {
+      scope: "right",
+      tone: "success",
+    });
     await onRefreshDrafts();
     if (draft.filePath && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
       openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
@@ -559,36 +565,39 @@ export function RightWorkbenchPane({
       pushFloatingToast(res.error, { scope: "right", tone: "error" });
       return;
     }
-    pushFloatingToast("已拒绝该修订草稿", { scope: "right" });
+    pushFloatingToast(tr("dr.pane.rejectDraftOk"), { scope: "right" });
     await onRefreshDrafts();
   }
 
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
   // Cached project tabs are navigation hints. Never re-expose an old title after a scope change.
   const visibleTabs = tabs.map((tab) => {
-    if (tab.kind === "loom_note") return { ...tab, title: "旧版引用已停用" };
+    if (tab.kind === "catalog") return { ...tab, title: tr("dr.contentCatalog") };
+    if (tab.kind === "files") return { ...tab, title: tr("dr.localFiles") };
+    if (tab.kind === "changes") return { ...tab, title: tr("dr.pane.changesReview") };
+    if (tab.kind === "loom_note") return { ...tab, title: tr("dr.pane.legacyDisabled") };
     if (tab.kind === "loom2_doc") {
       const doc = loomCatalog?.library.get(tab.docId);
       const matter = loomCatalog?.matters.get(tab.docId);
       const title =
         loomCatalog?.contexts.get(tab.docId)?.title ||
         loom2Docs.find((d) => d.docId === tab.docId)?.title ||
-        "脉络详情";
+        tr("dr.loomDetail");
       return {
         ...tab,
         title: doc
           ? libraryTitle(doc)
           : matter
-            ? safeCaption(matter.title, "敏感事项")
-            : matterCaption(safeCaption(title, "脉络详情")),
+            ? safeCaption(matter.title, tr("dr.sensitiveMatter"))
+            : matterCaption(safeCaption(title, tr("dr.loomDetail"))),
       };
     }
     if (tab.kind === "loom2_action")
       return {
         ...tab,
         title: safeCaption(
-          loom2Actions.find((a) => a.actionId === tab.actionId)?.title || "待办",
-          "敏感待办"
+          loom2Actions.find((a) => a.actionId === tab.actionId)?.title || tr("nav.todo"),
+          tr("titlebar.bcTodoSensitive")
         ).slice(0, 32),
       };
     return tab;
@@ -642,14 +651,14 @@ export function RightWorkbenchPane({
             <div className="rp-draft-strip" role="status">
               <span className="rp-draft-strip-text">
                 <FileDiff size={13} />
-                <span>有 {externalDrafts.length} 条待审 AI 修订草稿</span>
+                <span>{tr("dr.pane.externalDrafts", { count: externalDrafts.length })}</span>
               </span>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
                 onClick={() => openOrFocusChanges("drafts")}
               >
-                <span>集中审阅</span>
+                <span>{tr("dr.pane.reviewAll")}</span>
               </button>
             </div>
           )}

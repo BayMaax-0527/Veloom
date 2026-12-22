@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronRight, FolderOpen, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 export interface InlineAiRewritePopoverProps {
   label?: string;
@@ -22,11 +23,11 @@ export interface InlineAiRewritePopoverProps {
  * [FolderOpen source popover] [borderless input] [circular ArrowUp send] [ChevronRight collapse]
  */
 export function InlineAiRewritePopover({
-  label = "AI 改写",
+  label,
   source,
   scope,
   excerpt,
-  placeholder = "告诉 AI 怎么改…",
+  placeholder,
   disabled = false,
   requesting = false,
   initialValue = "",
@@ -35,6 +36,9 @@ export function InlineAiRewritePopover({
   className,
   style,
 }: InlineAiRewritePopoverProps) {
+  const { t } = useT();
+  const resolvedLabel = label ?? t("sf.rewrite.defaultLabel");
+  const resolvedPlaceholder = placeholder ?? t("sf.rewrite.defaultPlaceholder");
   const [instruction, setInstruction] = useState(initialValue);
   const [sourceOpen, setSourceOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -77,7 +81,7 @@ export function InlineAiRewritePopover({
       className={`vl-inline-rewrite-popover${className ? ` ${className}` : ""}`}
       style={style}
       role="dialog"
-      aria-label={label}
+      aria-label={resolvedLabel}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
@@ -94,8 +98,8 @@ export function InlineAiRewritePopover({
           <button
             type="button"
             className={`vl-inline-rewrite-btn${sourceOpen ? " is-active" : ""}`}
-            title="引用来源"
-            aria-label="引用来源"
+            title={t("sf.rewrite.source")}
+            aria-label={t("sf.rewrite.source")}
             aria-haspopup="menu"
             aria-expanded={sourceOpen}
             onClick={() => setSourceOpen((v) => !v)}
@@ -103,8 +107,8 @@ export function InlineAiRewritePopover({
             <FolderOpen size={15} aria-hidden="true" />
           </button>
           {sourceOpen && (
-            <div className="vl-inline-rewrite-source-menu" role="menu" aria-label="引用来源">
-              <div className="vl-inline-rewrite-source-head">引用来源</div>
+            <div className="vl-inline-rewrite-source-menu" role="menu" aria-label={t("sf.rewrite.source")}>
+              <div className="vl-inline-rewrite-source-head">{t("sf.rewrite.source")}</div>
               <div className="vl-inline-rewrite-source-meta">{source}</div>
               <div className="vl-inline-rewrite-source-scope">{scope}</div>
               {displayExcerpt && <div className="vl-inline-rewrite-source-excerpt">{displayExcerpt}</div>}
@@ -119,7 +123,7 @@ export function InlineAiRewritePopover({
                 }}
               >
                 <X size={13} />
-                <span>清除引用</span>
+                <span>{t("sf.rewrite.clearSource")}</span>
               </button>
             </div>
           )}
@@ -129,8 +133,8 @@ export function InlineAiRewritePopover({
           ref={inputRef}
           type="text"
           className="vl-inline-rewrite-field"
-          aria-label="改写要求"
-          placeholder={placeholder}
+          aria-label={t("sf.rewrite.instructionAria")}
+          placeholder={resolvedPlaceholder}
           value={instruction}
           readOnly={requesting}
           onChange={(e) => setInstruction(e.target.value)}
@@ -139,8 +143,8 @@ export function InlineAiRewritePopover({
         <button
           type="submit"
           className="vl-inline-rewrite-btn vl-inline-rewrite-send"
-          title="发送改写要求 (Enter)"
-          aria-label="发送改写要求"
+          title={t("sf.rewrite.sendTitle")}
+          aria-label={t("sf.rewrite.sendAria")}
           disabled={!canSend}
         >
           <ArrowUp size={15} strokeWidth={2.2} aria-hidden="true" />
@@ -148,9 +152,9 @@ export function InlineAiRewritePopover({
 
         <button
           type="button"
-          className="vl-inline-rewrite-btn vl-inline-rewrite-collapse"
-          title="收起改写框 (Esc)"
-          aria-label="收起改写框"
+          className="vl-inline-rewrite-btn"
+          title={t("sf.rewrite.collapseTitle")}
+          aria-label={t("sf.rewrite.collapseAria")}
           onClick={onDismiss}
         >
           <ChevronRight size={15} aria-hidden="true" />

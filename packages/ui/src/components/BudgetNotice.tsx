@@ -1,4 +1,5 @@
-import { type BudgetStatusSnapshot, t as translate } from "@veloom/shared";
+import type { BudgetStatusSnapshot } from "@veloom/shared";
+import { t as translate } from "@veloom/shared/I18n.js";
 import { AlertTriangle } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import { Icon } from "../primitives/Icon.js";

@@ -1,4 +1,5 @@
 import { Check, ChevronRight, MessageSquare } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 export type DocumentAiPhase = "running" | "ready" | "reply";
 
@@ -35,18 +36,24 @@ export function DocumentAiStatusCapsule({
   onOpenReply,
   className,
 }: DocumentAiStatusCapsuleProps) {
+  const { t } = useT();
   if (!status) return null;
 
   const { phase, count } = status;
-  let text = phase === "running" ? "正在改写" : "查看改写回复";
+  let text = phase === "running" ? t("sf.aiStatus.running") : t("sf.aiStatus.viewReply");
   if (phase === "ready") {
     text = local
-      ? "查看本处修改"
+      ? t("sf.aiStatus.viewLocalChange")
       : next && count > 1
-        ? `下一处 · 余 ${count} 处`
-        : `查看 ${Math.max(1, count)} 处修改`;
+        ? t("sf.aiStatus.nextRemaining", { count })
+        : t("sf.aiStatus.viewChanges", { count: Math.max(1, count) });
   }
-  const actionTitle = phase === "ready" ? (next && !local ? "查看下一处修改" : "查看修改") : "查看对话";
+  const actionTitle =
+    phase === "ready"
+      ? next && !local
+        ? t("sf.aiStatus.actionNext")
+        : t("sf.aiStatus.actionView")
+      : t("sf.aiStatus.actionChat");
 
   const handleClick = () => {
     if (phase === "ready" && onBrowseChanges) {
@@ -61,7 +68,7 @@ export function DocumentAiStatusCapsule({
       type="button"
       className={`vl-doc-ai-capsule${inToolbar ? " is-toolbar" : ""}${className ? ` ${className}` : ""}`}
       data-phase={phase}
-      aria-label={`${text}，${actionTitle}`}
+      aria-label={t("sf.aiStatus.ariaLabel", { text, action: actionTitle })}
       title={actionTitle}
       onClick={handleClick}
     >
@@ -78,9 +85,7 @@ export function DocumentAiStatusCapsule({
           <MessageSquare size={12} />
         )}
       </span>
-      <span role="status" className="vl-doc-ai-label">
-        {text}
-      </span>
+      <span role="status">{text}</span>
       <ChevronRight size={12} className="vl-doc-ai-arrow" aria-hidden="true" />
     </button>
   );

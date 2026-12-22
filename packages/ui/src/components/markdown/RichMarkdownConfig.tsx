@@ -1,6 +1,7 @@
 import type React from "react";
 import { createContext } from "react";
 import type { IconKey } from "@mdxeditor/editor";
+import { t, type I18nKey, type VeloomLocale } from "@veloom/shared/I18n.js";
 import {
   AlignCenter,
   AlignJustify,
@@ -131,101 +132,109 @@ export function renderEditorIcon(name: IconKey) {
   return <Glyph size={14} strokeWidth={1.8} aria-hidden="true" />;
 }
 
-const TOOLBAR_LABELS_ZH: Record<string, string> = {
-  Undo: "撤销",
-  Redo: "重做",
-  "Undo {{shortcut}}": "撤销 {{shortcut}}",
-  "Redo {{shortcut}}": "重做 {{shortcut}}",
-  Bold: "加粗",
-  "Remove bold": "取消加粗",
-  Italic: "斜体",
-  "Remove italic": "取消斜体",
-  Underline: "下划线",
-  "Remove underline": "取消下划线",
-  "Inline code": "行内代码",
-  "Bulleted list": "无序列表",
-  "Numbered list": "有序列表",
-  "Check list": "任务列表",
-  "Create link": "插入链接",
-  "Insert link": "插入链接",
-  "Insert image": "插入图片",
-  "Insert table": "插入表格",
-  "Insert code block": "插入代码块",
-  "Insert Code Block": "插入代码块",
-  "Insert Table": "插入表格",
-  "Edit link": "编辑链接",
-  "Remove link": "移除链接",
-  "Copy link": "复制链接",
-  "Delete table": "删除表格",
-  "Column menu": "列操作",
-  "Row menu": "行操作",
-  "Insert a row above this one": "在上方插入行",
-  "Insert a row below this one": "在下方插入行",
-  "Delete this row": "删除此行",
-  "Insert a column to the left of this one": "在左侧插入列",
-  "Insert a column to the right of this one": "在右侧插入列",
-  "Delete this column": "删除此列",
-  "Text alignment": "对齐方式",
-  "Select code block language": "选择代码语言",
-  "Delete code block": "删除代码块",
-  "Delete image": "删除图片",
-  "Edit image": "编辑图片",
-  "Align left": "左对齐",
-  "Align center": "居中",
-  "Align right": "右对齐",
+const TOOLBAR_LABEL_KEYS: Record<string, I18nKey> = {
+  Undo: "mr.format.undo",
+  Redo: "mr.format.redo",
+  "Undo {{shortcut}}": "mr.format.undoDynamic",
+  "Redo {{shortcut}}": "mr.format.redoDynamic",
+  Bold: "mr.format.bold",
+  "Remove bold": "mr.format.removeBold",
+  Italic: "mr.format.italic",
+  "Remove italic": "mr.format.removeItalic",
+  Underline: "mr.format.underline",
+  "Remove underline": "mr.format.removeUnderline",
+  "Inline code": "mr.format.inlineCode",
+  "Bulleted list": "mr.block.bulletList",
+  "Numbered list": "mr.block.numberList",
+  "Check list": "mr.block.checkList",
+  "Create link": "mr.insert.link",
+  "Insert link": "mr.insert.link",
+  "Insert image": "mr.insert.image",
+  "Insert table": "mr.insert.table",
+  "Insert code block": "mr.insert.codeBlock",
+  "Insert Code Block": "mr.insert.codeBlock",
+  "Insert Table": "mr.insert.table",
+  "Edit link": "mr.link.edit",
+  "Remove link": "mr.link.remove",
+  "Copy link": "mr.link.copy",
+  "Delete table": "mr.table.delete",
+  "Column menu": "mr.table.columnMenu",
+  "Row menu": "mr.table.rowMenu",
+  "Insert a row above this one": "mr.table.insertRowAbove",
+  "Insert a row below this one": "mr.table.insertRowBelow",
+  "Delete this row": "mr.table.deleteRow",
+  "Insert a column to the left of this one": "mr.table.insertColLeft",
+  "Insert a column to the right of this one": "mr.table.insertColRight",
+  "Delete this column": "mr.table.deleteCol",
+  "Text alignment": "mr.align.label",
+  "Select code block language": "mr.code.selectLanguage",
+  "Delete code block": "mr.code.delete",
+  "Delete image": "mr.image.delete",
+  "Edit image": "mr.image.edit",
+  "Align left": "mr.align.left",
+  "Align center": "mr.align.center",
+  "Align right": "mr.align.right",
 };
 
-export function translateZh(_key: string, label: string, values?: Record<string, string | number>): string {
-  const template = TOOLBAR_LABELS_ZH[label] ?? label;
-  return template.replace(/\{\{(\w+)\}\}/g, (token, name) => String(values?.[name] ?? token));
+export function translateZh(
+  _key: string,
+  label: string,
+  values?: Record<string, string | number>,
+  localeOverride?: VeloomLocale
+): string {
+  const i18nKey = TOOLBAR_LABEL_KEYS[label];
+  if (i18nKey) {
+    return t(i18nKey, values, localeOverride);
+  }
+  return label.replace(/\{\{(\w+)\}\}/g, (token, name) => String(values?.[name] ?? token));
 }
 
 export function loadImageFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!/^image\/(?:png|jpeg|webp|gif|bmp)$/i.test(file.type) || file.size > 8_000_000) {
-      reject(new Error("请选择 8 MB 以内的 PNG、JPEG、WebP、GIF 或 BMP 图片。"));
+      reject(new Error(t("mr.image.invalidFile")));
       return;
     }
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("读取图片失败。"));
+    reader.onerror = () => reject(new Error(t("mr.image.readFailed")));
     reader.onload = () => {
       if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("读取图片失败。"));
+      else reject(new Error(t("mr.image.readFailed")));
     };
     reader.readAsDataURL(file);
   });
 }
 
 export const PARAGRAPH_OPTIONS = [
-  { id: "block-paragraph", label: "正文" },
-  { id: "block-h1", label: "标题 1" },
-  { id: "block-h2", label: "标题 2" },
-  { id: "block-h3", label: "标题 3" },
-  { id: "block-h4", label: "标题 4" },
-  { id: "block-h5", label: "标题 5" },
-  { id: "block-h6", label: "标题 6" },
-  { id: "block-quote", label: "引用" },
+  { id: "block-paragraph", labelKey: "mr.block.paragraph" },
+  { id: "block-h1", labelKey: "mr.block.h1" },
+  { id: "block-h2", labelKey: "mr.block.h2" },
+  { id: "block-h3", labelKey: "mr.block.h3" },
+  { id: "block-h4", labelKey: "mr.block.h4" },
+  { id: "block-h5", labelKey: "mr.block.h5" },
+  { id: "block-h6", labelKey: "mr.block.h6" },
+  { id: "block-quote", labelKey: "mr.block.quote" },
 ] as const;
 
 export const ALIGN_OPTIONS = [
-  { id: "align-left", label: "左对齐", icon: AlignLeft },
-  { id: "align-center", label: "居中对齐", icon: AlignCenter },
-  { id: "align-right", label: "右对齐", icon: AlignRight },
-  { id: "align-justify", label: "两端对齐", icon: AlignJustify },
+  { id: "align-left", labelKey: "mr.align.left", icon: AlignLeft },
+  { id: "align-center", labelKey: "mr.align.centerFull", icon: AlignCenter },
+  { id: "align-right", labelKey: "mr.align.right", icon: AlignRight },
+  { id: "align-justify", labelKey: "mr.align.justify", icon: AlignJustify },
 ] as const;
 
 export const SLASH_INSERT_OPTIONS = [
-  { id: "h2", label: "二级标题", icon: Heading2 },
-  { id: "bullet", label: "无序列表", icon: List },
-  { id: "number", label: "有序列表", icon: ListOrdered },
-  { id: "check", label: "任务清单", icon: CheckSquare },
-  { id: "quote", label: "引用块", icon: Quote },
-  { id: "link", label: "插入链接", icon: Link2 },
-  { id: "attachment", label: "插入附件 / 文件", icon: Paperclip },
-  { id: "image", label: "插入图片", icon: ImagePlus },
-  { id: "table", label: "插入表格", icon: Table2 },
-  { id: "code", label: "插入代码块", icon: Code2 },
-  { id: "hr", label: "插入分隔线", icon: Minus },
+  { id: "h2", labelKey: "mr.block.heading2", icon: Heading2 },
+  { id: "bullet", labelKey: "mr.block.bulletList", icon: List },
+  { id: "number", labelKey: "mr.block.numberList", icon: ListOrdered },
+  { id: "check", labelKey: "mr.block.taskList", icon: CheckSquare },
+  { id: "quote", labelKey: "mr.block.quoteBlock", icon: Quote },
+  { id: "link", labelKey: "mr.insert.link", icon: Link2 },
+  { id: "attachment", labelKey: "mr.insert.attachment", icon: Paperclip },
+  { id: "image", labelKey: "mr.insert.image", icon: ImagePlus },
+  { id: "table", labelKey: "mr.insert.table", icon: Table2 },
+  { id: "code", labelKey: "mr.insert.codeBlock", icon: Code2 },
+  { id: "hr", labelKey: "mr.insert.divider", icon: Minus },
 ] as const;
 
 export interface SurfaceBridge {

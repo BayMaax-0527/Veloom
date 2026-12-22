@@ -1,6 +1,7 @@
 import React from "react";
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import styles from "./Dialog.module.css";
 
 export const Dialog = RadixDialog.Root;
@@ -16,9 +17,11 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeo
 }
 
 export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(function DialogContent(
-  { size = "md", showCloseButton = false, closeLabel = "关闭弹窗", className, children, ...rest },
+  { size = "md", showCloseButton = false, closeLabel, className, children, ...rest },
   ref
 ) {
+  const { t } = useT();
+  const resolvedCloseLabel = closeLabel ?? t("ah.closeDialog");
   const sizeClass = size === "sm" ? styles.sizeSm : size === "lg" ? styles.sizeLg : "";
   return (
     <RadixDialog.Portal>
@@ -35,7 +38,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
               type="button"
               data-vl-primitive="dialog-close"
               className={styles.closeBtn}
-              aria-label={closeLabel}
+              aria-label={resolvedCloseLabel}
             >
               <X size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -53,11 +56,13 @@ export interface DialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> 
 
 export function DialogHeader({
   showClose = true,
-  closeLabel = "关闭弹窗",
+  closeLabel,
   className,
   children,
   ...rest
 }: DialogHeaderProps) {
+  const { t } = useT();
+  const resolvedCloseLabel = closeLabel ?? t("ah.closeDialog");
   return (
     <div className={[styles.header, className ?? ""].filter(Boolean).join(" ")} {...rest}>
       <div className={styles.titleBlock}>{children}</div>
@@ -67,7 +72,7 @@ export function DialogHeader({
             type="button"
             data-vl-primitive="dialog-close"
             className={styles.closeBtn}
-            aria-label={closeLabel}
+            aria-label={resolvedCloseLabel}
           >
             <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>

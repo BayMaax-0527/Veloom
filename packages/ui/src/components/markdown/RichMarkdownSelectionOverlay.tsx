@@ -24,6 +24,7 @@ import {
   Type,
   Underline,
 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormatting.js";
 import {
   ALIGN_OPTIONS,
@@ -109,6 +110,7 @@ export function RichMarkdownSelectionOverlay({
   onInlineRewriteSubmit,
   onFloatKeyNav,
 }: RichMarkdownSelectionOverlayProps) {
+  const { t } = useT();
   const preventFocusLoss = (e: React.MouseEvent) => e.preventDefault();
   const isWideFloat = selectionLayout === "wide";
   const isNarrowFloat = selectionLayout === "narrow";
@@ -123,8 +125,8 @@ export function RichMarkdownSelectionOverlay({
             type="button"
             className="vl-empty-plus-btn"
             style={{ position: "fixed", left: emptyCaret.x, top: emptyCaret.y, zIndex: 1180 }}
-            title="在此插入块（或按 /）"
-            aria-label="在此插入"
+            title={t("mr.insert.hereHint")}
+            aria-label={t("mr.insert.here")}
             onMouseDown={preventFocusLoss}
             onClick={() => setSlashPoint({ x: emptyCaret.menuX, y: emptyCaret.menuY })}
           >
@@ -139,9 +141,9 @@ export function RichMarkdownSelectionOverlay({
         (rewriteMode
           ? createPortal(
               <InlineAiRewritePopover
-                label="AI 改写选区"
-                source={`${documentTitle || "未命名文档"} · 当前编辑草稿`}
-                scope="改写范围 · 所选文字"
+                label={t("mr.selection.aiRewriteSelection")}
+                source={t("mr.selection.rewriteSource", { title: documentTitle || t("mr.doc.untitled") })}
+                scope={t("mr.selection.rewriteScope")}
                 excerpt={selectionSnap.text}
                 style={floatStyle}
                 onSubmit={onInlineRewriteSubmit}
@@ -159,21 +161,25 @@ export function RichMarkdownSelectionOverlay({
                 data-layout={selectionLayout}
                 style={floatStyle}
                 role="toolbar"
-                aria-label="选区格式与 AI 改写"
+                aria-label={t("mr.selection.toolbarAria")}
                 aria-keyshortcuts="Alt+F10"
                 onKeyDown={onFloatKeyNav}
               >
                 <div className="vl-selection-row">
                   {!isNarrowFloat && (
                     <>
-                      <div className="vl-selection-group" role="group" aria-label="段落样式和字号">
+                      <div
+                        className="vl-selection-group"
+                        role="group"
+                        aria-label={t("mr.selection.groupParagraphSize")}
+                      >
                         <div className="vl-rich-menu-wrap">
                           <button
                             type="button"
                             className={`vl-selection-btn${isWideFloat ? " is-dropdown" : ""}${floatMenu === "paragraph" ? " active" : ""}`}
                             disabled={inTable}
-                            title="段落样式"
-                            aria-label="段落样式"
+                            title={t("mr.format.paragraphStyle")}
+                            aria-label={t("mr.format.paragraphStyle")}
                             onMouseDown={preventFocusLoss}
                             onClick={() => setFloatMenu((m) => (m === "paragraph" ? null : "paragraph"))}
                           >
@@ -199,7 +205,7 @@ export function RichMarkdownSelectionOverlay({
                                     setFloatMenu(null);
                                   }}
                                 >
-                                  <span>{opt.label}</span>
+                                  <span>{t(opt.labelKey)}</span>
                                 </button>
                               ))}
                             </div>
@@ -210,14 +216,14 @@ export function RichMarkdownSelectionOverlay({
                           <button
                             type="button"
                             className={`vl-selection-btn${isWideFloat ? " is-dropdown" : ""}${floatMenu === "size" ? " active" : ""}`}
-                            title="字号"
-                            aria-label="字号"
+                            title={t("mr.format.fontSize")}
+                            aria-label={t("mr.format.fontSize")}
                             onMouseDown={preventFocusLoss}
                             onClick={() => setFloatMenu((m) => (m === "size" ? null : "size"))}
                           >
                             {isWideFloat ? (
                               <>
-                                <span>{currentSize || "字号"}</span>
+                                <span>{currentSize || t("mr.format.fontSize")}</span>
                                 <ChevronDown size={11} />
                               </>
                             ) : (
@@ -235,7 +241,7 @@ export function RichMarkdownSelectionOverlay({
                                   setFloatMenu(null);
                                 }}
                               >
-                                <span>默认字号</span>
+                                <span>{t("mr.format.defaultFontSize")}</span>
                               </button>
                               {MD_FONT_SIZES.map((sz) => (
                                 <button
@@ -259,12 +265,16 @@ export function RichMarkdownSelectionOverlay({
                     </>
                   )}
 
-                  <div className="vl-selection-group" role="group" aria-label="文字格式">
+                  <div
+                    className="vl-selection-group"
+                    role="group"
+                    aria-label={t("mr.selection.groupTextFormat")}
+                  >
                     <button
                       type="button"
                       className={`vl-selection-btn ${formats.bold ? "active" : ""}`}
-                      title="加粗"
-                      aria-label="加粗"
+                      title={t("mr.format.bold")}
+                      aria-label={t("mr.format.bold")}
                       aria-pressed={formats.bold}
                       onMouseDown={preventFocusLoss}
                       onClick={() => applyCommand("bold")}
@@ -274,8 +284,8 @@ export function RichMarkdownSelectionOverlay({
                     <button
                       type="button"
                       className={`vl-selection-btn ${formats.italic ? "active" : ""}`}
-                      title="斜体"
-                      aria-label="斜体"
+                      title={t("mr.format.italic")}
+                      aria-label={t("mr.format.italic")}
                       aria-pressed={formats.italic}
                       onMouseDown={preventFocusLoss}
                       onClick={() => applyCommand("italic")}
@@ -286,8 +296,8 @@ export function RichMarkdownSelectionOverlay({
                       <button
                         type="button"
                         className={`vl-selection-btn ${formats.strikethrough ? "active" : ""}`}
-                        title="删除线"
-                        aria-label="删除线"
+                        title={t("mr.format.strikethrough")}
+                        aria-label={t("mr.format.strikethrough")}
                         aria-pressed={formats.strikethrough}
                         onMouseDown={preventFocusLoss}
                         onClick={() => applyCommand("strikethrough")}
@@ -298,8 +308,8 @@ export function RichMarkdownSelectionOverlay({
                     <button
                       type="button"
                       className={`vl-selection-btn ${formats.underline ? "active" : ""}`}
-                      title="下划线"
-                      aria-label="下划线"
+                      title={t("mr.format.underline")}
+                      aria-label={t("mr.format.underline")}
                       aria-pressed={formats.underline}
                       onMouseDown={preventFocusLoss}
                       onClick={() => applyCommand("underline")}
@@ -309,8 +319,8 @@ export function RichMarkdownSelectionOverlay({
                     <button
                       type="button"
                       className="vl-selection-btn"
-                      title="插入链接"
-                      aria-label="插入链接"
+                      title={t("mr.insert.link")}
+                      aria-label={t("mr.insert.link")}
                       onMouseDown={preventFocusLoss}
                       onClick={() => {
                         setSelectionSnap(null);
@@ -323,14 +333,18 @@ export function RichMarkdownSelectionOverlay({
 
                   <span className="vl-selection-divider" aria-hidden="true" />
 
-                  <div className="vl-selection-group" role="group" aria-label="颜色与对齐">
+                  <div
+                    className="vl-selection-group"
+                    role="group"
+                    aria-label={t("mr.selection.groupColorAlign")}
+                  >
                     {!isNarrowFloat && (
                       <div className="vl-rich-menu-wrap">
                         <button
                           type="button"
                           className={`vl-selection-btn${floatMenu === "color" ? " active" : ""}`}
-                          title="文字颜色"
-                          aria-label="文字颜色"
+                          title={t("mr.format.textColor")}
+                          aria-label={t("mr.format.textColor")}
                           onMouseDown={preventFocusLoss}
                           onClick={() => setFloatMenu((m) => (m === "color" ? null : "color"))}
                         >
@@ -348,7 +362,7 @@ export function RichMarkdownSelectionOverlay({
                               }}
                             >
                               <Eraser size={12} />
-                              <span>默认</span>
+                              <span>{t("mr.common.default")}</span>
                             </button>
                             {MD_TEXT_COLORS.map((c) => (
                               <button
@@ -362,7 +376,7 @@ export function RichMarkdownSelectionOverlay({
                                 }}
                               >
                                 <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                                <span>{c.name}</span>
+                                <span>{t(c.nameKey)}</span>
                               </button>
                             ))}
                           </div>
@@ -374,8 +388,8 @@ export function RichMarkdownSelectionOverlay({
                       <button
                         type="button"
                         className={`vl-selection-btn ${activeHighlight || floatMenu === "highlight" ? "active" : ""}`}
-                        title="文字高亮"
-                        aria-label="文字高亮"
+                        title={t("mr.format.highlight")}
+                        aria-label={t("mr.format.highlight")}
                         onMouseDown={preventFocusLoss}
                         onClick={() => setFloatMenu((m) => (m === "highlight" ? null : "highlight"))}
                       >
@@ -398,7 +412,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <Eraser size={12} />
-                            <span>无高亮</span>
+                            <span>{t("mr.format.noHighlight")}</span>
                           </button>
                           {MD_HIGHLIGHT_COLORS.map((c) => (
                             <button
@@ -412,7 +426,7 @@ export function RichMarkdownSelectionOverlay({
                               }}
                             >
                               <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                              <span>{c.name}</span>
+                              <span>{t(c.nameKey)}</span>
                             </button>
                           ))}
                         </div>
@@ -425,8 +439,8 @@ export function RichMarkdownSelectionOverlay({
                           type="button"
                           className={`vl-selection-btn${floatMenu === "align" ? " active" : ""}`}
                           disabled={inTable}
-                          title="对齐方式"
-                          aria-label="对齐方式"
+                          title={t("mr.align.label")}
+                          aria-label={t("mr.align.label")}
                           onMouseDown={preventFocusLoss}
                           onClick={() => setFloatMenu((m) => (m === "align" ? null : "align"))}
                         >
@@ -448,7 +462,7 @@ export function RichMarkdownSelectionOverlay({
                                   }}
                                 >
                                   <IconComp size={13} />
-                                  <span>{a.label}</span>
+                                  <span>{t(a.labelKey)}</span>
                                 </button>
                               );
                             })}
@@ -460,13 +474,13 @@ export function RichMarkdownSelectionOverlay({
 
                   <span className="vl-selection-divider" aria-hidden="true" />
 
-                  <div className="vl-selection-group" role="group" aria-label="更多与 AI">
+                  <div className="vl-selection-group" role="group" aria-label={t("mr.selection.groupMoreAi")}>
                     <div className="vl-rich-menu-wrap">
                       <button
                         type="button"
                         className={`vl-selection-btn${floatMenu === "more" ? " active" : ""}`}
-                        title="更多选区操作"
-                        aria-label="更多选区操作"
+                        title={t("mr.selection.moreActions")}
+                        aria-label={t("mr.selection.moreActions")}
                         onMouseDown={preventFocusLoss}
                         onClick={() => setFloatMenu((m) => (m === "more" ? null : "more"))}
                       >
@@ -485,7 +499,7 @@ export function RichMarkdownSelectionOverlay({
                               }}
                             >
                               <Strikethrough size={13} />
-                              <span>删除线</span>
+                              <span>{t("mr.format.strikethrough")}</span>
                             </button>
                           )}
                           <button
@@ -498,7 +512,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <Code size={13} />
-                            <span>行内代码</span>
+                            <span>{t("mr.format.inlineCode")}</span>
                           </button>
                           <button
                             type="button"
@@ -511,7 +525,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <List size={13} />
-                            <span>无序列表</span>
+                            <span>{t("mr.block.bulletList")}</span>
                           </button>
                           <button
                             type="button"
@@ -524,7 +538,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <ListOrdered size={13} />
-                            <span>有序列表</span>
+                            <span>{t("mr.block.numberList")}</span>
                           </button>
                           <div className="vl-rich-menu-sep" />
                           <button
@@ -537,7 +551,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <PaintRoller size={13} />
-                            <span>格式刷</span>
+                            <span>{t("mr.format.painter")}</span>
                           </button>
                           <button
                             type="button"
@@ -549,7 +563,7 @@ export function RichMarkdownSelectionOverlay({
                             }}
                           >
                             <Eraser size={13} />
-                            <span>清除格式</span>
+                            <span>{t("mr.format.clear")}</span>
                           </button>
                           <div className="vl-rich-menu-sep" />
                           <button
@@ -557,26 +571,26 @@ export function RichMarkdownSelectionOverlay({
                             className="vl-rich-menu-item"
                             onMouseDown={preventFocusLoss}
                             onClick={() => {
-                              const t = selectionSnap.text;
+                              const text = selectionSnap.text;
                               setFloatMenu(null);
-                              void captureSelectedTextAsTodo(t, documentTitle);
+                              void captureSelectedTextAsTodo(text, documentTitle);
                             }}
                           >
                             <ListTodo size={13} />
-                            <span>存为待办</span>
+                            <span>{t("mr.selection.saveAsTodo")}</span>
                           </button>
                           <button
                             type="button"
                             className="vl-rich-menu-item"
                             onMouseDown={preventFocusLoss}
                             onClick={() => {
-                              const t = selectionSnap.text;
+                              const text = selectionSnap.text;
                               setFloatMenu(null);
-                              void captureSelectedTextToLoom(t, documentTitle);
+                              void captureSelectedTextToLoom(text, documentTitle);
                             }}
                           >
                             <Inbox size={13} />
-                            <span>投入脉络</span>
+                            <span>{t("mr.selection.sendToLoom")}</span>
                           </button>
                           {onAskHere && (
                             <button
@@ -584,13 +598,13 @@ export function RichMarkdownSelectionOverlay({
                               className="vl-rich-menu-item"
                               onMouseDown={preventFocusLoss}
                               onClick={() => {
-                                const t = selectionSnap.text;
+                                const text = selectionSnap.text;
                                 setFloatMenu(null);
-                                onAskHere(t);
+                                onAskHere(text);
                               }}
                             >
                               <MessageCircle size={13} />
-                              <span>在此询问</span>
+                              <span>{t("mr.header.askHere")}</span>
                             </button>
                           )}
                         </div>
@@ -601,8 +615,8 @@ export function RichMarkdownSelectionOverlay({
                       <button
                         type="button"
                         className={isNarrowFloat ? "vl-selection-btn" : "vl-selection-ai-btn"}
-                        title="AI 改写选区"
-                        aria-label="AI 改写选区"
+                        title={t("mr.selection.aiRewriteSelection")}
+                        aria-label={t("mr.selection.aiRewriteSelection")}
                         onMouseDown={preventFocusLoss}
                         onClick={() => {
                           setFloatMenu(null);
@@ -610,7 +624,7 @@ export function RichMarkdownSelectionOverlay({
                         }}
                       >
                         <Sparkles size={14} />
-                        {!isNarrowFloat && <span>AI 改写</span>}
+                        {!isNarrowFloat && <span>{t("mr.selection.aiRewrite")}</span>}
                       </button>
                     )}
                   </div>
@@ -652,10 +666,11 @@ export function RichMarkdownSelectionOverlay({
       {slashPoint &&
         createPortal(
           <div
-            className="vl-rich-popover vl-slash-menu"
+            className="vl-rich-popover"
+            data-vl-slash-menu="true"
             style={{ position: "fixed", left: slashPoint.x, top: slashPoint.y, zIndex: 1210 }}
           >
-            <div className="vl-rich-menu-head">快速插入块</div>
+            <div className="vl-rich-menu-head">{t("mr.insert.quickBlock")}</div>
             {SLASH_INSERT_OPTIONS.map((item) => {
               if (isolateResources && (item.id === "attachment" || item.id === "image")) return null;
               const IconComp = item.icon;
@@ -669,7 +684,7 @@ export function RichMarkdownSelectionOverlay({
                   onClick={() => runSlashInsert(item.id)}
                 >
                   <IconComp size={13} />
-                  <span>{item.label}</span>
+                  <span>{t(item.labelKey)}</span>
                 </button>
               );
             })}

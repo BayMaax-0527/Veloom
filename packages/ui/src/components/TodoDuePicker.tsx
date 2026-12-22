@@ -1,3 +1,4 @@
+import { useT } from "../app/UseLocale.js";
 import { DatePickerPopover } from "./DatePickerPopover.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 import { localDateOffsetIso, nextFridayIso } from "./TodoReviewHubHelpers.js";
@@ -12,23 +13,24 @@ interface Props {
 }
 
 export function TodoDuePicker({ date, time, onDate, onTime, disabled, closed }: Props) {
+  const { t } = useT();
   const choices = [
-    ["今天", localDateOffsetIso(0)],
-    ["明天", localDateOffsetIso(1)],
-    ["本周五", nextFridayIso()],
-  ];
+    ["today", t("lt.due.today"), localDateOffsetIso(0)],
+    ["tomorrow", t("lt.due.tomorrow"), localDateOffsetIso(1)],
+    ["friday", t("lt.due.thisFriday"), nextFridayIso()],
+  ] as const;
   return (
     <div className="vl-todo-due-row">
       <div className="vl-todo-due-inputs">
         <DatePickerPopover
-          ariaLabel="截止日期"
+          ariaLabel={t("lt.due.dateAria")}
           value={date}
           onChange={onDate}
           disabled={disabled || closed}
         />
         {date && (!closed || time) && (
           <TimePickerPopover
-            ariaLabel="截止时间"
+            ariaLabel={t("lt.due.timeAria")}
             optional
             value={time}
             onChange={onTime}
@@ -38,9 +40,9 @@ export function TodoDuePicker({ date, time, onDate, onTime, disabled, closed }: 
       </div>
       {!closed && (
         <div className="vl-todo-due-presets">
-          {choices.map(([label, value]) => (
+          {choices.map(([id, label, value]) => (
             <button
-              key={label}
+              key={id}
               type="button"
               disabled={disabled}
               className={"vl-todo-preset-chip" + (date === value ? " is-active" : "")}
@@ -56,7 +58,7 @@ export function TodoDuePicker({ date, time, onDate, onTime, disabled, closed }: 
               disabled={disabled}
               onClick={() => onDate("")}
             >
-              清除
+              {t("lt.common.clear")}
             </button>
           )}
         </div>

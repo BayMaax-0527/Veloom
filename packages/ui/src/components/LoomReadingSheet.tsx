@@ -1,6 +1,7 @@
-import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import React from "react";
+import { useT } from "../app/UseLocale.js";
 
 /** Read-only detail stays outside the current page's layout. Radix restores the
  * trigger on Escape. Prevent it stealing focus when jumping to another record. */
@@ -13,6 +14,7 @@ export function LoomReadingSheet({
   trigger: React.ReactElement;
   children: (leave: () => void) => React.ReactNode;
 }) {
+  const { t } = useT();
   const [visible, setVisible] = React.useState(false);
   const navigating = React.useRef(false);
   function leave() {
@@ -40,7 +42,7 @@ export function LoomReadingSheet({
           <header className="lc-bar">
             <Dialog.Title className="vl-dialog-title">{title}</Dialog.Title>
             <Dialog.Close asChild>
-              <button type="button" aria-label="关闭" className="vl-settings-close">
+              <button type="button" aria-label={t("common.close")} className="vl-settings-close">
                 <X size={16} />
               </button>
             </Dialog.Close>

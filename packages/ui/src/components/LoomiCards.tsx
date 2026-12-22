@@ -1,3 +1,4 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteState, LiteTurn, LiteWorkView } from "@veloom/shared/LoomLite";
 import {
   AlertTriangle,
@@ -37,12 +38,12 @@ import {
 
 type BriefFilter = "all" | "todo" | "deliverables" | "advice";
 
-const PROGRESS_TEXT: Record<LiteState, string> = {
-  open: "待处理",
-  acknowledged: "已知悉",
-  in_progress: "进行中",
-  done: "已完成",
-  cancelled: "已取消",
+const PROGRESS_TEXT_KEYS: Record<LiteState, I18nKey> = {
+  open: "lc.pending",
+  acknowledged: "lc.acknowledged",
+  in_progress: "lc.inProgress",
+  done: "lc.done",
+  cancelled: "lc.cancelled",
 };
 
 function cardBriefKind(card: LiteCardView, work?: LiteWorkView) {
@@ -87,27 +88,30 @@ function MultiBriefCard({
   });
 
   return (
-    <section className={`${styles.card} ${styles.cardWide}`} aria-label={`汇总 ${cards.length} 项`}>
+    <section
+      className={`${styles.card} ${styles.cardWide}`}
+      aria-label={t("lc.card.summaryAria", { count: cards.length })}
+    >
       <div className={styles.head}>
         <span className={`${styles.icon} ${styles.toneDecide}`}>
           <ListChecks size={15} />
         </span>
         <div className={styles.headMain}>
-          <span className={styles.title}>本次整理 · {cards.length} 项重点</span>
+          <span className={styles.title}>{t("lc.card.briefTitle", { count: cards.length })}</span>
           <div className={styles.metaRow}>
-            <span>待办可原地勾选，点击条目在右栏展开</span>
+            <span>{t("lc.card.briefSub")}</span>
           </div>
         </div>
       </div>
 
       {showFilters && (
-        <div className={styles.filterBar} role="toolbar" aria-label="简报筛选">
+        <div className={styles.filterBar} role="toolbar" aria-label={t("lc.card.briefFilterAria")}>
           {(
             [
-              ["all", "全部", counts.all],
-              ["todo", "待办", counts.todo],
-              ["deliverables", "草稿与表", counts.deliverables],
-              ["advice", "建议", counts.advice],
+              ["all", t("palette.scopeAll"), counts.all],
+              ["todo", t("nav.todo"), counts.todo],
+              ["deliverables", t("lc.card.draftsAndTables"), counts.deliverables],
+              ["advice", t("lc.advice"), counts.advice],
             ] as const
           )
             .filter(([id, , n]) => id === "all" || n > 0)
@@ -146,7 +150,11 @@ function MultiBriefCard({
                 <button
                   type="button"
                   className={`${styles.check}${done ? ` ${styles.checkChecked}` : ""}`}
-                  aria-label={done ? `重新打开 ${card.title}` : `完成 ${card.title}`}
+                  aria-label={
+                    done
+                      ? t("lc.reopenItem", { title: card.title })
+                      : t("lc.completeItem", { title: card.title })
+                  }
                   disabled={!!agent.pending}
                   onClick={() =>
                     void agent.run({
@@ -202,20 +210,22 @@ function MultiBriefCard({
                   <span className={styles.subMeta}>
                     {due && <time>{due}</time>}
                     {subSummary && <span>{subSummary}</span>}
-                    {allProducts.length > 0 && <span>{allProducts.length} 份材料</span>}
+                    {allProducts.length > 0 && (
+                      <span>{t("lc.materialsCount", { count: allProducts.length })}</span>
+                    )}
                     <Risk compact risk={risk} />
                   </span>
                 )}
               </button>
               {done ? (
-                <span className={`${styles.tag} ${styles.tagSuccess}`}>已完成</span>
+                <span className={`${styles.tag} ${styles.tagSuccess}`}>{t("lc.done")}</span>
               ) : firstDraft ? (
                 <button
                   type="button"
                   className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
                   onClick={() => openCard(agent, card, firstDraft.id)}
                 >
-                  核对
+                  {t("lc.check")}
                 </button>
               ) : firstPlan ? (
                 <button
@@ -223,14 +233,16 @@ function MultiBriefCard({
                   className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
                   onClick={() => openCard(agent, card, firstPlan.id)}
                 >
-                  核对
+                  {t("lc.check")}
                 </button>
               ) : firstEvent?.conflict ? (
-                <span className={`${styles.tag} ${styles.tagWarn}`}>冲突</span>
+                <span className={`${styles.tag} ${styles.tagWarn}`}>{t("lc.card.conflict")}</span>
               ) : optionCount > 0 ? (
-                <span className={`${styles.tag} ${styles.tagPurple}`}>{optionCount} 选 1</span>
+                <span className={`${styles.tag} ${styles.tagPurple}`}>
+                  {t("lc.chooseOneOf", { count: optionCount })}
+                </span>
               ) : isWaiting ? (
-                <span className={`${styles.tag} ${styles.tagWarn}`}>跟进中</span>
+                <span className={`${styles.tag} ${styles.tagWarn}`}>{t("lc.card.tracking")}</span>
               ) : due ? (
                 <span className={`${styles.tag} ${styles.tagAccent}`}>{due}</span>
               ) : (
@@ -243,7 +255,7 @@ function MultiBriefCard({
 
       <div className={styles.foot}>
         <div className={styles.footLeft}>
-          <span className={styles.footHint}>点击任意条目查看详情与依据</span>
+          <span className={styles.footHint}>{t("lc.card.briefFootHint")}</span>
         </div>
         <div className={styles.footRight}>
           {onExportBrief && (
@@ -262,7 +274,7 @@ function MultiBriefCard({
               document.getElementById("agent-input")?.focus();
             }}
           >
-            一起安排这 {cards.length} 项
+            {t("lc.arrangeTogether", { count: cards.length })}
           </button>
         </div>
       </div>
@@ -279,6 +291,7 @@ function DeliverableSubRow({
   product: Product;
   agent: AgentController;
 }) {
+  const { t } = useT();
   const isDraft = "bodyText" in product;
   const isSheet = !isDraft && product.intent.op === "move_detail";
   const title = productName(card, product);
@@ -301,11 +314,11 @@ function DeliverableSubRow({
         <span className={styles.subMeta}>
           {isDraft ? (
             <>
-              <span>{product.channel === "plugin" ? "消息草稿" : "邮件草稿"}</span>
+              <span>{product.channel === "plugin" ? t("lc.msgDraft") : t("lc.mailDraft")}</span>
               {product.recipient && <bdi>{product.recipient}</bdi>}
             </>
           ) : (
-            <span>{product.verified ? "已独立核验" : "文件修订预览"}</span>
+            <span>{product.verified ? t("lc.verified") : t("lc.card.fileRevPreview")}</span>
           )}
         </span>
       </button>
@@ -314,7 +327,7 @@ function DeliverableSubRow({
         className={`${styles.btn} ${styles.btnSoft} ${styles.btnXs}`}
         onClick={() => openCard(agent, card, product.id)}
       >
-        {isDraft ? "审阅" : "核对"}
+        {isDraft ? t("lc.review") : t("lc.check")}
       </button>
     </div>
   );
@@ -329,6 +342,7 @@ function SingleTurnCard({
   agent: AgentController;
   reply: string;
 }) {
+  const { t } = useT();
   const allProducts = products(card);
   const count = allProducts.length;
   const { advice, sensitive, chosenOptionId, tables, events, artifacts, confirm } = card.facets;
@@ -413,12 +427,12 @@ function SingleTurnCard({
 
   const statusLabel =
     work && card.state !== "superseded"
-      ? PROGRESS_TEXT[work.progress]
+      ? t(PROGRESS_TEXT_KEYS[work.progress])
       : !current
         ? card.state === "superseded"
-          ? "历史版本"
-          : "已处理"
-        : card.statusBadge || "待处理";
+          ? t("lc.historicalVersion")
+          : t("lc.handled")
+        : card.statusBadge || t("lc.pending");
   const statusTagCls = done
     ? styles.tagSuccess
     : cancelled || !current
@@ -434,13 +448,13 @@ function SingleTurnCard({
   async function copyDraftText() {
     if (!singleDraft) return;
     const content = singleDraft.subject
-      ? `主题：${singleDraft.subject}\n\n${singleDraft.bodyText}`
+      ? t("lc.card.copySubject", { subject: singleDraft.subject, body: singleDraft.bodyText })
       : singleDraft.bodyText;
     try {
       await navigator.clipboard.writeText(content);
-      pushFloatingToast("已复制回信草稿", { tone: "success" });
+      pushFloatingToast(t("lc.card.copiedDraft"), { tone: "success" });
     } catch {
-      pushFloatingToast("复制失败，请手动选中复制", { tone: "error" });
+      pushFloatingToast(t("lc.copyFailed"), { tone: "error" });
     }
   }
 
@@ -462,7 +476,9 @@ function SingleTurnCard({
             <button
               type="button"
               className={`${styles.check}${done ? ` ${styles.checkChecked}` : ""}`}
-              aria-label={done ? `重新打开 ${card.title}` : `完成 ${card.title}`}
+              aria-label={
+                done ? t("lc.reopenItem", { title: card.title }) : t("lc.completeItem", { title: card.title })
+              }
               disabled={!!agent.pending}
               onClick={() => updateWork({ progress: done ? "open" : "done" })}
             >
@@ -516,25 +532,29 @@ function SingleTurnCard({
               </span>
               {singleDraft && (
                 <span className={styles.tag}>
-                  {singleDraft.channel === "plugin" ? "消息草稿" : "邮件草稿"}
+                  {singleDraft.channel === "plugin" ? t("lc.msgDraft") : t("lc.mailDraft")}
                 </span>
               )}
               {singlePlan && (
                 <span className={`${styles.tag} ${singlePlan.verified ? styles.tagSuccess : styles.tagWarn}`}>
-                  {singlePlan.verified ? "已独立核验" : "待核验"}
+                  {singlePlan.verified ? t("lc.verified") : t("lc.pendingVerify")}
                 </span>
               )}
               {count > 1 && verifiedPlanCount > 0 && (
                 <span className={`${styles.tag} ${styles.tagSuccess}`}>
                   <span className={styles.statusDot} />
-                  {verifiedPlanCount} 份已校验
+                  {t("lc.card.verifiedCount", { count: verifiedPlanCount })}
                 </span>
               )}
               {count > 1 && draftCount > 0 && (
-                <span className={`${styles.tag} ${styles.tagWarn}`}>{draftCount} 份待核对发送</span>
+                <span className={`${styles.tag} ${styles.tagWarn}`}>
+                  {t("lc.card.draftsToReview", { count: draftCount })}
+                </span>
               )}
               {count > 1 && verifiedPlanCount === 0 && draftCount === 0 && (
-                <span className={`${styles.tag} ${styles.tagAccent}`}>{count} 份材料</span>
+                <span className={`${styles.tag} ${styles.tagAccent}`}>
+                  {t("lc.materialsCount", { count })}
+                </span>
               )}
               {work && unfinished(work) ? (
                 <LoomiDuePill
@@ -547,7 +567,7 @@ function SingleTurnCard({
               ) : (
                 due && <time>{due}</time>
               )}
-              <span>{card.domain === "personal" ? "个人" : "工作"}</span>
+              <span>{card.domain === "personal" ? t("common.personal") : t("common.work")}</span>
             </div>
           </div>
 
@@ -556,9 +576,9 @@ function SingleTurnCard({
               <button
                 type="button"
                 className={`${styles.iconBtn}${work.muted ? ` ${styles.iconBtnMuted}` : ""}`}
-                aria-label={work.muted ? "恢复提醒" : "静音提醒"}
+                aria-label={work.muted ? t("lc.card.unmuteReminder") : t("lc.card.muteReminder")}
                 aria-pressed={work.muted}
-                title={work.muted ? "已静音，点击恢复提醒" : "静音提醒"}
+                title={work.muted ? t("lc.card.mutedTitle") : t("lc.card.muteReminder")}
                 disabled={!!agent.pending}
                 onClick={() => updateWork({ muted: !work.muted })}
               >
@@ -567,8 +587,8 @@ function SingleTurnCard({
               <button
                 type="button"
                 className={styles.iconBtn}
-                aria-label={`在右栏查看 ${card.title}`}
-                title="在右栏编辑与查看详情"
+                aria-label={t("lc.card.openInRightAria", { title: card.title })}
+                title={t("lc.card.openInRightTitle")}
                 onClick={() => openCard(agent, card)}
               >
                 <PencilLine size={14} />
@@ -586,7 +606,7 @@ function SingleTurnCard({
               (card.workId || card.facets.execution) &&
               advice?.options &&
               advice.options.length > 0 && (
-                <div className={styles.options} role="group" aria-label="建议方案">
+                <div className={styles.options} role="group" aria-label={t("lc.card.optionsAria")}>
                   {advice.options.map((o) => {
                     const selected = chosenOptionId === o.id;
                     return (
@@ -596,12 +616,12 @@ function SingleTurnCard({
                         aria-pressed={selected}
                         className={styles.option}
                         disabled={!!agent.pending || selected}
-                        title="只更新方案，文件和回信需要另行确认"
+                        title={t("lc.card.optionTip")}
                         onClick={() => void agent.run({ op: "choose", cardId: card.id, optionId: o.id })}
                       >
                         <span className={styles.radioDot} aria-hidden="true" />
                         <span className={styles.optionTitle}>{o.title}</span>
-                        {selected && <span className={styles.optionBadge}>已选</span>}
+                        {selected && <span className={styles.optionBadge}>{t("lc.card.selected")}</span>}
                       </button>
                     );
                   })}
@@ -613,13 +633,13 @@ function SingleTurnCard({
                 <dl className={styles.kvBox}>
                   {singleDraft.recipient && (
                     <>
-                      <dt>收件人</dt>
+                      <dt>{t("lc.card.recipient")}</dt>
                       <dd>
                         <bdi>{singleDraft.recipient}</bdi>
                       </dd>
                     </>
                   )}
-                  <dt>主题</dt>
+                  <dt>{t("lc.card.subject")}</dt>
                   <dd>
                     <button
                       type="button"
@@ -631,16 +651,16 @@ function SingleTurnCard({
                   </dd>
                   {singleDraft.cc && singleDraft.cc.length > 0 && (
                     <>
-                      <dt>抄送</dt>
+                      <dt>{t("lc.card.cc")}</dt>
                       <dd>
-                        <bdi dir="ltr">{singleDraft.cc.join("、")}</bdi>
+                        <bdi dir="ltr">{singleDraft.cc.join(t("lc.listSep"))}</bdi>
                       </dd>
                     </>
                   )}
                   {singleDraft.attachmentRefs && singleDraft.attachmentRefs.length > 0 && (
                     <>
-                      <dt>附件</dt>
-                      <dd>{singleDraft.attachmentRefs.length} 个空间文件</dd>
+                      <dt>{t("lc.card.attachments")}</dt>
+                      <dd>{t("lc.card.spaceFilesCount", { count: singleDraft.attachmentRefs.length })}</dd>
                     </>
                   )}
                 </dl>
@@ -665,7 +685,7 @@ function SingleTurnCard({
             {risk && (
               <div className={styles.riskBar} role="note">
                 <AlertTriangle size={13} />
-                <span>可能含敏感信息：{risk}</span>
+                <span>{t("lc.card.sensitiveRisk", { risk })}</span>
               </div>
             )}
           </div>
@@ -691,7 +711,7 @@ function SingleTurnCard({
             {singleDraft && (
               <button type="button" className={styles.btn} onClick={() => void copyDraftText()}>
                 <Copy size={12} />
-                复制草稿
+                {t("lc.card.copyDraft")}
               </button>
             )}
             {work && unfinished(work) && !singleDraft && (
@@ -701,7 +721,7 @@ function SingleTurnCard({
                 disabled={!!agent.pending}
                 onClick={() => updateWork({ progress: "cancelled" })}
               >
-                取消工作
+                {t("lc.card.cancelWork")}
               </button>
             )}
             {count > 2 && (
@@ -710,13 +730,13 @@ function SingleTurnCard({
                 className={`${styles.btn} ${styles.btnAccent}`}
                 onClick={() => openCard(agent, card)}
               >
-                查看全部 {count} 份
+                {t("lc.card.viewAllCount", { count })}
               </button>
             )}
           </div>
           <div className={styles.footRight}>
             <button type="button" className={styles.btn} onClick={() => openCard(agent, card)}>
-              详情与依据
+              {t("lc.card.detailsAndBasis")}
               <ChevronRight size={13} />
             </button>
             {singleDraft ? (
@@ -725,7 +745,7 @@ function SingleTurnCard({
                 className={`${styles.btn} ${styles.btnPrimary}`}
                 onClick={() => openCard(agent, card, singleDraft.id)}
               >
-                审阅草稿
+                {t("lc.card.reviewDraft")}
               </button>
             ) : singlePlan ? (
               <button
@@ -733,7 +753,7 @@ function SingleTurnCard({
                 className={`${styles.btn} ${styles.btnPrimary}`}
                 onClick={() => openCard(agent, card, singlePlan.id)}
               >
-                核对改动
+                {t("lc.card.checkChanges")}
               </button>
             ) : count === 0 && isTodo && work ? (
               <button
@@ -742,7 +762,7 @@ function SingleTurnCard({
                 disabled={!!agent.pending}
                 onClick={() => updateWork({ progress: done ? "open" : "done" })}
               >
-                {done ? "重新打开" : "标记完成"}
+                {done ? t("lc.reopen") : t("lc.markDone")}
               </button>
             ) : count === 0 && isWaiting && work ? (
               <button
@@ -751,7 +771,7 @@ function SingleTurnCard({
                 disabled={!!agent.pending}
                 onClick={() => updateWork({ progress: done ? "open" : "done" })}
               >
-                {done ? "重新打开" : "已收到 · 完成"}
+                {done ? t("lc.reopen") : t("lc.card.receivedDone")}
               </button>
             ) : null}
           </div>

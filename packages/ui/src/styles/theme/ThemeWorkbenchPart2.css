@@ -61,14 +61,14 @@
 }
 
 .engine-provider-btn.active {
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  border-color: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   font-weight: 500;
 }
 
 .engine-provider-btn.active .status-dot.ready {
-  background: var(--primary-fg);
+  background: var(--vl-primary-fg);
 }
 
 .engine-provider-name {
@@ -156,9 +156,9 @@
 }
 
 .engine-thought-btn.active {
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  border-color: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   font-weight: 500;
 }
 
@@ -320,7 +320,7 @@
 }
 
 .switch-root[data-state="checked"] {
-  background: var(--primary-bg);
+  background: var(--vl-primary-bg);
 }
 
 .switch-thumb {
@@ -336,7 +336,7 @@
 
 .switch-root[data-state="checked"] .switch-thumb {
   transform: translateX(16px);
-  background: var(--primary-fg);
+  background: var(--vl-primary-fg);
 }
 
 .form-grid {
@@ -408,9 +408,9 @@
 .error-banner {
   padding: 10px 14px;
   border-radius: var(--vl-radius-md);
-  border: var(--vl-border-width) solid color-mix(in srgb, var(--danger) 24%, transparent);
-  background: var(--danger-soft);
-  color: var(--danger);
+  border: var(--vl-border-width) solid color-mix(in srgb, var(--vl-danger) 24%, transparent);
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
   font-size: var(--vl-text-sm);
   line-height: 20px;
 }

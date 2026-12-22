@@ -152,8 +152,8 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .vl-capsule-primary {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   border: 0;
   padding-inline: 16px;
   font-weight: 500;
@@ -161,7 +161,7 @@ button.vl-capsule-identity:hover:not(:disabled) {
 }
 
 .vl-capsule-primary:hover:not(:disabled) {
-  background: var(--primary-bg-hover);
+  background: var(--vl-primary-bg-hover);
   box-shadow: var(--vl-capsule-primary-shadow);
 }
 

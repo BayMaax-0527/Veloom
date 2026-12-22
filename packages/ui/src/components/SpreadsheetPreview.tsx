@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 
@@ -47,6 +48,7 @@ function colIndexToLetter(idx: number): string {
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function SpreadsheetPreview(props: Props) {
+  const { t } = useT();
   const { data, target, filePath, projectRoot, readWindow } = props;
   const sheet = data.sheets.find((item) => item.name === target?.sheet);
   const needsWindow = Boolean(
@@ -85,14 +87,18 @@ export function SpreadsheetPreview(props: Props) {
       },
       (error) => {
         if (!cancelled) {
-          setWindowResult({ source: data, target, error: formatIpcError(error, "读取表格定位失败") });
+          setWindowResult({
+            source: data,
+            target,
+            error: formatIpcError(error, t("cm.sheet.locateFailed")),
+          });
         }
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [target, data, needsWindow, filePath, projectRoot, readWindow]);
+  }, [target, data, needsWindow, filePath, projectRoot, readWindow, t]);
 
   const handleLoadWindow = async (sheetName: string, centerRow: number, centerColumn: number) => {
     const seq = ++loadSeqRef.current;
@@ -112,7 +118,7 @@ export function SpreadsheetPreview(props: Props) {
       setManualWindow({ source: data, data: next });
     } catch (err) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setPagingError(formatIpcError(err, "翻页加载失败"));
+      setPagingError(formatIpcError(err, t("cm.sheet.pagingFailed")));
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current) setPagingBusy(false);
     }
@@ -129,7 +135,7 @@ export function SpreadsheetPreview(props: Props) {
 
   if (needsWindow && manualWindow?.source !== data) {
     if (windowResult?.source !== data || windowResult.target !== target) {
-      return <div className="sheet-empty">正在定位单元格…</div>;
+      return <div className="sheet-empty">{t("cm.sheet.locatingCell")}</div>;
     }
     if (!windowResult.data) return <div className="sheet-empty">{windowResult.error}</div>;
   }
@@ -150,7 +156,7 @@ function SpreadsheetGrid({
   data,
   target,
   compact = false,
-  askLabel = "询问 AI",
+  askLabel,
   onBack,
   fileActions,
   extraToolbarItems,
@@ -165,6 +171,8 @@ function SpreadsheetGrid({
   pagingError?: string;
   onLoadWindow?: (sheetName: string, centerRow: number, centerColumn: number) => void;
 }) {
+  const { t } = useT();
+  const resolvedAskLabel = askLabel ?? t("cm.sheet.askAi");
   const [sheetIdx, setSheetIdx] = useState(0);
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
@@ -296,7 +304,7 @@ function SpreadsheetGrid({
   const showCollapsedFilter = compact && !filterExpanded && !filterText.trim();
 
   if (!sheet) {
-    return <div className="sheet-empty">空表格文件</div>;
+    return <div className="sheet-empty">{t("cm.sheet.emptyFile")}</div>;
   }
 
   const colCount = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
@@ -309,7 +317,7 @@ function SpreadsheetGrid({
       ? [
           {
             id: "ask-here",
-            label: "在此询问",
+            label: t("cm.sheet.askHere"),
             icon: <Sparkles size={14} />,
             display: "pill" as const,
             priority: 10,
@@ -321,14 +329,14 @@ function SpreadsheetGrid({
 
   return (
     <div className={`sheet-wrap${compact ? " compact" : ""}`}>
-      <header className="editor-header office-single-header" aria-label="表格工具栏">
+      <header className="editor-header office-single-header" aria-label={t("cm.sheet.toolbarAria")}>
         <div className="editor-header-start">
           {onBack && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回文件列表"
-              aria-label="返回文件列表"
+              title={t("cm.sheet.backToFiles")}
+              aria-label={t("cm.sheet.backToFiles")}
               onClick={onBack}
             >
               <ArrowLeft size={15} />
@@ -348,8 +356,8 @@ function SpreadsheetGrid({
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="筛选表格行"
-              aria-label="筛选表格行"
+              title={t("cm.sheet.filterRows")}
+              aria-label={t("cm.sheet.filterRows")}
               onClick={() => {
                 setFilterExpanded(true);
                 window.requestAnimationFrame(() => filterInputRef.current?.focus());
@@ -365,8 +373,8 @@ function SpreadsheetGrid({
                 type="search"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
-                placeholder="筛选行内容…"
-                aria-label="筛选表格行"
+                placeholder={t("cm.sheet.filterPlaceholder")}
+                aria-label={t("cm.sheet.filterRows")}
                 onBlur={() => {
                   if (!filterText.trim()) setFilterExpanded(false);
                 }}
@@ -382,8 +390,8 @@ function SpreadsheetGrid({
                 <button
                   type="button"
                   className="vl-capsule-search-clear"
-                  title={filterText ? "清除筛选" : "收起筛选"}
-                  aria-label={filterText ? "清除筛选" : "收起筛选"}
+                  title={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
+                  aria-label={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     setFilterText("");
@@ -398,7 +406,7 @@ function SpreadsheetGrid({
 
           <ResponsiveToolbarActions
             items={toolbarItems}
-            menuLabel="更多表格操作"
+            menuLabel={t("cm.sheet.moreActions")}
             extraMenuChildren={fileActions}
           />
         </div>
@@ -413,7 +421,7 @@ function SpreadsheetGrid({
                 <th
                   key={c}
                   className={`sheet-col-head${sortCol === c ? " is-sorted" : ""}`}
-                  title="点击按此列排序"
+                  title={t("cm.sheet.sortByCol")}
                   onClick={() => toggleColumnSort(c)}
                 >
                   <span className="sheet-col-head-inner">
@@ -457,26 +465,30 @@ function SpreadsheetGrid({
 
       {selection && (
         <div className="selection-bar">
-          <span className="sheet-sel-label">已选区域：{selection.range}</span>
+          <span className="sheet-sel-label">{t("cm.sheet.selectedRange", { range: selection.range })}</span>
           <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
             <button
               type="button"
               className="btn-primary mm-tool-btn"
               onClick={() => {
                 onAskAiForRange(
-                  `针对表格 \`${relativePath}\` 的选区 \`${selection.range}\`：\n\`\`\`\n${selection.previewText.slice(0, 600)}\n\`\`\`\n\n请帮我分析或修改该区域数据：`
+                  t("cm.sheet.askRangePrompt", {
+                    path: relativePath,
+                    range: selection.range,
+                    preview: selection.previewText.slice(0, 600),
+                  })
                 );
               }}
             >
               <Sparkles size={12} />
-              <span>{askLabel}</span>
+              <span>{resolvedAskLabel}</span>
             </button>
             <button
               type="button"
               className="icon-btn-sm"
               onClick={clearSelection}
-              title="清除选区"
-              aria-label="清除选区"
+              title={t("cm.sheet.clearSelection")}
+              aria-label={t("cm.sheet.clearSelection")}
             >
               <X size={13} />
             </button>
@@ -486,7 +498,7 @@ function SpreadsheetGrid({
 
       <footer className="sheet-footer">
         {data.sheets.length > 1 ? (
-          <div className="sheet-tabs" role="tablist" aria-label="工作表切换">
+          <div className="sheet-tabs" role="tablist" aria-label={t("cm.sheet.tabsAria")}>
             {data.sheets.map((s, idx) => (
               <button
                 type="button"
@@ -522,10 +534,13 @@ function SpreadsheetGrid({
           )}
           <span className="sheet-footer-meta">
             {filterText.trim()
-              ? `匹配 ${matchedBodyRows} / ${totalBodyRows} 行`
-              : `共 ${sheet.totalRows} 行 × ${sheet.totalCols} 列`}
+              ? t("cm.sheet.matchedRows", { matched: matchedBodyRows, total: totalBodyRows })
+              : t("cm.sheet.totalDims", { rows: sheet.totalRows, cols: sheet.totalCols })}
             {sheet.totalRows > sheet.rows.length
-              ? ` · 第 ${rowOffset + 1}–${rowOffset + sheet.rows.length} 行`
+              ? t("cm.sheet.rowRangeSuffix", {
+                  start: rowOffset + 1,
+                  end: rowOffset + sheet.rows.length,
+                })
               : ""}
           </span>
           {onLoadWindow && sheet.totalRows > sheet.rows.length && (
@@ -534,7 +549,7 @@ function SpreadsheetGrid({
                 type="button"
                 className="sheet-tab"
                 disabled={pagingBusy || rowOffset <= 0}
-                title="查看上一页行"
+                title={t("cm.sheet.prevPageTitle")}
                 onClick={() => {
                   const step = Math.max(1, sheet.rows.length);
                   const targetStart = Math.max(0, rowOffset - step);
@@ -546,13 +561,13 @@ function SpreadsheetGrid({
                 }}
               >
                 <ChevronLeft size={11} />
-                上页
+                {t("cm.sheet.prevPage")}
               </button>
               <button
                 type="button"
                 className="sheet-tab"
                 disabled={pagingBusy || rowOffset + sheet.rows.length >= sheet.totalRows}
-                title="查看下一页行"
+                title={t("cm.sheet.nextPageTitle")}
                 onClick={() => {
                   const step = Math.max(1, sheet.rows.length);
                   const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
@@ -563,7 +578,7 @@ function SpreadsheetGrid({
                   onLoadWindow(sheet.name, targetRow, columnOffset + 1);
                 }}
               >
-                下页
+                {t("cm.sheet.nextPage")}
                 <ChevronRight size={11} />
               </button>
             </div>

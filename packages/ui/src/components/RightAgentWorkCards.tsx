@@ -10,6 +10,7 @@ import {
   PencilLine,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -43,6 +44,7 @@ export function DeliverableCard({
   synced = false,
   collapsible = false,
 }: DeliverableCardProps) {
+  const { t } = useT();
   const [collapsed, setCollapsed] = useState(false);
   const [resolvedAttNames, setResolvedAttNames] = useState<Record<string, string>>({});
   const draft = "bodyText" in p;
@@ -84,12 +86,14 @@ export function DeliverableCard({
 
   async function copyReplyDraft() {
     if (!draft) return;
-    const content = p.subject ? `主题：${p.subject}\n\n${p.bodyText}` : p.bodyText;
+    const content = p.subject
+      ? t("dr.card.copyWithSubject", { subject: p.subject, body: p.bodyText })
+      : p.bodyText;
     try {
       await navigator.clipboard.writeText(content);
-      pushFloatingToast("已复制回信草稿", { tone: "success" });
+      pushFloatingToast(t("dr.card.draftCopied"), { tone: "success" });
     } catch {
-      pushFloatingToast("复制失败，请手动选中文本复制", { tone: "error" });
+      pushFloatingToast(t("dr.card.copyFailedManual"), { tone: "error" });
     }
   }
 
@@ -103,7 +107,7 @@ export function DeliverableCard({
     .join(" ");
 
   const cardHeading = draft
-    ? orderLabel || (p.channel === "plugin" ? "消息草稿" : "回信草稿")
+    ? orderLabel || (p.channel === "plugin" ? t("dr.messageDraft") : t("dr.replyDraft"))
     : productName(card, p);
 
   const isOpen = !collapsible || !collapsed;
@@ -125,23 +129,23 @@ export function DeliverableCard({
           <div className={cardStyles.metaRow}>
             <span className={cardStyles.tag}>
               v{p.revision}
-              {p.edited && " · 已编辑"}
+              {p.edited && t("dr.editedSuffix")}
             </span>
             {draft ? (
               <>
                 <span className={`${cardStyles.tag} ${cardStyles.tagAccent}`}>
                   <span className={cardStyles.statusDot} />
                   {activeOption
-                    ? `随「${activeOption.title}」联动`
+                    ? t("dr.card.linkedWithOption", { title: activeOption.title })
                     : p.channel === "plugin"
-                      ? "消息"
-                      : "邮件"}
+                      ? t("dr.card.channelMsg")
+                      : t("dr.card.channelMail")}
                 </span>
                 {current && (
                   <span className={`${cardStyles.tag} ${cardStyles.tagWarn}`}>
                     {p.deliveryAvailable === false || (!p.sourceRef && (!p.recipient || !p.deliveryAvailable))
-                      ? "仅草稿"
-                      : "待核对发送"}
+                      ? t("dr.card.draftOnly")
+                      : t("dr.card.pendingVerifySend")}
                   </span>
                 )}
               </>
@@ -151,11 +155,11 @@ export function DeliverableCard({
                   className={`${cardStyles.tag} ${p.verified ? cardStyles.tagSuccess : cardStyles.tagWarn}`}
                 >
                   <span className={cardStyles.statusDot} />
-                  {p.verified ? "已独立核验" : "待核验"}
+                  {p.verified ? t("dr.card.independentlyVerified") : t("dr.card.unverified")}
                 </span>
                 {linkedOption && (
                   <span className={`${cardStyles.tag} ${cardStyles.tagPurple}`}>
-                    方案：{linkedOption.title}
+                    {t("dr.card.optionBadge", { title: linkedOption.title })}
                   </span>
                 )}
               </>
@@ -169,8 +173,12 @@ export function DeliverableCard({
               type="button"
               className={cardStyles.iconBtn}
               aria-expanded={isOpen}
-              aria-label={isOpen ? `折叠 ${cardHeading}` : `展开 ${cardHeading}`}
-              title={isOpen ? "折叠卡片" : "展开卡片"}
+              aria-label={
+                isOpen
+                  ? t("dr.card.collapseAria", { title: cardHeading })
+                  : t("dr.card.expandAria", { title: cardHeading })
+              }
+              title={isOpen ? t("dr.card.collapseTitle") : t("dr.card.expandTitle")}
               onClick={() => setCollapsed((v) => !v)}
             >
               {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -185,17 +193,17 @@ export function DeliverableCard({
             {draft ? (
               <>
                 <dl className={cardStyles.kvBox}>
-                  <dt>收件人</dt>
+                  <dt>{t("dr.field.recipient")}</dt>
                   <dd>
                     <button
                       type="button"
                       className={cardStyles.titleBtn}
                       onClick={() => openCard(agent, card, p.id)}
                     >
-                      <bdi>{p.recipient || "待核对"}</bdi>
+                      <bdi>{p.recipient || t("dr.card.pendingCheck")}</bdi>
                     </button>
                   </dd>
-                  <dt>主题</dt>
+                  <dt>{t("dr.field.subject")}</dt>
                   <dd>
                     <button
                       type="button"
@@ -207,20 +215,22 @@ export function DeliverableCard({
                   </dd>
                   {p.cc && p.cc.length > 0 && (
                     <>
-                      <dt>抄送</dt>
+                      <dt>{t("dr.card.ccShort")}</dt>
                       <dd>
-                        <bdi dir="ltr">{p.cc.join("、")}</bdi>
+                        <bdi dir="ltr">{p.cc.join(t("dr.listSep"))}</bdi>
                       </dd>
                     </>
                   )}
                   {p.taskMeta && (p.taskMeta.assignee || p.taskMeta.dueAt || p.taskMeta.tasklist) && (
                     <>
-                      <dt>任务信息</dt>
+                      <dt>{t("dr.card.taskInfo")}</dt>
                       <dd>
                         {[
-                          p.taskMeta.assignee ? `负责人 ${p.taskMeta.assignee}` : "",
-                          p.taskMeta.dueAt ? `截止 ${p.taskMeta.dueAt}` : "",
-                          p.taskMeta.tasklist ? `清单 ${p.taskMeta.tasklist}` : "",
+                          p.taskMeta.assignee
+                            ? t("dr.card.taskAssignee", { value: p.taskMeta.assignee })
+                            : "",
+                          p.taskMeta.dueAt ? t("dr.card.taskDue", { value: p.taskMeta.dueAt }) : "",
+                          p.taskMeta.tasklist ? t("dr.card.taskList", { value: p.taskMeta.tasklist }) : "",
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -235,7 +245,10 @@ export function DeliverableCard({
                       const cit = card.citations.find((c) => c.originalId === ref);
                       const fallbackName = cit?.locator?.split(/[\\/]/).pop();
                       const label =
-                        cit?.title || fallbackName || resolvedAttNames[ref] || `附件 ${ref.slice(0, 8)}`;
+                        cit?.title ||
+                        fallbackName ||
+                        resolvedAttNames[ref] ||
+                        t("dr.card.attFallback", { id: ref.slice(0, 8) });
                       return (
                         <span key={ref} className={insp.attachChip}>
                           <FileText size={12} />
@@ -250,7 +263,7 @@ export function DeliverableCard({
               <>
                 <div className={insp.proofBox}>
                   {rewrite ? (
-                    <div className={cardStyles.diffBox} role="group" aria-label="文件修改对比">
+                    <div className={cardStyles.diffBox} role="group" aria-label={t("dr.file.diffAria")}>
                       <div className={cardStyles.diffDel}>− {rewrite.before}</div>
                       <div className={cardStyles.diffAdd}>+ {rewrite.after}</div>
                     </div>
@@ -258,7 +271,7 @@ export function DeliverableCard({
                     <>
                       <Workbook plan={p} />
                       <details className={insp.proofDetails}>
-                        <summary>核对原行及公式</summary>
+                        <summary>{t("dr.card.checkRowsFormulas")}</summary>
                         <div className={insp.draftCopy}>{p.preview}</div>
                       </details>
                     </>
@@ -269,7 +282,7 @@ export function DeliverableCard({
                 {!p.verified && (
                   <div className={cardStyles.riskBar} role="alert">
                     <AlertTriangle size={14} />
-                    <span>{p.error || "尚未完成文件核验"}</span>
+                    <span>{p.error || t("dr.card.fileNotVerified")}</span>
                   </div>
                 )}
               </>
@@ -280,10 +293,10 @@ export function DeliverableCard({
             {current && (
               <div className={insp.cardFootMeta}>
                 {draft
-                  ? "草稿，发送前请核对收件人与内容"
+                  ? t("dr.card.footDraftHint")
                   : selectableOption
-                    ? "选用后仅更新方案，不会改动文件"
-                    : "仅预览，应用前请核对原文件"}
+                    ? t("dr.card.footOptionHint")
+                    : t("dr.card.footPreviewHint")}
               </div>
             )}
             <div className={insp.cardFootBar}>
@@ -291,7 +304,7 @@ export function DeliverableCard({
                 {draft && (
                   <Button size="sm" variant="ghost" onClick={() => void copyReplyDraft()}>
                     <Copy size={13} />
-                    复制草稿
+                    {t("dr.card.copyDraft")}
                   </Button>
                 )}
                 {current && (draft || rewrite) && (
@@ -302,7 +315,7 @@ export function DeliverableCard({
                     onClick={() => editProduct({ product: p, cardId: card.id })}
                   >
                     <PencilLine size={13} />
-                    编辑
+                    {t("dr.edit")}
                   </Button>
                 )}
               </div>
@@ -311,13 +324,13 @@ export function DeliverableCard({
                   <Button
                     size="sm"
                     variant="secondary"
-                    title="仅更新方案，不会改动文件"
+                    title={t("dr.card.chooseOptionTooltip")}
                     disabled={!!agent.pending}
                     onClick={() =>
                       void agent.run({ op: "choose", cardId: card.id, optionId: selectableOption.id })
                     }
                   >
-                    选用「{selectableOption.title}」方案
+                    {t("dr.card.chooseOptionBtn", { title: selectableOption.title })}
                   </Button>
                 )}
                 <AgentDelivery

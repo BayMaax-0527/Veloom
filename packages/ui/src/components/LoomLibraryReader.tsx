@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { useT } from "../app/UseLocale.js";
 import { MarkdownBlocks } from "./MarkdownView.js";
 import type { LibraryDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { selectedParagraph, type LoomCatalog, type OpenLoomItem } from "./LoomCatalog.js";
@@ -20,6 +21,7 @@ export function LoomLibraryReader({
   inspect(id: string): void;
   target?: string | null;
 }) {
+  const { t } = useT();
   const active = selectedParagraph(doc, target);
   const selected = useRef<HTMLElement>(null);
   const stale = useRef<HTMLParagraphElement>(null);
@@ -53,16 +55,16 @@ export function LoomLibraryReader({
     return (
       <div className="lc-memory">
         <p role="status" className="lc-warn">
-          段落位置待核实，暂时仅显示正文。
+          {t("lt.reader.unaligned")}
         </p>
         <MemoryParagraph text={doc.body} />
       </div>
     );
   return (
-    <div className="lc-memory" aria-label="文档正文">
+    <div className="lc-memory" aria-label={t("lt.reader.docBodyAria")}>
       {target && !active && !doc.evidence.some((e) => e.id === target) && (
         <p ref={stale} role="status" className="lc-alert">
-          原引用的段落已更改或无法定位。下方是当前版本。
+          {t("lt.reader.staleAnchor")}
         </p>
       )}
       {doc.paragraphs.map((p, i) => {
@@ -70,7 +72,7 @@ export function LoomLibraryReader({
         return (
           <section
             key={p.id + ":" + i}
-            aria-label={"第 " + (i + 1) + " 段"}
+            aria-label={t("lt.common.paragraphNum", { number: i + 1 })}
             aria-current={picked || undefined}
             tabIndex={picked ? -1 : undefined}
             ref={picked ? selected : undefined}
@@ -82,7 +84,7 @@ export function LoomLibraryReader({
           </section>
         );
       })}
-      {!doc.paragraphs.length && <p className="lc-secondary">文档正文为空，可点击“编辑”补充内容。</p>}
+      {!doc.paragraphs.length && <p className="lc-secondary">{t("lt.reader.emptyBody")}</p>}
     </div>
   );
 }

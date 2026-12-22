@@ -1,3 +1,4 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { diffLines } from "diff";
 import {
@@ -20,6 +21,7 @@ import type {
   GitFileChange,
   GitStatusResult,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -124,15 +126,15 @@ function buildDiffRows(oldContent: string, newContent: string): { unified: DiffR
 function statusBadge(status: GitFileChange["status"]): { letter: string; cls: string; title: string } {
   switch (status) {
     case "added":
-      return { letter: "A", cls: "is-added", title: "新增" };
+      return { letter: "A", cls: "is-added", title: translate("dr.git.added") };
     case "deleted":
-      return { letter: "D", cls: "is-deleted", title: "删除" };
+      return { letter: "D", cls: "is-deleted", title: translate("dr.git.deleted") };
     case "renamed":
-      return { letter: "R", cls: "is-renamed", title: "重命名" };
+      return { letter: "R", cls: "is-renamed", title: translate("dr.git.renamed") };
     case "untracked":
-      return { letter: "?", cls: "is-added", title: "未跟踪新文件" };
+      return { letter: "?", cls: "is-added", title: translate("dr.git.untracked") };
     default:
-      return { letter: "M", cls: "is-modified", title: "已修改" };
+      return { letter: "M", cls: "is-modified", title: translate("dr.git.modified") };
   }
 }
 
@@ -149,6 +151,7 @@ export function RightChangesTab({
   onRegisterSendAction,
   onSendDiffToChat,
 }: RightChangesTabProps) {
+  const { t } = useT();
   const [subTab, setSubTab] = useState<"git" | "drafts">(initialSubTab);
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -218,13 +221,13 @@ export function RightChangesTab({
         setDiffData(res);
       } catch (err) {
         if (diffSeqRef.current !== seq) return;
-        flash(err instanceof Error ? err.message : "读取 Diff 失败");
+        flash(err instanceof Error ? err.message : t("dr.git.diffReadFailed"));
         setDiffData(null);
       } finally {
         if (diffSeqRef.current === seq) setDiffLoading(false);
       }
     },
-    [projectRoot, flash]
+    [projectRoot, flash, t]
   );
 
   // Register unified left-edge Send-to-AI action
@@ -235,7 +238,11 @@ export function RightChangesTab({
         onRegisterSendAction(() => {
           const snippet = (diffData.patch || "").slice(0, 6000);
           onSendDiffToChat(
-            `请帮我审阅文件 \`${selectedFile.file.relativePath}\` 的 Git 变更（${selectedFile.staged ? "已暂存" : "工作区"}）：\n\`\`\`diff\n${snippet}\n\`\`\`\n\n请检查潜在问题、边界情况或优化建议：`
+            t("dr.git.promptFileDiff", {
+              path: selectedFile.file.relativePath,
+              scope: selectedFile.staged ? t("dr.git.staged") : t("dr.field.workspace"),
+              snippet,
+            })
           );
           return true;
         });
@@ -249,7 +256,11 @@ export function RightChangesTab({
             )
             .join("\n");
           onSendDiffToChat(
-            `以下是当前项目分支 \`${status.branch ?? "HEAD"}\` 的本地变更清单（共 ${status.files.length} 个文件）：\n${summary}\n\n请帮我梳理这些改动并指出需要重点核对的地方：`
+            t("dr.git.promptSummary", {
+              branch: status.branch ?? "HEAD",
+              count: status.files.length,
+              summary,
+            })
           );
           return true;
         });
@@ -262,7 +273,7 @@ export function RightChangesTab({
     return () => {
       if (active) onRegisterSendAction(null);
     };
-  }, [active, subTab, status, selectedFile, diffData, onRegisterSendAction, onSendDiffToChat]);
+  }, [active, subTab, status, selectedFile, diffData, onRegisterSendAction, onSendDiffToChat, t]);
 
   const stagedFiles = useMemo(() => (status?.files ?? []).filter((f) => f.staged), [status]);
   const unstagedFiles = useMemo(() => (status?.files ?? []).filter((f) => f.unstaged), [status]);
@@ -282,7 +293,7 @@ export function RightChangesTab({
         setDiffData(null);
       }
     } catch (err) {
-      flash(err instanceof Error ? err.message : "暂存失败");
+      flash(err instanceof Error ? err.message : t("dr.git.stageFailed"));
     }
   };
 
@@ -296,19 +307,17 @@ export function RightChangesTab({
         setDiffData(null);
       }
     } catch (err) {
-      flash(err instanceof Error ? err.message : "取消暂存失败");
+      flash(err instanceof Error ? err.message : t("dr.git.unstageFailed"));
     }
   };
 
   const handleDiscard = async (file: GitFileChange) => {
     if (!projectRoot) return;
     const confirmed = await confirmAction({
-      title: `撤销「${file.relativePath}」的改动？`,
+      title: t("dr.git.discardTitle", { path: file.relativePath }),
       description:
-        file.status === "untracked"
-          ? "该文件为未跟踪新文件，撤销将把它移入系统废纸篓。"
-          : "工作区对该文件的未暂存修改将被还原为上次提交内容，无法恢复。",
-      confirmLabel: file.status === "untracked" ? "移入废纸篓" : "确认撤销",
+        file.status === "untracked" ? t("dr.git.discardUntrackedDesc") : t("dr.git.discardTrackedDesc"),
+      confirmLabel: file.status === "untracked" ? t("dr.git.moveToTrash") : t("dr.git.confirmDiscard"),
       tone: "danger",
     });
     if (!confirmed) return;
@@ -319,9 +328,9 @@ export function RightChangesTab({
         setSelectedFile(null);
         setDiffData(null);
       }
-      flash(`已撤销 ${file.relativePath}`);
+      flash(t("dr.git.discarded", { path: file.relativePath }));
     } catch (err) {
-      flash(err instanceof Error ? err.message : "撤销失败");
+      flash(err instanceof Error ? err.message : t("dr.git.discardFailed"));
     }
   };
 
@@ -329,14 +338,14 @@ export function RightChangesTab({
     ? [
         {
           id: "diff-layout",
-          label: diffLayout === "unified" ? "切换分栏 Diff" : "切换行内 Diff",
+          label: diffLayout === "unified" ? t("dr.git.splitDiff") : t("dr.git.unifiedDiff"),
           icon: diffLayout === "unified" ? <Columns2 size={13} /> : <Rows2 size={13} />,
           priority: 10,
           onSelect: () => setDiffLayout((m) => (m === "unified" ? "split" : "unified")),
         },
         {
           id: "open-file",
-          label: "打开源文件",
+          label: t("dr.git.openSourceFile"),
           icon: <ExternalLink size={13} />,
           priority: 20,
           onSelect: () => onOpenFile(selectedFile.file.path),
@@ -344,14 +353,14 @@ export function RightChangesTab({
         selectedFile.staged
           ? {
               id: "unstage",
-              label: "取消暂存",
+              label: t("dr.git.unstage"),
               icon: <Minus size={13} />,
               menuOnly: true,
               onSelect: () => void handleUnstage(selectedFile.file),
             }
           : {
               id: "stage",
-              label: "暂存改动",
+              label: t("dr.git.stage"),
               icon: <Plus size={13} />,
               menuOnly: true,
               onSelect: () => void handleStage(selectedFile.file),
@@ -362,13 +371,13 @@ export function RightChangesTab({
           ? [
               {
                 id: "branch",
-                label: `当前分支：${status.branch}`,
+                label: t("dr.git.currentBranch", { branch: status.branch }),
                 icon: <GitBranch size={12} />,
                 priority: 20,
                 control: (
                   <span
                     className="vl-capsule-pill vl-capsule-neutral vl-git-branch-pill"
-                    title={`当前分支：${status.branch}`}
+                    title={t("dr.git.currentBranch", { branch: status.branch })}
                   >
                     <GitBranch size={12} />
                     <span>{status.branch}</span>
@@ -377,7 +386,7 @@ export function RightChangesTab({
                 onSelect: () => {
                   if (status.branch) {
                     void navigator.clipboard?.writeText(status.branch).catch(() => {});
-                    flash(`已复制分支名：${status.branch}`);
+                    flash(t("dr.git.branchCopied", { branch: status.branch }));
                   }
                 },
               } satisfies ToolbarActionItem,
@@ -385,7 +394,7 @@ export function RightChangesTab({
           : []),
         {
           id: "refresh",
-          label: "刷新变更状态",
+          label: t("dr.git.refreshStatus"),
           icon: <RefreshCw size={13} className={loading ? "spin" : undefined} />,
           priority: 10,
           onSelect: () => void loadGitStatus(),
@@ -394,14 +403,14 @@ export function RightChangesTab({
 
   return (
     <div className="dp-root vl-changes-root" style={{ display: active ? "flex" : "none" }}>
-      <header className="rp-subtoolbar" role="toolbar" aria-label="变更与待审修订">
+      <header className="rp-subtoolbar" role="toolbar" aria-label={t("dr.git.toolbarAria")}>
         {selectedFile ? (
           <div className="editor-header-start">
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回变更列表"
-              aria-label="返回变更列表"
+              title={t("dr.git.backToList")}
+              aria-label={t("dr.git.backToList")}
               onClick={() => {
                 setSelectedFile(null);
                 setDiffData(null);
@@ -415,23 +424,25 @@ export function RightChangesTab({
             >
               <FileDiff size={13} />
               <strong>{selectedFile.file.relativePath.split("/").pop()}</strong>
-              <span className="vl-capsule-count">{selectedFile.staged ? "已暂存" : "工作区"}</span>
+              <span className="vl-capsule-count">
+                {selectedFile.staged ? t("dr.git.staged") : t("dr.field.workspace")}
+              </span>
             </span>
           </div>
         ) : (
           <ViewFilterStrip
-            ariaLabel="变更视图切换"
+            ariaLabel={t("dr.git.viewSwitchAria")}
             items={[
               {
                 id: "git",
-                label: "Git 变更",
+                label: t("dr.git.tabGit"),
                 count: status?.isRepo && status.files.length > 0 ? status.files.length : undefined,
                 active: subTab === "git",
                 onSelect: () => setSubTab("git"),
               },
               {
                 id: "drafts",
-                label: "待审修订",
+                label: t("dr.git.tabDrafts"),
                 count: drafts.length > 0 ? drafts.length : undefined,
                 active: subTab === "drafts",
                 onSelect: () => setSubTab("drafts"),
@@ -441,20 +452,20 @@ export function RightChangesTab({
         )}
 
         <div className="rp-subtoolbar-actions">
-          <ResponsiveToolbarActions items={toolbarItems} menuLabel="更多变更操作" />
+          <ResponsiveToolbarActions items={toolbarItems} menuLabel={t("dr.git.moreActions")} />
         </div>
       </header>
 
       <div className="dp-body vl-changes-body">
         {subTab === "drafts" ? (
           drafts.length === 0 ? (
-            <div className="dp-placeholder">当前项目暂无待审阅的 AI 修订草稿。</div>
+            <div className="dp-placeholder">{t("dr.git.noDrafts")}</div>
           ) : (
             <div className="vl-changes-scroll">
               {drafts.map((draft) => (
                 <div className="draft-card" key={draft.draftId}>
                   <div className="draft-card-head">
-                    <span>{draft.kind === "mindmap" ? "AI 导图修订草稿" : "AI 待审修订草稿"}</span>
+                    <span>{draft.kind === "mindmap" ? t("dr.git.mindmapDraft") : t("dr.git.aiDraft")}</span>
                     <span className="tl-tool-loc" title={draft.filePath}>
                       {draft.targetId}
                     </span>
@@ -475,7 +486,7 @@ export function RightChangesTab({
                         className="btn-primary mm-tool-btn"
                         onClick={() => onOpenFile(draft.filePath)}
                       >
-                        <span>在编辑器中审阅</span>
+                        <span>{t("dr.git.reviewInEditor")}</span>
                       </button>
                     )}
                     {draft.kind !== "mindmap" && (
@@ -485,7 +496,7 @@ export function RightChangesTab({
                         onClick={() => void onApplyDraft(draft)}
                       >
                         <Check size={12} />
-                        <span>直接采纳</span>
+                        <span>{t("dr.git.applyDraft")}</span>
                       </button>
                     )}
                     <button
@@ -494,7 +505,7 @@ export function RightChangesTab({
                       onClick={() => void onRejectDraft(draft.draftId)}
                     >
                       <X size={12} />
-                      <span>拒绝</span>
+                      <span>{t("dr.git.rejectDraft")}</span>
                     </button>
                   </div>
                 </div>
@@ -503,13 +514,13 @@ export function RightChangesTab({
           )
         ) : selectedFile ? (
           diffLoading ? (
-            <div className="dp-placeholder">正在加载 Diff…</div>
+            <div className="dp-placeholder">{t("dr.git.loadingDiff")}</div>
           ) : !diffData || diffData.isBinary ? (
             <div className="dp-placeholder">
-              {diffData?.isBinary ? "二进制文件不支持文本 Diff 对比。" : "暂无差异内容。"}
+              {diffData?.isBinary ? t("dr.git.binaryDiff") : t("dr.git.noDiffContent")}
             </div>
           ) : parsedDiff && parsedDiff.unified.length === 0 ? (
-            <div className="dp-placeholder">文件无内容差异。</div>
+            <div className="dp-placeholder">{t("dr.git.noDiffLines")}</div>
           ) : diffLayout === "split" && parsedDiff ? (
             <div className="vl-diff-scroll">
               <table className="vl-diff-table is-split">
@@ -552,21 +563,19 @@ export function RightChangesTab({
             </div>
           ) : null
         ) : !projectRoot ? (
-          <div className="dp-placeholder">请先选择一个项目空间。</div>
+          <div className="dp-placeholder">{t("dr.git.noProject")}</div>
         ) : loading && !status ? (
-          <div className="dp-placeholder">正在检查 Git 工作区状态…</div>
+          <div className="dp-placeholder">{t("dr.git.checkingStatus")}</div>
         ) : !status?.isRepo ? (
-          <div className="dp-placeholder">
-            当前目录不是 Git 仓库。你可以在「待审修订」查看 AI 修订草稿，或在终端中运行 git init。
-          </div>
+          <div className="dp-placeholder">{t("dr.git.notRepo")}</div>
         ) : status.files.length === 0 ? (
-          <div className="dp-placeholder">工作区干净，暂无未提交的改动。</div>
+          <div className="dp-placeholder">{t("dr.git.cleanTree")}</div>
         ) : (
           <div className="vl-changes-scroll">
             {stagedFiles.length > 0 && (
               <section className="vl-git-group">
                 <div className="vl-git-group-head">
-                  <span>已暂存的更改</span>
+                  <span>{t("dr.git.stagedGroup")}</span>
                   <span className="vl-git-group-count">{stagedFiles.length}</span>
                 </div>
                 {stagedFiles.map((file) => {
@@ -599,7 +608,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="打开文件"
+                          title={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -607,7 +616,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="取消暂存"
+                          title={t("dr.git.unstage")}
                           onClick={() => void handleUnstage(file)}
                         >
                           <Minus size={12} />
@@ -622,7 +631,7 @@ export function RightChangesTab({
             {unstagedFiles.length > 0 && (
               <section className="vl-git-group">
                 <div className="vl-git-group-head">
-                  <span>工作区更改</span>
+                  <span>{t("dr.git.unstagedGroup")}</span>
                   <span className="vl-git-group-count">{unstagedFiles.length}</span>
                 </div>
                 {unstagedFiles.map((file) => {
@@ -655,7 +664,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="打开文件"
+                          title={t("dr.git.openFile")}
                           onClick={() => onOpenFile(file.path)}
                         >
                           <ExternalLink size={12} />
@@ -663,7 +672,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="暂存改动"
+                          title={t("dr.git.stage")}
                           onClick={() => void handleStage(file)}
                         >
                           <Plus size={12} />
@@ -671,7 +680,7 @@ export function RightChangesTab({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="撤销改动"
+                          title={t("dr.git.discard")}
                           onClick={() => void handleDiscard(file)}
                         >
                           <RotateCcw size={12} />

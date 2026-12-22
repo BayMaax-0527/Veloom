@@ -1,6 +1,8 @@
+import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ExternalLink, HelpCircle } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type {
   ElicitationContentValue,
   ElicitationDecisionPayload,
@@ -91,17 +93,20 @@ export function validateAndCollect(
           ok: false,
           error:
             minRequired > 1
-              ? `「${field.title}」至少需要填写或选择 ${minRequired} 项`
-              : `请至少${hasOptions ? "选择" : "填写"}一项「${field.title}」`,
+              ? t("cm.elicit.errMinItems", { title: field.title, count: minRequired })
+              : t(hasOptions ? "cm.elicit.errSelectOne" : "cm.elicit.errFillOne", { title: field.title }),
         };
       }
       if (field.maxItems !== undefined && selected.length > field.maxItems) {
-        return { ok: false, error: `「${field.title}」最多只能包含 ${field.maxItems} 项` };
+        return {
+          ok: false,
+          error: t("cm.elicit.errMaxItems", { title: field.title, count: field.maxItems }),
+        };
       }
       if (hasOptions) {
         const allowed = new Set(field.options!.map((o) => o.value));
         if (selected.some((v) => !allowed.has(v))) {
-          return { ok: false, error: `「${field.title}」包含无效选项` };
+          return { ok: false, error: t("cm.elicit.errInvalidOption", { title: field.title }) };
         }
       }
       if (selected.length > 0 || field.required) {
@@ -112,21 +117,21 @@ export function validateAndCollect(
     if (field.type === "number" || field.type === "integer") {
       const text = typeof raw === "string" ? raw.trim() : "";
       if (!text) {
-        if (field.required) return { ok: false, error: `请填写「${field.title}」` };
+        if (field.required) return { ok: false, error: t("cm.elicit.errRequired", { title: field.title }) };
         continue;
       }
       const num = Number(text);
       if (!Number.isFinite(num)) {
-        return { ok: false, error: `「${field.title}」必须为有效数字` };
+        return { ok: false, error: t("cm.elicit.errNumber", { title: field.title }) };
       }
       if (field.type === "integer" && !Number.isInteger(num)) {
-        return { ok: false, error: `「${field.title}」必须为整数` };
+        return { ok: false, error: t("cm.elicit.errInteger", { title: field.title }) };
       }
       if (field.minimum !== undefined && num < field.minimum) {
-        return { ok: false, error: `「${field.title}」不能小于 ${field.minimum}` };
+        return { ok: false, error: t("cm.elicit.errMinVal", { title: field.title, min: field.minimum }) };
       }
       if (field.maximum !== undefined && num > field.maximum) {
-        return { ok: false, error: `「${field.title}」不能大于 ${field.maximum}` };
+        return { ok: false, error: t("cm.elicit.errMaxVal", { title: field.title, max: field.maximum }) };
       }
       content[field.name] = num;
       continue;
@@ -134,41 +139,47 @@ export function validateAndCollect(
 
     let text = typeof raw === "string" ? raw : "";
     if (!text.trim()) {
-      if (field.required) return { ok: false, error: `请填写「${field.title}」` };
+      if (field.required) return { ok: false, error: t("cm.elicit.errRequired", { title: field.title }) };
       continue;
     }
     if (field.format === "date-time") {
       const iso = localInputToRfc3339(text);
       if (!iso) {
-        return { ok: false, error: `「${field.title}」必须为有效的日期时间` };
+        return { ok: false, error: t("cm.elicit.errDateTime", { title: field.title }) };
       }
       text = iso;
     } else if (field.format === "date" && !DATE_FORMAT_RE.test(text.trim())) {
-      return { ok: false, error: `「${field.title}」必须为有效日期（YYYY-MM-DD）` };
+      return { ok: false, error: t("cm.elicit.errDate", { title: field.title }) };
     } else if (field.format === "email" && !EMAIL_FORMAT_RE.test(text.trim())) {
-      return { ok: false, error: `「${field.title}」必须为有效邮箱地址` };
+      return { ok: false, error: t("cm.elicit.errEmail", { title: field.title }) };
     } else if (field.format === "uri") {
       try {
         const u = new URL(text.trim());
         if (!u.protocol) throw new Error("missing protocol");
       } catch {
-        return { ok: false, error: `「${field.title}」必须为有效链接（URI）` };
+        return { ok: false, error: t("cm.elicit.errUri", { title: field.title }) };
       }
     }
 
     if (field.options && field.options.length > 0 && !field.options.some((o) => o.value === text)) {
-      return { ok: false, error: `请为「${field.title}」选择有效选项` };
+      return { ok: false, error: t("cm.elicit.errSelectValid", { title: field.title }) };
     }
     if (field.minLength !== undefined && text.length < field.minLength) {
-      return { ok: false, error: `「${field.title}」长度不能少于 ${field.minLength} 个字符` };
+      return {
+        ok: false,
+        error: t("cm.elicit.errMinLength", { title: field.title, count: field.minLength }),
+      };
     }
     if (field.maxLength !== undefined && text.length > field.maxLength) {
-      return { ok: false, error: `「${field.title}」长度不能超过 ${field.maxLength} 个字符` };
+      return {
+        ok: false,
+        error: t("cm.elicit.errMaxLength", { title: field.title, count: field.maxLength }),
+      };
     }
     if (field.pattern && field.pattern.length <= 256 && !NESTED_QUANTIFIER_RE.test(field.pattern)) {
       try {
         if (!new RegExp(field.pattern).test(text)) {
-          return { ok: false, error: `「${field.title}」格式不符合要求` };
+          return { ok: false, error: t("cm.elicit.errPattern", { title: field.title }) };
         }
       } catch {
         // Ignore malformed server regex patterns rather than blocking submission
@@ -206,6 +217,7 @@ export function ElicitationCard({
   onDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
   onOpenExternalUrl: (url: string) => Promise<boolean> | void;
 }) {
+  const { t: tr } = useT();
   const [draft, setDraft] = useState<Record<string, FormDraftValue>>(() => buildInitialDraft(request.fields));
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -229,7 +241,7 @@ export function ElicitationCard({
       await onDecision(request.requestId, decision);
     } catch (err) {
       if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : "提交失败，请重试");
+        setError(err instanceof Error ? err.message : tr("cm.elicit.submitFailed"));
       }
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -269,12 +281,12 @@ export function ElicitationCard({
     try {
       const ok = await onOpenExternalUrl(request.url);
       if (ok === false) {
-        setError("无法打开外部浏览器链接，请检查链接格式或系统默认浏览器设置。");
+        setError(tr("cm.elicit.openUrlCheckError"));
         return;
       }
       setOpenedExternal(true);
     } catch {
-      setError("无法打开外部浏览器链接，请重试。");
+      setError(tr("cm.elicit.openUrlRetryError"));
     }
   }
 
@@ -290,15 +302,12 @@ export function ElicitationCard({
         {parsedUrl && (
           <div className="elicit-url-panel">
             <div className="elicit-url-origin-row">
-              <span className="elicit-url-origin-label">目标域名</span>
+              <span className="elicit-url-origin-label">{tr("cm.elicit.targetDomain")}</span>
               <strong className="elicit-url-host">{parsedUrl.host}</strong>
               {parsedUrl.isPunycode && (
-                <span
-                  className="elicit-url-punycode-warn"
-                  title="国际化域名已转码为 ASCII Punycode，请仔细核对域名真实性"
-                >
+                <span className="elicit-url-punycode-warn" title={tr("cm.elicit.punycodeWarnTitle")}>
                   <AlertTriangle size={12} />
-                  IDN 转码域名
+                  {tr("cm.elicit.punycodeBadge")}
                 </span>
               )}
             </div>
@@ -311,16 +320,12 @@ export function ElicitationCard({
                 onClick={() => void handleOpenUrl()}
               >
                 <ExternalLink size={13} />
-                <span>{openedExternal ? "重新打开" : "在浏览器打开"}</span>
+                <span>{openedExternal ? tr("cm.elicit.reopenBrowser") : tr("cm.elicit.openInBrowser")}</span>
               </button>
             </div>
           </div>
         )}
-        {openedExternal && (
-          <div className="elicit-hint">
-            已在系统浏览器中打开授权页，完成后请点击下方「已完成并继续」或等待自动回调。
-          </div>
-        )}
+        {openedExternal && <div className="elicit-hint">{tr("cm.elicit.openedBrowserHint")}</div>}
         {error && <div className="elicit-error">{error}</div>}
         <div className="perm-actions">
           <button
@@ -329,7 +334,7 @@ export function ElicitationCard({
             disabled={submitting}
             onClick={() => void submitDecision({ action: "accept" })}
           >
-            {submitting ? "提交中…" : "已完成并继续"}
+            {submitting ? tr("cm.elicit.submitting") : tr("cm.elicit.doneAndContinue")}
           </button>
           <button
             type="button"
@@ -337,7 +342,7 @@ export function ElicitationCard({
             disabled={submitting}
             onClick={() => void submitDecision({ action: "decline" })}
           >
-            拒绝
+            {tr("cm.common.decline")}
           </button>
           <button
             type="button"
@@ -345,7 +350,7 @@ export function ElicitationCard({
             disabled={submitting}
             onClick={() => void submitDecision({ action: "cancel" })}
           >
-            取消
+            {tr("common.cancel")}
           </button>
         </div>
       </div>
@@ -431,7 +436,7 @@ export function ElicitationCard({
                   id={fieldId}
                   rows={2}
                   className="elicit-input"
-                  placeholder="多个值请用逗号或换行分隔…"
+                  placeholder={tr("cm.elicit.multiValuePlaceholder")}
                   value={typeof val === "string" ? val : ""}
                   disabled={submitting}
                   onChange={(e) => updateField(field.name, e.target.value)}
@@ -478,7 +483,7 @@ export function ElicitationCard({
                     disabled={submitting}
                     onChange={(e) => updateField(field.name, e.target.value)}
                   >
-                    <option value="">请选择…</option>
+                    <option value="">{tr("cm.elicit.selectPlaceholder")}</option>
                     {field.options.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
@@ -532,7 +537,7 @@ export function ElicitationCard({
 
       <div className="perm-actions">
         <button type="submit" className="btn-primary" disabled={submitting}>
-          {submitting ? "提交中…" : "提交并继续"}
+          {submitting ? tr("cm.elicit.submitting") : tr("cm.elicit.submitAndContinue")}
         </button>
         <button
           type="button"
@@ -540,7 +545,7 @@ export function ElicitationCard({
           disabled={submitting}
           onClick={() => void submitDecision({ action: "decline" })}
         >
-          拒绝
+          {tr("cm.common.decline")}
         </button>
         <button
           type="button"
@@ -548,7 +553,7 @@ export function ElicitationCard({
           disabled={submitting}
           onClick={() => void submitDecision({ action: "cancel" })}
         >
-          取消
+          {tr("common.cancel")}
         </button>
       </div>
     </form>

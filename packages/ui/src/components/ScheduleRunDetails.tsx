@@ -1,15 +1,24 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { FileDown, Sparkles } from "lucide-react";
 import type { ScheduledTaskRecord, ScheduledTaskRunRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 
-export const RUN_LABELS = { running: "运行中", succeeded: "已完成", failed: "失败" };
+const RUN_STATUS_KEYS = {
+  running: "sk.runStatusRunning",
+  succeeded: "sk.runStatusSucceeded",
+  failed: "sk.runStatusFailed",
+} as const satisfies Record<ScheduledTaskRunRecord["status"], I18nKey>;
+
+export function getRunStatusLabel(status: ScheduledTaskRunRecord["status"]): string {
+  return translate(RUN_STATUS_KEYS[status]);
+}
 
 export function formatScheduleTime(iso: string | null) {
-  if (!iso) return "从未运行";
+  if (!iso) return translate("sk.neverRun");
   return formatLocaleDateTime(new Date(iso), {
     month: "2-digit",
     day: "2-digit",
@@ -45,22 +54,26 @@ export function ScheduleRunDetails({
   onOpenLoom,
   onDistill,
 }: RunDetailProps) {
+  const { t } = useT();
   const repair = !retiredReason && credentialAction?.(run);
   return (
-    <article className="schedule-run-detail" aria-label={`${name}的运行详情`}>
+    <article className="schedule-run-detail" aria-label={t("sk.runDetailsOf", { name })}>
       <div className="schedule-run-heading">
         <strong className="schedule-status" data-status={run.status}>
-          {RUN_LABELS[run.status]}
+          {getRunStatusLabel(run.status)}
         </strong>
         <time dateTime={run.startedAt}>{formatScheduleTime(run.startedAt)}</time>
       </div>
       <div className="schedule-run-meta">
-        {providerLabel ?? run.providerId} · {run.scheduledAt ? "定时触发" : "手动运行"}
+        {providerLabel ?? run.providerId} ·{" "}
+        {run.scheduledAt ? t("sk.triggerScheduled") : t("sk.triggerManual")}
       </div>
-      {retiredReason && <p className="schedule-feedback">{retiredReason}。以下为历史记录。</p>}
+      {retiredReason && (
+        <p className="schedule-feedback">{t("sk.retiredHistoryNote", { reason: retiredReason })}</p>
+      )}
       {run.error && <p className="schedule-error">{run.error}</p>}
       {!run.error && !run.output && (run.summary || run.status === "running") && (
-        <p className="schedule-run-summary">{run.summary || "正在执行…"}</p>
+        <p className="schedule-run-summary">{run.summary || t("sk.executing")}</p>
       )}
       {run.output && (
         <div className="schedule-output">
@@ -82,13 +95,13 @@ export function ScheduleRunDetails({
           {retiredReason && onOpenLoom && (
             <button type="button" className="schedule-text-action" onClick={() => onOpenLoom()}>
               <LoomGraphIcon size={14} />
-              打开脉络总览
+              {t("sk.openLoomOverview")}
             </button>
           )}
           {run.output && (
             <button type="button" className="schedule-text-action" onClick={() => onSaveOutput(name, run)}>
               <FileDown size={14} />
-              存为空间文档
+              {t("sk.saveToSpaceDoc")}
             </button>
           )}
           {!retiredReason && run.output && onDistill && (
@@ -98,7 +111,7 @@ export function ScheduleRunDetails({
               onClick={() => onDistill(name, run.output)}
             >
               <Sparkles size={14} />
-              存入 Loomi 记录
+              {t("sk.saveToLoomi")}
             </button>
           )}
         </div>
@@ -117,6 +130,7 @@ export function ScheduleTaskHistory({
   latestRun?: ScheduledTaskRunRecord;
   providers: ReadonlyMap<string, string>;
 }) {
+  const { t } = useT();
   const [runs, setRuns] = useState<ScheduledTaskRunRecord[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -145,9 +159,11 @@ export function ScheduleTaskHistory({
         <p className="schedule-feedback">
           {runs
             ? task.lastRunAt
-              ? `本机暂无详细运行日志（最近运行摘要来自备份恢复：${formatScheduleTime(task.lastRunAt)}${task.lastRunStatus ? ` · ${RUN_LABELS[task.lastRunStatus]}` : ""}）。`
-              : "任务尚无运行记录。"
-            : "正在加载运行记录…"}
+              ? t("sk.backupSummaryOnlyNotice", {
+                  summary: `${formatScheduleTime(task.lastRunAt)}${task.lastRunStatus ? ` · ${getRunStatusLabel(task.lastRunStatus)}` : ""}`,
+                })
+              : t("sk.noTaskRuns")
+            : t("sk.loadingRuns")}
         </p>
       )}
       {runs?.map((run) => (

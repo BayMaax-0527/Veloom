@@ -37,6 +37,7 @@ import {
   safeExtractTarGzArchive,
   safeExtractZipArchive,
 } from "./SafeArchiveExtract.js";
+import { isolateCodex } from "./MainIpcCliAgents.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv, electronFetch } from "./MainRuntimeEnv.js";
 import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
@@ -123,14 +124,16 @@ export class CliAgentInstaller {
     );
     this.cachedDynamicRecipes = dynamicRecipes;
 
-    const detected = await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
-      extraSearchDirs: this.getSearchDirs(),
-      hiddenProviderIds: this.rt.cachedPreferences.hiddenCliProviders,
-      dynamicRecipes,
-      onlyInstalledOrAdded: false,
-      includeAuthStatus: true,
-      extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
-    });
+    const detected = (
+      await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
+        extraSearchDirs: this.getSearchDirs(),
+        hiddenProviderIds: this.rt.cachedPreferences.hiddenCliProviders,
+        dynamicRecipes,
+        onlyInstalledOrAdded: false,
+        includeAuthStatus: true,
+        extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
+      })
+    ).map((p) => isolateCodex(p, this.rt.appRoot, this.rt.cachedPreferences.codexSessionIsolation, true));
     const byId = new Map<string, ProviderInfo>(detected.map((p) => [p.id, p]));
     const items: CliCatalogItem[] = [];
 
@@ -703,14 +706,16 @@ export class CliAgentInstaller {
     this.rt.providerConfigCache.delete(providerId);
 
     const dynamicRecipes = await this.loadCachedDynamicRecipes();
-    const detected = await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
-      extraSearchDirs: this.getSearchDirs(),
-      hiddenProviderIds: this.rt.cachedPreferences.hiddenCliProviders,
-      dynamicRecipes,
-      onlyInstalledOrAdded: false,
-      includeAuthStatus: false,
-      extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
-    });
+    const detected = (
+      await detectProviders(this.rt.appRoot, this.rt.cachedPreferences.cliOverrides, {
+        extraSearchDirs: this.getSearchDirs(),
+        hiddenProviderIds: this.rt.cachedPreferences.hiddenCliProviders,
+        dynamicRecipes,
+        onlyInstalledOrAdded: false,
+        includeAuthStatus: false,
+        extraEnv: buildCliSpawnEnv(null, this.getSearchDirs()),
+      })
+    ).map((p) => isolateCodex(p, this.rt.appRoot, this.rt.cachedPreferences.codexSessionIsolation, true));
     const provider = detected.find((p) => p.id === providerId);
     if (!provider || !provider.cliInstalled) {
       const msg = "安装命令已结束，但暂未探测到可执行文件，请检查 PATH 或手动指定 CLI 路径";

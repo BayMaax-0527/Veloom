@@ -22,7 +22,7 @@ import {
   type ProviderInfo,
   type ThemePreference,
 } from "../../../shared/src/Types.js";
-import { formatLocalePlural, type I18nKey } from "@veloom/shared/I18n.js";
+import { formatLocaleNumber, type I18nKey } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 import {
   getSettingsSearchIndex,
@@ -292,9 +292,7 @@ export function SettingsModal({
                   <span className="vl-settings-nav-icon">
                     <Blocks size={15} />
                   </span>
-                  <span className="vl-settings-nav-label">
-                    {locale === "en-US" ? "Plugins & Extensions" : "插件与扩展"}
-                  </span>
+                  <span className="vl-settings-nav-label">{t("sc.modal.pluginsExtensions")}</span>
                   <ArrowUpRight size={13} className="vl-settings-nav-ext" />
                 </button>
               </div>
@@ -308,23 +306,18 @@ export function SettingsModal({
                   <section className="vl-settings-section">
                     <header>
                       <h3>
-                        {formatLocalePlural(
-                          searchHits.length,
+                        {t(
+                          searchHits.length === 1 ? "sc.modal.searchCountOne" : "sc.modal.searchCountOther",
                           {
-                            zh: "匹配到 {count} 项设置",
-                            one: "{count} matching setting",
-                            other: "{count} matching settings",
-                          },
-                          locale
+                            count: formatLocaleNumber(searchHits.length, undefined, locale),
+                          }
                         )}
                       </h3>
                     </header>
                     <div className="vl-settings-list">
                       {searchHits.length === 0 ? (
                         <div className="vl-settings-row-empty">
-                          {locale === "en-US"
-                            ? `No settings matched “${searchQuery.trim()}”. Try “model”, “proxy”, “shortcut”, or “Loomi”.`
-                            : `未找到与「${searchQuery.trim()}」相关的设置项，试试搜索「模型」「代理」「快捷键」或「Loomi」。`}
+                          {t("sc.modal.searchNoMatch", { query: searchQuery.trim() })}
                         </div>
                       ) : (
                         searchHits.map((entry) => (

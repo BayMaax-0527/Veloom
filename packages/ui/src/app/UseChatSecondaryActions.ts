@@ -1,3 +1,4 @@
+import { formatSessionTitle, t } from "@veloom/shared/I18n.js";
 import { retryAccess } from "@veloom/shared/TaskAccess.js";
 import type React from "react";
 import { isImageMediaExt } from "../../../shared/src/MediaPortals.js";
@@ -130,10 +131,10 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     const subsequentTurns = countSubsequentUserTurns(messageId);
     if (subsequentTurns <= 0) return true;
     return confirmAction({
-      title: `${actionLabel}将替换后续 ${subsequentTurns} 轮历史对话`,
-      description: `该消息之后还有 ${subsequentTurns} 轮对话与附件记录。继续后系统会自动将完整原对话另存为「（重发前备份）」分支会话，并在当前会话重新生成；如需直接在新分支继续，也可先取消并点击消息旁「分支新建对话」。`,
-      confirmLabel: "备份原对话并继续",
-      cancelLabel: "取消",
+      title: t("ah.chat.overwriteTurnsTitle", { action: actionLabel, count: subsequentTurns }),
+      description: t("ah.chat.overwriteTurnsDesc", { count: subsequentTurns }),
+      confirmLabel: t("ah.chat.overwriteTurnsConfirm"),
+      cancelLabel: t("ah.cancel"),
     });
   }
 
@@ -147,7 +148,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
     const targetSessionId = activeSessionId;
     const subsequentTurns = countSubsequentUserTurns(messageId);
-    if (!(await confirmOverwriteSubsequentTurns(messageId, "重新生成"))) return;
+    if (!(await confirmOverwriteSubsequentTurns(messageId, t("ah.chat.regenerate")))) return;
     if (
       activeSessionRef.current !== targetSessionId ||
       isStreaming ||
@@ -163,7 +164,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (!res.ok && res.error && activeSessionRef.current === targetSessionId) {
         setErrorText(res.error);
       } else if (res.ok && subsequentTurns > 0) {
-        flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
+        flashSessionToast(t("ah.chat.backupBranchCreated"));
       }
     } finally {
       sendingRef.current.delete(targetSessionId);
@@ -176,7 +177,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     const trimmed = rawText.trim();
     if (!trimmed) return false;
     const subsequentTurns = countSubsequentUserTurns(messageId);
-    if (!(await confirmOverwriteSubsequentTurns(messageId, "编辑并重发"))) return false;
+    if (!(await confirmOverwriteSubsequentTurns(messageId, t("ah.editAndResend")))) return false;
     if (
       activeSessionRef.current !== targetSessionId ||
       isStreaming ||
@@ -192,7 +193,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       if (activeSessionRef.current !== targetSessionId) return false;
       if (res.ok) {
         if (subsequentTurns > 0) {
-          flashSessionToast("已将重发前完整对话自动归档为备份分支会话");
+          flashSessionToast(t("ah.chat.backupBranchCreated"));
         }
         return true;
       }
@@ -212,7 +213,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       const res = await window.veloom.sessions.compact(targetSessionId);
       if (activeSessionRef.current !== targetSessionId) return;
       if (!res.ok) {
-        setErrorText(res.error || "压缩上下文失败");
+        setErrorText(res.error || t("ah.chat.compactFailed"));
         return;
       }
       const nextMsgs = await window.veloom.sessions.getMessages(targetSessionId);
@@ -220,12 +221,12 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setMessages(nextMsgs);
       flashSessionToast(
         "extractiveFallback" in res && res.extractiveFallback
-          ? `已将 ${res.compactedCount} 条历史消息整理为原文摘录摘要（未检测到可用模型，未做语义改写）`
-          : `已将 ${res.compactedCount} 条历史消息压缩为精简摘要`
+          ? t("ah.chat.compactedExtractive", { count: res.compactedCount })
+          : t("ah.chat.compactedSummary", { count: res.compactedCount })
       );
     } catch (err) {
       if (activeSessionRef.current === targetSessionId) {
-        setErrorText(err instanceof Error ? err.message : "压缩上下文失败");
+        setErrorText(err instanceof Error ? err.message : t("ah.chat.compactFailed"));
       }
     } finally {
       setCompactingSession(false);
@@ -241,7 +242,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     });
     if (res.canceled) return;
     if (!res.ok) {
-      setErrorText(res.error || "导出 Markdown 失败");
+      setErrorText(res.error || t("ah.chat.exportMdFailed"));
       return;
     }
     if (
@@ -252,9 +253,9 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       void setNavTab("chat");
       setShowRightPane(true);
       setRequestedFilePath(res.savedPath);
-      flashSessionToast(messageId ? "已将该条回复存为空间文档" : "已将完整对话归档到空间");
+      flashSessionToast(messageId ? t("ah.chat.savedReplyToSpace") : t("ah.chat.archivedChatToSpace"));
     } else if (res.savedPath) {
-      flashSessionToast("已导出 Markdown 文件");
+      flashSessionToast(t("ah.chat.exportedMd"));
     }
   }
 
@@ -267,7 +268,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     });
     if (res.canceled) return;
     if (!res.ok) {
-      setErrorText(res.error || "导出 Word (.docx) 失败");
+      setErrorText(res.error || t("ah.chat.exportDocxFailed"));
       return;
     }
     if (
@@ -279,9 +280,9 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         setShowRightPane(true);
         setRequestedFilePath(res.savedPath);
       }
-      flashSessionToast("已将对话导出为 Word (.docx) 并归档到空间");
+      flashSessionToast(t("ah.chat.exportedDocxToSpace"));
     } else if (res.savedPath) {
-      flashSessionToast("已导出 Word (.docx) 文档");
+      flashSessionToast(t("ah.chat.exportedDocx"));
     }
   }
 
@@ -297,7 +298,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       setSessions(nextSessions.some((s) => s.id === forked.id) ? nextSessions : [forked, ...nextSessions]);
       activeSessionRef.current = forked.id;
       setActiveSessionId(forked.id);
-      flashSessionToast(`已创建分支对话「${forked.title}」`);
+      flashSessionToast(t("ah.chat.forkCreated", { title: formatSessionTitle(forked.title) }));
     } catch (err) {
       if (owns()) setErrorText(err instanceof Error ? err.message : String(err));
     }
@@ -364,7 +365,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         return false;
       }
       if (res.mode === "in_place" && res.backupSessionCreated) {
-        flashSessionToast("已自动备份原对话为独立分支，并切换至新模型重答");
+        flashSessionToast(t("ah.chat.retryModelBackup"));
       }
       return true;
     } catch (err) {
@@ -429,7 +430,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             query,
           });
           if (!res.found) {
-            flashSessionToast("该记录的来源权限已撤回或内容已清除");
+            flashSessionToast(t("ah.chat.recordUnavailable"));
             return;
           }
           if (item.cardId || item.productId || item.workId) {
@@ -479,11 +480,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       const res = await window.veloom.chat.respondPermission(requestId, optionId);
       if (res && typeof res === "object" && "ok" in res && !res.ok) {
         restoreItem();
-        setErrorText("提交审批结果失败，请重试");
+        setErrorText(t("ah.chat.permissionDecisionFailed"));
       }
     } catch (err) {
       restoreItem();
-      setErrorText(err instanceof Error ? err.message : "提交审批结果失败，请重试");
+      setErrorText(err instanceof Error ? err.message : t("ah.chat.permissionDecisionFailed"));
     }
   }
 

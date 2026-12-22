@@ -1,32 +1,90 @@
+import { t } from "@veloom/shared/I18n.js";
 import type {
-  LoomDocRole,
   LoomStarMapEffectiveTier,
   LoomStarMapGroup,
   LoomStarMapNode,
   LoomStarMapProjection,
 } from "../../../shared/src/Types.js";
+import { LOOM_ROLE_LABEL } from "./LoomRoleLabels.js";
 
-export const DOC_ROLE_LABEL: Record<LoomDocRole, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  playbook: "方法与套路",
-};
+export const DOC_ROLE_LABEL = LOOM_ROLE_LABEL;
 
 export const GROUP_META: Record<
   LoomStarMapGroup,
   { name: string; light: string; dark: string; tierHint: LoomStarMapEffectiveTier }
 > = {
-  decision: { name: "决策建议", light: "#6d4aff", dark: "#9b82ff", tierHint: "core" },
-  plan: { name: "执行方案", light: "#0d9488", dark: "#2dd4bf", tierHint: "core" },
-  output: { name: "预制草稿", light: "#109469", dark: "#34d399", tierHint: "core" },
-  inference: { name: "推断结论", light: "#3b6fe0", dark: "#6fa0ff", tierHint: "star" },
-  conflict: { name: "冲突与风险", light: "#dc3b3b", dark: "#f87171", tierHint: "star" },
-  experience: { name: "规则与经验", light: "#c97b18", dark: "#fbbf24", tierHint: "star" },
-  doc: { name: "支撑脉络", light: "#4f6d9a", dark: "#7fa4d8", tierHint: "planet" },
-  evidence: { name: "事实来源", light: "#9ca3af", dark: "#6b7280", tierHint: "satellite" },
-  comet: { name: "线索文档", light: "#7c8aa0", dark: "#64748b", tierHint: "comet" },
+  decision: {
+    get name() {
+      return t("lc.star.grp.decision");
+    },
+    light: "#6d4aff",
+    dark: "#9b82ff",
+    tierHint: "core",
+  },
+  plan: {
+    get name() {
+      return t("lc.star.grp.plan");
+    },
+    light: "#0d9488",
+    dark: "#2dd4bf",
+    tierHint: "core",
+  },
+  output: {
+    get name() {
+      return t("lc.star.grp.output");
+    },
+    light: "#109469",
+    dark: "#34d399",
+    tierHint: "core",
+  },
+  inference: {
+    get name() {
+      return t("lc.star.grp.inference");
+    },
+    light: "#3b6fe0",
+    dark: "#6fa0ff",
+    tierHint: "star",
+  },
+  conflict: {
+    get name() {
+      return t("lc.star.grp.conflict");
+    },
+    light: "#dc3b3b",
+    dark: "#f87171",
+    tierHint: "star",
+  },
+  experience: {
+    get name() {
+      return t("lc.star.grp.experience");
+    },
+    light: "#c97b18",
+    dark: "#fbbf24",
+    tierHint: "star",
+  },
+  doc: {
+    get name() {
+      return t("lc.star.grp.doc");
+    },
+    light: "#4f6d9a",
+    dark: "#7fa4d8",
+    tierHint: "planet",
+  },
+  evidence: {
+    get name() {
+      return t("lc.star.grp.evidence");
+    },
+    light: "#9ca3af",
+    dark: "#6b7280",
+    tierHint: "satellite",
+  },
+  comet: {
+    get name() {
+      return t("lc.star.grp.comet");
+    },
+    light: "#7c8aa0",
+    dark: "#64748b",
+    tierHint: "comet",
+  },
 };
 
 export const TIER_RADIUS: Record<LoomStarMapEffectiveTier, number> = {
@@ -420,10 +478,10 @@ export function drawStarMapCanvas(
   if (!options.library && options.mode === "focus" && nodes.length > 0) {
     const c = worldToScreen(sim, 0, 0);
     const rings = [
-      { r: 105, text: "推断结论与经验" },
-      { r: 185, text: "已采纳文档段落" },
-      { r: 255, text: "底层事实来源" },
-      ...(options.showComets ? [{ r: 325, text: "未采纳文档段落" }] : []),
+      { r: 105, text: t("lc.star.ring.inferences") },
+      { r: 185, text: t("lc.star.ring.adopted") },
+      { r: 255, text: t("lc.star.ring.evidence") },
+      ...(options.showComets ? [{ r: 325, text: t("lc.star.ring.unadopted") }] : []),
     ];
     ctx.save();
     ctx.setLineDash([3, 5]);

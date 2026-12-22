@@ -70,7 +70,10 @@
   }
   .vl-usage-financials {
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    padding: 0 8px 14px;
+    padding: 0;
+  }
+  .vl-usage-financials > summary {
+    padding: 8px 8px;
   }
   .vl-usage-financials dl {
     display: flex;
@@ -78,6 +81,7 @@
     gap: 12px 36px;
     flex-wrap: wrap;
     margin-bottom: 0;
+    padding: 0 8px 14px;
   }
   .vl-usage-financials dd {
     color: var(--vl-ink);

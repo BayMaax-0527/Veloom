@@ -20,6 +20,7 @@ import type {
   CliInstallEvent,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
@@ -40,6 +41,7 @@ export function SettingsCliAddDialog({
   onProvidersChanged,
   onNotice,
 }: SettingsCliAddDialogProps) {
+  const { t } = useT();
   const [catalog, setCatalog] = useState<CliCatalogResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<CatalogTab>(initialTab);
@@ -86,13 +88,13 @@ export function SettingsCliAddDialog({
         if (ev.provider) setInstalledProvider(ev.provider);
       } else if (ev.phase === "error") {
         setInstalling(false);
-        setInstallError(ev.error || "安装失败");
+        setInstallError(ev.error || t("sp.cliAdd.installFailed"));
       } else if (ev.phase === "canceled") {
         setInstalling(false);
-        setInstallPhaseText("已取消安装");
+        setInstallPhaseText(t("sp.cliAdd.installCanceled"));
       }
     });
-  }, [open, selectedItem]);
+  }, [open, selectedItem, t]);
 
   async function loadCatalog(forceRefresh: boolean) {
     setLoading(true);
@@ -144,7 +146,7 @@ export function SettingsCliAddDialog({
     setInstalling(true);
     setInstallError(null);
     setInstallLogs("");
-    setInstallPhaseText(`正在准备安装 ${selectedItem.label}…`);
+    setInstallPhaseText(t("sp.cliAdd.preparingInstall", { label: selectedItem.label }));
     try {
       const res = await window.veloom.providers.installCli({
         providerId: selectedItem.id,
@@ -153,7 +155,7 @@ export function SettingsCliAddDialog({
         customDir: installScope === "custom" ? customDir.trim() || catalog?.defaultCustomInstallDir : null,
       });
       if (!res.ok) {
-        setInstallError(res.error || "安装未完成");
+        setInstallError(res.error || t("sp.cliAdd.installIncomplete"));
         return;
       }
       if (res.provider) {
@@ -161,7 +163,7 @@ export function SettingsCliAddDialog({
       }
       await onProvidersChanged();
       await loadCatalog(false);
-      onNotice(`${selectedItem.label} 已安装完成，可立即点击“登录授权”完成浏览器登录。`);
+      onNotice(t("sp.cliAdd.installDoneNotice", { label: selectedItem.label }));
     } catch (err) {
       setInstallError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -174,11 +176,11 @@ export function SettingsCliAddDialog({
     setInstalling(true);
     setInstallError(null);
     setInstallLogs("");
-    setInstallPhaseText(`正在为 ${item.label} 补齐官方 ACP 适配器…`);
+    setInstallPhaseText(t("sp.cliAdd.installingAdapter", { label: item.label }));
     try {
       const res = await window.veloom.providers.installCliAdapter(item.id);
       if (!res.ok) {
-        setInstallError(res.error || "适配器安装失败");
+        setInstallError(res.error || t("sp.cliAdd.adapterInstallFailed"));
         return;
       }
       if (res.provider) setInstalledProvider(res.provider);
@@ -193,7 +195,7 @@ export function SettingsCliAddDialog({
     await window.veloom.providers.setCliHidden(item.id, false);
     await onProvidersChanged();
     await loadCatalog(false);
-    onNotice(`已恢复显示 ${item.label}。`);
+    onNotice(t("sp.cliAdd.restoredNotice", { label: item.label }));
   }
 
   const hiddenItems = useMemo(() => (catalog?.items ?? []).filter((item) => item.hidden), [catalog]);
@@ -238,24 +240,24 @@ export function SettingsCliAddDialog({
       (activeOption.kind === "npm_global" || activeOption.kind === "npm_dir") &&
       installScope === "custom"
     ) {
-      const target = customDir.trim() || catalog?.defaultCustomInstallDir || "<自定义目录>";
+      const target = customDir.trim() || catalog?.defaultCustomInstallDir || t("sp.cliAdd.customDirAngle");
       const pkgs = [activeOption.packageName, activeOption.adapterPackage].filter(Boolean).join(" ");
       return `npm install --prefix "${target}" ${pkgs}`;
     }
     if (activeOption.kind === "binary_archive" && installScope === "custom") {
-      const target = customDir.trim() || catalog?.defaultCustomInstallDir || "<自定义目录>";
+      const target = customDir.trim() || catalog?.defaultCustomInstallDir || t("sp.cliAdd.customDirAngle");
       return `${activeOption.commandPreview} → ${target}/${selectedItem?.id ?? ""}`;
     }
     return activeOption.commandPreview;
-  }, [activeOption, installScope, customDir, catalog, selectedItem]);
+  }, [activeOption, installScope, customDir, catalog, selectedItem, t]);
 
   const registryStatusLabel = catalog
     ? catalog.registryStatus === "live"
-      ? `ACP 官方目录已实时同步（共 ${catalog.registryAgentCount} 个代理）`
+      ? t("sp.cliAdd.registryLive", { count: catalog.registryAgentCount })
       : catalog.registryStatus === "cache"
-        ? `使用本地目录缓存（共 ${catalog.registryAgentCount} 个代理）`
-        : "离线模式（显示内置主流 AI 运营商清单）"
-    : "正在拉取最新官方 CLI 目录…";
+        ? t("sp.cliAdd.registryCache", { count: catalog.registryAgentCount })
+        : t("sp.cliAdd.registryOffline")
+    : t("sp.cliAdd.registryLoading");
 
   return (
     <Dialog.Root
@@ -272,7 +274,7 @@ export function SettingsCliAddDialog({
         <Dialog.Content className="vl-cli-dialog-panel" aria-describedby={undefined}>
           <div className="vl-cli-dialog-head">
             <div>
-              <Dialog.Title className="vl-cli-dialog-title">添加 CLI Agent (ACP)</Dialog.Title>
+              <Dialog.Title className="vl-cli-dialog-title">{t("sp.cliAdd.title")}</Dialog.Title>
               <p className="vl-cli-dialog-sub">{registryStatusLabel}</p>
             </div>
             <div className="vl-cli-dialog-head-right">
@@ -280,18 +282,18 @@ export function SettingsCliAddDialog({
                 type="button"
                 className="vl-modal-pill-btn"
                 disabled={loading || installing}
-                data-tooltip="从官方 ACP Registry 刷新最新 CLI 清单"
+                data-tooltip={t("sp.cliAdd.refreshTip")}
                 onClick={() => void loadCatalog(true)}
               >
                 <RefreshCw size={12} className={loading ? "spin" : ""} />
-                <span>刷新清单</span>
+                <span>{t("sp.cliAdd.refresh")}</span>
               </button>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   className="vl-settings-close"
-                  aria-label="关闭添加 CLI 对话框"
-                  data-tooltip="关闭 (Esc)"
+                  aria-label={t("sp.cliAdd.closeAria")}
+                  data-tooltip={t("settings.closeTooltip")}
                 >
                   <X size={15} />
                 </button>
@@ -306,12 +308,12 @@ export function SettingsCliAddDialog({
                   <Search size={13} />
                   <input
                     className="text-input"
-                    placeholder="搜索运营商或 CLI，如 Codex、Gemini、Qwen、Kimi…"
+                    placeholder={t("sp.cliAdd.searchPlaceholder")}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
                 </div>
-                <div className="vl-segmented" role="tablist" aria-label="CLI 目录来源">
+                <div className="vl-segmented" role="tablist" aria-label={t("sp.cliAdd.sourceTabsAria")}>
                   <button
                     type="button"
                     role="tab"
@@ -319,7 +321,7 @@ export function SettingsCliAddDialog({
                     className="vl-segmented-tab"
                     onClick={() => setTab("curated")}
                   >
-                    <span>主流官方</span>
+                    <span>{t("sp.cliAdd.tabCurated")}</span>
                   </button>
                   <button
                     type="button"
@@ -328,7 +330,7 @@ export function SettingsCliAddDialog({
                     className="vl-segmented-tab"
                     onClick={() => setTab("acp_registry")}
                   >
-                    <span>ACP 生态目录</span>
+                    <span>{t("sp.cliAdd.tabAcpRegistry")}</span>
                   </button>
                   {hiddenItems.length > 0 && (
                     <button
@@ -338,7 +340,7 @@ export function SettingsCliAddDialog({
                       className="vl-segmented-tab"
                       onClick={() => setTab("hidden")}
                     >
-                      <span>已隐藏 ({hiddenItems.length})</span>
+                      <span>{t("sp.cliAdd.tabHidden", { count: hiddenItems.length })}</span>
                     </button>
                   )}
                 </div>
@@ -351,14 +353,13 @@ export function SettingsCliAddDialog({
                     style={{ display: "flex", alignItems: "center", gap: 8 }}
                   >
                     <Loader2 size={14} className="spin" />
-                    <span>正在加载主流运营商与 ACP 官方生态目录…</span>
+                    <span>{t("sp.cliAdd.loadingCatalog")}</span>
                   </div>
                 ) : filteredItems.length === 0 ? (
                   <div className="vl-cli-empty-channels">
                     {tab === "acp_registry" && catalog?.registryStatus === "offline"
-                      ? catalog.error ||
-                        "当前处于离线状态，无法拉取 ACP 官方目录，请点击右上角“刷新清单”重试。"
-                      : "未找到匹配的 CLI Agent，请尝试其他关键词。"}
+                      ? catalog.error || t("sp.cliAdd.offlineEmpty")
+                      : t("sp.cliAdd.noMatch")}
                   </div>
                 ) : (
                   <div className="vl-cli-catalog-list">
@@ -381,15 +382,17 @@ export function SettingsCliAddDialog({
                             <strong>{item.label}</strong>
                             <span className="vl-cli-catalog-vendor">{item.vendor}</span>
                             <span className="vl-cli-state-pill">
-                              {item.protocol === "acp-native" ? "原生 ACP" : "ACP 适配器"}
+                              {item.protocol === "acp-native"
+                                ? t("sp.common.nativeAcp")
+                                : t("sp.cliAdd.acpAdapter")}
                             </span>
                             {item.installed && !item.hidden && (
                               <span className={`vl-cli-state-pill ${item.ready ? "is-ready" : "is-warn"}`}>
                                 {item.ready
                                   ? item.authStatus === "authenticated"
-                                    ? "已就绪 · 已登录"
-                                    : "本机已就绪"
-                                  : "待补齐适配器"}
+                                    ? t("sp.cliAdd.readySignedIn")
+                                    : t("sp.cliAdd.readyLocal")
+                                  : t("sp.cliAdd.needsAdapter")}
                               </span>
                             )}
                           </div>
@@ -404,7 +407,7 @@ export function SettingsCliAddDialog({
                               onClick={() => void handleRestoreHidden(item)}
                             >
                               <Eye size={12} />
-                              <span>恢复显示</span>
+                              <span>{t("sp.cliAdd.restoreShow")}</span>
                             </button>
                           ) : item.installed && !item.ready && item.adapterPackage ? (
                             <button
@@ -413,7 +416,7 @@ export function SettingsCliAddDialog({
                               onClick={() => void handleInstallAdapter(item)}
                             >
                               <Wrench size={12} />
-                              <span>补齐适配器</span>
+                              <span>{t("sp.common.installAdapter")}</span>
                             </button>
                           ) : item.installed ? (
                             <button
@@ -421,7 +424,11 @@ export function SettingsCliAddDialog({
                               className="vl-modal-pill-btn"
                               onClick={() => openItemSetup(item)}
                             >
-                              <span>{item.authStatus === "authenticated" ? "管理授权" : "登录授权"}</span>
+                              <span>
+                                {item.authStatus === "authenticated"
+                                  ? t("sp.cliAdd.manageAuth")
+                                  : t("sp.common.signInAuth")}
+                              </span>
                             </button>
                           ) : (
                             <button
@@ -430,7 +437,7 @@ export function SettingsCliAddDialog({
                               onClick={() => openItemSetup(item)}
                             >
                               <Download size={12} />
-                              <span>选择安装</span>
+                              <span>{t("sp.cliAdd.chooseInstall")}</span>
                             </button>
                           )}
                         </div>
@@ -455,7 +462,7 @@ export function SettingsCliAddDialog({
                     }}
                   >
                     <ArrowLeft size={13} />
-                    <span>返回列表</span>
+                    <span>{t("sp.common.backToList")}</span>
                   </button>
                   {selectedItem.website && (
                     <button
@@ -464,14 +471,14 @@ export function SettingsCliAddDialog({
                       onClick={() => void window.veloom.files.openExternalUrl(selectedItem.website!)}
                     >
                       <ExternalLink size={12} />
-                      <span>官方主页</span>
+                      <span>{t("sp.cliAdd.officialWebsite")}</span>
                     </button>
                   )}
                 </div>
 
                 <div>
                   <div className="vl-cli-catalog-name-row">
-                    <strong style={{ fontSize: 15 }}>{selectedItem.label}</strong>
+                    <strong style={{ fontSize: "var(--vl-text-md)" }}>{selectedItem.label}</strong>
                     <span className="vl-cli-catalog-vendor">{selectedItem.vendor}</span>
                     {selectedItem.version && (
                       <span className="vl-cli-state-pill">{selectedItem.version}</span>
@@ -485,7 +492,7 @@ export function SettingsCliAddDialog({
                     {selectedItem.installOptions.length > 1 && (
                       <div>
                         <div className="vl-field-label" style={{ marginBottom: 6 }}>
-                          安装方式
+                          {t("sp.cliAdd.installMethod")}
                         </div>
                         <div className="vl-cli-method-pills">
                           {selectedItem.installOptions.map((opt) => (
@@ -513,8 +520,12 @@ export function SettingsCliAddDialog({
                             gap: 8,
                           }}
                         >
-                          <span className="vl-field-label">安装位置</span>
-                          <div className="vl-segmented" role="tablist" aria-label="安装位置">
+                          <span className="vl-field-label">{t("sp.cliAdd.installLocation")}</span>
+                          <div
+                            className="vl-segmented"
+                            role="tablist"
+                            aria-label={t("sp.cliAdd.installLocation")}
+                          >
                             <button
                               type="button"
                               role="tab"
@@ -523,7 +534,7 @@ export function SettingsCliAddDialog({
                               className="vl-segmented-tab"
                               onClick={() => setInstallScope("global")}
                             >
-                              <span>全局安装（默认）</span>
+                              <span>{t("sp.cliAdd.scopeGlobal")}</span>
                             </button>
                             <button
                               type="button"
@@ -533,7 +544,7 @@ export function SettingsCliAddDialog({
                               className="vl-segmented-tab"
                               onClick={() => setInstallScope("custom")}
                             >
-                              <span>自定义目录</span>
+                              <span>{t("sp.cliAdd.scopeCustom")}</span>
                             </button>
                           </div>
                         </div>
@@ -544,7 +555,9 @@ export function SettingsCliAddDialog({
                               className="text-input"
                               disabled={installing}
                               value={customDir}
-                              placeholder={catalog?.defaultCustomInstallDir || "选择或输入安装目录"}
+                              placeholder={
+                                catalog?.defaultCustomInstallDir || t("sp.cliAdd.customDirPlaceholder")
+                              }
                               onChange={(e) => setCustomDir(e.target.value)}
                             />
                             <button
@@ -557,7 +570,7 @@ export function SettingsCliAddDialog({
                               }}
                             >
                               <FolderOpen size={13} />
-                              <span>浏览…</span>
+                              <span>{t("sp.common.browse")}</span>
                             </button>
                           </div>
                         )}
@@ -566,7 +579,7 @@ export function SettingsCliAddDialog({
 
                     <div>
                       <div className="vl-field-label" style={{ marginBottom: 4 }}>
-                        将执行的官方安装命令
+                        {t("sp.cliAdd.commandPreviewLabel")}
                       </div>
                       <div className="vl-cli-cmd-preview">{effectiveCommandPreview}</div>
                     </div>
@@ -599,7 +612,7 @@ export function SettingsCliAddDialog({
                           onClick={() => void window.veloom.providers.cancelCliInstall(selectedItem.id)}
                         >
                           <X size={13} />
-                          <span>取消安装</span>
+                          <span>{t("sp.cliAdd.cancelInstall")}</span>
                         </button>
                       ) : (
                         <button
@@ -610,8 +623,8 @@ export function SettingsCliAddDialog({
                           <Download size={13} />
                           <span>
                             {activeOption?.kind === "manual"
-                              ? "打开官方安装指引"
-                              : `一键安装 ${selectedItem.label}`}
+                              ? t("sp.cliAdd.openManualGuide")
+                              : t("sp.cliAdd.oneClickInstall", { label: selectedItem.label })}
                           </span>
                         </button>
                       )}
@@ -622,11 +635,20 @@ export function SettingsCliAddDialog({
                     <div className="vl-cli-done-banner">
                       <CheckCircle2 size={16} />
                       <span>
-                        {installedProvider.label} 已就绪
-                        {installedProvider.cliVersion ? `（${installedProvider.cliVersion}）` : ""}
                         {installedProvider.authStatus === "authenticated"
-                          ? `，${installedProvider.authDetail || "已复用本机登录态，可直接调用"}`
-                          : "，请完成下方登录授权即可直接调用"}
+                          ? t("sp.cliAdd.readyAuthed", {
+                              label: installedProvider.label,
+                              version: installedProvider.cliVersion
+                                ? t("sp.cliAdd.versionParen", { version: installedProvider.cliVersion })
+                                : "",
+                              detail: installedProvider.authDetail || t("sp.cliAdd.reusedAuthDefault"),
+                            })
+                          : t("sp.cliAdd.readyNeedsAuth", {
+                              label: installedProvider.label,
+                              version: installedProvider.cliVersion
+                                ? t("sp.cliAdd.versionParen", { version: installedProvider.cliVersion })
+                                : "",
+                            })}
                       </span>
                     </div>
 
@@ -652,7 +674,7 @@ export function SettingsCliAddDialog({
                         className="vl-modal-pill-btn is-concentric"
                         onClick={() => onOpenChange(false)}
                       >
-                        <span>完成并返回设置</span>
+                        <span>{t("sp.cliAdd.doneBack")}</span>
                       </button>
                     </div>
                   </>

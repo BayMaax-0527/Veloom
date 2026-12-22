@@ -10,6 +10,7 @@ import {
   type UsageStatsSummary,
   type VeloomApi,
 } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import React, { createContext, useContext } from "react";
 
@@ -28,7 +29,7 @@ export function tryGetVeloomClient(): VeloomApi | null {
 export function getVeloomClient(): VeloomApi {
   const client = tryGetVeloomClient();
   if (!client) {
-    throw new Error("Veloom IPC Bridge 尚未注入，请在 Electron 宿主或测试 Mock 环境中调用");
+    throw new Error(t("ah.client.bridgeMissing"));
   }
   return client;
 }
@@ -198,15 +199,17 @@ function makeNamespaceProxy<T extends object>(defaults: Partial<T>, overrides?: 
   }) as T;
 }
 
-const DEFAULT_RUNTIME_ENV: RuntimeEnvProbeResult = {
-  appVersion: "0.1.0-mock",
-  platform: "darwin",
-  arch: "arm64",
-  electronVersion: "44.0.0",
-  nodeVersion: "v24.0.0",
-  proxySummary: "跟随系统网络",
-  tools: [],
-};
+function createDefaultRuntimeEnv(): RuntimeEnvProbeResult {
+  return {
+    appVersion: "0.1.0-mock",
+    platform: "darwin",
+    arch: "arm64",
+    electronVersion: "44.0.0",
+    nodeVersion: "v24.0.0",
+    proxySummary: t("ah.client.mockProxySystem"),
+    tools: [],
+  };
+}
 
 const DEFAULT_STORAGE_BREAKDOWN: StorageBreakdownResult & { lastBackupPartial?: boolean } = {
   dataDir: "/tmp/veloom-mock",
@@ -255,7 +258,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       }),
       previewBriefExport: async () => ({
         ok: false,
-        error: "暂无可导出的内容",
+        error: t("ah.client.mockNoExportable"),
         reason: "empty",
       }),
       exportBrief: async (input) => ({
@@ -275,6 +278,15 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         listApiProfiles: async () => [],
+        getConfig: async (providerId) => ({
+          providerId,
+          modelConfigId: null,
+          currentModelId: null,
+          models: [],
+          thoughtConfigId: null,
+          currentThoughtLevel: null,
+          thoughtLevels: [],
+        }),
         getSecurityStatus: async () => ({ keychainEncrypted: true }),
         getCliCatalog: async () => ({
           items: [],
@@ -425,7 +437,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         getStatus: async () => ({
           isAcpEngine: false,
           canControlSearch: true,
-          offNotice: "本轮不使用网页搜索。问题仍会发给所选模型。",
+          offNotice: t("ah.client.mockWebSearchOff"),
           localOnlyMaterial: false,
           preferredChannel: "auto",
           allowControlledFallback: false,
@@ -488,7 +500,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           ok: true,
           resolvedTheme: theme === "dark" ? "dark" : "light",
         }),
-        getRuntimeEnvCheck: async () => DEFAULT_RUNTIME_ENV,
+        getRuntimeEnvCheck: async () => createDefaultRuntimeEnv(),
         getStorageBreakdown: async () => DEFAULT_STORAGE_BREAKDOWN,
         getBudgetStatus: async () => DEFAULT_BUDGET_STATUS,
         pickDirectory: async () => null,
@@ -542,6 +554,30 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     ),
     speech: makeNamespaceProxy<VeloomApi["speech"]>(
       {
+        getStatus: async () => ({
+          state: "not_installed",
+          platformSupported: true,
+          platformLabel: "macOS (arm64)",
+          runtimeVersion: "1.0.0",
+          modelVersion: "sensevoice-small",
+          installedBytes: 0,
+          expectedTotalBytes: 255 * 1024 * 1024,
+          installDir: "/tmp/veloom-speech",
+          activeSourceLabel: null,
+          sources: [],
+          progress: null,
+          error: null,
+          cloudProfiles: [],
+          preferences: {
+            engine: "local_sensevoice",
+            downloadSource: "auto",
+            language: "auto",
+            inputDeviceId: null,
+            cloudProfileId: null,
+            cloudModel: "",
+            injectLoomGlossary: true,
+          },
+        }),
         checkMicPermission: async () => ({ status: "granted", granted: true }),
         onInstallProgress: () => () => {},
         onSessionEvent: () => () => {},

@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { BookOpen, ChevronDown, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { PromptAttachment } from "../../../shared/src/CoreTypes.js";
 import { libraryAttachment } from "../../../shared/src/LibraryAccess.js";
 import { suggestParagraph, type RecallTarget } from "../../../shared/src/LibraryRecall.js";
@@ -15,6 +16,7 @@ interface Props extends RecallTarget {
 /** Never fill the draft on match. The user previews a single paragraph, can ignore it, or
  * attach its version; the normal composer then makes that selection visible and removable. */
 export function LibrarySuggestion({ state, input, blocked, projectId, providerId, modelId, onPick }: Props) {
+  const { t } = useT();
   const text = useDeferredValue(input);
   const [ignored, setIgnored] = useState(false);
   useEffect(() => {
@@ -29,9 +31,9 @@ export function LibrarySuggestion({ state, input, blocked, projectId, providerId
   return (
     <div className="vl-library-hint">
       <details key={paragraph.id + "/" + paragraph.revision}>
-        <summary title={"查看本地段落 · " + document.title}>
+        <summary title={t("cm.libSug.summaryTitle", { title: document.title })}>
           <BookOpen size={14} aria-hidden="true" />
-          <span>{caution || "相关记录"}</span>
+          <span>{caution || t("cm.libSug.relatedNote")}</span>
           <b>{document.title}</b>
           <ChevronDown size={13} aria-hidden="true" />
         </summary>
@@ -39,7 +41,10 @@ export function LibrarySuggestion({ state, input, blocked, projectId, providerId
           <p>{paragraph.text}</p>
           <div>
             <span>
-              第 {document.revision} 版{paragraph.human ? " · 本人修订" : ""} · 引用后随本条消息发给 {modelId}
+              {t(paragraph.human ? "cm.libSug.metaHuman" : "cm.libSug.metaDefault", {
+                revision: document.revision,
+                modelId: modelId ?? "",
+              })}
             </span>
             <button
               type="button"
@@ -48,12 +53,12 @@ export function LibrarySuggestion({ state, input, blocked, projectId, providerId
                 setIgnored(true);
               }}
             >
-              仅引用此段
+              {t("cm.libSug.quoteSectionBtn")}
             </button>
           </div>
         </div>
       </details>
-      <button type="button" aria-label="忽略本条脉络提示" onClick={() => setIgnored(true)}>
+      <button type="button" aria-label={t("cm.libSug.dismissAria")} onClick={() => setIgnored(true)}>
         <X size={14} />
       </button>
     </div>

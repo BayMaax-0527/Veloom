@@ -1,4 +1,4 @@
-import { getActiveLocale, t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { getActiveLocale, t, type VeloomLocale } from "@veloom/shared/I18nRuntime.js";
 import type { DeliveryReview } from "@veloom/shared/LoomDelivery.js";
 
 function formatAttachmentSize(bytes?: number): string {

@@ -245,9 +245,9 @@
 }
 
 .ppt-thumb.active {
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  border-color: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   font-weight: 500;
 }
 

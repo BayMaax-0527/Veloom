@@ -19,6 +19,8 @@ import {
   ScrollText,
   X,
 } from "lucide-react";
+import { t } from "@veloom/shared/I18n.js";
+import { useT } from "../app/UseLocale.js";
 import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
@@ -129,11 +131,12 @@ export function historyLabels(message: MessageRecord): MessageRecord {
   if (!message.attachments?.some((a) => a.kind === "loom_note")) return message;
   const attachments = message.attachments.map((item): PromptAttachment => {
     if (item.kind !== "loom_note") return item;
-    const plain = { kind: item.kind, id: item.id, name: "脉络事项" };
+    const plain = { kind: item.kind, id: item.id, name: t("cm.att.loomMatter") };
     if (typeof item.id === "string" && item.id.startsWith("loom2:doc:")) {
       return {
         ...plain,
-        name: item.library?.anchor ? "脉络段落" : "脉络文档",
+        name: item.library?.anchor ? t("cm.att.loomSection") : t("cm.att.loomDoc"),
+        // i18n-allow-cjk: backend/UI protocol sentinel on attachment.sourceLabel
         ...(item.sourceLabel === "可能含敏感信息" && { sourceLabel: item.sourceLabel }),
       };
     }
@@ -143,14 +146,16 @@ export function historyLabels(message: MessageRecord): MessageRecord {
       if (pin && typeof item.id === "string" && item.id.startsWith("loom2:") && item.id.length > 6) {
         return {
           ...plain,
-          name: "简报第 " + pin.position + " 项",
+          name: t("cm.att.briefItemPos", { position: pin.position }),
+          // i18n-allow-cjk: backend/UI protocol sentinel on attachment.sourceLabel
           sourceLabel: item.sourceLabel === "简报审核" ? "简报审核" : "可能含敏感信息",
         };
       }
     } catch {
       // Older or damaged handles cannot supply a reliable number or a clearance.
     }
-    return { ...plain, name: "简报事项", sourceLabel: "可能含敏感信息" };
+    // i18n-allow-cjk: backend/UI protocol sentinel on attachment.sourceLabel
+    return { ...plain, name: t("cm.att.briefItem"), sourceLabel: "可能含敏感信息" };
   });
   return { ...message, attachments };
 }
@@ -158,51 +163,54 @@ export function historyLabels(message: MessageRecord): MessageRecord {
 export function attachmentMetaText(att: PromptAttachment): string {
   if (att.kind === "quote") {
     const chars = att.quote?.text.length ?? att.previewText?.length ?? 0;
-    return chars > 0 ? `划词引文 · ${chars} 字` : "划词引文";
+    return chars > 0 ? t("cm.att.quoteChars", { chars }) : t("cm.att.quote");
   }
-  if (att.kind === "schedule_run") return att.sourceLabel || "定时产出";
-  if (att.fileIdentity === "missing") return "文件失效，请重新选择";
-  const createSuffix = att.promptIntent === "create" ? " · 创作素材" : "";
+  if (att.kind === "schedule_run") return att.sourceLabel || t("cm.att.scheduleOutput");
+  if (att.fileIdentity === "missing") return t("cm.att.fileMissing");
+  const createSuffix = att.promptIntent === "create" ? t("cm.att.createSuffix") : "";
   if (att.kind === "pasted_text") {
     const chars = att.previewText?.length ?? att.size ?? 0;
     const lines = att.previewText ? att.previewText.split(/\r?\n/).length : 0;
-    return lines > 0 ? `粘贴文本 · ${chars} 字 · ${lines} 行` : `粘贴文本 · ${chars} 字`;
+    return lines > 0 ? t("cm.att.pastedCharsLines", { chars, lines }) : t("cm.att.pastedChars", { chars });
   }
   if (att.kind === "loom_note") {
-    if (att.sourceLabel === "可能含敏感信息") return att.sourceLabel;
+    // i18n-allow-cjk: backend/UI protocol sentinel on attachment.sourceLabel
+    if (att.sourceLabel === "可能含敏感信息") return t("cm.common.maybeSensitive");
     if (att.id.startsWith("loom2:doc:")) {
-      if (!att.library) return "仅本轮引用";
-      return (att.library.anchor ? "仅此段" : "脉络文档") + " · 第 " + att.library.revision + " 版";
+      if (!att.library) return t("cm.att.thisTurnOnly");
+      return t(att.library.anchor ? "cm.att.sectionRev" : "cm.att.docRev", {
+        revision: att.library.revision,
+      });
     }
-    return `${att.relativePath ? `脉络事项 · ${att.relativePath}` : "脉络事项"}${createSuffix}`;
+    return `${att.relativePath ? t("cm.att.loomMatterPath", { path: att.relativePath }) : t("cm.att.loomMatter")}${createSuffix}`;
   }
   if (att.kind === "rule") {
-    return `${att.sourceLabel || "规则"}${att.relativePath ? ` · ${att.relativePath}` : ""}`;
+    return `${att.sourceLabel || t("cm.common.rule")}${att.relativePath ? ` · ${att.relativePath}` : ""}`;
   }
   if (att.kind === "conversation") {
-    return att.sourceLabel || "历史对话";
+    return att.sourceLabel || t("cm.common.chatHistory");
   }
   if (att.kind === "plugin") {
-    return att.sourceLabel || "插件 / MCP";
+    return att.sourceLabel || t("cm.att.pluginMcp");
   }
   if (att.isDirectory) {
-    if (att.relativePath) return `文件夹 · ${att.relativePath}`;
-    return att.isExternal ? "本地文件夹" : "工作区文件夹";
+    if (att.relativePath) return t("cm.att.folderPath", { path: att.relativePath });
+    return att.isExternal ? t("cm.att.localFolder") : t("cm.att.workspaceFolder");
   }
   if (att.nodeIds && att.nodeIds.length > 0) {
-    return `导图分支 · ${att.nodeIds.length} 节点${createSuffix}`;
+    return `${t("cm.att.mindmapBranch", { count: att.nodeIds.length })}${createSuffix}`;
   }
   const cat = attachmentCategory(att);
   if (cat === "mindmap" && att.promptIntent === "create") {
-    return "思维导图 · 创作素材";
+    return t("cm.att.mindmapCreate");
   }
   const ext = attachmentExtLabel(att.name);
   const size = formatAttachmentSize(att.size);
   if (ext && size) return `${ext} · ${size}${createSuffix}`;
   if (size) return `${size}${createSuffix}`;
-  if (ext) return `${att.isExternal ? `${ext} · 本地文件` : ext}${createSuffix}`;
-  if (att.isExternal) return `本地文件${createSuffix}`;
-  return `${att.relativePath || "空间文件"}${createSuffix}`;
+  if (ext) return `${att.isExternal ? t("cm.att.extLocalFile", { ext }) : ext}${createSuffix}`;
+  if (att.isExternal) return `${t("cm.att.localFile")}${createSuffix}`;
+  return `${att.relativePath || t("cm.att.spaceFile")}${createSuffix}`;
 }
 
 function parseFileUriToLocalPath(rawUri: string): string | null {
@@ -486,6 +494,7 @@ export function AttachmentImageLightbox({
   alt: string;
   onClose: () => void;
 }) {
+  const { t: tr } = useT();
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -499,14 +508,14 @@ export function AttachmentImageLightbox({
       className="vl-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={`原图预览：${alt}`}
+      aria-label={tr("cm.att.imagePreviewAria", { alt })}
       onClick={onClose}
     >
       <button
         type="button"
         className="vl-lightbox-close"
-        title="关闭原图预览"
-        aria-label="关闭原图预览"
+        title={tr("cm.att.closeImagePreview")}
+        aria-label={tr("cm.att.closeImagePreview")}
         onClick={(e) => {
           e.stopPropagation();
           onClose();
@@ -532,6 +541,7 @@ export function ComposerAttachmentRail({
   onRemove: (id: string) => void;
   onExpandPastedText?: (att: PromptAttachment) => void;
 }) {
+  const { t: tr } = useT();
   const railRef = useRef<HTMLDivElement | null>(null);
   const countRef = useRef<number | null>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -606,8 +616,8 @@ export function ComposerAttachmentRail({
           <button
             type="button"
             className="vl-att-arrow is-left"
-            title="向左滚动附件"
-            aria-label="向左滚动附件"
+            title={tr("cm.att.scrollLeft")}
+            aria-label={tr("cm.att.scrollLeft")}
             onClick={() => page(-1)}
           >
             <ChevronLeft size={14} />
@@ -617,7 +627,7 @@ export function ComposerAttachmentRail({
           ref={railRef}
           className={`vl-att-rail${edges.left ? " is-fade-left" : ""}${edges.right ? " is-fade-right" : ""}`}
           role="group"
-          aria-label="待发送附件"
+          aria-label={tr("cm.att.pendingAria")}
           onScroll={updateEdges}
         >
           {attachments.map((att) => {
@@ -628,8 +638,8 @@ export function ComposerAttachmentRail({
                   <button
                     type="button"
                     className="vl-att-thumb"
-                    title={`${att.name} · 点击查看原图`}
-                    aria-label={`${att.name}，点击查看原图`}
+                    title={tr("cm.att.clickViewOriginalTitle", { name: att.name })}
+                    aria-label={tr("cm.att.clickViewOriginalAria", { name: att.name })}
                     onClick={() => setPreviewImg({ src, alt: att.name })}
                   >
                     <img src={src} alt={att.name} />
@@ -637,8 +647,8 @@ export function ComposerAttachmentRail({
                   <button
                     type="button"
                     className="vl-att-remove"
-                    title={`移除图片 ${att.name}`}
-                    aria-label={`移除图片 ${att.name}`}
+                    title={tr("cm.att.removeImage", { name: att.name })}
+                    aria-label={tr("cm.att.removeImage", { name: att.name })}
                     onClick={() => onRemove(att.id)}
                   >
                     <X size={11} strokeWidth={2.4} />
@@ -656,9 +666,17 @@ export function ComposerAttachmentRail({
                   : att.name;
             const tooltip =
               att.kind === "pasted_text"
-                ? `${att.name} · 点击预览或展开到输入框`
+                ? tr("cm.att.pastedTooltip", { name: att.name })
                 : att.path || att.relativePath || att.name;
             const isPasted = att.kind === "pasted_text";
+            const removeType = isPasted
+              ? tr("cm.att.typePasted")
+              : att.kind === "loom_note"
+                ? tr("cm.att.typeLoomRef")
+                : att.isDirectory
+                  ? tr("cm.att.typeFolder")
+                  : tr("cm.att.typeFile");
+            const removeLabel = tr("cm.att.removeTyped", { type: removeType, name: att.name });
             return (
               <div
                 className={`vl-att-item vl-att-file-card${isPasted ? " is-clickable" : ""}`}
@@ -675,6 +693,7 @@ export function ComposerAttachmentRail({
                   <span
                     className="vl-att-file-meta"
                     style={
+                      // i18n-allow-cjk: backend/UI protocol sentinel on attachment.sourceLabel
                       att.kind === "loom_note" && att.sourceLabel === "可能含敏感信息"
                         ? { color: "var(--vl-warning-ink)", fontWeight: 600 }
                         : undefined
@@ -691,8 +710,8 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="vl-att-remove"
-                  title={`移除${isPasted ? "粘贴文本" : att.kind === "loom_note" ? "脉络引用" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
-                  aria-label={`移除${isPasted ? "粘贴文本" : att.kind === "loom_note" ? "脉络引用" : att.isDirectory ? "文件夹" : "文件"} ${att.name}`}
+                  title={removeLabel}
+                  aria-label={removeLabel}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRemove(matterSelectionKey(att));
@@ -708,8 +727,8 @@ export function ComposerAttachmentRail({
           <button
             type="button"
             className="vl-att-arrow is-right"
-            title="向右滚动附件"
-            aria-label="向右滚动附件"
+            title={tr("cm.att.scrollRight")}
+            aria-label={tr("cm.att.scrollRight")}
             onClick={() => page(1)}
           >
             <ChevronRight size={14} />
@@ -742,8 +761,8 @@ export function ComposerAttachmentRail({
                 <button
                   type="button"
                   className="icon-btn-sm"
-                  data-tooltip="关闭预览"
-                  aria-label="关闭预览"
+                  data-tooltip={tr("cm.common.closePreview")}
+                  aria-label={tr("cm.common.closePreview")}
                   onClick={() => setPreviewPasted(null)}
                 >
                   <X size={15} />
@@ -761,7 +780,7 @@ export function ComposerAttachmentRail({
                       onExpandPastedText(target);
                     }}
                   >
-                    展开回输入框
+                    {tr("cm.att.expandToInput")}
                   </button>
                 )}
                 <button
@@ -769,7 +788,7 @@ export function ComposerAttachmentRail({
                   className="vl-capsule-pill vl-capsule-primary"
                   onClick={() => setPreviewPasted(null)}
                 >
-                  关闭
+                  {tr("common.close")}
                 </button>
               </div>
             </div>

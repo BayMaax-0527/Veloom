@@ -1,3 +1,4 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteDomain,
   LiteRequest,
@@ -10,6 +11,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "./ErrorMessages.js";
+import { useT } from "./UseLocale.js";
 import { useLoomiDrafts } from "./UseLoomiDrafts.js";
 
 export type AgentFilter = "all" | "owner_todo" | "deliverables" | "advice" | "awaiting_other";
@@ -42,6 +44,7 @@ export function unfinished(work: LiteWorkView) {
 
 /** Only the private agent page loads the journal. Project tabs never receive its text. */
 export function useProactiveAgent(active: boolean, refreshSignal: number, projectId?: string | null) {
+  const { t } = useT();
   const [view, setView] = useState<LiteView>();
   const [pending, setPending] = useState<LiteRequest["op"]>();
   const [pendingChat, setPendingChat] =
@@ -86,7 +89,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         const latest = await getVeloomClient().loom2.core.lite({ op: "view", limit });
         if (token !== generation.current) return;
         setView(latest);
-        setError("所查看的历史记录已不可用，已返回最新动态");
+        setError(translate("ah.agent.historyUnavailable"));
         return;
       }
       const edge = historyEdge.current;
@@ -100,7 +103,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       setError("");
     } catch (e) {
       if (token !== generation.current) return;
-      setError(formatIpcError(e, "暂时无法读取动态"));
+      setError(formatIpcError(e, translate("ah.agent.loadFailed")));
     }
   }, [limit]);
 
@@ -146,7 +149,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         return { found: true };
       } catch (e) {
         if (token === generation.current) {
-          setError(formatIpcError(e, "无法定位该历史记录"));
+          setError(formatIpcError(e, translate("ah.agent.locateHistoryFailed")));
         }
         return { found: false };
       }
@@ -279,7 +282,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         if (userStopped) {
           if (visible.current) await refresh();
         } else if (visible.current) {
-          setError(formatIpcError(e, "操作未完成"));
+          setError(formatIpcError(e, translate("ah.agent.actionIncomplete")));
         }
         return false;
       } finally {
@@ -301,7 +304,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         await refresh();
       } catch (e) {
         stoppedRequests.current.delete(requestId);
-        if (visible.current) setError(formatIpcError(e, "停止失败，请重试。"));
+        if (visible.current) setError(formatIpcError(e, translate("ah.agent.stopFailed")));
       }
     },
     [refresh]
@@ -315,12 +318,12 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
       ? [
           ...(card.facets.replyDrafts ?? []).map((draft) => ({
             id: draft.id,
-            title: draft.subject || "回信草稿",
+            title: draft.subject || t("ah.agent.replyDraft"),
             revision: draft.revision,
           })),
           ...(card.facets.filePlans ?? []).map((plan) => ({
             id: plan.id,
-            title: plan.title || "文件修订",
+            title: plan.title || t("ah.agent.fileRevision"),
             revision: plan.revision,
           })),
           ...(card.facets.tables ?? []),

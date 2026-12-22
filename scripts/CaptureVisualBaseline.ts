@@ -89,8 +89,15 @@ const scenes = [
   "surface",
   "settings_general",
   "settings_general_en",
+  "settings_data",
+  "settings_data_en",
+  "settings_security_en",
+  "settings_chat_en",
+  "settings_loomi_en",
   "settings_usage",
+  "settings_usage_en",
   "loom_plugins",
+  "loom_plugins_en",
   "primitives_showcase",
   "onboarding_step1",
   "onboarding_step1_en",
@@ -139,7 +146,10 @@ function comparePngBuffers(actualImg, refPath) {
     webPreferences: { backgroundThrottling: false },
   });
   win.webContents.on("console-message", (event) => {
-    if (event.level >= 2) console.error("[showcase-console]", event.message);
+    const lvl = event.level;
+    if (lvl === "error" || (typeof lvl === "number" && lvl >= 2)) {
+      console.error("[showcase-console]", event.message);
+    }
   });
   await win.loadFile(path.join(__dirname, "index.html"));
   const metrics = { fontScale, pixelTolerance, scenes: {}, geometryChecks: 0, pixelDiffs: {} };
@@ -173,6 +183,12 @@ function comparePngBuffers(actualImg, refPath) {
         }
         if (Array.isArray(measured.overflowViolations) && measured.overflowViolations.length > 0) {
           failures.push(\`[\${scene}/\${theme}] element overflow: \${measured.overflowViolations.join(", ")}\`);
+        }
+        if (Array.isArray(measured.squishViolations) && measured.squishViolations.length > 0) {
+          failures.push(\`[\${scene}/\${theme}] squished text layout: \${measured.squishViolations.join(", ")}\`);
+        }
+        if (Array.isArray(measured.residualCjkViolations) && measured.residualCjkViolations.length > 0) {
+          failures.push(\`[\${scene}/\${theme}] residual CJK in EN scene: \${measured.residualCjkViolations.join(", ")}\`);
         }
         if (Array.isArray(measured.missingProbes) && measured.missingProbes.length > 0) {
           failures.push(\`[\${scene}/\${theme}] missing/empty probes: \${measured.missingProbes.join(", ")}\`);
@@ -286,6 +302,11 @@ function comparePngBuffers(actualImg, refPath) {
 }
 
 main().catch((err) => {
+  const stderr =
+    err && typeof err === "object" && "stderr" in err && typeof err.stderr === "string"
+      ? err.stderr.trim()
+      : "";
   console.error("VISUAL_BASELINE_ERROR:", err instanceof Error ? err.message : String(err));
+  if (stderr) console.error(stderr);
   process.exitCode = 1;
 });

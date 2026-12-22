@@ -113,8 +113,8 @@
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
   border: 0;
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   font-size: var(--vl-text-sm);
   font-weight: 500;
   cursor: pointer;
@@ -126,7 +126,7 @@
 
 .vl-mp-add-btn:hover,
 .vl-mp-primary-btn:hover:not(:disabled) {
-  background: var(--primary-bg-hover);
+  background: var(--vl-primary-bg-hover);
 }
 
 .vl-mp-primary-btn:disabled {

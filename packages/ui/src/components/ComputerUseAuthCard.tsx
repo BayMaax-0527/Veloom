@@ -5,16 +5,25 @@ import { useT } from "../app/UseLocale.js";
 import styles from "./ComputerUseAuthCard.module.css";
 
 export function isComputerUsePermissionRequest(req: PermissionRequestPayload): boolean {
+  if (req.cua) return true;
   return (
+    // i18n-allow-cjk: backend protocol permission title prefix
     req.title.startsWith("允许桌面操控") ||
+    // i18n-allow-cjk: backend protocol permission title prefix
     req.title.startsWith("高危确认：操控") ||
-    req.title.startsWith("允许本会话执行桌面操控")
+    // i18n-allow-cjk: backend protocol permission title prefix
+    req.title.startsWith("允许本会话执行桌面操控") ||
+    /^allow desktop control/i.test(req.title) ||
+    /^high[-\s]?risk confirmation:\s*control/i.test(req.title)
   );
 }
 
-export function extractCuaTargetAppName(title: string): string | null {
-  const m = /「([^」]+)」/.exec(title);
-  return m?.[1]?.trim() || null;
+export function extractCuaTargetAppName(title: string, cua?: PermissionRequestPayload["cua"]): string | null {
+  if (cua?.targetApp?.trim()) return cua.targetApp.trim();
+  const cjk = /「([^」]+)」/.exec(title);
+  if (cjk?.[1]?.trim()) return cjk[1].trim();
+  const quoted = /"([^"]+)"/.exec(title);
+  return quoted?.[1]?.trim() || null;
 }
 
 export function formatCuaPermissionOptionLabel(
@@ -35,8 +44,12 @@ export interface ComputerUseAuthCardProps {
 
 export function ComputerUseAuthCard({ request, onDecision }: ComputerUseAuthCardProps) {
   const { locale, t } = useT();
-  const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
-  const targetApp = extractCuaTargetAppName(request.title);
+  const isHighRisk =
+    Boolean(request.cua?.highRisk) ||
+    // i18n-allow-cjk: backend protocol high-risk title prefix
+    request.title.startsWith("高危确认") ||
+    /^high[-\s]?risk/i.test(request.title);
+  const targetApp = extractCuaTargetAppName(request.title, request.cua);
   const lines = (request.summary || "")
     .split("\n")
     .map((l) => l.trim())

@@ -1,7 +1,9 @@
+import { getActiveLocale, t as translate } from "@veloom/shared/I18n.js";
+import { Check, FolderOpen, FolderPlus, Search, Sparkles, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Check, FolderOpen, FolderPlus, Search, Sparkles, X } from "lucide-react";
 import type { SkillInfo } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import type { InstalledPluginEntry } from "./PluginsSidebar.js";
 
 const SKILL_PREVIEW_LIMIT = 12;
@@ -75,7 +77,7 @@ export function collectDirectorySkills(
       key: `${s.scope}:${s.path || s.name}`,
       name: s.name,
       displayName: formatSkillTitle(s.name),
-      description: s.description || "标准 SKILL.md 能力规范",
+      description: s.description || translate("pc.skills.defaultDesc"),
       path: s.path,
       category: s.scope === "project" ? "project" : s.scope === "plugin" ? "plugin" : "personal",
       sourceLabel: s.sourceName,
@@ -103,7 +105,7 @@ export function collectDirectorySkills(
         key: `plugin:${entry.key}:${sk.path || sk.name}`,
         name: sk.name,
         displayName: formatSkillTitle(sk.name),
-        description: sk.description || `来自「${entry.displayName}」插件的标准技能`,
+        description: sk.description || translate("pc.skills.pluginDefaultDesc", { name: entry.displayName }),
         path: sk.path,
         category: "plugin",
         sourceLabel: entry.displayName,
@@ -111,8 +113,9 @@ export function collectDirectorySkills(
     }
   }
 
+  const collationLocale = getActiveLocale() === "zh-CN" ? "zh-Hans-CN" : "en-US";
   const sortByTitle = (a: DirectorySkillItem, b: DirectorySkillItem) =>
-    a.displayName.localeCompare(b.displayName, "zh-Hans-CN", { sensitivity: "base" });
+    a.displayName.localeCompare(b.displayName, collationLocale, { sensitivity: "base" });
 
   personal.sort(sortByTitle);
   project.sort(sortByTitle);
@@ -255,15 +258,15 @@ function SkillEmblem({ name }: { name: string }) {
 }
 
 function buildDisclosureText(items: DirectorySkillItem[], expanded: boolean): string {
-  if (expanded) return "收起列表";
+  if (expanded) return translate("pc.skills.collapseList");
   const hidden = items.slice(SKILL_PREVIEW_LIMIT);
   const preview = hidden
     .slice(0, 2)
     .map((s) => s.displayName)
     .join(", ");
   const rest = hidden.length - 2;
-  if (rest > 0) return `查看 ${preview}，另有 ${rest} 项`;
-  return `查看 ${preview}`;
+  if (rest > 0) return translate("pc.skills.showMoreAndRest", { preview, count: rest });
+  return translate("pc.skills.showMore", { preview });
 }
 
 export interface PluginsSkillsDirectoryProps {
@@ -291,10 +294,11 @@ export function PluginsSkillsDirectory({
   onReloadExtensions,
   showNotice,
 }: PluginsSkillsDirectoryProps) {
-  const directory = useMemo(
-    () => collectDirectorySkills(skills, installedEntries),
-    [skills, installedEntries]
-  );
+  const { t, locale } = useT();
+  const directory = useMemo(() => {
+    void locale;
+    return collectDirectorySkills(skills, installedEntries);
+  }, [skills, installedEntries, locale]);
 
   const [categoryExpanded, setCategoryExpanded] = useState(false);
   const [activeCategory, setActiveCategory] = useState<SkillFilterTab>("all");
@@ -323,12 +327,12 @@ export function PluginsSkillsDirectory({
 
   const categoryTabs = useMemo(() => {
     const tabs: Array<{ id: SkillFilterTab; label: string; count: number }> = [
-      { id: "all", label: "全部", count: directory.all.length },
-      { id: "personal", label: "个人", count: directory.personal.length },
-      { id: "plugin", label: "插件", count: directory.plugin.length },
+      { id: "all", label: t("pc.common.all"), count: directory.all.length },
+      { id: "personal", label: t("common.personal"), count: directory.personal.length },
+      { id: "plugin", label: t("nav.plugins"), count: directory.plugin.length },
     ];
     if (hasProject || directory.project.length > 0) {
-      tabs.push({ id: "project", label: "项目", count: directory.project.length });
+      tabs.push({ id: "project", label: t("pc.skills.tabProject"), count: directory.project.length });
     }
     return tabs;
   }, [
@@ -337,6 +341,7 @@ export function PluginsSkillsDirectory({
     directory.plugin.length,
     directory.project.length,
     hasProject,
+    t,
   ]);
 
   const activeCategoryItems =
@@ -354,7 +359,9 @@ export function PluginsSkillsDirectory({
 
   function renderSkillCard(skill: DirectorySkillItem) {
     const canReveal = Boolean(skill.path);
-    const titleTooltip = skill.sourceLabel ? `${skill.name} · 来自「${skill.sourceLabel}」` : skill.name;
+    const titleTooltip = skill.sourceLabel
+      ? t("pc.skills.fromSource", { name: skill.name, source: skill.sourceLabel })
+      : skill.name;
 
     return (
       <article
@@ -371,7 +378,7 @@ export function PluginsSkillsDirectory({
             <button
               type="button"
               className="vl-skill-card-title vl-market-card-open"
-              title={`${titleTooltip}（点击在 Finder 中查看 SKILL.md）`}
+              title={t("pc.skills.revealTitle", { tooltip: titleTooltip })}
               onClick={() => void window.veloom.extensions.revealExtensionPath(skill.path!)}
             >
               {skill.displayName}
@@ -396,13 +403,15 @@ export function PluginsSkillsDirectory({
 
   return (
     <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="技能目录">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("pc.skills.toolbarAria")}>
         <div className="vl-catalog-start">
           {navCapsule ?? (
             <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
               <Sparkles size={15} />
-              <span className="vl-capsule-title">技能</span>
-              <span className="vl-capsule-count">{directory.all.length} 项</span>
+              <span className="vl-capsule-title">{t("pc.nav.skills")}</span>
+              <span className="vl-capsule-count">
+                {t("pc.common.countItems", { count: directory.all.length })}
+              </span>
             </h1>
           )}
         </div>
@@ -413,15 +422,15 @@ export function PluginsSkillsDirectory({
               type="text"
               value={skillSearch}
               onChange={(e) => onSkillSearchChange(e.target.value)}
-              aria-label="搜索技能"
-              placeholder="搜索技能"
+              aria-label={t("pc.skills.searchPlaceholder")}
+              placeholder={t("pc.skills.searchPlaceholder")}
             />
             {skillSearch && (
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title="清除技能搜索"
-                aria-label="清除技能搜索"
+                title={t("pc.skills.clearSearch")}
+                aria-label={t("pc.skills.clearSearch")}
                 onClick={() => onSkillSearchChange("")}
               >
                 <X size={13} />
@@ -437,7 +446,7 @@ export function PluginsSkillsDirectory({
                 const res = await window.veloom.extensions.importSkillFolder();
                 if (res.ok) {
                   await onReloadExtensions();
-                  showNotice("已导入本地技能目录。");
+                  showNotice(t("pc.skills.importSuccess"));
                 } else if (res.error) {
                   showNotice(res.error, "error");
                 }
@@ -445,23 +454,25 @@ export function PluginsSkillsDirectory({
             }
           >
             <FolderPlus size={15} />
-            <span>导入技能</span>
+            <span>{t("pc.skills.importBtn")}</span>
           </button>
         </div>
       </div>
 
-      <div className="vl-plugins-container vl-skills-container">
+      <div className="vl-plugins-container">
         {query ? (
           searchResults.length === 0 ? (
             <div className="vl-mp-empty">
               <Sparkles size={22} />
-              <span>未匹配到与「{skillSearch.trim()}」相关的技能</span>
+              <span>{t("pc.skills.noSearchMatch", { query: skillSearch.trim() })}</span>
             </div>
           ) : (
             <section className="vl-skills-section">
               <div className="vl-skills-section-head">
-                <h2>搜索结果</h2>
-                <span className="vl-skills-section-meta">{searchResults.length} 项</span>
+                <h2>{t("pc.common.searchResults")}</h2>
+                <span className="vl-skills-section-meta">
+                  {t("pc.common.countItems", { count: searchResults.length })}
+                </span>
               </div>
               <div className="vl-mp-grid">{searchResults.map(renderSkillCard)}</div>
             </section>
@@ -469,13 +480,17 @@ export function PluginsSkillsDirectory({
         ) : directory.all.length === 0 ? (
           <div className="vl-mp-empty">
             <Sparkles size={22} />
-            <span>尚未发现任何本地或插件技能</span>
+            <span>{t("pc.skills.emptyAll")}</span>
           </div>
         ) : (
           <div className="vl-skills-sections">
-            <section className="vl-skills-section" aria-label="按分类浏览技能">
+            <section className="vl-skills-section" aria-label={t("pc.skills.browseByCategoryAria")}>
               <div className="vl-skills-category-bar">
-                <div className="vl-skills-category-tabs" role="tablist" aria-label="技能归类切换">
+                <div
+                  className="vl-skills-category-tabs"
+                  role="tablist"
+                  aria-label={t("pc.skills.categoryTabsAria")}
+                >
                   {categoryTabs.map((tab) => {
                     const active = activeCategory === tab.id;
                     return (
@@ -499,7 +514,7 @@ export function PluginsSkillsDirectory({
                     className="vl-skills-head-action"
                     onClick={() => setCategoryExpanded(false)}
                   >
-                    收起
+                    {t("common.collapse")}
                   </button>
                 )}
               </div>
@@ -507,10 +522,10 @@ export function PluginsSkillsDirectory({
               {activeCategoryItems.length === 0 ? (
                 <div className="vl-skills-empty-inline">
                   {activeCategory === "project"
-                    ? "当前项目目录暂无 .agents/skills 技能，可在项目内新增或点击右上角「导入技能」。"
+                    ? t("pc.skills.emptyProject")
                     : activeCategory === "plugin"
-                      ? "当前启用的插件暂未提供附带技能，可在插件市场启用或安装带技能的连接器。"
-                      : "暂无个人全局技能，可点击右上角「导入技能」或放入 ~/.agents/skills。"}
+                      ? t("pc.skills.emptyPlugin")
+                      : t("pc.skills.emptyPersonal")}
                 </div>
               ) : (
                 <>

@@ -24,9 +24,13 @@ function optionButtonClass(kind: string): string {
 export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
   const { locale, t } = useT();
   const [submitting, setSubmitting] = useState(false);
-  const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
-  const isCuaRequest = isHighRisk || isComputerUsePermissionRequest(request);
-  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title) : null;
+  const isHighRisk =
+    Boolean(request.cua?.highRisk) ||
+    // i18n-allow-cjk: protocol prefix match from backend permission request title
+    request.title.startsWith("高危确认") ||
+    /^high[-\s]?risk/i.test(request.title);
+  const isCuaRequest = Boolean(request.cua) || isHighRisk || isComputerUsePermissionRequest(request);
+  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title, request.cua) : null;
   const displaySummary = request.summary
     ? request.summary
         .split("\n")
@@ -95,20 +99,17 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
           {isHighRisk ? t("permission.highRiskFoot") : t("permission.confirmFoot")}
         </div>
         <div className={styles.footRight}>
-          {request.options.map((opt) => {
-            const isReject = opt.kind === "reject_once" || opt.kind === "reject_always";
-            return (
-              <button
-                key={opt.optionId}
-                type="button"
-                disabled={submitting}
-                className={optionButtonClass(opt.kind)}
-                onClick={() => void decide(isReject ? null : opt.optionId)}
-              >
-                {optionLabel(opt)}
-              </button>
-            );
-          })}
+          {request.options.map((opt) => (
+            <button
+              key={opt.optionId}
+              type="button"
+              disabled={submitting}
+              className={optionButtonClass(opt.kind)}
+              onClick={() => void decide(opt.optionId)}
+            >
+              {optionLabel(opt)}
+            </button>
+          ))}
         </div>
       </div>
     </section>

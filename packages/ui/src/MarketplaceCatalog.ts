@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, VeloomApi } from "../../shared/src/Types.js";
 
 type CatalogApi = Pick<VeloomApi["extensions"], "listMarketplace" | "loadMoreMarketplace">;
@@ -16,7 +17,7 @@ const stalePage = (): Page => ({
   items: [],
   nextCursor: null,
   hasMore: false,
-  error: "目录已更新，请使用当前页继续浏览。",
+  error: t("pc.catalog.stalePage"),
 });
 
 export class MarketplaceCatalog {

@@ -356,6 +356,17 @@
   outline: none;
 }
 
+.vl-field select {
+  height: var(--vl-control-lg);
+  padding: 0 32px 0 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%237b818c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
 .vl-field textarea {
   font-family: var(--mono);
   font-size: var(--vl-text-xs);
@@ -578,7 +589,7 @@
 }
 
 .vl-switch[data-state="checked"] {
-  background: var(--primary-bg);
+  background: var(--vl-primary-bg);
 }
 
 .vl-switch-thumb {
@@ -596,7 +607,7 @@
 
 .vl-switch[data-state="checked"] .vl-switch-thumb {
   transform: translateX(16px);
-  background: var(--primary-fg);
+  background: var(--vl-primary-fg);
 }
 
 .vl-detail-status-text {
@@ -658,19 +669,29 @@
   border-radius: var(--vl-radius-md);
   border: var(--vl-border-width) solid var(--vl-border-l2);
   background: var(--vl-surface);
-  padding: 8px 12px;
+  padding: 0;
+  overflow: hidden;
 }
 
 .vl-detail-advanced-disclosure > summary {
   cursor: pointer;
+  list-style: none;
   font-size: var(--vl-text-xs);
   font-weight: 500;
   color: var(--vl-ink-2);
   user-select: none;
-  padding: 2px 0;
+  padding: 10px 14px;
+  transition:
+    background-color var(--vl-duration-fast) var(--vl-ease),
+    color var(--vl-duration-fast) var(--vl-ease);
+}
+
+.vl-detail-advanced-disclosure > summary::-webkit-details-marker {
+  display: none;
 }
 
 .vl-detail-advanced-disclosure > summary:hover {
+  background: var(--vl-hover);
   color: var(--vl-ink);
 }
 
@@ -678,7 +699,6 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 10px;
-  padding-top: 10px;
+  padding: 12px 14px;
   border-top: var(--vl-border-width) solid var(--vl-border-l2);
 }

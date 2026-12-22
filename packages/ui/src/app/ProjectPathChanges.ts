@@ -84,6 +84,7 @@ export function movedPrompt(text: string, change: ProjectPathChange) {
     .map((line) => {
       if (inBatch && line.startsWith("- ")) return "- " + movedRelative(line.slice(2), change);
       inBatch = batchHeaders.has(line);
+      // i18n-allow-cjk: generated-prompt-prefix-parser
       for (const start of ["请查看项目文件 `", "关于文件 `"]) {
         if (!line.startsWith(start)) continue;
         const end = line.indexOf("`", start.length);

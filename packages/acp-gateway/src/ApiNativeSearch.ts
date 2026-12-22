@@ -1,4 +1,5 @@
 import { isBlockedApiProfile, isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { ApiProtocol, ApiProviderProfile } from "@veloom/shared/CoreTypes.js";
 import {
   isSafeCitationHttpUrl,
@@ -127,7 +128,7 @@ export function inspectNativeSearchCapability(params: {
       available: false,
       mode: "none",
       providerKey: "blocked",
-      label: "不可用",
+      label: t("rt.search.unavailable"),
       costNote: "",
       forcedByModel: false,
       canDisableSearch: true,
@@ -161,7 +162,7 @@ export function inspectNativeSearchCapability(params: {
         available: false,
         mode: "none",
         providerKey: "gemini",
-        label: "Gemini 原生搜索",
+        label: t("rt.search.geminiLabel"),
         costNote: "由 Google 按 grounding 计费",
         forcedByModel: false,
         canDisableSearch: true,
@@ -194,7 +195,7 @@ export function inspectNativeSearchCapability(params: {
       available: !cachedFail,
       mode: "gemini_google_search",
       providerKey: "gemini",
-      label: "Gemini 原生搜索（Google Search）",
+      label: t("rt.search.geminiGoogleLabel"),
       costNote: "由 Google 按检索配额/单次请求计费，厂商自主生成查询词",
       forcedByModel: false,
       canDisableSearch: true,
@@ -216,7 +217,7 @@ export function inspectNativeSearchCapability(params: {
         available: false,
         mode: "none",
         providerKey: "perplexity",
-        label: "Perplexity Agent 原生搜索",
+        label: t("rt.search.perplexityAgentLabel"),
         costNote: "由 Perplexity 按检索与请求档位计费",
         forcedByModel: true,
         canDisableSearch: false,
@@ -232,7 +233,7 @@ export function inspectNativeSearchCapability(params: {
       available: !cachedFail,
       mode: "perplexity_sonar",
       providerKey: "perplexity",
-      label: "Perplexity Sonar 原生搜索",
+      label: t("rt.search.perplexitySonarLabel"),
       costNote: "由 Perplexity 按检索与请求档位计费，厂商自主生成查询词",
       forcedByModel: !canDisable,
       canDisableSearch: canDisable,
@@ -251,7 +252,7 @@ export function inspectNativeSearchCapability(params: {
       available: !cachedFail,
       mode: "openai_chat_web_search_options",
       providerKey: "openai",
-      label: "OpenAI 原生搜索（Chat Completions）",
+      label: t("rt.search.openaiChatLabel"),
       costNote: "由 OpenAI 按 search_context_size 计收工具费，厂商自主生成查询词",
       forcedByModel: true,
       canDisableSearch: false,
@@ -269,7 +270,7 @@ export function inspectNativeSearchCapability(params: {
       available: !cachedFail,
       mode: "openai_responses_web_search",
       providerKey: "openai",
-      label: "OpenAI 原生搜索（Responses API）",
+      label: t("rt.search.openaiResponsesLabel"),
       costNote: "由 OpenAI 按每次 web_search 工具调用与 token 用量计费，厂商自主生成查询词",
       forcedByModel: false,
       canDisableSearch: true,
@@ -284,7 +285,7 @@ export function inspectNativeSearchCapability(params: {
     available: false,
     mode: "none",
     providerKey: host || "openai-compatible",
-    label: "无原生搜索协议",
+    label: t("rt.search.noNativeProtocol"),
     costNote: "",
     forcedByModel: false,
     canDisableSearch: true,
@@ -550,7 +551,7 @@ export function extractGeminiGrounding(
 
   return {
     provider: "gemini",
-    serviceLabel: "Gemini 原生搜索（Google Search）",
+    serviceLabel: t("rt.search.geminiGoogleLabel"),
     channelKind: "native",
     ...(queries.length ? { queries } : {}),
     citations,
@@ -560,8 +561,7 @@ export function extractGeminiGrounding(
     ...(allowGroundingPersistence
       ? {}
       : {
-          retentionNotice:
-            "遵循 Gemini 服务条款：本次检索来源与搜索建议仅限当前会话展示，不会写入持久索引、脉络、备份或自动导出。",
+          retentionNotice: t("rt.search.geminiRetentionNotice"),
         }),
     searchCount: Math.max(1, queries.length),
   };

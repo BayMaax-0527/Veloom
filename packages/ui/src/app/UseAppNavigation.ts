@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
@@ -620,7 +621,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     const userText = quickInput.trim();
     const sourceTexts = quickSources.map((source) => source.text).filter(Boolean);
     if (!userText && sourceTexts.length > 0 && quickSources.some((s) => s.kind === "todo")) {
-      return ["请帮我处理以下待办事项：", ...sourceTexts].join("\n\n");
+      return [t("ah.nav.todoPromptPrefix"), ...sourceTexts].join("\n\n");
     }
     return [userText, ...sourceTexts].filter(Boolean).join("\n\n");
   }
@@ -632,11 +633,11 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     meta?: { kind?: "file" | "todo" | "loom"; actionId?: string }
   ) {
     if (!activeProject && reference && meta?.kind !== "todo" && meta?.kind !== "loom") {
-      flashSessionToast("请先选择一个项目");
+      flashSessionToast(t("ah.selectProjectFirst"));
       return;
     }
     rememberQuickFocus();
-    const sourceLabel = label || reference?.relativePath || "当前页面";
+    const sourceLabel = label || reference?.relativePath || t("ah.nav.currentPage");
     const matchPath = reference?.path;
     const isTodoSource = meta?.kind === "todo";
     setQuickSources((previous) => [

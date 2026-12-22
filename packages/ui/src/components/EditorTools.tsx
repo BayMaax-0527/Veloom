@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { ChevronDown, ChevronRight, Ellipsis } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import {
   CascadingSubmenuPortal,
   isWithinCascadingGroup,
@@ -207,7 +208,7 @@ function MenuActionEntry({
   if (item.submenu && item.submenu.length > 0) {
     const expanded = activeKey === submenuKey;
     return (
-      <div className="vl-menu-submenu">
+      <div>
         {!isFirst && item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
         <button
           ref={triggerRef}
@@ -333,10 +334,12 @@ export function ResponsiveToolbarActions({
   items,
   primary,
   primaryLast = true,
-  menuLabel = "更多操作",
+  menuLabel,
   extraMenuChildren,
   minStartReserve,
 }: ResponsiveToolbarActionsProps) {
+  const { t } = useT();
+  const resolvedMenuLabel = menuLabel ?? t("sf.common.moreActions");
   const rootRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLSpanElement>(null);
 
@@ -564,7 +567,7 @@ export function ResponsiveToolbarActions({
       })}
       {showMenu && (
         <EditorMenu
-          label={menuLabel}
+          label={resolvedMenuLabel}
           activeIndicator={Boolean(activeFoldedItem)}
           activeDescription={activeFoldedItem?.activeHint ?? activeFoldedItem?.label}
         >
@@ -632,6 +635,7 @@ export function EditorToolStrip({
   priority?: readonly string[];
   labeledThreshold?: number;
 }) {
+  const { t } = useT();
   const rail = useRef<HTMLDivElement>(null);
   const seat = useRef<HTMLDivElement>(null);
   const [metrics, setMetrics] = useState({ width: 0, compact: false });
@@ -746,7 +750,7 @@ export function EditorToolStrip({
             label={label}
             format
             activeIndicator={overflowHasActive}
-            activeDescription="包含已激活工具"
+            activeDescription={t("sf.tools.hasActive")}
           >
             {overflowIndices.map(renderCommand)}
           </EditorMenu>

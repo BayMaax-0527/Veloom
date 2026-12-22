@@ -1,0 +1,105 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+  }
+
+  .sectionHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--vl-space-3);
+    padding: 0 var(--vl-space-1);
+  }
+
+  .sectionHeader > div {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .sectionTitle {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: var(--vl-leading-snug);
+    color: var(--vl-muted);
+  }
+
+  .sectionDesc {
+    margin: var(--vl-space-1) 0 0;
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-muted);
+  }
+
+  .sectionList {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-modal-hair);
+    background: var(--vl-modal-group);
+    overflow: hidden;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--vl-space-3) var(--vl-space-5);
+    padding: 14px var(--vl-disclosure-px);
+    border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
+    box-sizing: border-box;
+  }
+
+  .row:last-child {
+    border-bottom: 0;
+  }
+
+  .rowStacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--vl-space-2);
+  }
+
+  .copy {
+    flex: 1 1 220px;
+    min-width: min(180px, 100%);
+  }
+
+  .label {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-regular);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink);
+  }
+
+  .description {
+    margin: var(--vl-space-0-5) 0 0;
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-muted);
+    overflow-wrap: break-word;
+  }
+
+  .control {
+    flex: 0 1 auto;
+    max-width: 100%;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--vl-space-2);
+  }
+
+  .rowStacked .copy {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .rowStacked .control {
+    width: 100%;
+  }
+}

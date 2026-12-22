@@ -1,5 +1,6 @@
-import { getActiveLocale } from "@veloom/shared/I18n.js";
+import { getActiveLocale, type I18nKey } from "@veloom/shared/I18n.js";
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   BarChart3,
   Check,
@@ -112,6 +113,47 @@ function entryToPickedItem(file: FileEntry): PickedAttachmentItem {
   };
 }
 
+const PICKER_CATEGORY_KEYS: Record<AttachmentPickerCategory, I18nKey> = {
+  all: "sf.picker.cat.all",
+  markdown: "sf.picker.cat.markdown",
+  mindmap: "sf.picker.cat.mindmap",
+  office: "sf.picker.cat.office",
+  spreadsheet: "sf.picker.cat.spreadsheet",
+  code: "sf.picker.cat.code",
+  media: "sf.picker.cat.media",
+  other: "sf.picker.cat.other",
+};
+
+function localizeAttachmentKindLabel(
+  nameOrPath: string,
+  t: (key: I18nKey, params?: Record<string, string | number>) => string
+): string {
+  const kind = classifyAttachmentKind(nameOrPath);
+  const raw = formatAttachmentKindLabel(nameOrPath);
+  switch (kind) {
+    case "mindmap":
+      return t("sf.common.mindmap");
+    case "chart":
+      return t("sf.picker.kind.chart");
+    case "image":
+      return t("sf.common.image");
+    case "video":
+      return t("sf.common.video");
+    case "text":
+      return t("sf.picker.kind.text");
+    case "archive":
+      return t("sf.picker.kind.archive");
+    case "audio":
+      return t("sf.picker.kind.audio");
+    case "code":
+      return /^[A-Z0-9+#.-]+$/i.test(raw) ? raw : t("sf.picker.kind.code");
+    case "other":
+      return /^[A-Z0-9]+$/i.test(raw) ? raw : t("sf.common.file");
+    default:
+      return raw;
+  }
+}
+
 export function WorkspaceAttachmentPicker({
   open,
   title,
@@ -124,6 +166,7 @@ export function WorkspaceAttachmentPicker({
   onToggleItem,
   onPickItems,
 }: WorkspaceAttachmentPickerProps) {
+  const { t } = useT();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [category, setCategory] = useState<AttachmentPickerCategory>("all");
@@ -200,15 +243,17 @@ export function WorkspaceAttachmentPicker({
       .filter((f) => {
         if (category !== "all" && classifyAttachmentPickerCategory(f.name) !== category) return false;
         if (!q) return true;
-        const kindLabel = formatAttachmentKindLabel(f.name).toLowerCase();
+        const rawKindLabel = formatAttachmentKindLabel(f.name).toLowerCase();
+        const kindLabel = localizeAttachmentKindLabel(f.name, t).toLowerCase();
         return (
           f.name.toLowerCase().includes(q) ||
           f.relativePath.toLowerCase().includes(q) ||
-          kindLabel.includes(q)
+          kindLabel.includes(q) ||
+          rawKindLabel.includes(q)
         );
       })
       .slice(0, 150);
-  }, [files, category, query]);
+  }, [files, category, query, t]);
 
   if (!open) return null;
 
@@ -271,7 +316,7 @@ export function WorkspaceAttachmentPicker({
         onClose();
       }
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "无法打开系统文件浏览器");
+      setErrorText(err instanceof Error ? err.message : t("sf.picker.openSystemBrowserFailed"));
     } finally {
       setPickingExternal(false);
     }
@@ -299,7 +344,7 @@ export function WorkspaceAttachmentPicker({
             <Paperclip size={14} />
             <strong>{title}</strong>
           </div>
-          <button type="button" className="icon-btn-sm" title="关闭" onClick={onClose}>
+          <button type="button" className="icon-btn-sm" title={t("sf.common.close")} onClick={onClose}>
             <X size={13} />
           </button>
         </div>
@@ -307,9 +352,7 @@ export function WorkspaceAttachmentPicker({
         <div className="mm-modal-body">
           {/* Top bar: project vs external entry */}
           <div className="vl-att-picker-top-bar">
-            <span className="vl-att-picker-subtitle">
-              {subtitle || "从当前项目分类中挑选或搜索；项目外文件可直接打开系统文件浏览器选择"}
-            </span>
+            <span className="vl-att-picker-subtitle">{subtitle || t("sf.picker.defaultSubtitle")}</span>
             {canPickExternal && (
               <button
                 type="button"
@@ -318,7 +361,7 @@ export function WorkspaceAttachmentPicker({
                 onClick={() => void handlePickExternalFiles()}
               >
                 <FolderOpen size={13} />
-                <span>{pickingExternal ? "正在打开…" : "从电脑选择项目外文件…"}</span>
+                <span>{pickingExternal ? t("sf.picker.opening") : t("sf.picker.pickExternal")}</span>
               </button>
             )}
           </div>
@@ -327,15 +370,15 @@ export function WorkspaceAttachmentPicker({
           {mode === "manage" && (
             <div className="mm-ref-section">
               <div className="mm-ref-section-head">
-                <span>已挂载附件（{mountedItems.length}）</span>
+                <span>{t("sf.picker.mountedCount", { count: mountedItems.length })}</span>
               </div>
               {mountedItems.length > 0 ? (
                 <div className="mm-ref-chips">
                   {mountedItems.map((item) => {
                     const kindBadge =
                       item.kind === "loom_note"
-                        ? "脉络"
-                        : formatAttachmentKindLabel(item.target || item.label);
+                        ? t("sf.picker.loomNoteBadge")
+                        : localizeAttachmentKindLabel(item.target || item.label, t);
                     return (
                       <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
                         {item.kind === "loom_note" ? (
@@ -350,11 +393,13 @@ export function WorkspaceAttachmentPicker({
                         <span className="mm-ref-chip-path" title={item.target}>
                           {item.target}
                         </span>
-                        {item.isExternal && <span className="vl-att-ext-tag">外部</span>}
+                        {item.isExternal && (
+                          <span className="vl-att-ext-tag">{t("sf.picker.externalBadge")}</span>
+                        )}
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="移除挂载"
+                          title={t("sf.picker.removeMounted")}
                           onClick={() => onToggleItem?.(item)}
                         >
                           <X size={11} />
@@ -364,10 +409,7 @@ export function WorkspaceAttachmentPicker({
                   })}
                 </div>
               ) : (
-                <div className="mm-ref-empty">
-                  暂未挂载文件；支持
-                  PDF、Word、PPT、Excel/CSV、HTML、代码、文档、导图及图片等项目内或本地文件。
-                </div>
+                <div className="mm-ref-empty">{t("sf.picker.noMounted")}</div>
               )}
             </div>
           )}
@@ -380,7 +422,7 @@ export function WorkspaceAttachmentPicker({
                 <input
                   className="mm-ref-search-input"
                   autoFocus
-                  placeholder="搜索文件名、目录或类型（如 PDF、PPT、Word、Excel、HTML、TS）…"
+                  placeholder={t("sf.picker.searchPlaceholder")}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -396,13 +438,18 @@ export function WorkspaceAttachmentPicker({
                   }}
                 />
                 {query && (
-                  <button type="button" className="icon-btn-sm" title="清空搜索" onClick={() => setQuery("")}>
+                  <button
+                    type="button"
+                    className="icon-btn-sm"
+                    title={t("sf.common.clearSearch")}
+                    onClick={() => setQuery("")}
+                  >
                     <X size={12} />
                   </button>
                 )}
               </div>
 
-              <div className="vl-att-cat-tabs" role="tablist" aria-label="项目文件分类">
+              <div className="vl-att-cat-tabs" role="tablist" aria-label={t("sf.picker.categoryTabsAria")}>
                 {ATTACHMENT_PICKER_CATEGORIES.map((cat) => {
                   const count = countsByCategory[cat.id];
                   if (cat.id !== "all" && count === 0) return null;
@@ -416,7 +463,7 @@ export function WorkspaceAttachmentPicker({
                       className={`vl-att-cat-pill${active ? " is-active" : ""}`}
                       onClick={() => setCategory(cat.id)}
                     >
-                      <span>{cat.label}</span>
+                      <span>{t(PICKER_CATEGORY_KEYS[cat.id])}</span>
                       <span className="vl-att-cat-count">{count}</span>
                     </button>
                   );
@@ -425,21 +472,21 @@ export function WorkspaceAttachmentPicker({
 
               <div className="mm-ref-picker-list vl-att-picker-list">
                 {loading ? (
-                  <div className="mm-ref-empty">正在扫描当前项目文件…</div>
+                  <div className="mm-ref-empty">{t("sf.picker.scanning")}</div>
                 ) : filteredFiles.length === 0 ? (
                   <div className="mm-ref-empty">
                     {query.trim()
-                      ? `未找到包含「${query.trim()}」的项目文件；如需项目外文件请点击上方「从电脑选择项目外文件…」。`
-                      : "当前分类下暂无项目文件"}
+                      ? t("sf.picker.noSearchMatches", { query: query.trim() })
+                      : t("sf.picker.emptyCategory")}
                   </div>
                 ) : (
                   filteredFiles.map((file) => {
                     const selected = isSelected(file);
                     const folderPart = file.relativePath.includes("/")
                       ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
-                      : "项目根目录";
+                      : t("sf.picker.projectRoot");
                     const sizeText = formatSize(file.size);
-                    const kindBadge = formatAttachmentKindLabel(file.name);
+                    const kindBadge = localizeAttachmentKindLabel(file.name, t);
                     return (
                       <button
                         key={file.path}
@@ -449,8 +496,8 @@ export function WorkspaceAttachmentPicker({
                         onDoubleClick={() => handleRowDoubleClick(file)}
                         title={
                           mode === "insert"
-                            ? `${file.relativePath}（单击勾选，双击直接插入）`
-                            : `${file.relativePath}（点击切换挂载）`
+                            ? t("sf.picker.rowInsertTitle", { path: file.relativePath })
+                            : t("sf.picker.rowManageTitle", { path: file.relativePath })
                         }
                       >
                         <AttachmentKindIcon nameOrPath={file.name} size={13} />
@@ -466,9 +513,7 @@ export function WorkspaceAttachmentPicker({
               </div>
             </div>
           ) : (
-            <div className="mm-ref-empty">
-              当前未绑定本地项目目录，可直接点击上方「从电脑选择项目外文件…」。
-            </div>
+            <div className="mm-ref-empty">{t("sf.picker.noProjectBound")}</div>
           )}
 
           {errorText && <div className="mm-modal-error">{errorText}</div>}
@@ -479,12 +524,12 @@ export function WorkspaceAttachmentPicker({
             <>
               <span className="vl-att-picker-foot-hint">
                 {draftSelection.length > 0
-                  ? `已选择 ${draftSelection.length} 份项目文件`
-                  : "单击可多选，双击文件可直接插入"}
+                  ? t("sf.picker.selectedCount", { count: draftSelection.length })
+                  : t("sf.picker.insertHint")}
               </span>
               <div className="vl-att-picker-foot-actions">
                 <button type="button" className="btn-ghost" onClick={onClose}>
-                  取消
+                  {t("sf.common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -492,17 +537,17 @@ export function WorkspaceAttachmentPicker({
                   disabled={draftSelection.length === 0}
                   onClick={handleConfirmInsert}
                 >
-                  {draftSelection.length > 0 ? `插入附件 (${draftSelection.length})` : "插入附件"}
+                  {draftSelection.length > 0
+                    ? t("sf.picker.insertWithCount", { count: draftSelection.length })
+                    : t("sf.picker.insertBtn")}
                 </button>
               </div>
             </>
           ) : (
             <>
-              <span className="vl-att-picker-foot-hint">
-                以此创作时会自动摘录 PDF / Office / 表格 / HTML / 代码并提取图片
-              </span>
+              <span className="vl-att-picker-foot-hint">{t("sf.picker.manageHint")}</span>
               <button type="button" className="btn-primary" onClick={onClose}>
-                完成
+                {t("sf.common.done")}
               </button>
             </>
           )}

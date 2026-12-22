@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import {
   isChartFileName,
   isMarkdownExt,
@@ -25,33 +25,109 @@ export type CanvasAnchor = Partial<Omit<ActiveCanvasState, "filePath" | "targetI
  * and Right Workbench Content Catalog (`内容索引`).
  */
 export const SPACE_FILE_CATEGORIES: readonly SpaceCategoryMeta<SpaceFileCategory>[] = [
-  { id: "markdown", label: "文档", title: "Markdown 文档" },
-  { id: "mindmap", label: "导图", title: "思维导图" },
-  { id: "office", label: "Office", title: "PDF / Word / PPT" },
-  { id: "spreadsheet", label: "表格", title: "表格与数据" },
-  { id: "media", label: "媒体", title: "图片与视频" },
-  { id: "other", label: "其他", title: "其他文件" },
+  {
+    id: "markdown",
+    get label() {
+      return t("sf.cat.markdown");
+    },
+    get title() {
+      return t("sf.cat.markdownTitle");
+    },
+  },
+  {
+    id: "mindmap",
+    get label() {
+      return t("sf.cat.mindmap");
+    },
+    get title() {
+      return t("sf.cat.mindmapTitle");
+    },
+  },
+  {
+    id: "office",
+    get label() {
+      return t("sf.cat.office");
+    },
+    get title() {
+      return t("sf.cat.officeTitle");
+    },
+  },
+  {
+    id: "spreadsheet",
+    get label() {
+      return t("sf.cat.spreadsheet");
+    },
+    get title() {
+      return t("sf.cat.spreadsheetTitle");
+    },
+  },
+  {
+    id: "media",
+    get label() {
+      return t("sf.cat.media");
+    },
+    get title() {
+      return t("sf.cat.mediaTitle");
+    },
+  },
+  {
+    id: "other",
+    get label() {
+      return t("sf.cat.other");
+    },
+    get title() {
+      return t("sf.cat.otherTitle");
+    },
+  },
 ];
 
 export const SPACE_FILTER_ITEMS: readonly SpaceCategoryMeta<SpaceCategory>[] = [
-  { id: "all", label: "全部", title: "全部文件" },
+  {
+    id: "all",
+    get label() {
+      return t("sf.cat.all");
+    },
+    get title() {
+      return t("sf.cat.allTitle");
+    },
+  },
   ...SPACE_FILE_CATEGORIES,
 ];
 
 export const SPACE_CATEGORY_TITLES: Record<SpaceCategory, string> = {
-  all: "全部文件",
-  markdown: "Markdown 文档",
-  mindmap: "思维导图",
-  office: "PDF / Word / PPT",
-  spreadsheet: "表格与数据",
-  media: "图片与视频",
-  other: "其他文件",
+  get all() {
+    return t("sf.cat.allTitle");
+  },
+  get markdown() {
+    return t("sf.cat.markdownTitle");
+  },
+  get mindmap() {
+    return t("sf.cat.mindmapTitle");
+  },
+  get office() {
+    return t("sf.cat.officeTitle");
+  },
+  get spreadsheet() {
+    return t("sf.cat.spreadsheetTitle");
+  },
+  get media() {
+    return t("sf.cat.mediaTitle");
+  },
+  get other() {
+    return t("sf.cat.otherTitle");
+  },
 };
 
 export const SPACE_SORT_LABELS: Record<"name" | "mtime" | "size", string> = {
-  name: "名称",
-  mtime: "修改时间",
-  size: "大小",
+  get name() {
+    return t("sf.cat.sortName");
+  },
+  get mtime() {
+    return t("sf.cat.sortMtime");
+  },
+  get size() {
+    return t("sf.cat.sortSize");
+  },
 };
 
 export function classifyFileEntry(entry: FileEntry): SpaceFileCategory {
@@ -92,18 +168,19 @@ export function fileQuestion(file: FileEntry, anchor?: CanvasAnchor): string {
   const location = [
     anchor?.sheetRange,
     anchor?.mindmapNodePath?.join(" / "),
-    anchor?.mindmapNodeId && `节点 ID ${anchor.mindmapNodeId}`,
-    anchor?.pageNumber != null && `第 ${anchor.pageNumber} 页`,
-    anchor?.regionRect && `区域 ${JSON.stringify(anchor.regionRect)}`,
-    anchor?.paragraphIndex != null && `第 ${anchor.paragraphIndex} 段`,
-    anchor?.slideNumber != null && `幻灯片 ${anchor.slideNumber}`,
-    anchor?.slideBlockId && `内容块 ${anchor.slideBlockId}`,
+    anchor?.mindmapNodeId && t("sf.cat.anchorNodeId", { id: anchor.mindmapNodeId }),
+    anchor?.pageNumber != null && t("sf.cat.anchorPage", { page: anchor.pageNumber }),
+    anchor?.regionRect && t("sf.cat.anchorRegion", { rect: JSON.stringify(anchor.regionRect) }),
+    anchor?.paragraphIndex != null && t("sf.cat.anchorPara", { index: anchor.paragraphIndex }),
+    anchor?.slideNumber != null && t("sf.cat.anchorSlide", { slide: anchor.slideNumber }),
+    anchor?.slideBlockId && t("sf.cat.anchorBlock", { blockId: anchor.slideBlockId }),
   ]
     .filter(Boolean)
     .join(" · ");
   const selection = anchor?.selectedText?.trim();
-  if (!location && !selection) return `请查看项目文件 \`${file.relativePath}\`：`;
-  return `关于文件 \`${file.relativePath}\` 的选区${location ? `（${location}）` : ""}：${
-    selection ? `\n> ${selection.slice(0, 600)}\n` : ""
-  }`;
+  if (!location && !selection) return t("sf.cat.questionFile", { path: file.relativePath });
+  const quote = selection ? `\n> ${selection.slice(0, 600)}\n` : "";
+  return location
+    ? t("sf.cat.questionSelectionAt", { path: file.relativePath, location, quote })
+    : t("sf.cat.questionSelection", { path: file.relativePath, quote });
 }

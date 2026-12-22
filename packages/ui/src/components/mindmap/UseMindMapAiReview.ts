@@ -8,6 +8,7 @@ import {
   type MindMapDocument,
 } from "../../../../shared/src/Mindmap.js";
 import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import { useT } from "../../app/UseLocale.js";
 import type { DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 import { buildMindMapAiPrompt, type ModalDialog } from "./MindMapTypes.js";
 
@@ -56,6 +57,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
     onResolveAiDraft,
   } = params;
 
+  const { t } = useT();
   const [aiReviewExpanded, setAiReviewExpanded] = useState(true);
   const [selectedDiffIds, setSelectedDiffIds] = useState<Set<string>>(new Set());
   const [applyingDraft, setApplyingDraft] = useState(false);
@@ -97,7 +99,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
         buildMindMapAiPrompt({
           doc: base,
           relativePath,
-          scopeLabel: `所选 ${nodeIds.length} 个节点`,
+          scopeLabel: t("ms.mm.scopeSelectedNodes", { count: nodeIds.length }),
           scopeIds: nodeIds,
           instruction: trimmed,
         })
@@ -105,7 +107,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       setInlineRewriteIds(null);
       setLocalAiAnchorIds([...nodeIds]);
     },
-    [flushTypingToDoc, onAskAiForBranch, relativePath, setNotice]
+    [flushTypingToDoc, onAskAiForBranch, relativePath, setNotice, t]
   );
 
   const submitAiPromptDialog = useCallback(() => {
@@ -125,10 +127,10 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
     }
     const scopeLabel =
       dialog?.kind === "aiRewrite"
-        ? `所选 ${dialog.nodeIds.length} 个节点`
+        ? t("ms.mm.scopeSelectedNodes", { count: dialog.nodeIds.length })
         : analysisScope === "branch" && selected.length > 0
-          ? "所选分支"
-          : "整张导图";
+          ? t("ms.mm.scopeSelectedBranch")
+          : t("ms.mm.scopeFullMap");
 
     onAskAiForBranch(
       buildMindMapAiPrompt({
@@ -150,6 +152,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
     selected,
     setDialog,
     setNotice,
+    t,
   ]);
 
   const handleApplySelectedAiDraft = useCallback(async () => {
@@ -160,7 +163,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       let nextDoc: MindMapDocument;
       if (parsedDiffItems.length > 0) {
         if (selectedDiffIds.size === 0) {
-          setNotice("请至少勾选一项修订后再采纳");
+          setNotice(t("ms.mm.aiSelectAtLeastOne"));
           return;
         }
         nextDoc = applySelectedMindMapDiffs(base, parsedDiffItems, selectedDiffIds);
@@ -183,8 +186,8 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       }
       setNotice(
         parsedDiffItems.length > 0
-          ? `已采纳 ${selectedDiffIds.size} 项导图修订并保存`
-          : "已采纳 AI 导图修订并保存"
+          ? t("ms.mm.aiAppliedCount", { count: selectedDiffIds.size })
+          : t("ms.mm.aiAppliedAll")
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
@@ -204,6 +207,7 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
     setDirty,
     setDoc,
     setNotice,
+    t,
   ]);
 
   const handleRejectActiveAiDraft = useCallback(async () => {
@@ -213,13 +217,13 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
       if (onResolveAiDraft) {
         await onResolveAiDraft(activeAiDraft.draftId, false);
       }
-      setNotice("已拒绝该条 AI 导图修订建议");
+      setNotice(t("ms.mm.aiRejectedNotice"));
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
       setApplyingDraft(false);
     }
-  }, [activeAiDraft, onResolveAiDraft, setNotice]);
+  }, [activeAiDraft, onResolveAiDraft, setNotice, t]);
 
   const browseAiChanges = useCallback(() => {
     setAiReviewExpanded(true);

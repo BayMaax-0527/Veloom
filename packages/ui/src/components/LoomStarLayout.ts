@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { StarNode } from "./LoomStarProjection.js";
 import {
   createInitialStarMapSimState,
@@ -320,7 +321,7 @@ export function nodePositions(nodes: StarNode[], sim: StarMapSimState, spot: str
           : node.label;
       const sameTitle =
         node.kind === "matter" && nodes.some((n) => n.kind === "document" && n.label === node.label);
-      const name = sameTitle ? "跟进 · " + full.split(" · ").at(-1) : full;
+      const name = sameTitle ? t("lc.star.followUpPrefix", { name: full.split(" · ").at(-1) ?? "" }) : full;
       const narrow = sim.width < 810 && nodes.length > 8;
       const length =
         node.effectiveTier === "core"

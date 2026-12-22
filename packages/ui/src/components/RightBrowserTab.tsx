@@ -1,3 +1,4 @@
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import type { ElectronWebviewElement } from "../Global.d.js";
+import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -34,11 +36,11 @@ interface BrowserHistoryItem {
 const HISTORY_KEY = "veloom:browser-history";
 const MAX_HISTORY = 50;
 
-const QUICK_BOOKMARKS = [
-  { label: "Localhost 3000", url: "http://localhost:3000", desc: "本地开发服务" },
-  { label: "Vite 5173", url: "http://localhost:5173", desc: "Vite 本地预览" },
-  { label: "GitHub", url: "https://github.com", desc: "代码托管与文档" },
-  { label: "MDN Web Docs", url: "https://developer.mozilla.org", desc: "Web 标准文档" },
+const QUICK_BOOKMARKS: Array<{ label: string; url: string; descKey: I18nKey }> = [
+  { label: "Localhost 3000", url: "http://localhost:3000", descKey: "dr.browser.bmLocal" },
+  { label: "Vite 5173", url: "http://localhost:5173", descKey: "dr.browser.bmVite" },
+  { label: "GitHub", url: "https://github.com", descKey: "dr.browser.bmGithub" },
+  { label: "MDN Web Docs", url: "https://developer.mozilla.org", descKey: "dr.browser.bmMdn" },
 ];
 
 function loadHistory(): BrowserHistoryItem[] {
@@ -139,6 +141,7 @@ export function RightBrowserTab({
   onAttachImageToChat,
   onRegisterSendAction,
 }: RightBrowserTabProps) {
+  const { t } = useT();
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [committedUrl, setCommittedUrl] = useState<string>(() =>
     initialUrl ? (normalizeBrowserAddress(initialUrl) ?? "") : ""
@@ -294,7 +297,11 @@ export function RightBrowserTab({
       };
       if (detail.isMainFrame === false || detail.errorCode === -3) return; // ignore subframe / ERR_ABORTED
       setLoading(false);
-      setErrorMsg(detail.errorDescription ? `页面加载失败：${detail.errorDescription}` : "页面加载失败");
+      setErrorMsg(
+        detail.errorDescription
+          ? translate("dr.browser.loadFailedWith", { error: detail.errorDescription })
+          : translate("dr.browser.loadFailed")
+      );
     };
 
     wv.addEventListener("did-start-loading", handleStartLoading);
@@ -317,7 +324,7 @@ export function RightBrowserTab({
   function clearHistory() {
     setHistory([]);
     saveHistory([]);
-    flashToast("已清空浏览历史");
+    flashToast(t("dr.browser.historyCleared"));
   }
 
   function navigateTo(raw: string) {
@@ -363,14 +370,14 @@ export function RightBrowserTab({
         // fallback to title + URL only
       }
     }
-    const label = mode === "selection" ? "网页选中内容" : "提取的网页正文";
+    const label = mode === "selection" ? t("dr.browser.selectionLabel") : t("dr.browser.pageLabel");
     const prompt = excerpt
-      ? `参考我在内置浏览器中打开的网页（${label}，共 ${excerpt.length} 字）：\n- 标题：${title}\n- 链接：${url}\n\n\`\`\`markdown\n${excerpt}\n\`\`\`\n\n请帮我结合以上页面内容进行总结、提炼要点或继续处理：`
-      : `参考我在内置浏览器中打开的网页：\n- 标题：${title}\n- 链接：${url}\n\n请帮我分析该页面的要点：`;
+      ? t("dr.browser.promptWithExcerpt", { label, count: excerpt.length, title, url, excerpt })
+      : t("dr.browser.promptNoExcerpt", { title, url });
     onSendPageToChat(prompt);
-    flashToast(mode === "selection" ? "已提取网页选区发往对话" : "已提取网页正文发往对话");
+    flashToast(mode === "selection" ? t("dr.browser.sentSelection") : t("dr.browser.sentPage"));
     return true;
-  }, [onSendPageToChat, committedUrl, addressInput, pageTitle]);
+  }, [onSendPageToChat, committedUrl, addressInput, pageTitle, t]);
 
   useEffect(() => {
     if (!onRegisterSendAction) return;
@@ -388,7 +395,7 @@ export function RightBrowserTab({
     if (!onAttachImageToChat || !committedUrl) return;
     const wv = webviewRef.current;
     if (!wv || typeof wv.capturePage !== "function") {
-      flashToast("当前页面尚未就绪，暂无法截图");
+      flashToast(t("dr.browser.captureNotReady"));
       return;
     }
     setCapturing(true);
@@ -398,7 +405,7 @@ export function RightBrowserTab({
       const comma = dataUrl.indexOf(",");
       const dataBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
       if (!dataBase64) {
-        flashToast("截图失败，请稍后重试");
+        flashToast(t("dr.browser.captureFailedRetry"));
         return;
       }
       const rawTitle = (
@@ -411,13 +418,13 @@ export function RightBrowserTab({
       onAttachImageToChat({
         id: `webcap-${Date.now().toString(36)}`,
         kind: "image",
-        name: `网页截图-${rawTitle || "page"}.png`,
+        name: t("dr.browser.captureFilename", { title: rawTitle || "page" }),
         mimeType: "image/png",
         dataBase64,
       });
-      flashToast("已截取网页并附入对话输入框");
+      flashToast(t("dr.browser.capturedToast"));
     } catch {
-      flashToast("网页截图失败");
+      flashToast(t("dr.browser.captureFailed"));
     } finally {
       setCapturing(false);
     }
@@ -432,20 +439,20 @@ export function RightBrowserTab({
   const browserToolbarItems: ToolbarActionItem[] = [
     {
       id: "history",
-      label: `浏览历史 (${history.length})`,
-      title: "浏览历史",
+      label: t("dr.browser.historyCount", { count: history.length }),
+      title: t("dr.browser.history"),
       icon: <History size={13} />,
       priority: 10,
       active: openPopover === "history",
-      activeHint: "浏览历史已打开",
+      activeHint: t("dr.browser.historyOpenHint"),
       onSelect: () => setOpenPopover((cur) => (cur === "history" ? null : "history")),
     },
     ...(committedUrl
       ? [
           {
             id: "external",
-            label: "在系统浏览器打开",
-            title: "在系统默认浏览器中打开",
+            label: t("dr.browser.openExternal"),
+            title: t("dr.browser.openExternalTitle"),
             icon: <ExternalLink size={13} />,
             priority: 30,
             onSelect: () => void window.veloom.files.openExternalUrl(addressInput || committedUrl),
@@ -456,8 +463,8 @@ export function RightBrowserTab({
       ? [
           {
             id: "capture",
-            label: capturing ? "正在截取网页…" : "截取当前网页发给 AI",
-            title: capturing ? "正在截取网页…" : "截取当前网页发给 AI",
+            label: capturing ? t("dr.browser.capturing") : t("dr.browser.captureToAi"),
+            title: capturing ? t("dr.browser.capturing") : t("dr.browser.captureToAi"),
             icon: capturing ? <Loader2 size={13} className="spin" /> : <Camera size={13} />,
             priority: 40,
             disabled: capturing,
@@ -469,14 +476,14 @@ export function RightBrowserTab({
 
   return (
     <div className="rb-root" style={{ display: active ? "flex" : "none" }}>
-      <div className="rp-subtoolbar rb-toolbar" role="toolbar" aria-label="内置浏览器工具栏">
-        <div className="vl-capsule-view rb-nav-capsule" role="group" aria-label="浏览器导航">
+      <div className="rp-subtoolbar rb-toolbar" role="toolbar" aria-label={t("dr.browser.toolbarAria")}>
+        <div className="vl-capsule-view rb-nav-capsule" role="group" aria-label={t("dr.browser.navAria")}>
           <button
             type="button"
             className="vl-capsule-view-btn"
             disabled={!canGoBack}
-            title="后退"
-            aria-label="后退"
+            title={t("dr.browser.back")}
+            aria-label={t("dr.browser.back")}
             onClick={() => webviewRef.current?.goBack()}
           >
             <ArrowLeft size={13} />
@@ -485,8 +492,8 @@ export function RightBrowserTab({
             type="button"
             className="vl-capsule-view-btn"
             disabled={!canGoForward}
-            title="前进"
-            aria-label="前进"
+            title={t("dr.browser.forward")}
+            aria-label={t("dr.browser.forward")}
             onClick={() => webviewRef.current?.goForward()}
           >
             <ArrowRight size={13} />
@@ -495,8 +502,8 @@ export function RightBrowserTab({
             type="button"
             className="vl-capsule-view-btn"
             disabled={!committedUrl}
-            title={loading ? "停止加载" : "刷新"}
-            aria-label={loading ? "停止加载" : "刷新"}
+            title={loading ? t("dr.browser.stopLoading") : t("loomi.refresh")}
+            aria-label={loading ? t("dr.browser.stopLoading") : t("loomi.refresh")}
             onClick={() => (loading ? webviewRef.current?.stop() : webviewRef.current?.reload())}
           >
             {loading ? <X size={13} /> : <RotateCw size={13} />}
@@ -517,8 +524,8 @@ export function RightBrowserTab({
           )}
           <input
             className="rb-address-input"
-            aria-label="网页地址或搜索词"
-            placeholder="输入网址或搜索词…"
+            aria-label={t("dr.browser.addressAria")}
+            placeholder={t("dr.browser.addressPlaceholder")}
             value={addressInput}
             onChange={(e) => setAddressInput(e.target.value)}
             onFocus={(e) => e.currentTarget.select()}
@@ -528,17 +535,17 @@ export function RightBrowserTab({
         <div className="rp-subtoolbar-actions rb-popover-host">
           <ResponsiveToolbarActions
             items={browserToolbarItems}
-            menuLabel="更多浏览器操作"
+            menuLabel={t("dr.browser.moreActions")}
             minStartReserve={156}
           />
 
           {openPopover === "history" && (
             <div className="rb-popover">
               <div className="rb-popover-head">
-                <strong>浏览历史 ({history.length})</strong>
+                <strong>{t("dr.browser.historyCount", { count: history.length })}</strong>
                 {history.length > 0 && (
                   <button type="button" className="mm-status-link" onClick={clearHistory}>
-                    清空
+                    {t("dr.browser.clear")}
                   </button>
                 )}
               </div>
@@ -547,7 +554,7 @@ export function RightBrowserTab({
                   <input
                     className="text-input mm-input"
                     style={{ width: "100%" }}
-                    placeholder="筛选历史记录…"
+                    placeholder={t("dr.browser.filterHistory")}
                     value={historyFilter}
                     onChange={(e) => setHistoryFilter(e.target.value)}
                   />
@@ -555,7 +562,7 @@ export function RightBrowserTab({
               )}
               <div className="rb-popover-list">
                 {filteredHistory.length === 0 ? (
-                  <div className="rb-popover-empty">暂无浏览记录</div>
+                  <div className="rb-popover-empty">{t("dr.browser.noHistory")}</div>
                 ) : (
                   filteredHistory.map((item) => (
                     <div key={`${item.url}-${item.visitedAt}`} className="rb-popover-item">
@@ -585,7 +592,7 @@ export function RightBrowserTab({
             className="btn-ghost mm-tool-btn"
             onClick={() => webviewRef.current?.reload()}
           >
-            重试
+            {t("dr.browser.retry")}
           </button>
         </div>
       )}
@@ -594,24 +601,28 @@ export function RightBrowserTab({
         <div className="disk-conflict-banner" role="status" aria-live="polite">
           <span>
             {latestDownload.state === "progressing"
-              ? `正在下载：${latestDownload.fileName}${
-                  latestDownload.totalBytes > 0
-                    ? ` (${Math.min(100, Math.round((latestDownload.receivedBytes / latestDownload.totalBytes) * 100))}%)`
-                    : ""
-                }`
+              ? latestDownload.totalBytes > 0
+                ? t("dr.browser.dlProgressPct", {
+                    name: latestDownload.fileName,
+                    pct: Math.min(
+                      100,
+                      Math.round((latestDownload.receivedBytes / latestDownload.totalBytes) * 100)
+                    ),
+                  })
+                : t("dr.browser.dlProgress", { name: latestDownload.fileName })
               : latestDownload.state === "completed"
-                ? `已下载：${latestDownload.fileName}`
+                ? t("dr.browser.dlCompleted", { name: latestDownload.fileName })
                 : latestDownload.state === "cancelled"
-                  ? `已取消下载：${latestDownload.fileName}`
-                  : `下载中断：${latestDownload.fileName}`}
+                  ? t("dr.browser.dlCancelled", { name: latestDownload.fileName })
+                  : t("dr.browser.dlInterrupted", { name: latestDownload.fileName })}
           </span>
           <button
             type="button"
             className="btn-ghost mm-tool-btn"
-            aria-label="关闭下载提示"
+            aria-label={t("dr.browser.closeDownloadAria")}
             onClick={() => setLatestDownload(null)}
           >
-            关闭
+            {t("common.close")}
           </button>
         </div>
       )}
@@ -622,14 +633,15 @@ export function RightBrowserTab({
             <div className="rb-start-icon">
               <Globe size={22} />
             </div>
-            <h3>内置工作台浏览器</h3>
+            <h3>{t("dr.browser.startTitle")}</h3>
             <p>
-              在上方地址栏输入网址或搜索词，即可预览公网页面或本地 <code>localhost</code>{" "}
-              服务；支持提取网页正文、截图附入对话与历史记录。
+              {t("dr.browser.startDescPre")}
+              <code>localhost</code>
+              {t("dr.browser.startDescPost")}
             </p>
 
             <div className="rb-start-section">
-              <div className="rb-start-section-label">快捷入口</div>
+              <div className="rb-start-section-label">{t("dr.browser.quickLinks")}</div>
               <div className="rb-bookmarks">
                 {QUICK_BOOKMARKS.map((bm) => (
                   <button
@@ -639,7 +651,7 @@ export function RightBrowserTab({
                     onClick={() => navigateTo(bm.url)}
                   >
                     <span className="rb-bm-label">{bm.label}</span>
-                    <span className="rb-bm-desc">{bm.desc}</span>
+                    <span className="rb-bm-desc">{t(bm.descKey)}</span>
                   </button>
                 ))}
               </div>

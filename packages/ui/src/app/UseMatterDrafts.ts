@@ -1,3 +1,4 @@
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import {
   movedAttachment,
@@ -24,6 +25,7 @@ import {
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
+import { useT } from "./UseLocale.js";
 
 type Selection = { id: string; index: number; grant: symbol } & Pick<PromptAttachment, "brief" | "library">;
 type Draft<T> = { ordinary: T[]; items: Selection[]; suggestion?: string };
@@ -140,7 +142,8 @@ function materialize<T>(
   draft: Draft<T> | undefined,
   documents: readonly CoreDocument[],
   projection: Projection<T>,
-  access: MatterAccess
+  access: MatterAccess,
+  locale?: VeloomLocale
 ) {
   if (!draft) return [];
   const selected = draft.items;
@@ -153,7 +156,17 @@ function materialize<T>(
         index,
         0,
         projection.display(
-          brief ? { ...reference, brief, name: "第" + brief.position + "项 · " + reference.name } : reference
+          brief
+            ? {
+                ...reference,
+                brief,
+                name: t(
+                  "ah.drafts.briefItemName",
+                  { position: brief.position, name: reference.name },
+                  locale
+                ),
+              }
+            : reference
         )
       );
   }
@@ -169,11 +182,12 @@ function useScopedDraft<T>(
   projectRoot?: string,
   onDraftMoved?: OnDraftMoved
 ) {
+  const { locale } = useT();
   const [drafts, setDrafts] = useState(() => new Map<string, Draft<T>>());
   const draft = drafts.get(scope);
   const visible = useMemo(
-    () => materialize(draft, documents, projection, access),
-    [draft, documents, projection, access]
+    () => materialize(draft, documents, projection, access, locale),
+    [draft, documents, projection, access, locale]
   );
   const active = useRef({ scope, documents, draft, visible });
   useLayoutEffect(() => {

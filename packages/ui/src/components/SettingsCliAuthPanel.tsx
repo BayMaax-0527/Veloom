@@ -13,6 +13,7 @@ import {
 import type React from "react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { CliAuthEvent } from "@veloom/shared";
+import { useT } from "../app/UseLocale.js";
 
 const LazySettingsCliAuthTerminal = lazy(() => import("./SettingsCliAuthTerminal.js"));
 
@@ -39,6 +40,7 @@ export function SettingsCliAuthPanel({
   onAuthCompleted,
   onClose,
 }: SettingsCliAuthPanelProps) {
+  const { t } = useT();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<"idle" | "running" | "authenticated" | "error">(
     authStatus === "authenticated" ? "authenticated" : "idle"
@@ -99,26 +101,26 @@ export function SettingsCliAuthPanel({
         if (ev.message) setStatusMessage(ev.message);
       } else if (ev.phase === "authenticated") {
         setPhase("authenticated");
-        setStatusMessage(ev.message || `${providerLabel} 登录授权已完成`);
+        setStatusMessage(ev.message || t("sp.cliAuth.authCompleted", { label: providerLabel }));
         setSessionId(null);
         void onAuthCompleted?.(true);
       } else if (ev.phase === "completed") {
         setPhase("idle");
-        setStatusMessage(ev.message || "登录进程已结束，请点击“检测状态”确认");
+        setStatusMessage(ev.message || t("sp.cliAuth.processEnded"));
         setSessionId(null);
         void onAuthCompleted?.(false);
       } else if (ev.phase === "canceled") {
         setPhase("idle");
-        setStatusMessage("已取消登录授权");
+        setStatusMessage(t("sp.cliAuth.authCanceled"));
         setSessionId(null);
       } else if (ev.phase === "error") {
         setPhase("error");
-        setStatusMessage(ev.error || "登录授权失败");
+        setStatusMessage(ev.error || t("sp.cliAuth.authFailed"));
         setSessionId(null);
       }
     });
     return unsubscribe;
-  }, [providerId, providerLabel, onAuthCompleted]);
+  }, [providerId, providerLabel, onAuthCompleted, t]);
 
   useEffect(() => {
     if (autoStart) {
@@ -142,8 +144,8 @@ export function SettingsCliAuthPanel({
     setPhase("running");
     setStatusMessage(
       interactiveLogin
-        ? `正在内置终端启动 ${providerLabel} 官方交互授权向导…`
-        : `正在启动 ${providerLabel} 官方登录授权…`
+        ? t("sp.cliAuth.startingInteractive", { label: providerLabel })
+        : t("sp.cliAuth.startingStandard", { label: providerLabel })
     );
     setAuthUrl(null);
     setDeviceCode(null);
@@ -161,7 +163,7 @@ export function SettingsCliAuthPanel({
       }
       if (!res.ok) {
         setPhase("error");
-        setStatusMessage(res.error || "无法启动官方登录流程");
+        setStatusMessage(res.error || t("sp.cliAuth.cannotStart"));
         return;
       }
       if (res.authUrl) setAuthUrl(res.authUrl);
@@ -170,14 +172,14 @@ export function SettingsCliAuthPanel({
       if (res.ptyMode) setPtyMode(true);
       if (res.status === "already_authenticated") {
         setPhase("authenticated");
-        setStatusMessage(res.message || `${providerLabel} 已处于登录状态`);
+        setStatusMessage(res.message || t("sp.cliAuth.alreadyAuthed", { label: providerLabel }));
         setSessionId(null);
         await onAuthCompleted?.(true);
         return;
       }
       if (res.status === "manual_required") {
         setPhase("idle");
-        setStatusMessage(res.message || "请按官方提示完成登录后点击检测");
+        setStatusMessage(res.message || t("sp.cliAuth.manualHint"));
         setSessionId(null);
         return;
       }
@@ -197,16 +199,16 @@ export function SettingsCliAuthPanel({
       const res = await window.veloom.providers.checkCliAuth(providerId);
       if (res.authStatus === "authenticated") {
         setPhase("authenticated");
-        setStatusMessage(res.detail || `${providerLabel} 登录授权已生效`);
+        setStatusMessage(res.detail || t("sp.cliAuth.authActive", { label: providerLabel }));
         if (sessionId) {
           await window.veloom.providers.cancelCliAuth(sessionId);
           setSessionId(null);
         }
         await onAuthCompleted?.(true);
       } else if (res.authStatus === "needs_login") {
-        setStatusMessage(res.detail || "暂未检测到有效登录态，请先完成浏览器授权");
+        setStatusMessage(res.detail || t("sp.cliAuth.notDetected"));
       } else {
-        setStatusMessage(res.detail || "已完成刷新，该 CLI 未暴露独立登录状态检测接口，可直接尝试对话");
+        setStatusMessage(res.detail || t("sp.cliAuth.noProbeInterface"));
         await onAuthCompleted?.(false);
       }
     } finally {
@@ -220,7 +222,7 @@ export function SettingsCliAuthPanel({
       setSessionId(null);
     }
     setPhase("idle");
-    setStatusMessage("已取消登录授权");
+    setStatusMessage(t("sp.cliAuth.authCanceled"));
   }
 
   async function handleSendInput(e: React.FormEvent) {
@@ -242,24 +244,25 @@ export function SettingsCliAuthPanel({
   }
 
   return (
-    <div className="vl-cli-auth-panel" role="region" aria-label={`${providerLabel} 登录授权`}>
+    <div
+      className="vl-cli-auth-panel"
+      role="region"
+      aria-label={t("sp.cliAuth.regionAria", { label: providerLabel })}
+    >
       <div className="vl-cli-auth-head">
         <div>
           <div className="vl-cli-auth-title">
             <KeyRound size={14} />
-            <span>{providerLabel} · 官方登录授权</span>
+            <span>{t("sp.cliAuth.title", { label: providerLabel })}</span>
           </div>
-          <p className="vl-cli-auth-hint">
-            {loginHint ||
-              "点击下方按钮将调用官方 CLI 登录并在系统默认浏览器中完成授权，Veloom 不会读取或保存您的登录令牌。"}
-          </p>
+          <p className="vl-cli-auth-hint">{loginHint || t("sp.cliAuth.defaultHint")}</p>
         </div>
         {onClose && (
           <button
             type="button"
             className="vl-settings-close"
-            data-tooltip="收起登录授权面板"
-            aria-label="收起登录授权面板"
+            data-tooltip={t("sp.cliAuth.collapsePanel")}
+            aria-label={t("sp.cliAuth.collapsePanel")}
             onClick={() => {
               if (sessionId) void handleCancelAuth();
               onClose();
@@ -286,12 +289,12 @@ export function SettingsCliAuthPanel({
       {deviceCode && (
         <div className="vl-cli-device-box">
           <div>
-            <div className="vl-cli-device-label">设备授权码（请在浏览器中输入）</div>
+            <div className="vl-cli-device-label">{t("sp.cliAuth.deviceCodeLabel")}</div>
             <div className="vl-cli-device-code">{deviceCode}</div>
           </div>
           <button type="button" className="vl-modal-pill-btn" onClick={() => void handleCopyDeviceCode()}>
             <Copy size={12} />
-            <span>{copiedCode ? "已复制" : "复制授权码"}</span>
+            <span>{copiedCode ? t("sp.cliAuth.copied") : t("sp.cliAuth.copyCode")}</span>
           </button>
         </div>
       )}
@@ -307,11 +310,11 @@ export function SettingsCliAuthPanel({
             <span>
               {interactiveLogin
                 ? phase === "authenticated"
-                  ? "在内置终端重新授权 / 切换账号"
-                  : "在内置终端登录授权"
+                  ? t("sp.cliAuth.reauthTerminal")
+                  : t("sp.cliAuth.authTerminal")
                 : phase === "authenticated"
-                  ? "重新浏览器授权"
-                  : "打开浏览器登录授权"}
+                  ? t("sp.cliAuth.reauthBrowser")
+                  : t("sp.cliAuth.authBrowser")}
             </span>
           </button>
         ) : (
@@ -321,7 +324,7 @@ export function SettingsCliAuthPanel({
             onClick={() => void handleCancelAuth()}
           >
             <X size={13} />
-            <span>取消授权</span>
+            <span>{t("sp.cliAuth.cancelAuth")}</span>
           </button>
         )}
 
@@ -332,7 +335,7 @@ export function SettingsCliAuthPanel({
             onClick={() => void window.veloom.files.openExternalUrl(authUrl)}
           >
             <ExternalLink size={13} />
-            <span>重新打开授权链接</span>
+            <span>{t("sp.cliAuth.reopenAuthUrl")}</span>
           </button>
         )}
 
@@ -343,7 +346,7 @@ export function SettingsCliAuthPanel({
           onClick={() => void handleCheckAuth()}
         >
           {checking ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-          <span>{phase === "running" ? "我已完成授权，立即检测" : "检测登录状态"}</span>
+          <span>{phase === "running" ? t("sp.cliAuth.checkAfterDone") : t("sp.cliAuth.checkStatus")}</span>
         </button>
       </div>
 
@@ -352,7 +355,7 @@ export function SettingsCliAuthPanel({
           fallback={
             <div className="vl-cli-auth-status is-info">
               <Loader2 size={14} className="spin" />
-              <span>正在加载内置交互终端…</span>
+              <span>{t("sp.cliAuth.loadingTerminal")}</span>
             </div>
           }
         >
@@ -377,22 +380,26 @@ export function SettingsCliAuthPanel({
         <form className="vl-cli-auth-input-row" onSubmit={(e) => void handleSendInput(e)}>
           <input
             className="text-input"
-            style={{ flex: 1, fontSize: 12 }}
-            placeholder="如 CLI 等待终端交互（例如按回车或输入选项编号），可在此发送…"
+            style={{ flex: 1, fontSize: "var(--vl-text-xs)" }}
+            placeholder={t("sp.cliAuth.replyPlaceholder")}
             value={replyInput}
             onChange={(e) => setReplyInput(e.target.value)}
           />
-          <button type="submit" className="vl-modal-pill-btn is-concentric" data-tooltip="发送到登录进程">
+          <button
+            type="submit"
+            className="vl-modal-pill-btn is-concentric"
+            data-tooltip={t("sp.cliAuth.sendToProcess")}
+          >
             <Send size={13} />
-            <span>发送</span>
+            <span>{t("common.send")}</span>
           </button>
         </form>
       )}
 
       {logs && (!ptyMode || phase === "error") && (
-        <details open={phase === "error"}>
-          <summary style={{ fontSize: 11.5, color: "var(--vl-ink-2)", cursor: "pointer" }}>
-            查看官方 CLI 输出日志
+        <details className="vl-settings-disclosure" open={phase === "error"}>
+          <summary style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-ink-2)", cursor: "pointer" }}>
+            {t("sp.cliAuth.viewLogs")}
           </summary>
           <pre ref={logRef} className="vl-cli-log-box" style={{ marginTop: 6 }}>
             {logs}

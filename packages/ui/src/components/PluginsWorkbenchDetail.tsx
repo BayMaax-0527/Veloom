@@ -32,15 +32,16 @@ import {
   type SpeechInstallProgress,
   type SpeechRuntimeStatus,
 } from "@veloom/shared";
+import { useT } from "../app/UseLocale.js";
+import { BundleService } from "./PluginBundleTools.js";
 import {
   engineScopeLabel,
   PluginAvatar,
   type InstalledPluginEntry,
   type PluginsNavView,
 } from "./PluginsSidebar.js";
-import { BundleService } from "./PluginBundleTools.js";
-import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
 import { PluginsWorkbenchDetailConfig } from "./PluginsWorkbenchDetailConfig.js";
+import { ActionMenu, manualReason, type ActivePluginDetail } from "./PluginsWorkbenchHelpers.js";
 import { SpeechMarketplacePanel } from "./SpeechMarketplacePanel.js";
 
 export interface PluginsWorkbenchDetailProps {
@@ -106,6 +107,7 @@ export function PluginsWorkbenchDetail({
   onUninstallSpeech,
   onOpenSpeechSettings,
 }: PluginsWorkbenchDetailProps) {
+  const { t } = useT();
   const [showAllSkills, setShowAllSkills] = useState(false);
 
   useEffect(() => {
@@ -117,9 +119,9 @@ export function PluginsWorkbenchDetail({
       <div className="vl-plugins-container">
         <div className="vl-mp-empty">
           <Blocks size={22} />
-          <span>未找到该插件，可能已被卸载或移除</span>
+          <span>{t("pc.detail.notFound")}</span>
           <button type="button" className="vl-mp-secondary-btn" onClick={onBack}>
-            返回插件市场
+            {t("pc.common.backToMarketplace")}
           </button>
         </div>
       </div>
@@ -145,7 +147,7 @@ export function PluginsWorkbenchDetail({
           return (
             <button type="button" className="vl-mp-primary-btn" onClick={() => onOpenSpeechSettings?.()}>
               <Settings2 size={14} />
-              <span>前往语音设置</span>
+              <span>{t("pc.detail.openSpeechSettings")}</span>
             </button>
           );
         }
@@ -157,7 +159,7 @@ export function PluginsWorkbenchDetail({
               onClick={() => void onCancelSpeechInstall?.()}
             >
               <X size={14} />
-              <span>下载中 {pct}% · 取消</span>
+              <span>{t("pc.detail.speechDownloadingCancel", { percent: pct })}</span>
             </button>
           );
         }
@@ -169,7 +171,7 @@ export function PluginsWorkbenchDetail({
             onClick={() => void onInstallMarketItem(item, true)}
           >
             {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-            <span>{busy ? "安装中…" : "安装离线语音包"}</span>
+            <span>{busy ? t("pc.common.installing") : t("pc.detail.installSpeech")}</span>
           </button>
         );
       }
@@ -183,7 +185,7 @@ export function PluginsWorkbenchDetail({
                 onClick={() => onSearchOpenMarket(item.displayName)}
               >
                 <Search size={14} />
-                <span>在 Veloom 插件库查找通用版</span>
+                <span>{t("pc.detail.searchUniversal")}</span>
               </button>
               {item.homepageUrl && (
                 <button
@@ -192,7 +194,7 @@ export function PluginsWorkbenchDetail({
                   onClick={() => void window.veloom.files.openExternalUrl(item.homepageUrl!)}
                 >
                   <ExternalLink size={13} />
-                  <span>查看主页</span>
+                  <span>{t("pc.detail.viewHomepage")}</span>
                 </button>
               )}
             </div>
@@ -205,7 +207,7 @@ export function PluginsWorkbenchDetail({
             onClick={() => onOpenManualMcp(item.displayName)}
           >
             <SlidersHorizontal size={14} />
-            <span>手动配置 MCP</span>
+            <span>{t("pc.detail.manualConfigMcp")}</span>
           </button>
         );
       }
@@ -217,7 +219,7 @@ export function PluginsWorkbenchDetail({
           onClick={() => void onInstallMarketItem(item, true)}
         >
           {busy ? <Loader2 size={14} className="spin" /> : <Plus size={14} />}
-          <span>{busy ? "安装中…" : "安装"}</span>
+          <span>{busy ? t("pc.common.installing") : t("pc.common.install")}</span>
         </button>
       );
     }
@@ -230,7 +232,7 @@ export function PluginsWorkbenchDetail({
 
     if (!entry.enabled) {
       if (!entry.manifest && !entry.mcpServer && entry.sourceKind !== "antigravity") {
-        return <span className="vl-mp-scope-tag">已停用</span>;
+        return <span className="vl-mp-scope-tag">{t("common.disabled")}</span>;
       }
       return (
         <button
@@ -239,7 +241,7 @@ export function PluginsWorkbenchDetail({
           disabled={busyKeys.has(entry.key)}
           onClick={() => void runAction(entry.key, () => onToggleEnabled(entry, true))}
         >
-          <span>重新启用</span>
+          <span>{t("pc.detail.reEnable")}</span>
         </button>
       );
     }
@@ -253,7 +255,7 @@ export function PluginsWorkbenchDetail({
           onClick={() => void onRunAuthProbe(entry)}
         >
           <RefreshCw size={14} className={isChecking ? "spin" : undefined} />
-          {isChecking ? "检测中…" : "检测状态"}
+          {isChecking ? t("pc.common.checking") : t("pc.detail.checkStatus")}
         </button>
       );
     }
@@ -269,7 +271,7 @@ export function PluginsWorkbenchDetail({
         return (
           <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
             <SlidersHorizontal size={14} />
-            <span>配置授权</span>
+            <span>{t("pc.detail.configureAuth")}</span>
           </button>
         );
       }
@@ -277,12 +279,12 @@ export function PluginsWorkbenchDetail({
         <button
           type="button"
           className="vl-mp-primary-btn"
-          title="直接拉起系统默认浏览器完成登录与授权（支持复用已有登录态、快捷登录与 Passkey），完成后自动接续就绪"
+          title={t("pc.detail.browserLoginTitle")}
           disabled={busyKeys.has(entry.key) || isLogging}
           onClick={() => void runAction(entry.key, () => onOpenLogin(entry, true))}
         >
           {isLogging ? <Loader2 size={14} className="spin" /> : <LogIn size={14} />}
-          <span>{isLogging ? "等待浏览器授权…" : "浏览器登录"}</span>
+          <span>{isLogging ? t("pc.auth.waitingBrowser") : t("pc.detail.browserLogin")}</span>
         </button>
       );
     }
@@ -292,19 +294,23 @@ export function PluginsWorkbenchDetail({
       return (
         <button type="button" className="vl-mp-primary-btn" onClick={onToggleConfigOpen}>
           {needsOAuthSetup ? <LogIn size={14} /> : <SlidersHorizontal size={14} />}
-          <span>{needsOAuthSetup ? "配置登录" : "配置"}</span>
+          <span>{needsOAuthSetup ? t("pc.detail.configureLogin") : t("pc.detail.configure")}</span>
         </button>
       );
     }
 
     const hostManaged = entry.key.startsWith("ext:");
-    const readyLabel = hostManaged ? "已启用" : entry.mcpServer ? "已连接" : "已就绪";
+    const readyLabel = hostManaged
+      ? t("common.enabled")
+      : entry.mcpServer
+        ? t("pc.detail.connected")
+        : t("common.ready");
     return (
       <button
         type="button"
         className="vl-mp-ready-btn"
         disabled={isChecking || busyKeys.has(entry.key)}
-        title={hostManaged ? "检测宿主状态。具体账号与操作权限由引擎管理。" : "点击重新探测连接与授权状态"}
+        title={hostManaged ? t("pc.detail.hostManagedTip") : t("pc.detail.reprobeTip")}
         onClick={() => void onRunAuthProbe(entry)}
       >
         {isChecking ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}
@@ -324,8 +330,8 @@ export function PluginsWorkbenchDetail({
   const logoFallbacks = entry?.logoFallbacks ?? market?.logoFallbacks;
   const engineScope = entry?.engineScope ?? market?.engineScope ?? "all";
   const sourceName = entry?.sourceName ?? market?.sourceName ?? "";
-  const developer = entry?.developer ?? market?.developer ?? "社区 / 官方";
-  const category = entry?.category ?? market?.category ?? "插件";
+  const developer = entry?.developer ?? market?.developer ?? t("pc.detail.defaultDeveloper");
+  const category = entry?.category ?? market?.category ?? t("pc.detail.defaultCategory");
   const version = entry?.version ?? market?.version;
   const capabilityLabels = entry?.capabilityLabels ?? market?.capabilityLabels;
   const defaultPrompts = entry?.defaultPrompts ?? market?.defaultPrompts ?? [];
@@ -355,7 +361,7 @@ export function PluginsWorkbenchDetail({
 
   return (
     <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="插件详情">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("titlebar.bcPluginDetail")}>
         <div className="vl-catalog-start">
           <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onBack}>
             <ArrowLeft size={15} />
@@ -392,7 +398,12 @@ export function PluginsWorkbenchDetail({
             {isInstalled && entry && (
               <ActionMenu
                 trigger={
-                  <button type="button" className="vl-icon-button" aria-label="更多操作" title="更多操作">
+                  <button
+                    type="button"
+                    className="vl-icon-button"
+                    aria-label={t("sidebar.moreActions")}
+                    title={t("sidebar.moreActions")}
+                  >
                     <MoreHorizontal size={16} />
                   </button>
                 }
@@ -411,7 +422,9 @@ export function PluginsWorkbenchDetail({
                         }}
                       >
                         <Check size={14} />
-                        <span>{entry.enabled ? "停用插件" : "启用插件"}</span>
+                        <span>
+                          {entry.enabled ? t("pc.detail.disablePlugin") : t("pc.detail.enablePlugin")}
+                        </span>
                       </button>
                     )}
                     <button
@@ -425,7 +438,7 @@ export function PluginsWorkbenchDetail({
                       }}
                     >
                       <RefreshCw size={14} />
-                      <span>重新检测状态</span>
+                      <span>{t("pc.detail.recheckStatus")}</span>
                     </button>
                     {(entry.mcpServer ||
                       entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
@@ -441,7 +454,7 @@ export function PluginsWorkbenchDetail({
                         }}
                       >
                         <SlidersHorizontal size={14} />
-                        <span>{configOpen ? "收起配置面板" : "编辑配置"}</span>
+                        <span>{configOpen ? t("pc.detail.collapseConfig") : t("pc.detail.editConfig")}</span>
                       </button>
                     )}
                     {entry.enabled &&
@@ -462,7 +475,9 @@ export function PluginsWorkbenchDetail({
                         >
                           <LogIn size={14} />
                           <span>
-                            {entry.mcpServer?.hasOAuthToken ? "在默认浏览器重新登录" : "在默认浏览器登录"}
+                            {entry.mcpServer?.hasOAuthToken
+                              ? t("pc.detail.reloginInBrowser")
+                              : t("pc.auth.loginInBrowser")}
                           </span>
                         </button>
                       )}
@@ -479,15 +494,15 @@ export function PluginsWorkbenchDetail({
                             const result = await window.veloom.extensions.clearMcpAuthToken(
                               entry.mcpServer!.id
                             );
-                            if (!result.ok) throw new Error("清除授权令牌失败。");
+                            if (!result.ok) throw new Error(t("pc.detail.clearTokenFailed"));
                             await onReloadExtensions();
                             recheckWithSavedConfig(entry.key);
-                            showNotice(`已清除「${entry.displayName}」的授权令牌。`);
+                            showNotice(t("pc.detail.clearTokenSuccess", { name: entry.displayName }));
                           })
                         }
                       >
                         <KeyRound size={14} />
-                        <span>清除已保存登录令牌</span>
+                        <span>{t("pc.detail.clearSavedToken")}</span>
                       </button>
                     )}
                     {installPath && (
@@ -501,7 +516,7 @@ export function PluginsWorkbenchDetail({
                         }}
                       >
                         <FolderOpen size={14} />
-                        <span>在 Finder 中显示</span>
+                        <span>{t("pc.detail.revealInFinder")}</span>
                       </button>
                     )}
                     {!entry.manifest?.bundled && (
@@ -517,7 +532,7 @@ export function PluginsWorkbenchDetail({
                           }}
                         >
                           <Trash2 size={14} />
-                          <span>卸载插件</span>
+                          <span>{t("pc.detail.uninstallPlugin")}</span>
                         </button>
                       </>
                     )}
@@ -556,12 +571,12 @@ export function PluginsWorkbenchDetail({
                   const code = activeProbe.deviceCode!;
                   void navigator.clipboard
                     .writeText(code)
-                    .then(() => showNotice(`已复制授权校验码：${code}`))
-                    .catch(() => showNotice("复制失败，请手动输入校验码", "error"));
+                    .then(() => showNotice(t("pc.detail.deviceCodeCopied", { code })))
+                    .catch(() => showNotice(t("pc.detail.deviceCodeCopyFailed"), "error"));
                 }}
               >
                 <Copy size={12} />
-                <span>复制校验码 {activeProbe.deviceCode}</span>
+                <span>{t("pc.detail.copyDeviceCode", { code: activeProbe.deviceCode })}</span>
               </button>
             )}
           </div>
@@ -569,7 +584,7 @@ export function PluginsWorkbenchDetail({
 
         {!!entry?.manifest?.mcpServers?.length && (
           <section className="vl-detail-config-card">
-            <h3>MCP 服务</h3>
+            <h3>{t("pc.detail.mcpServices")}</h3>
             {entry.manifest.mcpServers.map((server) => (
               <BundleService key={server.id} server={server} enabled={entry.enabled} />
             ))}
@@ -638,7 +653,7 @@ export function PluginsWorkbenchDetail({
         {detailSkills.length > 0 && (
           <section className="vl-detail-section">
             <h2 className="vl-detail-section-title">
-              <span>技能</span>
+              <span>{t("pc.nav.skills")}</span>
               <span className="vl-detail-section-count">{detailSkills.length}</span>
             </h2>
             <div className="vl-detail-skills-list">
@@ -655,7 +670,7 @@ export function PluginsWorkbenchDetail({
                     <button
                       type="button"
                       className="vl-mp-card-icon-btn"
-                      title="在 Finder 中显示"
+                      title={t("pc.detail.revealInFinder")}
                       onClick={() => void window.veloom.extensions.revealExtensionPath(sk.path!)}
                     >
                       <FolderOpen size={14} />
@@ -671,7 +686,10 @@ export function PluginsWorkbenchDetail({
                 >
                   <Sparkles size={13} />
                   <span>
-                    查看 {detailSkills[5]?.name} 等其余 {remainingSkills} 项
+                    {t("pc.detail.moreSkills", {
+                      name: detailSkills[5]?.name ?? "",
+                      count: remainingSkills,
+                    })}
                   </span>
                 </button>
               )}
@@ -681,49 +699,53 @@ export function PluginsWorkbenchDetail({
 
         {/* Metadata Information Table (1:1 Screenshot 1!) */}
         <section className="vl-detail-section">
-          <h2 className="vl-detail-section-title">信息</h2>
+          <h2 className="vl-detail-section-title">{t("pc.detail.infoHeading")}</h2>
           <dl className="vl-detail-info-grid">
-            <dt>适用引擎</dt>
+            <dt>{t("pc.detail.infoEngine")}</dt>
             <dd>{engineScopeLabel(engineScope)}</dd>
             {capabilityLabels && capabilityLabels.length > 0 && (
               <>
-                <dt>功能</dt>
+                <dt>{t("pc.detail.infoCapabilities")}</dt>
                 <dd>{capabilityLabels.join(", ")}</dd>
               </>
             )}
-            <dt>开发者</dt>
+            <dt>{t("pc.detail.infoDeveloper")}</dt>
             <dd>{developer}</dd>
-            <dt>类别</dt>
+            <dt>{t("pc.detail.infoCategory")}</dt>
             <dd>{category}</dd>
-            <dt>来源</dt>
+            <dt>{t("pc.detail.infoSource")}</dt>
             <dd>{sourceName}</dd>
             {entry?.manifest && detailSkills.length > 0 && (
               <>
-                <dt>停用范围</dt>
-                <dd>仅停用此插件。单独安装的同名技能仍可使用。</dd>
+                <dt>{t("pc.detail.infoDisableScope")}</dt>
+                <dd>{t("pc.detail.infoDisableScopeDesc")}</dd>
               </>
             )}
             {entry?.key.startsWith("ext:") ? (
               <>
-                <dt>操作确认</dt>
-                <dd>引擎自带工具由对应引擎管理权限。</dd>
+                <dt>{t("pc.detail.infoConfirm")}</dt>
+                <dd>{t("pc.detail.infoConfirmDesc")}</dd>
               </>
             ) : null}
             {version && (
               <>
-                <dt>版本</dt>
+                <dt>{t("pc.detail.infoVersion")}</dt>
                 <dd className="mono">{version}</dd>
               </>
             )}
             {endpointLabel && (
               <>
-                <dt>{entry?.mcpServer?.transport === "http" ? "服务端点" : "路径 / 命令"}</dt>
+                <dt>
+                  {entry?.mcpServer?.transport === "http"
+                    ? t("pc.detail.infoEndpoint")
+                    : t("pc.detail.infoPathOrCmd")}
+                </dt>
                 <dd className="mono">{endpointLabel}</dd>
               </>
             )}
             {homepageUrl && (
               <>
-                <dt>主页</dt>
+                <dt>{t("pc.detail.infoHomepage")}</dt>
                 <dd>
                   <button
                     type="button"

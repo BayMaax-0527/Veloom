@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { reportInputs } from "../../../shared/src/LoomPlanWork.js";
 import type {
   CoreDocument,
@@ -39,14 +40,30 @@ export interface Adoption {
 }
 
 export const statusLabel = {
-  exploring: "了解中",
-  active: "进行中",
-  waiting: "等待中",
-  paused: "已暂停",
-  done: "已完成",
-  ended: "已结束",
-  dormant: "暂缓跟进",
-  archived: "已归档",
+  get exploring() {
+    return t("lt.catalog.statusExploring");
+  },
+  get active() {
+    return t("lt.catalog.statusActive");
+  },
+  get waiting() {
+    return t("lt.catalog.statusWaiting");
+  },
+  get paused() {
+    return t("lt.catalog.statusPaused");
+  },
+  get done() {
+    return t("lt.catalog.statusDone");
+  },
+  get ended() {
+    return t("lt.catalog.statusEnded");
+  },
+  get dormant() {
+    return t("lt.catalog.statusDormant");
+  },
+  get archived() {
+    return t("lt.catalog.statusArchived");
+  },
 } satisfies Record<TrackedMatter["status"], string>;
 
 export function isOutput(p: CoreProposal) {
@@ -57,10 +74,11 @@ export function isOutput(p: CoreProposal) {
 // action. Offer a separate destination only when it adds something to read.
 export function analysisLabel(doc: CoreDocument) {
   if (doc.status !== "current") return;
-  if (doc.decisions.some((value) => value.trim())) return "本人决定";
-  if (doc.verifiedActions?.length) return "签发核验";
-  if (doc.proposals.some((p) => p.state !== "changed")) return "判断";
-  if (doc.unknowns.some((value) => value.trim()) || /(?:^|\n\n)## 核算\n\S/.test(doc.body)) return "分析";
+  if (doc.decisions.some((value) => value.trim())) return t("lt.catalog.analysisDecision");
+  if (doc.verifiedActions?.length) return t("lt.catalog.analysisVerified");
+  if (doc.proposals.some((p) => p.state !== "changed")) return t("lt.catalog.analysisJudgment");
+  if (doc.unknowns.some((value) => value.trim()) || /(?:^|\n\n)## 核算\n\S/.test(doc.body))
+    return t("lt.catalog.analysisAnalysis");
   const facts = new Set(doc.evidence.map((e) => e.id));
   if (
     doc.links.some(
@@ -72,13 +90,13 @@ export function analysisLabel(doc: CoreDocument) {
         facts.has(link.right)
     )
   )
-    return "分析";
+    return t("lt.catalog.analysisAnalysis");
   if (
     !doc.pendingStage &&
     (doc.insights?.some((i) => i.note.trim() && i.refs.length && i.refs.every((id) => facts.has(id))) ||
       (doc.lookback && facts.has(doc.lookback.request)))
   )
-    return "分析";
+    return t("lt.catalog.analysisAnalysis");
 }
 
 export function targetFor(id: string, p: Paragraph) {

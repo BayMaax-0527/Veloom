@@ -171,6 +171,7 @@ export function LoomiComposer({
     };
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
+  const loomiTaskKey = `loomi:${card?.id || work?.id || brief?.id || "general"}`;
   const model = useLoomiModel(
     models,
     busy,
@@ -178,7 +179,9 @@ export function LoomiComposer({
     loomiName,
     defaultProviderId,
     defaultModelId,
-    project?.id
+    project?.id,
+    loomiTaskKey,
+    project?.path ?? project?.name ?? null
   );
   const effectiveModelId = model.choice?.modelId || defaultModelId || null;
   const atTrigger = useMemo(
@@ -412,17 +415,15 @@ export function LoomiComposer({
     if (!files.length) return;
     event.preventDefault();
     if (record && (files.length + images.length > 6 || files.some((f) => f.size > 15 * 1024 * 1024))) {
-      agent.setError("每条记录最多 6 张图片，每张不超过 15 MB。");
+      agent.setError(t("lc.comp.recordImgLimit"));
       return;
     }
     if (chat && files.some((f) => f.size > 15 * 1024 * 1024)) {
-      agent.setError("单张图片不超过 15 MB。");
+      agent.setError(t("lc.comp.chatImgLimit"));
       return;
     }
     if (chat && effectiveModelId && !modelSupportsVision(effectiveModelId)) {
-      pushFloatingToast(`当前模型（${effectiveModelId}）不支持直接看图，建议切换多模态模型`, {
-        tone: "info",
-      });
+      pushFloatingToast(t("lc.comp.noVisionToast", { model: effectiveModelId }), { tone: "info" });
     }
     if (record) agent.openRecord();
     setReading((n) => n + 1);
@@ -435,19 +436,19 @@ export function LoomiComposer({
         domain: prev.domain ?? domain,
       }));
     } catch (err) {
-      agent.setError(formatIpcError(err, "无法读取图片，请重新粘贴。"));
+      agent.setError(formatIpcError(err, t("lc.readImageFailed")));
     } finally {
       setReading((n) => n - 1);
     }
   }
   function transfer(mode: "record" | "todo") {
     if (mode === "todo" && (paths.length > 40 || images.length))
-      return agent.setError("待办最多关联 40 个文件，请先移除粘贴的图片。");
+      return agent.setError(t("lc.comp.transferTodoLimit"));
     if (
       mode === "record" &&
       (paths.length > 8 || images.length > 6 || images.some((image) => image.size > 15 * 1024 * 1024))
     )
-      return agent.setError("一条记录最多附带 8 个文件、6 张图片，每张不超过 15 MB。");
+      return agent.setError(t("lc.comp.transferRecordLimit"));
     agent.transfer(mode, domain);
   }
   async function send() {
@@ -467,41 +468,33 @@ export function LoomiComposer({
           images: images.map(({ name, mimeType, dataBase64 }) => ({ fileName: name, mimeType, dataBase64 })),
           files: paths.map((path) => ({ path, copyToProject: !!project && copies[path] === project.id })),
         });
-        if (!result.ok) throw Error(result.error || "记录未保存");
+        if (!result.ok) throw Error(result.error || t("lc.comp.recordNotSaved"));
         pushFloatingToast(
-          readsRecords && enabled ? `已记在本机，${loomiName} 会按授权范围整理` : "已记在本机",
-          {
-            tone: "success",
-          }
+          readsRecords && enabled ? t("lc.comp.savedLocalAuto", { loomiName }) : t("lc.comp.savedLocal"),
+          { tone: "success" }
         );
       } else if (todo) {
-        if (input.trim().length > 500) return agent.setError("一条待办最多 500 字。");
+        if (input.trim().length > 500) return agent.setError(t("lc.comp.todoMaxChars"));
         const title = externalSelection
           ? buildExternalSelectionTodoTitle(input, externalSelection)
           : input.trim() ||
             (paths.length === 1
-              ? "处理文件 " + paths[0].split(/[\\/]/).at(-1)
-              : "处理 " + paths.length + " 份文件");
+              ? t("lc.comp.handleFile", { name: paths[0].split(/[\\/]/).at(-1) ?? paths[0] })
+              : t("lc.comp.handleFiles", { count: paths.length }));
         if (!(await agent.create?.(title, domain, paths))) return;
         agent.setFilter?.("owner_todo");
       } else {
         agent.setFilter?.("all");
-        if (model.missing) return agent.setError("所选前台模型不可用，请选择其他模型或恢复默认设置。");
-        if (agent.selection?.cardId && !card) return agent.setError("当前卡片已不可用，请重新选择。");
+        if (model.missing) return agent.setError(t("lc.comp.modelUnavailable"));
+        if (agent.selection?.cardId && !card) return agent.setError(t("lc.comp.cardUnavailable"));
         if (agent.selection?.productId && !agent.product)
-          return agent.setError("这份成果已不可用，请重新选择。");
+          return agent.setError(t("lc.comp.productUnavailable"));
         setSubmittingChatKey(key);
         const scope = loomiScope(key, domain);
         const items = references(scope);
         const prompt =
           input.trim() ||
-          (externalSelection
-            ? locale === "en-US"
-              ? "Please review the attached selection and summarize the key points."
-              : "请查看带入的选区内容，概括主要信息。"
-            : locale === "en-US"
-              ? "Please review these materials and summarize the key points."
-              : "请查看这些材料，概括主要内容。");
+          (externalSelection ? t("lc.comp.defaultSelectionPrompt") : t("lc.comp.defaultAttachPrompt"));
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
         const sendAttachments = externalSelection
           ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
@@ -537,7 +530,7 @@ export function LoomiComposer({
       if (!chat) area.current?.focus();
     } catch (error) {
       setSubmittingChatKey(null);
-      agent.setError(formatIpcError(error, "保存失败"));
+      agent.setError(formatIpcError(error, t("error.saveFailed")));
     } finally {
       locked.current = false;
       setSaving(false);
@@ -596,9 +589,9 @@ export function LoomiComposer({
         )}
         {chat && brief && (
           <div className={styles.context}>
-            <span>一起安排这 {brief.cardIds.length} 项</span>
+            <span>{t("lc.arrangeTogether", { count: brief.cardIds.length })}</span>
             <button
-              aria-label="取消关联"
+              aria-label={t("lc.comp.detachContext")}
               type="button"
               className="vl-icon-button"
               onClick={() => agent.setBrief?.(undefined)}
@@ -609,13 +602,13 @@ export function LoomiComposer({
         )}
         {chat && !submittingChat && (draft.legacy || model.hint || agent.product) && (
           <div className={styles.context}>
-            {draft.legacy && <span>已恢复旧问题。如需读取原文件，请重新选择。</span>}
+            {draft.legacy && <span>{t("lc.comp.restoredLegacy")}</span>}
             {agent.product && (
               <button
                 type="button"
                 disabled={busy}
                 className={styles.scope}
-                aria-label="取消关联成果"
+                aria-label={t("lc.comp.detachProduct")}
                 onClick={() => agent.focus?.()}
               >
                 <span className={styles.focusLabel}>
@@ -632,7 +625,7 @@ export function LoomiComposer({
                 type="button"
                 onClick={() => agent.focus?.({ ...agent.selection, inWorkbench: false })}
               >
-                返回成果
+                {t("lc.comp.returnProduct")}
               </button>
             )}
             {model.hint && <span>{model.hint}</span>}
@@ -640,7 +633,12 @@ export function LoomiComposer({
         )}
         {!submittingChat && attachments.some((item) => item.kind !== "quote") && (
           <div className={styles.files}>
-            {chat && <span>本轮使用{project && !focused ? " · " + project.name : ""}</span>}
+            {chat && (
+              <span>
+                {t("lc.comp.usedThisTurn")}
+                {project && !focused ? " · " + project.name : ""}
+              </span>
+            )}
             {attachments.map((item) => {
               if (item.kind === "quote") return null;
               if (item.kind === "image")
@@ -648,7 +646,7 @@ export function LoomiComposer({
                   <button
                     type="button"
                     key={item.id}
-                    aria-label={"移除 " + item.name}
+                    aria-label={t("lc.comp.removeItem", { name: item.name })}
                     disabled={busy}
                     onClick={() => remove(item)}
                   >
@@ -672,18 +670,18 @@ export function LoomiComposer({
                       type="button"
                       disabled={busy}
                       aria-pressed={!!copy}
-                      title={"复制到 " + project.name}
+                      title={t("lc.comp.copyToProject", { name: project.name })}
                       onClick={() =>
                         agent.edit(key, { copies: { ...copies, [path]: copy ? "" : project.id } })
                       }
                     >
-                      {copy ? "复制到 " + project.name : "保留原位"}
+                      {copy ? t("lc.comp.copyToProject", { name: project.name }) : t("lc.comp.keepInPlace")}
                     </button>
                   )}
                   <button
                     type="button"
                     disabled={busy}
-                    aria-label={"移除 " + path}
+                    aria-label={t("lc.comp.removeItem", { name: path })}
                     onClick={() => remove(item)}
                   >
                     <X size={13} />
@@ -695,11 +693,11 @@ export function LoomiComposer({
               <>
                 {agent.create && !images.length && (
                   <button type="button" disabled={busy} onClick={() => transfer("todo")}>
-                    转为待办
+                    {t("lc.comp.convertToTodo")}
                   </button>
                 )}
                 <button type="button" disabled={busy} onClick={() => transfer("record")}>
-                  仅记本机
+                  {t("lc.comp.saveLocalOnly")}
                 </button>
               </>
             )}
@@ -715,8 +713,8 @@ export function LoomiComposer({
                   className={styles.mode}
                   type="button"
                   disabled={busy}
-                  data-tooltip={chat ? "记一条" : "回到对话"}
-                  aria-label={chat ? "记一条" : "回到对话"}
+                  data-tooltip={chat ? t("lc.quickNote") : t("lc.comp.backToChat")}
+                  aria-label={chat ? t("lc.quickNote") : t("lc.comp.backToChat")}
                   onClick={() => change(chat ? "record" : "chat")}
                 >
                   {chat ? <NotebookPen size={16} /> : <MessageSquareText size={16} />}
@@ -725,13 +723,18 @@ export function LoomiComposer({
               {!chat && agent.create && (
                 <FileMenuButton
                   className={styles.choose}
-                  label="记录方式"
+                  label={t("lc.comp.recordModeLabel")}
                   items={[
-                    { label: "记一条", checked: record, disabled: busy, run: () => change("record") },
-                    { label: "新建待办", checked: todo, disabled: busy, run: () => change("todo") },
+                    {
+                      label: t("lc.quickNote"),
+                      checked: record,
+                      disabled: busy,
+                      run: () => change("record"),
+                    },
+                    { label: t("lc.comp.newTodo"), checked: todo, disabled: busy, run: () => change("todo") },
                   ]}
                 >
-                  <span>{todo ? "待办" : "记录"}</span>
+                  <span>{todo ? t("nav.todo") : t("lc.record")}</span>
                   <ChevronDown size={12} />
                 </FileMenuButton>
               )}
@@ -739,7 +742,13 @@ export function LoomiComposer({
           )}
           <textarea
             id="agent-input"
-            aria-label={chat ? `给 ${loomiName} 发消息` : todo ? "记录待办" : "记一条"}
+            aria-label={
+              chat
+                ? t("lc.comp.messageLoomiAria", { loomiName })
+                : todo
+                  ? t("lc.comp.recordTodoAria")
+                  : t("lc.quickNote")
+            }
             placeholder={placeholder}
             ref={area}
             rows={1}
@@ -836,15 +845,15 @@ export function LoomiComposer({
                 <button
                   className={styles.mode}
                   type="button"
-                  aria-label="添加文件"
-                  data-tooltip="添加文件"
+                  aria-label={t("lc.comp.addFiles")}
+                  data-tooltip={t("lc.comp.addFiles")}
                   disabled={busy}
                   onClick={async () => {
                     onPickingFilesChange?.(true);
                     try {
                       attachFiles(agent, await quickInbox.pickFiles(), enabled, defaultDomain);
                     } catch (err) {
-                      agent.setError(formatIpcError(err, "无法选择文件"));
+                      agent.setError(formatIpcError(err, t("lc.comp.pickFilesFailed")));
                     } finally {
                       onPickingFilesChange?.(false);
                     }
@@ -857,11 +866,11 @@ export function LoomiComposer({
                 {!focused ? (
                   <FileMenuButton
                     className={styles.scope}
-                    label={"选择范围，当前为" + scope}
+                    label={t("lc.comp.chooseScopeAria", { scope })}
                     items={(
                       [
-                        { value: "work", label: "工作" },
-                        { value: "personal", label: "个人" },
+                        { value: "work", label: t("common.work") },
+                        { value: "personal", label: t("common.personal") },
                       ] as const
                     ).map(({ value, label }) => ({
                       label,
@@ -874,13 +883,19 @@ export function LoomiComposer({
                     <ChevronDown size={12} />
                   </FileMenuButton>
                 ) : (
-                  <span className={styles.scope}>{agent.focusedDomain ? scope : "待确认"}</span>
+                  <span className={styles.scope}>{agent.focusedDomain ? scope : t("lc.pendingConfirm")}</span>
                 )}
                 <button
                   type="button"
                   disabled={blocked}
                   className={styles.send}
-                  aria-label={chat ? `发送给 ${loomiName}` : todo ? "保存待办" : "保存记录"}
+                  aria-label={
+                    chat
+                      ? t("lc.comp.sendToLoomiAria", { loomiName })
+                      : todo
+                        ? t("lc.comp.saveTodoAria")
+                        : t("lc.comp.saveRecordAria")
+                  }
                   onClick={() => void send()}
                 >
                   {chat ? <ArrowUp size={16} strokeWidth={2.2} /> : <Check size={16} strokeWidth={2.2} />}

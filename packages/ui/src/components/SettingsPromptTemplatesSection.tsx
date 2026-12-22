@@ -256,10 +256,15 @@ export function SettingsPromptTemplatesSection({
       <div className="vl-settings-list">
         <div className={styles.list}>
           <p className={styles.hint}>
-            在常规对话或 Loomi（含小窗）输入 <code>/触发词</code>{" "}
-            按回车仅展开到草稿并定位首个待填槽位，不会自动发送。支持 <code>{"{{date}}"}</code>、
-            <code>{"{{project}}"}</code>、<code>{"{{selection}}"}</code>
-            （仅使用已显式带入的选区，绝不自动读取剪贴板）。
+            {t("sc.tpl.hintPrefix")}
+            <code>{t("sc.tpl.hintTriggerToken")}</code>
+            {t("sc.tpl.hintMiddle")}
+            <code>{"{{date}}"}</code>
+            {t("sc.tpl.hintSep")}
+            <code>{"{{project}}"}</code>
+            {t("sc.tpl.hintSep")}
+            <code>{"{{selection}}"}</code>
+            {t("sc.tpl.hintSuffix")}
           </p>
 
           {editorOpen && (
@@ -337,15 +342,15 @@ export function SettingsPromptTemplatesSection({
               {normalizedTrigger && editorConflicts.length > 0 && (
                 <div className={styles.warningBox} role="alert">
                   <span>
-                    <AlertTriangle size={12} aria-hidden="true" /> 触发词 <code>/{normalizedTrigger}</code>{" "}
-                    检测到同名冲突：
-                    {editorConflicts.map((c) => `${c.sourceLabel}（${c.name}）`).join("、")}。
+                    <AlertTriangle size={12} aria-hidden="true" /> {t("sc.tpl.conflictPrefix")}
+                    <code>/{normalizedTrigger}</code>
+                    {t("sc.tpl.conflictDetected", {
+                      list: editorConflicts
+                        .map((c) => t("sc.tpl.conflictItem", { source: c.sourceLabel, name: c.name }))
+                        .join(t("sc.tpl.hintSep")),
+                    })}
                   </span>
-                  <span>
-                    {hasDuplicateTemplate
-                      ? "个人模板触发词不可重复，请更换触发词后再保存。"
-                      : "输入 / 时将同时展示冲突来源供你明确选择，不会静默误触发。"}
-                  </span>
+                  <span>{hasDuplicateTemplate ? t("sc.tpl.conflictDup") : t("sc.tpl.conflictExplain")}</span>
                 </div>
               )}
 

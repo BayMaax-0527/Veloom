@@ -410,6 +410,8 @@ export type TerminalEvent =
 export type HistoryPreviewEvent = {
   type: "history_preview";
   sessionId: string;
+  sessionTitle?: string;
+  projectName?: string;
   requestId: string;
   target: string;
   source: string;
@@ -492,6 +494,7 @@ export type StreamEvent =
   | { type: "turn_released"; sessionId: string; outcome?: "completed" | "cancelled" | "error" }
   | { type: "turn_error"; sessionId: string; error: string }
   | { type: "app_state_restored" }
+  | { type: "approvals_cleared" }
   | { type: "draft_proposed"; draft: CanvasDraftRecord }
   | { type: "draft_updated"; draft: CanvasDraftRecord }
   | { type: "file_changed"; filePath: string }

@@ -2,6 +2,7 @@ import type React from "react";
 import { Check, Sparkles, X } from "lucide-react";
 import type { MindMapDiffItem, MindMapDocument } from "../../../../shared/src/Mindmap.js";
 import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import { useT } from "../../app/UseLocale.js";
 
 export interface MindMapAiReviewBarProps {
   panelRef: React.RefObject<HTMLDivElement | null>;
@@ -36,28 +37,34 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
     onApply,
   } = props;
 
+  const { t } = useT();
   return (
     <div ref={panelRef} className="mm-ai-review-panel" onMouseDown={(e) => e.stopPropagation()}>
       <div className="mm-ai-review-head">
         <div className="mm-ai-review-title">
           <Sparkles size={13} />
-          <strong>AI 导图修订建议</strong>
+          <strong>{t("ms.mm.aiReviewTitle")}</strong>
           <span className="pill-tag">
             {parsedDiffItems.length > 0
-              ? `${selectedDiffIds.size} / ${parsedDiffItems.length} 项已选`
-              : "整图更新"}
+              ? t("ms.mm.aiReviewSelectedCount", {
+                  selected: selectedDiffIds.size,
+                  total: parsedDiffItems.length,
+                })
+              : t("ms.mm.aiReviewFullUpdate")}
           </span>
-          {totalDraftCount > 1 && <span className="pill-tag">共 {totalDraftCount} 批待审</span>}
+          {totalDraftCount > 1 && (
+            <span className="pill-tag">{t("ms.mm.aiReviewBatchCount", { count: totalDraftCount })}</span>
+          )}
         </div>
         <div className="mm-ai-review-actions">
           {parsedDiffItems.length > 0 && (
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onToggleExpanded}>
-              <span>{aiReviewExpanded ? "收起明细" : "展开明细"}</span>
+              <span>{aiReviewExpanded ? t("ms.mm.aiReviewCollapse") : t("ms.mm.aiReviewExpand")}</span>
             </button>
           )}
           <button type="button" className="btn-ghost mm-tool-btn" disabled={applyingDraft} onClick={onReject}>
             <X size={11} />
-            <span>拒绝</span>
+            <span>{t("ms.mm.aiReviewReject")}</span>
           </button>
           <button
             type="button"
@@ -68,10 +75,10 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
             <Check size={12} />
             <span>
               {applyingDraft
-                ? "应用中…"
+                ? t("ms.mm.aiReviewApplying")
                 : parsedDiffItems.length > 0
-                  ? `采纳所选 (${selectedDiffIds.size})`
-                  : "采纳并保存"}
+                  ? t("ms.mm.aiReviewApplySelected", { count: selectedDiffIds.size })
+                  : t("ms.mm.aiReviewApplyAndSave")}
             </span>
           </button>
         </div>
@@ -87,26 +94,26 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
               className="mm-status-link"
               onClick={() => onSelectDiffIds(new Set(parsedDiffItems.map((it) => it.id)))}
             >
-              全选
+              {t("ms.mm.selectAll")}
             </button>
             <button type="button" className="mm-status-link" onClick={() => onSelectDiffIds(new Set())}>
-              全不选
+              {t("ms.mm.selectNone")}
             </button>
           </div>
           {parsedDiffItems.map((item) => {
             const checked = selectedDiffIds.has(item.id);
             const kindLabel =
               item.kind === "add_node"
-                ? "新增"
+                ? t("ms.mm.diffKind.add")
                 : item.kind === "update_node"
-                  ? "改名"
+                  ? t("ms.mm.diffKind.rename")
                   : item.kind === "update_note"
-                    ? "批注"
+                    ? t("ms.mm.diffKind.note")
                     : item.kind === "delete_node"
-                      ? "删除"
+                      ? t("ms.common.delete")
                       : item.kind === "add_link"
-                        ? "连线"
-                        : "外框";
+                        ? t("ms.mm.wire")
+                        : t("ms.mm.diffKind.frame");
             const focusId =
               item.nodeId && doc.nodes[item.nodeId]
                 ? item.nodeId
@@ -134,7 +141,11 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
                 <span className={`mm-ai-diff-badge kind-${item.kind}`}>{kindLabel}</span>
                 <div className="mm-ai-diff-body">
                   <div className="mm-ai-diff-summary">{item.summary}</div>
-                  {item.note && <div className="mm-ai-diff-note">批注：{item.note.slice(0, 120)}</div>}
+                  {item.note && (
+                    <div className="mm-ai-diff-note">
+                      {t("ms.mm.diffNotePrefix", { note: item.note.slice(0, 120) })}
+                    </div>
+                  )}
                 </div>
               </label>
             );

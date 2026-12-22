@@ -1,6 +1,7 @@
-import { formatLocaleNumber } from "@veloom/shared/I18n.js";
-import { ChevronRight, FileSpreadsheet, FileText, LockKeyhole, Mail } from "lucide-react";
+import { formatLocaleNumber, t as translate } from "@veloom/shared/I18n.js";
 import type { LiteCardView, LiteFilePlan, LiteReplyDraft } from "@veloom/shared/LoomLite";
+import { ChevronRight, FileSpreadsheet, FileText, LockKeyhole, Mail } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import styles from "./LoomiProducts.module.css";
 
@@ -10,9 +11,9 @@ export const products = (card: LiteCardView): Product[] => [
   ...(card.facets.replyDrafts ?? []),
 ];
 export function productName(card: LiteCardView, product: Product) {
-  if ("bodyText" in product) return product.subject || "回信";
+  if ("bodyText" in product) return product.subject || translate("lc.prod.replyFallback");
   const source = card.citations.find((c) => c.originalId === product.fileRef);
-  return source?.title || product.title || "文件修订";
+  return source?.title || product.title || translate("lc.prod.fileRevFallback");
 }
 export function ProductIcon({ product }: { product: Product }) {
   const draft = "bodyText" in product;
@@ -28,15 +29,17 @@ export function openCard(agent: AgentController, card: LiteCardView, productId?:
   agent.focus({ workId: card.workId, cardId: card.id, productId, basis });
 }
 export function Risk({ risk, compact = false }: { risk?: string; compact?: boolean }) {
+  const { t } = useT();
   return risk ? (
     <span className={styles.risk} title={compact ? risk : undefined}>
       <LockKeyhole size={12} />
-      {compact ? "敏感" : risk}
+      {compact ? t("lc.sensitiveShort") : risk}
     </span>
   ) : null;
 }
 const formatSheetNumber = (value: number) => formatLocaleNumber(value, { maximumSignificantDigits: 21 });
 export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compact?: boolean }) {
+  const { t } = useT();
   const book = plan.verified && plan.workbook;
   if (!book) return null;
   const { row, source, destination, cells, totals } = book;
@@ -54,22 +57,20 @@ export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compac
           )}
           <span className={styles.line}>
             <span>{destination}</span>
-            <span>{sum ? sum.label : "原第 " + row + " 行"}</span>
+            <span>{sum ? sum.label : t("lc.prod.origRow", { row })}</span>
             <b>{sum ? formatSheetNumber(sum.moved) : cells[0]?.value}</b>
           </span>
         </>
       ) : (
         <>
-          <strong>
-            {source} 第 {row} 行 → {destination}
-          </strong>
-          {totals.map((t, i) => (
+          <strong>{t("lc.prod.rowMove", { source, row, destination })}</strong>
+          {totals.map((item, i) => (
             <span className={styles.total} key={i}>
-              <span>{t.label}</span>
+              <span>{item.label}</span>
               <b>
-                <span>{formatSheetNumber(t.before)}</span>
-                <span>= {formatSheetNumber(t.remaining)}</span>
-                <span>+ {formatSheetNumber(t.moved)}</span>
+                <span>{formatSheetNumber(item.before)}</span>
+                <span>= {formatSheetNumber(item.remaining)}</span>
+                <span>+ {formatSheetNumber(item.moved)}</span>
               </b>
             </span>
           ))}
@@ -93,6 +94,7 @@ export function LoomiProducts({
   agent: AgentController;
   detail?: boolean;
 }) {
+  const { t } = useT();
   const all = products(card);
   const firstDraft = card.facets.replyDrafts?.[0];
   const shown =
@@ -105,7 +107,7 @@ export function LoomiProducts({
       {!detail && (risk || historical) && (
         <div className={styles.caption}>
           <Risk risk={risk} />
-          {historical && (card.state === "handled" ? "已处理" : "历史版本")}
+          {historical && (card.state === "handled" ? t("lc.handled") : t("lc.historicalVersion"))}
         </div>
       )}
       {shown.map((product, i) => {
@@ -128,7 +130,9 @@ export function LoomiProducts({
                 )}
                 {title}
               </span>
-              <small>{draft ? "草稿" : product.verified ? "预览" : "待核验"}</small>
+              <small>
+                {draft ? t("lc.draft") : product.verified ? t("common.preview") : t("lc.pendingVerify")}
+              </small>
               <ChevronRight size={14} />
             </span>
             {!draft && !detail && i === 0 && <Workbook plan={product} compact />}

@@ -5,6 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
@@ -42,10 +43,21 @@ export async function executeWorkspaceOfficeGenerate(
       isError: true,
     };
   }
-  const resolvedOfficeTarget = await resolveProjectTarget(
+  let resolvedOfficeTarget = await resolveProjectTarget(
     relPath.toLowerCase().endsWith("." + format) ? relPath : relPath + "." + format,
     true
   );
+  if (existsSync(resolvedOfficeTarget)) {
+    const ext = extname(resolvedOfficeTarget);
+    const stem = resolvedOfficeTarget.slice(0, resolvedOfficeTarget.length - ext.length);
+    for (let n = 2; n < 10_000; n += 1) {
+      const candidate = `${stem}-${n}${ext}`;
+      if (!existsSync(candidate)) {
+        resolvedOfficeTarget = candidate;
+        break;
+      }
+    }
+  }
   const resolvedProt = isProtectedSensitiveFile(
     resolvedOfficeTarget,
     permissionPolicy?.protectedFilePatterns
@@ -62,8 +74,8 @@ export async function executeWorkspaceOfficeGenerate(
   if (
     !(await permit({
       kind: "edit",
-      title: `生成 ${label} 办公文档`,
-      summary: `${normalizedRel}${typeof args.title === "string" ? `\n标题：${args.title}` : ""}`,
+      title: t("rt.perm.generateOfficeTitle", { label }),
+      summary: `${normalizedRel}${typeof args.title === "string" ? t("rt.perm.generateOfficeTitleLine", { title: args.title }) : ""}`,
       file: { path: resolvedOfficeTarget, create: true },
       permKey: JSON.stringify(["office_generate", projectRoot, format, normalizedRel]),
     }))
@@ -195,8 +207,8 @@ export async function executeWorkspaceRunCommand(
     if (
       !(await permit({
         kind: "execute",
-        title: `执行命令：${command.slice(0, 72)}`,
-        summary: `AI 请求在「${relative(projectRoot, runCwd) || "."}」执行 Shell 命令：\n${command}`,
+        title: t("rt.perm.runCmdTitle", { cmd: command.slice(0, 72) }),
+        summary: t("rt.perm.runCmdSummary", { cwd: relative(projectRoot, runCwd) || ".", cmd: command }),
         rememberKey:
           "execute::" +
           createHash("sha256")

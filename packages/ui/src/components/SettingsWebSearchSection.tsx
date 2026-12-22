@@ -1,4 +1,5 @@
 import * as Switch from "@radix-ui/react-switch";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type {
   WebSearchChannelPreference,
   WebSearchConfigPatch,
@@ -10,65 +11,66 @@ import { WEB_SEARCH_PROVIDER_ORDER, WEB_SEARCH_TEST_QUERY } from "@veloom/shared
 import { Activity, Loader2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import styles from "./SettingsWebSearchSection.module.css";
 
-interface ProviderMeta {
+interface ProviderSpec {
   id: WebSearchProviderId;
-  label: string;
-  badge: string;
-  desc: string;
+  labelKey: I18nKey;
+  badgeKey: I18nKey;
+  descKey: I18nKey;
   needsApiKey: boolean;
   needsBaseUrl?: boolean;
   needsSearchEngineId?: boolean;
-  sunsetWarning?: string;
+  sunsetWarningKey?: I18nKey;
 }
 
-const PROVIDER_META: Record<WebSearchProviderId, ProviderMeta> = {
+const PROVIDER_SPECS: Record<WebSearchProviderId, ProviderSpec> = {
   brave: {
     id: "brave",
-    label: "Brave Search API",
-    badge: "推荐 · 结构化",
-    desc: "独立索引、支持时间范围筛选，API Key 通过系统钥匙串加密保存。",
+    labelKey: "sc.ws.brave.label",
+    badgeKey: "sc.ws.brave.badge",
+    descKey: "sc.ws.brave.desc",
     needsApiKey: true,
   },
   tavily: {
     id: "tavily",
-    label: "Tavily Search API",
-    badge: "适合 AI 检索",
-    desc: "面向研究与事实查证优化，返回摘要与发布时间。",
+    labelKey: "sc.ws.tavily.label",
+    badgeKey: "sc.ws.tavily.badge",
+    descKey: "sc.ws.tavily.desc",
     needsApiKey: true,
   },
   exa: {
     id: "exa",
-    label: "Exa Search API",
-    badge: "语义搜索",
-    desc: "擅长技术文档与深度公开网页检索。",
+    labelKey: "sc.ws.exa.label",
+    badgeKey: "sc.ws.exa.badge",
+    descKey: "sc.ws.exa.desc",
     needsApiKey: true,
   },
   searxng: {
     id: "searxng",
-    label: "SearXNG（自建实例）",
-    badge: "免商业 Key",
-    desc: "连接你信任的自建 SearXNG JSON 端点（禁止内网/私网 SSRF 地址）。",
+    labelKey: "sc.ws.searxng.label",
+    badgeKey: "sc.ws.searxng.badge",
+    descKey: "sc.ws.searxng.desc",
     needsApiKey: false,
     needsBaseUrl: true,
   },
   duckduckgo: {
     id: "duckduckgo",
-    label: "DuckDuckGo（免 Key 兜底）",
-    badge: "零配置免 Key",
-    desc: "无需额外 API Key，通过 HTML/Lite 端点检索；若遇验证码或限流将如实报错并引导配置独立 Key。",
+    labelKey: "sc.ws.ddg.label",
+    badgeKey: "sc.ws.ddg.badge",
+    descKey: "sc.ws.ddg.desc",
     needsApiKey: false,
   },
   google_cse: {
     id: "google_cse",
-    label: "Google Custom Search（过渡期兼容）",
-    badge: "2027-01-01 下线",
-    desc: "仅用于老用户兼容。Google Custom Search JSON API 已进入下线倒计时，建议迁移至 Brave、Tavily 或 Exa。",
+    labelKey: "sc.ws.gcse.label",
+    badgeKey: "sc.ws.gcse.badge",
+    descKey: "sc.ws.gcse.desc",
     needsApiKey: true,
     needsSearchEngineId: true,
-    sunsetWarning: "Google Custom Search JSON API 将于 2027-01-01 停止服务，请尽早迁移至其他搜索源。",
+    sunsetWarningKey: "sc.ws.gcse.sunset",
   },
 };
 
@@ -77,6 +79,7 @@ export interface SettingsWebSearchSectionProps {
 }
 
 export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionProps) {
+  const { t } = useT();
   const [config, setConfig] = useState<WebSearchPublicConfig | null>(null);
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Partial<Record<WebSearchProviderId, string>>>({});
   const [baseUrlDrafts, setBaseUrlDrafts] = useState<Partial<Record<WebSearchProviderId, string>>>({});
@@ -111,7 +114,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
       setConfig(updated);
       if (successMessage) onNotice?.(successMessage);
     } catch (err) {
-      onNotice?.(formatIpcError(err, "保存搜索源配置失败"));
+      onNotice?.(formatIpcError(err, t("sc.ws.saveFailed")));
     }
   }
 
@@ -119,15 +122,16 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
     const client = tryGetVeloomClient();
     if (!client?.webSearch?.testProvider) return;
     setTestingId(providerId);
+    const spec = PROVIDER_SPECS[providerId];
+    const providerLabel = t(spec.labelKey);
     try {
-      const meta = PROVIDER_META[providerId];
       const res = await client.webSearch.testProvider({
         providerId,
         ...(apiKeyDrafts[providerId]?.trim() ? { apiKey: apiKeyDrafts[providerId]?.trim() } : {}),
-        ...(meta.needsBaseUrl && baseUrlDrafts[providerId] !== undefined
+        ...(spec.needsBaseUrl && baseUrlDrafts[providerId] !== undefined
           ? { baseUrl: baseUrlDrafts[providerId]!.trim() }
           : {}),
-        ...(meta.needsSearchEngineId && engineIdDrafts[providerId] !== undefined
+        ...(spec.needsSearchEngineId && engineIdDrafts[providerId] !== undefined
           ? { searchEngineId: engineIdDrafts[providerId]!.trim() }
           : {}),
       });
@@ -139,12 +143,12 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
           ok: false,
           provider: providerId,
           query: WEB_SEARCH_TEST_QUERY,
-          endpointLabel: PROVIDER_META[providerId].label,
+          endpointLabel: providerLabel,
           latencyMs: 0,
           resultCount: 0,
           sampleTitles: [],
           timeRangeSupported: false,
-          error: formatIpcError(err, "测试搜索失败"),
+          error: formatIpcError(err, t("sc.ws.testFailed")),
         },
       }));
     } finally {
@@ -155,56 +159,53 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
   if (!config) return null;
 
   return (
-    <section className="vl-settings-section" aria-label="公开资料联网搜索">
+    <section className="vl-settings-section" aria-label={t("sc.ws.title")}>
       <header>
-        <h3>公开资料联网搜索</h3>
+        <h3>{t("sc.ws.title")}</h3>
       </header>
       <div className="vl-settings-list">
         <div className="vl-settings-row">
           <div>
-            <div className="vl-setting-label">首选搜索渠道</div>
-            <p>
-              API 对话按授权模式审批查询。自动选择时优先使用已授权的搜索 MCP，其次使用宿主搜索源。CLI
-              内部搜索由引擎管理。
-            </p>
+            <div className="vl-setting-label">{t("sc.ws.channelLabel")}</div>
+            <p>{t("sc.ws.channelDesc")}</p>
           </div>
           <select
-            className="text-input"
-            aria-label="首选搜索渠道"
+            className="text-input vl-settings-select"
+            aria-label={t("sc.ws.channelLabel")}
             value={config.preferredChannel}
             onChange={(e) =>
               void applyPatch(
                 { preferredChannel: e.target.value as WebSearchChannelPreference },
-                "已更新首选搜索渠道"
+                t("sc.ws.channelUpdated")
               )
             }
           >
-            <option value="auto">自动选择可用渠道</option>
-            <option value="native">仅模型原生搜索（API 对话不可用）</option>
-            <option value="mcp">仅已连接搜索 MCP</option>
-            <option value="host">仅宿主受控搜索源</option>
+            <option value="auto">{t("sc.ws.channelAuto")}</option>
+            <option value="native">{t("sc.ws.channelNative")}</option>
+            <option value="mcp">{t("sc.ws.channelMcp")}</option>
+            <option value="host">{t("sc.ws.channelHost")}</option>
           </select>
         </div>
 
         <div className="vl-settings-row">
           <div>
-            <div className="vl-setting-label">默认宿主搜索源</div>
-            <p>这个选项只决定由 Veloom 发起查询时使用的服务。</p>
+            <div className="vl-setting-label">{t("sc.ws.hostProviderLabel")}</div>
+            <p>{t("sc.ws.hostProviderDesc")}</p>
           </div>
           <select
-            className="text-input"
-            aria-label="默认宿主搜索源"
+            className="text-input vl-settings-select"
+            aria-label={t("sc.ws.hostProviderLabel")}
             value={config.preferredHostProvider}
             onChange={(e) =>
               void applyPatch(
                 { preferredHostProvider: e.target.value as WebSearchProviderId },
-                "已更新默认宿主搜索源"
+                t("sc.ws.hostProviderUpdated")
               )
             }
           >
             {WEB_SEARCH_PROVIDER_ORDER.map((id) => (
               <option key={id} value={id}>
-                {PROVIDER_META[id].label}
+                {t(PROVIDER_SPECS[id].labelKey)}
               </option>
             ))}
           </select>
@@ -212,19 +213,17 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
 
         <div className="vl-settings-row">
           <div>
-            <div className="vl-setting-label">原生不支持时默认允许受控单次回退</div>
-            <p>
-              仅适用于已授权原生搜索的任务。参数不兼容且尚未输出或计费时可换用一次备用服务。前台对话不会自动换服务。
-            </p>
+            <div className="vl-setting-label">{t("sc.ws.fallbackLabel")}</div>
+            <p>{t("sc.ws.fallbackDesc")}</p>
           </div>
           <Switch.Root
             className="switch-root"
-            aria-label="原生不支持时默认允许受控单次回退"
+            aria-label={t("sc.ws.fallbackLabel")}
             checked={config.allowControlledFallback}
             onCheckedChange={(checked) =>
               void applyPatch(
                 { allowControlledFallback: checked },
-                checked ? "已允许受控单次回退" : "已关闭默认回退（不兼容时由你手动选择）"
+                checked ? t("sc.ws.fallbackEnabled") : t("sc.ws.fallbackDisabled")
               )
             }
           >
@@ -234,7 +233,10 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
 
         <div className={styles.providerGrid}>
           {WEB_SEARCH_PROVIDER_ORDER.map((id) => {
-            const meta = PROVIDER_META[id];
+            const spec = PROVIDER_SPECS[id];
+            const label = t(spec.labelKey);
+            const badge = t(spec.badgeKey);
+            const desc = t(spec.sunsetWarningKey ?? spec.descKey);
             const entry = config.providers[id];
             const result = testResults[id];
             const isTesting = testingId === id;
@@ -242,23 +244,25 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
               <div className={styles.card} key={id}>
                 <div className={styles.cardHead}>
                   <div className={styles.cardTitleRow}>
-                    <span className={styles.cardTitle}>{meta.label}</span>
-                    <span className={meta.sunsetWarning ? styles.badgeWarn : styles.badge}>{meta.badge}</span>
-                    {meta.needsApiKey && entry.hasApiKey && !entry.credentialsUnavailable && (
-                      <span className={styles.badgeOk}>API Key 已加密保存</span>
+                    <span className={styles.cardTitle}>{label}</span>
+                    <span className={spec.sunsetWarningKey ? styles.badgeWarn : styles.badge}>{badge}</span>
+                    {spec.needsApiKey && entry.hasApiKey && !entry.credentialsUnavailable && (
+                      <span className={styles.badgeOk}>{t("sc.ws.keySavedBadge")}</span>
                     )}
                     {entry.credentialsUnavailable && (
-                      <span className={styles.badgeDanger}>凭据不可用，请重新保存</span>
+                      <span className={styles.badgeDanger}>{t("sc.ws.credUnavailable")}</span>
                     )}
                   </div>
                   <Switch.Root
                     className="switch-root"
-                    aria-label={`启用 ${meta.label}`}
+                    aria-label={t("sc.ws.enableProviderAria", { label })}
                     checked={entry.enabled}
                     onCheckedChange={(checked) =>
                       void applyPatch(
                         { providers: { [id]: { enabled: checked } } },
-                        `${checked ? "已启用" : "已停用"} ${meta.label}`
+                        checked
+                          ? t("sc.ws.providerEnabled", { label })
+                          : t("sc.ws.providerDisabled", { label })
                       )
                     }
                   >
@@ -266,17 +270,19 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                   </Switch.Root>
                 </div>
 
-                <p className={styles.desc}>{meta.sunsetWarning ?? meta.desc}</p>
+                <p className={styles.desc}>{desc}</p>
 
                 <div className={styles.fields}>
-                  {meta.needsApiKey && (
+                  {spec.needsApiKey && (
                     <div className={styles.inputRow}>
                       <input
                         type="password"
                         className={`text-input ${styles.inputGrow}`}
-                        aria-label={`${meta.label} API Key`}
+                        aria-label={`${label} API Key`}
                         placeholder={
-                          entry.hasApiKey ? "已加密保存（输入新密钥可覆盖）" : `输入 ${meta.label} API Key`
+                          entry.hasApiKey
+                            ? t("sc.ws.keyOverwritePlaceholder")
+                            : t("sc.ws.keyEnterPlaceholder", { label })
                         }
                         value={apiKeyDrafts[id] ?? ""}
                         onChange={(e) => setApiKeyDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
@@ -290,22 +296,22 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                           if (!key) return;
                           void applyPatch(
                             { providers: { [id]: { apiKey: key, enabled: true } } },
-                            `已加密保存 ${meta.label} 密钥`
+                            t("sc.ws.keySavedNotice", { label })
                           ).then(() => setApiKeyDrafts((prev) => ({ ...prev, [id]: "" })));
                         }}
                       >
-                        保存密钥
+                        {t("sc.ws.saveKey")}
                       </button>
                       {entry.hasApiKey && (
                         <button
                           type="button"
-                          className="icon-btn-sm"
-                          aria-label={`清除 ${meta.label} 密钥`}
-                          title="清除已保存密钥"
+                          className="vl-modal-pill-btn is-icon"
+                          aria-label={t("sc.ws.clearKeyAria", { label })}
+                          title={t("sc.ws.clearKeyTitle")}
                           onClick={() =>
                             void applyPatch(
                               { providers: { [id]: { clearApiKey: true } } },
-                              `已清除 ${meta.label} 密钥`
+                              t("sc.ws.keyClearedNotice", { label })
                             )
                           }
                         >
@@ -315,12 +321,12 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                     </div>
                   )}
 
-                  {meta.needsBaseUrl && (
+                  {spec.needsBaseUrl && (
                     <div className={styles.inputRow}>
                       <input
                         type="url"
                         className={`text-input ${styles.inputGrow}`}
-                        aria-label="SearXNG 端点地址"
+                        aria-label={t("sc.ws.searxngUrlAria")}
                         placeholder="https://search.example.com"
                         value={baseUrlDrafts[id] ?? ""}
                         onChange={(e) => setBaseUrlDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
@@ -336,22 +342,22 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                                 [id]: { baseUrl: nextUrl, ...(nextUrl ? { enabled: true } : {}) },
                               },
                             },
-                            nextUrl ? "已保存并启用 SearXNG 地址" : "已清除 SearXNG 地址"
+                            nextUrl ? t("sc.ws.searxngSaved") : t("sc.ws.searxngCleared")
                           );
                         }}
                       >
-                        保存地址
+                        {t("sc.ws.saveUrl")}
                       </button>
                     </div>
                   )}
 
-                  {meta.needsSearchEngineId && (
+                  {spec.needsSearchEngineId && (
                     <div className={styles.inputRow}>
                       <input
                         type="text"
                         className={`text-input ${styles.inputGrow}`}
                         aria-label="Google CSE Engine ID (cx)"
-                        placeholder="输入 Search Engine ID (cx)"
+                        placeholder={t("sc.ws.gcseIdPlaceholder")}
                         value={engineIdDrafts[id] ?? ""}
                         onChange={(e) => setEngineIdDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
                       />
@@ -369,11 +375,11 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                                 },
                               },
                             },
-                            "已保存 Google CSE Engine ID"
+                            t("sc.ws.gcseIdSaved")
                           );
                         }}
                       >
-                        保存 ID
+                        {t("sc.ws.saveId")}
                       </button>
                     </div>
                   )}
@@ -386,9 +392,11 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       onClick={() => void handleTestProvider(id)}
                     >
                       {isTesting ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
-                      <span>测试搜索</span>
+                      <span>{t("sc.ws.testBtn")}</span>
                     </button>
-                    <span className={styles.desc}>固定测试查询：{WEB_SEARCH_TEST_QUERY}</span>
+                    <span className={styles.desc}>
+                      {t("sc.ws.fixedQuery", { query: WEB_SEARCH_TEST_QUERY })}
+                    </span>
                   </div>
 
                   {result && (
@@ -397,8 +405,14 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       className={`${styles.testResult} ${result.ok ? styles.testResultOk : styles.testResultErr}`}
                     >
                       {result.ok
-                        ? `测试通过（${result.latencyMs}ms · 返回 ${result.resultCount} 条${result.sampleTitles[0] ? ` · 示例：${result.sampleTitles[0]}` : ""}）`
-                        : result.error || "测试未通过"}
+                        ? result.sampleTitles[0]
+                          ? t("sc.ws.testPassSample", {
+                              ms: result.latencyMs,
+                              count: result.resultCount,
+                              sample: result.sampleTitles[0],
+                            })
+                          : t("sc.ws.testPass", { ms: result.latencyMs, count: result.resultCount })
+                        : result.error || t("sc.ws.testFail")}
                       {result.note ? ` · ${result.note}` : ""}
                     </div>
                   )}

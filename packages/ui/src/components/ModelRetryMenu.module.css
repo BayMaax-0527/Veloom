@@ -102,6 +102,7 @@
     inset: 0;
     z-index: var(--vl-z-overlay);
     background: var(--vl-mask);
+    backdrop-filter: blur(8px);
   }
 
   .dialogPanel {
@@ -112,11 +113,11 @@
     z-index: var(--vl-z-modal);
     width: 440px;
     max-width: calc(100vw - var(--vl-space-8));
-    padding: var(--vl-space-4);
-    border-radius: var(--vl-radius-lg);
-    border: var(--vl-border-width) solid var(--vl-border-l3);
-    background: var(--vl-surface);
-    box-shadow: var(--vl-elevation-prominent);
+    padding: var(--vl-space-6);
+    border-radius: var(--vl-radius-xl);
+    border: var(--vl-border-width) solid var(--vl-modal-stroke);
+    background: var(--vl-modal-canvas);
+    box-shadow: var(--vl-modal-shadow);
     display: flex;
     flex-direction: column;
     gap: var(--vl-space-3);
@@ -125,7 +126,7 @@
 
   .dialogTitle {
     margin: 0;
-    font-size: var(--vl-text-md);
+    font-size: var(--vl-text-lg);
     font-weight: var(--vl-weight-semibold);
     color: var(--vl-ink);
   }
@@ -276,8 +277,8 @@
 
   .btnPrimary {
     border: 0;
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
   }
 
   .btnPrimary:disabled {
