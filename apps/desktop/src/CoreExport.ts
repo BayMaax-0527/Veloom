@@ -1,5 +1,5 @@
 import { dialog, type BrowserWindow } from "electron";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { z } from "zod";
 import { disclosure } from "../../../packages/context-loom/src/core/Disclosure.js";
 import type { CoreDocument, CoreProposal, CoreState } from "../../../packages/shared/src/LoomCoreTypes.js";

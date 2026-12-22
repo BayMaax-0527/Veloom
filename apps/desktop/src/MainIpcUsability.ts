@@ -2,7 +2,7 @@ import { selectFiles } from "./LoomiFiles.js";
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, shell } from "electron";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";

@@ -7,7 +7,7 @@ import type {
   TimelineBlock,
 } from "@veloom/shared/Types.js";
 import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
 import { appendCancelledNoticeBlock } from "./ConversationHistory.js";
 import { electronFetch, sendEvent, type MainRuntime } from "./MainRuntime.js";

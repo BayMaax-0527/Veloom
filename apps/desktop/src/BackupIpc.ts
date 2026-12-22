@@ -1,6 +1,6 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { app, dialog } from "electron";
-import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18n.js";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";

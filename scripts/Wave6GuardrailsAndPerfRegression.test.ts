@@ -12,7 +12,7 @@ import {
   subscribeLocale,
   t,
   VELOOM_MESSAGES,
-} from "../packages/shared/src/Types.js";
+} from "../packages/shared/src/I18n.js";
 import { runScalePerfBenchmark } from "./BenchScalePerf.js";
 import {
   checkArchRules,

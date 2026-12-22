@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { getActiveLocale, t } from "@veloom/shared/I18n.js";
+import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { nativeImage } from "electron";
 import {
   generateDocxBuffer,

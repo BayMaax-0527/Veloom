@@ -1,6 +1,6 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import { ApiMaterials, type ApiMaterialProgress } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import { promptImages, promptMaterials, promptText } from "./DocumentPromptBlocks.js";
 import { sendEvent, type MainRuntime, type LiveSessionEntry } from "./MainRuntime.js";

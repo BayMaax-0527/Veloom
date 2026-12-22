@@ -1,6 +1,6 @@
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { COMPUTER_USE_PLUGIN_ID } from "@veloom/shared/ComputerUseTypes.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";

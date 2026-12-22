@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as electron from "electron";
 import { app, dialog, shell, type BrowserWindow } from "electron";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
   CrashReloadTracker,

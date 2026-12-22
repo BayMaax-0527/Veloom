@@ -2,7 +2,7 @@ import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { basename, join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
 import { buildHostWindowCsp } from "@veloom/shared/HtmlPreviewCsp.js";
 import {

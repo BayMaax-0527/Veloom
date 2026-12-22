@@ -1,5 +1,5 @@
 import type { ApiToolDefinition } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import {
   GOOGLE_CSE_SUNSET_ISO,
   isSafeCitationHttpUrl,

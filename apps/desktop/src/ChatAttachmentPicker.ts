@@ -1,4 +1,4 @@
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type {
   MessageBoxOptions,
   MessageBoxReturnValue,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as acp from "@agentclientprotocol/sdk";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { ElicitationDecisionPayload, PermissionRequestPayload } from "@veloom/shared/Types.js";
 import {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { PermissionRequestPayload } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { sendAppNavigate } from "./MainWindow.js";

@@ -4,7 +4,7 @@
  * Claude models (including via third-party proxies/aggregators), and ~/.claude / Claude marketplace ingestion.
  */
 
-import { t, type VeloomLocale } from "./I18n.js";
+import { t, type VeloomLocale } from "./I18nRuntime.js";
 
 export const BLOCKED_CLAUDE_POLICY_REASON =
   "已禁用 Claude CLI 与 Anthropic / Claude 模型访问（项目安全与合规策略）。";

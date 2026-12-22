@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
 import {
   ComputerUseMonitorHub,

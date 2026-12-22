@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import type { UsageInfo } from "@veloom/shared/CoreTypes.js";
 import {

@@ -3,7 +3,7 @@ import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
-import { getActiveLocale, t } from "@veloom/shared/I18n.js";
+import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { z } from "zod";
 import {
   buildApiProviderInfo,

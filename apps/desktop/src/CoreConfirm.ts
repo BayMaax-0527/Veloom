@@ -1,4 +1,4 @@
-import { getActiveLocale, t } from "@veloom/shared/I18n.js";
+import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { dialog } from "electron";
 import { check } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { MainRuntime } from "./MainRuntime.js";

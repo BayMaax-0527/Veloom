@@ -1,4 +1,4 @@
-import { getActiveLocale, type VeloomLocale } from "./I18n.js";
+import { getActiveLocale, type VeloomLocale } from "./I18nRuntime.js";
 import type {
   LoomActionItem,
   LoomActionStatus,

@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { makeCanvasDraft, readActiveCanvas, writeCanvasDraft } from "@veloom/shared/CanvasState.js";
 import {
   resolveAuthorizedReadTarget,

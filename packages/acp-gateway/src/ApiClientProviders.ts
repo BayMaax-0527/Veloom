@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
 import { fetchWithResilience } from "./LlmResilience.js";

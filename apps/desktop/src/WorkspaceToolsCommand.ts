@@ -5,7 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";

@@ -1,5 +1,5 @@
 import { isBlockedApiProfile, isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { ApiProtocol, ApiProviderProfile } from "@veloom/shared/CoreTypes.js";
 import {
   isSafeCitationHttpUrl,

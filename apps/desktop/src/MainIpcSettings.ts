@@ -1,5 +1,5 @@
 import { getLoomiDisplayName } from "@veloom/shared";
-import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18n.js";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { app, dialog, nativeTheme, shell } from "electron";
 import { z } from "zod";
 import type { AppPreferencesPatch, PermissionPolicy, ThemePreference } from "@veloom/shared/Types.js";

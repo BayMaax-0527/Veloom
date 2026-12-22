@@ -1,7 +1,7 @@
 import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
 import type { ExternalSelectionEvent } from "@veloom/shared/ExternalSelectionTypes.js";
 import { getLoomiDisplayName } from "@veloom/shared";
-import { getActiveLocale } from "@veloom/shared/I18n.js";
+import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
 import { selectFiles } from "./LoomiFiles.js";
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";

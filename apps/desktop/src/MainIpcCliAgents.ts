@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { dialog } from "electron";
 import { z } from "zod";
 import { detectProviders, type DetectProvidersOptions } from "../../../packages/acp-gateway/src/Index.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { CliInstallRequest, ProviderInfo } from "../../../packages/shared/src/Types.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";

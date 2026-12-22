@@ -1,5 +1,5 @@
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import {
   briefForcedSearchError,
   isLikelyNativeSlashCommand,

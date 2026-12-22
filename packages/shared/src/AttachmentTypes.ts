@@ -1,4 +1,4 @@
-import { t, type VeloomLocale } from "./I18n.js";
+import { t, type VeloomLocale } from "./I18nRuntime.js";
 import { isImageMediaExt, isPreviewableMediaExt, isVideoMediaExt } from "./MediaPortals.js";
 
 export type AttachmentKind =

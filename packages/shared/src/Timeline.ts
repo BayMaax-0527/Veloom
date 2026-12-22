@@ -1,4 +1,4 @@
-import { t } from "./I18n.js";
+import { t } from "./I18nRuntime.js";
 import type { MessageRecord, StreamEvent, TimelineBlock, ToolCallItem } from "./Types.js";
 
 let blockSeq = 0;

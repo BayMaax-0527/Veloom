@@ -1,5 +1,5 @@
 import { surfaceProgress } from "@veloom/shared/surface/SurfaceStream.js";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import { randomUUID } from "node:crypto";
 import type { ApiMaterialProgress } from "@veloom/acp-gateway";
 import { check, key } from "@veloom/context-loom/core/Contracts";

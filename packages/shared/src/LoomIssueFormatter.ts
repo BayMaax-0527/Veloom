@@ -1,13 +1,13 @@
-import { type I18nKey, t } from "./I18n.js";
+import { type RuntimeI18nKey, t } from "./I18nRuntime.js";
 
-const STAGE_PREFIX_MAP: ReadonlyArray<readonly [string, I18nKey]> = [
+const STAGE_PREFIX_MAP: ReadonlyArray<readonly [string, RuntimeI18nKey]> = [
   ["S1 · ", "rt.loomIssue.s1"],
   ["S2 · ", "rt.loomIssue.s2"],
   ["S3 · ", "rt.loomIssue.s3"],
   ["S4 · ", "rt.loomIssue.s4"],
 ];
 
-const PHRASE_REPLACEMENTS: ReadonlyArray<readonly [string, I18nKey]> = [
+const PHRASE_REPLACEMENTS: ReadonlyArray<readonly [string, RuntimeI18nKey]> = [
   [
     "照搬原句。必须改换句子结构、信息次序和谓语。相同状态合并说一次，不能把原话用标点串起来。",
     "rt.loomIssue.p0",

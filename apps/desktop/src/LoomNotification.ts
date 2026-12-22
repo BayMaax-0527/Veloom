@@ -1,5 +1,5 @@
 import { getLoomiDisplayName } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
+import { t } from "@veloom/shared/I18nRuntime.js";
 import type { CoreAutomation } from "@veloom/shared/LoomCoreTypes.js";
 import { showDesktopNotification, type MainRuntime } from "./MainRuntime.js";
 import { isWithinQuietHours } from "./BackupDiagnostics.js";
