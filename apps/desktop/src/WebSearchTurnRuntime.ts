@@ -42,11 +42,28 @@ export async function inspectSearchMcpServers(
 ): Promise<SearchMcpServerInspection[]> {
   try {
     const servers = await rt.configStore.listMcpServersWithAuth(providerId);
-    return servers.map((server) => ({
-      server,
-      connected: server.enabled,
-      authenticated: server.enabled,
-    }));
+    return servers.map((server) => {
+      let authenticated = server.enabled;
+      if (server.enabled && server.transport === "http") {
+        const hasHeaderAuth = Object.entries(server.headers ?? {}).some(
+          ([k, v]) => /authorization|api[-_]?key|x-subscription-token/i.test(k) && Boolean(v?.trim())
+        );
+        const requiresExplicitAuth = Boolean(server.oauthClientId);
+        if (requiresExplicitAuth && !server.hasAuthToken && !server.hasOAuthToken && !hasHeaderAuth) {
+          authenticated = false;
+        }
+      } else if (server.enabled && server.transport === "stdio" && server.env) {
+        const keyEntries = Object.entries(server.env).filter(([k]) => /(?:API_KEY|TOKEN|SECRET)$/i.test(k));
+        if (keyEntries.length > 0 && keyEntries.every(([, v]) => !v || !v.trim())) {
+          authenticated = false;
+        }
+      }
+      return {
+        server,
+        connected: server.enabled,
+        authenticated,
+      };
+    });
   } catch {
     return [];
   }

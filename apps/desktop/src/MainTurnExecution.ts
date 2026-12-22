@@ -76,12 +76,14 @@ import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
 export interface RetryTurn {
   messages: MessageRecord[];
   fromIndex: number;
+  appendToExistingAnchor?: boolean;
   targetOverride?: {
     providerId: import("@veloom/shared/Types.js").ProviderId;
     modelId: string | null;
     thoughtLevel?: string | null;
     modeId?: string | null;
   };
+  onBackupSessionCreated?: (backup: import("@veloom/shared/Types.js").SessionRecord) => void;
 }
 
 export async function executeChatTurn(
@@ -343,9 +345,25 @@ async function executeReservedChatTurn(
     if (updatedSession) {
       sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
     }
+  } else if (retry.appendToExistingAnchor) {
+    savedUserMessageId = retry.messages[retry.fromIndex]?.id ?? null;
   }
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
     if (!retry) return rt.db.addMessage(assistant);
+    if (retry.appendToExistingAnchor) {
+      if (signal.aborted || stopReason === "cancelled") {
+        throw new Error("已停止生成，可在当前分支直接重试");
+      }
+      if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
+        throw new Error("此次分支重答没有有效回复");
+      }
+      if (savedUserMessageId) {
+        rt.db.markMessageBlocks(savedUserMessageId, []);
+      }
+      const saved = rt.db.addMessage(assistant);
+      if (acpSessionId) rt.db.updateSessionAcpId(sessionId, acpSessionId);
+      return saved;
+    }
     if (signal.aborted || stopReason === "cancelled") throw new Error("已停止重新生成，原对话仍可继续使用");
     if (!assistant.content.trim() && !assistant.toolCalls?.some((tool) => tool.status === "completed")) {
       throw new Error("此次重新生成没有有效回复");
@@ -365,6 +383,7 @@ async function executeReservedChatTurn(
       user,
       assistant,
       acpSessionId,
+      onBackupSessionCreated: retry.onBackupSessionCreated,
     });
     if (retry.targetOverride) {
       const updated = rt.db.getSession(sessionId);

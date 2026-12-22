@@ -305,12 +305,21 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:sessions:exportDocx", params),
     forkFromMessage: (sessionId: string, messageId: string) =>
       ipcRenderer.invoke("veloom:sessions:forkFromMessage", sessionId, messageId),
+    listBranches: (sessionId: string) => invokeContract("veloom:sessions:listBranches", sessionId),
   },
   chat: {
-    send: (sessionId: string, text: string, attachments?: PromptAttachment[], expected?: MatterTurnTarget) =>
-      expected
-        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
-        : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
+    send: (
+      sessionId: string,
+      text: string,
+      attachments?: PromptAttachment[],
+      expected?: MatterTurnTarget,
+      webSearch?: import("../../../packages/shared/src/WebSearchTypes.js").WebSearchTurnRequest
+    ) =>
+      webSearch !== undefined
+        ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected, webSearch)
+        : expected
+          ? ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments, expected)
+          : ipcRenderer.invoke("veloom:chat:send", sessionId, text, attachments),
     retryFromMessage: (
       sessionId: string,
       messageId: string,
@@ -320,12 +329,22 @@ const api: VeloomApi = {
       expected
         ? ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText, expected)
         : ipcRenderer.invoke("veloom:chat:retryFromMessage", sessionId, messageId, editedText),
+    previewModelRetry: (request) => invokeContract("veloom:chat:previewModelRetry", request),
+    retryWithModel: (request) => invokeContract("veloom:chat:retryWithModel", request),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
     respondElicitation: (requestId, decision, sessionId) =>
       ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
+  },
+  webSearch: {
+    getConfig: () => invokeContract("veloom:webSearch:getConfig"),
+    setConfig: (patch) => invokeContract("veloom:webSearch:setConfig", patch),
+    testProvider: (input) => invokeContract("veloom:webSearch:testProvider", input),
+    getStatus: (input) => invokeContract("veloom:webSearch:getStatus", input),
+    grantSession: (input) => invokeContract("veloom:webSearch:grantSession", input),
+    revokeSession: (input) => invokeContract("veloom:webSearch:revokeSession", input),
   },
   extensions: {
     listMcpServers: () => ipcRenderer.invoke("veloom:ext:listMcp"),
@@ -631,11 +650,21 @@ const api: VeloomApi = {
 
 const popup = process.argv.includes("--veloom-loomi-popup");
 const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
+const {
+  getStatus: getWebSearchStatus,
+  grantSession: grantWebSearchSession,
+  revokeSession: revokeWebSearchSession,
+} = api.webSearch;
 contextBridge.exposeInMainWorld(
   "veloom",
   popup
     ? {
         loomiPopup: api.loomiPopup,
+        webSearch: {
+          getStatus: getWebSearchStatus,
+          grantSession: grantWebSearchSession,
+          revokeSession: revokeWebSearchSession,
+        },
         surface: { app: api.surface.app, state: api.surface.state },
         quickInbox: { pickFiles, submit, getDroppedFilePaths },
         speech: api.speech,

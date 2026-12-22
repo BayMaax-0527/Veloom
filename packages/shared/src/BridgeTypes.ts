@@ -302,13 +302,15 @@ export interface VeloomApi {
       error?: string;
     }>;
     forkFromMessage: (sessionId: string, messageId: string) => Promise<SessionRecord>;
+    listBranches: (sessionId: string) => Promise<import("./ModelRetryTypes.js").SessionBranchLink[]>;
   };
   chat: {
     send: (
       sessionId: string,
       text: string,
       attachments?: PromptAttachment[],
-      expected?: MatterTurnTarget
+      expected?: MatterTurnTarget,
+      webSearch?: import("./WebSearchTypes.js").WebSearchTurnRequest
     ) => Promise<{ ok: boolean; error?: string }>;
     retryFromMessage: (
       sessionId: string,
@@ -316,6 +318,12 @@ export interface VeloomApi {
       editedText?: string,
       expected?: MatterTurnTarget
     ) => Promise<{ ok: boolean; error?: string }>;
+    previewModelRetry: (
+      request: import("./ModelRetryTypes.js").ModelRetryPreviewRequest
+    ) => Promise<import("./ModelRetryTypes.js").ModelRetryPreviewResult>;
+    retryWithModel: (
+      request: import("./ModelRetryTypes.js").ModelRetryExecuteRequest
+    ) => Promise<import("./ModelRetryTypes.js").ModelRetryExecuteResult>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
     respondElicitation: (
@@ -324,6 +332,44 @@ export interface VeloomApi {
       sessionId?: string
     ) => Promise<{ ok: boolean }>;
     onEvent: (listener: (event: StreamEvent) => void) => () => void;
+  };
+  webSearch: {
+    getConfig: () => Promise<import("./WebSearchTypes.js").WebSearchPublicConfig>;
+    setConfig: (
+      patch: import("./WebSearchTypes.js").WebSearchConfigPatch
+    ) => Promise<import("./WebSearchTypes.js").WebSearchPublicConfig>;
+    testProvider: (input: {
+      providerId: import("./WebSearchTypes.js").WebSearchProviderId;
+      apiKey?: string;
+      baseUrl?: string;
+      searchEngineId?: string;
+    }) => Promise<import("./WebSearchTypes.js").WebSearchTestResult>;
+    getStatus: (input: {
+      sessionId: string;
+      projectId: string;
+      providerId: ProviderId;
+      modelId?: string | null;
+      localOnlyMaterial?: boolean;
+    }) => Promise<import("./WebSearchTypes.js").WebSearchStatusSnapshot>;
+    grantSession: (input: {
+      sessionId: string;
+      projectId: string;
+      providerId: ProviderId;
+      modelId?: string | null;
+      serviceId: string;
+      approvalMode?: import("./WebSearchTypes.js").WebSearchApprovalMode;
+    }) => Promise<{
+      ok: boolean;
+      grant?: import("./WebSearchTypes.js").WebSearchSessionGrant;
+      error?: string;
+    }>;
+    revokeSession: (input: {
+      sessionId: string;
+      projectId?: string;
+      providerId?: ProviderId;
+      modelId?: string | null;
+      serviceId?: string;
+    }) => Promise<{ ok: boolean; revokedCount: number }>;
   };
   extensions: {
     listMcpServers: () => Promise<McpServerConfig[]>;

@@ -58,6 +58,15 @@ export interface VeloomInvokeContractMap {
 
   // Chat & Settings
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;
+  "veloom:chat:previewModelRetry": FnContract<VeloomApi["chat"]["previewModelRetry"]>;
+  "veloom:chat:retryWithModel": FnContract<VeloomApi["chat"]["retryWithModel"]>;
+  "veloom:sessions:listBranches": FnContract<VeloomApi["sessions"]["listBranches"]>;
+  "veloom:webSearch:getConfig": FnContract<VeloomApi["webSearch"]["getConfig"]>;
+  "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;
+  "veloom:webSearch:testProvider": FnContract<VeloomApi["webSearch"]["testProvider"]>;
+  "veloom:webSearch:getStatus": FnContract<VeloomApi["webSearch"]["getStatus"]>;
+  "veloom:webSearch:grantSession": FnContract<VeloomApi["webSearch"]["grantSession"]>;
+  "veloom:webSearch:revokeSession": FnContract<VeloomApi["webSearch"]["revokeSession"]>;
   "veloom:chat:respondElicitation": FnContract<VeloomApi["chat"]["respondElicitation"]>;
   "veloom:settings:getPermissionPolicy": FnContract<VeloomApi["settings"]["getPermissionPolicy"]>;
   "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;

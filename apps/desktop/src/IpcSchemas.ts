@@ -10,6 +10,7 @@ import {
   selectionQuoteSaveRequestSchema,
   selectionQuoteSchema,
 } from "./IpcSchemasPhase1.js";
+import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -535,6 +536,7 @@ const scheduledTaskInputSchema = z.looseObject({
   permissions: z
     .looseObject({
       calendarSources: z.custom<string[]>(validCalendarSources).optional(),
+      webSearch: z.boolean().optional(),
     })
     .optional(),
 });
@@ -682,6 +684,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.string(),
     z.array(promptAttachmentSchema).nullish(),
     matterTurnTargetSchema,
+    webSearchTurnRequestSchema,
   ]),
   "veloom:chat:retryFromMessage": z.tuple([
     nonEmptyStr,
@@ -907,4 +910,5 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       componentStack: z.string().max(4000).optional(),
     }),
   ]),
+  ...PHASE2_IPC_SCHEMAS,
 };
