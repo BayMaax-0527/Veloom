@@ -12,6 +12,7 @@ import type {
   ProviderId,
   ScheduledTaskRunRecord,
   SessionRecord,
+  TimelineBlock,
   UsageInfo,
 } from "@veloom/shared";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
@@ -68,6 +69,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   } = params;
 
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
+  const ephemeralGroundingRef = useRef<Map<string, TimelineBlock[]>>(new Map());
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
     Record<string, PermissionRequestPayload[]>
@@ -222,7 +224,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         ev.type === "plan_update" ||
         ev.type === "plan_removed" ||
         ev.type === "notice" ||
-        ev.type === "compaction_update"
+        ev.type === "compaction_update" ||
+        ev.type === "web_grounding"
       ) {
         setLiveTurns((prev) => {
           const cur = prev[ev.sessionId];
@@ -298,7 +301,14 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_completed") {
         setLiveTurns((prev) => {
-          if (!(ev.sessionId in prev)) return prev;
+          const live = prev[ev.sessionId];
+          if (!live) return prev;
+          const ephemeral = live.blocks.filter(
+            (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
+          );
+          if (ephemeral.length > 0 && ev.message?.id) {
+            ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
+          }
           const next = { ...prev };
           delete next[ev.sessionId];
           return next;
@@ -333,7 +343,17 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           const seq = ++messagesFetchSeqRef.current;
           void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
             if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(messages);
+              const overlay = ephemeralGroundingRef.current;
+              const hydrated =
+                overlay.size > 0
+                  ? messages.map((msg) => {
+                      const extra = overlay.get(msg.id);
+                      if (!extra?.length) return msg;
+                      const existing = msg.blocks ?? [];
+                      return { ...msg, blocks: [...existing, ...extra] };
+                    })
+                  : messages;
+              setMessages(hydrated);
             }
           });
         }

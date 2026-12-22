@@ -215,4 +215,12 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     dataTab: "network",
     keywords: "proxy network env path node python 代理 网络 环境变量 工具链 自检",
   },
+  {
+    id: "data-web-search",
+    title: "公开资料联网搜索与搜索源配置（Brave / Tavily / Exa / SearXNG / 免 Key）",
+    section: "data",
+    sectionLabel: "数据与环境",
+    dataTab: "network",
+    keywords: "web search brave tavily exa searxng duckduckgo google cse grounding 联网 搜索 公开资料 引文",
+  },
 ];

@@ -19,6 +19,7 @@ import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Ty
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
+import { WebCitationsView } from "./WebCitationsView.js";
 import {
   CompactionBlockView,
   DeliverableIcon,
@@ -284,7 +285,7 @@ export function MessageTimeline({
     }
 
     if (block.type === "web_grounding") {
-      return null;
+      return <WebCitationsView key={block.id} grounding={block.grounding} onOpenWebUrl={onOpenWebUrl} />;
     }
 
     return (

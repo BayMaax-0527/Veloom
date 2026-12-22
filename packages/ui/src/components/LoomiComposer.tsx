@@ -41,6 +41,8 @@ import {
 } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
+import { WebSearchControl } from "./WebSearchControl.js";
+import { useWebSearchState } from "../app/UseWebSearchState.js";
 
 type Drafts = ReturnType<typeof useLoomiDrafts> &
   Pick<AgentController, "setError" | "pending"> &
@@ -208,7 +210,14 @@ export function LoomiComposer({
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
   const model = useLoomiModel(models, busy, agent.setError, loomiName);
+  const effectiveProviderId = model.choice?.providerId || defaultProviderId || "unknown";
   const effectiveModelId = model.choice?.modelId || defaultModelId || null;
+  const webSearch = useWebSearchState(
+    `loomi:${key}`,
+    project?.id ?? null,
+    effectiveProviderId,
+    effectiveModelId
+  );
   const atTrigger = useMemo(
     () => (chat && !menuDismissed && project ? detectAtTrigger(input, caretPos) : null),
     [chat, menuDismissed, project, input, caretPos]
@@ -514,6 +523,7 @@ export function LoomiComposer({
         const items = references(scope);
         const prompt = input.trim() || "请查看这些材料，概括主要内容。";
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
+        const webSearchPayload = webSearch.consumeWebSearchForTurn();
         const ok = await agent.run({
           op: "chat",
           requestId: crypto.randomUUID(),
@@ -522,6 +532,7 @@ export function LoomiComposer({
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
+          ...(webSearchPayload ? { webSearch: webSearchPayload } : {}),
           focusedCardId: card?.id,
           workId: work?.id,
           focusedTurnId: brief?.id,
@@ -856,6 +867,19 @@ export function LoomiComposer({
                 >
                   <Paperclip size={16} />
                 </button>
+                {chat && (
+                  <WebSearchControl
+                    compact
+                    align="right"
+                    sessionId={`loomi:${key}`}
+                    projectId={project?.id ?? null}
+                    providerId={effectiveProviderId}
+                    modelId={effectiveModelId}
+                    value={webSearch.webSearchRequest}
+                    onChange={webSearch.setWebSearchRequest}
+                    disabled={busy}
+                  />
+                )}
                 {chat && model.menu}
                 <SpeechMicButton speech={speech} disabled={busy} />
                 {!focused ? (

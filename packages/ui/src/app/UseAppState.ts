@@ -37,6 +37,7 @@ import { useChatInputBindings, useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
 import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
+import { useWebSearchState } from "./UseWebSearchState.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
@@ -369,7 +370,10 @@ export function useAppState() {
     setAttachments,
   });
 
+  const webSearch = useWebSearchState(activeSessionId, activeProjectId, currentProviderId, visibleModelId);
+
   const actions = useChatActions({
+    consumeWebSearchForTurn: webSearch.consumeWebSearchForTurn,
     refreshMatterAccess: loom.refreshLoom2State,
     visibleModelId,
     access,
@@ -631,6 +635,8 @@ export function useAppState() {
     getProviderLabel,
     shellStyle,
     cuaMonitor,
+    webSearchRequest: webSearch.webSearchRequest,
+    setWebSearchRequest: webSearch.setWebSearchRequest,
   };
 }
 
