@@ -1,6 +1,6 @@
 import SurfaceCard from "../../packages/ui/src/components/surface/SurfaceCard.js";
 import AppBlock from "../../packages/ui/src/components/surface/AppBlock.js";
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import { setActiveLocale } from "../../packages/shared/src/I18n.js";
@@ -336,6 +336,24 @@ function SceneSettingsModal({
   const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
     section === "usage" ? "usage" : "acp"
   );
+  const effectivePrefs = {
+    ...samplePrefs,
+    ...(locale ? { locale } : {}),
+    ...(section === "loomi"
+      ? {
+          loomBackgroundProviderId: "codex" as const,
+          loomBackgroundModelId: "opencode-go/deepseek-v4.1-flash-extended-long-model-name",
+          loomBackgroundThoughtLevel: "high",
+        }
+      : {}),
+  };
+  useEffect(() => {
+    if (section !== "loomi") return;
+    const frame = requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(".vl-loomi-models")?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section]);
   return (
     <div style={{ width: "100%", height: "100%", background: "var(--vl-bg)" }}>
       <SettingsModal
@@ -351,7 +369,7 @@ function SceneSettingsModal({
         loomState={locale === "en-US" ? sampleCoreStateEn : sampleCoreState}
         themePreference="light"
         onChangeThemePreference={noop}
-        preferences={locale ? { ...samplePrefs, locale } : samplePrefs}
+        preferences={effectivePrefs}
         onUpdatePreferences={noopAsync}
         project={sampleProject}
         providers={[sampleProvider]}

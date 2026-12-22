@@ -149,6 +149,25 @@ export function auditRenderedScene(options: {
     });
   }
 
+  document.querySelectorAll<HTMLElement>(".vl-settings-list").forEach((list, listIdx) => {
+    if (!isVisibleElement(list)) return;
+    const selects = Array.from(
+      list.querySelectorAll<HTMLElement>(
+        ".vl-settings-row > .vl-settings-select:not(.lc-domain), .vl-loomi-route-controls > .vl-settings-select:not(.lc-domain), .vl-settings-select-col > .vl-settings-select:not(.lc-domain)"
+      )
+    ).filter((el) => isVisibleElement(el));
+    if (selects.length < 2) return;
+    const refRect = selects[0]!.getBoundingClientRect();
+    for (let i = 1; i < selects.length; i += 1) {
+      const r = selects[i]!.getBoundingClientRect();
+      if (Math.abs(r.right - refRect.right) > 2 || Math.abs(r.width - refRect.width) > 2) {
+        overflowViolations.push(
+          `.vl-settings-list[${listIdx}] select[${i}] misaligned (right=${Math.round(r.right)} vs ${Math.round(refRect.right)}, width=${Math.round(r.width)} vs ${Math.round(refRect.width)})`
+        );
+      }
+    }
+  });
+
   const onboardingModal = document.querySelector<HTMLElement>(".vl-onboarding-modal");
   if (onboardingModal) {
     const mRect = onboardingModal.getBoundingClientRect();
