@@ -272,24 +272,51 @@ export async function listPluginsOp(
             )
           )
         : undefined;
+      const matchesTemplateCli = Boolean(
+        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
+      );
       const rawSense = raw.senseSources ?? tpl?.senseSources;
+      const tplSenseById = new Map((tpl?.senseSources ?? []).map((s) => [s.senseId, s]));
       const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(rawSense)
-        ? rawSense.filter((s): s is PluginSenseSourceSpec =>
-            Boolean(
-              s &&
-                typeof s.senseId === "string" &&
-                typeof s.label === "string" &&
-                Array.isArray(s.argsTemplate) &&
-                s.argsTemplate.length > 0
+        ? rawSense
+            .filter((s): s is PluginSenseSourceSpec =>
+              Boolean(
+                s &&
+                  typeof s.senseId === "string" &&
+                  typeof s.label === "string" &&
+                  Array.isArray(s.argsTemplate) &&
+                  s.argsTemplate.length > 0
+              )
             )
-          )
+            .map((s) => {
+              if (!matchesTemplateCli) return s;
+              const tplMatch = tplSenseById.get(s.senseId);
+              if (!tplMatch) return s;
+              return {
+                ...s,
+                ...(tplMatch.multiSettingKey && !s.multiSettingKey
+                  ? { multiSettingKey: tplMatch.multiSettingKey }
+                  : {}),
+                ...(tplMatch.multiTargetSettingKey && !s.multiTargetSettingKey
+                  ? { multiTargetSettingKey: tplMatch.multiTargetSettingKey }
+                  : {}),
+              };
+            })
         : undefined;
       const rawSchema = raw.settingsSchema ?? tpl?.settingsSchema;
-      const settingsSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
+      const parsedSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
         ? rawSchema.filter((f): f is PluginSettingFieldSpec =>
             Boolean(f && typeof f.key === "string" && typeof f.label === "string")
           )
         : undefined;
+      let settingsSchema = parsedSchema;
+      if (matchesTemplateCli && tpl?.settingsSchema?.length && parsedSchema) {
+        const existingKeys = new Set(parsedSchema.map((f) => f.key));
+        const missingFields = tpl.settingsSchema.filter((f) => !existingKeys.has(f.key));
+        if (missingFields.length > 0) {
+          settingsSchema = [...missingFields, ...parsedSchema];
+        }
+      }
       return {
         ...baseManifest,
         settingsSchema,

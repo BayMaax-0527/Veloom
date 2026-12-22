@@ -445,8 +445,13 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         listSkills: async () => [],
         listMarketplaceSources: async () => [],
         listMailAccounts: async () => [],
+        startMailOAuthLogin: async () => ({ ok: false, error: "mock" }),
+        revokeMailOAuth: async () => ({ ok: true }),
+        probePluginSettingOptions: async () => ({ ok: true, items: [] }),
         listCalendarFeeds: async () => [],
         testCalendarFeed: async () => ({ ok: true, eventCount: 0, sampleTitles: [] }),
+        listMacCalendars: async () => ({ ok: false, unsupportedPlatform: true, calendars: [] }),
+        exportCalendarIcs: async () => ({ ok: false, canceled: true }),
         pickCalendarIcsFile: async () => null,
         listMarketplace: async () => ({
           items: [],

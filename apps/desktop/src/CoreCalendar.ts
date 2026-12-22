@@ -35,9 +35,15 @@ function subscription(value: string) {
 }
 
 export function calendarBinding(feed: CalendarFeedConfig, mode?: "busy" | "details"): Binding {
+  const macTarget =
+    feed.sourceKind === "macos_calendar"
+      ? feed.calendarIdentifier?.trim() || feed.location.trim()
+      : feed.location.trim();
   check(
-    feed.enabled && feed.id.trim() && feed.location.trim(),
-    "日历未启用或缺少所选文件、订阅地址或完整日历名称"
+    feed.enabled && feed.id.trim() && macTarget,
+    feed.sourceKind === "macos_calendar"
+      ? "日历未启用或缺少完整日历名称或唯一标识"
+      : "日历未启用或缺少所选文件、订阅地址或具体日历绑定"
   );
   const domain = feed.domainScope ?? "work";
   check(domain === "personal" || domain === "work", "日历范围不明确");
@@ -46,13 +52,13 @@ export function calendarBinding(feed: CalendarFeedConfig, mode?: "busy" | "detai
     check(isAbsolute(feed.location) && /\.ics$/i.test(feed.location), "请选择单个日历 .ics 文件");
   } else check(feed.sourceKind === "macos_calendar", "不受支持的日历来源");
   // Do not persist a subscription URL (often a bearer secret), a local path or user credentials.
-  const fingerprint = hash(feed.id, feed.sourceKind, feed.location, domain, ...(mode ? [mode] : []));
+  const fingerprint = hash(feed.id, feed.sourceKind, macTarget, domain, ...(mode ? [mode] : []));
   const label = /:\/\/|[\\/]/.test(feed.name) ? "日历" : feed.name.trim().slice(0, 120) || "日历";
   return {
     category: "calendar" as Binding["category"],
     source: "calendar:" + key(fingerprint),
     fingerprint,
-    clearScope: key(feed.sourceKind, feed.location),
+    clearScope: key(feed.sourceKind, macTarget),
     label: mode === "busy" ? "仅在本机核对忙闲" : label,
     domain,
     account: feed.id,
@@ -273,7 +279,7 @@ export async function* readCalendar(
   const timed = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   const snapshot =
     feed.sourceKind === "macos_calendar"
-      ? await macCalendar(feed.location, range, timed)
+      ? await macCalendar({ calendarIdentifier: feed.calendarIdentifier, name: feed.location }, range, timed)
       : await (async () => {
           try {
             const bytes =

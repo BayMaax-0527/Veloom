@@ -504,8 +504,10 @@ export async function fetchRecentInboxMessages(
   account: MailAccountConfig,
   options: { sinceUid?: number; limit?: number; signal?: AbortSignal } = {}
 ): Promise<{ messages: FetchedMailMessage[]; maxUid: number; mailboxCount: number }> {
-  if (!account.imapHost || !account.username || !account.password) {
-    throw new Error("邮箱 IMAP 配置或密码不完整");
+  const isOAuth = account.authType === "xoauth2";
+  const secret = isOAuth ? account.oauthAccessToken?.trim() || "" : (account.password ?? "");
+  if (!account.imapHost || !account.username || !secret) {
+    throw new Error(isOAuth ? "邮箱 OAuth 访问令牌无效或已过期，请重新登录" : "邮箱 IMAP 配置或密码不完整");
   }
   options.signal?.throwIfAborted();
   const limit = Math.max(1, Math.min(options.limit ?? 12, 25));
@@ -519,12 +521,20 @@ export async function fetchRecentInboxMessages(
     const greeting = await conn.readLine();
     if (!greeting.startsWith("*")) throw new Error(`IMAP 握手异常：${greeting}`);
 
-    const login = await imapCommand(
-      conn,
-      nextTag(),
-      `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password)}`
-    );
-    if (login.status !== "OK") throw new Error("IMAP 登录鉴权失败，请检查账号或应用专用密码/授权码");
+    const login = isOAuth
+      ? await imapCommand(
+          conn,
+          nextTag(),
+          `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, secret)}`
+        )
+      : await imapCommand(conn, nextTag(), `LOGIN ${imapQuote(account.username)} ${imapQuote(secret)}`);
+    if (login.status !== "OK") {
+      throw new Error(
+        isOAuth
+          ? "IMAP OAuth 鉴权失败，请重新通过浏览器授权登录"
+          : "IMAP 登录鉴权失败，请检查账号或应用专用密码/授权码"
+      );
+    }
 
     const select = await imapCommand(conn, nextTag(), "SELECT INBOX");
     if (select.status !== "OK") throw new Error("无法打开 INBOX 收件箱");
@@ -772,34 +782,49 @@ export async function sendSmtpMail(
 
 export async function testMailConnection(account: MailAccountConfig): Promise<MailConnectionTestResult> {
   let imapOk = false;
+  let sentOk = false;
   let smtpOk = false;
+  let smtpRestrictedReason: string | null = null;
   let mailboxMessages: number | undefined;
   const errors: string[] = [];
+  const isOAuth = account.authType === "xoauth2";
+  const authMode: "password" | "xoauth2" = isOAuth ? "xoauth2" : "password";
 
   try {
     const conn = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls, 10_000);
     try {
       await conn.readLine(8_000);
-      const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
+      const oauthToken = account.oauthAccessToken?.trim() || "";
+      if (isOAuth && !oauthToken) throw new Error("缺少有效 OAuth 访问令牌，请重新登录");
       const login = isOAuth
         ? await imapCommand(
             conn,
             "T01",
-            `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`
+            `AUTHENTICATE XOAUTH2 ${smtpXoauth2Token(account.username, oauthToken)}`
           )
         : await imapCommand(
             conn,
             "T01",
             `LOGIN ${imapQuote(account.username)} ${imapQuote(account.password ?? "")}`
           );
-      if (login.status !== "OK") throw new Error("IMAP 账号或授权码校验失败");
+      if (login.status !== "OK") {
+        throw new Error(isOAuth ? "IMAP OAuth 授权校验失败，请重新登录" : "IMAP 账号或授权码校验失败");
+      }
       const sel = await imapCommand(conn, "T02", "SELECT INBOX");
       for (const line of sel.lines) {
         const m = /^\*\s+(\d+)\s+EXISTS/i.exec(line);
         if (m) mailboxMessages = Number(m[1]);
       }
       imapOk = sel.status === "OK";
-      await imapCommand(conn, "T03", "LOGOUT").catch(() => {});
+      if (imapOk) {
+        const listRes = await imapCommand(conn, "T03", 'LIST "" "*"').catch(() => null);
+        if (listRes?.status === "OK") {
+          sentOk = listRes.lines.some((line) =>
+            /\\Sent\b|"Sent(?:\s+(?:Items|Messages|Mail))?"|"\[Gmail\]\/Sent Mail"|"已发送"/i.test(line)
+          );
+        }
+      }
+      await imapCommand(conn, "T04", "LOGOUT").catch(() => {});
     } finally {
       conn.close();
     }
@@ -818,14 +843,11 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
           await conn.upgradeTls(account.smtpHost);
           ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
         }
-        const isOAuth = account.authType === "xoauth2" && Boolean(account.oauthAccessToken?.trim());
         if (isOAuth) {
+          const oauthToken = account.oauthAccessToken?.trim() || "";
+          if (!oauthToken) throw new Error("缺少有效 OAuth 访问令牌");
           if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) throw new Error("SMTP 不支持 XOAUTH2");
-          await smtpExpect(
-            conn,
-            `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, account.oauthAccessToken!.trim())}`,
-            235
-          );
+          await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, oauthToken)}`, 235);
         } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
           const token = Buffer.from(
             `\u0000${account.username}\u0000${account.password ?? ""}`,
@@ -843,14 +865,33 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
         conn.close();
       }
     } catch (err) {
-      errors.push(`SMTP: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        /5\.7\.139|SmtpClientAuthentication\s+is\s+disabled/i.test(msg) ||
+        /SMTP\s+AUTH\s+(?:is\s+)?disabled/i.test(msg)
+      ) {
+        smtpRestrictedReason =
+          "当前邮箱或企业租户已禁用 SMTP AUTH 发信，已保留已获准的收件箱/已发箱只读能力。";
+      } else {
+        errors.push(`SMTP: ${msg}`);
+      }
     }
   }
 
+  const capabilities = {
+    inbox: imapOk,
+    sent: sentOk,
+    smtp: smtpOk,
+    ...(smtpRestrictedReason ? { smtpRestrictedReason } : {}),
+  };
   return {
-    ok: imapOk && (!account.smtpHost || smtpOk),
+    ok: imapOk && (!account.smtpHost || smtpOk || Boolean(smtpRestrictedReason)),
     imapOk,
+    sentOk,
     smtpOk,
+    ...(smtpRestrictedReason ? { smtpRestrictedReason } : {}),
+    authMode,
+    capabilities,
     mailboxMessages,
     error: errors.length > 0 ? errors.join("；") : undefined,
   };

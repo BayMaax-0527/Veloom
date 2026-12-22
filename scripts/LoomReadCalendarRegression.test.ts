@@ -451,7 +451,10 @@ test("C system calendar checks pre-existing permission before opening EventKit. 
   assert.equal(snapshot(), "ambiguous");
   assert.equal(reads, 0, "a containing name is not an exact name");
   books.push({ title: field("团队"), calendarIdentifier: field("authorized") });
-  assert.deepEqual(JSON.parse(snapshot()), { calendar: "authorized", rows: [] });
+  const snapParsed = JSON.parse(snapshot()) as { calendar: string; title?: string; rows: unknown[] };
+  assert.equal(snapParsed.calendar, "authorized");
+  assert.equal(snapParsed.title, "团队");
+  assert.deepEqual(snapParsed.rows, []);
   books.push({ title: field("团队"), calendarIdentifier: field("duplicate") });
   assert.equal(snapshot(), "ambiguous");
   assert.equal(reads, 1, "duplicate labels must not reselect an arbitrary account");

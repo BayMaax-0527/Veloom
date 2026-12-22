@@ -12,6 +12,7 @@ import {
 } from "@veloom/shared";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
+import { PluginGroupPicker } from "./PluginGroupPicker.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { PluginsHttpMcpAuthFields, PluginsStdioMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
@@ -587,6 +588,26 @@ export function PluginsWorkbenchDetailConfig({
               }
 
               const savedSettingVal = entry.manifest?.settings?.[field.key] ?? "";
+              if (field.kind === "multi_select" && entry.manifest) {
+                const profileField = settingsSchema.find((s) => s.kind === "profile_select");
+                const activeProfileVal = profileField
+                  ? settingDrafts[profileField.key] || authProbe?.activeProfile || ""
+                  : authProbe?.activeProfile || "";
+                return (
+                  <PluginGroupPicker
+                    key={field.key}
+                    pluginId={entry.manifest.id}
+                    field={field}
+                    value={currentValue}
+                    savedValue={savedSettingVal}
+                    activeProfile={activeProfileVal}
+                    disabled={!entry.enabled}
+                    saving={busyKeys.has(`${entry.key}:setting:${field.key}`)}
+                    onChange={(nextVal) => setSettingDrafts((prev) => ({ ...prev, [field.key]: nextVal }))}
+                    onSave={(nextVal) => handleSaveDeclarativeSetting(field.key, nextVal, field.label)}
+                  />
+                );
+              }
               const isSettingDirty = currentValue !== savedSettingVal;
               return (
                 <label className="vl-field" key={field.key}>

@@ -320,12 +320,144 @@ export interface PluginCliAuthProbeSpec {
   loginUrl?: string;
 }
 
+export interface PluginSettingOptionProbeSpec {
+  /** Argv executed via execFile (NO shell). Supports {{profile}}, {{cursor}}. */
+  argsTemplate: string[];
+  /** Optional search argv when query is non-empty. Supports {{profile}}, {{query}}, {{cursor}}. */
+  searchArgsTemplate?: string[];
+  itemsPath?: string;
+  valuePath: string;
+  labelPath: string;
+  subtitlePath?: string;
+  orgPath?: string;
+  identityKindPath?: string;
+  cursorPath?: string;
+  cursorArg?: string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+  maxItems?: number;
+}
+
+export interface PluginSettingOptionItem {
+  value: string;
+  label: string;
+  subtitle?: string;
+  org?: string;
+  identityKind?: "user" | "bot" | "unknown";
+}
+
+export interface PluginSettingOptionProbeRequest {
+  pluginId: string;
+  settingKey: string;
+  profile?: string;
+  query?: string;
+  cursor?: string;
+}
+
+export interface PluginSettingOptionProbeResult {
+  ok: boolean;
+  items: PluginSettingOptionItem[];
+  nextCursor?: string | null;
+  accountLabel?: string;
+  truncated?: boolean;
+  manualFallbackRecommended?: boolean;
+  error?: string;
+}
+
+export interface SelectedPluginOptionEntry {
+  id: string;
+  label?: string;
+  subtitle?: string;
+  org?: string;
+  account?: string;
+}
+
+export const MAX_CONNECTOR_GROUPS_PER_ACCOUNT = 10;
+
+export function formatMultiGroupSenseId(baseSenseId: string, groupId: string): string {
+  return `${baseSenseId}::${groupId}`;
+}
+
+export function parseMultiGroupSenseId(toolId: string): { baseSenseId: string; groupId: string } | null {
+  const idx = toolId.indexOf("::");
+  if (idx <= 0 || idx + 2 >= toolId.length) return null;
+  return { baseSenseId: toolId.slice(0, idx), groupId: toolId.slice(idx + 2) };
+}
+
+export function parseMultiSelectSetting(
+  raw: string | undefined,
+  options?: { account?: string; maxItems?: number }
+): SelectedPluginOptionEntry[] {
+  const text = raw?.trim();
+  if (!text) return [];
+  const cap = options?.maxItems ?? MAX_CONNECTOR_GROUPS_PER_ACCOUNT;
+  const seen = new Set<string>();
+  const out: SelectedPluginOptionEntry[] = [];
+  const push = (entry: SelectedPluginOptionEntry) => {
+    const id = entry.id.trim();
+    if (!id || id.length > 256 || /[\r\n\0]/.test(id) || /^[-@]/.test(id)) return;
+    if (options?.account && entry.account && entry.account !== options.account) return;
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      id,
+      ...(entry.label?.trim() ? { label: entry.label.trim().slice(0, 120) } : {}),
+      ...(entry.subtitle?.trim() ? { subtitle: entry.subtitle.trim().slice(0, 160) } : {}),
+      ...(entry.org?.trim() ? { org: entry.org.trim().slice(0, 120) } : {}),
+      ...(entry.account?.trim() ? { account: entry.account.trim().slice(0, 120) } : {}),
+    });
+  };
+  if (text.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (out.length >= cap) break;
+          if (typeof item === "string") {
+            push({ id: item });
+          } else if (item && typeof item === "object") {
+            const rec = item as Record<string, unknown>;
+            if (typeof rec.id === "string") {
+              push({
+                id: rec.id,
+                label: typeof rec.label === "string" ? rec.label : undefined,
+                subtitle: typeof rec.subtitle === "string" ? rec.subtitle : undefined,
+                org: typeof rec.org === "string" ? rec.org : undefined,
+                account: typeof rec.account === "string" ? rec.account : undefined,
+              });
+            }
+          }
+        }
+        return out;
+      }
+    } catch {
+      // fall through to newline/comma parsing
+    }
+  }
+  for (const token of text.split(/[\r\n,]+/)) {
+    if (out.length >= cap) break;
+    push({ id: token });
+  }
+  return out;
+}
+
+export function serializeMultiSelectSetting(
+  entries: readonly SelectedPluginOptionEntry[],
+  maxItems = MAX_CONNECTOR_GROUPS_PER_ACCOUNT
+): string {
+  const clean = parseMultiSelectSetting(JSON.stringify(entries), { maxItems });
+  return clean.length > 0 ? JSON.stringify(clean) : "";
+}
+
 export interface PluginSettingFieldSpec {
   key: string;
   label: string;
   placeholder?: string;
   description?: string;
-  kind?: "text" | "profile_select";
+  kind?: "text" | "profile_select" | "multi_select";
+  maxSelections?: number;
+  manualEntryFallback?: boolean;
+  optionProbe?: PluginSettingOptionProbeSpec;
 }
 
 export interface PluginCliConfig {
@@ -400,6 +532,10 @@ export interface PluginSenseSourceSpec {
   metadataArgsTemplate?: string[];
   /** Optional plugin setting keys required to run this sense command (skipped cleanly when unset). */
   requiredSettings?: string[];
+  /** Multi-select setting key (e.g. "selectedGroups") expanded into independent per-target grants & cursors (B2-03). */
+  multiSettingKey?: string;
+  /** Setting placeholder key filled by each selected multi-target item (e.g. "defaultGroupId" / "defaultChatId"). */
+  multiTargetSettingKey?: string;
   /** Dot-path to the items array inside JSON stdout (omit for root array or plain text / NDJSON). */
   itemsPath?: string;
   /** Standard field dot-paths to normalize each item into a LoomSenseEnvelope. */

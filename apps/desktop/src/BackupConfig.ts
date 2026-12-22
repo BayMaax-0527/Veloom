@@ -262,17 +262,42 @@ export function restoreConfig(
       checkBinding(
         item,
         old,
-        ["email", "username", "imapHost", "imapPort", "imapTls", "smtpHost", "smtpPort", "smtpTls"],
+        [
+          "email",
+          "username",
+          "imapHost",
+          "imapPort",
+          "imapTls",
+          "smtpHost",
+          "smtpPort",
+          "smtpTls",
+          "oauthProvider",
+          "oauthClientId",
+        ],
         "邮箱"
       );
+      const isOAuth = item.authType === "xoauth2";
+      const restoredAccess =
+        typeof old?.encryptedOauthAccessToken === "string" ? old.encryptedOauthAccessToken : "";
+      const restoredRefresh =
+        typeof old?.encryptedOauthRefreshToken === "string" ? old.encryptedOauthRefreshToken : "";
+      const needsReauth = isOAuth && !restoredAccess && !restoredRefresh;
       return {
         ...item,
         encryptedPassword: old?.encryptedPassword ?? "",
-        ...(old?.encryptedOauthAccessToken
-          ? { encryptedOauthAccessToken: old.encryptedOauthAccessToken }
+        ...(restoredAccess
+          ? { encryptedOauthAccessToken: restoredAccess }
           : Object.hasOwn(item, "encryptedOauthAccessToken")
             ? { encryptedOauthAccessToken: "" }
             : {}),
+        ...(restoredRefresh
+          ? { encryptedOauthRefreshToken: restoredRefresh }
+          : Object.hasOwn(item, "encryptedOauthRefreshToken")
+            ? { encryptedOauthRefreshToken: "" }
+            : {}),
+        ...(needsReauth
+          ? { oauthNeedsReauth: true, lastError: "已在新设备恢复邮箱配置，请重新通过浏览器登录授权" }
+          : {}),
       };
     });
   } else if (name === "calendar-feeds.json") {

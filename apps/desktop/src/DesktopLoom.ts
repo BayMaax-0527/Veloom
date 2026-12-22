@@ -524,6 +524,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     await this.client.call("recordExportOrigin", digest);
     retainExportOrigin(this.exportOrigins, digest);
   };
+  recordExportOrigin = (digest: string) => this.recordOrigin(digest);
   async planWork(input: import("../../../packages/shared/src/LoomPlanWork.js").PlanWorkRequest) {
     this.requireArchive();
     const { desktopPlanWork } = await import("./CorePlanHost.js");

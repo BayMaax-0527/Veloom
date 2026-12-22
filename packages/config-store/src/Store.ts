@@ -22,6 +22,7 @@ import {
   listMailAccountsOp,
   updateCalendarFeedStatusOp,
   updateMailAccountStatusOp,
+  updateMailOAuthTokensOp,
   upsertCalendarFeedOp,
   upsertMailAccountOp,
   type StoreConnectorsContext,
@@ -410,9 +411,30 @@ export class ConfigStore {
     return upsertMailAccountOp(this.connectorsContext(), input);
   }
 
+  updateMailOAuthTokens(
+    id: string,
+    patch: {
+      oauthAccessToken?: string | null;
+      oauthRefreshToken?: string | null;
+      oauthExpiresAt?: string | null;
+      oauthScopes?: string[];
+      oauthNeedsReauth?: boolean;
+      capabilities?: MailAccountConfig["capabilities"];
+      lastError?: string | null;
+    }
+  ): Promise<MailAccountConfig | null> {
+    return updateMailOAuthTokensOp(this.connectorsContext(), id, patch);
+  }
+
   updateMailAccountStatus(
     id: string,
-    patch: { lastSyncAt?: string | null; lastError?: string | null; enabled?: boolean }
+    patch: {
+      lastSyncAt?: string | null;
+      lastError?: string | null;
+      enabled?: boolean;
+      capabilities?: MailAccountConfig["capabilities"];
+      oauthNeedsReauth?: boolean;
+    }
   ): Promise<void> {
     return updateMailAccountStatusOp(this.connectorsContext(), id, patch);
   }
@@ -431,7 +453,13 @@ export class ConfigStore {
 
   updateCalendarFeedStatus(
     id: string,
-    patch: { lastSyncAt?: string | null; lastError?: string | null }
+    patch: {
+      lastSyncAt?: string | null;
+      lastError?: string | null;
+      calendarIdentifier?: string;
+      sourceTitle?: string;
+      allowsWrite?: boolean;
+    }
   ): Promise<void> {
     return updateCalendarFeedStatusOp(this.connectorsContext(), id, patch);
   }

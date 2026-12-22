@@ -35,6 +35,7 @@ import {
   execFileAsync,
   naturalFileCollator,
 } from "./MainRuntimeEnv.js";
+import { MailOAuthCredentialManager } from "./MailOAuth.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import type { PluginAuthWindowManager } from "./PluginAuthWindow.js";
@@ -146,6 +147,7 @@ export interface MainRuntime {
   readonly activeTurns: Map<string, AbortController>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
+  readonly mailOAuth: MailOAuthCredentialManager;
   readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
   readonly pendingElicitations: Map<
     string,
@@ -219,6 +221,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     activeTurns: new Map<string, AbortController>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
+    mailOAuth: undefined as unknown as MailOAuthCredentialManager,
     pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
     pendingElicitations: new Map<
       string,
@@ -260,6 +263,14 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     extensionConnections: new AbortController(),
     cachedPreferences: DEFAULT_APP_PREFERENCES,
   };
+  (rt as { mailOAuth: MailOAuthCredentialManager }).mailOAuth = new MailOAuthCredentialManager(
+    {
+      listMailAccountsWithSecrets: () => rt.configStore.listMailAccountsWithSecrets(),
+      upsertMailAccount: (input) => rt.configStore.upsertMailAccount(input),
+      updateMailOAuthTokens: (id, patch) => rt.configStore.updateMailOAuthTokens(id, patch),
+    },
+    electronFetch
+  );
   (rt as { terminalManager: TerminalSessionManager }).terminalManager = new TerminalSessionManager(
     (event) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:terminal:event", event);

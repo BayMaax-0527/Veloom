@@ -74,6 +74,11 @@ export interface VeloomInvokeContractMap {
   "veloom:settings:setPreferences": FnContract<VeloomApi["settings"]["setPreferences"]>;
   "veloom:ext:openPluginAuthWindow": FnContract<VeloomApi["extensions"]["openPluginAuthWindow"]>;
   "veloom:ext:importLocalCliTokenToMcp": FnContract<VeloomApi["extensions"]["importLocalCliTokenToMcp"]>;
+  "veloom:ext:startMailOAuthLogin": FnContract<VeloomApi["extensions"]["startMailOAuthLogin"]>;
+  "veloom:ext:revokeMailOAuth": FnContract<VeloomApi["extensions"]["revokeMailOAuth"]>;
+  "veloom:ext:probePluginSettingOptions": FnContract<VeloomApi["extensions"]["probePluginSettingOptions"]>;
+  "veloom:ext:listMacCalendars": FnContract<VeloomApi["extensions"]["listMacCalendars"]>;
+  "veloom:ext:exportCalendarIcs": FnContract<VeloomApi["extensions"]["exportCalendarIcs"]>;
 
   // Schedules, QuickInbox & Speech
   "veloom:schedules:list": FnContract<VeloomApi["schedules"]["list"]>;

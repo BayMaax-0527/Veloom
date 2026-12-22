@@ -10,11 +10,37 @@
   },
   "settingsSchema": [
     {
+      "key": "selectedGroups",
+      "label": "已选群聊（最多 10 个，支持手动填 ID）",
+      "kind": "multi_select",
+      "maxSelections": 10,
+      "manualEntryFallback": true,
+      "placeholder": "搜索群名称或手动填写企业微信群 ID",
+      "description": "受已装 wecom-cli 版本与机器人范围限制，若列表探测不可用请使用下方手动填写 ID；新增群默认未开启采集，需在「Loomi → 视野」核实勾选。",
+      "optionProbe": {
+        "argsTemplate": [
+          "chat",
+          "list",
+          "--cursor",
+          "{{cursor}}",
+          "--format",
+          "json"
+        ],
+        "itemsPath": "items|chats|group_chat_list",
+        "valuePath": "chat_id|chatid|id",
+        "labelPath": "name|title",
+        "subtitlePath": "owner|notice",
+        "cursorPath": "next_cursor|cursor",
+        "cursorArg": "--cursor",
+        "timeoutMs": 8000
+      }
+    },
+    {
       "key": "defaultChatId",
-      "label": "群聊 ID（可选）",
+      "label": "兼容单群 ID（可选）",
       "kind": "text",
       "placeholder": "企业微信群 ID",
-      "description": "填写群 ID 不会开启采集。要让脉络读取这个群，请在「Loomi → 视野」中检查并勾选对应来源。"
+      "description": "未配置上方多选群列表时的兼容项。填写群 ID 不会开启采集，需在「Loomi → 视野」中检查并勾选。"
     }
   ],
   "cli": {
@@ -90,6 +116,8 @@
       "requiredSettings": [
         "defaultChatId"
       ],
+      "multiSettingKey": "selectedGroups",
+      "multiTargetSettingKey": "defaultChatId",
       "argsTemplate": [
         "chat",
         "messages",

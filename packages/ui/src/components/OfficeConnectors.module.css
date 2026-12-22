@@ -1,0 +1,160 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .titleGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .intro {
+    margin: 0;
+    font-size: var(--vl-text-sm);
+    color: var(--vl-muted);
+    line-height: 1.5;
+  }
+
+  .hint {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+
+  .form {
+    gap: 12px;
+  }
+
+  .inlineRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .portInput {
+    width: 80px;
+    flex: none;
+  }
+
+  .oauthBanner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border-radius: var(--vl-radius-md);
+    background: var(--vl-subtle);
+  }
+
+  .oauthBannerRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .oauthCopy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .oauthCopy strong {
+    font-size: var(--vl-text-sm);
+    color: var(--vl-ink);
+  }
+
+  .oauthCopy span {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+
+  .checkboxRow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    cursor: pointer;
+  }
+
+  .advancedDetails {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .advancedDetails summary {
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .advancedBody {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .footerRow {
+    justify-content: space-between;
+  }
+
+  .listStack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .itemHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mutedMeta {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .errorText {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-danger);
+    line-height: 1.45;
+  }
+
+  .warnText {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-warn);
+    line-height: 1.45;
+  }
+
+  .statusIcon {
+    vertical-align: middle;
+    margin-right: 4px;
+  }
+
+  .capRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .macCalPickerBox {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .macCalSelect {
+    flex: 1;
+    min-width: 0;
+  }
+}

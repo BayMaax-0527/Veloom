@@ -66,6 +66,11 @@ export function checkAccount(a: Account, b: Binding) {
 
 export function mailRoute(a: Account, b: Binding) {
   checkAccount(a, b);
+  check(!a.oauthNeedsReauth, "邮箱 OAuth 授权已失效，请重新登录后再发信");
+  check(
+    a.capabilities?.smtp !== false,
+    a.capabilities?.smtpRestrictedReason || "当前邮箱发信权限受限，仅支持只读"
+  );
   check(
     b.category === "mail" &&
       a.smtpHost &&
