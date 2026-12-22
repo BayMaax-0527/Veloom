@@ -17,6 +17,7 @@ import {
   type DeliveryAccess,
 } from "./CoreDelivery.js";
 import { mailCoverage } from "./ActionMailCoverage.js";
+import { ensureFreshMailAccount } from "./MailOAuth.js";
 import { ActionDelegations } from "./ActionDelegations.js";
 import { mandateMail } from "@veloom/context-loom/lite/ActionDelegationReview";
 import { mandateFile } from "@veloom/context-loom/lite/ActionDelegationFile";
@@ -123,7 +124,8 @@ export class ActionDelivery extends DesktopDelivery {
           return fileRoute(deliveryFileContext(scope, binding), ref);
         }
         const { sender } = mandateMail(db, scope.auth, domain, grant.from);
-        const account = remote(await rt.configStore.listMailAccountsWithSecrets(), scope, sender);
+        const rawAccount = remote(await rt.configStore.listMailAccountsWithSecrets(), scope, sender);
+        const account = await ensureFreshMailAccount(rt, rawAccount);
         check(account.email.toLowerCase() === grant.from.toLowerCase(), "发件地址与授权账号不符");
         return mailRoute(account, sender);
       },

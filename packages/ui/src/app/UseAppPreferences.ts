@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
+import {
+  isSupportedLocalePreference,
+  resolveLocalePreference,
+  setActiveLocale,
+} from "@veloom/shared/I18n.js";
 import {
   normalizeLoomiAppearance,
   type AppPreferences,
@@ -15,15 +19,26 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
   const veloom = useVeloomClient();
 
   const [preferences, setPreferences] = useState<AppPreferences>(() => {
+    let next = DEFAULT_PREFERENCES;
     try {
-      const saved = window.localStorage.getItem("veloom:theme");
-      if (saved === "dark" || saved === "light" || saved === "system") {
-        return { ...DEFAULT_PREFERENCES, theme: saved };
+      const savedTheme = window.localStorage.getItem("veloom:theme");
+      if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "system") {
+        next = { ...next, theme: savedTheme };
+      }
+      const savedLocale = window.localStorage.getItem("veloom:locale");
+      if (isSupportedLocalePreference(savedLocale)) {
+        next = { ...next, locale: savedLocale };
       }
     } catch {
       // ignore storage errors
     }
-    return DEFAULT_PREFERENCES;
+    const resolved = resolveLocalePreference(
+      next.locale,
+      typeof navigator !== "undefined" ? navigator.language : "zh-CN"
+    );
+    setActiveLocale(resolved);
+    syncDocumentLocale(resolved);
+    return next;
   });
 
   const [systemTheme, setSystemTheme] = useState<"light" | "dark">(() =>
@@ -67,6 +82,13 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
     );
     setActiveLocale(resolved);
     syncDocumentLocale(resolved);
+    try {
+      if (isSupportedLocalePreference(preferences.locale)) {
+        window.localStorage.setItem("veloom:locale", preferences.locale);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, [preferences.locale]);
 
   useEffect(() => {

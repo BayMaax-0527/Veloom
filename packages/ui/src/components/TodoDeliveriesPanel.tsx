@@ -39,7 +39,7 @@ const FILTER_LABELS: Record<DeliveryFilter, string> = {
 const DELIVERY_STATUS_TEXT: Record<DeliveryStatus, string> = {
   authorized: "已授权，等待执行",
   attempting: "正在提交执行",
-  accepted: "发信服务器已接受，待核验",
+  accepted: "已受理，待核验",
   verified: "已核验完成",
   unknown: "结果待核实",
   rejected: "未获接受",

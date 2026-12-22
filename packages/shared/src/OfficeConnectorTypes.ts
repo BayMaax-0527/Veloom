@@ -109,10 +109,25 @@ export interface MailOAuthLoginResult {
 
 type MailConnectionSettings = Pick<
   MailAccountConfig,
-  "email" | "username" | "imapHost" | "imapPort" | "imapTls" | "smtpHost" | "smtpPort" | "smtpTls"
+  | "email"
+  | "username"
+  | "imapHost"
+  | "imapPort"
+  | "imapTls"
+  | "smtpHost"
+  | "smtpPort"
+  | "smtpTls"
+  | "authType"
+  | "oauthProvider"
+  | "oauthClientId"
 >;
 
-export function normalizeMailConnection(input: MailConnectionSettings): MailConnectionSettings {
+export function normalizeMailConnection(
+  input: MailConnectionSettings
+): Pick<
+  MailAccountConfig,
+  "email" | "username" | "imapHost" | "imapPort" | "imapTls" | "smtpHost" | "smtpPort" | "smtpTls"
+> {
   const email = input.email.trim();
   return {
     email,
@@ -130,7 +145,24 @@ export function hasSameMailCredentialBinding(
   saved: MailConnectionSettings,
   input: MailConnectionSettings
 ): boolean {
-  return JSON.stringify(normalizeMailConnection(saved)) === JSON.stringify(normalizeMailConnection(input));
+  const sameNet =
+    JSON.stringify(normalizeMailConnection(saved)) === JSON.stringify(normalizeMailConnection(input));
+  if (!sameNet) return false;
+  const savedAuth = saved.authType ?? "password";
+  const inputAuth = input.authType ?? savedAuth;
+  if (savedAuth !== inputAuth) return false;
+  if (savedAuth === "xoauth2") {
+    if (input.oauthProvider !== undefined && (saved.oauthProvider ?? "") !== (input.oauthProvider ?? "")) {
+      return false;
+    }
+    if (
+      input.oauthClientId !== undefined &&
+      (saved.oauthClientId ?? "").trim() !== (input.oauthClientId ?? "").trim()
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function canDispatchMail(account: MailAccountConfig): boolean {
@@ -192,6 +224,8 @@ export interface CalendarFeedConfig {
   calendarIdentifier?: string;
   /** Account/source group label on macOS EventKit (e.g. iCloud, Exchange, On My Mac). */
   sourceTitle?: string;
+  /** Immutable macOS EventKit sourceIdentifier when bound on macOS (B2-04). */
+  sourceIdentifier?: string;
   /** Whether the selected macOS calendar supports writing events. */
   allowsWrite?: boolean;
   enabled: boolean;
@@ -208,6 +242,7 @@ export interface CalendarFeedUpsertInput {
   location: string;
   calendarIdentifier?: string;
   sourceTitle?: string;
+  sourceIdentifier?: string;
   allowsWrite?: boolean;
   enabled: boolean;
   domainScope?: "work" | "personal";
@@ -219,6 +254,7 @@ export interface CalendarFeedTestResult {
   sampleTitles?: string[];
   migratedCalendarIdentifier?: string;
   sourceTitle?: string;
+  sourceIdentifier?: string;
   allowsWrite?: boolean;
   error?: string;
 }

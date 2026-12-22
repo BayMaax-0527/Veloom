@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type {
   FileEntry,
   LoomActionItem,
@@ -277,7 +278,7 @@ export function buildWelcomeLaunchpadCards(params: {
           sourceLabel:
             (run.status === "failed" ? "失败记录" : "定时产出") +
             " · " +
-            new Date(run.finishedAt ?? run.startedAt).toLocaleString("zh-CN", {
+            formatLocaleDateTime(new Date(run.finishedAt ?? run.startedAt), {
               month: "numeric",
               day: "numeric",
               hour: "2-digit",

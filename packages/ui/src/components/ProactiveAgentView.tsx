@@ -1,5 +1,4 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig, type LoomiAppearancePatch } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
 import type { ComputerUseMonitorSnapshot } from "@veloom/shared/ComputerUseTypes";
 import type {
   ElicitationDecisionPayload,
@@ -72,7 +71,7 @@ export interface LoomiProps {
   scopeRequest?: number;
   installedPlugins?: readonly InstalledPluginEntry[];
   onOpenPluginDetail?: (itemKey: string) => void;
-  onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins"): void;
+  onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins" | "webSearch"): void;
   onRun(): Promise<void>;
   onRefresh(): Promise<unknown>;
 }
@@ -104,6 +103,7 @@ function Timeline({
   onExportTurn: (turn: LiteTurn) => void;
   onExportBrief: (turn: LiteTurn) => void;
 }) {
+  const { locale, t } = useT();
   const client = useVeloomClient();
   const core = client.loom2.core;
   const host = useRef<HTMLDivElement>(null);
@@ -127,7 +127,7 @@ function Timeline({
     executions.push({
       requestId: pendingChat.requestId,
       origin: "main",
-      label: "正在提交请求",
+      label: t("loomi.submitting"),
       startedAt: pendingChat.createdAt,
       sequence: 0,
     });
@@ -221,7 +221,7 @@ function Timeline({
       tabIndex={-1}
       className={styles.scroll}
       role="log"
-      aria-label={`${loomiName} 对话`}
+      aria-label={t("loomi.chatAria", { loomiName })}
       onScroll={(e) => {
         const el = e.currentTarget;
         pinned.current = !isHistorical && el.scrollHeight - el.scrollTop - el.clientHeight < 56;
@@ -239,7 +239,7 @@ function Timeline({
               agent.loadMore();
             }}
           >
-            {agent.canLoad ? "查看更早的动态" : "可通过提问回查更早的内容"}
+            {agent.canLoad ? t("loomi.loadEarlier") : t("loomi.askEarlier")}
           </Button>
         )}
 
@@ -258,8 +258,8 @@ function Timeline({
               data-unread={turn.unread ? turn.id : undefined}
               className={turn.role === "user" ? styles.user : styles.turn}
             >
-              {showTime && <time className={styles.stamp}>{stamp(turn.createdAt)}</time>}
-              {turn.domain === "personal" && <small className={styles.meta}>个人</small>}
+              {showTime && <time className={styles.stamp}>{stamp(turn.createdAt, locale)}</time>}
+              {turn.domain === "personal" && <small className={styles.meta}>{t("common.personal")}</small>}
               {turn.text &&
                 (turn.role === "user" ? (
                   <div
@@ -267,7 +267,7 @@ function Timeline({
                     data-quotable-source="loomi_turn"
                     data-quote-id={turn.id}
                     data-quote-domain={turn.domain}
-                    data-quote-title="我的消息"
+                    data-quote-title={t("loomi.myMessage")}
                     data-quote-version={turnQuoteVersion}
                   >
                     {turn.text}
@@ -325,9 +325,11 @@ function Timeline({
         {showPending && (
           <article className={styles.user} data-optimistic="true">
             {(!turns.length || pendingChat.createdAt - turns[turns.length - 1]!.createdAt >= 15 * 60000) && (
-              <time className={styles.stamp}>{stamp(pendingChat.createdAt)}</time>
+              <time className={styles.stamp}>{stamp(pendingChat.createdAt, locale)}</time>
             )}
-            {pendingChat.domain === "personal" && <small className={styles.meta}>个人</small>}
+            {pendingChat.domain === "personal" && (
+              <small className={styles.meta}>{t("common.personal")}</small>
+            )}
             <div className={styles.bubble}>{pendingChat.text}</div>
             {!!pendingChat.attachments?.length && (
               <small className={styles.meta}>{pendingChat.attachments.map((a) => a.name).join(" · ")}</small>
@@ -358,7 +360,13 @@ function Timeline({
               <LoomiThinkingBubble
                 appearance={appearance}
                 activityLabel={liveActivityLabel}
-                origin={execution.origin === "popup" ? "小窗" : executions.length > 1 ? "主窗" : undefined}
+                origin={
+                  execution.origin === "popup"
+                    ? t("loomi.originPopup")
+                    : executions.length > 1
+                      ? t("loomi.originMain")
+                      : undefined
+                }
                 onStop={() => agent.stop(execution.requestId)}
               />
               {permRequest && respondPermission && (
@@ -466,6 +474,7 @@ function rememberVisit() {
 }
 
 function FirstHint() {
+  const { t } = useT();
   // Keep the initial decision for this visit, including React's StrictMode effect replay.
   const [show] = useState(firstVisit);
   useEffect(() => {
@@ -479,11 +488,11 @@ function FirstHint() {
     visible();
     return () => document.removeEventListener("visibilitychange", visible);
   }, [show]);
-  return show ? <p>启用后，直接告诉我跟进什么、何时汇报。</p> : null;
+  return show ? <p>{t("loomi.firstHint")}</p> : null;
 }
 
 export function ProactiveAgentView(props: LoomiProps) {
-  const { locale, t: translate } = useT();
+  const { t } = useT();
   const { agent, snapshot, running, onRun, onRefresh, onSettings, loomiAppearance, loadError } = props;
   const client = useVeloomClient();
   const { view } = agent;
@@ -668,13 +677,13 @@ export function ProactiveAgentView(props: LoomiProps) {
                 : onSettings("sources")
             }
           >
-            {agent.error || loadError ? "刷新" : "查看视野"}
+            {agent.error || loadError ? t("loomi.refresh") : t("loomi.viewScope")}
           </Button>
         </div>
       )}
       {!view ? (
         <div role="status" className={styles.empty}>
-          {agent.error ? "暂时无法查看对话" : "正在读取…"}
+          {agent.error ? t("loomi.unavailable") : t("loomi.loading")}
         </div>
       ) : view.turns.length || agent.pendingChat || view.executions?.length ? (
         <Timeline
@@ -713,29 +722,19 @@ export function ProactiveAgentView(props: LoomiProps) {
               disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
-              {enabled
-                ? locale === "en-US"
-                  ? "Choose authorized sources"
-                  : "选择读取范围"
-                : locale === "en-US"
-                  ? `Enable ${loomiName}`
-                  : `启用 ${loomiName}`}
+              {enabled ? t("loomi.chooseSources") : t("loomi.enableAction", { loomiName })}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (
             <Button variant="secondary" size="sm" disabled={changing} onClick={() => void update()}>
               <RefreshCw size={13} />
-              {locale === "en-US" ? "Organize authorized sources now" : "立即整理现有来源"}
+              {t("loomi.organizeNow")}
             </Button>
           )}
           {snapshot && enabled && !busy && (
-            <div
-              className={styles.starters}
-              role="group"
-              aria-label={locale === "en-US" ? "Quick prompt examples" : "快捷指令示例"}
-            >
+            <div className={styles.starters} role="group" aria-label={t("loomi.startersAria")}>
               {EMPTY_STARTER_KEYS.map((starterKey) => {
-                const prompt = translate(starterKey);
+                const prompt = t(starterKey);
                 return (
                   <button
                     key={starterKey}
@@ -765,6 +764,7 @@ export function ProactiveAgentView(props: LoomiProps) {
         readsRecords={snapshot?.options.selection.captures}
         models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
+        onOpenWebSearchSettings={() => onSettings("webSearch")}
       />
       <LoomiExportDialog
         scope={exportTarget?.scope ?? null}

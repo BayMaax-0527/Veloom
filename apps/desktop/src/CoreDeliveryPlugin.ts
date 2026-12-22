@@ -18,6 +18,7 @@ import {
   safeConnectorCustomEnv,
   stdio,
 } from "./CoreConnectorProcess.js";
+import { verifyCliDispatchIdentity } from "./CoreConnectorCli.js";
 import { field, pathValue, payload } from "./CoreConnectorRows.js";
 import { ConnectorIssue, ensure, json, Session } from "./CoreConnectorSession.js";
 import { validateMcp, verifyMcpToken } from "./CoreConnectorMcp.js";
@@ -33,11 +34,14 @@ const SHELL_CONTROL_CHARS = /[\0\r\n]/;
 
 export interface CliDispatchRequest {
   plugin: PluginManifest;
+  trustedSpec?: PluginDispatchActionSpec;
   actionName: string;
   params: Record<string, string | number | boolean>;
   dataDir: string;
   draftText?: string;
   customVars?: Record<string, string>;
+  expectedAccount?: string;
+  expectedFingerprint?: string;
 }
 
 export interface McpDispatchRequest {
@@ -46,16 +50,40 @@ export interface McpDispatchRequest {
   arguments: Record<string, unknown>;
 }
 
-export function cliDispatchRoute(plugin: PluginManifest, actionName: string): string {
-  const spec = plugin.dispatchActions?.find((a) => a.actionName === actionName);
-  check(plugin.enabled && plugin.cli?.command && spec, "目标 CLI 插件未启用或未声明该外发动作");
+export function cliDispatchRoute(
+  plugin: PluginManifest,
+  actionName: string,
+  options?: {
+    trustedSpec?: PluginDispatchActionSpec;
+    params?: Record<string, string | number | boolean>;
+    draftText?: string;
+    account?: string;
+    actorFingerprint?: string;
+    identityKind?: string;
+  }
+): string {
+  const spec = options?.trustedSpec ?? plugin.dispatchActions?.find((a) => a.actionName === actionName);
+  check(
+    plugin.enabled && plugin.cli?.command && spec && spec.actionName === actionName,
+    "目标 CLI 插件未启用或未声明该外发动作"
+  );
+  if (options?.params) {
+    // Validate required params and template placeholders BEFORE confirmation
+    validateAndRenderDispatchArgv(spec, options.params, plugin.settings ?? {}, options.draftText);
+  }
+  const chatId = typeof options?.params?.chatId === "string" ? options.params.chatId : "";
   return hash(
     "cli-route",
     plugin.id,
     plugin.cli.command,
     spec.actionName,
     spec.argsTemplate,
-    spec.receiptPath ?? ""
+    spec.receiptPath ?? "",
+    options?.account ?? "",
+    options?.actorFingerprint ?? "",
+    chatId,
+    options?.identityKind ?? "",
+    options?.params ?? {}
   );
 }
 
@@ -174,8 +202,11 @@ export async function submitCliPluginDispatch(
 ): Promise<Outcome> {
   signal.throwIfAborted();
   check(req.plugin.enabled && req.plugin.cli?.command, "目标 CLI 插件未启用或未配置可执行程序");
-  const spec = req.plugin.dispatchActions?.find((a) => a.actionName === req.actionName);
-  check(spec, `插件「${req.plugin.name}」未声明名为「${req.actionName}」的外发动作`);
+  const spec = req.trustedSpec ?? req.plugin.dispatchActions?.find((a) => a.actionName === req.actionName);
+  check(
+    spec && spec.actionName === req.actionName,
+    `插件「${req.plugin.name}」未声明名为「${req.actionName}」的外发动作`
+  );
   const settings = req.plugin.settings ?? {};
   const argv = validateAndRenderDispatchArgv(spec, req.params, settings, req.draftText);
 
@@ -199,6 +230,26 @@ export async function submitCliPluginDispatch(
   let dispatched = false;
   const session = new Session(signal, undefined, false);
   try {
+    if (req.plugin.cli.authProbe?.authenticatedPath && req.plugin.cli.authProbe.statusArgs?.length) {
+      const requestedProfile =
+        typeof req.params.profile === "string" && req.params.profile.trim()
+          ? req.params.profile.trim()
+          : undefined;
+      const actor = await verifyCliDispatchIdentity({
+        commandBase: basename(req.plugin.cli.command),
+        proc,
+        probe: req.plugin.cli.authProbe,
+        settings,
+        profile: requestedProfile,
+        session,
+      });
+      if (req.expectedAccount) {
+        ensure(actor.account === req.expectedAccount, "插件当前登录账号与审阅授权账号不符");
+      }
+      if (req.expectedFingerprint) {
+        ensure(actor.fingerprint === req.expectedFingerprint, "插件账号指纹已变化，已停止外发");
+      }
+    }
     await permit();
     signal.throwIfAborted();
     dispatched = true;

@@ -84,6 +84,7 @@ const VIEWPORT_WIDTH = 1280;
 const VIEWPORT_HEIGHT = 800;
 const scenes = [
   "shell_chat",
+  "shell_chat_en",
   "timeline_right",
   "surface",
   "settings_general",
@@ -94,7 +95,9 @@ const scenes = [
   "onboarding_step1",
   "onboarding_step1_en",
   "onboarding_step2",
+  "onboarding_step2_en",
   "onboarding_step3",
+  "onboarding_step3_en",
 ];
 const themes = ["light", "dark"];
 
@@ -224,11 +227,16 @@ function comparePngBuffers(actualImg, refPath) {
 
   if (assertLayout) {
     for (const theme of themes) {
-      const heights = ["onboarding_step1", "onboarding_step2", "onboarding_step3"]
-        .map((s) => metrics.scenes[s]?.[theme]?.probes?.[".vl-onboarding-modal"]?.height)
-        .filter((h) => typeof h === "number");
-      if (heights.length === 3 && Math.max(...heights) - Math.min(...heights) > 1) {
-        failures.push(\`[onboarding/\${theme}] modal height drifted across steps: \${heights.join(", ")}\`);
+      for (const group of [
+        ["onboarding_step1", "onboarding_step2", "onboarding_step3"],
+        ["onboarding_step1_en", "onboarding_step2_en", "onboarding_step3_en"],
+      ]) {
+        const heights = group
+          .map((s) => metrics.scenes[s]?.[theme]?.probes?.[".vl-onboarding-modal"]?.height)
+          .filter((h) => typeof h === "number");
+        if (heights.length === 3 && Math.max(...heights) - Math.min(...heights) > 1) {
+          failures.push(\`[\${group[0]}/\${theme}] modal height drifted across steps: \${heights.join(", ")}\`);
+        }
       }
     }
   }

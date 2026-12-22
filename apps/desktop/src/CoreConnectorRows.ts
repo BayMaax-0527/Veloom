@@ -406,17 +406,32 @@ async function original(
   const canAttachChatDispatch = Boolean(
     cap.chatDispatch && chatTarget && matchesSafePattern(cap.chatDispatch.chatIdPattern, chatTarget)
   );
+  const originSnippet = clean[2].replace(/\s+/g, " ").trim().slice(0, 120);
   const dispatch: Original["dispatch"] = canAttachChatDispatch
     ? {
         pluginId: cap.chatDispatch!.pluginId,
         actionName: cap.chatDispatch!.actionName,
-        targetLabel: clean[0] || binding.label,
+        targetLabel: cap.chatDispatch!.groupName || clean[0] || binding.label,
+        ...(cap.chatDispatch!.groupName ? { groupName: cap.chatDispatch!.groupName } : {}),
+        ...(cap.chatDispatch!.identityKind ? { identityKind: cap.chatDispatch!.identityKind } : {}),
+        ...(originSnippet ? { originSnippet } : {}),
         params: {
           chatId: chatTarget,
           ...(cap.chatDispatch!.profile ? { profile: cap.chatDispatch!.profile } : {}),
         },
       }
-    : undefined;
+    : cap.taskDispatch && row.taskState
+      ? {
+          pluginId: cap.taskDispatch.pluginId,
+          actionName: cap.taskDispatch.actionName,
+          targetLabel: clean[0] || binding.label,
+          params: {
+            ...(cap.taskDispatch.profile ? { profile: cap.taskDispatch.profile } : {}),
+            ...(row.taskState.assignee ? { assignee: row.taskState.assignee } : {}),
+            ...(row.taskState.deadline ? { dueAt: row.taskState.deadline } : {}),
+          },
+        }
+      : undefined;
   return {
     ...(row.taskState ? { taskState: row.taskState } : {}),
     ...(row.audience ? { audience: row.audience } : {}),

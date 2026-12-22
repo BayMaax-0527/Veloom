@@ -1,4 +1,5 @@
 import type { LoomiIconStyle, LoomiMouthStyle, LoomiPaletteId, LoomiSpeciesId } from "@veloom/shared";
+import type { VeloomLocale } from "@veloom/shared/I18n.js";
 
 export interface LoomiSpeciesMeta {
   id: LoomiSpeciesId;
@@ -18,16 +19,19 @@ export interface LoomiSpeciesMeta {
 export interface LoomiPaletteMeta {
   id: LoomiPaletteId;
   label: string;
+  enLabel: string;
 }
 
 export interface LoomiMouthMeta {
   id: LoomiMouthStyle;
   label: string;
+  enLabel: string;
 }
 
 export interface LoomiIconStyleMeta {
   id: LoomiIconStyle;
   label: string;
+  enLabel: string;
 }
 
 export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
@@ -125,23 +129,35 @@ export const LOOMI_SPECIES_CATALOG: ReadonlyArray<LoomiSpeciesMeta> = [
 ];
 
 export const LOOMI_PALETTE_CATALOG: ReadonlyArray<LoomiPaletteMeta> = [
-  { id: "sky", label: "晴空蓝" },
-  { id: "mint", label: "薄荷露" },
-  { id: "iris", label: "星云紫" },
-  { id: "peach", label: "暖云桃" },
+  { id: "sky", label: "晴空蓝", enLabel: "Sky Blue" },
+  { id: "mint", label: "薄荷露", enLabel: "Mint Dew" },
+  { id: "iris", label: "星云紫", enLabel: "Nebula Iris" },
+  { id: "peach", label: "暖云桃", enLabel: "Warm Peach" },
 ];
 
 export const LOOMI_MOUTH_CATALOG: ReadonlyArray<LoomiMouthMeta> = [
-  { id: "smile", label: "轻盈浅笑" },
-  { id: "cat", label: "精致小嘴" },
-  { id: "none", label: "极简无嘴" },
+  { id: "smile", label: "轻盈浅笑", enLabel: "Smile" },
+  { id: "cat", label: "精致小嘴", enLabel: "Cat" },
+  { id: "none", label: "极简无嘴", enLabel: "Minimal" },
 ];
 
 export const LOOMI_ICON_STYLE_CATALOG: ReadonlyArray<LoomiIconStyleMeta> = [
-  { id: "eyes", label: "极简双眸" },
-  { id: "smile", label: "浅弧微弯" },
-  { id: "clean", label: "纯净剪影" },
+  { id: "eyes", label: "极简双眸", enLabel: "Eyes" },
+  { id: "smile", label: "浅弧微弯", enLabel: "Smile" },
+  { id: "clean", label: "纯净剪影", enLabel: "Clean" },
 ];
+
+export function getLoomiSpeciesLabel(meta: LoomiSpeciesMeta, locale: VeloomLocale): string {
+  return locale === "en-US" ? meta.enName : meta.name;
+}
+
+export function getLoomiPaletteLabel(meta: LoomiPaletteMeta, locale: VeloomLocale): string {
+  return locale === "en-US" ? meta.enLabel : meta.label;
+}
+
+export function getLoomiMouthLabel(meta: LoomiMouthMeta, locale: VeloomLocale): string {
+  return locale === "en-US" ? meta.enLabel : meta.label;
+}
 
 const SPECIES_BY_ID = new Map<LoomiSpeciesId, LoomiSpeciesMeta>(
   LOOMI_SPECIES_CATALOG.map((item) => [item.id, item])

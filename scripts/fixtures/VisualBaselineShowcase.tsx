@@ -4,6 +4,7 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, CheckCircle2, Settings, Sparkles } from "lucide-react";
 import { setActiveLocale } from "../../packages/shared/src/I18n.js";
+import { useT } from "../../packages/ui/src/app/UseLocale.js";
 import "../../packages/ui/src/styles/Theme.css";
 import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
@@ -37,9 +38,12 @@ import {
   sampleSession,
   showcaseClient,
   welcomeCards,
+  welcomeCardsEn,
 } from "./VisualBaselineMockData.js";
 
 function SceneShellAndChat() {
+  const { locale, t } = useT();
+  const isEn = locale === "en-US";
   return (
     <div
       className="vl-shell"
@@ -53,7 +57,7 @@ function SceneShellAndChat() {
         canGoBack={false}
         canGoForward={false}
         activeProject={sampleProject}
-        activeSession={sampleSession}
+        activeSession={isEn ? { ...sampleSession, title: "Visual System Token Refactor" } : sampleSession}
         activeSessionId={sampleSession.id}
         messageCount={4}
         spaceCategory="all"
@@ -73,15 +77,15 @@ function SceneShellAndChat() {
         <aside className="vl-unified-sidebar" style={{ width: 248, flexShrink: 0 }}>
           <div className="vl-sidebar-nav">
             <button type="button" className="vl-sidebar-nav-item active">
-              <span className="vl-sidebar-nav-label">对话</span>
+              <span className="vl-sidebar-nav-label">{t("nav.chat")}</span>
               <span className="vl-sidebar-nav-badge">3</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
               <LoomiNavIcon size={16} strokeWidth={1.75} />
-              <span className="vl-sidebar-nav-label">Loomi</span>
+              <span className="vl-sidebar-nav-label">{t("nav.loom")}</span>
             </button>
             <button type="button" className="vl-sidebar-nav-item">
-              <span className="vl-sidebar-nav-label">定时任务</span>
+              <span className="vl-sidebar-nav-label">{t("nav.schedules")}</span>
             </button>
           </div>
           <div className="vl-project-folder-row">
@@ -89,16 +93,18 @@ function SceneShellAndChat() {
           </div>
           <div className="vl-session-row active">
             <button type="button" className="vl-session-open">
-              前端视觉规范统一重构
+              {isEn ? "Visual System Token Refactor" : "前端视觉规范统一重构"}
             </button>
           </div>
           <div className="vl-session-row">
             <button type="button" className="vl-session-open">
-              暗色主题对比度审查记录
+              {isEn ? "Dark Theme Contrast Audit" : "暗色主题对比度审查记录"}
             </button>
           </div>
           <div className="vl-sidebar-footer" style={{ marginTop: "auto" }}>
-            <span className="vl-sidebar-footer-name">本地工作区 · Veloom Desktop</span>
+            <span className="vl-sidebar-footer-name">
+              {isEn ? "Local Workspace · Veloom Desktop" : "本地工作区 · Veloom Desktop"}
+            </span>
           </div>
         </aside>
         <main
@@ -106,11 +112,13 @@ function SceneShellAndChat() {
           style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", padding: 24 }}
         >
           <div className="empty-state hero vl-hero-greeting-wrap" style={{ margin: "24px auto 16px" }}>
-            <h2 className="vl-hero-greeting">今天推进哪一项工作？</h2>
+            <h2 className="vl-hero-greeting">
+              {isEn ? "What shall we move forward today?" : "今天推进哪一项工作？"}
+            </h2>
           </div>
           <div style={{ maxWidth: 748, width: "100%", margin: "0 auto" }}>
             <ChatWelcomeLaunchpad
-              cards={welcomeCards}
+              cards={isEn ? welcomeCardsEn : welcomeCards}
               onOpenHeader={noop}
               onOpenRow={noop}
               onInsertPrompt={noop}
@@ -124,7 +132,11 @@ function SceneShellAndChat() {
               <textarea
                 className="composer-textarea"
                 readOnly
-                value="请按整数字阶和 4/8 网格统一前端视觉 Token，并保持整体观感不变。"
+                value={
+                  isEn
+                    ? "Unify visual tokens on the integer type scale and 4/8px grid without changing overall feel."
+                    : "请按整数字阶和 4/8 网格统一前端视觉 Token，并保持整体观感不变。"
+                }
                 rows={2}
               />
               <div
@@ -156,7 +168,7 @@ function SceneShellAndChat() {
                     </button>
                   </div>
                 </div>
-                <button type="button" className="composer-send-circle" aria-label="发送">
+                <button type="button" className="composer-send-circle" aria-label={t("common.send")}>
                   ↑
                 </button>
               </div>
@@ -300,7 +312,13 @@ function SceneTimelineAndRightPane() {
   );
 }
 
-function SceneSettingsModal({ section }: { section: "general" | "usage" }) {
+function SceneSettingsModal({
+  section,
+  locale,
+}: {
+  section: "general" | "usage";
+  locale?: "zh-CN" | "en-US";
+}) {
   const [cur, setCur] = useState<"general" | "providers">(section === "usage" ? "providers" : "general");
   const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
     section === "usage" ? "usage" : "acp"
@@ -320,7 +338,7 @@ function SceneSettingsModal({ section }: { section: "general" | "usage" }) {
         loomState={sampleCoreState}
         themePreference="light"
         onChangeThemePreference={noop}
-        preferences={samplePrefs}
+        preferences={locale ? { ...samplePrefs, locale } : samplePrefs}
         onUpdatePreferences={noopAsync}
         project={sampleProject}
         providers={[sampleProvider]}
@@ -703,6 +721,7 @@ function SurfaceScene() {
 type SceneId =
   | "surface"
   | "shell_chat"
+  | "shell_chat_en"
   | "timeline_right"
   | "settings_general"
   | "settings_general_en"
@@ -712,7 +731,9 @@ type SceneId =
   | "onboarding_step1"
   | "onboarding_step1_en"
   | "onboarding_step2"
-  | "onboarding_step3";
+  | "onboarding_step2_en"
+  | "onboarding_step3"
+  | "onboarding_step3_en";
 
 function SceneOnboarding({ locale }: { locale?: "zh-CN" | "en-US" }) {
   return (
@@ -732,6 +753,7 @@ function SceneOnboarding({ locale }: { locale?: "zh-CN" | "en-US" }) {
 
 const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   shell_chat: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
+  shell_chat_en: [".vl-window-chrome", ".vl-welcome-card", ".composer-box"],
   surface: [
     "[data-veloom-surface]",
     "[data-chart-type]",
@@ -747,7 +769,9 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   onboarding_step1: [".vl-onboarding-modal"],
   onboarding_step1_en: [".vl-onboarding-modal"],
   onboarding_step2: [".vl-onboarding-modal"],
+  onboarding_step2_en: [".vl-onboarding-modal"],
   onboarding_step3: [".vl-onboarding-modal"],
+  onboarding_step3_en: [".vl-onboarding-modal"],
 };
 
 const rootEl = document.getElementById("app")!;
@@ -770,16 +794,16 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.setProperty("--vl-font-scale", String(fontScale));
   const node =
-    scene === "shell_chat" ? (
-      <SceneShellAndChat />
+    scene === "shell_chat" || scene === "shell_chat_en" ? (
+      <SceneShellAndChat key={scene} />
     ) : scene === "surface" ? (
       <SurfaceScene />
     ) : scene === "timeline_right" ? (
       <SceneTimelineAndRightPane />
     ) : scene === "settings_general" || scene === "settings_general_en" ? (
-      <SceneSettingsModal key={scene} section="general" />
+      <SceneSettingsModal key={scene} section="general" locale={activeLocale} />
     ) : scene === "settings_usage" ? (
-      <SceneSettingsModal key="usage" section="usage" />
+      <SceneSettingsModal key="usage" section="usage" locale={activeLocale} />
     ) : scene === "loom_plugins" ? (
       <SceneLoomPluginsSchedules />
     ) : scene.startsWith("onboarding_") ? (
@@ -851,6 +875,40 @@ window.renderVisualScene = async (scene, theme, fontScale = 1) => {
       borderTopWidth: cs.borderTopWidth,
       overflowX,
     };
+  }
+
+  const strictAllSelectors = [
+    ".vl-settings-nav-label",
+    ".vl-segmented-tab",
+    ".vl-onboarding-step-pill",
+    ".vl-onboarding-seg-tab",
+    ".vl-onboarding-topbar",
+  ];
+  for (const sel of strictAllSelectors) {
+    const nodes = document.querySelectorAll<HTMLElement>(sel);
+    nodes.forEach((el, idx) => {
+      const cs = getComputedStyle(el);
+      if (cs.visibility === "hidden" || cs.display === "none") return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      if (el.scrollWidth > el.clientWidth + 2) {
+        overflowViolations.push(`${sel}[${idx}] (scroll=${el.scrollWidth} > client=${el.clientWidth})`);
+      }
+    });
+  }
+  const onboardingModal = document.querySelector<HTMLElement>(".vl-onboarding-modal");
+  if (onboardingModal) {
+    const mRect = onboardingModal.getBoundingClientRect();
+    onboardingModal
+      .querySelectorAll<HTMLElement>(".vl-onboarding-topbar button, .vl-onboarding-topbar [role='tablist']")
+      .forEach((el, idx) => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && (r.right > mRect.right + 1 || r.left < mRect.left - 1)) {
+          overflowViolations.push(
+            `.vl-onboarding-topbar child[${idx}] clipped outside modal (${Math.round(r.right)} > ${Math.round(mRect.right)})`
+          );
+        }
+      });
   }
 
   const missingProbes = SCENE_REQUIRED_PROBES[scene].filter((sel) => {

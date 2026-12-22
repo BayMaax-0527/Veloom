@@ -91,6 +91,12 @@ export async function validateSearchEndpointTarget(
     return { url: parsed, pinnedAddress: strippedHost };
   }
 
+  if (options.proxyActive && options.isCustomEndpoint) {
+    throw new Error(
+      `代理模式下无法校验自定义搜索地址「${host}」的实际目标 IP，出于安全限制已停用该自定义地址`
+    );
+  }
+
   const lookupImpl = options.lookupImpl ?? defaultLookup;
   let resolved: Array<{ address: string }>;
   try {
@@ -311,10 +317,14 @@ export async function safeSearchHttpRequest(
         if (!location || hop === SEARCH_MAX_REDIRECTS) {
           throw new Error(`搜索请求重定向次数过多或缺少目标地址 (${status})`);
         }
-        const nextHref = new URL(location, target.url).href;
+        const nextUrl = new URL(location, target.url);
+        if (target.url.protocol === "https:" && nextUrl.protocol !== "https:") {
+          throw new Error(`出于安全限制，拒绝搜索请求从 HTTPS 降级重定向至 ${nextUrl.protocol}`);
+        }
+        const nextHref = nextUrl.href;
         const nextTarget = await validateSearchEndpointTarget(nextHref, {
           ...options,
-          isCustomEndpoint: options.isCustomEndpoint || target.url.origin !== new URL(nextHref).origin,
+          isCustomEndpoint: options.isCustomEndpoint || target.url.origin !== nextUrl.origin,
         });
         if (nextTarget.url.origin !== target.url.origin) {
           if (secretBearing) {

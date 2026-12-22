@@ -270,10 +270,14 @@ export function SettingsSecuritySection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>安全档位预设</h3>
+          <h3>{t("settings.security.presetsGroup")}</h3>
         </header>
         <div className="vl-settings-list">
-          <div className="vl-security-preset-grid" role="radiogroup" aria-label="安全档位预设">
+          <div
+            className="vl-security-preset-grid"
+            role="radiogroup"
+            aria-label={t("settings.security.presetsGroup")}
+          >
             {SECURITY_PRESETS.map((preset) => {
               const selected = activePreset === preset.id;
               return (
@@ -297,17 +301,17 @@ export function SettingsSecuritySection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>核心读写与执行策略</h3>
+          <h3>{t("settings.security.coreGroup")}</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">自动放行项目只读与检索</div>
+              <div className="vl-setting-label">{t("settings.security.autoReads")}</div>
               <p>AI 读取当前项目内非敏感文件或搜索内容时自动放行</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="自动放行项目只读与检索"
+              aria-label={t("settings.security.autoReads")}
               disabled={!policy || saving}
               checked={policy?.autoApproveProjectReads ?? false}
               onCheckedChange={(checked) => void updatePolicy({ autoApproveProjectReads: checked })}
@@ -318,12 +322,12 @@ export function SettingsSecuritySection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">自动放行项目内文件写入</div>
+              <div className="vl-setting-label">{t("settings.security.autoWrites")}</div>
               <p>允许直接写入当前项目内非敏感文件（始终禁止越界与密钥文件）</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="自动放行项目内文件写入"
+              aria-label={t("settings.security.autoWrites")}
               disabled={!policy || saving}
               checked={policy?.autoApproveProjectWrites ?? false}
               onCheckedChange={(checked) => void updatePolicy({ autoApproveProjectWrites: checked })}
@@ -334,12 +338,12 @@ export function SettingsSecuritySection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">执行本机 Shell 命令前必须确认</div>
+              <div className="vl-setting-label">{t("settings.security.confirmShell")}</div>
               <p>未命中白名单的命令弹窗核对；命中黑名单将直接拒绝</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="执行本机 Shell 命令前必须确认"
+              aria-label={t("settings.security.confirmShell")}
               disabled={!policy || saving}
               checked={policy?.requireConfirmForShell ?? true}
               onCheckedChange={(checked) => void updatePolicy({ requireConfirmForShell: checked })}
@@ -350,7 +354,7 @@ export function SettingsSecuritySection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">当前会话记住已批准操作</div>
+              <div className="vl-setting-label">{t("settings.security.rememberSession")}</div>
               <p>同一对话中批准过的同类操作不再重复弹窗</p>
             </div>
             <div className="vl-settings-inline-actions">
@@ -360,11 +364,11 @@ export function SettingsSecuritySection({
                 onClick={() => void handleClearSessionApprovals()}
               >
                 <RotateCcw size={13} />
-                <span>清空缓存</span>
+                <span>{t("settings.security.clearCache")}</span>
               </button>
               <Switch.Root
                 className="switch-root"
-                aria-label="当前会话记住已批准操作"
+                aria-label={t("settings.security.rememberSession")}
                 disabled={!policy || saving}
                 checked={policy?.rememberSessionApprovals ?? true}
                 onCheckedChange={(checked) => void updatePolicy({ rememberSessionApprovals: checked })}
@@ -376,12 +380,12 @@ export function SettingsSecuritySection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">自动放行只读型外部 MCP 工具</div>
+              <div className="vl-setting-label">{t("settings.security.autoMcpReads")}</div>
               <p>仅对声明为只读查询的 MCP 工具免确认放行（如检索文档、读取日历）</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="自动放行只读型外部 MCP 工具"
+              aria-label={t("settings.security.autoMcpReads")}
               disabled={!policy || saving}
               checked={Boolean(policy?.autoApproveExternalMcpReads)}
               onCheckedChange={(checked) => void updatePolicy({ autoApproveExternalMcpReads: checked })}
@@ -392,7 +396,7 @@ export function SettingsSecuritySection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">外发与写入类 MCP 操作始终要求确认</div>
+              <div className="vl-setting-label">{t("settings.security.confirmMcpWrites")}</div>
               <p>
                 开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。除已明确授权的持续委托外，Loomi
                 的外发草稿仍需你审阅并签发。
@@ -400,7 +404,7 @@ export function SettingsSecuritySection({
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="外发与写入类 MCP 操作始终要求确认"
+              aria-label={t("settings.security.confirmMcpWrites")}
               disabled={!policy || saving}
               checked={policy?.requireConfirmForExternalWrites !== false}
               onCheckedChange={(checked) => void updatePolicy({ requireConfirmForExternalWrites: checked })}
@@ -413,7 +417,7 @@ export function SettingsSecuritySection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>高级命令与文件边界</h3>
+          <h3>{t("settings.security.advancedGroup")}</h3>
         </header>
         <div className="vl-settings-list">
           <details className="vl-settings-disclosure">

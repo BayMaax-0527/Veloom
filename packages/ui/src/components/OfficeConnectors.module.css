@@ -129,7 +129,7 @@
 
   .warnText {
     font-size: var(--vl-text-xs);
-    color: var(--vl-warn);
+    color: var(--vl-warning-ink);
     line-height: 1.45;
   }
 

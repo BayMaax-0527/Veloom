@@ -37,6 +37,7 @@ import {
   type Instance,
   type Query,
   type Session,
+  type TaskDispatchBindingSpec,
 } from "./CoreConnectorSession.js";
 
 export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
@@ -45,14 +46,19 @@ type ReadSpec = PluginSenseSourceSpec & {
   metadataArgsTemplate?: string[];
   settingsOverride?: Record<string, string>;
   targetGroupId?: string;
+  targetAccount?: string;
+  targetIdentityKind?: "user" | "bot" | "unknown";
+  targetGroupLabel?: string;
 };
 export interface CliTarget extends Instance {
   kind: "cli";
   pluginId: string;
   process: Program;
   commandBase: string;
+  activeProfile?: string;
   specs: ReadSpec[];
   chatDispatchAction?: { actionName: string; chatIdPattern?: string };
+  taskDispatchAction?: { actionName: string };
   skillGuides: SkillGuideEntry[];
   skillSpecs: ReadSpec[];
   scopes: ReadonlyMap<string, string>;
@@ -66,7 +72,7 @@ function inside(root: string, path: string) {
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 /** Local skills provide guidance only. A read needs a matching host-shipped declaration. */
-async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<PluginManifest> {
+export async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<PluginManifest> {
   const matches: PluginManifest[] = [];
   try {
     const bundled = await realpath(host.bundledPluginsDir);
@@ -196,34 +202,60 @@ export async function prepareCli(
     if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
 
     const required = [...(spec.requiredSettings ?? []), ...operations.flatMap(settingNames)];
-    const multiEntries =
+    const multiEntriesAll =
       spec.multiSettingKey && spec.multiTargetSettingKey
         ? parseMultiSelectSetting(settings[spec.multiSettingKey], {
-            account: activeProfile,
-            maxItems: MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
+            maxItems: 100,
           })
         : [];
+    // Enforce per-account cap while keeping entries for every configured account isolated
+    const multiEntriesByAccount = new Map<string, typeof multiEntriesAll>();
+    for (const entry of multiEntriesAll) {
+      const bucket = entry.account?.trim() || "";
+      const list = multiEntriesByAccount.get(bucket) ?? [];
+      if (list.length < MAX_CONNECTOR_GROUPS_PER_ACCOUNT) {
+        list.push(entry);
+        multiEntriesByAccount.set(bucket, list);
+      }
+    }
+    const multiEntries = Array.from(multiEntriesByAccount.values()).flat();
     if (multiEntries.length > 0 && spec.multiTargetSettingKey) {
       const targetKey = spec.multiTargetSettingKey;
       const otherRequired = required.filter((k) => k !== targetKey);
-      if (!otherRequired.every((k) => safeArg(settings[k]))) continue;
-      for (const key of otherRequired) keys.add(key);
-      for (const entry of multiEntries) {
-        if (!safeArg(entry.id)) continue;
-        const expandedSenseId = formatMultiGroupSenseId(spec.senseId, entry.id);
-        const labelParts = [entry.label || entry.id, entry.org].filter(Boolean);
-        const expandedSpec: ReadSpec = {
-          ...spec,
-          senseId: expandedSenseId,
-          label: `${spec.label} · ${labelParts.join(" / ")}`,
-          settingsOverride: { [targetKey]: entry.id },
-          targetGroupId: entry.id,
-        };
-        inputs.set(expandedSenseId, {
-          ...selectedSettings(otherRequired),
-          [targetKey]: entry.id,
-        });
-        specs.push(expandedSpec);
+      if (otherRequired.every((k) => safeArg(settings[k]))) {
+        for (const key of otherRequired) keys.add(key);
+        const coveredDefaultIds = new Set<string>();
+        for (const entry of multiEntries) {
+          if (!safeArg(entry.id)) continue;
+          const entryAccount = entry.account?.trim() || undefined;
+          if (!entryAccount || (activeProfile && entryAccount === activeProfile)) {
+            coveredDefaultIds.add(entry.id);
+          }
+          const expandedSenseId = formatMultiGroupSenseId(spec.senseId, entry.id);
+          const labelParts = [entry.label || entry.id, entry.org].filter(Boolean);
+          const expandedSpec: ReadSpec = {
+            ...spec,
+            senseId: expandedSenseId,
+            label: `${spec.label} · ${labelParts.join(" / ")}`,
+            settingsOverride: { [targetKey]: entry.id },
+            targetGroupId: entry.id,
+            targetAccount: entryAccount,
+            targetIdentityKind: entry.identityKind,
+            targetGroupLabel: entry.label || entry.id,
+          };
+          inputs.set(entryAccount ? `${expandedSenseId}@${entryAccount}` : expandedSenseId, {
+            ...selectedSettings(otherRequired),
+            [targetKey]: entry.id,
+          });
+          specs.push(expandedSpec);
+        }
+        // Preserve legacy single-group defaultGroupId/defaultChatId if not yet duplicated in selectedGroups
+        const legacyVal = settings[targetKey]?.trim();
+        if (legacyVal && safeArg(legacyVal) && !coveredDefaultIds.has(legacyVal)) {
+          keys.add(targetKey);
+          inputs.set(spec.senseId, selectedSettings(required));
+          specs.push({ ...spec, targetAccount: activeProfile });
+        }
       }
       continue;
     }
@@ -260,6 +292,9 @@ export async function prepareCli(
     );
   });
   const chatIdParam = chatAction?.params.find((p) => p.name === "chatId");
+  const taskAction = dispatchSpecs.find(
+    (d) => d.actionName === "create_task" || d.actionName === "create_todo"
+  );
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
   const shared = hash(
@@ -272,7 +307,11 @@ export async function prepareCli(
     versionArgs,
     auth
   );
-  const scopes = new Map(specs.map((spec) => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
+  const specScopeKey = (spec: ReadSpec) =>
+    spec.targetAccount ? `${spec.senseId}@${spec.targetAccount}` : spec.senseId;
+  const scopes = new Map(
+    specs.map((spec) => [specScopeKey(spec), hash(shared, spec, inputs.get(specScopeKey(spec)))])
+  );
   // Bind the independent skill grant to verified local declarations, not just an untrusted guide.
   // A configured group belongs to its own scoped grant and cannot become an autonomous target.
   const skillSpecs = specs.filter(
@@ -290,9 +329,11 @@ export async function prepareCli(
     pluginId: plugin.id,
     process: proc,
     commandBase: basename(plugin.cli.command),
+    ...(activeProfile ? { activeProfile } : {}),
     ...(chatAction
       ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } }
       : {}),
+    ...(taskAction ? { taskDispatchAction: { actionName: taskAction.actionName } } : {}),
     settings: selectedSettings(keys),
     probe,
     specs,
@@ -378,6 +419,40 @@ async function status(source: CliTarget, session: Session, profile: string) {
   ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
   return { account, fingerprint: hash(account, user, tenant) };
 }
+export async function verifyCliDispatchIdentity(params: {
+  commandBase: string;
+  proc: Program;
+  probe?: PluginCliAuthProbeSpec;
+  settings: Record<string, string>;
+  profile?: string;
+  session: Session;
+}): Promise<{ account: string; fingerprint: string }> {
+  const { probe, settings, proc, session, commandBase } = params;
+  const profile = params.profile?.trim() || settings.defaultProfile?.trim() || "";
+  if (!probe?.authenticatedPath || !probe.statusArgs?.length) {
+    const account = profile || "default";
+    return { account, fingerprint: hash(account, commandBase) };
+  }
+  const statusArgv = buildDeclarativeSenseArgv(probe.statusArgs, {
+    profile,
+    settings,
+  });
+  const raw = json(await cliOutput(session, proc, statusArgv));
+  const data = payload(raw);
+  const ok = pathValue(data, probe.authenticatedPath) ?? pathValue(raw, probe.authenticatedPath);
+  const canAutoRefresh = record(data) && data.refresh_token_valid === true;
+  ensure(
+    record(data) && ok === true && ((data.token_valid !== false && data.expired !== true) || canAutoRefresh),
+    "账号未授权或授权过期，请先在前台登录"
+  );
+  const profileId = field(data, "profile|profileId|profile_id");
+  const user = field(data, "accountId|account_id|userId|user_id|openId|open_id|user.id|account");
+  const tenant = field(data, "tenantId|tenant_id|tenant_key|corpId|corp_id");
+  const account = profile || profileId || user;
+  ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
+  return { account, fingerprint: hash(account, user, tenant) };
+}
+
 function inferProfileFlag(probe?: PluginCliAuthProbeSpec): string | undefined {
   const args = probe?.statusArgs ?? [];
   for (let i = 0; i < args.length; i += 1) {
@@ -422,14 +497,27 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       return json(raw);
     };
     for (const spec of source.specs) {
+      const currentActorAccount = profile || actor.account;
+      if (spec.targetAccount && spec.targetAccount !== currentActorAccount) {
+        continue;
+      }
+      if (
+        !spec.targetAccount &&
+        spec.targetGroupId &&
+        source.activeProfile &&
+        currentActorAccount !== source.activeProfile
+      ) {
+        continue;
+      }
       const settings = settingNames(spec.argsTemplate);
       const metadata = spec.metadataArgsTemplate ?? [];
       const events =
         supports(metadata, "fromIso") &&
         supports(metadata, "untilIso") &&
         settings.every((key) => settingNames(metadata).includes(key));
+      const scopeLookupKey = spec.targetAccount ? `${spec.senseId}@${spec.targetAccount}` : spec.senseId;
       const seen = option(
-        { ...source, local: source.scopes.get(spec.senseId)! },
+        { ...source, local: source.scopes.get(scopeLookupKey)! },
         spec.senseId,
         actor.account,
         [version, actor.fingerprint, spec],
@@ -449,14 +537,24 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
               ...(source.chatDispatchAction.chatIdPattern
                 ? { chatIdPattern: source.chatDispatchAction.chatIdPattern }
                 : {}),
+              ...(spec.targetGroupLabel ? { groupName: spec.targetGroupLabel } : {}),
+              ...(spec.targetIdentityKind ? { identityKind: spec.targetIdentityKind } : {}),
             }
           : undefined;
+      const taskDispatch: TaskDispatchBindingSpec | undefined = source.taskDispatchAction
+        ? {
+            pluginId: source.pluginId,
+            actionName: source.taskDispatchAction.actionName,
+            ...(profile ? { profile } : {}),
+          }
+        : undefined;
       capabilities.push({
         option: seen,
         paths: spec,
         description: spec.description,
         scope,
         ...(chatDispatch ? { chatDispatch } : {}),
+        ...(taskDispatch ? { taskDispatch } : {}),
         cost: 3,
         maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
         cursor: supports(spec.argsTemplate, "cursor"),

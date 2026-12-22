@@ -127,6 +127,9 @@ export interface Original {
     pluginId: string;
     actionName: string;
     targetLabel?: string;
+    groupName?: string;
+    identityKind?: "user" | "bot" | "unknown";
+    originSnippet?: string;
     params?: Record<string, string | number | boolean>;
   };
 }

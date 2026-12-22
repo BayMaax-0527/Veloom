@@ -1,3 +1,4 @@
+import { formatLocaleNumber } from "@veloom/shared/I18n.js";
 import { ChevronRight, FileSpreadsheet, FileText, LockKeyhole, Mail } from "lucide-react";
 import type { LiteCardView, LiteFilePlan, LiteReplyDraft } from "@veloom/shared/LoomLite";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -34,7 +35,7 @@ export function Risk({ risk, compact = false }: { risk?: string; compact?: boole
     </span>
   ) : null;
 }
-const number = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 21 });
+const formatSheetNumber = (value: number) => formatLocaleNumber(value, { maximumSignificantDigits: 21 });
 export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compact?: boolean }) {
   const book = plan.verified && plan.workbook;
   if (!book) return null;
@@ -48,13 +49,13 @@ export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compac
             <span className={styles.line}>
               <span>{source}</span>
               <span>{sum.label}</span>
-              <b>{number.format(sum.remaining)}</b>
+              <b>{formatSheetNumber(sum.remaining)}</b>
             </span>
           )}
           <span className={styles.line}>
             <span>{destination}</span>
             <span>{sum ? sum.label : "原第 " + row + " 行"}</span>
-            <b>{sum ? number.format(sum.moved) : cells[0]?.value}</b>
+            <b>{sum ? formatSheetNumber(sum.moved) : cells[0]?.value}</b>
           </span>
         </>
       ) : (
@@ -66,9 +67,9 @@ export function Workbook({ plan, compact = false }: { plan: LiteFilePlan; compac
             <span className={styles.total} key={i}>
               <span>{t.label}</span>
               <b>
-                <span>{number.format(t.before)}</span>
-                <span>= {number.format(t.remaining)}</span>
-                <span>+ {number.format(t.moved)}</span>
+                <span>{formatSheetNumber(t.before)}</span>
+                <span>= {formatSheetNumber(t.remaining)}</span>
+                <span>+ {formatSheetNumber(t.moved)}</span>
               </b>
             </span>
           ))}

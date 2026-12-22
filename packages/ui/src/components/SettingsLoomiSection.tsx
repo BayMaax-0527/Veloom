@@ -26,7 +26,7 @@ import { SettingsLoomiReaders } from "./SettingsLoomiReaders.js";
 import { SettingsLoomiScopeSections } from "./SettingsLoomiScopeSections.js";
 import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
 import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
-import { LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
+import { getLoomiPaletteLabel, LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
 import { LoomiShortcut } from "./LoomiShortcut.js";
 
 interface SettingsLoomiSectionProps {
@@ -52,7 +52,7 @@ export function SettingsLoomiSection({
   onOpenLoomiScope,
   onNotice,
 }: SettingsLoomiSectionProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const [togglingEnabled, setTogglingEnabled] = useState(false);
 
   const visibleProviders = providers.filter((p) => !p.hidden);
@@ -135,31 +135,34 @@ export function SettingsLoomiSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">灵体配色</div>
-              <p>随时切换 {loomiName} 灵体色系，展开下方可改名及更换物种与表情</p>
+              <div className="vl-setting-label">{t("settings.loomi.paletteLabel")}</div>
+              <p>{t("settings.loomi.paletteDesc", { loomiName })}</p>
             </div>
-            <div className="vl-loomi-swatch-row" role="radiogroup" aria-label={`选择 ${loomiName} 灵体配色`}>
-              {LOOMI_PALETTE_CATALOG.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={appearance.palette === item.id}
-                  aria-label={item.label}
-                  title={item.label}
-                  className="vl-loomi-swatch-btn"
-                  onClick={() => void updatePreferences({ loomiAppearance: { palette: item.id } })}
-                >
-                  <LoomiSwatch palette={item.id} selected={appearance.palette === item.id} />
-                </button>
-              ))}
+            <div className="vl-loomi-swatch-row" role="radiogroup" aria-label={t("onboarding.paletteAria")}>
+              {LOOMI_PALETTE_CATALOG.map((item) => {
+                const palLabel = getLoomiPaletteLabel(item, locale);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={appearance.palette === item.id}
+                    aria-label={palLabel}
+                    title={palLabel}
+                    className="vl-loomi-swatch-btn"
+                    onClick={() => void updatePreferences({ loomiAppearance: { palette: item.id } })}
+                  >
+                    <LoomiSwatch palette={item.id} selected={appearance.palette === item.id} />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">自定义名称、物种、嘴型与侧栏图标</span>
+                <span className="vl-setting-label">{t("settings.loomi.customizeLabel")}</span>
                 <span className="vl-disclosure-summary-sub">
                   自定义伙伴称呼、8 种海玻璃云灵与 3 种表情，实时同步到侧栏与主页
                 </span>
@@ -242,12 +245,12 @@ export function SettingsLoomiSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">新对话默认开启「{loomiName}」引用</div>
+              <div className="vl-setting-label">{t("settings.loomi.defaultRefLabel", { loomiName })}</div>
               <p>允许新对话按需查询已授权的记忆和工作进展，采集对话内容需另行授权。</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label={`新对话默认开启 ${loomiName} 引用`}
+              aria-label={t("settings.loomi.defaultRefAria", { loomiName })}
               checked={Boolean(preferences.defaultLoomReferenceEnabled)}
               onCheckedChange={(checked) =>
                 void updatePreferences({ defaultLoomReferenceEnabled: checked }).catch((error) =>
@@ -261,10 +264,14 @@ export function SettingsLoomiSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">快捷新建待办默认归属域</div>
+              <div className="vl-setting-label">{t("settings.loomi.defaultTodoDomainLabel")}</div>
               <p>影响行内快捷新建、⌘K 即时创建与文档选区转待办时的默认分类。</p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="快捷新建待办默认归属域">
+            <div
+              className="vl-segmented"
+              role="tablist"
+              aria-label={t("settings.loomi.defaultTodoDomainLabel")}
+            >
               <button
                 type="button"
                 role="tab"
@@ -272,7 +279,7 @@ export function SettingsLoomiSection({
                 className="vl-segmented-tab"
                 onClick={() => void updatePreferences({ agent: { defaultTodoDomain: "work" } })}
               >
-                <span>工作事项</span>
+                <span>{locale === "en-US" ? t("common.work") : "工作事项"}</span>
               </button>
               <button
                 type="button"
@@ -281,21 +288,21 @@ export function SettingsLoomiSection({
                 className="vl-segmented-tab"
                 onClick={() => void updatePreferences({ agent: { defaultTodoDomain: "personal" } })}
               >
-                <span>个人事务</span>
+                <span>{locale === "en-US" ? t("common.personal") : "个人事务"}</span>
               </button>
             </div>
           </div>
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">禁止 {loomiName} 外发消息和邮件</div>
+              <div className="vl-setting-label">{t("settings.loomi.blockOutboundLabel", { loomiName })}</div>
               <p>开启后仅准备草稿。关闭后，只有你明确授权的持续委托可以按约自动发送，其他外发仍需你签发。</p>
               {loomi?.options && !loomi.options.enabled && <p>请先启用 {loomiName}。</p>}
               {loomi?.options?.scopeIssue && <p>请先在「视野」核对已变化的来源。</p>}
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label={`禁止 ${loomiName} 外发消息和邮件`}
+              aria-label={t("settings.loomi.blockOutboundLabel", { loomiName })}
               disabled={!canConfigureLoomi(loomi)}
               checked={!!loomi?.options?.selection.blockOutbound}
               onCheckedChange={(blockOutbound) => void loomi?.save({ blockOutbound })}

@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowRight, ChevronRight, Clock3, CornerDownLeft, Newspaper, X } from "lucide-react";
@@ -78,7 +79,7 @@ export function stageBrief(brief: CoreBrief, reply: BriefReply, instruction: str
 }
 
 function stamp(value: string) {
-  return new Date(value).toLocaleString("zh-CN", {
+  return formatLocaleDateTime(new Date(value), {
     month: "numeric",
     day: "numeric",
     hour: "2-digit",

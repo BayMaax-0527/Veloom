@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { useT } from "../app/UseLocale.js";
@@ -153,7 +154,7 @@ export function SettingsDataStorageSection({
             className={`vl-loom-cfg-tab${dataTab === "storage" ? " active" : ""}`}
             onClick={() => setDataTab("storage")}
           >
-            存储与备份
+            {t("settings.data.tabStorage")}
           </button>
           <button
             type="button"
@@ -162,7 +163,7 @@ export function SettingsDataStorageSection({
             className={`vl-loom-cfg-tab${dataTab === "network" ? " active" : ""}`}
             onClick={() => setDataTab("network")}
           >
-            网络与环境
+            {t("settings.data.tabNetwork")}
           </button>
         </div>
 
@@ -321,7 +322,13 @@ export function SettingsDataStorageSection({
                   <div className="vl-setting-label">启用本地定时脱敏备份</div>
                   <p>
                     {autoBackup.lastBackupAt
-                      ? `上次备份：${new Date(autoBackup.lastBackupAt).toLocaleString("zh-CN")}（已保留 ${storage?.autoBackupCount ?? 0} 份）`
+                      ? t("settings.data.lastBackup", {
+                          time: formatLocaleDateTime(new Date(autoBackup.lastBackupAt), {
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          }),
+                          count: storage?.autoBackupCount ?? 0,
+                        })
                       : "自动在应用数据目录的 auto-backups/ 下定期保存脱敏快照"}
                     {storage?.lastBackupPartial && <strong> 上次备份不完整，请保留此前的完整备份。</strong>}
                   </p>

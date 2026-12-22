@@ -7,6 +7,7 @@ import {
   selectDisplayWelcomeGreeting,
 } from "../../../shared/src/WelcomeGreetingHelpers.js";
 import type { AppState } from "../app/UseAppState.js";
+import { useLocale } from "../app/UseLocale.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
 import { ChatWelcomeLaunchpad } from "./ChatWelcomeLaunchpad.js";
 import {
@@ -27,6 +28,7 @@ export interface ChatWelcomeHeroProps {
 }
 
 export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWelcomeHeroProps) {
+  const locale = useLocale();
   const {
     loom,
     ext,
@@ -114,19 +116,34 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     [activeProject?.name, auxData.runs, clockMs]
   );
 
-  const computedGreeting = useMemo(
-    () =>
-      selectDisplayWelcomeGreeting({
-        cache: null,
-        snapshot,
-        rotationSeed,
-        nowMs: clockMs,
-      }),
-    [snapshot, rotationSeed, clockMs]
-  );
+  const computedGreeting = useMemo(() => {
+    if (locale === "en-US") {
+      const englishByPeriod: Record<string, string> = {
+        morning: "Good morning — what shall we start with?",
+        forenoon: "What shall we move forward today?",
+        noon: "Ready for the afternoon's priorities?",
+        afternoon: "What shall we work on next?",
+        evening: "Wrapping up anything before the day ends?",
+        late_night: "Working late — how can I help?",
+      };
+      return {
+        text: englishByPeriod[snapshot.period] ?? "What shall we work on today?",
+        source: "local" as const,
+      };
+    }
+    return selectDisplayWelcomeGreeting({
+      cache: null,
+      snapshot,
+      rotationSeed,
+      nowMs: clockMs,
+    });
+  }, [locale, snapshot, rotationSeed, clockMs]);
 
   // Keep a headline steady while typing only if it is still available in the live scope.
-  const allowedGreetings = useMemo(() => buildFallbackWelcomeGreetings(snapshot), [snapshot]);
+  const allowedGreetings = useMemo(
+    () => (locale === "en-US" ? [computedGreeting.text] : buildFallbackWelcomeGreetings(snapshot)),
+    [locale, computedGreeting.text, snapshot]
+  );
   const displayedGreeting =
     lockedGreeting && allowedGreetings.includes(lockedGreeting.text) ? lockedGreeting : computedGreeting;
   useEffect(() => {

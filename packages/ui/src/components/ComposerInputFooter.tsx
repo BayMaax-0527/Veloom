@@ -160,8 +160,8 @@ export function ComposerQuickBarRow(
           <button
             type="button"
             className="composer-send-circle vl-quick-bar-send is-stop"
-            title="停止生成"
-            aria-label="停止生成"
+            title={t("composer.stopAria")}
+            aria-label={t("composer.stopAria")}
             onClick={onCancel}
           >
             <Square size={11} fill="currentColor" />
@@ -170,8 +170,8 @@ export function ComposerQuickBarRow(
           <button
             type="button"
             className="composer-send-circle vl-quick-bar-send"
-            title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
-            aria-label="发送"
+            title={enterKeyMode === "cmd_enter" ? t("composer.sendCmdEnter") : t("composer.sendEnter")}
+            aria-label={t("common.send")}
             disabled={!canSend}
             onClick={onSend}
           >
@@ -236,16 +236,17 @@ export function ComposerStandardInput(
     loomReferenceEnabled,
     onToggleLoomReference,
   } = props;
+  const { t } = useT();
 
   return (
     <>
       <textarea
         ref={textareaRef}
         className="composer-textarea"
-        aria-label="对话输入"
+        aria-label={t("composer.inputAria")}
         placeholder={
           placeholder ??
-          (projectRoot ? "描述任务，@ 引用文件，/ 选择技能…" : "输入你的问题，或直接拖入文件开始对话…")
+          (projectRoot ? t("composer.standardPlaceholderProject") : t("composer.placeholderEmpty"))
         }
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
@@ -274,11 +275,7 @@ export function ComposerStandardInput(
               aria-label="Loomi"
               className={`lv2-composer-loom-switch${loomReferenceEnabled ? " is-active" : ""}`}
               disabled={!projectRoot || isStreaming}
-              title={
-                loomReferenceEnabled
-                  ? "对话可按需查询本项目获准的 Loomi 记忆与工作进展，结果会提供给当前模型。纳入本对话发言可在 Loomi 视野中调整。"
-                  : "开启后，当前模型可以按需查询本项目获准的 Loomi 记忆与工作进展。手动附件不受影响。"
-              }
+              title={loomReferenceEnabled ? t("composer.loomTooltipOn") : t("composer.loomTooltipOff")}
               onClick={onToggleLoomReference}
             >
               <LoomiNavIcon size={14} />
@@ -290,7 +287,7 @@ export function ComposerStandardInput(
           )}
           {webSearchSlot}
           {!acceptDocumentDrop && dragActive && (
-            <span className="composer-path">松开鼠标以添加文件或文件夹</span>
+            <span className="composer-path">{t("composer.dropFilesHint")}</span>
           )}
         </div>
 
@@ -324,8 +321,8 @@ export function ComposerStandardInput(
                 <button
                   type="button"
                   className="composer-send-circle is-queue"
-                  title="排队发送（本轮回复完成后自动发送）"
-                  aria-label="排队发送"
+                  title={t("composer.queueTooltip")}
+                  aria-label={t("composer.queueAria")}
                   onClick={onQueueSend}
                 >
                   <CornerDownLeft size={14} strokeWidth={2.2} />
@@ -334,8 +331,8 @@ export function ComposerStandardInput(
               <button
                 type="button"
                 className="composer-send-circle is-stop"
-                title="停止生成"
-                aria-label="停止生成"
+                title={t("composer.stopAria")}
+                aria-label={t("composer.stopAria")}
                 onClick={onCancel}
               >
                 <Square size={12} fill="currentColor" />
@@ -345,8 +342,8 @@ export function ComposerStandardInput(
             <button
               type="button"
               className="composer-send-circle"
-              title={enterKeyMode === "cmd_enter" ? "发送 (⌘+Enter)" : "发送 (Enter)"}
-              aria-label="发送"
+              title={enterKeyMode === "cmd_enter" ? t("composer.sendCmdEnter") : t("composer.sendEnter")}
+              aria-label={t("common.send")}
               disabled={!canSend}
               onClick={onSend}
             >

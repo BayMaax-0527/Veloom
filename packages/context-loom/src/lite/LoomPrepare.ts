@@ -172,14 +172,19 @@ export async function prepareWork(store: LoomLiteDb, io: LiteIO, w: Work) {
     previous && reviewable(db, previous) ? parse<LiteFacets>(previous.facets_json) : undefined;
   const prior = previous === current || !previousFacets ? previousFacets : handEdits(previousFacets);
   const edits = prior?.replyDrafts?.some((d) => d.edited) || prior?.filePlans?.some((p) => p.edited);
-  const replyTargets = originals.flatMap((o, i) =>
-    ["mail", "cli", "mcp"].includes(o.category) &&
-    o.active &&
-    o.origin_class !== "owner" &&
-    (o.actor_id || o.actor_name || JSON.parse(o.metadata_json).dispatch?.targetLabel)
-      ? ["O" + (i + 1)]
-      : []
-  );
+  const replyTargets = originals.flatMap((o, i) => {
+    if (!o.active || o.origin_class === "owner") return [];
+    if (o.category === "mail") {
+      return o.actor_id || o.actor_name ? ["O" + (i + 1)] : [];
+    }
+    if (o.category === "cli" || o.category === "mcp") {
+      const dispatch = JSON.parse(o.metadata_json).dispatch as
+        | { pluginId?: string; actionName?: string; targetLabel?: string }
+        | undefined;
+      return dispatch?.pluginId?.trim() && dispatch?.actionName?.trim() ? ["O" + (i + 1)] : [];
+    }
+    return [];
+  });
   const people = originals
     .filter((o) => ["mail", "cli", "mcp"].includes(o.category) && o.actor_id)
     .map((o) => o.actor_id);

@@ -69,7 +69,7 @@ import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisit
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
-import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
+import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import type { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 import type { WebSearchTurnRequest } from "@veloom/shared/WebSearchTypes.js";
 
@@ -113,11 +113,13 @@ export async function executeChatTurn(
       throw new Error("历史消息没有保留原文档的接收授权，请在输入框中重新选择脉络资料。");
     }
     if (hasBrief(handles)) {
-      const issue = briefTurnIssue(handles, rt.db.getSession(sessionId)?.providerId ?? "");
+      const effectiveProviderId =
+        retry?.targetOverride?.providerId ?? rt.db.getSession(sessionId)?.providerId ?? "";
+      const issue = briefTurnIssue(handles, effectiveProviderId);
       if (issue) throw new Error(issue);
     }
     const destination = handles.some((item) => item.kind === "loom_note")
-      ? await bindMatterDestination(rt, sessionId, Boolean(retry), expected)
+      ? await bindMatterDestination(rt, sessionId, Boolean(retry), expected, retry?.targetOverride)
       : undefined;
     if (!destination) await rt.sessionConfigUpdates.get(sessionId)?.catch(() => undefined);
     if (retry) await closeLiveSession(rt, sessionId);
@@ -182,9 +184,10 @@ async function executeReservedChatTurn(
   if (!trimmed && !handles.length) {
     return { ok: false, error: "消息不能为空" };
   }
-  const baseSess = destination?.session() ?? rt.db.getSession(sessionId);
+  const dbSess = rt.db.getSession(sessionId);
+  const baseSess = destination?.session() ?? dbSess;
   if (!baseSess) return { ok: false, error: "会话不存在" };
-  const originalProviderId = baseSess.providerId;
+  const originalProviderId = dbSess?.providerId ?? baseSess.providerId;
   const sess = retry?.targetOverride
     ? {
         ...baseSess,
@@ -292,7 +295,10 @@ async function executeReservedChatTurn(
       : (destination?.profile ??
         (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
   let blocks: TimelineBlock[] = [];
-  let accSearchCount = 0;
+  let accToolSearchCount = 0;
+  let accNativeSearchCount = 0;
+  let roundNativeGroundingCount = 0;
+  const totalTurnSearchCount = () => accToolSearchCount + accNativeSearchCount + roundNativeGroundingCount;
   const emitTurnEvent = (event: StreamEvent) => {
     blocks = applyStreamEventToBlocks(blocks, event);
     sendEvent(rt, event);
@@ -307,17 +313,17 @@ async function executeReservedChatTurn(
           modelId: sess.modelId,
           profile,
           request: webSearchRequest,
-          resolveLocalOnlyMaterial: async () => {
-            const overview = await rt.loomCore?.overview?.();
-            return Boolean(
-              overview?.options?.sources?.some(
-                (s) => s.category === "workspace" && s.account === project.id && s.localOnly
-              )
-            );
-          },
+          resolveLocalOnlyMaterial: () => hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments),
           displayCompliant: true,
           onGrounding: (grounding) => {
-            accSearchCount += Math.max(0, grounding.searchCount);
+            if (grounding.channelKind === "native") {
+              roundNativeGroundingCount = Math.max(
+                roundNativeGroundingCount,
+                Math.max(0, grounding.searchCount)
+              );
+            } else {
+              accToolSearchCount += Math.max(0, grounding.searchCount);
+            }
             emitTurnEvent({ type: "web_grounding", sessionId, grounding });
           },
         })
@@ -499,7 +505,12 @@ async function executeReservedChatTurn(
         ...baseCallbacks,
         onUsageProgress: baseCallbacks.onUsage,
         onWebGrounding: (grounding: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
-          accSearchCount = Math.max(accSearchCount, grounding.searchCount);
+          if (grounding.channelKind === "native") {
+            roundNativeGroundingCount = Math.max(
+              roundNativeGroundingCount,
+              Math.max(0, grounding.searchCount)
+            );
+          }
           baseCallbacks.onWebGrounding?.(grounding);
         },
         onUsage: (usage: Parameters<NonNullable<typeof baseCallbacks.onUsage>>[0]) => {
@@ -509,7 +520,8 @@ async function executeReservedChatTurn(
           if (usage.outputTokens) accOutputTokens += usage.outputTokens;
           if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
           if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
-          if (usage.searchCount) accSearchCount += usage.searchCount;
+          accNativeSearchCount += Math.max(usage.searchCount ?? 0, roundNativeGroundingCount);
+          roundNativeGroundingCount = 0;
           if (usage.totalTokens) accTotalTokens += usage.totalTokens;
           else if (usage.used) accTotalTokens += usage.used;
           if (usage.used > maxContextUsed) {
@@ -616,7 +628,7 @@ async function executeReservedChatTurn(
             contextSize: maxContextSize,
             costAmount: accCostAmount > 0 ? accCostAmount : null,
             costCurrency: accCostCurrency,
-            searchCount: accSearchCount,
+            searchCount: totalTurnSearchCount(),
             durationMs: Date.now() - turnStartedAt,
           });
         } catch {
@@ -753,7 +765,7 @@ async function executeReservedChatTurn(
             contextSize: maxContextSize,
             costAmount: accCostAmount > 0 ? accCostAmount : null,
             costCurrency: accCostCurrency,
-            searchCount: accSearchCount,
+            searchCount: totalTurnSearchCount(),
             durationMs: Date.now() - turnStartedAt,
           });
         } catch {
@@ -789,7 +801,15 @@ async function executeReservedChatTurn(
 
   let entry: LiveSessionEntry | null = null;
   try {
-    entry = await ensureLiveSession(rt, sessionId, true, Boolean(retry), signal);
+    entry = await ensureLiveSession(
+      rt,
+      sessionId,
+      true,
+      Boolean(retry),
+      signal,
+      undefined,
+      retry?.targetOverride
+    );
     const verifyAcp = destination?.bindAcp(entry);
     signal.throwIfAborted();
     const result = await executeNative({

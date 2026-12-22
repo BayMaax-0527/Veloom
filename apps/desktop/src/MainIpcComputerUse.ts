@@ -57,8 +57,17 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
 
   handle(
     "veloom:cua:openPermissionSettings",
-    async (_e, kind: "accessibility" | "screen"): Promise<{ ok: boolean; copiedPath?: string }> => {
+    async (
+      _e,
+      kind: "accessibility" | "screen" | "calendars"
+    ): Promise<{ ok: boolean; copiedPath?: string }> => {
       if (process.platform === "darwin") {
+        if (kind === "calendars") {
+          await shell
+            .openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
+            .catch(() => {});
+          return { ok: true };
+        }
         // Dismiss any previously opened upstream floating bar (incompatible with macOS 27's non-droppable list)
         // and instead stage the real LaunchServices DSH Computer Use.app, copy its exact path to clipboard,
         // and open the matching System Settings privacy pane cleanly.
@@ -81,7 +90,7 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
       }
       return { ok: false };
     },
-    { argsSchema: z.tuple([z.enum(["accessibility", "screen"])]) }
+    { argsSchema: z.tuple([z.enum(["accessibility", "screen", "calendars"])]) }
   );
 
   handle(

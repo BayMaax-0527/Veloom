@@ -361,7 +361,7 @@ export async function closeAllLiveSessions(
   options?: { preserveActiveTurns?: boolean }
 ): Promise<void> {
   rt.liveSessionRevision++;
-  rt.webSearchGrants.invalidateAll();
+  rt.webSearchGrants?.invalidateAll();
   invalidateProviderLaunchCache();
   const preserveActive = options?.preserveActiveTurns === true;
   if (!preserveActive) {
@@ -383,7 +383,7 @@ export async function revokeExtensionConnections(
   rt: MainRuntime,
   options?: { preserveActiveTurns?: boolean }
 ): Promise<void> {
-  rt.webSearchGrants.invalidateAll();
+  rt.webSearchGrants?.invalidateAll();
   rt.extensionConnections.abort(new Error("插件或 MCP 授权已变更，请重新运行以加载当前配置"));
   rt.extensionConnections = new AbortController();
   await disposeAllSessionMcpPools().catch(() => {});

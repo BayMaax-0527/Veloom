@@ -115,8 +115,11 @@ export function buildAccountFingerprint(
   profile?: Pick<ApiProviderProfile, "id" | "protocol" | "baseUrl" | "apiKey"> | null,
   providerId?: string
 ): string {
+  const keyDigest = profile?.apiKey
+    ? createHash("sha256").update(profile.apiKey).digest("hex").slice(0, 12)
+    : "keyless";
   const payload = profile
-    ? `${profile.id}|${profile.protocol ?? ""}|${(profile.baseUrl ?? "").trim().toLowerCase()}|${profile.apiKey ? "keyed" : "keyless"}`
+    ? `${profile.id}|${profile.protocol ?? ""}|${(profile.baseUrl ?? "").trim().toLowerCase()}|${keyDigest}`
     : `acp|${providerId ?? "unknown"}`;
   return createHash("sha256").update(payload).digest("hex").slice(0, 16);
 }
@@ -515,9 +518,10 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
   const requestedMode: WebSearchApprovalMode = localOnly
     ? "per_call"
     : (input.request?.approvalMode ?? input.sessionGrant?.approvalMode ?? "per_call");
-  // Local-only material strictly requires query-previewable services (host or MCP) so vendor-initiated
-  // native search can never emit unreviewed queries; non-local-only per_call means single-turn only.
-  const requirePreviewable = localOnly;
+  // Local-only material and explicit per-call approval mode both strictly require query-previewable
+  // services (host or MCP) so vendor-initiated native search can never emit unreviewed queries.
+  // When approvalMode is omitted on a non-local-only turn, single-turn native search remains allowed.
+  const requirePreviewable = localOnly || input.request?.approvalMode === "per_call";
 
   const preferredServiceId = input.request?.preferredServiceId;
   if (preferredServiceId) {
@@ -700,6 +704,7 @@ export function buildWebSearchStatusSnapshot(params: {
   mcpServers?: readonly SearchMcpServerInspection[];
   sessionGrant: WebSearchSessionGrant | null;
   localOnlyMaterial: boolean;
+  displayCompliant?: boolean;
   proxyActive?: boolean;
 }): WebSearchStatusSnapshot {
   const plan = resolveWebSearchTurnPlan({
@@ -716,9 +721,22 @@ export function buildWebSearchStatusSnapshot(params: {
     },
     sessionGrant: params.sessionGrant,
     localOnlyMaterial: params.localOnlyMaterial,
-    displayCompliant: true,
+    displayCompliant: params.displayCompliant ?? true,
     proxyActive: params.proxyActive,
   });
+
+  const services = params.localOnlyMaterial
+    ? plan.services.map((svc) =>
+        svc.queryPreviewable
+          ? svc
+          : {
+              ...svc,
+              available: false,
+              unavailableReason:
+                "包含「仅本机」材料时不可使用由厂商自主生成查询词的原生搜索，请改选可预览查询词的宿主搜索或搜索 MCP",
+            }
+      )
+    : plan.services;
 
   return {
     isAcpEngine: plan.isAcpEngine,
@@ -735,7 +753,7 @@ export function buildWebSearchStatusSnapshot(params: {
     preferredChannel: params.config.preferredChannel,
     allowControlledFallback: params.config.allowControlledFallback,
     activeService: plan.selectedService,
-    services: plan.services,
+    services,
     sessionGrant: params.sessionGrant,
     offNotice: WEB_SEARCH_OFF_NOTICE,
   };

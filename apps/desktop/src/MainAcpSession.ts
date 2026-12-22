@@ -64,14 +64,29 @@ export async function ensureLiveSession(
     project: { id: string; path: string; name: string };
     loom: import("@veloom/shared/LoomTools").LoomToolCall;
     verify: () => Promise<void>;
+  },
+  sessionOverride?: {
+    providerId: import("@veloom/shared/Types.js").ProviderId;
+    modelId: string | null;
+    thoughtLevel?: string | null;
+    modeId?: string | null;
   }
 ): Promise<LiveSessionEntry> {
   const revision = rt.liveSessionRevision;
   const sessionRev = rt.sessionRevisions.get(sessionId) ?? 0;
-  const sess = foreground
+  const baseSess = foreground
     ? { ...foreground.model, projectId: foreground.project.id }
     : rt.db.getSession(sessionId);
-  if (!sess) throw new Error("会话不存在");
+  if (!baseSess) throw new Error("会话不存在");
+  const sess = sessionOverride
+    ? {
+        ...baseSess,
+        providerId: sessionOverride.providerId,
+        modelId: sessionOverride.modelId,
+        thoughtLevel: sessionOverride.thoughtLevel ?? null,
+        modeId: sessionOverride.modeId ?? null,
+      }
+    : baseSess;
   const project = foreground?.project ?? rt.db.getProject(sess.projectId);
   if (!project) throw new Error("关联项目不存在");
   const scope = rt.providerConfigCache.scope(sess.providerId, project.path);

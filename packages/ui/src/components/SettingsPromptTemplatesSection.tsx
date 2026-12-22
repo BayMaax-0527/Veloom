@@ -1,4 +1,4 @@
-import { t } from "@veloom/shared/I18n.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import {
   cloneDefaultPromptTemplates,
   detectPromptTemplateConflicts,
@@ -13,6 +13,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import { AlertTriangle, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 import styles from "./SettingsPromptTemplatesSection.module.css";
 
@@ -42,11 +43,11 @@ const EMPTY_DRAFT: DraftState = {
   body: "",
 };
 
-const VARIABLE_TOKENS = [
-  { token: "{{date}}", label: "{{date}} 本地日期" },
-  { token: "{{project}}", label: "{{project}} 当前项目" },
-  { token: "{{selection}}", label: "{{selection}} 已带入选区" },
-] as const;
+const VARIABLE_TOKENS: ReadonlyArray<{ token: string; labelKey: I18nKey }> = [
+  { token: "{{date}}", labelKey: "template.varDate" },
+  { token: "{{project}}", labelKey: "template.varProject" },
+  { token: "{{selection}}", labelKey: "template.varSelection" },
+];
 
 export function SettingsPromptTemplatesSection({
   preferences,
@@ -56,6 +57,7 @@ export function SettingsPromptTemplatesSection({
   skills: propSkills,
   onNotice,
 }: SettingsPromptTemplatesSectionProps) {
+  const { t } = useT();
   const client = useOptionalVeloomClient();
   const templates = useMemo(() => preferences.promptTemplates ?? [], [preferences.promptTemplates]);
   const [loadedSkills, setLoadedSkills] = useState<Array<Pick<SkillInfo, "name" | "scope">>>([]);
@@ -144,21 +146,19 @@ export function SettingsPromptTemplatesSection({
     const description = draft.description.trim();
     const body = draft.body;
     if (!trigger) {
-      setFormError(
-        "触发词仅支持小写字母、数字、连字符或下划线（1–32 个字符），如 weekly 或 contract-review。"
-      );
+      setFormError(t("template.errInvalidTrigger"));
       return;
     }
     if (!title) {
-      setFormError("请填写模板标题。");
+      setFormError(t("template.errMissingTitle"));
       return;
     }
     if (!body.trim()) {
-      setFormError("请填写模板正文。");
+      setFormError(t("template.errMissingBody"));
       return;
     }
     if (hasDuplicateTemplate) {
-      setFormError(`触发词 /${trigger} 与已有个人模板重名，请更换触发词后再保存。`);
+      setFormError(t("template.errDuplicateTrigger", { trigger }));
       return;
     }
 
@@ -185,9 +185,9 @@ export function SettingsPromptTemplatesSection({
       });
       setEditorOpen(false);
       setDraft(EMPTY_DRAFT);
-      onNotice?.(`已保存模板 /${trigger}`);
+      onNotice?.(t("template.noticeSaved", { trigger }));
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "保存模板失败");
+      setFormError(err instanceof Error ? err.message : t("template.errSaveFailed"));
     } finally {
       setSaving(false);
     }
@@ -205,7 +205,7 @@ export function SettingsPromptTemplatesSection({
         setEditorOpen(false);
         setDraft(EMPTY_DRAFT);
       }
-      onNotice?.(`已删除模板 /${item.trigger}`);
+      onNotice?.(t("template.noticeDeleted", { trigger: item.trigger }));
     } finally {
       setSaving(false);
     }
@@ -219,14 +219,14 @@ export function SettingsPromptTemplatesSection({
         (def) => !existingTriggers.has(normalizePromptTemplateTrigger(def.trigger))
       );
       if (defaultsToAdd.length === 0) {
-        onNotice?.("默认示例模板均已存在");
+        onNotice?.(t("template.noticeAllExist"));
         return;
       }
       await onUpdatePreferences({
         promptTemplates: [...templates, ...defaultsToAdd],
         promptTemplatesCustomized: true,
       });
-      onNotice?.(`已恢复 ${defaultsToAdd.length} 条默认示例模板`);
+      onNotice?.(t("template.noticeRestored", { count: defaultsToAdd.length }));
     } finally {
       setSaving(false);
     }
@@ -263,14 +263,14 @@ export function SettingsPromptTemplatesSection({
           </p>
 
           {editorOpen && (
-            <div className={styles.editor} role="form" aria-label="编辑提示词模板">
+            <div className={styles.editor} role="form" aria-label={t("template.editorAria")}>
               <div className={styles.gridTwo}>
                 <label className={styles.field}>
                   <span className={styles.label}>{t("template.triggerLabel")}</span>
                   <input
                     className={styles.input}
                     aria-label={t("template.triggerLabel")}
-                    placeholder="如 weekly、contract-review"
+                    placeholder={t("template.triggerPlaceholder")}
                     value={draft.trigger}
                     onChange={(e) => {
                       setDraft((prev) => ({ ...prev, trigger: e.target.value }));
@@ -283,7 +283,7 @@ export function SettingsPromptTemplatesSection({
                   <input
                     className={styles.input}
                     aria-label={t("template.titleLabel")}
-                    placeholder="如 周报整理"
+                    placeholder={t("template.titlePlaceholder")}
                     value={draft.title}
                     onChange={(e) => {
                       setDraft((prev) => ({ ...prev, title: e.target.value }));
@@ -298,7 +298,7 @@ export function SettingsPromptTemplatesSection({
                 <input
                   className={styles.input}
                   aria-label={t("template.descLabel")}
-                  placeholder="简要描述适用场景"
+                  placeholder={t("template.descPlaceholder")}
                   value={draft.description}
                   onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
                 />
@@ -316,7 +316,7 @@ export function SettingsPromptTemplatesSection({
                       className={styles.varChip}
                       onClick={() => insertVariable(item.token)}
                     >
-                      + {item.label}
+                      + {t(item.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -325,7 +325,7 @@ export function SettingsPromptTemplatesSection({
                   ref={bodyRef}
                   className={styles.textarea}
                   aria-label={t("template.bodyLabel")}
-                  placeholder="输入常用提示词正文，可使用 {{date}}、{{project}}、{{selection}}"
+                  placeholder={t("template.bodyPlaceholder")}
                   value={draft.body}
                   onChange={(e) => {
                     setDraft((prev) => ({ ...prev, body: e.target.value }));
@@ -382,7 +382,7 @@ export function SettingsPromptTemplatesSection({
 
           {templates.length === 0 ? (
             <div className={styles.empty}>
-              当前暂无个人提示词模板，可点击「{t("template.add")}」创建或「{t("template.restoreDefaults")}」。
+              {t("template.emptyHint", { add: t("template.add"), restore: t("template.restoreDefaults") })}
             </div>
           ) : (
             templates.map((item) => {
@@ -399,7 +399,7 @@ export function SettingsPromptTemplatesSection({
                       <div className={styles.titleLine}>
                         <code className={styles.triggerCode}>/{item.trigger}</code>
                         <span className={styles.cardTitle}>{item.title}</span>
-                        {item.builtInId && <span className={styles.badge}>内置示例</span>}
+                        {item.builtInId && <span className={styles.badge}>{t("template.builtInBadge")}</span>}
                         {conflicts.length > 0 && (
                           <span className={styles.conflictBadge}>
                             {t("template.conflictBadge")} · {conflicts.map((c) => c.sourceLabel).join("/")}

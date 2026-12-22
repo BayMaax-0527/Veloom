@@ -642,6 +642,7 @@ export interface VeloomApi {
       enabled: boolean;
       platform?: string;
       importExternalSelection?: boolean;
+      externalSelection?: import("./ExternalSelectionTypes.js").ExternalSelectionEvent | null;
       executions?: import("./LoomLite.js").LiteView["executions"];
       models?: import("./LoomLite.js").LiteView["models"];
       pendingPermissions?: PermissionRequestPayload[];
@@ -747,7 +748,7 @@ export interface VeloomApi {
       error?: string;
     }>;
     openPermissionSettings: (
-      kind: "accessibility" | "screen"
+      kind: "accessibility" | "screen" | "calendars"
     ) => Promise<{ ok: boolean; copiedPath?: string }>;
     revealHelper: () => Promise<{ ok: boolean; path?: string }>;
     setRoutePolicy: (

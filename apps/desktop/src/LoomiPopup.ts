@@ -1,4 +1,5 @@
 import { guardSurfaceNavigation } from "./SurfaceSandbox.js";
+import type { ExternalSelectionEvent } from "@veloom/shared/ExternalSelectionTypes.js";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { getActiveLocale } from "@veloom/shared/I18n.js";
 import { selectFiles } from "./LoomiFiles.js";
@@ -19,6 +20,7 @@ import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 interface PopupSelectionState {
   gate: ExternalSelectionEpochGate;
   opening: boolean;
+  activeSelection: ExternalSelectionEvent | null;
 }
 
 const popupSelectionState = new WeakMap<MainRuntime, PopupSelectionState>();
@@ -26,7 +28,7 @@ const popupSelectionState = new WeakMap<MainRuntime, PopupSelectionState>();
 function getPopupSelectionState(rt: MainRuntime): PopupSelectionState {
   let state = popupSelectionState.get(rt);
   if (!state) {
-    state = { gate: new ExternalSelectionEpochGate(), opening: false };
+    state = { gate: new ExternalSelectionEpochGate(), opening: false, activeSelection: null };
     popupSelectionState.set(rt, state);
   }
   return state;
@@ -35,6 +37,7 @@ function getPopupSelectionState(rt: MainRuntime): PopupSelectionState {
 export function clearLoomiExternalSelection(rt: MainRuntime): void {
   const state = getPopupSelectionState(rt);
   state.opening = false;
+  state.activeSelection = null;
   const epoch = state.gate.invalidate();
   if (rt.loomiPopup && !rt.loomiPopup.isDestroyed()) {
     sendTypedRendererEvent(rt.loomiPopup, "veloom:loomi:externalSelection", {
@@ -135,6 +138,12 @@ export function registerLoomiPopup(
         locale: getActiveLocale(),
         platform: process.platform,
         importExternalSelection: Boolean(prefs.loomiImportExternalSelection),
+        externalSelection: (() => {
+          const selState = getPopupSelectionState(rt);
+          return selState.activeSelection && selState.gate.canDeliver(selState.activeSelection.epoch)
+            ? selState.activeSelection
+            : null;
+        })(),
         readsRecords: rt.loomCore.loomiReadsRecords,
         unavailable: rt.loomCore.loomiUnavailable,
         pinned: rt.loomiPopupPinned,
@@ -374,6 +383,7 @@ export function toggleLoomiPopup(rt: MainRuntime) {
     return;
   }
   const epoch = state.gate.beginShow();
+  state.activeSelection = null;
   sendTypedRendererEvent(win, "veloom:loomi:externalSelection", { epoch, snapshot: null });
   if (rt.cachedPreferences.loomiImportExternalSelection === true && process.platform === "darwin") {
     state.opening = true;
@@ -384,6 +394,7 @@ export function toggleLoomiPopup(rt: MainRuntime) {
           epoch,
           appRules: policy.appRules,
           selfPid: process.pid,
+          selfBundleId: "com.veloom.desktop",
         });
         if (!state.gate.canDeliver(epoch) || rt.isQuitting || rt.pickingLoomiFile || win.isDestroyed()) {
           return;
@@ -397,6 +408,7 @@ export function toggleLoomiPopup(rt: MainRuntime) {
           rt.cachedPreferences.loomiImportExternalSelection === true
         ) {
           const snapshot = probe.snapshot;
+          state.activeSelection = { epoch, snapshot };
           const push = () => {
             if (
               !win.isDestroyed() &&

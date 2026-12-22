@@ -68,9 +68,11 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       for (const entry of rt.liveSessions.values()) {
         entry.approvedPermissionKeys.clear();
       }
+      rt.webSearchGrants?.invalidateAll();
+      rt.liveSessionRevision += 1;
     }
     if (policy.trustedExternalReadDirs !== undefined || policy.protectedFilePatterns !== undefined) {
-      rt.liveSessionRevision += 1;
+      if (!tightenedAny) rt.liveSessionRevision += 1;
       for (const [sid, entry] of rt.liveSessions) {
         if (!entry.inTurn) {
           void closeLiveSession(rt, sid).catch(() => {});
@@ -91,6 +93,8 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     }
     cleared += rt.apiSessionApprovedPermissions.size;
     rt.apiSessionApprovedPermissions.clear();
+    rt.webSearchGrants?.invalidateAll();
+    rt.liveSessionRevision += 1;
     return { ok: true, clearedSessions: cleared };
   });
   handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());

@@ -1,7 +1,9 @@
 import { isApiProviderId, type ApiNativeSearchTurnOptions } from "@veloom/acp-gateway";
+import { permitted } from "@veloom/context-loom/lite/LoomWork";
 import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type {
   ApiProviderProfile,
+  PromptAttachment,
   ProviderId,
   ScheduledTaskRecord,
   WebSearchGroundingPayload,
@@ -20,6 +22,20 @@ import {
 } from "./WebSearchPolicy.js";
 import type { WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 
+export function canonicalLoomiWebSearchScope(
+  sessionId: string,
+  projectId: string
+): { sessionId: string; projectId: string; isLoomi: boolean } {
+  const isLoomi = sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-web:");
+  if (!isLoomi) return { sessionId, projectId, isLoomi: false };
+  const normalizedProjectId = projectId.trim() || "loomi-managed";
+  return {
+    sessionId: `loomi-web:${normalizedProjectId}`,
+    projectId: normalizedProjectId,
+    isLoomi: true,
+  };
+}
+
 export function buildTurnWebSearchScope(params: {
   rt: MainRuntime;
   sessionId: string;
@@ -28,13 +44,53 @@ export function buildTurnWebSearchScope(params: {
   modelId?: string | null;
   profile?: ApiProviderProfile | null;
 }): WebSearchGrantScope {
+  const canon = canonicalLoomiWebSearchScope(params.sessionId, params.projectId);
   return {
     accountFingerprint: buildAccountFingerprint(params.profile, params.providerId),
-    projectId: params.projectId,
-    sessionId: params.sessionId,
+    projectId: canon.projectId,
+    sessionId: canon.sessionId,
     modelInstanceKey: buildModelInstanceKey(params.providerId, params.modelId, params.profile),
     permissionRevision: params.rt.liveSessionRevision,
   };
+}
+
+export async function hasLocalOnlyTurnMaterial(
+  rt: MainRuntime,
+  projectId: string,
+  attachments: readonly PromptAttachment[] = []
+): Promise<boolean> {
+  try {
+    const overview = await rt.loomCore?.overview?.();
+    const sources = overview?.options?.sources ?? [];
+    if (sources.some((s) => s.category === "workspace" && s.account === projectId && s.localOnly)) {
+      return true;
+    }
+    const localOnlySourceIds = new Set(sources.filter((s) => s.localOnly).map((s) => s.source));
+    for (const att of attachments) {
+      if (att.kind === "loom_note") {
+        const docId = att.id?.startsWith("loom2:") ? att.id.slice("loom2:".length) : att.id;
+        const doc = overview?.library?.find((d) => d.id === docId);
+        if (doc?.localReadingOnly) return true;
+        if (doc?.evidence?.some((e) => localOnlySourceIds.has(e.source))) return true;
+        const matter = overview?.documents?.find((d) => d.id === docId);
+        if (matter?.evidence?.some((e) => localOnlySourceIds.has(e.source))) return true;
+      } else if (att.kind === "quote" && att.quote?.sourceKind === "loomi_turn" && rt.loomCore?.loomDb) {
+        const row = rt.loomCore.loomDb
+          .prepare(
+            "SELECT turn_id, domain, role, content_md, citations_json FROM agent_turns WHERE turn_id=?"
+          )
+          .get(att.quote.sourceId) as
+          | { turn_id: string; domain: string; role: string; content_md: string; citations_json: string }
+          | undefined;
+        if (row && !permitted(rt.loomCore.loomDb, row as Parameters<typeof permitted>[1], true)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function inspectSearchMcpServers(
@@ -90,6 +146,7 @@ export async function resolveRuntimeWebSearchStatus(params: {
   providerId: ProviderId;
   modelId?: string | null;
   localOnlyMaterial: boolean;
+  displayCompliant?: boolean;
 }): Promise<WebSearchStatusSnapshot> {
   const [config, profiles, mcpServers] = await Promise.all([
     readRuntimeWebSearchConfig(params.rt),
@@ -122,6 +179,7 @@ export async function resolveRuntimeWebSearchStatus(params: {
     mcpServers,
     sessionGrant,
     localOnlyMaterial: params.localOnlyMaterial,
+    displayCompliant: params.displayCompliant,
     proxyActive,
   });
 }
@@ -151,6 +209,8 @@ export async function prepareTurnWebSearch(params: {
         args: Record<string, unknown>
       ) => Promise<import("@veloom/acp-gateway").ApiToolExecResult>;
       fallbackLabel: string;
+      fallbackProvider?: string;
+      fallbackChannelKind?: "host" | "mcp";
     } | null>
   ) => ApiNativeSearchTurnOptions;
 }> {

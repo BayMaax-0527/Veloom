@@ -29,6 +29,8 @@ export interface MacExternalSelectionProbeResult {
   subrole?: string;
   secureInput?: boolean;
   selectedText?: string;
+  originalCharCount?: number;
+  truncated?: boolean;
 }
 
 export interface MacExternalSelectionRunner {
@@ -47,7 +49,8 @@ const SECURE_ROLE_PATTERN = /(?:secure|password)/i;
  * - Never reads or writes NSPasteboard / clipboard
  * - Never requests Screen Recording permission
  */
-export function buildMacAxSelectedTextJxa(): string {
+export function buildMacAxSelectedTextJxa(maxChars = EXTERNAL_SELECTION_MAX_CHARS): string {
+  const safeMaxChars = Math.max(1, Math.min(EXTERNAL_SELECTION_MAX_CHARS, Math.floor(maxChars)));
   return `
 ObjC.import("Cocoa");
 ObjC.import("ApplicationServices");
@@ -56,7 +59,15 @@ ObjC.import("Carbon");
 function unwrapAxString(val) {
   if (!val) return "";
   try {
-    return ObjC.unwrap(val) ? String(ObjC.unwrap(val)) : "";
+    var obj = val;
+    try {
+      obj = ObjC.castRefToObject(val);
+    } catch (e) {}
+    var unwrapped = ObjC.unwrap(obj);
+    if (typeof unwrapped === "string") {
+      return unwrapped === "[object Ref]" ? "" : unwrapped;
+    }
+    return "";
   } catch (e) {
     return "";
   }
@@ -65,12 +76,31 @@ function unwrapAxString(val) {
 function copyAxAttr(elem, attrName) {
   try {
     var outRef = Ref();
-    var err = $.AXUIElementCopyAttributeValue(elem, attrName, outRef);
+    var err = $.AXUIElementCopyAttributeValue(elem, $(attrName), outRef);
     if (err !== 0) return { ok: false, err: Number(err), value: null };
     return { ok: true, err: 0, value: outRef[0] };
   } catch (e) {
     return { ok: false, err: -1, value: null };
   }
+}
+
+function getAxElementPid(elem) {
+  try {
+    var pidRef = Ref("int");
+    var err = $.AXUIElementGetPid(elem, pidRef);
+    if (err !== 0) return 0;
+    return Number(pidRef[0] || 0);
+  } catch (e) {
+    return 0;
+  }
+}
+
+function clipCodePoints(str, limit) {
+  var cps = Array.from(str);
+  if (cps.length <= limit) {
+    return { text: str, originalCharCount: cps.length, truncated: false };
+  }
+  return { text: cps.slice(0, limit).join(""), originalCharCount: cps.length, truncated: true };
 }
 
 (function () {
@@ -93,14 +123,22 @@ function copyAxAttr(elem, attrName) {
     }
     var axApp = $.AXUIElementCreateApplication(pid);
     var focusRes = copyAxAttr(axApp, "AXFocusedUIElement");
+    var usedSystemWide = false;
     if (!focusRes.ok || !focusRes.value) {
       var sysWide = $.AXUIElementCreateSystemWide();
       focusRes = copyAxAttr(sysWide, "AXFocusedUIElement");
+      usedSystemWide = true;
     }
     if (!focusRes.ok || !focusRes.value) {
       return JSON.stringify({ status: "no_focus", appName: appName, bundleId: bundleId, pid: pid });
     }
-    var focused = focusRes.value;
+    var focused = ObjC.castRefToObject(focusRes.value);
+    if (usedSystemWide) {
+      var focusedPid = getAxElementPid(focused);
+      if (!focusedPid || focusedPid !== pid) {
+        return JSON.stringify({ status: "unknown_app", appName: appName, bundleId: bundleId, pid: focusedPid || pid });
+      }
+    }
     var roleRes = copyAxAttr(focused, "AXRole");
     var subroleRes = copyAxAttr(focused, "AXSubrole");
     var role = roleRes.ok ? unwrapAxString(roleRes.value) : "";
@@ -131,8 +169,8 @@ function copyAxAttr(elem, attrName) {
       });
     }
     var textRes = copyAxAttr(focused, "AXSelectedText");
-    var selectedText = textRes.ok ? unwrapAxString(textRes.value) : "";
-    if (!selectedText || !selectedText.trim()) {
+    var rawText = textRes.ok ? unwrapAxString(textRes.value) : "";
+    if (!rawText || !rawText.trim()) {
       return JSON.stringify({
         status: "empty",
         appName: appName,
@@ -142,6 +180,7 @@ function copyAxAttr(elem, attrName) {
         subrole: subrole,
       });
     }
+    var clipped = clipCodePoints(rawText.replace(/\\r\\n?/g, "\\n"), ${safeMaxChars});
     return JSON.stringify({
       status: "ok",
       appName: appName,
@@ -150,7 +189,9 @@ function copyAxAttr(elem, attrName) {
       role: role,
       subrole: subrole,
       secureInput: false,
-      selectedText: selectedText,
+      selectedText: clipped.text,
+      originalCharCount: clipped.originalCharCount,
+      truncated: clipped.truncated,
     });
   } catch (e) {
     return JSON.stringify({ status: "error" });
@@ -243,7 +284,9 @@ export function evaluateMacExternalSelectionProbe(
 
   if (!appName) return { snapshot: null, skipReason: "unknown_app" };
   // Fail closed: skip any control whose accessibility role cannot be reliably inspected.
-  if (!role) return { snapshot: null, skipReason: "unknown_role" };
+  if (!role || role === "[object Ref]" || subrole === "[object Ref]") {
+    return { snapshot: null, skipReason: "unknown_role" };
+  }
   if (SECURE_ROLE_PATTERN.test(role) || (subrole && SECURE_ROLE_PATTERN.test(subrole))) {
     return { snapshot: null, skipReason: "secure_field" };
   }
@@ -269,18 +312,26 @@ export function evaluateMacExternalSelectionProbe(
   }
 
   const rawText = typeof parsed.selectedText === "string" ? parsed.selectedText.replace(/\r\n?/g, "\n") : "";
-  if (!rawText.trim()) {
+  if (!rawText.trim() || rawText.trim() === "[object Ref]") {
     return { snapshot: null, skipReason: "empty" };
   }
   const clipped = truncateCodePoints(rawText, EXTERNAL_SELECTION_MAX_CHARS);
+  const preTruncated =
+    parsed.truncated === true &&
+    typeof parsed.originalCharCount === "number" &&
+    parsed.originalCharCount > clipped.charCount;
+  const truncated = clipped.truncated || preTruncated;
+  const originalCharCount = preTruncated
+    ? Math.max(clipped.originalCharCount, Math.floor(parsed.originalCharCount!))
+    : clipped.originalCharCount;
   return {
     snapshot: {
       appName,
       ...(bundleId ? { bundleId } : {}),
       text: clipped.text,
       charCount: clipped.charCount,
-      ...(clipped.truncated ? { originalCharCount: clipped.originalCharCount } : {}),
-      truncated: clipped.truncated,
+      ...(truncated ? { originalCharCount } : {}),
+      truncated,
       epoch: options.epoch,
     },
   };

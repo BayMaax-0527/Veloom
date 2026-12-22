@@ -98,8 +98,8 @@ export function renderAppComposer(
               projectId={activeProjectId}
               providerId={currentProviderId}
               modelId={visibleModel}
-              value={app.webSearchRequest}
-              onChange={app.setWebSearchRequest}
+              value={app.webSearchRequest ?? { enabled: false }}
+              onChange={app.setWebSearchRequest ?? (() => {})}
               disabled={isStreaming}
               onOpenSettings={() => app.openSettings("data", { dataTab: "network" })}
             />

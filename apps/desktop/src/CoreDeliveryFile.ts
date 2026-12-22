@@ -33,6 +33,7 @@ import {
 import type { Verification } from "../../../packages/context-loom/src/core/Delivery.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 import {
   captureBinding,
@@ -56,6 +57,7 @@ export type FileContext = {
   excludedRoot: string;
   office: boolean;
   exportOrigins?: ReadonlySet<string>;
+  protectedFilePatterns?: string[];
 };
 export type Trash = (path: string) => Promise<void>;
 
@@ -191,6 +193,15 @@ async function checkedPath(ctx: FileContext, locator: string) {
   );
   const path = await resolveProjectPath(project.path, locator);
   check(!excludedLocation(path, excludedRoot), "该目录不在工作区内");
+  check(
+    !isProtectedSensitiveFile(locator, ctx.protectedFilePatterns).protected &&
+      !isBlockedSensitiveHostPath({
+        realTargetPath: path,
+        dataDir: excludedRoot,
+        protectedFilePatterns: ctx.protectedFilePatterns,
+      }).blocked,
+    "该文件受敏感文件安全策略保护，禁止自动外发或修改"
+  );
   return path;
 }
 

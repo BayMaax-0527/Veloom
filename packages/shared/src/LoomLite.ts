@@ -36,6 +36,10 @@ export interface LiteReplyDraft {
   /** Explicitly user-added Cc email addresses only (legacy drafts omit / empty; Bcc forbidden). */
   cc?: string[];
   attachmentRefs?: string[];
+  /** Plugin dispatch action name when channel === "plugin" (e.g. "send_group_message" / "create_task"). */
+  pluginActionName?: string;
+  /** Editable task metadata for structured plugin task creation (e.g. Feishu create_task). */
+  taskMeta?: { assignee?: string; dueAt?: string; tasklist?: string };
   edited?: boolean;
   dependencies?: LiteCitation[];
 }
@@ -321,4 +325,6 @@ export type LiteRequest =
       subject?: string;
       cc?: string[];
       attachmentRefs?: string[];
+      targetCalendarId?: string;
+      taskMeta?: { assignee?: string; dueAt?: string; tasklist?: string };
     };

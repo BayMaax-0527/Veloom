@@ -93,6 +93,28 @@ export function formatConfirmationFields(
             ? [
                 t("confirm.plugin.account", { value: review.from }, active),
                 t("confirm.plugin.target", { value: review.target }, active),
+                ...(review.pluginTargetMeta?.chatId
+                  ? [
+                      active === "en-US"
+                        ? `Chat ID: ${review.pluginTargetMeta.chatId}`
+                        : `目标群 ID　${review.pluginTargetMeta.chatId}`,
+                    ]
+                  : []),
+                ...(review.pluginTargetMeta?.identityKind &&
+                review.pluginTargetMeta.identityKind !== "unknown"
+                  ? [
+                      active === "en-US"
+                        ? `Sender identity: ${review.pluginTargetMeta.identityKind === "bot" ? "Bot" : "Personal"}`
+                        : `发送身份　${review.pluginTargetMeta.identityKind === "bot" ? "机器人身份" : "个人身份"}`,
+                    ]
+                  : []),
+                ...(review.pluginTargetMeta?.originSnippet
+                  ? [
+                      active === "en-US"
+                        ? `Origin message: ${review.pluginTargetMeta.originSnippet}`
+                        : `来源消息　${review.pluginTargetMeta.originSnippet}`,
+                    ]
+                  : []),
                 t("confirm.plugin.sendWarning", undefined, active),
                 "",
                 review.body,

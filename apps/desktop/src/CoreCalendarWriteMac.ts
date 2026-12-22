@@ -4,11 +4,69 @@ import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js"
 import { z } from "zod";
 import { check, hash, type Binding } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { Verification } from "../../../packages/context-loom/src/core/Delivery.js";
-import type { CalendarWriteTarget } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import {
+  calendarEventOutputHash,
+  canonicalCalendarTimezone,
+  type CalendarWriteTarget,
+} from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import { calendarBinding } from "./CoreCalendar.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 
+export { calendarEventOutputHash };
 export type MacJxaRunner = (script: string, payloadJson: string, signal?: AbortSignal) => Promise<string>;
+
+class PreSaveCalendarRefusal extends Error {}
+
+/**
+ * Read-only macOS EventKit preflight script executed BEFORE `permit()` so permission loss,
+ * missing calendar, or readonly calendar state fails without consuming the delivery nonce.
+ */
+export const eventKitPreflight = `
+ObjC.import("Foundation");
+ObjC.import("EventKit");
+function run(args) {
+  const status = Number($.EKEventStore.authorizationStatusForEntityType($.EKEntityTypeEvent));
+  if (status !== 3 && status !== 4) return "permission";
+  const req = JSON.parse(args[0]);
+  const store = $.EKEventStore.alloc.init;
+  function str(v) { return v && !v.isNil() ? String(ObjC.unwrap(v) || "") : ""; }
+  const calendars = store.calendarsForEntityType($.EKEntityTypeEvent);
+  let target = null;
+  for (let i = 0; i < Number(calendars.count); ++i) {
+    const cal = calendars.objectAtIndex(i);
+    if (str(cal.calendarIdentifier) === req.calendarIdentifier) {
+      target = cal;
+      break;
+    }
+  }
+  if (!target) return "missing";
+  if (!Boolean(target.allowsContentModifications)) return "readonly";
+  let conflictTitle = "";
+  if (status === 3 && req.startMs && req.endMs) {
+    const pred = store.predicateForEventsWithStartDateEndDateCalendars(
+      $.NSDate.dateWithTimeIntervalSince1970(req.startMs / 1000),
+      $.NSDate.dateWithTimeIntervalSince1970(req.endMs / 1000),
+      $.NSArray.arrayWithObject(target)
+    );
+    const existing = store.eventsMatchingPredicate(pred);
+    if (existing && !existing.isNil()) {
+      for (let i = 0; i < Number(existing.count); ++i) {
+        const ev = existing.objectAtIndex(i);
+        if (!req.ticket || !str(ev.notes).includes("[veloom-op:" + req.ticket + "]")) {
+          conflictTitle = str(ev.title);
+          break;
+        }
+      }
+    }
+  }
+  return JSON.stringify({
+    ok: true,
+    access: status === 3 ? "full" : "write_only",
+    calendarIdentifier: str(target.calendarIdentifier),
+    allowsContentModifications: true,
+    conflictTitle
+  });
+}`;
 
 /**
  * macOS EventKit writer executed via JXA (`osascript -l JavaScript`).
@@ -37,12 +95,22 @@ function run(args) {
   if (!Boolean(target.allowsContentModifications)) return "readonly";
 
   const marker = "[veloom-op:" + req.ticket + "]";
-  const startDate = $.NSDate.dateWithTimeIntervalSince1970(req.startMs / 1000);
-  const endDate = $.NSDate.dateWithTimeIntervalSince1970(req.endMs / 1000);
+  let startDate = $.NSDate.dateWithTimeIntervalSince1970(req.startMs / 1000);
+  let endDate = $.NSDate.dateWithTimeIntervalSince1970(req.endMs / 1000);
+  if (req.allDay) {
+    const cal = $.NSCalendar.currentCalendar;
+    const sComps = cal.componentsFromDate($.NSCalendarUnitYear | $.NSCalendarUnitMonth | $.NSCalendarUnitDay, startDate);
+    const eRef = req.endMs > req.startMs ? $.NSDate.dateWithTimeIntervalSince1970((req.endMs - 1) / 1000) : startDate;
+    const eComps = cal.componentsFromDate($.NSCalendarUnitYear | $.NSCalendarUnitMonth | $.NSCalendarUnitDay, eRef);
+    sComps.hour = 0; sComps.minute = 0; sComps.second = 0;
+    eComps.hour = 23; eComps.minute = 59; eComps.second = 59;
+    startDate = cal.dateFromComponents(sComps);
+    endDate = cal.dateFromComponents(eComps);
+  }
   if (status === 3) {
     const pred = store.predicateForEventsWithStartDateEndDateCalendars(
-      startDate,
-      endDate,
+      $.NSDate.dateWithTimeIntervalSince1970((req.startMs - 86400000) / 1000),
+      $.NSDate.dateWithTimeIntervalSince1970((req.endMs + 86400000) / 1000),
       $.NSArray.arrayWithObject(target)
     );
     const existing = store.eventsMatchingPredicate(pred);
@@ -58,6 +126,7 @@ function run(args) {
             endMs: Math.round(Number(ev.endDate.timeIntervalSince1970) * 1000),
             allDay: Boolean(ev.allDay),
             location: str(ev.location),
+            timezone: ev.timeZone && !ev.timeZone.isNil() ? str(ev.timeZone.name) : "",
             attendeeCount: ev.attendees && !ev.attendees.isNil() ? Number(ev.attendees.count) : 0,
             duplicate: true
           });
@@ -72,7 +141,7 @@ function run(args) {
   ev.startDate = startDate;
   ev.endDate = endDate;
   ev.allDay = Boolean(req.allDay);
-  if (req.timezone) {
+  if (req.timezone && !req.allDay) {
     const tz = $.NSTimeZone.timeZoneWithName(req.timezone);
     if (tz && !tz.isNil()) ev.timeZone = tz;
   }
@@ -90,6 +159,7 @@ function run(args) {
     endMs: Math.round(Number(ev.endDate.timeIntervalSince1970) * 1000),
     allDay: Boolean(ev.allDay),
     location: str(ev.location),
+    timezone: ev.timeZone && !ev.timeZone.isNil() ? str(ev.timeZone.name) : "",
     attendeeCount: ev.attendees && !ev.attendees.isNil() ? Number(ev.attendees.count) : 0
   });
 }`;
@@ -157,6 +227,14 @@ function run(args) {
   });
 }`;
 
+const macPreflightSchema = z.strictObject({
+  ok: z.literal(true),
+  access: z.enum(["full", "write_only"]),
+  calendarIdentifier: z.string().min(1).max(512),
+  allowsContentModifications: z.literal(true),
+  conflictTitle: z.string().max(1000).optional(),
+});
+
 const macWriteRowSchema = z.strictObject({
   eventIdentifier: z.string().min(1).max(512),
   calendarIdentifier: z.string().min(1).max(512),
@@ -172,14 +250,23 @@ const macWriteRowSchema = z.strictObject({
 
 export type MacCalendarEventSnapshot = z.infer<typeof macWriteRowSchema>;
 
+function assertNotPreSaveRefusal(trimmed: string): void {
+  if (trimmed === "permission") {
+    throw new PreSaveCalendarRefusal(
+      "尚未获得 macOS「日历」写入权限，请在「系统设置 → 隐私与安全性 → 日历」授权后重试，或改用导出 .ics。"
+    );
+  }
+  if (trimmed === "missing") {
+    throw new PreSaveCalendarRefusal("目标系统日历不存在或已被删除，请重新绑定日历或改用导出 .ics。");
+  }
+  if (trimmed === "readonly") {
+    throw new PreSaveCalendarRefusal("目标系统日历为只读日历，无法直接写入，请改用导出 .ics。");
+  }
+}
+
 export function parseMacCalendarWriteOutput(raw: string): MacCalendarEventSnapshot {
   const trimmed = raw.trim();
-  check(
-    trimmed !== "permission",
-    "尚未获得 macOS「日历」写入权限，请在「系统设置 → 隐私与安全性 → 日历」授权后重试，或改用导出 .ics。"
-  );
-  check(trimmed !== "missing", "目标系统日历不存在或已被删除，请重新绑定日历或改用导出 .ics。");
-  check(trimmed !== "readonly", "目标系统日历为只读日历，无法直接写入，请改用导出 .ics。");
+  assertNotPreSaveRefusal(trimmed);
   check(trimmed !== "save_failed", "写入系统日历未成功，请核对日历状态或改用导出 .ics。");
   const parsed = macWriteRowSchema.parse(JSON.parse(trimmed));
   check(parsed.attendeeCount === 0, "核验异常：写入的日历事件不应包含参会邀请。");
@@ -208,18 +295,6 @@ export function calendarWriteRoute(
   return hash("calendar-write-route", binding.fingerprint, feed.id, feed.calendarIdentifier!.trim());
 }
 
-export function calendarEventOutputHash(
-  source: string,
-  title: string,
-  startIso: string,
-  endIso: string,
-  allDay: boolean,
-  timezone: string,
-  location: string
-): string {
-  return hash("calendar-event", source, title, startIso, endIso, allDay, timezone, location);
-}
-
 async function defaultMacJxaRunner(
   script: string,
   payloadJson: string,
@@ -237,6 +312,41 @@ async function defaultMacJxaRunner(
     }
   );
   return stdout;
+}
+
+export interface MacCalendarPreflightResult {
+  access: "full" | "write_only";
+  conflictTitle?: string;
+}
+
+export async function preflightMacCalendarWrite(params: {
+  feed: CalendarFeedConfig;
+  binding: Binding;
+  target: CalendarWriteTarget;
+  ticket?: string;
+  signal: AbortSignal;
+  runner?: MacJxaRunner;
+}): Promise<MacCalendarPreflightResult> {
+  const { feed, binding, target, ticket, signal } = params;
+  const runJxa = params.runner ?? defaultMacJxaRunner;
+  calendarWriteRoute(feed, binding, Boolean(params.runner));
+  const calendarIdentifier = feed.calendarIdentifier!.trim();
+  const startMs = Date.parse(target.startIso);
+  const endMs = Date.parse(target.endIso);
+  check(Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs, "日程起止时间无效");
+  const raw = await runJxa(
+    eventKitPreflight,
+    JSON.stringify({ calendarIdentifier, startMs, endMs, ...(ticket ? { ticket } : {}) }),
+    signal
+  );
+  const trimmed = raw.trim();
+  assertNotPreSaveRefusal(trimmed);
+  const parsed = macPreflightSchema.parse(JSON.parse(trimmed));
+  check(parsed.calendarIdentifier === calendarIdentifier, "目标系统日历标识不匹配");
+  return {
+    access: parsed.access,
+    ...(parsed.conflictTitle ? { conflictTitle: parsed.conflictTitle } : {}),
+  };
 }
 
 export interface MacCalendarWriteOutcome extends Outcome {
@@ -261,6 +371,7 @@ export async function submitMacCalendarWrite(params: {
   const endMs = Date.parse(target.endIso);
   check(Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs, "日程起止时间无效");
 
+  const canonTz = canonicalCalendarTimezone(target.timezone);
   const payloadJson = JSON.stringify({
     ticket,
     calendarIdentifier,
@@ -268,13 +379,17 @@ export async function submitMacCalendarWrite(params: {
     startMs,
     endMs,
     allDay: Boolean(target.allDay),
-    timezone: target.timezone ?? "",
+    timezone: canonTz,
     location: target.location ?? "",
     notes: target.notes ?? "",
   });
 
   let submitted = false;
   try {
+    // Live read-only EventKit preflight BEFORE permit() so permission/readonly/missing errors never burn the nonce
+    await preflightMacCalendarWrite({ feed, binding, target, ticket, signal, runner: params.runner });
+    signal.throwIfAborted();
+
     await permit();
     signal.throwIfAborted();
     submitted = true;
@@ -302,7 +417,7 @@ export async function submitMacCalendarWrite(params: {
         new Date(verified.startMs).toISOString(),
         new Date(verified.endMs).toISOString(),
         verified.allDay,
-        target.timezone ?? "",
+        canonTz || verified.timezone || "",
         verified.location
       );
       if (readbackHash === expectedOutput && verified.calendarIdentifier === calendarIdentifier) {
@@ -322,6 +437,9 @@ export async function submitMacCalendarWrite(params: {
     };
   } catch (err) {
     if (signal.aborted && !submitted) throw err;
+    if (err instanceof PreSaveCalendarRefusal) {
+      return { status: "rejected" };
+    }
     return { status: submitted ? "unknown" : "rejected" };
   }
 }
@@ -362,7 +480,7 @@ export async function verifyMacCalendarResult(params: {
     new Date(found.startMs).toISOString(),
     new Date(found.endMs).toISOString(),
     found.allDay,
-    params.timezone ?? found.timezone ?? "",
+    canonicalCalendarTimezone(params.timezone ?? verification.calendarTimezone ?? found.timezone ?? ""),
     found.location
   );
 }

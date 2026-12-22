@@ -79,6 +79,12 @@ export type PluginDispatchTarget = {
   params: Record<string, string | number | boolean>;
   actionLabel?: string;
   taskMeta?: { title: string; assignee?: string; dueAt?: string; listName?: string };
+  targetMeta?: {
+    chatId?: string;
+    groupName?: string;
+    identityKind?: "user" | "bot" | "unknown";
+    originSnippet?: string;
+  };
 };
 export type CalendarWriteTarget = {
   feedId: string;
@@ -212,4 +218,111 @@ export function mailOutput(
     return hash("mail-result-cc", from, to, [...cc], subject, thread, body);
   }
   return hash("mail-result", from, to, subject, thread, body);
+}
+
+/**
+ * Shared canonical Cc normalizer & validator used across edit, actionMaterial, and SMTP dispatch.
+ * Enforces max 10 recipients, valid RFC mailbox syntax, case-insensitive deduplication, and
+ * rejects collisions with `from` or any `to` recipient.
+ */
+export function normalizeAndValidateCc(
+  rawCc: readonly string[],
+  opts?: { from?: string; to?: readonly string[]; normalize?: (addr: string) => string }
+): string[] {
+  const fromLower = opts?.from?.trim().toLowerCase() ?? "";
+  const toLowers = new Set((opts?.to ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean));
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of rawCc) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    check(safeLine(trimmed) && mailbox(trimmed), `抄送邮箱格式无效：${trimmed}`);
+    const normalized = opts?.normalize ? opts.normalize(trimmed) : trimmed;
+    const lower = normalized.toLowerCase();
+    check(!fromLower || lower !== fromLower, "抄送地址不能与发件账号相同。");
+    check(!toLowers.has(lower), "抄送地址不能与主收件人重复。");
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      clean.push(normalized);
+    }
+  }
+  check(clean.length <= 10, "抄送人数最多 10 人。");
+  return clean;
+}
+
+export function canonicalCalendarTimezone(tz?: string): string {
+  const trimmed = tz?.trim() ?? "";
+  if (!trimmed) return "";
+  const upper = trimmed.toUpperCase();
+  if (upper === "UTC" || upper === "ETC/UTC" || upper === "GMT" || upper === "ETC/GMT" || upper === "Z") {
+    return "UTC";
+  }
+  return trimmed;
+}
+
+function calendarDateYmd(isoOrDate: string, timeZone?: string): string {
+  const trimmed = isoOrDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return trimmed;
+  const tz = canonicalCalendarTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      ...(tz ? { timeZone: tz } : {}),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(ms));
+    const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+    return `${pick("year")}-${pick("month")}-${pick("day")}`;
+  } catch {
+    const d = new Date(ms);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
+}
+
+function isMidnightInZone(ms: number, timeZone?: string): boolean {
+  const tz = canonicalCalendarTimezone(timeZone);
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      ...(tz ? { timeZone: tz } : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(ms));
+    const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const h = pick("hour");
+    return (h === "00" || h === "24") && pick("minute") === "00" && pick("second") === "00";
+  } catch {
+    const d = new Date(ms);
+    return d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+  }
+}
+
+export function calendarEventOutputHash(
+  source: string,
+  title: string,
+  startIso: string,
+  endIso: string,
+  allDay: boolean,
+  timezone: string,
+  location: string
+): string {
+  const canonTz = canonicalCalendarTimezone(timezone);
+  if (allDay) {
+    const startYmd = calendarDateYmd(startIso, canonTz);
+    const startMs = Date.parse(startIso);
+    const endMs = Date.parse(endIso);
+    const inclusiveEndIso =
+      Number.isFinite(startMs) &&
+      Number.isFinite(endMs) &&
+      endMs > startMs &&
+      isMidnightInZone(endMs, canonTz)
+        ? new Date(endMs - 1).toISOString()
+        : endIso;
+    const endYmd = calendarDateYmd(inclusiveEndIso, canonTz);
+    return hash("calendar-event", source, title, startYmd, endYmd, true, canonTz, location);
+  }
+  return hash("calendar-event", source, title, startIso, endIso, false, canonTz, location);
 }

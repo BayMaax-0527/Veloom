@@ -271,6 +271,7 @@ export function restoreConfig(
           "smtpHost",
           "smtpPort",
           "smtpTls",
+          "authType",
           "oauthProvider",
           "oauthClientId",
         ],
@@ -337,7 +338,10 @@ export function restoreConfig(
       if (["__proto__", "prototype", "constructor"].includes(id)) continue;
       const item = fields(rawEntry);
       const old = Object.hasOwn(localProviders, id) ? fields(localProviders[id]) : undefined;
-      const sameTarget = !old || (item.baseUrl ?? "") === (old.baseUrl ?? "");
+      const sameTarget =
+        !old ||
+        ((item.baseUrl ?? "") === (old.baseUrl ?? "") &&
+          (item.searchEngineId ?? "") === (old.searchEngineId ?? ""));
       const restoredKey = sameTarget && typeof old?.apiKey === "string" ? old.apiKey : "";
       const missing =
         (old?.credentialsUnavailable === true && !restoredKey) || (item.requiresKey === true && !restoredKey);

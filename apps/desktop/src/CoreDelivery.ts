@@ -1,7 +1,5 @@
 import type { ActionMaterial } from "../../../packages/context-loom/src/lite/ActionMaterial.js";
-import type { MailAttachment } from "./CoreDeliveryAttachments.js";
 import { randomUUID } from "node:crypto";
-import { basename, resolve } from "node:path";
 import type {
   DeliveryBatch,
   DeliveryBatchResult,
@@ -11,19 +9,8 @@ import type {
   DeliverySelection,
   LoomDeliveryBridge,
 } from "@veloom/shared/LoomDelivery.js";
-import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
-import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
-import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
-import type { PluginManifest } from "@veloom/shared/PluginMarketplaceTypes.js";
-import {
-  check,
-  date,
-  iso,
-  key,
-  requireItem,
-  type Authorization,
-  type Binding,
-} from "../../../packages/context-loom/src/core/Contracts.js";
+import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import { check, date, iso, requireItem } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { DeliveryCommand, DeliveryResult } from "../../../packages/context-loom/src/core/Delivery.js";
 import {
   checkDeliveryAccess,
@@ -32,74 +19,32 @@ import {
   deliveryIssue,
   deliverySelection,
   maxWindow,
-  safeLine,
   ticketId,
   type DeliveryMaterial,
   type WindowSpec,
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import {
-  calendarWriteRoute,
   submitMacCalendarWrite,
   verifyMacCalendarResult,
   type MacJxaRunner,
 } from "./CoreCalendarWriteMac.js";
-import { mailBinding } from "./CoreMail.js";
+import { submitPatch, verifyFileResult, type Trash } from "./CoreDeliveryFile.js";
+import { submitReply, submitStandaloneMail, verifyMailResult, type Outcome } from "./CoreDeliveryMail.js";
+import { submitCliPluginDispatch, submitMcpPluginDispatch } from "./CoreDeliveryPlugin.js";
 import {
-  fileRoute,
-  signedFile,
-  submitPatch,
-  verifyCapture,
-  verifyFileResult,
-  verifyFileSource,
-  type DeliveryProject,
-  type FileContext,
-  type Trash,
-} from "./CoreDeliveryFile.js";
-import {
-  mailRoute,
-  submitReply,
-  submitStandaloneMail,
-  verifyMailResult,
-  verifyMailSource,
-  type Outcome,
-} from "./CoreDeliveryMail.js";
-import {
-  cliDispatchRoute,
-  mcpDispatchRoute,
-  submitCliPluginDispatch,
-  submitMcpPluginDispatch,
-} from "./CoreDeliveryPlugin.js";
+  deliveryFileContext,
+  remote,
+  resolveMailAccountForDelivery,
+  reviewedFiles,
+  routeDeliveryTarget,
+  selectedBinding,
+  type DeliveryAccess,
+  type DeliveryRuntime,
+} from "./CoreDeliveryRouting.js";
 
-import { autoDetectedLocalCliPlugins } from "./CoreConnectors.js";
-import type { SkillInfo } from "@veloom/shared/Types.js";
+export { deliveryFileContext, remote, reviewedFiles, type DeliveryAccess };
 
-type Runtime = {
-  dataDir: string;
-  bundledPluginsDir?: string;
-  cachedPreferences?: { runtimeEnv?: { customVars?: Record<string, string> } };
-  mailOAuth?: {
-    ensureFreshAccount(
-      account: MailAccountConfig,
-      options?: { forceRefresh?: boolean; signal?: AbortSignal }
-    ): Promise<MailAccountConfig>;
-  };
-  configStore: {
-    listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
-    listCalendarFeeds?(): Promise<CalendarFeedConfig[]>;
-    listPlugins?(): Promise<PluginManifest[]>;
-    listMcpServers?(): Promise<import("@veloom/shared/PluginMarketplaceTypes.js").McpServerConfig[]>;
-    listSkills?(projectPath?: string): Promise<SkillInfo[]>;
-    listMcpServersWithSecrets?(): Promise<McpReadServer[]>;
-  };
-};
 type Writer = { call(operation: "delivery", command: DeliveryCommand): Promise<DeliveryResult> };
-export type DeliveryAccess = {
-  enabled: boolean;
-  auth: Authorization;
-  options: { projects: DeliveryProject[]; selection: CoreSelection & { officeProjectIds?: string[] } };
-  excludedRoot: string;
-  exportOrigins?: ReadonlySet<string>;
-};
 export type ConfirmDelivery = (review: DeliveryReview, window: WindowSpec) => Promise<boolean>;
 export type ConfirmDeliveryBatch = (reviews: DeliveryReview[], window: WindowSpec) => Promise<boolean>;
 type ReviewToken = { item: DeliverySelection; seal: string; route: string; expiresAt: string };
@@ -115,59 +60,6 @@ type Options = {
 const noGrant = "授权已改变，请重新核实来源和预览";
 const stale = "预览、内容或执行目标已变化，请重新审阅";
 const limit = 32;
-
-export function deliveryFileContext(access: DeliveryAccess, binding: Binding): FileContext {
-  const project = requireItem(
-    access.options.projects.find((p) => p.id === binding.account),
-    noGrant
-  );
-  const office = !!access.options.selection.officeProjectIds?.includes(project.id);
-  check(
-    binding.category === "workspace" &&
-      access.options.selection.projectIds.includes(project.id) &&
-      safeLine(project.path),
-    noGrant
-  );
-  return {
-    binding,
-    project: { ...project },
-    office,
-    excludedRoot: access.excludedRoot,
-    exportOrigins: access.exportOrigins,
-  };
-}
-
-function selected(access: DeliveryAccess, source: string) {
-  return requireItem(
-    access.auth.bindings.find((b) => b.source === source),
-    noGrant
-  );
-}
-
-export async function reviewedFiles(access: DeliveryAccess, m: ActionMaterial): Promise<MailAttachment[]> {
-  const files: MailAttachment[] = [];
-  for (const ref of m.attachments ?? []) {
-    check(m.refs.includes(ref), noGrant);
-    const ctx = deliveryFileContext(access, selected(access, ref.source));
-    await verifyFileSource(ctx, ref);
-    const { bytes } = await signedFile(ctx, ref);
-    files.push({ name: basename(ref.locator), bytes });
-  }
-  return files;
-}
-
-export function remote(accounts: MailAccountConfig[], access: DeliveryAccess, binding: Binding) {
-  const kind = binding.category;
-  check(kind === "mail" || kind === "sent", noGrant);
-  const matches = accounts.filter(
-    (a) =>
-      a.enabled &&
-      access.options.selection.mailIds.includes(a.id) &&
-      mailBinding(a, kind).source === binding.source
-  );
-  check(matches.length === 1, "无法确认唯一的原邮箱");
-  return { ...matches[0] };
-}
 
 /** Holds only short-lived review digests. Native confirmation, transport credentials and
  * timers are main-process capabilities. Renderer operations never accept internal commands. */
@@ -185,7 +77,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
   private readonly trash: Trash;
 
   constructor(
-    private readonly rt: Runtime,
+    private readonly rt: DeliveryRuntime,
     private readonly writer: Writer,
     private readonly access: () => Promise<DeliveryAccess>,
     private readonly confirm: ConfirmDelivery,
@@ -221,200 +113,15 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return access;
   }
 
-  private async resolveMailAccount(
-    accounts: MailAccountConfig[],
-    access: DeliveryAccess,
-    binding: Binding,
-    signal: AbortSignal
-  ): Promise<MailAccountConfig> {
-    const base = remote(accounts, access, binding);
-    if (base.authType !== "xoauth2" || !this.rt.mailOAuth) return base;
-    const refreshed = await this.rt.mailOAuth.ensureFreshAccount(base, { signal });
-    const kind = binding.category === "sent" ? "sent" : "mail";
-    check(
-      refreshed.enabled &&
-        !refreshed.oauthNeedsReauth &&
-        refreshed.email.trim().toLowerCase() === base.email.trim().toLowerCase() &&
-        mailBinding(refreshed, kind).source === binding.source,
-      "邮箱令牌轮换后身份或权限校验未通过，已停止执行"
-    );
-    return refreshed;
-  }
-
-  private async route(m: DeliveryMaterial, signal: AbortSignal, checkSources = false) {
-    const access = await this.scope(signal, m.grant);
-    const sources = [m.source, ...m.refs.map((r) => r.source)];
-    if (m.mail) sources.push(m.mail.sentSource);
-    if (m.standaloneMail) sources.push(m.standaloneMail.sentSource);
-    checkDeliveryAccess(access.auth, sources);
-    const binding = selected(access, m.source);
-    const mail =
-      m.refs.some((r) => ["mail", "sent"].includes(selected(access, r.source).category)) ||
-      Boolean(m.standaloneMail);
-    const accounts = mail ? await this.rt.configStore.listMailAccountsWithSecrets() : [];
-    signal.throwIfAborted();
-    for (const source of new Set(sources)) {
-      const b = selected(access, source);
-      if (b.category === "capture") check(access.options.selection.captures, noGrant);
-      if (b.category === "workspace") deliveryFileContext(access, b);
-      if (b.category === "mail" || b.category === "sent") remote(accounts, access, b);
-      if (b.category === "calendar")
-        check(access.options.selection.calendarIds?.includes(b.account), noGrant);
-      if (b.category === "chat")
-        check(
-          Boolean(access.options.selection.chatIds?.includes(b.account)) ||
-            Boolean(access.options.selection.autoProjectChats),
-          noGrant
-        );
-      if (b.category === "cli" || b.category === "mcp") {
-        check(
-          access.options.selection.connectors?.some(
-            (g) => g.kind === b.category && g.instance === b.resource
-          ),
-          noGrant
-        );
-      }
-    }
-    if (checkSources) {
-      for (const source of new Set(m.refs.map((ref) => ref.source))) {
-        checkDeliveryAccess((await this.scope(signal, m.grant)).auth, sources);
-        const b = selected(access, source);
-        const refs = m.refs.filter((ref) => ref.source === source);
-        switch (b.category) {
-          case "mail":
-          case "sent":
-            await verifyMailSource(
-              await this.resolveMailAccount(accounts, access, b, signal),
-              b,
-              refs,
-              m,
-              signal
-            );
-            break;
-          case "workspace":
-            for (const ref of refs) await verifyFileSource(deliveryFileContext(access, b), ref);
-            break;
-          case "capture":
-            for (const ref of refs) verifyCapture(this.rt.dataDir, b, ref);
-            break;
-          case "calendar":
-          case "chat":
-          case "cli":
-          case "mcp":
-            // Supporting cross-source context citations: confirm binding remains authorized and unpaused
-            // while the actual mutation target (mail reply / workspace patch / plugin action) is strictly verified.
-            check(
-              refs.every((ref) => ref.source === b.source && !!ref.version),
-              "引用来源核验信息不完整"
-            );
-            break;
-          default:
-            throw new Error("该来源尚不支持执行前核验");
-        }
-        signal.throwIfAborted();
-      }
-    }
-    if (m.kind === "patch") {
-      const ctx = deliveryFileContext(access, binding);
-      if (!checkSources) await verifyFileSource(ctx, m.refs[0]);
-      return {
-        kind: "patch" as const,
-        route: await fileRoute(ctx, m.refs[0]),
-        ctx,
-        target: resolve(ctx.project.path, m.target),
-      };
-    }
-    if (m.pluginDispatch) {
-      if (m.pluginDispatch.kind === "cli") {
-        const expectedInstance = "cli:" + key("cli", m.pluginDispatch.pluginId);
-        check(
-          binding.category === "cli" &&
-            (binding.resource === expectedInstance || binding.resource === m.pluginDispatch.pluginId),
-          noGrant
-        );
-        const allPlugins = (await this.rt.configStore.listPlugins?.()) ?? [];
-        let plugin = allPlugins.find((p) => p.id === m.pluginDispatch!.pluginId && p.enabled);
-        if (
-          !plugin &&
-          this.rt.bundledPluginsDir &&
-          this.rt.configStore.listPlugins &&
-          this.rt.configStore.listMcpServers
-        ) {
-          const autoPlugins = await autoDetectedLocalCliPlugins(
-            {
-              dataDir: this.rt.dataDir,
-              bundledPluginsDir: this.rt.bundledPluginsDir,
-              cachedPreferences: this.rt.cachedPreferences,
-              configStore: {
-                listPlugins: () => this.rt.configStore.listPlugins!(),
-                listMcpServers: () => this.rt.configStore.listMcpServers!(),
-                listSkills: this.rt.configStore.listSkills?.bind(this.rt.configStore),
-              },
-            },
-            allPlugins
-          ).catch(() => []);
-          plugin = autoPlugins.find((p) => p.id === m.pluginDispatch!.pluginId);
-        }
-        const verifiedPlugin = requireItem(plugin, "目标 CLI 插件未启用");
-        return {
-          kind: "cli-dispatch" as const,
-          route: cliDispatchRoute(verifiedPlugin, m.pluginDispatch.actionName),
-          plugin: verifiedPlugin,
-          dispatch: m.pluginDispatch,
-          target: m.target,
-        };
-      }
-      check(binding.category === "mcp", noGrant);
-      const servers = (await this.rt.configStore.listMcpServersWithSecrets?.()) ?? [];
-      const server = requireItem(
-        servers.find(
-          (s) =>
-            s.id === m.pluginDispatch!.pluginId &&
-            s.enabled &&
-            (binding.resource === "mcp:" + key("mcp", s.source, s.id) || binding.resource === s.id)
-        ),
-        "目标 MCP 服务未启用"
-      );
-      return {
-        kind: "mcp-dispatch" as const,
-        route: mcpDispatchRoute(server, m.pluginDispatch.actionName),
-        server,
-        dispatch: m.pluginDispatch,
-        target: m.target,
-      };
-    }
-    if (m.calendarWrite) {
-      const feeds = (await this.rt.configStore.listCalendarFeeds?.()) ?? [];
-      const feed = requireItem(
-        feeds.find(
-          (f) =>
-            f.id === m.calendarWrite!.feedId &&
-            f.enabled &&
-            Boolean(access.options.selection.calendarIds?.includes(f.id))
-        ),
-        "目标系统日历未启用或未授权"
-      );
-      return {
-        kind: "calendar-write" as const,
-        route: calendarWriteRoute(feed, binding, Boolean(this.options.calendarRunner)),
-        feed,
-        binding,
-        target: feed.name || m.target,
-      };
-    }
-    const account = await this.resolveMailAccount(accounts, access, binding, signal);
-    if (m.standaloneMail) {
-      if (m.item.id.startsWith("mandate:"))
-        check(account.email.toLowerCase() === m.from.toLowerCase(), stale);
-      return {
-        kind: "standalone-mail" as const,
-        route: mailRoute(account, binding),
-        account,
-        binding,
-        target: m.target,
-      };
-    }
-    return { kind: "draft" as const, route: mailRoute(account, binding), account, binding, target: m.target };
+  private route(m: DeliveryMaterial, signal: AbortSignal, checkSources = false) {
+    return routeDeliveryTarget({
+      rt: this.rt,
+      scope: (sig, rev) => this.scope(sig, rev),
+      m,
+      signal,
+      checkSources,
+      calendarRunner: this.options.calendarRunner,
+    });
   }
 
   // Main-process only. The writer can reconstruct this exact one-use payload
@@ -484,6 +191,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       ...(m.cc?.length ? { cc: [...m.cc] } : {}),
       ...(m.pluginActionLabel ? { pluginActionLabel: m.pluginActionLabel } : {}),
       ...(m.pluginTaskMeta ? { pluginTaskMeta: { ...m.pluginTaskMeta } } : {}),
+      ...(m.pluginTargetMeta ? { pluginTargetMeta: { ...m.pluginTargetMeta } } : {}),
       ...(m.calendarMeta ? { calendarMeta: { ...m.calendarMeta } } : {}),
       ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
       channel: specialChannel,
@@ -667,7 +375,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const v = requireItem((await this.call({ op: "verification", ticket })).verification);
     const access = await this.scope(signal);
     checkDeliveryAccess(access.auth, v.sources);
-    const b = selected(access, v.source);
+    const b = selectedBinding(access, v.source);
     let result: string;
     try {
       if (v.calendar) {
@@ -680,11 +388,13 @@ export class DesktopDelivery implements LoomDeliveryBridge {
           feed,
           binding: b,
           verification: v,
+          timezone: v.calendarTimezone,
           signal,
           runner: this.options.calendarRunner,
         });
       } else if (v.kind === "draft") {
-        const account = await this.resolveMailAccount(
+        const account = await resolveMailAccountForDelivery(
+          this.rt,
           await this.rt.configStore.listMailAccountsWithSecrets(),
           access,
           b,
@@ -812,6 +522,8 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         out = await submitCliPluginDispatch(
           {
             plugin: target.plugin,
+            trustedSpec: target.trustedSpec,
+            expectedAccount: target.expectedAccount,
             actionName: target.dispatch.actionName,
             params: target.dispatch.params,
             draftText: m.body,

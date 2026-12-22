@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import type { CoreDocument, MatterRecheck } from "../../../shared/src/LoomCoreTypes.js";
@@ -16,13 +17,16 @@ export async function recheckSaved(item: MatterRecheck) {
   }
 }
 
-const date = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
+const date = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }),
+};
 
 export function CoreRecheck({
   doc,

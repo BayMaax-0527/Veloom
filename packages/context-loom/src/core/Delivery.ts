@@ -50,6 +50,7 @@ export type Verification = {
   calendar?: boolean;
   calendarIdentifier?: string;
   calendarEventId?: string;
+  calendarTimezone?: string;
   calendarRange?: { startIso: string; endIso: string };
 };
 
@@ -85,7 +86,9 @@ function detail(e: Entry) {
     case "attempting":
       return "正在执行，请勿重复操作。";
     case "accepted":
-      return "发信服务器已接受，尚未核对已发送邮件。不能据此认定对方已收到。";
+      return e.pluginDispatch
+        ? "已取得插件响应，未核实最终送达。请在目标平台核对，不会自动重发。"
+        : "发信服务器已接受，尚未核对已发送邮件。不能据此认定对方已收到。";
     case "verified":
       return e.kind === "patch"
         ? "重新读取文件，内容与签发的修改一致。原件已保留。"
@@ -121,6 +124,9 @@ export function publicEntry(e: Entry, journal?: Journal): DeliveryReceipt {
     updatedAt,
     detail: detail(e),
     ...(proof ? { proof } : {}),
+    ...(e.pluginDispatch && (status === "accepted" || status === "unknown")
+      ? { readback: "manual" as const }
+      : {}),
   };
   if (e.onlyIfPending && e.pendingSubject) {
     receipt.pendingSubject = e.pendingSubject;
@@ -300,7 +306,7 @@ export class DeliveryJournal {
   }
 
   private verification(e: Entry): Verification {
-    check(outputStates.has(e.status) && e.nonce, "当前状态不需要复查");
+    check(outputStates.has(e.status) && e.nonce && !e.pluginDispatch, "当前状态不需要复查");
     const binding = this.db.auth.bindings.find((b) => b.source === e.source);
     const version = this.db.get<StoredRevision>(
       "SELECT data FROM revisions WHERE matter=? AND revision=?",
@@ -410,8 +416,8 @@ export class DeliveryJournal {
           if (!e.submitted || e.grant !== this.db.auth.revision) return this.set(e, "unknown");
           if (e.pluginDispatch) {
             if (command.status === "accepted" && command.result && validDigest(command.result)) {
-              e.output = command.result;
-              return this.set(e, "verified");
+              e.proof = hash("plugin-accepted", e.ticket, e.output, e.route, command.result);
+              return this.set(e, "accepted");
             }
             return this.set(e, "unknown");
           }

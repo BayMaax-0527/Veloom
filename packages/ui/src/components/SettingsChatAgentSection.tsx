@@ -147,10 +147,10 @@ export function SettingsChatAgentSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>默认对话模型</h3>
+          <h3>{t("settings.chat.defaultModelGroup")}</h3>
           {onOpenProviders && (
             <button type="button" className="vl-modal-text-btn" onClick={() => onOpenProviders()}>
-              <span>管理接入通道</span>
+              <span>{t("settings.loomi.manageChannels")}</span>
               <ArrowUpRight size={12} />
             </button>
           )}
@@ -175,12 +175,12 @@ export function SettingsChatAgentSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">默认引擎</div>
+              <div className="vl-setting-label">{t("settings.chat.defaultEngineLabel")}</div>
               <p>新建会话与定时任务默认使用，可在输入框随时切换</p>
             </div>
             <select
               className="text-input vl-settings-select"
-              aria-label="默认引擎"
+              aria-label={t("settings.chat.defaultEngineLabel")}
               value={preferences.defaultProviderId ?? ""}
               onChange={(e) => {
                 const nextId = (e.target.value || null) as ProviderId | null;
@@ -209,7 +209,7 @@ export function SettingsChatAgentSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">默认模型</div>
+              <div className="vl-setting-label">{t("settings.chat.defaultModelLabel")}</div>
               <p>
                 {loadingDefaultCfg
                   ? "正在读取该引擎可用模型列表…"
@@ -220,7 +220,7 @@ export function SettingsChatAgentSection({
             </div>
             <select
               className="text-input vl-settings-select"
-              aria-label="默认模型"
+              aria-label={t("settings.chat.defaultModelLabel")}
               disabled={loadingDefaultCfg || !defaultProviderCfg?.models.length}
               value={preferences.defaultModelId ?? ""}
               onChange={(e) => {
@@ -259,11 +259,11 @@ export function SettingsChatAgentSection({
           {defaultThoughtLevels.length > 0 && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">默认思考强度</div>
+                <div className="vl-setting-label">{t("settings.chat.defaultThoughtLabel")}</div>
               </div>
               <select
                 className="text-input vl-settings-select"
-                aria-label="默认思考强度"
+                aria-label={t("settings.chat.defaultThoughtLabel")}
                 value={preferences.defaultThoughtLevel ?? ""}
                 onChange={(e) => void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })}
               >
@@ -280,12 +280,12 @@ export function SettingsChatAgentSection({
           {targetProviderId && (defaultProviderCfg?.modes?.length ?? 0) > 0 && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">默认官方授权模式 (ACP)</div>
+                <div className="vl-setting-label">{t("settings.chat.defaultModeLabel")}</div>
                 <p>新建会话启动该 CLI 时自动带入此官方授权模式</p>
               </div>
               <select
                 className="text-input vl-settings-select"
-                aria-label="默认官方授权模式"
+                aria-label={t("settings.chat.defaultModeLabel")}
                 value={preferences.defaultModesByProvider?.[targetProviderId] ?? ""}
                 onChange={(e) =>
                   void onUpdatePreferences({
@@ -312,7 +312,7 @@ export function SettingsChatAgentSection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">全局自定义指令</span>
+                <span className="vl-setting-label">{t("settings.chat.instructionsLabel")}</span>
                 <span className="vl-disclosure-summary-sub">{instructionSummary}</span>
               </div>
               <ChevronRight size={14} />
@@ -390,7 +390,7 @@ export function SettingsChatAgentSection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">长对话上下文与执行上限</span>
+                <span className="vl-setting-label">{t("settings.chat.contextLabel")}</span>
                 <span className="vl-disclosure-summary-sub">{advancedSummary}</span>
               </div>
               <span className="pill-tag">高级</span>

@@ -5,6 +5,7 @@ import type {
   MailAccountConfig,
   MailConnectionTestResult,
 } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import { detectSmtpAuthRestriction } from "./MailOAuth.js";
 
 export interface FetchedMailMessage {
   uid: number;
@@ -475,8 +476,18 @@ export async function imapCommand(
   conn.write(`${tag} ${command}\r\n`);
   const lines: string[] = [];
   const literals: string[] = [];
+  const isXoauth2Cmd = /^AUTHENTICATE\s+XOAUTH2\b/i.test(command);
+  let sentSaslErrorAck = false;
   while (true) {
     const line = await conn.readLine();
+    if (isXoauth2Cmd && (line === "+" || line.startsWith("+ ")) && !sentSaslErrorAck) {
+      // RFC 7628 / Google & Microsoft XOAUTH2: on auth error the server sends a "+ <base64>"
+      // SASL continuation challenge and waits for an empty CRLF before sending the tagged NO.
+      sentSaslErrorAck = true;
+      lines.push(line);
+      conn.write("\r\n");
+      continue;
+    }
     if (line.startsWith(`${tag} `)) {
       const token = line
         .slice(tag.length + 1)
@@ -666,6 +677,24 @@ function encodeMimeHeaderUtf8(value: string): string {
   return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
 
+function foldAddressHeader(name: string, value: string): string {
+  const parts = value.split(/,\s*/).filter(Boolean);
+  if (parts.length <= 1) return `${name}: ${value}`;
+  const lines: string[] = [];
+  let cur = `${name}: ${parts[0]}`;
+  for (let i = 1; i < parts.length; i += 1) {
+    const next = `, ${parts[i]}`;
+    if (Buffer.byteLength(cur + next, "utf8") > 78) {
+      lines.push(`${cur},`);
+      cur = ` ${parts[i]}`;
+    } else {
+      cur += next;
+    }
+  }
+  lines.push(cur);
+  return lines.join("\r\n");
+}
+
 export function buildRfc822Mail(params: {
   from: string;
   to: string;
@@ -684,8 +713,8 @@ export function buildRfc822Mail(params: {
   const messageId = `<${randomUUID()}@${domain}>`;
   const headers = [
     `From: ${cleanFrom}`,
-    `To: ${cleanTo}`,
-    ...(cleanCc ? [`Cc: ${cleanCc}`] : []),
+    foldAddressHeader("To", cleanTo),
+    ...(cleanCc ? [foldAddressHeader("Cc", cleanCc)] : []),
     `Subject: ${encodeMimeHeaderUtf8(params.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: ${messageId}`,
@@ -716,6 +745,26 @@ function smtpXoauth2Token(username: string, accessToken: string): string {
   return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
 }
 
+function isLoopbackMailHost(host: string): boolean {
+  const normalized = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
+}
+
+async function smtpAuthXoauth2(conn: LineSocket, username: string, accessToken: string): Promise<void> {
+  conn.write(`AUTH XOAUTH2 ${smtpXoauth2Token(username, accessToken)}\r\n`);
+  let reply = await readSmtpReply(conn);
+  if (reply.code === 334) {
+    conn.write("\r\n");
+    reply = await readSmtpReply(conn);
+  }
+  if (reply.code !== 235) {
+    throw new Error(`SMTP 错误 (${reply.code})：${reply.text}`);
+  }
+}
+
 export async function sendSmtpMail(
   account: MailAccountConfig,
   req: SendMailRequest
@@ -736,7 +785,9 @@ export async function sendSmtpMail(
   try {
     await smtpExpect(conn, null, 220);
     let ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
-    if (!account.smtpTls && /STARTTLS/i.test(ehlo)) {
+    const hasStartTls = /STARTTLS/i.test(ehlo);
+    if (!account.smtpTls && (hasStartTls || !isLoopbackMailHost(account.smtpHost))) {
+      if (!hasStartTls) throw new Error("发信服务器未提供 STARTTLS 安全连接");
       await smtpExpect(conn, "STARTTLS", 220);
       await conn.upgradeTls(account.smtpHost);
       ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
@@ -746,7 +797,7 @@ export async function sendSmtpMail(
       if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) {
         throw new Error("SMTP 服务器不支持 XOAUTH2 认证");
       }
-      await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, secret)}`, 235);
+      await smtpAuthXoauth2(conn, account.username, secret);
     } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
       const token = Buffer.from(`\u0000${account.username}\u0000${secret}`, "utf8").toString("base64");
       await smtpExpect(conn, `AUTH PLAIN ${token}`, 235);
@@ -838,7 +889,9 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
       try {
         await smtpExpect(conn, null, 220);
         let ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
-        if (!account.smtpTls && /STARTTLS/i.test(ehlo)) {
+        const hasStartTls = /STARTTLS/i.test(ehlo);
+        if (!account.smtpTls && (hasStartTls || !isLoopbackMailHost(account.smtpHost))) {
+          if (!hasStartTls) throw new Error("发信服务器未提供 STARTTLS 安全连接");
           await smtpExpect(conn, "STARTTLS", 220);
           await conn.upgradeTls(account.smtpHost);
           ehlo = await smtpExpect(conn, "EHLO veloom.local", 250);
@@ -847,7 +900,7 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
           const oauthToken = account.oauthAccessToken?.trim() || "";
           if (!oauthToken) throw new Error("缺少有效 OAuth 访问令牌");
           if (!/AUTH[^\r\n]*XOAUTH2/i.test(ehlo)) throw new Error("SMTP 不支持 XOAUTH2");
-          await smtpExpect(conn, `AUTH XOAUTH2 ${smtpXoauth2Token(account.username, oauthToken)}`, 235);
+          await smtpAuthXoauth2(conn, account.username, oauthToken);
         } else if (/AUTH[^\r\n]*PLAIN/i.test(ehlo)) {
           const token = Buffer.from(
             `\u0000${account.username}\u0000${account.password ?? ""}`,
@@ -866,12 +919,9 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (
-        /5\.7\.139|SmtpClientAuthentication\s+is\s+disabled/i.test(msg) ||
-        /SMTP\s+AUTH\s+(?:is\s+)?disabled/i.test(msg)
-      ) {
-        smtpRestrictedReason =
-          "当前邮箱或企业租户已禁用 SMTP AUTH 发信，已保留已获准的收件箱/已发箱只读能力。";
+      const restricted = detectSmtpAuthRestriction(msg);
+      if (restricted) {
+        smtpRestrictedReason = restricted;
       } else {
         errors.push(`SMTP: ${msg}`);
       }

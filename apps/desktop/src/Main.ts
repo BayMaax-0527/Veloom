@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, dialog, nativeTheme, powerMonitor } from "electron";
 import { ConfigStore } from "@veloom/config-store";
-import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
+import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18n.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { scheduleStartupProviderLaunchScan } from "./AcpProviderLaunchSync.js";
 import { pruneExpiredCliScreenshots } from "./CliToolMediaStore.js";
@@ -429,9 +429,9 @@ async function saveBeforeQuit(): Promise<boolean> {
     const { response } = await dialog
       .showMessageBox(win, {
         type: "warning",
-        message: "更改尚未确认保存，是否仍要退出？",
-        detail: errorMessage ?? "部分内容尚未完成保存，选择「仍要退出」可能会丢弃未确认的更改。",
-        buttons: ["返回编辑", "仍要退出"],
+        message: t("quit.unsavedTitle"),
+        detail: errorMessage ?? t("quit.unsavedDetail"),
+        buttons: [t("quit.backToEdit"), t("quit.quitAnyway")],
         defaultId: 0,
         cancelId: 0,
       })

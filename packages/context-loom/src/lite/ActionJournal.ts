@@ -26,6 +26,7 @@ type Entry = Omit<DeliveryReceipt, "detail"> & {
   calendar?: boolean;
   calendarIdentifier?: string;
   calendarEventId?: string;
+  calendarTimezone?: string;
   calendarRange?: { startIso: string; endIso: string };
 };
 type Material = (item: DeliverySelection) => DeliveryMaterial;
@@ -208,15 +209,17 @@ export class ActionJournal {
       "请在原位置核对该动作。"
     );
     const { ticket, source, sources, kind, route, output } = e;
-    for (const id of sources)
+    for (const id of sources) {
+      const allowLocalOnly = kind === "patch" || (Boolean(e.calendar) && id !== source);
       check(
         this.history
           .prepare(
-            "SELECT 1 FROM sources_cursor WHERE source_id=? AND collection_state='active' AND (access_tier='full' OR ?='patch')"
+            "SELECT 1 FROM sources_cursor WHERE source_id=? AND collection_state='active' AND (access_tier='full' OR ?=1)"
           )
-          .get(id, kind),
+          .get(id, allowLocalOnly ? 1 : 0),
         "原授权已失效"
       );
+    }
     if (e.calendar) {
       return {
         ticket,
@@ -228,6 +231,7 @@ export class ActionJournal {
         calendar: true,
         calendarIdentifier: e.calendarIdentifier,
         calendarEventId: e.calendarEventId,
+        calendarTimezone: e.calendarTimezone,
         calendarRange: e.calendarRange,
       };
     }
@@ -303,6 +307,7 @@ export class ActionJournal {
               ? {
                   calendar: true,
                   calendarIdentifier: m.calendarWrite.calendarIdentifier || undefined,
+                  calendarTimezone: m.calendarWrite.timezone || undefined,
                   calendarRange: {
                     startIso: m.calendarWrite.startIso,
                     endIso: m.calendarWrite.endIso,

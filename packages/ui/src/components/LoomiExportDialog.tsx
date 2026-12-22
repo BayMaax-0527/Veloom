@@ -6,7 +6,7 @@ import {
   type LoomBriefExportResult,
   type LoomBriefExportScope,
 } from "@veloom/shared/LoomBriefExportTypes.js";
-import { t } from "@veloom/shared/I18n.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import {
   AlertTriangle,
   Check,
@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import styles from "./LoomiExportDialog.module.css";
@@ -35,12 +36,12 @@ const FORMAT_OPTIONS: ReadonlyArray<{
   id: LoomBriefExportFormat;
   name: string;
   ext: string;
-  desc: string;
+  descKey: I18nKey;
   Icon: typeof FileCode2;
 }> = [
-  { id: "markdown", name: "Markdown", ext: ".md", desc: "随文相对路径导出 2x 图表", Icon: FileCode2 },
-  { id: "docx", name: "Word", ext: ".docx", desc: "表格、中文排版与 2x 图表", Icon: FileText },
-  { id: "pdf", name: "PDF", ext: ".pdf", desc: "离线打印，长表多页排版", Icon: Printer },
+  { id: "markdown", name: "Markdown", ext: ".md", descKey: "export.fmtMdDesc", Icon: FileCode2 },
+  { id: "docx", name: "Word", ext: ".docx", descKey: "export.fmtDocxDesc", Icon: FileText },
+  { id: "pdf", name: "PDF", ext: ".pdf", descKey: "export.fmtPdfDesc", Icon: Printer },
 ];
 
 export function LoomiExportDialog({
@@ -49,6 +50,7 @@ export function LoomiExportDialog({
   onSwitchScope,
   compileDateFallback,
 }: LoomiExportDialogProps) {
+  const { t } = useT();
   const client = useVeloomClient();
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -76,7 +78,7 @@ export function LoomiExportDialog({
         if (active) {
           setPreview({
             ok: false,
-            error: err instanceof Error ? err.message : "加载导出预览失败",
+            error: err instanceof Error ? err.message : t("export.loadPreviewFailed"),
             reason: "unavailable",
           });
         }
@@ -87,7 +89,7 @@ export function LoomiExportDialog({
     return () => {
       active = false;
     };
-  }, [client.loom2.core, scope]);
+  }, [client.loom2.core, scope, t]);
 
   useEffect(() => {
     if (!scope) return;
@@ -136,7 +138,7 @@ export function LoomiExportDialog({
         writtenFiles: [],
         failedItems: [],
         unverifiedItems: [],
-        error: err instanceof Error ? err.message : "导出失败",
+        error: err instanceof Error ? err.message : t("export.exportFailed"),
       });
     } finally {
       setExporting(false);
@@ -162,15 +164,15 @@ export function LoomiExportDialog({
     fullWidth?: boolean;
   }> = preview?.ok
     ? [
-        { key: "body", label: "正文内容", count: preview.counts.body },
-        { key: "tables", label: "表格", count: preview.counts.tables },
-        { key: "artifacts", label: "文稿成果", count: preview.counts.artifacts },
-        { key: "charts", label: "图表", count: preview.counts.charts },
-        { key: "events", label: "日程", count: preview.counts.events },
-        { key: "sources", label: "依据来源", count: preview.counts.sources },
+        { key: "body", label: t("export.itemBody"), count: preview.counts.body },
+        { key: "tables", label: t("export.itemTables"), count: preview.counts.tables },
+        { key: "artifacts", label: t("export.itemArtifacts"), count: preview.counts.artifacts },
+        { key: "charts", label: t("export.itemCharts"), count: preview.counts.charts },
+        { key: "events", label: t("export.itemEvents"), count: preview.counts.events },
+        { key: "sources", label: t("export.itemSources"), count: preview.counts.sources },
         {
           key: "replyDrafts",
-          label: "回信草稿",
+          label: t("export.itemReplyDrafts"),
           count: preview.counts.replyDrafts,
           badge: t("export.unsentDraft"),
           fullWidth: true,
@@ -185,7 +187,7 @@ export function LoomiExportDialog({
         if (event.target === event.currentTarget && !exporting) onClose();
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-modal="true" aria-label="导出已有成果">
+      <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={t("export.dialogAria")}>
         <header className={styles.head}>
           <div className={styles.headStart}>
             <span className={styles.headIcon} aria-hidden="true">
@@ -196,15 +198,17 @@ export function LoomiExportDialog({
                 <h2 className={styles.title} title={displayTitle}>
                   {displayTitle}
                 </h2>
-                {preview?.ok && preview.isCompiledDaily && <span className={styles.compiledTag}>汇编</span>}
+                {preview?.ok && preview.isCompiledDaily && (
+                  <span className={styles.compiledTag}>{t("export.compiledBadge")}</span>
+                )}
               </div>
-              <span className={styles.subtitle}>{scopeLabel} · 离线导出已有成果，零模型调用</span>
+              <span className={styles.subtitle}>{t("export.subtitle", { scope: scopeLabel })}</span>
             </div>
           </div>
           <button
             type="button"
             className={styles.closeBtn}
-            aria-label="关闭导出窗口"
+            aria-label={t("export.closeAria")}
             disabled={exporting}
             onClick={onClose}
           >
@@ -217,7 +221,7 @@ export function LoomiExportDialog({
             <div className={styles.notice} role="status">
               <span className={styles.loadingRow}>
                 <span className={styles.loadingDot} aria-hidden="true" />
-                <span>正在离线核对当前获准内容（零模型调用）…</span>
+                <span>{t("export.loadingPreview")}</span>
               </span>
             </div>
           )}
@@ -237,12 +241,9 @@ export function LoomiExportDialog({
                 <div className={styles.notice} data-tone="info">
                   <span className={styles.noticeTitle}>
                     <Info size={14} strokeWidth={1.75} aria-hidden="true" />
-                    <span>按时间顺序离线汇编</span>
+                    <span>{t("export.compiledTitle")}</span>
                   </span>
-                  <span>
-                    当日未找到现成每日简报，已将 {preview.counts.turns}{" "}
-                    条可见记录按时间汇编，不会调用模型改写。
-                  </span>
+                  <span>{t("export.compiledDesc", { turns: preview.counts.turns })}</span>
                 </div>
               )}
 
@@ -250,7 +251,7 @@ export function LoomiExportDialog({
                 <div className={styles.notice} data-tone="warn" role="note">
                   <span className={styles.noticeTitle}>
                     <ShieldAlert size={14} strokeWidth={1.75} aria-hidden="true" />
-                    <span>敏感信息提示（与正文隔离，不写入导出文件）</span>
+                    <span>{t("export.sensitiveTitle")}</span>
                   </span>
                   {preview.sensitiveNotices.map((notice) => (
                     <span key={notice}>{notice}</span>
@@ -260,14 +261,12 @@ export function LoomiExportDialog({
 
               {preview.redactedCredentialsCount > 0 && (
                 <div className={styles.notice} data-tone="info">
-                  <span>
-                    已自动过滤 {preview.redactedCredentialsCount} 处潜在密钥或凭据片段，不会写入导出文件。
-                  </span>
+                  <span>{t("export.redactedNotice", { count: preview.redactedCredentialsCount })}</span>
                 </div>
               )}
 
               <div>
-                <div className={styles.sectionTitle}>选择导出内容</div>
+                <div className={styles.sectionTitle}>{t("export.selectContent")}</div>
                 <div className={styles.checkGroup}>
                   <div className={styles.checkGrid}>
                     {contentItems.map((item) => {
@@ -308,9 +307,9 @@ export function LoomiExportDialog({
               </div>
 
               <div>
-                <div className={styles.sectionTitle}>选择导出格式</div>
-                <div className={styles.formatRow} role="radiogroup" aria-label="导出格式">
-                  {FORMAT_OPTIONS.map(({ id, name, ext, desc, Icon }) => {
+                <div className={styles.sectionTitle}>{t("export.selectFormat")}</div>
+                <div className={styles.formatRow} role="radiogroup" aria-label={t("export.formatAria")}>
+                  {FORMAT_OPTIONS.map(({ id, name, ext, descKey, Icon }) => {
                     const active = format === id;
                     return (
                       <button
@@ -334,7 +333,7 @@ export function LoomiExportDialog({
                           </span>
                           <span className={styles.radioDot} aria-hidden="true" />
                         </span>
-                        <span className={styles.formatDesc}>{desc}</span>
+                        <span className={styles.formatDesc}>{t(descKey)}</span>
                       </button>
                     );
                   })}
@@ -357,16 +356,18 @@ export function LoomiExportDialog({
                 )}
                 <span>
                   {result.status === "written"
-                    ? `已完成导出（共 ${result.writtenFiles.length} 个文件，已登记防回流标识）`
+                    ? t("export.resultWritten", { count: result.writtenFiles.length })
                     : result.status === "partial"
-                      ? result.error || "部分文件已写入，请逐项核对以下清单"
-                      : result.error || "导出失败"}
+                      ? result.error || t("export.resultPartial")
+                      : result.error || t("export.exportFailed")}
                 </span>
               </span>
               {result.writtenFiles.length > 0 && (
                 <ul className={styles.resultList}>
                   {result.writtenFiles.map((file) => (
-                    <li key={file.relativePath}>已生成：{file.relativePath}</li>
+                    <li key={file.relativePath}>
+                      {t("export.resultWrittenFile", { path: file.relativePath })}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -374,7 +375,7 @@ export function LoomiExportDialog({
                 <ul className={styles.resultList}>
                   {result.failedItems.map((item, idx) => (
                     <li key={`fail-${idx}`}>
-                      未写入：{item.label}（{item.issue}）
+                      {t("export.resultFailedFile", { label: item.label, issue: item.issue })}
                     </li>
                   ))}
                 </ul>
@@ -382,7 +383,9 @@ export function LoomiExportDialog({
               {result.unverifiedItems.length > 0 && (
                 <ul className={styles.resultList}>
                   {result.unverifiedItems.map((item, idx) => (
-                    <li key={`unv-${idx}`}>待核对：{item.file || item.label}</li>
+                    <li key={`unv-${idx}`}>
+                      {t("export.resultUnverified", { target: item.file || item.label })}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -401,10 +404,10 @@ export function LoomiExportDialog({
                   onSwitchScope({ mode: "compiled_daily", date: compileDateFallback, domain: "all" })
                 }
               >
-                按当日记录汇编导出
+                {t("export.compileByDay")}
               </Button>
             ) : (
-              "离线生成，不调用模型，不覆盖同名文件"
+              t("export.footHint")
             )}
           </span>
           <div className={styles.footActions}>
@@ -418,7 +421,7 @@ export function LoomiExportDialog({
               loading={exporting}
               onClick={() => void handleExport()}
             >
-              {exporting ? "正在导出…" : "选择文件夹并导出"}
+              {exporting ? t("export.exporting") : t("export.chooseFolderExport")}
             </Button>
           </div>
         </footer>

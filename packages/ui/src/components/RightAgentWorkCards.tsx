@@ -9,9 +9,10 @@ import {
   Mail,
   PencilLine,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { AgentDelivery, type useDeliveryHistory } from "./AgentDelivery.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { WorkProduct as Product, WorkProductEdit as ProductEdit } from "./RightAgentWorkEditors.js";
@@ -43,7 +44,32 @@ export function DeliverableCard({
   collapsible = false,
 }: DeliverableCardProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [resolvedAttNames, setResolvedAttNames] = useState<Record<string, string>>({});
   const draft = "bodyText" in p;
+  const attachmentRefsKey = draft && p.attachmentRefs?.length ? p.attachmentRefs.join(",") : "";
+  useEffect(() => {
+    if (!attachmentRefsKey) return;
+    const refs = attachmentRefsKey.split(",");
+    const missing = refs.filter((ref) => {
+      const cit = card.citations.find((c) => c.originalId === ref);
+      return !(cit?.title || cit?.locator);
+    });
+    if (!missing.length) return;
+    const listFn = tryGetVeloomClient()?.loom2?.listAttachableFiles;
+    if (!listFn) return;
+    let alive = true;
+    void listFn(card.domain)
+      .then((files) => {
+        if (!alive) return;
+        const map: Record<string, string> = {};
+        for (const f of files) map[f.originalId] = f.name;
+        setResolvedAttNames(map);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [attachmentRefsKey, card.citations, card.domain]);
   const isSheet = !draft && p.intent.op === "move_detail";
   const current = card.state === "open" || card.state === "prepared";
   const rewrite = !draft && p.intent.op === "replace_text" ? p.intent : undefined;
@@ -179,16 +205,44 @@ export function DeliverableCard({
                       {productName(card, p)}
                     </button>
                   </dd>
+                  {p.cc && p.cc.length > 0 && (
+                    <>
+                      <dt>抄送</dt>
+                      <dd>
+                        <bdi dir="ltr">{p.cc.join("、")}</bdi>
+                      </dd>
+                    </>
+                  )}
+                  {p.taskMeta && (p.taskMeta.assignee || p.taskMeta.dueAt || p.taskMeta.tasklist) && (
+                    <>
+                      <dt>任务信息</dt>
+                      <dd>
+                        {[
+                          p.taskMeta.assignee ? `负责人 ${p.taskMeta.assignee}` : "",
+                          p.taskMeta.dueAt ? `截止 ${p.taskMeta.dueAt}` : "",
+                          p.taskMeta.tasklist ? `清单 ${p.taskMeta.tasklist}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </dd>
+                    </>
+                  )}
                 </dl>
                 <div className={insp.draftCopy}>{p.bodyText}</div>
                 {p.attachmentRefs && p.attachmentRefs.length > 0 && (
                   <div className={insp.attachRow}>
-                    {p.attachmentRefs.map((ref) => (
-                      <span key={ref} className={insp.attachChip}>
-                        <FileText size={12} />
-                        <span>{card.citations.find((c) => c.originalId === ref)?.title || "待核实附件"}</span>
-                      </span>
-                    ))}
+                    {p.attachmentRefs.map((ref) => {
+                      const cit = card.citations.find((c) => c.originalId === ref);
+                      const fallbackName = cit?.locator?.split(/[\\/]/).pop();
+                      const label =
+                        cit?.title || fallbackName || resolvedAttNames[ref] || `附件 ${ref.slice(0, 8)}`;
+                      return (
+                        <span key={ref} className={insp.attachChip}>
+                          <FileText size={12} />
+                          <span>{label}</span>
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
               </>

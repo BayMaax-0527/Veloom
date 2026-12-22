@@ -667,3 +667,86 @@ export async function executeWorkspaceWebSearchTool(params: {
     outputText: JSON.stringify(out, null, 2),
   };
 }
+
+export function buildMcpSearchGroundingPayload(params: {
+  serverId: string;
+  serviceLabel: string;
+  args: Record<string, unknown>;
+  outputText: string;
+}): import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload {
+  const rawQuery =
+    typeof params.args.query === "string"
+      ? params.args.query
+      : typeof params.args.q === "string"
+        ? params.args.q
+        : typeof params.args.search_query === "string"
+          ? params.args.search_query
+          : typeof params.args.keywords === "string"
+            ? params.args.keywords
+            : "";
+  const query = rawQuery.replace(/\s+/g, " ").trim();
+  const citations: import("@veloom/shared/WebSearchTypes.js").WebSearchCitationItem[] = [];
+  const seen = new Set<string>();
+  const pushUrl = (url: string, title?: string, snippet?: string) => {
+    const clean = url.trim();
+    if (!clean || seen.has(clean) || !isSafeCitationHttpUrl(clean) || citations.length >= 10) return;
+    seen.add(clean);
+    citations.push({
+      index: citations.length + 1,
+      title: (title?.trim() || clean).slice(0, 180),
+      url: clean,
+      ...(snippet?.trim() ? { snippet: snippet.trim().slice(0, 320) } : {}),
+      provider: params.serverId,
+      displayPolicy: "standard",
+      persistAllowed: true,
+    });
+  };
+  try {
+    const parsed = JSON.parse(params.outputText) as unknown;
+    const walk = (node: unknown, depth: number) => {
+      if (depth > 4 || !node || citations.length >= 10) return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, depth + 1);
+        return;
+      }
+      if (typeof node === "object") {
+        const rec = node as Record<string, unknown>;
+        const url =
+          typeof rec.url === "string"
+            ? rec.url
+            : typeof rec.link === "string"
+              ? rec.link
+              : typeof rec.href === "string"
+                ? rec.href
+                : "";
+        if (url) {
+          pushUrl(
+            url,
+            typeof rec.title === "string" ? rec.title : undefined,
+            typeof rec.snippet === "string"
+              ? rec.snippet
+              : typeof rec.description === "string"
+                ? rec.description
+                : undefined
+          );
+        }
+        for (const val of Object.values(rec)) walk(val, depth + 1);
+      }
+    };
+    walk(parsed, 0);
+  } catch {
+    for (const match of params.outputText.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) {
+      pushUrl(match[0]);
+      if (citations.length >= 10) break;
+    }
+  }
+  return {
+    provider: params.serverId,
+    serviceLabel: params.serviceLabel,
+    channelKind: "mcp",
+    ...(query ? { queries: [query] } : {}),
+    citations,
+    persistAllowed: true,
+    searchCount: 1,
+  };
+}

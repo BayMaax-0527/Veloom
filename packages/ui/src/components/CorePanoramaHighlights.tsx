@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { ArrowUpRight, ChevronRight, CalendarDays } from "lucide-react";
 import type {
   CoreDocument,
@@ -30,15 +31,20 @@ const verbs: Record<CoreProposal["kind"], string> = {
   patch: "修改待审",
   todo: "由你处理",
 };
-const day = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
-const date = new Intl.DateTimeFormat("zh-CN", {
-  year: "numeric",
-  month: "long",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
+const day = {
+  format: (value: Date | number) => formatLocaleDateTime(value, { month: "numeric", day: "numeric" }),
+};
+const date = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }),
+};
 
 export function AsOf({ view }: { view: Panorama }) {
   if (!view.ready) return null;

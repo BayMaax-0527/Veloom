@@ -22,7 +22,7 @@ function optionButtonClass(kind: string): string {
 }
 
 export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const [submitting, setSubmitting] = useState(false);
   const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
   const isCuaRequest = isHighRisk || isComputerUsePermissionRequest(request);
@@ -36,7 +36,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
     : "";
 
   function optionLabel(opt: PermissionRequestPayload["options"][number]): string {
-    if (isCuaRequest) return formatCuaPermissionOptionLabel(opt);
+    if (isCuaRequest) return formatCuaPermissionOptionLabel(opt, locale);
     if (opt.name?.trim()) return opt.name;
     if (opt.kind === "allow_once") return t("permission.allowOnce");
     if (opt.kind === "allow_always") return t("permission.allowAlways");

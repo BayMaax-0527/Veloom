@@ -65,12 +65,14 @@ export function OnboardingEngineStep({
   const config = useProviderOptions(active ? organizer : undefined)?.config;
   const model = shareEngineWithLoomi ? preferences?.defaultModelId : preferences?.loomBackgroundModelId;
   const defaultModel =
-    (organizer?.kind === "api" && organizer.cliVersion) || config?.currentModelId || "引擎默认模型";
+    (organizer?.kind === "api" && organizer.cliVersion) ||
+    config?.currentModelId ||
+    t("onboarding.engineDefaultModel");
   const summary = organizer?.ready
     ? organizer.label + " · " + (model || defaultModel)
     : dedicated || (selectedProviderId && shareEngineWithLoomi)
-      ? "所选引擎不可用，整理已暂停"
-      : "选择整理模型前，依赖模型的整理将暂停";
+      ? t("onboarding.organizerUnavailable")
+      : t("onboarding.organizerDeferred");
 
   async function choose(patch: AppPreferencesPatch) {
     setChoiceError("");
@@ -79,7 +81,7 @@ export function OnboardingEngineStep({
     try {
       await onUpdatePreferences?.(patch);
     } catch (error) {
-      setChoiceError(formatIpcError(error, "保存模型选择失败"));
+      setChoiceError(formatIpcError(error, t("onboarding.saveModelChoiceErr")));
     } finally {
       setSavingChoice(false);
       onSavingChange?.(false);
@@ -119,7 +121,7 @@ export function OnboardingEngineStep({
     const isOllama = activeVendor.id === "ollama";
     const rawValue = apiKeyDraft.trim();
     if (!isOllama && !rawValue) {
-      setInlineApiNotice({ ok: false, text: "请先粘贴你的 API Key" });
+      setInlineApiNotice({ ok: false, text: t("onboarding.pasteApiKeyErr") });
       return;
     }
     setConnectingApi(true);
@@ -140,7 +142,7 @@ export function OnboardingEngineStep({
       if (typeof veloom.providers?.testApiProfile === "function") {
         const tested = await veloom.providers.testApiProfile(profile);
         if (!tested.ok) {
-          setInlineApiNotice({ ok: false, text: tested.error || "连接校验失败，请检查密钥或网络" });
+          setInlineApiNotice({ ok: false, text: tested.error || t("error.networkOrKey") });
           return;
         }
       }
@@ -153,9 +155,9 @@ export function OnboardingEngineStep({
       });
       setApiKeyDraft("");
       setShowInlineApi(false);
-      setInlineApiNotice({ ok: true, text: `已连通 ${profile.name} 并设为默认引擎` });
+      setInlineApiNotice({ ok: true, text: t("onboarding.connectedDefault", { name: profile.name }) });
     } catch (err) {
-      setInlineApiNotice({ ok: false, text: formatIpcError(err, "连接模型服务失败") });
+      setInlineApiNotice({ ok: false, text: formatIpcError(err, t("onboarding.connectApiErr")) });
     } finally {
       setConnectingApi(false);
       onSavingChange?.(false);
@@ -262,9 +264,9 @@ export function OnboardingEngineStep({
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title vl-onboarding-title-inline">
                       <span>{p.label}</span>
-                      <span className="vl-onboarding-badge-muted">待登录</span>
+                      <span className="vl-onboarding-badge-muted">{t("onboarding.needsLogin")}</span>
                     </div>
-                    <p className="vl-onboarding-row-sub">检测到本机二进制，稍后在设置中登录授权即可启用</p>
+                    <p className="vl-onboarding-row-sub">{t("onboarding.cliNeedsLoginHint")}</p>
                   </div>
                 </div>
               );
@@ -274,9 +276,9 @@ export function OnboardingEngineStep({
                 <div className="vl-onboarding-row-copy">
                   <div className="vl-onboarding-row-title vl-onboarding-title-inline">
                     <span>{cli.label}</span>
-                    <span className="vl-onboarding-badge-muted">未检测到</span>
+                    <span className="vl-onboarding-badge-muted">{t("onboarding.notDetected")}</span>
                   </div>
-                  <p className="vl-onboarding-row-sub">本机安装并登录后即可自动接入，免填 API Key</p>
+                  <p className="vl-onboarding-row-sub">{t("onboarding.cliInstallHint")}</p>
                 </div>
               </div>
             ))}
@@ -285,12 +287,12 @@ export function OnboardingEngineStep({
           <div className="vl-onboarding-group">
             <div className="vl-onboarding-row is-compact">
               <div className="vl-onboarding-row-copy">
-                <div className="vl-onboarding-row-title">同时用于 Loomi 主动整理</div>
+                <div className="vl-onboarding-row-title">{t("onboarding.shareWithLoomi")}</div>
                 <p className="vl-onboarding-row-sub">{summary}</p>
               </div>
               <Switch.Root
                 className="vl-switch"
-                aria-label="同时用于 Loomi 主动整理"
+                aria-label={t("onboarding.shareWithLoomi")}
                 checked={shareEngineWithLoomi}
                 disabled={savingChoice}
                 onCheckedChange={(checked) =>
@@ -304,15 +306,15 @@ export function OnboardingEngineStep({
               <div className="vl-onboarding-row is-compact">
                 <select
                   className="vl-onboarding-input"
-                  aria-label="Loomi 整理引擎"
+                  aria-label={t("onboarding.organizeEngineAria")}
                   value={dedicated || DEFER_ORGANIZING}
                   disabled={savingChoice}
                   onChange={(e) => void choose(modelChoice("organize", "provider", e.target.value))}
                 >
-                  <option value={DEFER_ORGANIZING}>稍后配置 · 暂停整理</option>
+                  <option value={DEFER_ORGANIZING}>{t("onboarding.deferOrganize")}</option>
                   {dedicated && !organizer?.ready && (
                     <option disabled value={dedicated}>
-                      {organizer?.label || dedicated} · 不可用
+                      {t("onboarding.unavailableSuffix", { name: organizer?.label || dedicated })}
                     </option>
                   )}
                   {readyProviders.map((p) => (
@@ -324,12 +326,12 @@ export function OnboardingEngineStep({
                 {dedicated && (
                   <select
                     className="vl-onboarding-input"
-                    aria-label="Loomi 整理模型"
+                    aria-label={t("onboarding.organizeModelAria")}
                     value={model || ""}
                     disabled={savingChoice || !config?.models.length}
                     onChange={(e) => void choose(modelChoice("organize", "model", e.target.value))}
                   >
-                    <option value="">默认 · {defaultModel}</option>
+                    <option value="">{t("onboarding.defaultModelPrefix", { model: defaultModel })}</option>
                     {model && !config?.models.some((m) => m.value === model) && (
                       <option value={model}>{model}</option>
                     )}
@@ -353,19 +355,23 @@ export function OnboardingEngineStep({
         <>
           <div className="vl-onboarding-group vl-onboarding-api-card">
             <div className="vl-onboarding-api-head">
-              <span className="vl-onboarding-api-title">直连你的 API Key（页内直接完成）</span>
+              <span className="vl-onboarding-api-title">{t("onboarding.inlineApiTitle")}</span>
               <div className="vl-onboarding-subhead-actions">
                 {readyProviders.length > 0 ? (
                   <button type="button" className="vl-modal-text-btn" onClick={() => setShowInlineApi(false)}>
-                    返回已就绪引擎
+                    {t("onboarding.backToReady")}
                   </button>
                 ) : (
-                  <span className="vl-onboarding-caption">密钥仅加密存本机钥匙串</span>
+                  <span className="vl-onboarding-caption">{t("onboarding.keychainCaption")}</span>
                 )}
               </div>
             </div>
 
-            <div className="vl-onboarding-vendor-chips" role="tablist" aria-label="选择 API 厂商">
+            <div
+              className="vl-onboarding-vendor-chips"
+              role="tablist"
+              aria-label={t("onboarding.vendorAria")}
+            >
               {quickVendors.map((vendor) => (
                 <button
                   key={vendor.id}
@@ -379,7 +385,7 @@ export function OnboardingEngineStep({
                     setInlineApiNotice(null);
                   }}
                 >
-                  {vendor.id === "ollama" ? "Ollama 本地" : vendor.label}
+                  {vendor.id === "ollama" ? t("onboarding.ollamaLocal") : vendor.label}
                 </button>
               ))}
             </div>
@@ -388,11 +394,11 @@ export function OnboardingEngineStep({
               <input
                 type={activeVendor?.id === "ollama" ? "text" : "password"}
                 className="vl-onboarding-input"
-                aria-label={activeVendor?.id === "ollama" ? "Ollama 服务地址" : "API Key"}
+                aria-label={activeVendor?.id === "ollama" ? t("onboarding.ollamaUrlAria") : "API Key"}
                 placeholder={
                   activeVendor?.id === "ollama"
-                    ? "http://127.0.0.1:11434（免密钥）"
-                    : activeVendor?.apiKeyHint || "粘贴你的 API Key"
+                    ? t("onboarding.ollamaPlaceholder")
+                    : activeVendor?.apiKeyHint || t("onboarding.pasteApiKey")
                 }
                 value={apiKeyDraft}
                 disabled={connectingApi}
@@ -411,7 +417,7 @@ export function OnboardingEngineStep({
                 onClick={() => void handleConnectInlineApi()}
               >
                 {connectingApi && <Loader2 size={13} className="spin" />}
-                <span>{connectingApi ? "验证中…" : "验证并连接"}</span>
+                <span>{connectingApi ? t("onboarding.verifying") : t("onboarding.verifyAndConnect")}</span>
               </button>
             </div>
 
@@ -426,8 +432,11 @@ export function OnboardingEngineStep({
               ) : (
                 <span className="vl-onboarding-caption">
                   {activeVendor
-                    ? `默认模型 ${activeVendor.models[0]} · ${activeVendor.description}`
-                    : "支持 20+ 主流模型服务商与自定义兼容网关"}
+                    ? t("onboarding.defaultModelHint", {
+                        model: activeVendor.models[0] ?? "",
+                        desc: activeVendor.description,
+                      })
+                    : t("onboarding.moreVendorsHint")}
                 </span>
               )}
               <button
@@ -438,7 +447,7 @@ export function OnboardingEngineStep({
                   onOpenSettingsProviders();
                 }}
               >
-                <span>更多厂商</span>
+                <span>{t("onboarding.moreVendors")}</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>
@@ -447,8 +456,8 @@ export function OnboardingEngineStep({
           <div className="vl-onboarding-group">
             <div className="vl-onboarding-row is-compact">
               <div className="vl-onboarding-row-copy">
-                <div className="vl-onboarding-row-title">或使用本机官方 CLI (ACP)</div>
-                <p className="vl-onboarding-row-sub">已登录终端工具可免填 API Key 直接接入</p>
+                <div className="vl-onboarding-row-title">{t("onboarding.orUseLocalCli")}</div>
+                <p className="vl-onboarding-row-sub">{t("onboarding.cliLoginFreeDesc")}</p>
               </div>
               <button
                 type="button"
@@ -457,17 +466,17 @@ export function OnboardingEngineStep({
                 onClick={() => void handleProbeCli()}
               >
                 <RefreshCw size={12} className={probingCli ? "spin" : ""} />
-                <span>重新探测</span>
+                <span>{t("onboarding.reprobe")}</span>
               </button>
             </div>
             <div className="vl-onboarding-cli-grid">
               {CLI_PROBE_TARGETS.map((target) => {
                 const match = visibleProviders.find((p) => p.id === target.id);
                 const stateText = match?.ready
-                  ? "已就绪"
+                  ? t("common.ready")
                   : match?.authStatus === "needs_login"
-                    ? "待登录"
-                    : "未检测到";
+                    ? t("onboarding.needsLogin")
+                    : t("onboarding.notDetected");
                 return (
                   <div className="vl-onboarding-cli-cell" key={target.id}>
                     <div className="vl-onboarding-cli-head">

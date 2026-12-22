@@ -215,6 +215,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   const failedSearchIds = new Set<string>();
   const completedSearchIds = new Set<string>();
   const fnCalls = new Map<string, { callId: string; name: string; argumentsText: string }>();
+  const itemIdToCallId = new Map<string, string>();
 
   const pushUrlCitation = (raw: Record<string, unknown>) => {
     const urlStr = typeof raw.url === "string" ? raw.url.trim() : "";
@@ -255,7 +256,12 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
           completedSearchIds.add(callId);
         }
       } else if (item.type === "function_call") {
+        const itemId = typeof item.id === "string" && item.id ? item.id : "";
         const callId = String(item.call_id ?? item.id ?? `call_${randomUUID().slice(0, 8)}`);
+        if (itemId) {
+          itemIdToCallId.set(itemId, callId);
+          if (itemId !== callId) fnCalls.delete(itemId);
+        }
         const name = String(item.name ?? "");
         const argsText = typeof item.arguments === "string" ? item.arguments : "{}";
         if (name) fnCalls.set(callId, { callId, name, argumentsText: argsText });
@@ -351,22 +357,38 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
         const item = parsed.item as Record<string, unknown> | undefined;
         if (item) {
           if (item.type === "function_call") {
-            const key = String(item.id ?? item.call_id ?? `call_${randomUUID().slice(0, 8)}`);
-            const callId = String(item.call_id ?? item.id ?? key);
-            const existing = fnCalls.get(key) ?? { callId, name: "", argumentsText: "" };
+            const itemId = typeof item.id === "string" && item.id ? item.id : "";
+            const callId =
+              (typeof item.call_id === "string" && item.call_id ? item.call_id : "") ||
+              (itemId ? itemIdToCallId.get(itemId) : undefined) ||
+              itemId ||
+              `call_${randomUUID().slice(0, 8)}`;
+            if (itemId) itemIdToCallId.set(itemId, callId);
+            let existing = fnCalls.get(callId);
+            if (!existing && itemId && itemId !== callId && fnCalls.has(itemId)) {
+              existing = fnCalls.get(itemId)!;
+              existing.callId = callId;
+              fnCalls.delete(itemId);
+            }
+            existing ??= { callId, name: "", argumentsText: "" };
             if (typeof item.name === "string" && item.name) existing.name = item.name;
             if (typeof item.arguments === "string" && item.arguments) existing.argumentsText = item.arguments;
-            fnCalls.set(key, existing);
+            fnCalls.set(callId, existing);
           } else if (evType === "response.output_item.done") {
             inspectOutputItems([item]);
           }
         }
       } else if (evType === "response.function_call_arguments.delta") {
-        const key = String(parsed.item_id ?? "");
-        if (key) {
-          const existing = fnCalls.get(key) ?? { callId: key, name: "", argumentsText: "" };
+        const rawItemId = String(parsed.item_id ?? "");
+        if (rawItemId) {
+          const canonicalKey = itemIdToCallId.get(rawItemId) ?? rawItemId;
+          const existing = fnCalls.get(canonicalKey) ?? {
+            callId: canonicalKey,
+            name: "",
+            argumentsText: "",
+          };
           if (typeof parsed.delta === "string") existing.argumentsText += parsed.delta;
-          fnCalls.set(key, existing);
+          fnCalls.set(canonicalKey, existing);
         }
       } else if (evType === "response.completed" || evType === "response.incomplete") {
         finished = true;

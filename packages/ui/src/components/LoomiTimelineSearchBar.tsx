@@ -1,7 +1,7 @@
-import { t } from "@veloom/shared/I18n.js";
 import type { LiteDomain, LiteSearchHit, LiteSearchResult } from "@veloom/shared/LoomLite";
 import { Calendar, Package, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { stamp } from "./LoomiHeader.js";
 import styles from "./LoomiTimelineSearchBar.module.css";
@@ -27,6 +27,7 @@ export function LoomiTimelineSearchBar({
   onClose,
   onOpenRightPane,
 }: LoomiTimelineSearchBarProps) {
+  const { locale, t } = useT();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [domain, setDomain] = useState<LiteDomain | "all">("all");
@@ -64,7 +65,7 @@ export function LoomiTimelineSearchBar({
       if (current !== request.current) return;
       setLoading(false);
       if (!res) {
-        setRevokedNotice("搜索暂时不可用，请重试。");
+        setRevokedNotice(t("loomi.search.unavailable"));
         return;
       }
       setResult(res);
@@ -78,7 +79,7 @@ export function LoomiTimelineSearchBar({
         setActiveIndex(0);
       }
     },
-    [searchTimeline, query, domain, date, deliverablesOnly]
+    [searchTimeline, query, domain, date, deliverablesOnly, t]
   );
 
   useEffect(() => {
@@ -135,7 +136,7 @@ export function LoomiTimelineSearchBar({
         setListCollapsed(true);
       }
     },
-    [agent, onOpenRightPane, query]
+    [agent, onOpenRightPane, query, t]
   );
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -284,7 +285,7 @@ export function LoomiTimelineSearchBar({
         )}
 
         {!listCollapsed && (
-          <div className={styles.results} role="listbox" aria-label="时间线搜索结果">
+          <div className={styles.results} role="listbox" aria-label={t("loomi.search.resultsAria")}>
             {hits.map((hit, idx) => (
               <button
                 key={hit.id}
@@ -299,7 +300,7 @@ export function LoomiTimelineSearchBar({
                 <span className={styles.hitHead}>
                   <span className={styles.hitTitle}>{hit.title}</span>
                   <span className={styles.hitMeta}>
-                    {hit.subtitle} · {stamp(hit.createdAt)}
+                    {hit.subtitle} · {stamp(hit.createdAt, locale)}
                   </span>
                 </span>
                 {hit.snippet && <span className={styles.hitSnippet}>{hit.snippet}</span>}
@@ -317,7 +318,7 @@ export function LoomiTimelineSearchBar({
                 disabled={loading}
                 onClick={() => void runSearch(result.nextCursor)}
               >
-                加载更多结果
+                {t("loomi.search.loadMore")}
               </button>
             )}
           </div>

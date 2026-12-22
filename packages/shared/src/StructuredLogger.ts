@@ -19,7 +19,7 @@ export const LOG_LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
 };
 
 const SENSITIVE_META_KEY_RE =
-  /(?:apikey|password|passwd|token|secret|privatekey|authorization|authheader|bearer|cookie|credential)/;
+  /(?:apikey|password|passwd|token|secret|privatekey|authorization|authheader|bearer|cookie|credential|codeverifier|oauthcode|xoauth2)/;
 
 let activeSink: StructuredLogSink | null = null;
 let sharedMinLevel: LogLevel = "info";
@@ -44,13 +44,22 @@ export function redactSensitiveLogText(input: string): string {
   return input
     .replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1")
     .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED]")
+    .replace(/(XOAUTH2\s+)[A-Za-z0-9+/=]{12,}/gi, "$1[REDACTED]")
+    .replace(
+      /([?&](?:code|code_verifier|access_token|refresh_token|id_token|client_secret)=)[^&\s"']+/gi,
+      "$1[REDACTED]"
+    )
+    .replace(
+      /\b((?:code_verifier|access_token|refresh_token|id_token|client_secret)=)[^&\s"']+/gi,
+      "$1[REDACTED]"
+    )
     .replace(
       /\b(sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z\-_]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g,
       "[REDACTED_KEY]"
     )
     .replace(/enc:v1:[A-Za-z0-9+/=]{8,}/g, "[REDACTED_ENCRYPTED]")
     .replace(
-      /("(?:apiKey|password|encryptedPassword|accessToken|refreshToken|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi,
+      /("(?:apiKey|password|encryptedPassword|accessToken|refreshToken|idToken|access_token|refresh_token|id_token|oauthAccessToken|oauthRefreshToken|encryptedOauthAccessToken|encryptedOauthRefreshToken|code_verifier|client_secret|token|secret|authorization|cookie)"\s*:\s*)"[^"]*"/gi,
       '$1"[REDACTED]"'
     );
 }

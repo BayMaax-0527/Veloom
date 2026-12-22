@@ -8,6 +8,7 @@ import Excel from "exceljs";
 import { ActionDelivery } from "../apps/desktop/src/ActionDelivery.js";
 import {
   calendarWriteRoute,
+  eventKitPreflight,
   eventKitVerifier,
   eventKitWriter,
   parseMacCalendarWriteOutput,
@@ -475,6 +476,10 @@ test("B2-03 Exec: Feishu & WeCom templates declare dispatchActions, StorePlugins
     mockCliPath,
     `#!/usr/bin/env node
 const args = process.argv.slice(2);
+if (args[0] === "auth" && args[1] === "status") {
+  console.log(JSON.stringify({ authenticated: true, accountId: "mock-user" }));
+  process.exit(0);
+}
 if (args.some((a) => a.includes("NO_RECEIPT"))) {
   console.log(JSON.stringify({ ok: true }));
   process.exit(0);
@@ -662,6 +667,17 @@ test("B2-04 Write: macOS EventKit calendar write verifies zero invites, handles 
       timezone?: string;
       location?: string;
     };
+    if (script === eventKitPreflight) {
+      if (runnerMode === "readonly") return "readonly";
+      if (runnerMode === "permission") return "permission";
+      return JSON.stringify({
+        ok: true,
+        access: runnerMode === "write_only" ? "write_only" : "full",
+        calendarIdentifier: req.calendarIdentifier,
+        allowsContentModifications: true,
+        conflictTitle: "",
+      });
+    }
     if (script === eventKitWriter) {
       if (runnerMode === "readonly") return "readonly";
       if (runnerMode === "permission") return "permission";

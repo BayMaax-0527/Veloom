@@ -387,6 +387,7 @@ export function buildInlineAiStatusMap(
 export function buildCommandPaletteActions(params: {
   theme: "light" | "dark";
   loomiName?: string;
+  locale?: import("../../../shared/src/I18n.js").VeloomLocale;
   onNewSession: () => void;
   onSelectTab: (tab: AppNavTab) => void;
   onOpenPluginHome: () => void;
@@ -397,6 +398,7 @@ export function buildCommandPaletteActions(params: {
   const {
     theme,
     loomiName = "Loomi",
+    locale,
     onNewSession,
     onSelectTab,
     onOpenPluginHome,
@@ -408,8 +410,8 @@ export function buildCommandPaletteActions(params: {
   return [
     {
       id: "new-chat",
-      label: "新建对话",
-      subtitle: "在当前空间中发起新的对话",
+      label: t("nav.newChat", undefined, locale),
+      subtitle: t("palette.act.newChatSub", undefined, locale),
       keywords: "new chat session 对话 新建",
       icon: "new-chat",
       badge: "⌘N",
@@ -417,8 +419,8 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "open-loom",
-      label: `打开 ${loomiName}`,
-      subtitle: `查看 ${loomiName} 动态、待办事项与工作进展`,
+      label: t("palette.act.openLoom", { loomiName }, locale),
+      subtitle: t("palette.act.openLoomSub", { loomiName }, locale),
       keywords: `${loomiName} loomi loom memory todo agent 智能体 脉络 待办 草稿`,
       icon: "loom",
       badge: "⌘2",
@@ -426,40 +428,40 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "open-space",
-      label: "打开空间",
-      subtitle: "浏览与编辑空间文档、表格、PDF 与思维导图",
+      label: t("palette.act.openSpace", undefined, locale),
+      subtitle: t("palette.act.openSpaceSub", undefined, locale),
       keywords: "space files markdown mindmap 空间 文件",
       icon: "space",
       onRun: () => onSelectTab("space"),
     },
     {
       id: "open-schedules",
-      label: "打开定时任务",
-      subtitle: "配置后台定时自动执行任务与运行历史",
+      label: t("palette.act.openSchedules", undefined, locale),
+      subtitle: t("palette.act.openSchedulesSub", undefined, locale),
       keywords: "schedule cron task 定时 任务",
       icon: "schedules",
       onRun: () => onSelectTab("schedules"),
     },
     {
       id: "open-plugins",
-      label: "打开插件市场",
-      subtitle: "浏览 MCP 和官方引擎插件，管理本地插件与技能",
+      label: t("palette.act.openPlugins", undefined, locale),
+      subtitle: t("palette.act.openPluginsSub", undefined, locale),
       keywords: "plugin marketplace mcp skill connector 插件 市场 技能",
       icon: "plugins",
       onRun: onOpenPluginHome,
     },
     {
       id: "open-usage",
-      label: "查看用量与统计",
-      subtitle: "查看所选范围的本地用量账本、模型明细和 CLI 状态",
+      label: t("palette.act.openUsage", undefined, locale),
+      subtitle: t("palette.act.openUsageSub", undefined, locale),
       keywords: "usage stats tokens cli cost 用量 统计 账本",
       icon: "usage",
       onRun: onOpenUsage,
     },
     {
       id: "open-settings",
-      label: "打开设置",
-      subtitle: "管理外观、模型引擎、后台权限与用量统计",
+      label: t("palette.act.openSettings", undefined, locale),
+      subtitle: t("palette.act.openSettingsSub", undefined, locale),
       keywords: "settings config theme 设置 权限 模型",
       icon: "settings",
       badge: "⌘,",
@@ -467,8 +469,8 @@ export function buildCommandPaletteActions(params: {
     },
     {
       id: "toggle-theme",
-      label: theme === "light" ? "切换到深色主题" : "切换到浅色主题",
-      subtitle: "即时切换工作台配色模式",
+      label: t(theme === "light" ? "palette.act.toggleDark" : "palette.act.toggleLight", undefined, locale),
+      subtitle: t("palette.act.toggleThemeSub", undefined, locale),
       keywords: "theme dark light 主题 深色 浅色",
       icon: "theme",
       onRun: onToggleTheme,

@@ -678,32 +678,35 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       });
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
-      const fixture = await runtime(t, (server.address() as AddressInfo).port);
-      const source = await findAccess(fixture.rt, fixture.selection, 0, true);
-      const session = new ReadSession(fixture.rt, source);
-      const client = new CoreWorkerClient(
-        isolatedRoot(t),
-        async (job, signal) => {
-          const q = job.query;
-          if (q.kind === "pull" && q.binding.category === "mail") {
-            return session.handle(job, AbortSignal.any([signal, timeout.signal]));
-          }
-          if (q.kind === "pull" && q.binding.category === "sent") return page(q.binding, [], q.until);
-          if (q.kind === "infer") net.fetch = async () => completion(JSON.stringify(replay(q.request)));
-          return session.handle(job, signal);
-        },
-        () => {},
-        () => {},
-        bundle
-      );
+      let session: InstanceType<typeof ReadSession> | undefined;
+      let client: CoreWorkerClient | undefined;
       try {
+        const fixture = await runtime(t, (server.address() as AddressInfo).port);
+        const source = await findAccess(fixture.rt, fixture.selection, 0, true);
+        session = new ReadSession(fixture.rt, source);
+        const activeSession = session;
+        client = new CoreWorkerClient(
+          isolatedRoot(t),
+          async (job, signal) => {
+            const q = job.query;
+            if (q.kind === "pull" && q.binding.category === "mail") {
+              return activeSession.handle(job, AbortSignal.any([signal, timeout.signal]));
+            }
+            if (q.kind === "pull" && q.binding.category === "sent") return page(q.binding, [], q.until);
+            if (q.kind === "infer") net.fetch = async () => completion(JSON.stringify(replay(q.request)));
+            return activeSession.handle(job, signal);
+          },
+          () => {},
+          () => {},
+          bundle
+        );
         const grant = await client.call("authorize", source.auth, 0);
         source.auth = grant;
-        const run = await client.call("begin", session.token, fixtureModel, grant.revision);
+        const run = await client.call("begin", activeSession.token, fixtureModel, grant.revision);
         assert.equal(timeout.signal.aborted, true);
         await closed.ready;
         assert.equal(run.status, "partial", run.issues.join());
-        assert.equal(session.controller.signal.aborted, false);
+        assert.equal(activeSession.controller.signal.aborted, false);
         const { documents, coverage } = await client.call("view");
         assert.equal(coverage.find((c) => c.category === "mail")?.status, "failed");
         assert.equal(coverage.find((c) => c.category === "workspace")?.status, "complete");
@@ -712,8 +715,8 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
         assert.equal(fixture.usage.length, run.calls.length);
         assert.ok(fixture.usage.length >= 2);
       } finally {
-        session.close();
-        await client.close();
+        session?.close();
+        await client?.close();
         for (const peer of peers) peer.destroy();
         await new Promise<void>((done) => server.close(() => done()));
       }

@@ -35,6 +35,7 @@ import {
 } from "./TaskPermissions.js";
 import { acpTurnEvent, apiTurnEvents } from "./TurnEvents.js";
 import { veloomLogger } from "./VeloomLogger.js";
+import { isRecognizedSearchMcpServer } from "./WebSearchPolicy.js";
 import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
@@ -338,7 +339,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     if (task.permissions.externalMcp) {
       const connectorSignal = AbortSignal.any([signal, rt.extensionConnections.signal]);
       const configs = (await rt.configStore.listMcpServersWithAuth(task.providerId)).filter(
-        (server) => server.enabled && !isComputerUseMcpServer(server)
+        (server) =>
+          server.enabled &&
+          !isComputerUseMcpServer(server) &&
+          (task.permissions.webSearch === true || !isRecognizedSearchMcpServer({ server }))
       );
       connectorSignal.throwIfAborted();
       if (configs.length) {

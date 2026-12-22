@@ -1,3 +1,4 @@
+import { getActiveLocale } from "@veloom/shared/I18n.js";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -153,7 +154,9 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
     visible.sort(
       (a, b) =>
         sort.direction *
-        String(a.row[sort.key] ?? "").localeCompare(String(b.row[sort.key] ?? ""), "zh-CN", { numeric: true })
+        String(a.row[sort.key] ?? "").localeCompare(String(b.row[sort.key] ?? ""), getActiveLocale(), {
+          numeric: true,
+        })
     );
   const copyPayload = tableToMarkdown(
     data.columns,

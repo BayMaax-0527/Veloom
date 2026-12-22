@@ -75,12 +75,14 @@ export function ModelRetryMenu({
         for (const modelId of modelIds) {
           if (!modelId || isBlockedModelId(modelId)) continue;
           const providerId: ProviderId = `api:${profile.id}`;
+          const effectiveCurrentModel =
+            currentModelId || (providerId === currentProviderId ? profile.defaultModel : null);
           next.push({
             key: `${providerId}|${modelId}`,
             target: { providerId, modelId },
             label: `${profile.name} · ${modelId}`,
             kind: "api",
-            isCurrent: providerId === currentProviderId && modelId === currentModelId,
+            isCurrent: providerId === currentProviderId && modelId === effectiveCurrentModel,
           });
         }
       }
@@ -113,6 +115,20 @@ export function ModelRetryMenu({
       if (event.key === "Escape") {
         event.preventDefault();
         setMenuOpen(false);
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const items = Array.from(
+          wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+        );
+        if (items.length === 0) return;
+        event.preventDefault();
+        const activeIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx =
+          event.key === "ArrowDown"
+            ? (activeIdx + 1) % items.length
+            : (activeIdx - 1 + items.length) % items.length;
+        items[nextIdx]?.focus();
       }
     };
     window.addEventListener("mousedown", onMouseDown);
@@ -192,8 +208,8 @@ export function ModelRetryMenu({
         confirmedDisclosure:
           preview.hasLocalOnlyMaterial && preview.disclosureWarnings.length > 0 ? confirmedDisclosure : true,
       };
-      setSelectedOption(null);
-      await onRetryWithModel(targetReq);
+      const ok = await onRetryWithModel(targetReq);
+      if (ok) setSelectedOption(null);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);

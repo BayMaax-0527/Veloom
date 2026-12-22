@@ -472,3 +472,81 @@ test("B4-03: Settings search index supports both Chinese and English keywords an
   assert.equal(zhLocaleHit.title, "界面语言（跟随系统 / 简体中文 / English）");
   assert.equal(zhLocaleHit.sectionLabel, "常规");
 });
+
+test("B3-01: selfPid match is numeric boundary exact, rejects literal [object Ref], and honors JXA pre-truncation", () => {
+  // pid 1234 must NOT block pid 12345
+  const nonSelf = evaluateMacExternalSelectionProbe(
+    {
+      status: "ok",
+      appName: "Safari",
+      bundleId: "com.apple.Safari",
+      pid: 12345,
+      role: "AXWebArea",
+      selectedText: "valid selection",
+    },
+    { epoch: 10, selfPid: 1234 }
+  );
+  assert.ok(nonSelf.snapshot);
+
+  // literal "[object Ref]" role or text must fail closed
+  const refRole = evaluateMacExternalSelectionProbe(
+    {
+      status: "ok",
+      appName: "Safari",
+      pid: 2222,
+      role: "[object Ref]",
+      selectedText: "secret",
+    },
+    { epoch: 11, selfPid: 9999 }
+  );
+  assert.equal(refRole.snapshot, null);
+  assert.equal(refRole.skipReason, "unknown_role");
+
+  // JXA pre-truncated metadata is preserved accurately
+  const preTrunc = evaluateMacExternalSelectionProbe(
+    {
+      status: "ok",
+      appName: "Code",
+      pid: 3333,
+      role: "AXTextArea",
+      selectedText: "a".repeat(EXTERNAL_SELECTION_MAX_CHARS),
+      originalCharCount: 25000,
+      truncated: true,
+    },
+    { epoch: 12, selfPid: 9999 }
+  );
+  assert.ok(preTrunc.snapshot);
+  assert.equal(preTrunc.snapshot.truncated, true);
+  assert.equal(preTrunc.snapshot.charCount, EXTERNAL_SELECTION_MAX_CHARS);
+  assert.equal(preTrunc.snapshot.originalCharCount, 25000);
+});
+
+test("B3-01 (macOS live JXA): buildMacAxSelectedTextJxa executes cleanly via osascript with valid ObjC bridging", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const script = buildMacAxSelectedTextJxa();
+  assert.ok(script.includes("$(attrName)"));
+  assert.ok(script.includes("ObjC.castRefToObject"));
+  assert.ok(script.includes("AXUIElementGetPid"));
+  const { stdout } = await promisify(execFile)("osascript", ["-l", "JavaScript", "-e", script], {
+    timeout: 5000,
+  });
+  const parsed = JSON.parse(stdout.trim()) as { status?: string; role?: string; selectedText?: string };
+  assert.ok(
+    [
+      "ok",
+      "untrusted",
+      "secure_input",
+      "unknown_app",
+      "no_focus",
+      "unknown_role",
+      "secure_field",
+      "empty",
+    ].includes(String(parsed.status)),
+    `Unexpected JXA status: ${stdout}`
+  );
+  assert.notEqual(parsed.role, "[object Ref]");
+  assert.notEqual(parsed.selectedText, "[object Ref]");
+});

@@ -286,7 +286,7 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
   // Titlebar Minimize2 button is dedicated strictly to collapsing back to Quick Chat; compact removed from titlebar
   assert.match(
     titlebarSrc,
-    /aria-label="折叠回快捷对话"[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/
+    /aria-label=\{t\("titlebar\.collapseQuickChatAria"\)\}[\s\S]*onClick=\{onCollapseToQuickChat\}[\s\S]*<Minimize2/
   );
   assert.doesNotMatch(titlebarSrc, /压缩/);
 

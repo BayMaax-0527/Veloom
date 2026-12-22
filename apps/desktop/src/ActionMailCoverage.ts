@@ -6,6 +6,7 @@ import type { Mandate } from "@veloom/context-loom/lite/ActionMandates";
 import { remote, type DeliveryAccess } from "./CoreDelivery.js";
 import { mailRoute } from "./CoreDeliveryMail.js";
 import { readMailbox } from "./CoreMail.js";
+import { ensureFreshMailAccount } from "./MailOAuth.js";
 import { toLiteOriginal } from "./LiteSources.js";
 import { lastLiteClear } from "./LiteSourcesScope.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -41,7 +42,8 @@ export function mailCoverage(
       live();
       check(a.enabled && hash(a.auth) === m.permission, "委托授权已变化");
       const { sender, sentSource } = mandateMail(store.db, a.auth, m.domain, grant.from);
-      const account = remote(await rt.configStore.listMailAccountsWithSecrets(), a, sender);
+      const rawAccount = remote(await rt.configStore.listMailAccountsWithSecrets(), a, sender);
+      const account = await ensureFreshMailAccount(rt, rawAccount, signal);
       live();
       check(
         account.email.toLowerCase() === grant.from.toLowerCase() && mailRoute(account, sender) === m.route,

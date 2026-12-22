@@ -164,7 +164,8 @@ export function getUsageStats(
       `SELECT id, session_id, project_id, source, provider_id, model_id,
               input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
               COALESCE(tokens_reported, total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0) AS tokens_reported,
-              context_used, context_size, cost_amount, cost_currency, duration_ms, created_at
+              context_used, context_size, cost_amount, cost_currency,
+              COALESCE(search_count, 0) AS search_count, duration_ms, created_at
        FROM usage_events
        ${whereClause}
        ORDER BY created_at DESC`
@@ -183,6 +184,7 @@ export function getUsageStats(
     thoughtTokens: 0,
     cachedTokens: 0,
     totalTokens: 0,
+    searchCount: 0,
     maxContextUsed: 0,
     maxContextSize: 0,
     ...emptyUsageRollup(),
@@ -230,6 +232,7 @@ export function getUsageStats(
     const reported = Boolean(r.tokens_reported);
     const costAmount = r.cost_amount != null ? Number(r.cost_amount) : null;
     const costCurrency = r.cost_currency ? String(r.cost_currency).toUpperCase() : null;
+    const searchCount = Math.max(0, Math.round(Number(r.search_count ?? 0)));
     const durationMs = Number(r.duration_ms ?? 0);
     const createdAt = String(r.created_at);
 
@@ -247,6 +250,7 @@ export function getUsageStats(
     totals.thoughtTokens += thoughtTokens;
     totals.cachedTokens += cachedTokens;
     totals.totalTokens += totalTokens;
+    totals.searchCount += searchCount;
     if (contextUsed > totals.maxContextUsed) {
       totals.maxContextUsed = contextUsed;
       totals.maxContextSize = contextSize;
@@ -417,6 +421,7 @@ export function getUsageStats(
     contextSize: Number(r.context_size ?? 0),
     costAmount: r.cost_amount != null ? Number(r.cost_amount) : null,
     costCurrency: r.cost_currency ? String(r.cost_currency) : null,
+    searchCount: Math.max(0, Math.round(Number(r.search_count ?? 0))),
     durationMs: Number(r.duration_ms ?? 0),
     createdAt: String(r.created_at),
   }));

@@ -48,6 +48,8 @@ export interface ApiNativeSearchTurnOptions {
       args: Record<string, unknown>
     ) => Promise<import("./ApiClientStream.js").ApiToolExecResult>;
     fallbackLabel: string;
+    fallbackProvider?: string;
+    fallbackChannelKind?: "host" | "mcp";
   } | null>;
 }
 
@@ -141,7 +143,13 @@ export function inspectNativeSearchCapability(params: {
     modelId: model,
     toolNames: params.toolNames,
   });
-  const cachedFail = getCachedNativeSearchIncompatibility(cacheKey);
+  const wildcardCacheKey = buildNativeSearchCapabilityKey({
+    protocol: params.profile.protocol,
+    baseUrl: params.profile.baseUrl,
+    modelId: model,
+  });
+  const cachedFail =
+    getCachedNativeSearchIncompatibility(cacheKey) ?? getCachedNativeSearchIncompatibility(wildcardCacheKey);
   const { host, pathname } = parseHostname(params.profile.baseUrl);
 
   // 1. Gemini protocol (Google Search Grounding)
@@ -202,13 +210,29 @@ export function inspectNativeSearchCapability(params: {
   const isSonarModel = /(?:^|\/)sonar(?:-|$)/i.test(lowerModel);
   if (isPerplexityHost || isSonarModel) {
     const isAgent = isPerplexityHost && pathname.includes("/agent");
-    const canDisable = isPerplexityHost && !isAgent;
+    if (isAgent) {
+      return {
+        supported: false,
+        available: false,
+        mode: "none",
+        providerKey: "perplexity",
+        label: "Perplexity Agent 原生搜索",
+        costNote: "由 Perplexity 按检索与请求档位计费",
+        forcedByModel: true,
+        canDisableSearch: false,
+        supportsMixedFunctionTools: false,
+        requiresDisplayCompliance: false,
+        unavailableReason:
+          "暂不支持 Perplexity Agent 专属端点（/agent），请改用标准 Sonar 端点或宿主/MCP 搜索",
+      };
+    }
+    const canDisable = isPerplexityHost;
     return {
       supported: true,
       available: !cachedFail,
-      mode: isAgent ? "perplexity_agent" : "perplexity_sonar",
+      mode: "perplexity_sonar",
       providerKey: "perplexity",
-      label: isAgent ? "Perplexity Agent 原生搜索" : "Perplexity Sonar 原生搜索",
+      label: "Perplexity Sonar 原生搜索",
       costNote: "由 Perplexity 按检索与请求档位计费，厂商自主生成查询词",
       forcedByModel: !canDisable,
       canDisableSearch: canDisable,
@@ -282,7 +306,11 @@ export function decorateOpenAiChatRequestForSearch(
       delete body.disable_search;
       body.return_citations = true;
     } else {
-      body.disable_search = true;
+      if (capability.canDisableSearch) {
+        body.disable_search = true;
+      } else {
+        delete body.disable_search;
+      }
       delete body.return_citations;
     }
     return;

@@ -22,9 +22,12 @@ export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewPr
   const safeCitations = grounding.citations.filter((c) => isSafeCitationHttpUrl(c.url));
   const safeSuggestions = (grounding.searchSuggestions ?? []).filter((s) => isSafeCitationHttpUrl(s.url));
 
+  const hasRetentionNotice = Boolean(!grounding.persistAllowed || grounding.retentionNotice);
+
   if (
     !grounding.unverifiedNotice &&
     !grounding.fallbackNote &&
+    !hasRetentionNotice &&
     safeCitations.length === 0 &&
     safeSuggestions.length === 0
   ) {
@@ -52,25 +55,27 @@ export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewPr
         </div>
       )}
 
-      {(safeCitations.length > 0 || safeSuggestions.length > 0) && (
+      {(safeCitations.length > 0 || safeSuggestions.length > 0 || hasRetentionNotice) && (
         <div className={styles.card}>
-          <button
-            type="button"
-            className={styles.summaryBtn}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            <span className={styles.summaryLeft}>
-              <Globe size={13} />
-              <span>
-                已参考 {safeCitations.length} 条网页来源 · {grounding.serviceLabel}
+          {(safeCitations.length > 0 || safeSuggestions.length > 0) && (
+            <button
+              type="button"
+              className={styles.summaryBtn}
+              aria-expanded={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              <span className={styles.summaryLeft}>
+                <Globe size={13} />
+                <span>
+                  已参考 {safeCitations.length} 条网页来源 · {grounding.serviceLabel}
+                </span>
+                {grounding.searchCount > 0 && (
+                  <span className={styles.summaryMeta}>（{grounding.searchCount} 次检索）</span>
+                )}
               </span>
-              {grounding.searchCount > 0 && (
-                <span className={styles.summaryMeta}>（{grounding.searchCount} 次检索）</span>
-              )}
-            </span>
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
+              {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          )}
 
           {!expanded && safeCitations.length > 0 && (
             <div className={styles.inlinePills}>

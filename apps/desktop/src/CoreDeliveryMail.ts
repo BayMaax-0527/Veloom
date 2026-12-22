@@ -12,6 +12,7 @@ import { check, hash, key, type Binding } from "../../../packages/context-loom/s
 import {
   mailbox,
   mailOutput,
+  normalizeAndValidateCc,
   type DeliveryMaterial,
   type SourceCheck,
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
@@ -531,6 +532,25 @@ function conversation(socket: net.Socket, signal: AbortSignal) {
       }
       return lines.join("\n");
     },
+    async authXoauth2(token: string) {
+      signal.throwIfAborted();
+      check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
+      let lines = await new Promise<string[]>((done, fail) => {
+        awaiting = { done, fail };
+        socket.write("AUTH XOAUTH2 " + token + "\r\n");
+      });
+      if (Number(lines[0].slice(0, 3)) === 334) {
+        lines = await new Promise<string[]>((done, fail) => {
+          awaiting = { done, fail };
+          socket.write("\r\n");
+        });
+      }
+      if (Number(lines[0].slice(0, 3)) !== 235) {
+        if (/^[45]/.test(lines[0])) throw new Refused();
+        throw new Error("未收到完整的发信回执");
+      }
+      return lines.join("\n");
+    },
   };
 }
 class Refused extends Error {}
@@ -547,15 +567,11 @@ export async function submitReply(
   files: MailAttachment[] = []
 ): Promise<Outcome> {
   check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
-  const ccList = [...new Set((m.mail.cc ?? m.cc ?? []).map((s) => s.trim()).filter(Boolean))];
-  check(
-    ccList.length <= 10 &&
-      ccList.every(mailbox) &&
-      ccList.every(
-        (addr) => addr.toLowerCase() !== m.from.toLowerCase() && addr.toLowerCase() !== m.target.toLowerCase()
-      ),
-    "抄送邮箱地址无效或重复"
-  );
+  const ccList = normalizeAndValidateCc(m.mail.cc ?? m.cc ?? [], {
+    from: m.from,
+    to: [m.target],
+    normalize: mailAddress,
+  });
   const id = msgId(ticket, m.from);
   const generated = buildRfc822Mail({
     from: m.from,
@@ -610,7 +626,7 @@ export async function submitReply(
     const cred = mailSecret(a);
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
-      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+      await smtp.authXoauth2(buildXoauth2Token(a.username, cred.secret));
     } else if (auth.includes("PLAIN")) {
       await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
     } else {
@@ -677,8 +693,12 @@ export async function submitStandaloneMail(
     "发件人地址与授权邮箱不符"
   );
   const toList = [...new Set(input.to.map((s) => s.trim()).filter(Boolean))];
-  const ccList = [...new Set((input.cc ?? []).map((s) => s.trim()).filter(Boolean))];
-  check(toList.length > 0 && toList.every(mailbox) && ccList.every(mailbox), "收件人或抄送邮箱地址无效");
+  check(toList.length > 0 && toList.every(mailbox), "收件人邮箱地址无效");
+  const ccList = normalizeAndValidateCc(input.cc ?? [], {
+    from: input.from,
+    to: toList,
+    normalize: mailAddress,
+  });
   check(input.subject.trim() && !/[\r\n\0]/.test(input.subject) && input.body.trim(), "邮件主题或正文无效");
   const id = msgId(ticket, input.from);
   const generated = buildRfc822Mail({
@@ -745,7 +765,7 @@ export async function submitStandaloneMail(
     const encode = (value: string) => Buffer.from(value).toString("base64");
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
-      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+      await smtp.authXoauth2(buildXoauth2Token(a.username, cred.secret));
     } else if (auth.includes("PLAIN")) {
       await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
     } else {

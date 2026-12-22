@@ -353,6 +353,7 @@ export function useAppState() {
     setOrganization,
     setActiveSessionId,
     setMessages,
+    hydrateEphemeralGrounding: stream.hydrateEphemeralGrounding,
     setShowJumpBottom: scroll.setShowJumpBottom,
   });
 
@@ -373,6 +374,8 @@ export function useAppState() {
   const webSearch = useWebSearchState(activeSessionId, activeProjectId, currentProviderId, visibleModelId);
 
   const actions = useChatActions({
+    peekWebSearchForTurn: webSearch.peekWebSearchForTurn,
+    commitWebSearchTurn: webSearch.commitWebSearchTurn,
     consumeWebSearchForTurn: webSearch.consumeWebSearchForTurn,
     refreshMatterAccess: loom.refreshLoom2State,
     visibleModelId,

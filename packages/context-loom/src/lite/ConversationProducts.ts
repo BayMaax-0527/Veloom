@@ -53,7 +53,17 @@ const date = z.union([
   z.number().int().positive().max(8640000000000000),
 ]);
 const event = z
-  .object({ id, title, startAt: date, endAt: date, location: id, attendees: z.array(title).optional() })
+  .object({
+    id,
+    title,
+    startAt: date,
+    endAt: date,
+    allDay: z.boolean().optional(),
+    timezone: id,
+    location: id,
+    notes: z.string().max(4000).optional(),
+    attendees: z.array(title).optional(),
+  })
   .refine((e) => e.startAt < e.endAt, "结束应晚于开始");
 const advice = z.object({
   summary: id,
@@ -190,17 +200,39 @@ export async function present(
     (next.artifacts ??= []).push({ ...artifact, ...version(old?.id, prior.artifacts) });
   }
   if (data.events?.length)
-    next.events = data.events.map((e) => ({
-      ...e,
-      ...version(e.id, prior.events),
-      conflict: collision(store, ctx.domain, e.startAt, e.endAt),
-      sourceLabel: "日程提议 · 尚未预约",
-    }));
+    next.events = data.events.map((e) => {
+      const priorEv = e.id ? prior.events?.find((p) => p.id === e.id) : undefined;
+      return {
+        ...e,
+        ...version(e.id, prior.events),
+        ...(priorEv?.targetCalendarId ? { targetCalendarId: priorEv.targetCalendarId } : {}),
+        conflict: collision(store, ctx.domain, e.startAt, e.endAt),
+        sourceLabel: priorEv?.sourceLabel || "日程提议 · 尚未预约",
+      };
+    });
   if (data.replyDrafts?.length)
     next.replyDrafts = data.replyDrafts.map((d) => {
       const source = d.sourceRef ? byRef(ctx.os, "O", d.sourceRef) : undefined;
+      const sourceMeta = source
+        ? (JSON.parse(source.metadata_json) as {
+            dispatch?: {
+              pluginId?: string;
+              actionName?: string;
+              targetLabel?: string;
+              params?: Record<string, string | number | boolean>;
+            };
+          })
+        : undefined;
+      const verifiedDispatch =
+        sourceMeta?.dispatch &&
+        typeof sourceMeta.dispatch.pluginId === "string" &&
+        sourceMeta.dispatch.pluginId.trim() &&
+        typeof sourceMeta.dispatch.actionName === "string" &&
+        sourceMeta.dispatch.actionName.trim()
+          ? sourceMeta.dispatch
+          : undefined;
       const address = source
-        ? JSON.parse(source.metadata_json).dispatch?.targetLabel ||
+        ? verifiedDispatch?.targetLabel ||
           (source.category !== "mail" ? source.locator : "") ||
           source.actor_name ||
           source.actor_id
@@ -217,6 +249,24 @@ export async function present(
       if (old) check(old.recipient === address && old.sourceRef === sourceRef, "回信对象已变化，请另拟一份");
       const links = [...attachments, sourceRef].filter(Boolean).map((originalId) => ({ originalId }));
       dependencies.push(...links);
+      const isPluginSource = Boolean(source && source.category !== "mail");
+      const initialTaskMeta =
+        verifiedDispatch &&
+        (verifiedDispatch.actionName === "create_task" || verifiedDispatch.actionName === "create_todo")
+          ? {
+              ...(typeof verifiedDispatch.params?.assignee === "string" &&
+              verifiedDispatch.params.assignee.trim()
+                ? { assignee: verifiedDispatch.params.assignee.trim() }
+                : {}),
+              ...(typeof verifiedDispatch.params?.dueAt === "string" && verifiedDispatch.params.dueAt.trim()
+                ? { dueAt: verifiedDispatch.params.dueAt.trim() }
+                : {}),
+              ...(typeof verifiedDispatch.params?.tasklist === "string" &&
+              verifiedDispatch.params.tasklist.trim()
+                ? { tasklist: verifiedDispatch.params.tasklist.trim() }
+                : {}),
+            }
+          : undefined;
       return {
         ...version(d.id, prior.replyDrafts),
         sourceRef,
@@ -224,9 +274,14 @@ export async function present(
         bodyText: d.bodyText,
         subject: d.subject,
         attachmentRefs: attachments,
-        channel: source && source.category !== "mail" ? "plugin" : "email",
+        channel: isPluginSource ? "plugin" : "email",
+        ...(isPluginSource && verifiedDispatch?.actionName
+          ? { pluginActionName: verifiedDispatch.actionName }
+          : {}),
+        ...(initialTaskMeta && Object.keys(initialTaskMeta).length ? { taskMeta: initialTaskMeta } : {}),
         deliveryAvailable: source
-          ? ["mail", "cli", "mcp"].includes(source.category)
+          ? source.category === "mail" ||
+            (["cli", "mcp"].includes(source.category) && Boolean(verifiedDispatch))
           : Boolean(
               address &&
                 standaloneRecipient(ctx.os[0].raw_text, address) &&

@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
   LiteCardView,
@@ -31,19 +32,61 @@ import styles from "./LoomiCards.module.css";
 import { artifactLabel } from "./LoomiOutcomeList.js";
 import { openCard } from "./LoomiProducts.js";
 
-const timeRangeFmt = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const clockOnlyFmt = new Intl.DateTimeFormat("zh-CN", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const dateOnlyFmt = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, { month: "numeric", day: "numeric", weekday: "short" }),
+};
+const timeRangeFmt = {
+  format: (value: Date | number) =>
+    formatLocaleDateTime(value, {
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+};
+const clockOnlyFmt = {
+  format: (value: Date | number) => formatLocaleDateTime(value, { hour: "2-digit", minute: "2-digit" }),
+};
 
-export function formatEventSpan(startAt: number, endAt: number): string {
+function isLocalMidnight(ts: number, timeZone?: string): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      ...(timeZone ? { timeZone } : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(ts));
+    const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+    const h = pick("hour");
+    return (h === "00" || h === "24") && pick("minute") === "00" && pick("second") === "00";
+  } catch {
+    const d = new Date(ts);
+    return d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
+  }
+}
+
+function sameLocalDay(a: number, b: number): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate()
+  );
+}
+
+export function formatEventSpan(startAt: number, endAt: number, allDay = false): string {
+  if (allDay) {
+    const inclusiveEnd = endAt > startAt && isLocalMidnight(endAt) ? endAt - 1 : Math.max(startAt, endAt);
+    if (sameLocalDay(startAt, inclusiveEnd)) {
+      return `${dateOnlyFmt.format(startAt)} 全天`;
+    }
+    return `${dateOnlyFmt.format(startAt)} – ${dateOnlyFmt.format(inclusiveEnd)} 全天`;
+  }
+  if (!sameLocalDay(startAt, endAt)) {
+    return `${timeRangeFmt.format(startAt)} – ${timeRangeFmt.format(endAt)}`;
+  }
   return `${timeRangeFmt.format(startAt)} – ${clockOnlyFmt.format(endAt)}`;
 }
 
@@ -170,13 +213,18 @@ export async function exportEventAsIcs(
 ): Promise<boolean> {
   try {
     const client = getVeloomClient();
+    const resolvedTz = event.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    const endIsExclusive = Boolean(
+      event.allDay && event.endAt > event.startAt && isLocalMidnight(event.endAt, resolvedTz)
+    );
     const res = await client.extensions.exportCalendarIcs({
       uidSeed: event.id,
       title: event.title,
       startIso: new Date(event.startAt).toISOString(),
       endIso: new Date(event.endAt).toISOString(),
       allDay: event.allDay,
-      timezone: event.timezone,
+      ...(event.allDay ? { endIsExclusive } : {}),
+      timezone: resolvedTz,
       location: event.location,
       description: event.notes,
       attendeeEmails: opts?.includeAttendeeEmails ? event.attendeeEmails : undefined,
@@ -232,7 +280,7 @@ export function LoomiEventCard({
         <div className={styles.calBox}>
           <div className={styles.calRow}>
             <Clock3 size={13} />
-            <span>{formatEventSpan(event.startAt, event.endAt)}</span>
+            <span>{formatEventSpan(event.startAt, event.endAt, event.allDay)}</span>
           </div>
           {event.location && (
             <div className={styles.calRow}>

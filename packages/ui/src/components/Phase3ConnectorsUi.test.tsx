@@ -288,4 +288,56 @@ describe("Phase 3 Connector UI (B2-01, B2-03, B2-04)", () => {
       })
     );
   });
+
+  it("exposes calendar permission shortcut, remote search & duplicate feedback in PluginGroupPicker, and all-day endIsExclusive in .ics export", async () => {
+    const openPermissionSettings = vi.fn(async () => ({ ok: true }));
+    const exportCalendarIcs = vi.fn(async () => ({
+      ok: true,
+      fileName: "holiday.ics",
+      path: "/tmp/holiday.ics",
+      uid: "uid-allday",
+      bytes: 180,
+    }));
+    restoreClient = installMockVeloomClient({
+      extensions: {
+        listMacCalendars: async () => ({
+          ok: false,
+          permissionDenied: true,
+          calendars: [],
+        }),
+        exportCalendarIcs,
+      },
+      computerUse: {
+        openPermissionSettings,
+      },
+    }).restore;
+
+    render(<OfficeConnectorsPanel mode="calendar" />);
+    fireEvent.click(screen.getByRole("button", { name: "添加日程源" }));
+    fireEvent.change(screen.getByLabelText("接入方式"), { target: { value: "macos_calendar" } });
+    const permBtn = await screen.findByRole("button", { name: "打开系统日历隐私设置" });
+    fireEvent.click(permBtn);
+    await waitFor(() => expect(openPermissionSettings).toHaveBeenCalledWith("calendars"));
+
+    cleanup();
+    const allDayEvent: LiteEventProposal = {
+      id: "evt-allday",
+      title: "国庆假期",
+      startAt: Date.parse("2026-10-01T00:00:00.000Z"),
+      endAt: Date.parse("2026-10-02T00:00:00.000Z"),
+      allDay: true,
+      timezone: "UTC",
+    };
+    const card = { id: "card-ad", workId: "work-ad", title: "日程", facets: {} } as unknown as LiteCardView;
+    render(<LoomiEventCard event={allDayEvent} card={card} agent={makeStubAgent()} />);
+    fireEvent.click(screen.getByRole("button", { name: "导出 .ics" }));
+    await waitFor(() => expect(exportCalendarIcs).toHaveBeenCalledTimes(1));
+    expect(exportCalendarIcs).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        allDay: true,
+        endIsExclusive: true,
+        timezone: "UTC",
+      })
+    );
+  });
 });

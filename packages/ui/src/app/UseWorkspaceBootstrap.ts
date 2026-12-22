@@ -45,6 +45,7 @@ export interface UseWorkspaceBootstrapParams {
   setOrganization: React.Dispatch<React.SetStateAction<ConversationOrganization>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
+  hydrateEphemeralGrounding?: (messages: MessageRecord[]) => MessageRecord[];
   setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
@@ -255,9 +256,10 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
     void window.veloom.sessions.getMessages(activeSessionId).then((result) => {
       if (live && activeSessionRef.current === activeSessionId) {
+        const hydrated = params.hydrateEphemeralGrounding ? params.hydrateEphemeralGrounding(result) : result;
         setMessages((prev) =>
-          result.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
-            ? result
+          hydrated.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
+            ? hydrated
             : prev
         );
       }

@@ -231,7 +231,10 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
             searchSuggestionsHtml:
               event.grounding.searchSuggestionsHtml ?? existing.grounding.searchSuggestionsHtml,
             persistAllowed: existing.grounding.persistAllowed && event.grounding.persistAllowed,
-            searchCount: Math.max(existing.grounding.searchCount, event.grounding.searchCount),
+            searchCount:
+              event.grounding.channelKind === "native"
+                ? Math.max(existing.grounding.searchCount, event.grounding.searchCount)
+                : existing.grounding.searchCount + event.grounding.searchCount,
           },
         };
         return next;

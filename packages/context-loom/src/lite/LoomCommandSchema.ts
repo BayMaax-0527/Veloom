@@ -151,6 +151,14 @@ export const liteCommand = z.discriminatedUnion("op", [
     subject: z.string().max(500).optional(),
     cc: z.array(z.string().trim().min(3).max(254)).max(10).optional(),
     attachmentRefs: z.array(token).max(4).optional(),
+    targetCalendarId: token.optional(),
+    taskMeta: z
+      .strictObject({
+        assignee: z.string().trim().max(128).optional(),
+        dueAt: z.string().trim().max(64).optional(),
+        tasklist: z.string().trim().max(128).optional(),
+      })
+      .optional(),
   }),
   z.strictObject({ op: z.literal("dismiss"), cardId: token }),
   z.strictObject({

@@ -1,3 +1,4 @@
+import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   ChevronDown,
   ChevronUp,
@@ -26,7 +27,7 @@ export function MarkdownDraftRecoveryBanner({
     <div className="vl-draft-recovery-banner">
       <span>
         检测到上次未保存的本地草稿（
-        {new Date(savedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}）
+        {formatLocaleDateTime(savedAt, { hour: "2-digit", minute: "2-digit" })}）
       </span>
       <div style={{ display: "flex", gap: 6 }}>
         <button type="button" className="btn-primary mm-tool-btn" onClick={onRestore}>

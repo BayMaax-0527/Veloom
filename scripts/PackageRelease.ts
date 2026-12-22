@@ -374,6 +374,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   const plistPrivacyKeysVerified = Boolean(
     plistProps.NSCalendarsUsageDescription &&
       plistProps.NSCalendarsFullAccessUsageDescription &&
+      plistProps.NSCalendarsWriteOnlyAccessUsageDescription &&
       plistProps.NSMicrophoneUsageDescription &&
       plistProps.CFBundleIconFile === "Veloom.icns"
   );

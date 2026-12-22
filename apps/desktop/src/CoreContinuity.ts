@@ -16,6 +16,7 @@ import { isWithinQuietHours } from "./BackupDiagnostics.js";
 import { budget, CoreBudgetError, type Access } from "./CoreAccess.js";
 import { confirmConnectorCapture, connectorChanges, grantForBinding } from "./CoreConnectors.js";
 import { mailBinding, mailboxChanges } from "./CoreMail.js";
+import { ensureFreshMailAccount } from "./MailOAuth.js";
 import { projectSignals } from "./CoreSources.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -377,10 +378,12 @@ export class CoreContinuity {
     const kind = b.category;
     if (kind === "mail" || kind === "sent") {
       const accounts = await this.rt.configStore.listMailAccountsWithSecrets();
-      const account = requireItem(
+      const rawAccount = requireItem(
         accounts.find((a) => a.enabled && mailBinding(a, kind).source === b.source),
         "邮箱授权已更新"
       );
+      await guard();
+      const account = await ensureFreshMailAccount(this.rt, rawAccount, signal);
       await guard();
       return mailboxChanges(account, b, until, signal);
     }

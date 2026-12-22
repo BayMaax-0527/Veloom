@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import {
   MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
@@ -66,17 +66,25 @@ export function PluginGroupPicker({
   const [searchQuery, setSearchQuery] = useState("");
   const [manualId, setManualId] = useState("");
   const [manualLabel, setManualLabel] = useState("");
+  const requestEpochRef = useRef(0);
+  const scopeKey = `${pluginId}:${field.key}:${normalizedProfile ?? ""}`;
+  const lastScopeKeyRef = useRef(scopeKey);
 
-  // Clear cached candidates immediately whenever plugin, setting key, or active account/profile changes
+  // Clear cached candidates and invalidate in-flight probes whenever plugin, setting key, or active account/profile changes
   useEffect(() => {
+    if (lastScopeKeyRef.current === scopeKey) return;
+    lastScopeKeyRef.current = scopeKey;
+    requestEpochRef.current += 1;
+    setLoading(false);
     setCandidates([]);
     setProbeMeta(null);
     setProbeError(null);
     setSearchQuery("");
-  }, [pluginId, field.key, normalizedProfile]);
+  }, [scopeKey]);
 
   async function fetchOptions(opts?: { cursor?: string; append?: boolean; query?: string }) {
     if (!field.optionProbe) return;
+    const epoch = ++requestEpochRef.current;
     setLoading(true);
     setProbeError(null);
     try {
@@ -88,6 +96,7 @@ export function PluginGroupPicker({
         query: (opts?.query ?? searchQuery).trim() || undefined,
         cursor: opts?.cursor,
       });
+      if (epoch !== requestEpochRef.current) return;
       if (!res.ok) {
         setProbeError(res.error || "未能拉取群列表，可先使用下方手动添加群 ID。");
         setProbeMeta({
@@ -115,16 +124,19 @@ export function PluginGroupPicker({
         manualFallbackRecommended: res.manualFallbackRecommended,
       });
     } catch (err) {
+      if (epoch !== requestEpochRef.current) return;
       setProbeError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (epoch === requestEpochRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   function updateSelected(nextForAccount: SelectedPluginOptionEntry[]) {
     const otherAccountEntries = normalizedProfile
       ? allEntries.filter((e) => e.account && e.account !== normalizedProfile)
-      : [];
+      : allEntries.filter((e) => Boolean(e.account));
     const combined = [...otherAccountEntries, ...nextForAccount.slice(0, maxSelections)];
     onChange(serializeMultiSelectSetting(combined, Math.max(maxSelections, combined.length)));
   }
@@ -142,6 +154,7 @@ export function PluginGroupPicker({
         label: item.label,
         subtitle: item.subtitle,
         org: item.org,
+        identityKind: item.identityKind,
         account: normalizedProfile,
       },
     ]);
@@ -177,7 +190,7 @@ export function PluginGroupPicker({
   const atLimit = selected.length >= maxSelections;
 
   return (
-    <div className={styles.root} aria-label={field.label}>
+    <div className={styles.root} role="group" aria-label={field.label}>
       <div className={styles.header}>
         <div className={styles.titleRow}>
           <Users size={14} />
@@ -187,15 +200,29 @@ export function PluginGroupPicker({
           </span>
         </div>
         {field.optionProbe && (
-          <button
-            type="button"
-            className="vl-mp-secondary-btn"
-            disabled={disabled || loading}
-            onClick={() => void fetchOptions({ append: false })}
-          >
-            {loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-            <span>{candidates.length > 0 ? "刷新群列表" : "拉取群列表"}</span>
-          </button>
+          <div className={styles.titleRow}>
+            {loading && (
+              <button
+                type="button"
+                className="vl-mp-secondary-btn"
+                onClick={() => {
+                  requestEpochRef.current += 1;
+                  setLoading(false);
+                }}
+              >
+                取消拉取
+              </button>
+            )}
+            <button
+              type="button"
+              className="vl-mp-secondary-btn"
+              disabled={disabled || loading}
+              onClick={() => void fetchOptions({ append: false })}
+            >
+              {loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+              <span>{candidates.length > 0 ? "刷新群列表" : "拉取群列表"}</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -209,7 +236,7 @@ export function PluginGroupPicker({
       )}
 
       {selected.length > 0 && (
-        <div className={styles.selectedList} aria-label="已选群列表">
+        <div className={styles.selectedList} role="group" aria-label="已选群列表">
           {selected.map((entry) => (
             <span key={entry.id} className={styles.chip}>
               <span className={styles.chipLabel}>{entry.label || entry.id}</span>
@@ -236,19 +263,44 @@ export function PluginGroupPicker({
         </div>
       )}
 
+      {(field.optionProbe || candidates.length > 0) && (
+        <div className={styles.searchRow}>
+          <Search size={13} />
+          <input
+            type="search"
+            className={`lv2-input ${styles.searchInput}`}
+            aria-label="筛选候选群列表"
+            placeholder="搜索群名称、组织或群 ID…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                field.optionProbe &&
+                !disabled &&
+                !loading
+              ) {
+                e.preventDefault();
+                void fetchOptions({ append: false, query: searchQuery });
+              }
+            }}
+          />
+          {field.optionProbe && (
+            <button
+              type="button"
+              className="vl-mp-secondary-btn"
+              disabled={disabled || loading}
+              onClick={() => void fetchOptions({ append: false, query: searchQuery })}
+            >
+              远程检索
+            </button>
+          )}
+        </div>
+      )}
+
       {candidates.length > 0 && (
         <>
-          <div className={styles.searchRow}>
-            <Search size={13} />
-            <input
-              type="search"
-              className={`lv2-input ${styles.searchInput}`}
-              aria-label="筛选候选群列表"
-              placeholder="搜索群名称、组织或群 ID…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
           <div className={styles.candidateList} role="group" aria-label="可选群列表">
             {filteredCandidates.map((item) => {
               const checked = selectedIds.has(item.value);
@@ -303,41 +355,48 @@ export function PluginGroupPicker({
       )}
 
       {field.manualEntryFallback !== false && (
-        <div className={styles.manualRow}>
-          <input
-            type="text"
-            className={`lv2-input ${styles.manualId}`}
-            aria-label="手动输入群 ID"
-            placeholder={field.placeholder || "手动输入群 ID（接口受限时备用）"}
-            value={manualId}
-            disabled={disabled || atLimit}
-            onChange={(e) => setManualId(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleAddManual();
-              }
-            }}
-          />
-          <input
-            type="text"
-            className={`lv2-input ${styles.manualLabel}`}
-            aria-label="手动群聊备注名称"
-            placeholder="群名称备注（可选）"
-            value={manualLabel}
-            disabled={disabled || atLimit}
-            onChange={(e) => setManualLabel(e.target.value)}
-          />
-          <button
-            type="button"
-            className="vl-mp-secondary-btn"
-            disabled={disabled || atLimit || !manualId.trim() || selectedIds.has(manualId.trim())}
-            onClick={handleAddManual}
-          >
-            <Plus size={13} />
-            <span>添加群 ID</span>
-          </button>
-        </div>
+        <>
+          <div className={styles.manualRow}>
+            <input
+              type="text"
+              className={`lv2-input ${styles.manualId}`}
+              aria-label="手动输入群 ID"
+              placeholder={field.placeholder || "手动输入群 ID（接口受限时备用）"}
+              value={manualId}
+              disabled={disabled || atLimit}
+              onChange={(e) => setManualId(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  handleAddManual();
+                }
+              }}
+            />
+            <input
+              type="text"
+              className={`lv2-input ${styles.manualLabel}`}
+              aria-label="手动群聊备注名称"
+              placeholder="群名称备注（可选）"
+              value={manualLabel}
+              disabled={disabled || atLimit}
+              onChange={(e) => setManualLabel(e.target.value)}
+            />
+            <button
+              type="button"
+              className="vl-mp-secondary-btn"
+              disabled={disabled || atLimit || !manualId.trim() || selectedIds.has(manualId.trim())}
+              onClick={handleAddManual}
+            >
+              <Plus size={13} />
+              <span>添加群 ID</span>
+            </button>
+          </div>
+          {manualId.trim() && selectedIds.has(manualId.trim()) && (
+            <div className={styles.hint} role="status">
+              该群 ID 已在当前已选列表中。
+            </div>
+          )}
+        </>
       )}
 
       <div className={styles.footer}>
@@ -351,7 +410,7 @@ export function PluginGroupPicker({
         <button
           type="button"
           className={isDirty ? "vl-mp-primary-btn" : "vl-mp-secondary-btn"}
-          disabled={disabled || saving}
+          disabled={disabled || saving || !isDirty}
           onClick={() => void onSave(value)}
         >
           {saving ? "保存中…" : isDirty ? "保存群列表" : "已保存"}

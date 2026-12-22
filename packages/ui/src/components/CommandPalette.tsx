@@ -1,7 +1,7 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
+import { t as translate, type VeloomLocale } from "@veloom/shared/I18n.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useLocale } from "../app/UseLocale.js";
+import { useT } from "../app/UseLocale.js";
 import {
   BarChart3,
   Blocks,
@@ -128,28 +128,29 @@ function splitRelativePath(relPath: string): { dir: string; name: string } {
   return { dir: relPath.slice(0, slash + 1), name: relPath.slice(slash + 1) };
 }
 
-function searchKindMeta(item: GlobalSearchItem, loomiName: string): string | null {
+function searchKindMeta(item: GlobalSearchItem, loomiName: string, locale: VeloomLocale): string | null {
   if (item.kind === "loom_note" || item.kind === "todo") return loomiName;
-  if (item.kind === "quick_inbox") return "本机记录";
+  if (item.kind === "quick_inbox") return translate("palette.group.quickInbox", undefined, locale);
   if (item.kind === "file" && item.path) {
     const m = /\.([a-zA-Z0-9]+)$/.exec(item.path);
-    return m ? `.${m[1].toLowerCase()}` : "文件";
+    return m ? `.${m[1].toLowerCase()}` : translate("palette.metaFile", undefined, locale);
   }
   return null;
 }
 
-function resultGroup(entry: PaletteEntry, loomiName: string) {
-  if (entry.kind === "recent") return t("palette.group.recent");
-  if (entry.kind === "action") return entry.action.group || t("palette.group.actions");
+function resultGroup(entry: PaletteEntry, loomiName: string, locale: VeloomLocale) {
+  if (entry.kind === "recent") return translate("palette.group.recent", undefined, locale);
+  if (entry.kind === "action")
+    return entry.action.group || translate("palette.group.actions", undefined, locale);
   if (entry.groupOverride) return entry.groupOverride;
-  if (entry.item.kind === "todo") return t("palette.group.todo", { loomiName });
-  if (entry.item.kind === "file") return t("palette.group.files");
+  if (entry.item.kind === "todo") return translate("palette.group.todo", { loomiName }, locale);
+  if (entry.item.kind === "file") return translate("palette.group.files", undefined, locale);
   if (entry.item.kind === "loom_note")
     return entry.item.targetId.startsWith("doc:")
-      ? t("palette.group.docs", { loomiName })
-      : t("palette.group.matters", { loomiName });
-  if (entry.item.kind === "quick_inbox") return t("palette.group.quickInbox");
-  return t("palette.group.sessions");
+      ? translate("palette.group.docs", { loomiName }, locale)
+      : translate("palette.group.matters", { loomiName }, locale);
+  if (entry.item.kind === "quick_inbox") return translate("palette.group.quickInbox", undefined, locale);
+  return translate("palette.group.sessions", undefined, locale);
 }
 
 function ActionIcon({
@@ -228,7 +229,7 @@ export function CommandPalette({
   onOpenRecentItem,
   onOpenSearchItem,
 }: CommandPaletteProps) {
-  useLocale();
+  const { locale, t } = useT();
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const [mode, setMode] = useState<CommandPaletteMode>("all");
   const [query, setQuery] = useState("");
@@ -278,10 +279,10 @@ export function CommandPalette({
   const searchError =
     mode === "content"
       ? contentFailed
-        ? (contentState?.error ?? "搜索失败")
+        ? (contentState?.error ?? t("palette.searchFailed"))
         : null
       : globalFailed
-        ? (globalResult?.error ?? "搜索失败")
+        ? (globalResult?.error ?? t("palette.searchFailed"))
         : null;
   const contentResult =
     mode === "content" && !contentIdle && contentResolved ? (contentState?.data ?? null) : null;
@@ -403,7 +404,7 @@ export function CommandPalette({
                 : location.kind === "word"
                   ? `¶${location.block}`
                   : location.kind === "mindmap"
-                    ? "节点"
+                    ? t("palette.locatorNode")
                     : location.kind === "spreadsheet"
                       ? location.sheet
                       : String(match.line);
@@ -484,6 +485,7 @@ export function CommandPalette({
     query,
     recentItems,
     searchItems,
+    t,
   ]);
 
   useEffect(() => {
@@ -514,7 +516,7 @@ export function CommandPalette({
         className="cmdk-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="全局搜索与命令面板"
+        aria-label={t("palette.dialogAria")}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -594,12 +596,12 @@ export function CommandPalette({
           />
           {mode === "content" && (
             <>
-              <div className="cmdk-content-toggles" role="group" aria-label="全文搜索选项">
+              <div className="cmdk-content-toggles" role="group" aria-label={t("palette.contentOptionsAria")}>
                 <button
                   type="button"
                   className={`cmdk-toggle-btn${caseSensitive ? " is-active" : ""}`}
                   aria-pressed={caseSensitive}
-                  title="区分大小写"
+                  title={t("palette.caseSensitive")}
                   onClick={() => setCaseSensitive((v) => !v)}
                 >
                   Aa
@@ -608,7 +610,7 @@ export function CommandPalette({
                   type="button"
                   className={`cmdk-toggle-btn${regex ? " is-active" : ""}`}
                   aria-pressed={regex}
-                  title="使用正则表达式"
+                  title={t("palette.useRegex")}
                   onClick={() => setRegex((v) => !v)}
                 >
                   .*
@@ -618,7 +620,7 @@ export function CommandPalette({
             </>
           )}
           {projectRoot && (
-            <div className="cmdk-mode-seg" role="tablist" aria-label="搜索范围">
+            <div className="cmdk-mode-seg" role="tablist" aria-label={t("palette.searchScopeAria")}>
               <button
                 type="button"
                 role="tab"
@@ -626,7 +628,7 @@ export function CommandPalette({
                 className={`cmdk-mode-btn${mode === "all" ? " is-active" : ""}`}
                 onClick={() => setMode("all")}
               >
-                全部
+                {t("palette.scopeAll")}
               </button>
               <button
                 type="button"
@@ -635,7 +637,7 @@ export function CommandPalette({
                 className={`cmdk-mode-btn${mode === "content" ? " is-active" : ""}`}
                 onClick={() => setMode("content")}
               >
-                文件正文
+                {t("palette.scopeContent")}
               </button>
             </div>
           )}
@@ -643,7 +645,11 @@ export function CommandPalette({
 
         {failed && (
           <div className="cmdk-error-strip" role="status">
-            <span>{searchError && searchError !== "搜索失败" ? `搜索失败：${searchError}` : "搜索失败"}</span>
+            <span>
+              {searchError && searchError !== t("palette.searchFailed")
+                ? t("palette.searchFailedWith", { error: searchError })
+                : t("palette.searchFailed")}
+            </span>
             <button
               type="button"
               className="vl-modal-pill-btn"
@@ -654,18 +660,21 @@ export function CommandPalette({
                 inputRef.current?.focus();
               }}
             >
-              重新搜索
+              {t("palette.retrySearch")}
             </button>
           </div>
         )}
 
-        <div className="cmdk-list" role="listbox" aria-label="搜索结果" id="palette-results">
+        <div className="cmdk-list" role="listbox" aria-label={t("palette.resultsAria")} id="palette-results">
           {mode === "content" && contentResult && trimmedQuery && !failed && (
             <div className="cmdk-summary-line">
-              <span>空间 · {projectName || "当前空间"}</span>
+              <span>{t("palette.summarySpace", { name: projectName || t("palette.currentSpace") })}</span>
               <span>
-                {contentResult.files.length} 个文件 · {contentResult.totalMatches} 处命中
-                {contentResult.truncated ? "（已截断）" : ""}
+                {t("palette.summaryMatches", {
+                  files: contentResult.files.length,
+                  matches: contentResult.totalMatches,
+                })}
+                {contentResult.truncated ? t("palette.truncated") : ""}
               </span>
             </div>
           )}
@@ -673,12 +682,15 @@ export function CommandPalette({
             ? !failed && (
                 <div className="cmdk-empty">
                   {loading
-                    ? "检索中…"
+                    ? t("palette.searching")
                     : mode === "content" && !query.trim()
-                      ? "输入关键词跨文件检索代码、配置、Markdown、Office 与导图正文"
+                      ? t("palette.emptyContentPrompt")
                       : mode === "content"
-                        ? `在「${projectName || "当前空间"}」中未找到「${query.trim()}」`
-                        : "未找到匹配的对话、文件、事项或命令"}
+                        ? t("palette.emptyContentNoMatch", {
+                            space: projectName || t("palette.currentSpace"),
+                            query: query.trim(),
+                          })
+                        : t("palette.emptyAllNoMatch")}
                 </div>
               )
             : entries.map((entry, idx) => {
@@ -686,12 +698,12 @@ export function CommandPalette({
                 const item = entry.kind === "search" ? entry.item : null;
                 const action = entry.kind === "action" ? entry.action : null;
                 const recent = entry.kind === "recent" ? entry.recent : null;
-                const group = resultGroup(entry, loomiName);
+                const group = resultGroup(entry, loomiName, locale);
                 const isContentHit = entry.kind === "search" && Boolean(entry.lineTag);
-                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1], loomiName) !== group;
+                const showGroupHead = idx === 0 || resultGroup(entries[idx - 1], loomiName, locale) !== group;
                 const fileParts =
                   entry.kind === "search" && entry.fileRelPath ? splitRelativePath(entry.fileRelPath) : null;
-                const metaLabel = action?.badge ?? (item ? searchKindMeta(item, loomiName) : null);
+                const metaLabel = action?.badge ?? (item ? searchKindMeta(item, loomiName, locale) : null);
 
                 return (
                   <React.Fragment key={entry.id}>
@@ -787,14 +799,16 @@ export function CommandPalette({
         <div className="cmdk-footer">
           <div className="cmdk-footer-hints">
             <span className="cmdk-footer-hint">
-              <kbd className="cmdk-kbd-cap">↑↓</kbd> 移动
+              <kbd className="cmdk-kbd-cap">↑↓</kbd> {t("palette.hintMove")}
             </span>
             <span className="cmdk-footer-hint">
-              <kbd className="cmdk-kbd-cap">↵</kbd> {mode === "content" ? "跳转位置" : "打开"}
+              <kbd className="cmdk-kbd-cap">↵</kbd>{" "}
+              {mode === "content" ? t("palette.hintJump") : t("palette.hintOpen")}
             </span>
             {projectRoot && (
               <span className="cmdk-footer-hint">
-                <kbd className="cmdk-kbd-cap">Tab</kbd> {mode === "content" ? "返回全部" : "切换全文"}
+                <kbd className="cmdk-kbd-cap">Tab</kbd>{" "}
+                {mode === "content" ? t("palette.hintBackAll") : t("palette.hintSwitchContent")}
               </span>
             )}
           </div>
