@@ -463,6 +463,13 @@ export interface VeloomApi {
     testMailAccount: (
       input: import("./OfficeConnectorTypes.js").MailAccountUpsertInput
     ) => Promise<import("./OfficeConnectorTypes.js").MailConnectionTestResult>;
+    startMailOAuthLogin: (
+      input: import("./OfficeConnectorTypes.js").MailOAuthLoginInput
+    ) => Promise<import("./OfficeConnectorTypes.js").MailOAuthLoginResult>;
+    revokeMailOAuth: (id: string) => Promise<{ ok: boolean }>;
+    probePluginSettingOptions: (
+      input: import("./PluginMarketplaceTypes.js").PluginSettingOptionProbeRequest
+    ) => Promise<import("./PluginMarketplaceTypes.js").PluginSettingOptionProbeResult>;
     listCalendarFeeds: () => Promise<import("./OfficeConnectorTypes.js").CalendarFeedConfig[]>;
     upsertCalendarFeed: (
       input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
@@ -471,6 +478,16 @@ export interface VeloomApi {
     testCalendarFeed: (
       input: import("./OfficeConnectorTypes.js").CalendarFeedUpsertInput
     ) => Promise<import("./OfficeConnectorTypes.js").CalendarFeedTestResult>;
+    listMacCalendars: () => Promise<import("./OfficeConnectorTypes.js").MacCalendarListResult>;
+    exportCalendarIcs: (input: import("./CalendarIcsBuilder.js").CalendarIcsEventInput) => Promise<{
+      ok: boolean;
+      canceled?: boolean;
+      path?: string;
+      fileName?: string;
+      uid?: string;
+      bytes?: number;
+      error?: string;
+    }>;
     pickCalendarIcsFile: () => Promise<string | null>;
   };
   settings: {

@@ -78,9 +78,14 @@ export interface LiteEventProposal {
   title: string;
   startAt: number;
   endAt: number;
+  allDay?: boolean;
+  timezone?: string;
   location?: string;
+  notes?: string;
   organizer?: string;
   attendees?: string[];
+  /** Explicitly user-selected valid attendee emails only (never inferred from names). */
+  attendeeEmails?: string[];
   sourceLabel?: string;
   conflict?: {
     title: string;

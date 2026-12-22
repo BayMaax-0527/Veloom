@@ -13,6 +13,7 @@ import {
   Clock3,
   Code2,
   Copy,
+  Download,
   FileSpreadsheet,
   FileText,
   GitBranch,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { AgentController } from "../app/UseProactiveAgent.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { InlineFactEditor, workDateFormatter } from "./RightAgentWorkEditors.js";
 import styles from "./LoomiCards.module.css";
@@ -162,6 +164,36 @@ export function LoomiDataTableCard({
   );
 }
 
+export async function exportEventAsIcs(
+  event: LiteEventProposal,
+  opts?: { includeAttendeeEmails?: boolean }
+): Promise<boolean> {
+  try {
+    const client = getVeloomClient();
+    const res = await client.extensions.exportCalendarIcs({
+      uidSeed: event.id,
+      title: event.title,
+      startIso: new Date(event.startAt).toISOString(),
+      endIso: new Date(event.endAt).toISOString(),
+      allDay: event.allDay,
+      timezone: event.timezone,
+      location: event.location,
+      description: event.notes,
+      attendeeEmails: opts?.includeAttendeeEmails ? event.attendeeEmails : undefined,
+    });
+    if (res.canceled) return false;
+    if (!res.ok) {
+      pushFloatingToast(res.error || "导出 .ics 失败", { tone: "error" });
+      return false;
+    }
+    pushFloatingToast(`已导出日程文件：${res.fileName || res.path || "schedule.ics"}`, { tone: "success" });
+    return true;
+  } catch (err) {
+    pushFloatingToast(err instanceof Error ? err.message : "导出 .ics 失败", { tone: "error" });
+    return false;
+  }
+}
+
 export function LoomiEventCard({
   event,
   card,
@@ -171,6 +203,7 @@ export function LoomiEventCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
+  const [exportingIcs, setExportingIcs] = useState(false);
   const openDetail = () => agent.focus({ workId: card.workId, cardId: card.id, productId: event.id });
   return (
     <section className={styles.card} aria-label={event.title}>
@@ -232,6 +265,20 @@ export function LoomiEventCard({
       </div>
       <div className={styles.foot}>
         <div className={styles.footLeft}>
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={exportingIcs}
+            onClick={() => {
+              setExportingIcs(true);
+              void exportEventAsIcs(event, { includeAttendeeEmails: false }).finally(() =>
+                setExportingIcs(false)
+              );
+            }}
+          >
+            <Download size={12} />
+            {exportingIcs ? "导出中…" : "导出 .ics"}
+          </button>
           {event.conflict?.suggestedSlot && (
             <button
               type="button"

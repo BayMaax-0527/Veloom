@@ -11,6 +11,7 @@ import {
   selectionQuoteSchema,
 } from "./IpcSchemasPhase1.js";
 import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
+import { PHASE3_IPC_SCHEMAS } from "./IpcSchemasPhase3.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -911,4 +912,5 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     }),
   ]),
   ...PHASE2_IPC_SCHEMAS,
+  ...PHASE3_IPC_SCHEMAS,
 };

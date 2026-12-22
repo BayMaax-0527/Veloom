@@ -5,7 +5,7 @@ import type {
   LiteEventProposal,
   LiteTableView,
 } from "@veloom/shared/LoomLite";
-import { Calendar, Code2, Copy, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
+import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -21,7 +21,7 @@ import { artifactLabel } from "./LoomiOutcomeList.js";
 import { RightAgentWorkEvidence } from "./RightAgentWorkEvidence.js";
 import insp from "./RightAgentWorkInspector.module.css";
 import cardStyles from "./LoomiCards.module.css";
-import { formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
+import { exportEventAsIcs, formatEventSpan, tableToMarkdown } from "./LoomiRichCards.js";
 
 const clockFmt = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
@@ -203,6 +203,8 @@ export function EventInspector({
   stale: boolean;
 }) {
   const [preferSuggested, setPreferSuggested] = useState(false);
+  const [exportingIcs, setExportingIcs] = useState(false);
+  const [includeAttendeeEmails, setIncludeAttendeeEmails] = useState(false);
   const suggested = event.conflict?.suggestedSlot;
   const rescheduleDraftText = suggested
     ? `关于「${event.title}」：原时段（${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}）与「${event.conflict?.title ?? "已有日程"}」重叠，建议改期至 ${formatEventSpan(suggested.startAt, suggested.endAt)}，方便确认吗？`
@@ -299,12 +301,37 @@ export function EventInspector({
                   </button>
                 )}
               </div>
+              {event.attendeeEmails && event.attendeeEmails.length > 0 && (
+                <label className={common.meta}>
+                  <input
+                    type="checkbox"
+                    checked={includeAttendeeEmails}
+                    onChange={(e) => setIncludeAttendeeEmails(e.target.checked)}
+                  />{" "}
+                  导出 .ics 时附带已核实参会邮箱（{event.attendeeEmails.length} 个）
+                </label>
+              )}
             </div>
 
-            {suggested && (
-              <div className={cardStyles.foot}>
-                <div className={insp.cardFootBar}>
-                  <div className={insp.footGroup} />
+            <div className={cardStyles.foot}>
+              <div className={insp.cardFootBar}>
+                <div className={insp.footGroup}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={exportingIcs}
+                    onClick={() => {
+                      setExportingIcs(true);
+                      void exportEventAsIcs(event, { includeAttendeeEmails }).finally(() =>
+                        setExportingIcs(false)
+                      );
+                    }}
+                  >
+                    <Download size={13} />
+                    {exportingIcs ? "导出中…" : "导出 .ics"}
+                  </Button>
+                </div>
+                {suggested && (
                   <div className={insp.footGroup}>
                     <Button
                       size="sm"
@@ -314,9 +341,9 @@ export function EventInspector({
                       提议改至 {clockFmt.format(suggested.startAt)}
                     </Button>
                   </div>
-                </div>
+                )}
               </div>
-            )}
+            </div>
           </article>
 
           {preferSuggested && suggested && (
