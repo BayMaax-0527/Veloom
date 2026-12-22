@@ -1,17 +1,26 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
-const FREQUENCIES = {
-  daily: "每天",
-  workdays: "工作日",
-  weekly: "每周",
-  hourly: "每小时",
-  custom: "自定义 Cron",
-} as const;
-const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-type Frequency = keyof typeof FREQUENCIES;
+const FREQUENCY_KEYS = {
+  daily: "sk.freqDaily",
+  workdays: "sk.freqWorkdays",
+  weekly: "sk.freqWeekly",
+  hourly: "sk.freqHourly",
+  custom: "sk.freqCustom",
+} as const satisfies Record<string, I18nKey>;
+const WEEKDAY_KEYS = [
+  "sk.weekdaySun",
+  "sk.weekdayMon",
+  "sk.weekdayTue",
+  "sk.weekdayWed",
+  "sk.weekdayThu",
+  "sk.weekdayFri",
+  "sk.weekdaySat",
+] as const satisfies readonly I18nKey[];
+type Frequency = keyof typeof FREQUENCY_KEYS;
 interface Timing {
   frequency: Frequency;
   hour: string;
@@ -44,8 +53,19 @@ function cronFromTiming({ frequency, hour, minute, weekday }: Timing): string {
 export function scheduleFrequencyLabel(cron: string): string {
   const { frequency, hour, minute, weekday } = parseTiming(cron);
   if (frequency === "custom") return `Cron · ${cron}`;
-  if (frequency === "hourly") return `每小时 ${minute} 分`;
-  return `${frequency === "weekly" ? `每${WEEKDAYS[weekday]}` : FREQUENCIES[frequency]} ${hour}:${minute}`;
+  if (frequency === "hourly") return translate("sk.freqHourlySummary", { minute });
+  if (frequency === "weekly") {
+    return translate("sk.freqWeeklySummary", {
+      weekday: translate(WEEKDAY_KEYS[weekday]),
+      hour,
+      minute,
+    });
+  }
+  return translate("sk.freqRegularSummary", {
+    frequency: translate(FREQUENCY_KEYS[frequency]),
+    hour,
+    minute,
+  });
 }
 
 type Preview = Awaited<ReturnType<Window["veloom"]["schedules"]["previewCron"]>>;
@@ -59,8 +79,13 @@ export function ScheduleTiming({
   onChange: (value: string) => void;
   onValidityChange: (value: string | null) => void;
 }) {
+  const { t } = useT();
   const [custom, setCustom] = useState(false);
-  const [preview, setPreview] = useState<{ expression: string; result: Preview } | null>(null);
+  const [preview, setPreview] = useState<{
+    expression: string;
+    result: Preview;
+    previewFailed?: boolean;
+  } | null>(null);
   const timing = parseTiming(cron);
   const frequency = custom ? "custom" : timing.frequency;
   const current = preview?.expression === cron ? preview.result : null;
@@ -71,10 +96,16 @@ export function ScheduleTiming({
     const run = () => {
       void getVeloomClient()
         .schedules.previewCron(cron)
-        .catch(() => ({ valid: false, error: "暂时无法预览运行时间", nextRunAt: null }))
-        .then((result) => {
+        .then(
+          (result) => ({ result, previewFailed: false }),
+          () => ({
+            result: { valid: false, error: undefined, nextRunAt: null } as Preview,
+            previewFailed: true,
+          })
+        )
+        .then(({ result, previewFailed }) => {
           if (!active) return;
-          setPreview({ expression: cron, result });
+          setPreview({ expression: cron, result, previewFailed });
           onValidityChange(result.valid ? cron : null);
         });
     };
@@ -92,9 +123,11 @@ export function ScheduleTiming({
   }, [cron, custom, onValidityChange]);
 
   const nextRunText = !current
-    ? "正在计算…"
+    ? t("sk.calculating")
     : !current.valid
-      ? current.error || "Cron 格式无效"
+      ? preview?.previewFailed
+        ? t("sk.previewUnavailable")
+        : current.error || t("sk.invalidCron")
       : current.nextRunAt
         ? formatLocaleDateTime(new Date(current.nextRunAt), {
             month: "long",
@@ -102,16 +135,16 @@ export function ScheduleTiming({
             hour: "2-digit",
             minute: "2-digit",
           })
-        : "未找到下次触发时间";
+        : t("sk.noNextRun");
 
   return (
-    <section className="vl-sched-section" aria-label="运行时间">
+    <section className="vl-sched-section" aria-label={t("sk.runTime")}>
       <header className="vl-sched-section-head">
-        <h3>运行时间</h3>
+        <h3>{t("sk.runTime")}</h3>
       </header>
       <div className="vl-sched-group">
         <label className="vl-sched-row">
-          <span className="vl-sched-row-k">重复频率</span>
+          <span className="vl-sched-row-k">{t("sk.frequency")}</span>
           <select
             className="vl-sched-inline-select"
             value={frequency}
@@ -121,9 +154,9 @@ export function ScheduleTiming({
               if (value !== "custom") onChange(cronFromTiming({ ...timing, frequency: value }));
             }}
           >
-            {Object.entries(FREQUENCIES).map(([value, label]) => (
+            {(Object.entries(FREQUENCY_KEYS) as Array<[Frequency, I18nKey]>).map(([value, labelKey]) => (
               <option key={value} value={value}>
-                {label}
+                {t(labelKey)}
               </option>
             ))}
           </select>
@@ -131,7 +164,7 @@ export function ScheduleTiming({
 
         {frequency === "weekly" && (
           <label className="vl-sched-row">
-            <span className="vl-sched-row-k">星期</span>
+            <span className="vl-sched-row-k">{t("sk.dayOfWeek")}</span>
             <select
               className="vl-sched-inline-select"
               value={timing.weekday}
@@ -139,9 +172,9 @@ export function ScheduleTiming({
                 onChange(cronFromTiming({ ...timing, weekday: Number(event.target.value) }))
               }
             >
-              {WEEKDAYS.map((label, index) => (
-                <option key={label} value={index}>
-                  {label}
+              {WEEKDAY_KEYS.map((labelKey, index) => (
+                <option key={labelKey} value={index}>
+                  {t(labelKey)}
                 </option>
               ))}
             </select>
@@ -150,7 +183,7 @@ export function ScheduleTiming({
 
         {frequency === "custom" ? (
           <label className="vl-sched-stack-row">
-            <span className="vl-sched-stack-label">Cron 表达式（分 时 日 月 周）</span>
+            <span className="vl-sched-stack-label">{t("sk.cronExpressionLabel")}</span>
             <input
               className="vl-sched-mono-input"
               value={cron}
@@ -161,7 +194,7 @@ export function ScheduleTiming({
           </label>
         ) : frequency === "hourly" ? (
           <label className="vl-sched-row">
-            <span className="vl-sched-row-k">触发分钟</span>
+            <span className="vl-sched-row-k">{t("sk.triggerMinute")}</span>
             <select
               className="vl-sched-inline-select"
               value={Number(timing.minute)}
@@ -169,16 +202,16 @@ export function ScheduleTiming({
             >
               {Array.from({ length: 60 }, (_, i) => (
                 <option key={i} value={i}>
-                  {String(i).padStart(2, "0")} 分
+                  {t("sk.minuteOption", { minute: String(i).padStart(2, "0") })}
                 </option>
               ))}
             </select>
           </label>
         ) : (
           <div className="vl-sched-row">
-            <span className="vl-sched-row-k">触发时间</span>
+            <span className="vl-sched-row-k">{t("sk.triggerTime")}</span>
             <TimePickerPopover
-              ariaLabel="触发时间"
+              ariaLabel={t("sk.triggerTime")}
               value={`${timing.hour}:${timing.minute}`}
               onChange={(next) => {
                 const [hour, minute] = next.split(":");
@@ -189,7 +222,7 @@ export function ScheduleTiming({
         )}
 
         <div className="vl-sched-row">
-          <span className="vl-sched-row-k">下次触发</span>
+          <span className="vl-sched-row-k">{t("sk.nextRun")}</span>
           <span
             className="vl-sched-next-val"
             role="status"

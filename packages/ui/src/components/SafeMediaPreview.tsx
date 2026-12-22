@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useState } from "react";
 import { Check, Download, ImageOff, Loader2 } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { ToolCallImagePreview } from "../../../shared/src/Types.js";
 
 const SAFE_RASTER_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
@@ -88,6 +89,7 @@ function ToolImageItem({
   projectRoot?: string | null;
   onPreviewImage?: (preview: { src: string; alt: string }) => void;
 }) {
+  const { t } = useT();
   const { src, loading, failed } = useLazyMediaDataUrl(img, projectRoot);
   const [imgBroken, setImgBroken] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -124,7 +126,7 @@ function ToolImageItem({
         type="button"
         className="tl-term-img-thumb"
         disabled={broken || loading}
-        title={broken ? "截图已清理或无法加载" : "点击查看大图"}
+        title={broken ? t("cm.media.shotBrokenTitle") : t("cm.media.clickZoom")}
         onClick={() => {
           if (src && !broken) onPreviewImage?.({ src, alt });
         }}
@@ -132,12 +134,12 @@ function ToolImageItem({
         {loading ? (
           <span className="tl-term-img-placeholder">
             <Loader2 size={14} className="spin" />
-            <span>加载截图…</span>
+            <span>{t("cm.media.loadingShot")}</span>
           </span>
         ) : broken || !src ? (
           <span className="tl-term-img-placeholder">
             <ImageOff size={14} />
-            <span>截图不可用</span>
+            <span>{t("cm.media.shotUnavailable")}</span>
           </span>
         ) : (
           <img src={src} alt={alt} loading="lazy" onError={() => setImgBroken(true)} />
@@ -148,18 +150,18 @@ function ToolImageItem({
           {savedRel ? (
             <span className="tl-term-img-saved" title={savedRel}>
               <Check size={11} />
-              已存至项目
+              {t("cm.media.savedToProject")}
             </span>
           ) : (
             <button
               type="button"
               className="tl-term-img-save-btn"
               disabled={saving || broken}
-              title="将此中间截图保存到项目文件夹（assets/）"
+              title={t("cm.media.saveShotToAssetsTitle")}
               onClick={(e) => void handlePromote(e)}
             >
               <Download size={11} />
-              <span>{saving ? "保存中…" : "存入项目"}</span>
+              <span>{saving ? t("cm.common.savingEllipsis") : t("cm.media.saveToProject")}</span>
             </button>
           )}
         </div>
@@ -179,11 +181,14 @@ export function ToolImagesGrid({
   projectRoot?: string | null;
   onPreviewImage?: (preview: { src: string; alt: string }) => void;
 }) {
+  const { t } = useT();
   if (!images || images.length === 0) return null;
   return (
     <div className="tl-term-images">
       {images.map((img, idx) => {
-        const alt = img.alt || `${toolTitle || "工具"} 截图 ${idx + 1}`;
+        const alt =
+          img.alt ||
+          t("cm.media.toolShotAlt", { tool: toolTitle || t("cm.media.toolDefault"), index: idx + 1 });
         return (
           <ToolImageItem
             key={`${img.localPath ?? idx}-${idx}`}
@@ -218,6 +223,7 @@ export function ConversationImageCard({
   onPreviewImage?: (preview: { src: string; alt: string }) => void;
   onOpenLocalFile?: (filePath: string) => void;
 }) {
+  const { t } = useT();
   const { src, loading, failed } = useLazyMediaDataUrl(block, projectRoot);
   const [imgBroken, setImgBroken] = useState(false);
   const [savedRel, setSavedRel] = useState<string | null>(
@@ -226,7 +232,7 @@ export function ConversationImageCard({
   const [savedFilePath, setSavedFilePath] = useState<string | null>(
     block.storageScope === "project" ? (block.localPath ?? null) : null
   );
-  const alt = block.alt || "AI 返回图片";
+  const alt = block.alt || t("cm.media.aiImageAlt");
   const broken = failed || imgBroken || (!loading && !src);
 
   return (
@@ -235,7 +241,7 @@ export function ConversationImageCard({
         type="button"
         className="tl-image-preview-btn"
         disabled={broken || loading}
-        title={broken ? "图片无法加载" : "点击查看大图"}
+        title={broken ? t("cm.media.imgBrokenTitle") : t("cm.media.clickZoom")}
         onClick={() => {
           if (src && !broken) onPreviewImage?.({ src, alt });
         }}
@@ -243,23 +249,23 @@ export function ConversationImageCard({
         {loading ? (
           <span className="tl-term-img-placeholder">
             <Loader2 size={15} className="spin" />
-            <span>加载图片…</span>
+            <span>{t("cm.media.loadingImg")}</span>
           </span>
         ) : broken || !src ? (
           <span className="tl-term-img-placeholder">
             <ImageOff size={15} />
-            <span>图片不可用</span>
+            <span>{t("cm.media.imgUnavailable")}</span>
           </span>
         ) : (
           <img src={src} alt={alt} onError={() => setImgBroken(true)} />
         )}
       </button>
       <div className="tl-image-actions">
-        <span>{savedRel ? `已存入 ${savedRel}` : alt}</span>
+        <span>{savedRel ? t("cm.media.savedAtRel", { path: savedRel }) : alt}</span>
         <div className="tl-image-actions-btns">
           {savedRel && savedFilePath && onOpenLocalFile && (
             <button type="button" className="btn-ghost btn-sm" onClick={() => onOpenLocalFile(savedFilePath)}>
-              在工作台查看
+              {t("cm.media.viewInWorkbench")}
             </button>
           )}
           {projectRoot && !savedRel && (block.localPath || block.dataBase64) && (
@@ -300,7 +306,7 @@ export function ConversationImageCard({
               }}
             >
               <Download size={12} />
-              存入项目
+              {t("cm.media.saveToProject")}
             </button>
           )}
         </div>

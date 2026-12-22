@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { TodoListState } from "./TodoCatalogList.js";
 import type { LoomCatalog } from "./LoomCatalog.js";
@@ -56,12 +56,24 @@ export interface TodoReviewHubViewProps {
 }
 
 export const TODO_CATEGORY_LABEL: Record<TodoSidebarCategory, string> = {
-  open: "待处理",
-  work: "工作事项",
-  personal: "个人事务",
-  snoozed: "已延后",
-  closed: "已闭环",
-  deliveries: "签发与执行",
+  get open() {
+    return t("lt.todo.catOpen");
+  },
+  get work() {
+    return t("lt.todo.catWork");
+  },
+  get personal() {
+    return t("lt.todo.catPersonal");
+  },
+  get snoozed() {
+    return t("lt.todo.catSnoozed");
+  },
+  get closed() {
+    return t("lt.todo.catClosed");
+  },
+  get deliveries() {
+    return t("lt.todo.catDeliveries");
+  },
 };
 
 export interface TodoCategoryCounts {
@@ -133,10 +145,18 @@ export const OPEN_STATUSES = new Set<LoomActionStatus>([
 ]);
 
 export const KIND_LABEL: Record<LoomActionKind, string> = {
-  decision: "决策建议",
-  draft: "预制草稿",
-  plan: "执行方案",
-  todo: "跟进待办",
+  get decision() {
+    return t("lt.todo.kindDecision");
+  },
+  get draft() {
+    return t("lt.todo.kindDraft");
+  },
+  get plan() {
+    return t("lt.todo.kindPlan");
+  },
+  get todo() {
+    return t("lt.todo.kindTodo");
+  },
 };
 
 export function isUserOrigin(action: Pick<LoomActionItem, "origin" | "fingerprint">): boolean {
@@ -146,32 +166,32 @@ export function isUserOrigin(action: Pick<LoomActionItem, "origin" | "fingerprin
 export function getOriginBadgeLabel(
   action: Pick<LoomActionItem, "origin" | "actionKind" | "fingerprint">
 ): string {
-  if (isUserOrigin(action)) return "自建待办";
+  if (isUserOrigin(action)) return t("lt.todo.originUser");
   switch (action.actionKind) {
     case "decision":
-      return "AI 建议";
+      return t("lt.todo.originAiDecision");
     case "draft":
-      return "AI 草稿";
+      return t("lt.todo.originAiDraft");
     case "plan":
-      return "AI 方案";
+      return t("lt.todo.originAiPlan");
     default:
-      return "AI 待办";
+      return t("lt.todo.originAiTodo");
   }
 }
 
 export function getDetailIdentityLabel(
   action: Pick<LoomActionItem, "origin" | "actionKind" | "fingerprint">
 ): string {
-  if (isUserOrigin(action)) return "自建待办";
+  if (isUserOrigin(action)) return t("lt.todo.originUser");
   switch (action.actionKind) {
     case "decision":
-      return "AI 决策建议";
+      return t("lt.todo.detailAiDecision");
     case "draft":
-      return "AI 预制草稿";
+      return t("lt.todo.detailAiDraft");
     case "plan":
-      return "AI 执行方案";
+      return t("lt.todo.detailAiPlan");
     default:
-      return "AI 跟进待办";
+      return t("lt.todo.detailAiTodo");
   }
 }
 
@@ -215,7 +235,7 @@ export function resolveEditedTodoDueAt(
     !Number.isFinite(offset) ||
     new Date(local.getTime() + offset * 60000).toISOString().slice(0, 19) !== stamp
   ) {
-    throw new Error("所选日期或时间在本地时区无效，请重新选择");
+    throw new Error(t("lt.todo.invalidLocalDateTime"));
   }
   const pad = (n: number) => String(n).padStart(2, "0");
   return (
@@ -234,13 +254,17 @@ export function buildTodoQuickContext(action: LoomActionItem): {
 } {
   const userOrig = isUserOrigin(action);
   const lines = [
-    "【关联待办上下文】",
-    `- 标题：${action.title}`,
-    `- 来源：${userOrig ? "用户自建待办" : getDetailIdentityLabel(action)}`,
-    `- 归属：${action.domainScope === "personal" ? "个人事务" : "工作事项"}`,
+    t("lt.todo.ctxHeader"),
+    t("lt.todo.ctxTitle", { title: action.title }),
+    t("lt.todo.ctxSource", {
+      source: userOrig ? t("lt.todo.ctxUserOrigin") : getDetailIdentityLabel(action),
+    }),
+    t("lt.todo.ctxDomain", {
+      domain: action.domainScope === "personal" ? t("lt.todo.catPersonal") : t("lt.todo.catWork"),
+    }),
   ];
   if (action.dueAt) {
-    lines.push(`- 截止日期：${todoDueLabel(action.dueAt)}`);
+    lines.push(t("lt.todo.ctxDue", { due: todoDueLabel(action.dueAt) }));
   }
   const detailText = userOrig
     ? extractUserTodoNotes(action)
@@ -248,58 +272,100 @@ export function buildTodoQuickContext(action: LoomActionItem): {
         .filter(Boolean)
         .join("；");
   if (detailText) {
-    lines.push(`- 说明与背景：${detailText}`);
+    lines.push(t("lt.todo.ctxNotes", { notes: detailText }));
   }
   const draft = (action.draftText ?? action.aiDraftText ?? "").trim();
   if (draft) {
-    lines.push(`- 当前草稿：\n${draft}`);
+    lines.push(t("lt.todo.ctxDraft", { draft }));
   }
   const plan = action.executionPlan ?? action.aiExecutionPlan;
   if (action.actionKind === "plan" && plan) {
-    lines.push(`- 执行方案：${plan.summary}`);
-    if (plan.steps.length) lines.push("执行步骤", ...plan.steps.map((step, i) => `${i + 1}. ${step}`));
+    lines.push(t("lt.todo.ctxPlan", { summary: plan.summary }));
+    if (plan.steps.length)
+      lines.push(t("lt.todo.ctxPlanSteps"), ...plan.steps.map((step, i) => `${i + 1}. ${step}`));
     if (plan.deliverables.length) {
       lines.push(
-        "交付物",
+        t("lt.todo.ctxDeliverables"),
         ...plan.deliverables.map((item) =>
           [item.path, item.description, item.format].filter(Boolean).join(" · ")
         )
       );
     }
-    if (plan.acceptanceCriteria?.length) lines.push("验收标准", ...plan.acceptanceCriteria);
-    if (plan.expectedTools?.length) lines.push(`- 所需工具：${plan.expectedTools.join("、")}`);
+    if (plan.acceptanceCriteria?.length) lines.push(t("lt.todo.ctxAcceptance"), ...plan.acceptanceCriteria);
+    if (plan.expectedTools?.length)
+      lines.push(t("lt.todo.ctxTools", { tools: plan.expectedTools.join(t("lt.common.listSep")) }));
   }
   return {
-    label: `待办：${action.shortLabel || action.title}`,
+    label: t("lt.todo.ctxLabel", { label: action.shortLabel || action.title }),
     text: lines.join("\n"),
     actionId: action.actionId,
   };
 }
 
 export const PLAN_CATEGORY_LABEL: Record<LoomExecutionPlanCategory, string> = {
-  code: "代码修改",
-  office: "办公文件",
-  document: "长文档与脑图",
-  media: "图片与视觉",
-  multi_step: "多步骤任务",
+  get code() {
+    return t("lt.todo.planCatCode");
+  },
+  get office() {
+    return t("lt.todo.planCatOffice");
+  },
+  get document() {
+    return t("lt.todo.planCatDocument");
+  },
+  get media() {
+    return t("lt.todo.planCatMedia");
+  },
+  get multi_step() {
+    return t("lt.todo.planCatMultiStep");
+  },
 };
 
 export const STATUS_LABEL: Record<LoomActionStatus, string> = {
-  pending: "待处理",
-  draft_saved: "草稿已暂存",
-  plan_saved: "方案已暂存",
-  decided: "已拍板",
-  issued: "执行中",
-  dispatched: "已执行",
-  executing: "后台执行中",
-  awaiting_review: "待验收",
-  completed: "已验收",
-  unknown: "结果待核验",
-  completed_manually: "已完成",
-  dismissed: "已忽略",
-  rejected_as_wrong: "已标记推演有误",
-  cancelled_source_deleted: "来源已删除",
-  deleted: "已删除",
+  get pending() {
+    return t("lt.todo.catOpen");
+  },
+  get draft_saved() {
+    return t("lt.todo.stDraftSaved");
+  },
+  get plan_saved() {
+    return t("lt.todo.stPlanSaved");
+  },
+  get decided() {
+    return t("lt.todo.stDecided");
+  },
+  get issued() {
+    return t("lt.todo.stIssued");
+  },
+  get dispatched() {
+    return t("lt.todo.stDispatched");
+  },
+  get executing() {
+    return t("lt.todo.stExecuting");
+  },
+  get awaiting_review() {
+    return t("lt.todo.stAwaitingReview");
+  },
+  get completed() {
+    return t("lt.todo.stCompleted");
+  },
+  get unknown() {
+    return t("lt.todo.stUnknown");
+  },
+  get completed_manually() {
+    return t("lt.catalog.statusDone");
+  },
+  get dismissed() {
+    return t("lt.todo.stDismissed");
+  },
+  get rejected_as_wrong() {
+    return t("lt.todo.stRejectedAsWrong");
+  },
+  get cancelled_source_deleted() {
+    return t("lt.todo.stSourceDeleted");
+  },
+  get deleted() {
+    return t("lt.todo.stDeleted");
+  },
 };
 
 export function formatBytes(bytes: number): string {
@@ -406,8 +472,10 @@ export function buildEditedPlanSpec(params: {
     category: planCategory,
     summary: planSummary.trim() || action.title,
     deliverables:
-      deliverables.length > 0 ? deliverables : [{ path: "待确定产出路径", description: action.title }],
-    steps: steps.length > 0 ? steps : ["核对上下文并完成目标产出"],
+      deliverables.length > 0
+        ? deliverables
+        : [{ path: t("lt.todo.tbdDeliverablePath"), description: action.title }],
+    steps: steps.length > 0 ? steps : [t("lt.todo.defaultPlanStep")],
     expectedTools: basePlan?.expectedTools,
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
     followUpHint: basePlan?.followUpHint ?? null,

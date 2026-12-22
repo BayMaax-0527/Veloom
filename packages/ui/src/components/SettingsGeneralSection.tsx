@@ -1,9 +1,9 @@
 import * as Switch from "@radix-ui/react-switch";
 import {
+  type I18nKey,
   resolveLocalePreference,
   setActiveLocale,
   type LocalePreference,
-  type VeloomLocale,
 } from "@veloom/shared/I18n.js";
 import { ChevronRight, Globe, Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import {
@@ -23,28 +23,20 @@ interface SettingsGeneralSectionProps {
   onReopenOnboarding?: () => void;
 }
 
-function buildShortcutCheatsheet(loomiName: string, loomiShortcutLabel: string, locale: VeloomLocale) {
-  if (locale === "en-US") {
-    return [
-      { label: "Global search & commands", keys: "⌘K" },
-      { label: "Full-text project file search", keys: "⌘⇧F" },
-      { label: "New chat", keys: "⌘N" },
-      { label: "Toggle right workbench", keys: "⌘\\" },
-      { label: `${loomiName} quick popup`, keys: loomiShortcutLabel },
-      { label: "Find in chat / timeline", keys: "⌘F" },
-      { label: "Open Settings", keys: "⌘," },
-      { label: "Switch primary navigation", keys: "⌘1~5" },
-    ];
-  }
+function buildShortcutCheatsheet(
+  loomiName: string,
+  loomiShortcutLabel: string,
+  t: (key: I18nKey, params?: Record<string, string | number>) => string
+) {
   return [
-    { label: "全局搜索与命令", keys: "⌘K" },
-    { label: "项目文件全文搜索", keys: "⌘⇧F" },
-    { label: "新建对话", keys: "⌘N" },
-    { label: "切换右侧工作台", keys: "⌘\\" },
-    { label: `${loomiName} 对话小窗`, keys: loomiShortcutLabel },
-    { label: "对话内搜索", keys: "⌘F" },
-    { label: "打开应用设置", keys: "⌘," },
-    { label: "主导航快速切换", keys: "⌘1~5" },
+    { label: t("sc.general.scGlobalSearch"), keys: "⌘K" },
+    { label: t("sc.general.scFullText"), keys: "⌘⇧F" },
+    { label: t("sc.general.scNewChat"), keys: "⌘N" },
+    { label: t("sc.general.scRightPane"), keys: "⌘\\" },
+    { label: t("sc.general.scLoomiPopup", { loomiName }), keys: loomiShortcutLabel },
+    { label: t("sc.general.scFindInChat"), keys: "⌘F" },
+    { label: t("sc.general.scOpenSettings"), keys: "⌘," },
+    { label: t("sc.general.scSwitchNav"), keys: "⌘1~5" },
   ];
 }
 
@@ -55,18 +47,13 @@ export function SettingsGeneralSection({
   onUpdatePreferences,
   onReopenOnboarding,
 }: SettingsGeneralSectionProps) {
-  const { locale, t } = useT();
+  const { t } = useT();
   const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
-  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, locale);
-  const shortcutSummary =
-    locale === "en-US"
-      ? preferences.globalShortcut
-        ? `⌘K Search · ⌘N New Chat · ${loomiShortcutLabel} ${loomiName}`
-        : "⌘K Search · ⌘N New Chat · ⌘, Settings"
-      : preferences.globalShortcut
-        ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 ${loomiName}`
-        : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
+  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, t);
+  const shortcutSummary = preferences.globalShortcut
+    ? t("sc.general.scSummaryWithLoomi", { shortcut: loomiShortcutLabel, loomiName })
+    : t("sc.general.scSummaryDefault");
   const localePreference: LocalePreference = preferences.locale ?? "system";
 
   function handleChangeLocale(next: LocalePreference) {

@@ -1,6 +1,7 @@
 import type { LiteCardView, LiteCitation } from "@veloom/shared/LoomLite";
 import { ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -26,6 +27,7 @@ export function RightAgentWorkEvidence({
   stale,
   defaultOpen = false,
 }: RightAgentWorkEvidenceProps) {
+  const { t } = useT();
   const [open, setOpen] = useState(defaultOpen);
   const [editingFactId, setEditingFactId] = useState<string>();
   const facts = card?.facts ?? [];
@@ -35,10 +37,10 @@ export function RightAgentWorkEvidence({
   );
   if (!facts.length && !standaloneOriginals.length) return null;
 
-  const title = facts.length ? "记忆与依据" : "查看依据";
+  const title = facts.length ? t("dr.ev.memoryAndBasis") : t("dr.ev.viewBasis");
   const countSummary = [
-    facts.length ? `${facts.length} 条事实` : "",
-    originals.length ? `${originals.length} 条原件` : "",
+    facts.length ? t("dr.ev.factCount", { count: facts.length }) : "",
+    originals.length ? t("dr.ev.originalCount", { count: originals.length }) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -59,7 +61,7 @@ export function RightAgentWorkEvidence({
           {countSummary && <span className={insp.evCardHint}>· {countSummary}</span>}
         </span>
         <span className={insp.evCardHint}>
-          <span>{open ? "收起" : "展开"}</span>
+          <span>{open ? t("common.collapse") : t("dr.expand")}</span>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
       </button>
@@ -75,12 +77,20 @@ export function RightAgentWorkEvidence({
                   <div className={insp.evFactText}>{fact.text}</div>
                   <div className={insp.evFactMeta}>
                     <span>
-                      适用期 {date.format(fact.validFrom)} 起
-                      {fact.invalidAt ? `，至 ${date.format(fact.invalidAt)}` : ""}
+                      {fact.invalidAt
+                        ? t("dr.ev.validRange", {
+                            from: date.format(fact.validFrom),
+                            to: date.format(fact.invalidAt),
+                          })
+                        : t("dr.ev.validFrom", { from: date.format(fact.validFrom) })}
                     </span>
                     <span>
-                      {date.format(fact.createdAt)} 记录
-                      {fact.recordedUntil ? `，于 ${date.format(fact.recordedUntil)} 更新` : ""}
+                      {fact.recordedUntil
+                        ? t("dr.ev.recordedRange", {
+                            at: date.format(fact.createdAt),
+                            until: date.format(fact.recordedUntil),
+                          })
+                        : t("dr.ev.recordedAt", { at: date.format(fact.createdAt) })}
                     </span>
                   </div>
                   <Sources list={fact.citations} />
@@ -92,7 +102,7 @@ export function RightAgentWorkEvidence({
                         disabled={!!agent.pending}
                         onClick={() => setEditingFactId(fact.id)}
                       >
-                        更正记忆
+                        {t("dr.ev.correctMemory")}
                       </Button>
                       {fact.ownerCorrection && (
                         <Button
@@ -101,7 +111,7 @@ export function RightAgentWorkEvidence({
                           disabled={!!agent.pending}
                           onClick={() => void agent.run({ op: "undo", factId: fact.id })}
                         >
-                          撤销更正
+                          {t("dr.ev.undoCorrection")}
                         </Button>
                       )}
                     </div>

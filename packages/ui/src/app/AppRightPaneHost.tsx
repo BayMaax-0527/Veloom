@@ -1,4 +1,5 @@
 import { getLoomiDisplayName } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import { RightWorkbenchPane } from "../components/RightWorkbenchPane.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { addReference } from "./AppTypes.js";
@@ -72,7 +73,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
                       setRequestedFilePath(filePath);
                       setRequestedFileLine(null);
                     } else {
-                      agent.setError("该文件不在当前项目内，请先切换至原项目。");
+                      agent.setError(t("ah.rightPane.fileOutsideProject"));
                     }
                   }}
                   onRevealFile={

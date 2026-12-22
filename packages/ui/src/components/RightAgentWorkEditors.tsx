@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteCitation,
   LiteFactView,
@@ -8,6 +8,7 @@ import type {
 } from "@veloom/shared/LoomLite";
 import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLocale, useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -84,10 +85,14 @@ export function duePresets(now: number) {
     const date = new Date(at);
     const day =
       at < +midnight
-        ? "今天"
+        ? translate("loomi.today")
         : at < +dayAfter
-          ? "明天"
-          : (id === "friday_evening" ? "周五" : "周一") + " " + (date.getMonth() + 1) + "/" + date.getDate();
+          ? translate("dr.tomorrow")
+          : (id === "friday_evening" ? translate("dr.weekdayFri") : translate("dr.weekdayMon")) +
+            " " +
+            (date.getMonth() + 1) +
+            "/" +
+            date.getDate();
     return [{ id, at, label: day + " " + localInput(at).slice(-5) }];
   });
 }
@@ -99,6 +104,7 @@ export function DuePresetButtons({
   disabled?: boolean;
   onSelect: (at: number) => void;
 }) {
+  useLocale();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const refresh = () => setNow(Date.now());
@@ -147,6 +153,7 @@ export function ProductEditDialog({
   edit: WorkProductEdit;
   close(): void;
 }) {
+  const { t } = useT();
   const draft = "bodyText" in edit.product ? edit.product : undefined;
   const initial =
     "bodyText" in edit.product
@@ -176,7 +183,11 @@ export function ProductEditDialog({
   const [taskDueAt, setTaskDueAt] = useState(initialTaskDueAt);
   const [taskListName, setTaskListName] = useState(initialTaskList);
   const [saving, setSaving] = useState(false);
-  const title = draft ? "编辑回信" : "content" in edit.product ? "编辑文档" : "编辑修订内容";
+  const title = draft
+    ? t("dr.editor.editReply")
+    : "content" in edit.product
+      ? t("dr.editDoc")
+      : t("dr.editor.editRevision");
   const ccDirty =
     isEmailDraft && (JSON.stringify(cc) !== JSON.stringify(initialCc) || Boolean(pendingCcText.trim()));
   const attDirty = isEmailDraft && JSON.stringify(attachmentRefs) !== JSON.stringify(initialAttachmentRefs);
@@ -208,12 +219,12 @@ export function ProductEditDialog({
       const merged = [...cc];
       for (const addr of parts) {
         if (!isValidMailAddress(addr)) {
-          setCcSaveError(`抄送邮箱格式无效：${addr}`);
+          setCcSaveError(t("dr.mail.ccInvalid", { addr }));
           return false;
         }
         const lower = addr.toLowerCase();
         if (primaryLower && lower === primaryLower) {
-          setCcSaveError("抄送地址不能与主收件人重复");
+          setCcSaveError(t("dr.mail.ccDupPrimary"));
           return false;
         }
         if (!seen.has(lower)) {
@@ -222,7 +233,7 @@ export function ProductEditDialog({
         }
       }
       if (merged.length > 10) {
-        setCcSaveError("抄送人数最多 10 人");
+        setCcSaveError(t("dr.mail.ccMaxCount", { count: 10 }));
         return false;
       }
       finalCc = merged;
@@ -264,13 +275,13 @@ export function ProductEditDialog({
       <DialogContent size="lg">
         <DialogHeader showClose={!saving && !dirty}>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>仅保存草稿，实际执行需要另行确认。</DialogDescription>
+          <DialogDescription>{t("dr.editor.draftOnlyDesc")}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <div className={styles.stack}>
             {draft && (
               <label className={styles.fieldLabel} htmlFor="agent-subject">
-                主题
+                {t("dr.field.subject")}
                 <Input id="agent-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
               </label>
             )}
@@ -302,30 +313,30 @@ export function ProductEditDialog({
             {isPluginTaskDraft && (
               <div className={styles.stack}>
                 <label className={styles.fieldLabel} htmlFor="agent-task-assignee">
-                  负责人 ID（可选）
+                  {t("dr.editor.taskAssigneeLabel")}
                   <Input
                     id="agent-task-assignee"
-                    placeholder="例如：ou_xxx"
+                    placeholder={t("dr.editor.taskAssigneePlaceholder")}
                     value={taskAssignee}
                     disabled={saving}
                     onChange={(e) => setTaskAssignee(e.target.value)}
                   />
                 </label>
                 <label className={styles.fieldLabel} htmlFor="agent-task-due">
-                  截止时间（可选）
+                  {t("dr.editor.dueOptional")}
                   <Input
                     id="agent-task-due"
-                    placeholder="例如：2026-12-30T18:00:00+08:00"
+                    placeholder={t("dr.editor.taskDuePlaceholder")}
                     value={taskDueAt}
                     disabled={saving}
                     onChange={(e) => setTaskDueAt(e.target.value)}
                   />
                 </label>
                 <label className={styles.fieldLabel} htmlFor="agent-task-list">
-                  目标任务清单（可选）
+                  {t("dr.editor.taskListLabel")}
                   <Input
                     id="agent-task-list"
-                    placeholder="任务清单 ID 或名称"
+                    placeholder={t("dr.editor.taskListPlaceholder")}
                     value={taskListName}
                     disabled={saving}
                     onChange={(e) => setTaskListName(e.target.value)}
@@ -361,10 +372,10 @@ export function ProductEditDialog({
         </DialogBody>
         <DialogFooter>
           <Button onClick={close} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={() => void save()} loading={saving} disabled={!canSave}>
-            保存
+            {t("common.save")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -381,6 +392,7 @@ export function InlineWorkEditor({
   work: LiteWorkView;
   close(): void;
 }) {
+  const { t } = useT();
   const initialWhen = localInput(work.dueAt);
   const [text, setText] = useState(work.title);
   const [when, setWhen] = useState(initialWhen);
@@ -401,31 +413,31 @@ export function InlineWorkEditor({
     if (saved) close();
   }
   return (
-    <div className={styles.inlineCard} role="group" aria-label="编辑工作">
+    <div className={styles.inlineCard} role="group" aria-label={t("dr.editor.editWorkAria")}>
       <label className={styles.fieldLabel} htmlFor="agent-title">
-        工作内容
+        {t("dr.editor.workContent")}
         <Input
           id="agent-title"
-          aria-label="工作内容"
+          aria-label={t("dr.editor.workContent")}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
       </label>
       <label className={styles.fieldLabel} htmlFor="agent-date">
-        截止时间（可选）
+        {t("dr.editor.dueOptional")}
         <Input id="agent-date" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
       </label>
-      <div className={styles.presetRow} role="group" aria-label="快捷截止时间">
+      <div className={styles.presetRow} role="group" aria-label={t("dr.editor.quickDueAria")}>
         <DuePresetButtons disabled={saving} onSelect={(at) => setWhen(localInput(at))} />
         {when && (
           <button type="button" className={styles.presetChip} onClick={() => setWhen("")}>
-            清除截止期
+            {t("dr.editor.clearDue")}
           </button>
         )}
       </div>
       <div className={styles.controls}>
         <Button size="sm" onClick={close} disabled={saving}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button
           size="sm"
@@ -434,7 +446,7 @@ export function InlineWorkEditor({
           disabled={!dirty || !text.trim()}
           onClick={() => void save()}
         >
-          保存
+          {t("common.save")}
         </Button>
       </div>
     </div>
@@ -450,6 +462,7 @@ export function InlineFactEditor({
   fact: LiteFactView;
   close(): void;
 }) {
+  const { t } = useT();
   const [text, setText] = useState(fact.text);
   const [when, setWhen] = useState("");
   const [saving, setSaving] = useState(false);
@@ -468,16 +481,16 @@ export function InlineFactEditor({
     if (saved) close();
   }
   return (
-    <div className={styles.inlineCard} role="group" aria-label="更正记忆">
+    <div className={styles.inlineCard} role="group" aria-label={t("dr.ev.correctMemory")}>
       <textarea
-        aria-label="更正内容"
+        aria-label={t("dr.editor.correctionContentAria")}
         className={styles.note}
         rows={4}
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
       <label className={styles.fieldLabel} htmlFor={"fact-date-" + fact.id}>
-        生效时间（可选）
+        {t("dr.editor.effectiveTimeOptional")}
         <Input
           id={"fact-date-" + fact.id}
           type="datetime-local"
@@ -487,7 +500,7 @@ export function InlineFactEditor({
       </label>
       <div className={styles.controls}>
         <Button size="sm" onClick={close} disabled={saving}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button
           size="sm"
@@ -496,7 +509,7 @@ export function InlineFactEditor({
           disabled={!dirty || !text.trim()}
           onClick={() => void save()}
         >
-          保存
+          {t("common.save")}
         </Button>
       </div>
     </div>
@@ -504,6 +517,7 @@ export function InlineFactEditor({
 }
 
 export function WorkSources({ list }: { list: LiteCitation[] }) {
+  const { t } = useT();
   const [chosen, setOpen] = useState<LiteCitation>();
   const open =
     chosen &&
@@ -516,13 +530,13 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
       {list.map((c, i) => (
         <blockquote key={c.originalId + ":" + i} className={styles.source}>
           <div className={styles.meta}>
-            {c.title || "原始记录"}
+            {c.title || t("dr.editor.originalRecord")}
             {c.at && <time>{workDateFormatter.format(c.at)}</time>}
           </div>
           {c.quote && <div>{c.quote}</div>}
           {c.text && (
             <Button size="sm" variant="ghost" onClick={() => setOpen(c)}>
-              查看原文
+              {t("dr.editor.viewOriginal")}
             </Button>
           )}
         </blockquote>
@@ -531,9 +545,9 @@ export function WorkSources({ list }: { list: LiteCitation[] }) {
         <Dialog open onOpenChange={() => setOpen(undefined)}>
           <DialogContent size="lg">
             <DialogHeader>
-              <DialogTitle>{open.title || "原始记录"}</DialogTitle>
+              <DialogTitle>{open.title || t("dr.editor.originalRecord")}</DialogTitle>
               <DialogDescription>
-                {open.at ? workDateFormatter.format(open.at) : "原文依据"}
+                {open.at ? workDateFormatter.format(open.at) : t("dr.editor.originalBasis")}
               </DialogDescription>
             </DialogHeader>
             <DialogBody>

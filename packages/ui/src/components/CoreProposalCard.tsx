@@ -3,6 +3,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, FilePenLine } from "lucide-react";
 import type { CoreDocument, CoreProposal, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { flushAllAutoSaves, useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { editablePreview, priorityLabel, requestFor, type RequestTicket } from "./CoreOverview.js";
@@ -98,6 +99,7 @@ export function CoreProposalCard({
   retryRead?(): void;
   setEditor(proposal?: CoreProposal): void;
 }) {
+  const { t } = useT();
   const scope = review ? "todo" : "loom";
   const [working, setWorking] = useState(false);
   const [body, setBody] = useState(p.body);
@@ -187,7 +189,7 @@ export function CoreProposalCard({
     const verify = async () => {
       const index = ++seq;
       setVerified(undefined);
-      setNotice("正在核对文件版本…");
+      setNotice(t("cm.proposal.checkingFileVersion"));
       try {
         const result = await core.checkPreview(doc.id, doc.revision, p.id);
         if (seq === index) {
@@ -195,7 +197,7 @@ export function CoreProposalCard({
           setNotice(result.message);
         }
       } catch {
-        if (seq === index) setNotice("无法核实当前文件版本，预览已隐藏");
+        if (seq === index) setNotice(t("cm.proposal.verifyFileFailed"));
       }
     };
     void verify();
@@ -204,7 +206,7 @@ export function CoreProposalCard({
       seq++;
       window.removeEventListener("focus", verify);
     };
-  }, [doc.id, doc.revision, p.id, isPatch, p.state, obsolete]);
+  }, [doc.id, doc.revision, p.id, isPatch, p.state, obsolete, t]);
 
   const { saving, flushNow, lastSavedAt } = useDebouncedAutoSave({
     scope,
@@ -212,11 +214,11 @@ export function CoreProposalCard({
     autoEnabled: allowEdit && !changed && !access.paused,
     changeKey: body,
     onSave: async () => {
-      if (access.paused || restricted) throw new Error("读取权限待核对，已暂停保存");
+      if (access.paused || restricted) throw new Error(t("cm.proposal.errReadPermPaused"));
       if (body === saved.current) return;
-      if (!allowEdit) throw new Error("已停止使用这份预览，未保存的输入仍可复制");
-      if (doc.revision > version.current) throw new Error("请先核对库中的新版本");
-      if (body.length > 30000) throw new Error("待审正文过长，请缩短后再保存");
+      if (!allowEdit) throw new Error(t("cm.proposal.errPreviewStopped"));
+      if (doc.revision > version.current) throw new Error(t("cm.proposal.errCheckNewVersion"));
+      if (body.length > 30000) throw new Error(t("cm.proposal.errBodyTooLong"));
       const input = requestFor(ticket, { id: doc.id, revision: version.current, proposal: p.id, body });
       writing.current = body;
       try {
@@ -230,14 +232,22 @@ export function CoreProposalCard({
       }
     },
     onError: (e) => {
-      const message = formatIpcError(e, "预览未保存，已保留输入");
+      const message = formatIpcError(e, t("cm.proposal.errSaveFallback"));
       setError(message);
       if (access.paused) return;
-      if (/无权|授权|读取权限|停用/.test(message)) {
+      if (
+        /无权|授权|读取权限|停用/.test(message) ||
+        /\b(permission|unauthorized|disabled)\b/i.test(message)
+      ) {
         access.hold();
         onUnavailable?.();
       }
-      if (/已变化|已更新|已撤回|已失效|无权|授权|读取权限|基线|停用/.test(message))
+      if (
+        /已变化|已更新|已撤回|已失效|无权|授权|读取权限|基线|停用/.test(message) ||
+        /\b(changed|updated|revoked|expired|permission|unauthorized|disabled|baseline|newer version)\b/i.test(
+          message
+        )
+      )
         void onRefresh?.().catch(() => {});
     },
   });
@@ -264,23 +274,26 @@ export function CoreProposalCard({
       try {
         const next = (await core.overview()).documents.find((d) => d.id === doc.id);
         if (!next || next.revision !== saved.revision || !next.recheck) {
-          pushFloatingToast("已记录决定。请更新脉络以核实来源并准备预览。");
+          pushFloatingToast(t("cm.proposal.decisionRecordedRefresh"));
           return;
         }
         await recheckSaved(next.recheck);
       } catch (e) {
-        pushFloatingToast("已记录决定。" + formatIpcError(e, "尚未完成核对，请更新脉络。"), {
-          tone: "error",
-        });
+        pushFloatingToast(
+          t("cm.proposal.decisionRecordedPrefix") + formatIpcError(e, t("cm.proposal.recheckIncomplete")),
+          {
+            tone: "error",
+          }
+        );
       } finally {
         try {
           await onRefresh?.();
         } catch {
-          pushFloatingToast("决定已记录，未能刷新事项。", { tone: "error" });
+          pushFloatingToast(t("cm.proposal.decisionRefreshFailed"), { tone: "error" });
         }
       }
     } catch (e) {
-      setError(formatIpcError(e, "未能记录决定"));
+      setError(formatIpcError(e, t("cm.proposal.decisionRecordFailed")));
     } finally {
       setWorking(false);
     }
@@ -295,7 +308,7 @@ export function CoreProposalCard({
           try {
             await onRefresh?.();
           } catch (e) {
-            setError(formatIpcError(e, "已保存，未能刷新待办"));
+            setError(formatIpcError(e, t("cm.proposal.savedRefreshTodoFailed")));
             return;
           } finally {
             setWorking(false);
@@ -323,10 +336,10 @@ export function CoreProposalCard({
       saving ||
       writing.current !== undefined ||
       !(await confirmAction({
-        title: "放弃本次未保存的输入？",
-        description: "未保存的待审文字会丢失。库中原稿保持不变。",
-        confirmLabel: "确认放弃",
-        cancelLabel: "保留输入",
+        title: t("cm.proposal.discardTitle"),
+        description: t("cm.proposal.discardDesc"),
+        confirmLabel: t("cm.proposal.discardConfirm"),
+        cancelLabel: t("cm.proposal.discardCancel"),
         tone: "danger",
       })) ||
       current !== discardRevision.current ||
@@ -409,12 +422,20 @@ export function CoreProposalCard({
         <div className="lc-row lc-proposal-head">
           {!repeatsTitle && <h3>{p.title}</h3>}
           <span className="lc-kind" data-kind={p.kind}>
-            {obsolete ? "旧稿 · 依据已变" : kindLabel[p.kind]}
+            {obsolete ? t("cm.proposal.obsoleteTag") : kindLabel[p.kind]}
           </span>
           {!obsolete && priority && <span className="lc-urgent">{priority}</span>}
           {!obsolete && p.due && <span>{p.due}</span>}
           <small>
-            {p.edited ? "本人已修改" : p.locked ? "已固定" : p.viewedAt ? "已阅" : "AI 建议"} · 仅供审阅
+            {t("cm.proposal.statusReviewOnly", {
+              status: p.edited
+                ? t("cm.proposal.statusEdited")
+                : p.locked
+                  ? t("cm.proposal.statusLocked")
+                  : p.viewedAt
+                    ? t("cm.proposal.statusViewed")
+                    : t("cm.reprepare.aiSuggestion"),
+            })}
           </small>
         </div>
       )}
@@ -427,7 +448,12 @@ export function CoreProposalCard({
       {!obsolete && p.why && (!review || p.kind === "todo" || !p.body) && <p>{p.why}</p>}
       {!!p.target && (
         <p className="lc-secondary">
-          {isPatch ? "原文件" : p.kind === "draft" ? "原邮件" : "相关材料"} · {p.target}
+          {isPatch
+            ? t("cm.proposal.targetFile")
+            : p.kind === "draft"
+              ? t("cm.proposal.targetEmail")
+              : t("cm.proposal.targetMaterial")}{" "}
+          · {p.target}
         </p>
       )}
       {p.kind === "decision" && !obsolete && (
@@ -439,21 +465,21 @@ export function CoreProposalCard({
               <button
                 type="button"
                 className="vl-modal-pill-btn"
-                aria-label={"按此口径准备预览 · " + option.text}
+                aria-label={t("cm.proposal.prepareOptionAria", { option: option.text })}
                 disabled={working || busy}
                 onClick={() => choose(index)}
               >
                 <Check size={14} />
-                按此口径准备预览
+                {t("cm.proposal.prepareOptionBtn")}
               </button>
             </div>
           ))}
         </div>
       )}
       {p.state === "pending" && ["patch", "draft", "plan", "document"].includes(p.kind) && (
-        <p>预览尚未通过核对，请在下次更新时继续。</p>
+        <p>{t("cm.proposal.pendingNotice")}</p>
       )}
-      {isPatch && <small>{obsolete ? "文件或依据已变，预览已隐藏" : notice}</small>}
+      {isPatch && <small>{obsolete ? t("cm.proposal.patchHiddenNotice") : notice}</small>}
       {(!review || (showMap && !showEditor)) && planMap}
       {!(review && showMap && planMap) &&
         !showEditor &&
@@ -492,7 +518,7 @@ export function CoreProposalCard({
         <textarea
           autoFocus={!!review}
           ref={editor}
-          aria-label="待审正文"
+          aria-label={t("cm.proposal.draftBodyAria")}
           rows={6}
           readOnly={!allowEdit}
           maxLength={30000}
@@ -511,9 +537,9 @@ export function CoreProposalCard({
         <div className="lc-versions">
           {allowEdit ? (
             <>
-              <b>库中已有新版本</b>
+              <b>{t("cm.proposal.newerVersionTitle")}</b>
               <div className="lc-draft">{p.body}</div>
-              <p>请核对上方依据和当前输入。只有保留输入才会覆盖上面的库中版本。</p>
+              <p>{t("cm.proposal.newerVersionHint")}</p>
               <button
                 type="button"
                 className="vl-modal-pill-btn"
@@ -523,14 +549,14 @@ export function CoreProposalCard({
                   void flushNow();
                 }}
               >
-                保留输入并保存
+                {t("cm.proposal.keepAndSave")}
               </button>
             </>
           ) : (
-            <p>这项建议已失效，无法继续保存。你可以先复制仍需要的文字。</p>
+            <p>{t("cm.proposal.obsoleteCopyHint")}</p>
           )}
           <button type="button" className="vl-modal-text-btn" onClick={discardInput}>
-            放弃本次输入
+            {t("cm.proposal.discardInputBtn")}
           </button>
         </div>
       )}
@@ -556,7 +582,7 @@ export function CoreProposalCard({
                 onClick={() => void toggleEditor()}
               >
                 <FilePenLine size={14} />
-                {editing ? "保存并预览" : "编辑预览"}
+                {editing ? t("cm.proposal.saveAndPreview") : t("cm.proposal.editPreview")}
               </button>
               {manuscript && !editing && !withdrawn && body === p.body && (
                 <CoreExport documents={[doc]} proposal={p} disabled={working || saving || busy || dirty} />
@@ -567,14 +593,14 @@ export function CoreProposalCard({
           {allowEdit && (
             <small aria-live="polite">
               {saving
-                ? "保存中"
+                ? t("cm.common.saving")
                 : dirty
-                  ? "有未保存的更改"
+                  ? t("cm.proposal.unsavedChanges")
                   : lastSavedAt
-                    ? "已保存"
+                    ? t("cm.common.saved")
                     : manuscript
-                      ? "导出只另存副本"
-                      : "不会发送或写入文件"}
+                      ? t("cm.proposal.exportCopyOnly")
+                      : t("cm.proposal.willNotSendOrWrite")}
             </small>
           )}
         </div>
@@ -587,7 +613,9 @@ export function CoreProposalCard({
       {!review && (!obsolete || !!p.replacement) && !!refs.length && (
         <details>
           <summary>
-            {p.replacement ? "新预览的依据" : "这项判断的依据"} · {passages.length} 段原文
+            {t(p.replacement ? "cm.proposal.newPreviewBasisCount" : "cm.proposal.basisCount", {
+              count: passages.length,
+            })}
           </summary>
           {passages.map(({ first: e }) => (
             <button type="button" className="lc-ref-line" key={e.id} onClick={() => open(e)}>

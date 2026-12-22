@@ -1,8 +1,10 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { useState, useEffect, useRef } from "react";
 import type { LiteCardView, LiteReplyDraft, LiteFilePlan } from "@veloom/shared/LoomLite";
 import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import {
   Dialog,
@@ -31,7 +33,7 @@ import { products, productName, ProductIcon } from "./LoomiProducts.js";
 
 type Product = LiteFilePlan | LiteReplyDraft;
 function title(p: Product) {
-  return "bodyText" in p ? p.recipient || p.subject : p.title || "文件修订";
+  return "bodyText" in p ? p.recipient || p.subject : p.title || translate("dr.fileRevision");
 }
 function allowed(c: LiteCardView, p: Product, records: DeliveryReceipt[]) {
   if (
@@ -93,6 +95,7 @@ export function useDeliveryHistory(signal: number, refresh: () => Promise<void>,
 }
 
 export function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () => void; label?: string }) {
+  const { t } = useT();
   const core = useVeloomClient().loom2.core;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -104,7 +107,7 @@ export function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () =
       else if (canRevoke(r.status)) await core.deliveryRevoke(r.ticket);
       reload();
     } catch (e) {
-      setError(formatIpcError(e, "未能核对，刷新后查看最新状态。"));
+      setError(formatIpcError(e, t("dr.agentDel.verifyFailed")));
     } finally {
       setPending(false);
     }
@@ -112,9 +115,9 @@ export function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () =
   return (
     <div className={styles.receipt}>
       {label && <h3>{label}</h3>}
-      <strong>{r.status === "accepted" ? "已受理，待核验" : statuses[r.status]}</strong> ·{" "}
+      <strong>{r.status === "accepted" ? t("dr.agentDel.acceptedPending") : statuses[r.status]}</strong> ·{" "}
       {time(r.status === "authorized" ? r.notBefore : r.updatedAt)}
-      {r.pendingSubject && <div>仅当「{r.pendingSubject}」届时仍未交才发送</div>}
+      {r.pendingSubject && <div>{t("dr.agentDel.onlyIfPending", { subject: r.pendingSubject })}</div>}
       {r.detail && <div>{r.detail}</div>}
       {error && (
         <p role="alert" className={styles.warning}>
@@ -122,11 +125,15 @@ export function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () =
         </p>
       )}
       {r.readback === "manual" ? (
-        <span>请在原服务核对结果</span>
+        <span>{t("dr.receipt.manualCheck")}</span>
       ) : (
         needsAttention(r) && (
           <Button size="sm" disabled={pending} onClick={() => void check()}>
-            {canVerify(r.status) ? "核对结果" : r.status === "attempting" ? "尝试撤销" : "撤销预约"}
+            {canVerify(r.status)
+              ? t("dr.agentDel.verifyResult")
+              : r.status === "attempting"
+                ? t("dr.agentDel.tryUndo")
+                : t("dr.agentDel.cancelSchedule")}
           </Button>
         )
       )}
@@ -143,6 +150,7 @@ export function AgentHistory({
   refresh: () => Promise<void>;
   onOpen: (card: LiteCardView, id: string) => void;
 }) {
+  const { t } = useT();
   const { records, reload, failed } = useDeliveryHistory(0, refresh);
   const recent = cards
     .filter((c) => c.state === "open" || c.state === "prepared")
@@ -174,20 +182,24 @@ export function AgentHistory({
                 {productName(card, p)}
               </strong>
               <small>
-                {"bodyText" in p ? "回信草稿" : p.verified ? "文件预览" : "文件待核验"} ·{" "}
-                {time(new Date(card.updatedAt).toISOString())}
+                {"bodyText" in p
+                  ? t("dr.replyDraft")
+                  : p.verified
+                    ? t("dr.agentDel.filePreview")
+                    : t("dr.agentDel.fileUnverified")}{" "}
+                · {time(new Date(card.updatedAt).toISOString())}
               </small>
             </span>
           </button>
         ))}
       {!records
         ? failed
-          ? "无法读取记录"
-          : "正在读取…"
+          ? t("dr.agentDel.loadFailed")
+          : t("loomi.loading")
         : !records.length
           ? recent.length
             ? null
-            : "还没有活动"
+            : t("dr.agentDel.noActivity")
           : records.map((r) => {
               const card = cards.find((c) => c.id === r.item.id);
               const p =
@@ -206,12 +218,20 @@ export function AgentHistory({
                   key={r.ticket}
                   r={r}
                   reload={reload}
-                  label={p ? title(p) : ev ? ev.title : r.kind === "draft" ? "发送回信" : "应用文件修改"}
+                  label={
+                    p
+                      ? title(p)
+                      : ev
+                        ? ev.title
+                        : r.kind === "draft"
+                          ? t("dr.agentDel.sendReply")
+                          : t("dr.agentDel.applyFileEdit")
+                  }
                 />
               );
             })}
       <Button size="sm" variant="ghost" onClick={reload}>
-        刷新
+        {t("loomi.refresh")}
       </Button>
     </div>
   );
@@ -229,6 +249,7 @@ export function AgentDelivery({
   history: ReturnType<typeof useDeliveryHistory>;
   disabled: boolean;
 }) {
+  const { t } = useT();
   const core = useVeloomClient().loom2.core;
   const [reviews, setReviews] = useState<ReviewMaterial[]>([]);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
@@ -262,7 +283,7 @@ export function AgentDelivery({
     try {
       await action();
     } catch (e) {
-      setError(formatIpcError(e, "未能完成操作，请核实回执。"));
+      setError(formatIpcError(e, t("dr.agentDel.opFailed")));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -274,7 +295,7 @@ export function AgentDelivery({
       const entries = await Promise.all(
         ids.map(async (id) => {
           const p = ready.find((row) => row.id === id);
-          if (!p) throw new Error("内容已变化，请重新选择。");
+          if (!p) throw new Error(t("dr.agentDel.contentChangedReselect"));
           const draft = "bodyText" in p;
           const view = await core.deliveryReview({ id: card.id, proposal: id, revision: p.revision });
           if (
@@ -298,7 +319,7 @@ export function AgentDelivery({
                 (p.recipient && p.recipient !== view.target)
               : view.kind !== "patch" || view.body !== p.preview)
           )
-            throw new Error("对象或内容发生变化，请更新后重新审阅。");
+            throw new Error(t("dr.agentDel.targetChangedRefresh"));
           const source = draft ? p.sourceRef : p.fileRef;
           return {
             view,
@@ -349,7 +370,7 @@ export function AgentDelivery({
       ))}
       {!records ? (
         <Button size="sm" variant="ghost" onClick={reload}>
-          刷新回执
+          {t("dr.agentDel.refreshReceipts")}
         </Button>
       ) : (
         allowed(card, product, records) && (
@@ -362,7 +383,7 @@ export function AgentDelivery({
               if (ready?.length === 1) void inspect([product.id]);
             }}
           >
-            {draft ? "发送前核对" : "核对改动"}
+            {draft ? t("dr.agentDel.checkBeforeSend") : t("dr.agentDel.checkChanges")}
           </Button>
         )
       )}
@@ -375,19 +396,19 @@ export function AgentDelivery({
         <DialogContent className="lc" size="lg">
           <DialogHeader showClose={!busy}>
             <DialogTitle>
-              审阅
               {reviews.length > 1
-                ? "所选内容"
+                ? t("dr.agentDel.reviewSelected")
                 : (reviews[0] ? reviews[0].view.kind === "draft" : draft)
-                  ? "回信"
-                  : "文件修订"}
+                  ? t("dr.agentDel.reviewReply")
+                  : t("dr.agentDel.reviewFileRevision")}
             </DialogTitle>
-            <DialogDescription>每个动作单独记录结果，提交前可以撤销授权。</DialogDescription>
+            <DialogDescription>{t("dr.agentDel.desc")}</DialogDescription>
           </DialogHeader>
           <DialogBody>
             {card.facets.sensitive && (
               <p className={styles.warning} role="alert">
-                可能含敏感信息，请核对外发范围。{card.facets.sensitive}
+                {t("dr.sensitiveWarnPrefix")}
+                {card.facets.sensitive}
               </p>
             )}
             {reviews.length === 0 ? (
@@ -406,7 +427,9 @@ export function AgentDelivery({
                         )
                       }
                     />
-                    {"bodyText" in p ? "发送给" : "修改"} {title(p)}
+                    {"bodyText" in p
+                      ? t("dr.agentDel.sendTo", { title: title(p) })
+                      : t("dr.agentDel.modifyItem", { title: title(p) })}
                   </label>
                 ))}
               </div>
@@ -422,7 +445,7 @@ export function AgentDelivery({
                 <Timing value={schedule} reviews={reviews} update={setSchedule} />
                 {!activeReviews && (
                   <p role="alert" className={styles.warning}>
-                    内容或权限已经变化，请关闭并重新核对。
+                    {t("dr.agentDel.scopeChanged")}
                   </p>
                 )}
               </>
@@ -435,7 +458,7 @@ export function AgentDelivery({
           </DialogBody>
           <DialogFooter>
             <Button disabled={busy} onClick={reset}>
-              取消
+              {t("common.cancel")}
             </Button>
             {reviews.length === 0 ? (
               <Button
@@ -444,17 +467,21 @@ export function AgentDelivery({
                 disabled={!selected?.length || selected.length > deliveryLimit}
                 onClick={() => void inspect(selected ?? [])}
               >
-                核对所选内容
+                {t("dr.agentDel.verifySelected")}
               </Button>
             ) : (
               <Button variant="primary" disabled={!canIssue} loading={busy} onClick={() => void issue()}>
-                {schedule ? "预约" : "确认"}
-                {reviews.length === 1
-                  ? reviews[0].view.kind === "draft"
-                    ? "发送"
-                    : "应用"
-                  : reviews.length + " 项"}
-                …
+                {schedule
+                  ? reviews.length === 1
+                    ? reviews[0].view.kind === "draft"
+                      ? t("dr.agentDel.schedSend")
+                      : t("dr.agentDel.schedApply")
+                    : t("dr.agentDel.schedMany", { count: reviews.length })
+                  : reviews.length === 1
+                    ? reviews[0].view.kind === "draft"
+                      ? t("dr.submit.confirmSend")
+                      : t("dr.agentDel.confirmApply")
+                    : t("dr.agentDel.confirmMany", { count: reviews.length })}
               </Button>
             )}
           </DialogFooter>

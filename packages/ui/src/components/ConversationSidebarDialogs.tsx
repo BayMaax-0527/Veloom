@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { ConversationGroup, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 export interface ConversationSidebarDialogsProps {
   activeProject: ProjectRecord | null;
@@ -32,6 +33,7 @@ export function ConversationSidebarDialogs({
   onCloseRenameModal,
   onRenameSession,
 }: ConversationSidebarDialogsProps) {
+  const { t } = useT();
   function submitGroup() {
     if (!groupModal || !groupName.trim()) return;
     const target = groupModal;
@@ -59,15 +61,17 @@ export function ConversationSidebarDialogs({
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
             <Dialog.Title className="vl-dialog-title">
-              {groupModal?.mode === "edit" ? "管理对话分组" : "新建对话分组"}
+              {groupModal?.mode === "edit" ? t("cm.sidebarDlg.manageGroup") : t("cm.sidebarDlg.newGroup")}
             </Dialog.Title>
             <Dialog.Description className="vl-dialog-desc">
-              当前项目：{activeProject?.name ?? "未选择"}
+              {t("cm.sidebarDlg.currentProject", {
+                name: activeProject?.name ?? t("cm.sidebarDlg.unselected"),
+              })}
             </Dialog.Description>
             <input
               className="text-input"
               autoFocus
-              placeholder="输入分组名称"
+              placeholder={t("cm.sidebarDlg.groupNamePlaceholder")}
               value={groupName}
               maxLength={60}
               onChange={(e) => onGroupNameChange(e.target.value)}
@@ -76,7 +80,7 @@ export function ConversationSidebarDialogs({
               }}
             />
             {groupModal?.mode === "edit" && (
-              <p className="vl-dialog-hint">删除分组后，组内对话会回到“未分组”，对话内容不会删除。</p>
+              <p className="vl-dialog-hint">{t("cm.sidebarDlg.deleteGroupHint")}</p>
             )}
             <div className="vl-dialog-footer">
               {groupModal?.mode === "edit" && groupModal.group && (
@@ -90,11 +94,11 @@ export function ConversationSidebarDialogs({
                     void onRemoveGroup(id);
                   }}
                 >
-                  删除分组
+                  {t("sidebar.deleteGroup")}
                 </button>
               )}
               <button type="button" className="vl-modal-text-btn" onClick={onCloseGroupModal}>
-                取消
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -102,7 +106,7 @@ export function ConversationSidebarDialogs({
                 disabled={!groupName.trim()}
                 onClick={submitGroup}
               >
-                {groupModal?.mode === "edit" ? "保存" : "创建"}
+                {groupModal?.mode === "edit" ? t("common.save") : t("cm.sidebarDlg.create")}
               </button>
             </div>
           </Dialog.Content>
@@ -113,7 +117,7 @@ export function ConversationSidebarDialogs({
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">重命名对话</Dialog.Title>
+            <Dialog.Title className="vl-dialog-title">{t("cm.sidebarDlg.renameChat")}</Dialog.Title>
             <input
               className="text-input"
               autoFocus
@@ -126,7 +130,7 @@ export function ConversationSidebarDialogs({
             />
             <div className="vl-dialog-footer">
               <button type="button" className="vl-modal-text-btn" onClick={onCloseRenameModal}>
-                取消
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -134,7 +138,7 @@ export function ConversationSidebarDialogs({
                 disabled={!renameValue.trim()}
                 onClick={submitRename}
               >
-                保存
+                {t("common.save")}
               </button>
             </div>
           </Dialog.Content>

@@ -9,6 +9,7 @@ import { buildProjectReference, LOOM_OVERVIEW_PATH } from "./app/AppTypes.js";
 import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
 import { useAppState } from "./app/UseAppState.js";
+import { useT } from "./app/UseLocale.js";
 import { ComputerUseLiveOverlay } from "./components/ComputerUseLiveOverlay.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
@@ -18,6 +19,7 @@ import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
 export function App() {
+  const { t } = useT();
   const app = useAppState();
   const { agent } = app;
   const navTab: NavTab = app.navTab;
@@ -169,7 +171,7 @@ export function App() {
       >
         {/* Unified Single Left Sidebar — Permanent Global Navigation + Inline Project Tree + Footer */}
         <div className="vl-context-track" aria-hidden={nav.sidebarCollapsed}>
-          <ErrorBoundary variant="inline" resetKey="unified-sidebar" title="侧边栏渲染异常">
+          <ErrorBoundary variant="inline" resetKey="unified-sidebar" title={t("ah.err.sidebar")}>
             <AppUnifiedSidebar
               navTab={navTab}
               pendingTodoCount={loom.pendingTodoCount}
@@ -308,7 +310,7 @@ export function App() {
                   });
                 }}
                 onDistillRunToLoom={(taskName, output) =>
-                  loom.handleDistillContentToLoom(output, `定时任务「${taskName}」运行产出`)
+                  loom.handleDistillContentToLoom(output, t("ah.app.scheduleRunOutput", { name: taskName }))
                 }
               />
             )}
@@ -425,7 +427,11 @@ export function App() {
           )}
 
           {nav.projectReady && (
-            <ErrorBoundary variant="panel" resetKey={activeProjectId ?? "right-pane"} title="右侧工作台异常">
+            <ErrorBoundary
+              variant="panel"
+              resetKey={activeProjectId ?? "right-pane"}
+              title={t("ah.err.rightPane")}
+            >
               <AppRightPaneHost app={app} />
             </ErrorBoundary>
           )}
@@ -434,7 +440,7 @@ export function App() {
         {/* Rendered after .vl-workbench in DOM order so Electron/Blink -webkit-app-region: drag
             headers inside the workbench (LoomiHeader, rightbar tabstrip, fullscreen work topbar)
             never overwrite the collapsed top-left no-drag buttons on macOS. */}
-        <ErrorBoundary variant="inline" resetKey={navTab} title="标题栏异常">
+        <ErrorBoundary variant="inline" resetKey={navTab} title={t("ah.err.titlebar")}>
           <AppTitlebar
             navTab={navTab}
             sidebarCollapsed={nav.sidebarCollapsed}
@@ -474,13 +480,13 @@ export function App() {
           />
         </ErrorBoundary>
 
-        <ErrorBoundary variant="inline" resetKey="cua-live-overlay" title="桌面监控浮窗异常">
+        <ErrorBoundary variant="inline" resetKey="cua-live-overlay" title={t("ah.err.cuaOverlay")}>
           <ComputerUseLiveOverlay
             snapshot={app.cuaMonitor}
             rightOffset={nav.rightbarDocked || nav.quickDocked ? nav.columns.right + 28 : 20}
           />
         </ErrorBoundary>
-        <ErrorBoundary variant="inline" resetKey="modals-host" title="弹层视图异常">
+        <ErrorBoundary variant="inline" resetKey="modals-host" title={t("ah.err.modalsHost")}>
           <AppModalsHost app={app} />
         </ErrorBoundary>
         <FloatingToastViewport scope="app" />

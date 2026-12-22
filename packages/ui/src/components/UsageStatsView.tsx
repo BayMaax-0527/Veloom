@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, BarChart3, Cpu, Loader2, RefreshCw } from "lucide-react";
 import type { ProjectRecord, ProviderInfo, UsageRange } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import type { UsageScopeMode, UsageSidebarTab } from "./UsageStatsSidebar.js";
 import {
   formatReportedTokens,
@@ -33,6 +34,7 @@ export function UsageStatsView({
   onCliSummaryChange,
   onTurnsChange,
 }: UsageStatsViewProps) {
+  const { t } = useT();
   const [range, setRange] = useState<UsageRange>("7d");
   const showLedger = activeTab !== "clis";
   const projectMissing = scope === "project" && !activeProject;
@@ -63,21 +65,25 @@ export function UsageStatsView({
             <BarChart3 size={14} />
             <span>
               {activeTab === "overview"
-                ? "用量总览"
+                ? t("sp.usage.titleOverview")
                 : activeTab === "clis"
-                  ? "官方 CLI 实时状态"
-                  : "引擎与模型明细"}
+                  ? t("sp.usage.titleClis")
+                  : t("sp.usage.navBreakdown")}
             </span>
           </div>
           <span className="vl-floating-divider" />
           <span className="vl-usage-scope-pill">
-            {showLedger ? (scope === "project" ? activeProject?.name || "未打开项目" : "全部项目") : "此设备"}
+            {showLedger
+              ? scope === "project"
+                ? activeProject?.name || t("sp.usage.noProject")
+                : t("sp.usage.allProjects")
+              : t("sp.usage.thisDevice")}
           </span>
         </div>
 
         {showLedger && (
           <div className="vl-floating-capsule">
-            <div className="vl-floating-seg" role="group" aria-label="统计时间范围">
+            <div className="vl-floating-seg" role="group" aria-label={t("sp.usage.rangeGroupAria")}>
               {RANGE_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -98,7 +104,7 @@ export function UsageStatsView({
               onClick={ledger.refresh}
             >
               <RefreshCw size={13} className={ledger.loading ? "spin" : ""} />
-              刷新账本
+              {t("sp.usage.refreshLedger")}
             </button>
           </div>
         )}
@@ -106,17 +112,17 @@ export function UsageStatsView({
       <div className="vl-usage-scroll">
         <div className="vl-usage-container">
           {showLedger && projectMissing && (
-            <p className="vl-usage-empty-inline">请先选择项目，或切换到全部项目。</p>
+            <p className="vl-usage-empty-inline">{t("sp.usage.selectProjectPrompt")}</p>
           )}
           {ledger.loading && (
             <div className="vl-usage-loading-box" role="status">
               <Loader2 size={16} className="spin" />
-              正在读取账本…
+              {t("sp.usage.loadingLedger")}
             </div>
           )}
           {ledger.error && (
             <div className="error-banner" role="alert">
-              无法读取账本。{ledger.error}
+              {t("sp.usage.loadLedgerError", { error: ledger.error })}
             </div>
           )}
           {activeTab === "overview" && stats && !projectMissing && (
@@ -124,7 +130,7 @@ export function UsageStatsView({
               <div className="vl-usage-metrics">
                 <div className="vl-usage-metric">
                   <div className="vl-usage-kpi-head">
-                    <span>累计 Tokens</span>
+                    <span>{t("sp.usage.totalTokens")}</span>
                     <Cpu size={14} />
                   </div>
                   <strong className="vl-usage-kpi-value">
@@ -132,32 +138,42 @@ export function UsageStatsView({
                   </strong>
                   <details className="vl-usage-source">
                     <summary>
-                      引擎上报 · {stats.totals.reportedTokenTurns}/{stats.totals.turns} 轮
+                      {t("sp.usage.engineReportedTurns", {
+                        reported: stats.totals.reportedTokenTurns,
+                        turns: stats.totals.turns,
+                      })}
                     </summary>
-                    <p>汇总当前范围内官方 CLI（ACP）与直连 API 返回的 Token 用量。</p>
+                    <p>{t("sp.usage.tokensSummaryDesc")}</p>
                     {stats.totals.reportedTokenTurns > 0 && (
                       <p>
-                        输入 {formatTokens(stats.totals.inputTokens)} · 输出{" "}
-                        {formatTokens(stats.totals.outputTokens)} · 缓存{" "}
-                        {formatTokens(stats.totals.cachedTokens)}
+                        {t("sp.usage.tokensBreakdown", {
+                          input: formatTokens(stats.totals.inputTokens),
+                          output: formatTokens(stats.totals.outputTokens),
+                          cached: formatTokens(stats.totals.cachedTokens),
+                        })}
                       </p>
                     )}
                   </details>
                 </div>
                 <div className="vl-usage-metric">
                   <div className="vl-usage-kpi-head">
-                    <span>执行轮次</span>
+                    <span>{t("sp.common.turns")}</span>
                     <Activity size={14} />
                   </div>
                   <strong className="vl-usage-kpi-value">{stats.totals.turns.toLocaleString()}</strong>
                   <details className="vl-usage-source">
                     <summary>
-                      对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络{" "}
-                      {stats.totals.loomTurns}
+                      {t("sp.usage.turnsSummary", {
+                        chat: stats.totals.chatTurns,
+                        schedule: stats.totals.scheduleRuns,
+                        loom: stats.totals.loomTurns,
+                      })}
                     </summary>
                     <p>
-                      每次执行在本地账本中计为一轮。本范围另有 {stats.localActivity.totalSessions} 个新会话、
-                      {stats.localActivity.assistantMessages} 条助理消息。
+                      {t("sp.usage.turnsDesc", {
+                        sessions: stats.localActivity.totalSessions,
+                        messages: stats.localActivity.assistantMessages,
+                      })}
                     </p>
                   </details>
                 </div>

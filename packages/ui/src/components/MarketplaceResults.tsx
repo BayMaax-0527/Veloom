@@ -1,7 +1,8 @@
+import { AlertCircle, Blocks, Loader2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Blocks, Loader2 } from "lucide-react";
 import type { MarketplacePluginItem, MarketplaceSourceStatus } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 export type LoadMarketplacePage = (
   sourceId: string,
@@ -43,6 +44,7 @@ export function MarketplaceResults({
   onLoad,
   card,
 }: Props) {
+  const { t } = useT();
   const [count, setCount] = useState(Math.max(PAGE_SIZE, initialCount));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -94,7 +96,7 @@ export function MarketplaceResults({
     setError("");
     try {
       const result = await onLoad(source.id, source.nextCursor, query || undefined);
-      if (!result.ok) throw new Error(result.error || "加载插件失败");
+      if (!result.ok) throw new Error(result.error || t("pc.results.loadFailed"));
       if (!mounted.current) return;
       const hadNewMatch = result.items.some(
         (item) => matches(item) && !items.some((old) => old.id === item.id)
@@ -105,7 +107,7 @@ export function MarketplaceResults({
         result.nextCursor &&
         seen.current.has(JSON.stringify([source.id, result.nextCursor]))
       ) {
-        setError("该来源返回了重复的分页位置。");
+        setError(t("pc.results.duplicateCursor"));
       }
     } catch (err) {
       seen.current.delete(key);
@@ -136,24 +138,25 @@ export function MarketplaceResults({
   ]);
 
   return (
-    <section aria-label={category || "搜索结果"} aria-busy={!ready || busy}>
+    <section aria-label={category || t("pc.common.searchResults")} aria-busy={!ready || busy}>
       {!category && (
         <h2 className="vl-mp-section-title">
-          搜索结果<span className="vl-mp-section-count">{items.length}</span>
+          {t("pc.common.searchResults")}
+          <span className="vl-mp-section-count">{items.length}</span>
         </h2>
       )}
       {items.length > 0 && <div className="vl-mp-grid">{items.slice(0, count).map(card)}</div>}
       {!items.length && ready && !busy && !error && !moreRemote && !failed && (
         <div className="vl-mp-empty">
           <Blocks size={20} />
-          <span>{query ? `找不到匹配「${query}」的插件` : "这个分类还没有插件"}</span>
+          <span>{query ? t("pc.results.noMatchQuery", { query }) : t("pc.results.emptyCategory")}</span>
         </div>
       )}
       <div ref={sentinel} className="vl-mp-scroll-sentinel" aria-live="polite">
         {failed ? null : !ready || busy ? (
           <span className="vl-mp-scroll-status">
             <Loader2 size={14} className="spin" />
-            正在加载插件…
+            {t("pc.results.loading")}
           </span>
         ) : error ? (
           <span className="vl-mp-scroll-status is-error">
@@ -161,7 +164,7 @@ export function MarketplaceResults({
             {error}
             {source && (
               <button type="button" className="vl-inline-link" onClick={() => void advance()}>
-                重试
+                {t("pc.common.retry")}
               </button>
             )}
           </span>
@@ -174,10 +177,12 @@ export function MarketplaceResults({
               void advance();
             }}
           >
-            加载更多
+            {t("connector.groups.loadMore")}
           </button>
         ) : (
-          items.length > 0 && <span className="vl-mp-scroll-end">已展示全部 {items.length} 个插件</span>
+          items.length > 0 && (
+            <span className="vl-mp-scroll-end">{t("pc.results.allShown", { count: items.length })}</span>
+          )
         )}
       </div>
     </section>

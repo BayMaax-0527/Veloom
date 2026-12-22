@@ -1,7 +1,9 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import type { CoreOptions, CoreSelection, LoomDomain, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { saveLoomiSelection } from "../app/SaveLoomiSelection.js";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { cleanConnectorLabel } from "./CoreSettingsSources.js";
@@ -12,10 +14,11 @@ import type { ReadReview } from "./LoomiScopePermissions.js";
 export type LoomiScopeRefresh = () => Promise<unknown>;
 
 export async function flushEditors() {
-  if (!(await saveBeforeLoomScopeChange())) throw new Error("还有编辑尚未保存，请先核对后重试。");
+  if (!(await saveBeforeLoomScopeChange())) throw new Error(translate("lc.scope.unsavedEditors"));
 }
 
 export function useLoomiChanges(onRefresh: LoomiScopeRefresh) {
+  const { t } = useT();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [outdated, setOutdated] = useState(false);
@@ -33,10 +36,10 @@ export function useLoomiChanges(onRefresh: LoomiScopeRefresh) {
         setOutdated(false);
       } catch {
         setOutdated(true);
-        setError("无法获取最新状态，请刷新后再操作。");
+        setError(t("lc.scope.refreshNeeded"));
       }
     } catch (e) {
-      setError(formatIpcError(e, "未能更新视野，请核对来源。"));
+      setError(formatIpcError(e, t("lc.scope.updateFailed")));
     } finally {
       setSaving(false);
       writing.current = false;
@@ -92,6 +95,7 @@ export function QuickReviewCard({
   onCancel: () => void;
   onConfirm: (domain?: LoomDomain) => void;
 }) {
+  const { t } = useT();
   const { review, options } = change;
   const [domain, setDomain] = useState<LoomDomain | undefined>(review?.domain);
   useEffect(() => {
@@ -99,17 +103,21 @@ export function QuickReviewCard({
   }, [review]);
 
   const describe = (id: string, model?: string) =>
-    [options.engines?.find((e) => e.id === id)?.label ?? id, model === "default" ? "默认模型" : model]
+    [
+      options.engines?.find((e) => e.id === id)?.label ?? id,
+      model === "default" ? t("lc.defaultModel") : model,
+    ]
       .filter(Boolean)
       .join(" · ");
   const modelText = [
     describe(options.provider, options.model),
     options.defaultReader
-      ? "初筛 " + describe(options.defaultReader.provider, options.defaultReader.model)
-      : options.lightProvider && "初筛 " + describe(options.lightProvider, options.lightModel),
+      ? t("lc.readerPrefix", { model: describe(options.defaultReader.provider, options.defaultReader.model) })
+      : options.lightProvider &&
+        t("lc.readerPrefix", { model: describe(options.lightProvider, options.lightModel) }),
   ]
     .filter(Boolean)
-    .join("，");
+    .join(t("lc.commaSep"));
 
   return (
     <div className={styles.reviewCard}>
@@ -119,12 +127,12 @@ export function QuickReviewCard({
           <p className={styles.reviewCopy}>{review.detail}</p>
           {domain && review.setDomain && (
             <div className={styles.reviewDomainRow}>
-              <span>归属范围</span>
-              <div className={styles.segmented} role="group" aria-label="归属">
+              <span>{t("lc.scope.domainScope")}</span>
+              <div className={styles.segmented} role="group" aria-label={t("lc.domainLabel")}>
                 {(
                   [
-                    { value: "work", label: "工作" },
-                    { value: "personal", label: "个人" },
+                    { value: "work", label: t("common.work") },
+                    { value: "personal", label: t("common.personal") },
                   ] as const
                 ).map((item) => (
                   <button
@@ -141,24 +149,24 @@ export function QuickReviewCard({
             </div>
           )}
           {!review.localOnly && modelText && (
-            <p className={styles.reviewMeta}>将由 {modelText} 按工作/个人分区整理。</p>
+            <p className={styles.reviewMeta}>{t("lc.scope.modelOrganizeHint", { models: modelText })}</p>
           )}
         </>
       )}
       {options.scopeIssue && (
-        <p className={styles.reviewCopy}>{options.scopeIssue}，确认后将移除失效授权。</p>
+        <p className={styles.reviewCopy}>{t("lc.scope.issueRemoveHint", { issue: options.scopeIssue })}</p>
       )}
       {stale && (
         <p role="alert" className={styles.reviewCopy}>
-          视野已变化，请取消后重新操作。
+          {t("lc.scope.staleCancel")}
         </p>
       )}
       <div className={styles.reviewActions}>
         <Button size="sm" variant="ghost" disabled={locked} onClick={onCancel}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button size="sm" variant="primary" disabled={locked || stale} onClick={() => onConfirm(domain)}>
-          {review ? "确认授权" : "确认移除失效授权"}
+          {review ? t("lc.confirmAuth") : t("lc.confirmRemoveStale")}
         </Button>
       </div>
     </div>

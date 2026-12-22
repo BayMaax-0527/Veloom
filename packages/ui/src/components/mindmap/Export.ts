@@ -1,3 +1,4 @@
+import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import {
   serializeMindMapToPlaybook,
   type MindMapDocument,
@@ -245,7 +246,7 @@ async function rasterizeSvg(svg: { w: number; h: number; xml: string }): Promise
     canvas.width = Math.max(1, Math.ceil(svg.w * scale));
     canvas.height = Math.max(1, Math.ceil(svg.h * scale));
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建 2D 渲染画布");
+    if (!ctx) throw new Error(t("ms.mm.export.noCanvas2d"));
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -257,7 +258,11 @@ async function rasterizeSvg(svg: { w: number; h: number; xml: string }): Promise
 
 function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("无法读取画布图像"))), type, quality);
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error(t("ms.mm.export.canvasBlobFailed")))),
+      type,
+      quality
+    );
   });
 }
 
@@ -327,14 +332,15 @@ export async function exportMindMapToFile(
   format: MindMapExportFormat,
   opts?: { projectRoot?: string | null; filePath?: string | null }
 ): Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }> {
-  const rootTitle = doc.nodes[doc.rootId]?.label || doc.title || "思维导图";
-  const safeBase = rootTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || "思维导图";
+  const defaultTitle = t("ms.mm.layout.mind");
+  const rootTitle = doc.nodes[doc.rootId]?.label || doc.title || defaultTitle;
+  const safeBase = rootTitle.replace(/[\\/:*?"<>|]/g, "_").slice(0, 60) || defaultTitle;
 
   if (format === "markdown") {
     const md = serializeMindMapToPlaybook(doc, undefined, true);
     return window.veloom.files.saveExportFile({
       defaultFileName: `${safeBase}.md`,
-      filters: [{ name: "Markdown 文档", extensions: ["md"] }],
+      filters: [{ name: t("ms.mm.export.filterMarkdown"), extensions: ["md"] }],
       textContent: md,
     });
   }
@@ -415,17 +421,17 @@ export async function exportMindMapToFile(
       .join("");
 
     const html =
-      `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<!doctype html><html lang="${getActiveLocale()}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${escapeXml(rootTitle)}</title>` +
       `<style>body{max-width:1200px;margin:32px auto;padding:0 24px;color:#18181b;font:15px/1.65 -apple-system,'PingFang SC',sans-serif}svg{display:block;width:100%;height:auto;border:1px solid #e4e4e7;border-radius:12px}details{margin-top:20px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#f7f7f7;padding:14px;border-radius:8px}a{color:#2563eb;overflow-wrap:anywhere}</style>` +
       `<main><h1>${escapeXml(rootTitle)}</h1>${svg.xml}` +
-      `<details><summary>完整节点大纲</summary><pre>${escapeXml(serializeMindMapToPlaybook(doc))}</pre></details>` +
-      (sources ? `<h2>引用来源</h2><ul>${sources}</ul>` : "") +
+      `<details><summary>${escapeXml(t("ms.mm.export.fullOutline"))}</summary><pre>${escapeXml(serializeMindMapToPlaybook(doc))}</pre></details>` +
+      (sources ? `<h2>${escapeXml(t("ms.mm.export.sources"))}</h2><ul>${sources}</ul>` : "") +
       `</main></html>`;
 
     return window.veloom.files.saveExportFile({
       defaultFileName: `${safeBase}.html`,
-      filters: [{ name: "HTML 网页", extensions: ["html"] }],
+      filters: [{ name: t("ms.mm.export.filterHtml"), extensions: ["html"] }],
       textContent: html,
     });
   }
@@ -436,7 +442,7 @@ export async function exportMindMapToFile(
     const bytes = new Uint8Array(await blob.arrayBuffer());
     return window.veloom.files.saveExportFile({
       defaultFileName: `${safeBase}.png`,
-      filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      filters: [{ name: t("ms.mm.export.filterPng"), extensions: ["png"] }],
       dataBase64: bytesToBase64(bytes),
     });
   }
@@ -446,7 +452,7 @@ export async function exportMindMapToFile(
   const pdfBytes = buildSinglePagePdfBytes(jpegBytes, canvas.width, canvas.height);
   return window.veloom.files.saveExportFile({
     defaultFileName: `${safeBase}.pdf`,
-    filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
+    filters: [{ name: t("ms.mm.export.filterPdf"), extensions: ["pdf"] }],
     dataBase64: bytesToBase64(pdfBytes),
   });
 }

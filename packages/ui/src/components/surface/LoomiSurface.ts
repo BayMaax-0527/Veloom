@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { loomiScope } from "./SurfaceReferences.js";
 import type { AgentController } from "../../app/UseProactiveAgent.js";
 import type { LiteDomain } from "@veloom/shared/LoomLite.js";
@@ -32,7 +33,7 @@ export function loomiSurface(
         (agent.focusedDomain && agent.focusedDomain !== domain) ||
         (draft.domain && draft.domain !== domain && (draft.text || draft.attachments.length))
       ) {
-        agent.setError("请先切回这条回复所属的范围，避免混用工作和个人内容。");
+        agent.setError(t("ms.surface.loomiDomainConflict"));
         return false;
       }
       agent.setMode("chat");

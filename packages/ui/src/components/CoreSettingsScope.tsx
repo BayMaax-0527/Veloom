@@ -7,6 +7,7 @@ import type {
   ReadingEngine,
   SourceOption,
 } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 
 export interface ScopeProps {
   form: CoreSelection;
@@ -258,15 +259,16 @@ export function DomainPicker({
   domain: LoomDomain;
   change(domain: LoomDomain): void;
 }) {
+  const { t } = useT();
   return (
     <select
       className="vl-settings-select lc-domain"
-      aria-label={label + "归属"}
+      aria-label={t("lt.scope.domainAria", { label })}
       value={domain}
       onChange={(e) => change(e.target.value === "personal" ? "personal" : "work")}
     >
-      <option value="work">工作</option>
-      <option value="personal">个人</option>
+      <option value="work">{t("lt.common.work")}</option>
+      <option value="personal">{t("lt.common.personal")}</option>
     </select>
   );
 }

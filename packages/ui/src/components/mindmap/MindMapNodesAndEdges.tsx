@@ -15,6 +15,7 @@ import {
   MINDMAP_MAX_TEXT_LENGTH,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import { branchColor, pathMidpoint } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
@@ -51,6 +52,7 @@ function MarkedLabel({ node }: { node: MindMapNode }) {
 }
 
 export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
+  const { t } = useT();
   const api = useContext(CanvasApiContext);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const { box } = data;
@@ -94,7 +96,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         <img
           className="mm-topic-image"
           src={api.resolveImageSrc(n.image)}
-          alt={n.imageName || "节点图片"}
+          alt={n.imageName || t("ms.mm.nodeImageAlt")}
           draggable={false}
         />
       )}
@@ -136,8 +138,11 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             if (fileRefs.length === 0) return null;
             const tip =
               fileRefs.length === 1
-                ? `打开参考资料：${fileRefs[0].target}`
-                : `已挂载 ${fileRefs.length} 份参考资料：${fileRefs.map((r) => r.label).join("、")}`;
+                ? t("ms.mm.openRefTooltip", { target: fileRefs[0].target })
+                : t("ms.mm.mountedRefsTooltip", {
+                    count: fileRefs.length,
+                    labels: fileRefs.map((r) => r.label).join(t("ms.common.listSep")),
+                  });
             return (
               <button
                 type="button"
@@ -158,7 +163,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           <button
             type="button"
             className="mm-topic-badge nodrag nopan"
-            title={`打开链接：${n.url}`}
+            title={t("ms.mm.openUrlTooltip", { url: n.url })}
             onClick={(e) => {
               e.stopPropagation();
               api.openUrl(n.url!);
@@ -174,7 +179,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         <button
           type="button"
           className={`mm-fold-btn dir-${foldDir} ${n.collapsed ? "folded" : ""} nodrag nopan`}
-          title={n.collapsed ? `展开 ${box.count} 个子节点` : "折叠子节点"}
+          title={n.collapsed ? t("ms.mm.expandChildren", { count: box.count }) : t("ms.mm.collapseChildren")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -190,7 +195,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
         <button
           type="button"
           className={`mm-note-trigger ${n.note ? "has-note" : ""} nodrag nopan`}
-          title={api.editing ? (n.note ? "编辑批注" : "添加批注") : "查看批注"}
+          title={api.editing ? (n.note ? t("ms.mm.editNote") : t("ms.mm.addNote")) : t("ms.mm.viewNote")}
           onPointerDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -211,12 +216,12 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
           onDoubleClick={(e) => e.stopPropagation()}
         >
           <div className="mm-note-pop-head">
-            <span>节点批注</span>
+            <span>{t("ms.mm.nodeNoteTitle")}</span>
             <button
               type="button"
               className="icon-btn-sm"
-              title="关闭批注"
-              aria-label="关闭批注"
+              title={t("ms.mm.closeNote")}
+              aria-label={t("ms.mm.closeNote")}
               onClick={api.closeNote}
             >
               <X size={12} />
@@ -226,7 +231,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
             className="mm-note-textarea"
             rows={4}
             maxLength={MINDMAP_MAX_NOTE_LENGTH}
-            placeholder="记录该节点的说明、依据或待办事项…"
+            placeholder={t("ms.mm.nodeNotePlaceholder")}
             value={n.note ?? ""}
             readOnly={!api.editing}
             autoFocus={api.editing}
@@ -252,7 +257,7 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
               {(n.note ?? "").length} / {MINDMAP_MAX_NOTE_LENGTH}
             </span>
             <button type="button" className="btn-primary mm-tool-btn" onClick={api.closeNote}>
-              完成
+              {t("ms.common.done")}
             </button>
           </div>
         </div>

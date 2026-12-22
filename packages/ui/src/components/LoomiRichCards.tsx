@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t as translate } from "@veloom/shared/I18n.js";
 import type {
   LiteArtifactView,
   LiteCardView,
@@ -24,6 +24,7 @@ import {
   Users,
 } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
@@ -80,9 +81,12 @@ export function formatEventSpan(startAt: number, endAt: number, allDay = false):
   if (allDay) {
     const inclusiveEnd = endAt > startAt && isLocalMidnight(endAt) ? endAt - 1 : Math.max(startAt, endAt);
     if (sameLocalDay(startAt, inclusiveEnd)) {
-      return `${dateOnlyFmt.format(startAt)} 全天`;
+      return translate("lc.rich.allDaySingle", { date: dateOnlyFmt.format(startAt) });
     }
-    return `${dateOnlyFmt.format(startAt)} – ${dateOnlyFmt.format(inclusiveEnd)} 全天`;
+    return translate("lc.rich.allDayRange", {
+      start: dateOnlyFmt.format(startAt),
+      end: dateOnlyFmt.format(inclusiveEnd),
+    });
   }
   if (!sameLocalDay(startAt, endAt)) {
     return `${timeRangeFmt.format(startAt)} – ${timeRangeFmt.format(endAt)}`;
@@ -106,11 +110,12 @@ async function copyText(text: string, okMsg: string) {
     await navigator.clipboard.writeText(text);
     pushFloatingToast(okMsg, { tone: "success" });
   } catch {
-    pushFloatingToast("复制失败，请手动选中复制", { tone: "error" });
+    pushFloatingToast(translate("lc.copyFailed"), { tone: "error" });
   }
 }
 
 export function TablePreview({ table, openFull }: { table: LiteTableView; openFull: () => void }) {
+  const { t } = useT();
   const previewRows = table.rows.slice(0, 4);
   const total = table.totalRows ?? table.rows.length;
   return (
@@ -139,9 +144,9 @@ export function TablePreview({ table, openFull }: { table: LiteTableView; openFu
       </table>
       {(total > previewRows.length || table.summary) && (
         <div className={styles.tableMore}>
-          <span>{table.summary || `已展示前 ${previewRows.length} 行，共 ${total} 行`}</span>
+          <span>{table.summary || t("lc.rich.tableShowing", { shown: previewRows.length, total })}</span>
           <button type="button" className={`${styles.btn} ${styles.btnXs}`} onClick={openFull}>
-            查看详情
+            {t("lc.viewDetails")}
             <ChevronRight size={12} />
           </button>
         </div>
@@ -159,6 +164,7 @@ export function LoomiDataTableCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
+  const { t } = useT();
   const total = table.totalRows ?? table.rows.length;
   const partial = total > table.rows.length;
   const openFull = () => openCard(agent, card, table.id);
@@ -174,7 +180,7 @@ export function LoomiDataTableCard({
           </button>
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${styles.tagSuccess}`}>
-              数据表 · {table.columns.length} 列 × {total} 行
+              {t("lc.rich.tableDims", { cols: table.columns.length, rows: total })}
             </span>
             {table.sourceLabel && <span>{table.sourceLabel}</span>}
           </div>
@@ -189,16 +195,16 @@ export function LoomiDataTableCard({
             type="button"
             className={styles.btn}
             disabled={partial}
-            title={partial ? "仅载入部分行，无法复制全表" : undefined}
-            onClick={() => void copyText(tableToMarkdown(table), "已复制 Markdown 表格")}
+            title={partial ? t("lc.rich.partialCopyTip") : undefined}
+            onClick={() => void copyText(tableToMarkdown(table), t("lc.rich.copiedMdTable"))}
           >
             <Copy size={12} />
-            复制表格
+            {t("lc.rich.copyTable")}
           </button>
         </div>
         <div className={styles.footRight}>
           <button type="button" className={`${styles.btn} ${styles.btnSoft}`} onClick={openFull}>
-            {partial ? "在右栏查看已载入行" : "在右栏打开完整表格"}
+            {partial ? t("lc.rich.openPartialRows") : t("lc.rich.openFullTable")}
             <ChevronRight size={13} />
           </button>
         </div>
@@ -231,13 +237,18 @@ export async function exportEventAsIcs(
     });
     if (res.canceled) return false;
     if (!res.ok) {
-      pushFloatingToast(res.error || "导出 .ics 失败", { tone: "error" });
+      pushFloatingToast(res.error || translate("lc.exportIcsFailed"), { tone: "error" });
       return false;
     }
-    pushFloatingToast(`已导出日程文件：${res.fileName || res.path || "schedule.ics"}`, { tone: "success" });
+    pushFloatingToast(
+      translate("lc.rich.exportedIcs", { name: res.fileName || res.path || "schedule.ics" }),
+      { tone: "success" }
+    );
     return true;
   } catch (err) {
-    pushFloatingToast(err instanceof Error ? err.message : "导出 .ics 失败", { tone: "error" });
+    pushFloatingToast(err instanceof Error ? err.message : translate("lc.exportIcsFailed"), {
+      tone: "error",
+    });
     return false;
   }
 }
@@ -251,6 +262,7 @@ export function LoomiEventCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
+  const { t } = useT();
   const [exportingIcs, setExportingIcs] = useState(false);
   const openDetail = () => agent.focus({ workId: card.workId, cardId: card.id, productId: event.id });
   return (
@@ -266,13 +278,14 @@ export function LoomiEventCard({
           <div className={styles.metaRow}>
             {event.conflict ? (
               <span className={`${styles.tag} ${styles.tagWarn}`}>
-                <span className={styles.statusDot} />与 1 项日程冲突
+                <span className={styles.statusDot} />
+                {t("lc.rich.conflictOne")}
               </span>
             ) : (
-              <span className={styles.tag}>忙闲待核实</span>
+              <span className={styles.tag}>{t("lc.rich.busyUnverified")}</span>
             )}
             {event.sourceLabel && <span>{event.sourceLabel}</span>}
-            {event.organizer && <span>{event.organizer} 发起</span>}
+            {event.organizer && <span>{t("lc.rich.organizer", { name: event.organizer })}</span>}
           </div>
         </div>
       </div>
@@ -292,8 +305,12 @@ export function LoomiEventCard({
             <div className={styles.calRow}>
               <Users size={13} />
               <span>
-                {event.attendees.slice(0, 3).join("、")}
-                {event.attendees.length > 3 ? ` 等 ${event.attendees.length} 人` : ""}
+                {event.attendees.length > 3
+                  ? t("lc.rich.attendeesMore", {
+                      names: event.attendees.slice(0, 3).join(t("lc.listSep")),
+                      count: event.attendees.length,
+                    })
+                  : event.attendees.join(t("lc.listSep"))}
               </span>
             </div>
           )}
@@ -302,11 +319,18 @@ export function LoomiEventCard({
           <div className={styles.riskBar} role="note">
             <AlertTriangle size={13} />
             <span>
-              与「{event.conflict.title}」
-              {event.conflict.overlapMinutes ? `重叠 ${event.conflict.overlapMinutes} 分钟` : "时段重叠"}
-              {event.conflict.suggestedSlot
-                ? `；建议改至 ${clockOnlyFmt.format(event.conflict.suggestedSlot.startAt)}–${clockOnlyFmt.format(event.conflict.suggestedSlot.endAt)}`
-                : ""}
+              {t("lc.rich.conflictDetail", {
+                title: event.conflict.title,
+                overlap: event.conflict.overlapMinutes
+                  ? t("lc.rich.overlapMins", { mins: event.conflict.overlapMinutes })
+                  : t("lc.rich.overlapSlot"),
+                suggested: event.conflict.suggestedSlot
+                  ? t("lc.rich.suggestSlot", {
+                      start: clockOnlyFmt.format(event.conflict.suggestedSlot.startAt),
+                      end: clockOnlyFmt.format(event.conflict.suggestedSlot.endAt),
+                    })
+                  : "",
+              })}
             </span>
           </div>
         )}
@@ -325,7 +349,7 @@ export function LoomiEventCard({
             }}
           >
             <Download size={12} />
-            {exportingIcs ? "导出中…" : "导出 .ics"}
+            {exportingIcs ? t("lc.rich.exporting") : t("lc.rich.exportIcs")}
           </button>
           {event.conflict?.suggestedSlot && (
             <button
@@ -336,18 +360,21 @@ export function LoomiEventCard({
                 if (!slot) return;
                 agent.setMode("chat");
                 agent.edit(agent.chatKey, {
-                  text: `请帮我把「${event.title}」提议改期到 ${formatEventSpan(slot.startAt, slot.endAt)}`,
+                  text: t("lc.rich.reschedulePrompt", {
+                    title: event.title,
+                    span: formatEventSpan(slot.startAt, slot.endAt),
+                  }),
                 });
                 document.getElementById("agent-input")?.focus();
               }}
             >
-              提议改期
+              {t("lc.rich.proposeReschedule")}
             </button>
           )}
         </div>
         <div className={styles.footRight}>
           <button type="button" className={`${styles.btn} ${styles.btnSoft}`} onClick={openDetail}>
-            查看忙闲与详情
+            {t("lc.rich.viewAvailability")}
             <ChevronRight size={13} />
           </button>
         </div>
@@ -365,13 +392,18 @@ export function LoomiArtifactCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
+  const { t } = useT();
   const openArtifact = () => agent.focus({ workId: card.workId, cardId: card.id, productId: artifact.id });
   const isMap = artifact.kind === "mindmap";
   const isHtml = artifact.kind === "html";
   const iconTone = isMap ? styles.toneMap : isHtml ? styles.toneHtml : styles.toneDoc;
   const Icon = isMap ? GitBranch : isHtml ? Code2 : FileText;
   const kindLabel = artifactLabel(artifact);
-  const openLabel = isMap ? "查看导图" : isHtml && artifact.content ? "展开预览" : "在右栏阅读";
+  const openLabel = isMap
+    ? t("lc.rich.viewMindmap")
+    : isHtml && artifact.content
+      ? t("lc.rich.expandPreview")
+      : t("lc.rich.readInRight");
 
   return (
     <section className={styles.card} aria-label={artifact.title}>
@@ -390,7 +422,7 @@ export function LoomiArtifactCard({
             {isHtml && artifact.content && (
               <span className={`${styles.tag} ${styles.tagSuccess}`}>
                 <span className={styles.statusDot} />
-                CSP 沙箱隔离
+                {t("lc.rich.cspSandbox")}
               </span>
             )}
             {artifact.meta && <span>{artifact.meta}</span>}
@@ -404,7 +436,9 @@ export function LoomiArtifactCard({
               {artifact.branches.slice(0, 4).map((b, idx) => (
                 <div key={idx} className={styles.mapBranch}>
                   <span>{b.title}</span>
-                  {typeof b.count === "number" && <small>{b.count} 节点</small>}
+                  {typeof b.count === "number" && (
+                    <small>{t("lc.rich.nodesCount", { count: b.count })}</small>
+                  )}
                 </div>
               ))}
             </div>
@@ -412,7 +446,7 @@ export function LoomiArtifactCard({
             <div className={styles.htmlStage}>
               <div className={styles.htmlChrome}>
                 <span>{artifact.filePath?.split(/[\\/]/).at(-1) || "interactive-view.html"}</span>
-                <span>安全沙箱</span>
+                <span>{t("lc.rich.safeSandbox")}</span>
               </div>
               {artifact.summary && <div className={styles.htmlPreviewBody}>{artifact.summary}</div>}
             </div>
@@ -430,12 +464,12 @@ export function LoomiArtifactCard({
               onClick={() =>
                 void copyText(
                   artifact.content || artifact.summary || artifact.title,
-                  isHtml ? "已复制源码" : "已复制摘要"
+                  isHtml ? t("lc.rich.copiedSource") : t("lc.rich.copiedSummary")
                 )
               }
             >
               <Copy size={12} />
-              {isHtml ? "复制源码" : isMap ? "复制大纲" : "复制摘要"}
+              {isHtml ? t("lc.rich.copySource") : isMap ? t("lc.rich.copyOutline") : t("lc.rich.copySummary")}
             </button>
           )}
         </div>
@@ -459,13 +493,14 @@ export function LoomiConfirmCard({
   card: LiteCardView;
   agent: AgentController;
 }) {
+  const { t } = useT();
   const status = card.facets.execution ? undefined : confirm.status;
   const statusTag =
     status === "confirmed"
-      ? { label: "已确认", cls: styles.tagSuccess }
+      ? { label: t("lc.rich.confirmed"), cls: styles.tagSuccess }
       : status === "declined"
-        ? { label: "已暂缓", cls: "" }
-        : { label: "待审阅", cls: styles.tagAccent };
+        ? { label: t("lc.rich.deferred"), cls: "" }
+        : { label: t("lc.rich.pendingReview"), cls: styles.tagAccent };
 
   return (
     <section className={styles.card} aria-label={confirm.title}>
@@ -497,10 +532,10 @@ export function LoomiConfirmCard({
         </div>
       ) : null}
       <div className={styles.foot}>
-        <div className={styles.footLeft}>执行状态以操作回执为准</div>
+        <div className={styles.footLeft}>{t("lc.rich.receiptTruth")}</div>
         <div className={styles.footRight}>
           <button type="button" className={styles.btn} onClick={() => openCard(agent, card)}>
-            查看影响与审阅
+            {t("lc.rich.viewImpactReview")}
             <ChevronRight size={13} />
           </button>
         </div>
@@ -518,10 +553,11 @@ export function LoomiMemoryCard({
   facts: LiteFactView[];
   agent: AgentController;
 }) {
+  const { t } = useT();
   const [editingId, setEditingId] = useState<string>();
   const shown = facts.slice(0, 3);
   return (
-    <section className={styles.card} aria-label="记忆与事实">
+    <section className={styles.card} aria-label={t("lc.rich.memoryFacts")}>
       <div className={styles.head}>
         <span className={`${styles.icon} ${styles.toneMemory}`}>
           <Lightbulb size={15} />
@@ -532,10 +568,14 @@ export function LoomiMemoryCard({
             className={styles.titleBtn}
             onClick={() => openCard(agent, card, undefined, true)}
           >
-            <span className={styles.title}>{card.title || `已记下的相关事实 · ${facts.length} 条`}</span>
+            <span className={styles.title}>
+              {card.title || t("lc.rich.savedFactsTitle", { count: facts.length })}
+            </span>
           </button>
           <div className={styles.metaRow}>
-            <span className={`${styles.tag} ${styles.tagTeal}`}>记忆与事实 · {facts.length} 条</span>
+            <span className={`${styles.tag} ${styles.tagTeal}`}>
+              {t("lc.rich.memoryFactsCount", { count: facts.length })}
+            </span>
           </div>
         </div>
       </div>
@@ -551,7 +591,7 @@ export function LoomiMemoryCard({
                     <div className={styles.factText}>{fact.text}</div>
                     <div className={styles.factMeta}>
                       <span>
-                        {workDateFormatter.format(fact.validFrom)} 起生效
+                        {t("lc.rich.effectiveFrom", { date: workDateFormatter.format(fact.validFrom) })}
                         {fact.citations[0]?.title ? ` · ${fact.citations[0].title}` : ""}
                       </span>
                       {!fact.recordedUntil && (
@@ -561,7 +601,7 @@ export function LoomiMemoryCard({
                           disabled={!!agent.pending}
                           onClick={() => setEditingId(fact.id)}
                         >
-                          更正
+                          {t("lc.rich.correct")}
                         </button>
                       )}
                     </div>
@@ -574,7 +614,7 @@ export function LoomiMemoryCard({
       )}
       <div className={styles.foot}>
         <div className={styles.footLeft}>
-          <span className={styles.footHint}>更正后会保留修订版本，可随时撤销</span>
+          <span className={styles.footHint}>{t("lc.rich.correctionHint")}</span>
         </div>
         <div className={styles.footRight}>
           <button
@@ -582,7 +622,7 @@ export function LoomiMemoryCard({
             className={`${styles.btn} ${styles.btnSoft}`}
             onClick={() => openCard(agent, card, undefined, true)}
           >
-            查看记忆与依据
+            {t("lc.rich.viewMemoryBasis")}
             <ChevronRight size={13} />
           </button>
         </div>

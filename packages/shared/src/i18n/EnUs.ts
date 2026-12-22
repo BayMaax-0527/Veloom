@@ -4,9 +4,20 @@ import { EN_ONBOARDING } from "./en/Onboarding.js";
 import { EN_CHAT } from "./en/Chat.js";
 import { EN_SETTINGS } from "./en/Settings.js";
 import { EN_LOOMI } from "./en/Loomi.js";
-import { EN_SPACE } from "./en/Space.js";
-import { EN_SCHEDULES } from "./en/Schedules.js";
 import { EN_PLUGINS } from "./en/Plugins.js";
+import { EN_APP_HOOKS } from "./en/AppHooks.js";
+import { EN_CHAT_MESSAGING } from "./en/ChatMessaging.js";
+import { EN_CHAT_CONTROLS } from "./en/ChatControls.js";
+import { EN_SETTINGS_CORE } from "./en/SettingsCore.js";
+import { EN_SETTINGS_PROVIDERS } from "./en/SettingsProviders.js";
+import { EN_PLUGINS_CONNECTORS } from "./en/PluginsConnectors.js";
+import { EN_LOOMI_CORE } from "./en/LoomiCore.js";
+import { EN_LOOMI_TODO } from "./en/LoomiTodo.js";
+import { EN_DELIVERY_RIGHT } from "./en/DeliveryRight.js";
+import { EN_SPACE } from "./en/Space.js";
+import { EN_MARKDOWN_RICH } from "./en/MarkdownRich.js";
+import { EN_MINDMAP_SURFACE_CHARTS } from "./en/MindmapSurfaceCharts.js";
+import { EN_SCHEDULES } from "./en/Schedules.js";
 
 type ExtractPlaceholders<S extends string> = S extends `${string}{${infer Param}}${infer Rest}`
   ? Param | ExtractPlaceholders<Rest>
@@ -29,9 +40,20 @@ export const EN_US_MESSAGES = {
   ...EN_CHAT,
   ...EN_SETTINGS,
   ...EN_LOOMI,
-  ...EN_SPACE,
-  ...EN_SCHEDULES,
   ...EN_PLUGINS,
+  ...EN_APP_HOOKS,
+  ...EN_CHAT_MESSAGING,
+  ...EN_CHAT_CONTROLS,
+  ...EN_SETTINGS_CORE,
+  ...EN_SETTINGS_PROVIDERS,
+  ...EN_PLUGINS_CONNECTORS,
+  ...EN_LOOMI_CORE,
+  ...EN_LOOMI_TODO,
+  ...EN_DELIVERY_RIGHT,
+  ...EN_SPACE,
+  ...EN_MARKDOWN_RICH,
+  ...EN_MINDMAP_SURFACE_CHARTS,
+  ...EN_SCHEDULES,
 } as const;
 
 type VerifyNoExtraEnUsKeys =

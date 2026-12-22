@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { type AgentController, type AgentFilter, unfinished } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
@@ -121,6 +122,7 @@ function DeliveryAlertRow({
   label: string;
   onReload: () => void;
 }) {
+  const { t } = useT();
   const core = useVeloomClient().loom2.core;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -134,7 +136,7 @@ function DeliveryAlertRow({
       else if (canRevoke(receipt.status)) await core.deliveryRevoke(receipt.ticket);
       onReload();
     } catch (e) {
-      setErr(formatIpcError(e, "操作未完成，请稍后刷新核对"));
+      setErr(formatIpcError(e, t("lc.mat.actionIncomplete")));
     } finally {
       setBusy(false);
     }
@@ -145,22 +147,22 @@ function DeliveryAlertRow({
       <div className={styles.deliveryTitle}>
         <strong>{label}</strong>
         <small>
-          {receipt.status === "accepted" ? "已受理，待核验" : statuses[receipt.status]} ·{" "}
+          {receipt.status === "accepted" ? t("lc.mat.acceptedVerify") : statuses[receipt.status]} ·{" "}
           {time(receipt.status === "authorized" ? receipt.notBefore : receipt.updatedAt)}
-          {receipt.pendingSubject ? ` · 仅当「${receipt.pendingSubject}」届时未交才发送` : ""}
+          {receipt.pendingSubject ? t("lc.mat.onlyIfPending", { subject: receipt.pendingSubject }) : ""}
         </small>
         {err && <small role="alert">{err}</small>}
       </div>
       {receipt.readback === "manual" ? (
-        <small>请在原服务核对结果</small>
+        <small>{t("lc.mat.verifyManual")}</small>
       ) : (
         needsAttention(receipt) && (
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act()}>
             {canVerify(receipt.status)
-              ? "核对结果"
+              ? t("lc.mat.verifyResult")
               : receipt.status === "attempting"
-                ? "尝试撤销"
-                : "撤销预约"}
+                ? t("lc.mat.tryRevoke")
+                : t("lc.mat.cancelSchedule")}
           </Button>
         )
       )}
@@ -193,6 +195,7 @@ export function LoomiMattersPanel({
   onOpenTerminal,
   onOpenGlobalSearch,
 }: LoomiMattersPanelProps) {
+  const { t } = useT();
   const { view, filter, setFilter, pending, run } = agent;
   const { records, reload } = useDeliveryHistory(active ? refreshSignal : -1, agent.refresh);
   const allItems = collectLoomiMatters(view);
@@ -229,21 +232,21 @@ export function LoomiMattersPanel({
         (item) => item.id === r.item.proposal && item.revision === r.item.revision
       );
     if (p && c) return "bodyText" in p ? p.recipient || productName(c, p) : productName(c, p);
-    return r.kind === "draft" ? "预约/外发回信" : "文件修订回执";
+    return r.kind === "draft" ? t("lc.mat.receiptDraft") : t("lc.mat.receiptFile");
   }
 
   const hasTools = Boolean(onOpenFiles || onOpenCatalog || onOpenChanges || onOpenTerminal);
 
   return (
     <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
-      <div className={styles.filterBar} role="toolbar" aria-label="事项筛选">
+      <div className={styles.filterBar} role="toolbar" aria-label={t("lc.mat.filterAria")}>
         <div className={styles.filters}>
           {(
             [
-              ["all", "全部", counts.all],
-              ["owner_todo", "待办", counts.owner_todo],
-              ["deliverables", "草稿与方案", counts.deliverables],
-              ["advice", "建议", counts.advice],
+              ["all", t("palette.scopeAll"), counts.all],
+              ["owner_todo", t("nav.todo"), counts.owner_todo],
+              ["deliverables", t("lc.mat.deliverablesFilter"), counts.deliverables],
+              ["advice", t("lc.advice"), counts.advice],
             ] as const
           ).map(([id, label, num]) => (
             <button
@@ -262,8 +265,8 @@ export function LoomiMattersPanel({
           <button
             type="button"
             className={styles.toolSearchBtn}
-            title="打开全局全文搜索 (⌘⇧F)"
-            aria-label="全文搜索"
+            title={t("lc.mat.globalSearchTip")}
+            aria-label={t("lc.mat.fullTextSearch")}
             onClick={onOpenGlobalSearch}
           >
             <Search size={13} />
@@ -273,7 +276,7 @@ export function LoomiMattersPanel({
 
       <div className={styles.scroll}>
         {attentionReceipts.length > 0 && (
-          <section className={styles.deliveryBox} aria-label="待执行与待核对动作">
+          <section className={styles.deliveryBox} aria-label={t("lc.mat.attentionAria")}>
             {attentionReceipts.map((r) => (
               <DeliveryAlertRow key={r.ticket} receipt={r} label={receiptLabel(r)} onReload={reload} />
             ))}
@@ -281,26 +284,24 @@ export function LoomiMattersPanel({
         )}
 
         {!view ? (
-          <div className={styles.emptyState}>正在读取事项…</div>
+          <div className={styles.emptyState}>{t("lc.mat.loading")}</div>
         ) : filtered.length === 0 ? (
           <div className={styles.emptyState}>
             <strong>
               {activeFilter === "owner_todo"
-                ? "当前没有未完成的待办"
+                ? t("lc.mat.emptyTodo")
                 : activeFilter === "deliverables"
-                  ? "当前没有待确认的草稿或文件方案"
+                  ? t("lc.mat.emptyDeliverables")
                   : activeFilter === "advice"
-                    ? "当前没有待拍板的建议"
-                    : "当前没有需要你处理的事项"}
+                    ? t("lc.mat.emptyAdvice")
+                    : t("lc.mat.emptyAll")}
             </strong>
-            <span>
-              {loomiName} 自己的后台跟进不会打扰这里，有需要你拍板的草稿、方案或待办时会自动生成事项卡。
-            </span>
+            <span>{t("lc.mat.emptyDesc", { loomiName })}</span>
           </div>
         ) : (
           filtered.map((item) => {
             const { work, card, deliverables, isTodo, hasAdvice } = item;
-            const title = card?.title || work?.title || "未命名事项";
+            const title = card?.title || work?.title || t("lc.mat.untitled");
             const due =
               card?.dueLabel || work?.dueLabel || (work?.dueAt ? workDateFormatter.format(work.dueAt) : "");
             const domain = card?.domain ?? work?.domain ?? "work";
@@ -363,8 +364,8 @@ export function LoomiMattersPanel({
                     <button
                       type="button"
                       className={styles.checkBtn}
-                      aria-label={`完成 ${title}`}
-                      title="标记完成"
+                      aria-label={t("lc.completeItem", { title })}
+                      title={t("lc.markDone")}
                       disabled={Boolean(pending)}
                       onClick={() =>
                         void run({
@@ -405,38 +406,40 @@ export function LoomiMattersPanel({
                       {isTodo && (
                         <span className={styles.tag} data-kind={inProgress ? "warn" : "todo"}>
                           <span className={styles.statusDot} />
-                          {inProgress ? "进行中" : "待办"}
+                          {inProgress ? t("lc.inProgress") : t("nav.todo")}
                         </span>
                       )}
                       {firstEvent && (
                         <span className={styles.tag} data-kind={firstEvent.conflict ? "warn" : "plan"}>
                           <span className={styles.statusDot} />
-                          {firstEvent.conflict ? "日程冲突" : "日程"}
+                          {firstEvent.conflict ? t("lc.eventConflict") : t("lc.schedule")}
                         </span>
                       )}
                       {tableCount > 0 && (
                         <span className={styles.tag} data-kind="plan">
-                          数据表{firstTable ? ` · ${firstTable.totalRows ?? firstTable.rows.length} 行` : ""}
+                          {firstTable
+                            ? t("lc.tableRows", { count: firstTable.totalRows ?? firstTable.rows.length })
+                            : t("lc.mat.dataTable")}
                         </span>
                       )}
                       {draftCount > 0 && (
                         <span className={styles.tag} data-kind="draft">
-                          草稿{draftCount > 1 ? ` ${draftCount}` : ""}
+                          {`${t("lc.draft")}${draftCount > 1 ? ` ${draftCount}` : ""}`}
                         </span>
                       )}
                       {planCount > 0 && (
                         <span className={styles.tag} data-kind="plan">
-                          方案{planCount > 1 ? ` ${planCount}` : ""}
+                          {`${t("lc.plan")}${planCount > 1 ? ` ${planCount}` : ""}`}
                         </span>
                       )}
                       {hasAdvice && (
                         <span className={styles.tag} data-kind="advice">
-                          {optionCount > 0 ? `${optionCount} 选 1` : "建议"}
+                          {optionCount > 0 ? t("lc.chooseOneOf", { count: optionCount }) : t("lc.advice")}
                         </span>
                       )}
-                      {domain === "personal" && <span>个人</span>}
+                      {domain === "personal" && <span>{t("common.personal")}</span>}
                       {due && <time>{due}</time>}
-                      {work?.muted && <BellOff size={12} aria-label="已静音" />}
+                      {work?.muted && <BellOff size={12} aria-label={t("lc.mat.mutedAria")} />}
                       <Risk compact risk={risk} />
                     </span>
                   </button>
@@ -482,7 +485,7 @@ export function LoomiMattersPanel({
 
         {settledReceipts.length > 0 && (
           <details className={styles.historyFold}>
-            <summary>最近交付回执 ({settledReceipts.length})</summary>
+            <summary>{t("lc.mat.recentReceipts", { count: settledReceipts.length })}</summary>
             <div className={styles.historyList}>
               {settledReceipts.map((r) => (
                 <div key={r.ticket} className={styles.historyItem}>
@@ -498,29 +501,29 @@ export function LoomiMattersPanel({
       </div>
 
       {hasTools && (
-        <section className={styles.toolsFooter} aria-label="本地空间工具">
+        <section className={styles.toolsFooter} aria-label={t("lc.mat.toolsAria")}>
           <div className={styles.toolsRow}>
             {onOpenFiles && (
               <button type="button" className={styles.toolChip} onClick={onOpenFiles}>
                 <FolderOpen size={13} />
-                <span>本地文件</span>
+                <span>{t("lc.mat.localFiles")}</span>
               </button>
             )}
             {onOpenCatalog && (
               <button type="button" className={styles.toolChip} onClick={onOpenCatalog}>
                 <Layers size={13} />
-                <span>内容索引</span>
+                <span>{t("lc.mat.contentCatalog")}</span>
               </button>
             )}
             {onOpenChanges && (
               <button type="button" className={styles.toolChip} onClick={onOpenChanges}>
                 <FileDiff size={13} />
-                <span>变更</span>
+                <span>{t("lc.mat.changes")}</span>
                 {pendingDraftsCount > 0 && (
                   <span
                     className={styles.toolDot}
                     role="status"
-                    aria-label={`${pendingDraftsCount} 条待审草稿`}
+                    aria-label={t("lc.mat.pendingDraftsAria", { count: pendingDraftsCount })}
                   />
                 )}
               </button>
@@ -528,7 +531,7 @@ export function LoomiMattersPanel({
             {onOpenTerminal && (
               <button type="button" className={styles.toolChip} onClick={onOpenTerminal}>
                 <Terminal size={13} />
-                <span>终端</span>
+                <span>{t("lc.mat.terminal")}</span>
               </button>
             )}
           </div>

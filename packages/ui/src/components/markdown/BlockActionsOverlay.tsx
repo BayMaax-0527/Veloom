@@ -48,6 +48,7 @@ import {
   Repeat2,
   Trash2,
 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { blockAnchor } from "./RichFormatting.js";
 import {
   CascadingSubmenuPortal,
@@ -59,18 +60,18 @@ const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 const LIST_TAGS = ["bullet", "number", "check"] as const;
 
 const CONVERT_OPTIONS = [
-  { id: "paragraph", label: "正文", icon: AlignLeft },
-  { id: "h1", label: "标题 1", icon: Heading },
-  { id: "h2", label: "标题 2", icon: Heading },
-  { id: "h3", label: "标题 3", icon: Heading },
-  { id: "h4", label: "标题 4", icon: Heading },
-  { id: "h5", label: "标题 5", icon: Heading },
-  { id: "h6", label: "标题 6", icon: Heading },
-  { id: "bullet", label: "无序列表", icon: List },
-  { id: "number", label: "有序列表", icon: ListOrdered },
-  { id: "check", label: "任务列表", icon: CheckSquare },
-  { id: "quote", label: "引用", icon: Quote },
-  { id: "code", label: "代码块", icon: Code2 },
+  { id: "paragraph", labelKey: "mr.block.paragraph", icon: AlignLeft },
+  { id: "h1", labelKey: "mr.block.h1", icon: Heading },
+  { id: "h2", labelKey: "mr.block.h2", icon: Heading },
+  { id: "h3", labelKey: "mr.block.h3", icon: Heading },
+  { id: "h4", labelKey: "mr.block.h4", icon: Heading },
+  { id: "h5", labelKey: "mr.block.h5", icon: Heading },
+  { id: "h6", labelKey: "mr.block.h6", icon: Heading },
+  { id: "bullet", labelKey: "mr.block.bulletList", icon: List },
+  { id: "number", labelKey: "mr.block.numberList", icon: ListOrdered },
+  { id: "check", labelKey: "mr.block.checkList", icon: CheckSquare },
+  { id: "quote", labelKey: "mr.block.quote", icon: Quote },
+  { id: "code", labelKey: "mr.block.codeBlock", icon: Code2 },
 ] as const;
 
 interface SelectedBlockInfo {
@@ -118,6 +119,7 @@ function convertBlockNode(node: LexicalNode, targetFormat: string): void {
 }
 
 export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (anchor: string) => void }) {
+  const { t } = useT();
   const editor = useCellValue(rootEditor$);
   const wrapper = useCellValue(contentEditableWrapperElement$);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
@@ -355,8 +357,8 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
             ref={handleBtnRef}
             type="button"
             className={`vl-block-handle-btn ${selected ? "active" : ""}`}
-            title="段落块操作（Alt+Shift+F10）"
-            aria-label="段落块操作"
+            title={t("mr.blockAction.handleTitle")}
+            aria-label={t("mr.blockAction.handleAria")}
             aria-haspopup="menu"
             aria-expanded={Boolean(selected)}
             onMouseDown={(e) => e.preventDefault()}
@@ -395,7 +397,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
                   }}
                 >
                   <Repeat2 size={13} />
-                  <span style={{ flex: 1 }}>转换为</span>
+                  <span style={{ flex: 1 }}>{t("mr.blockAction.turnInto")}</span>
                   <ChevronRight size={12} />
                 </button>
                 <CascadingSubmenuPortal
@@ -403,7 +405,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
                   anchorEl={convertTriggerRef.current}
                   parentEl={blockMenuRef.current}
                   groupId={menuGroupId}
-                  ariaLabel="转换段落格式"
+                  ariaLabel={t("mr.blockAction.turnIntoAria")}
                   zIndex={1260}
                   onMouseEnter={convertSubmenu.cancelClose}
                   onMouseLeave={convertSubmenu.scheduleClose}
@@ -422,7 +424,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
                         }}
                       >
                         <IconComp size={13} />
-                        <span>{opt.label}</span>
+                        <span>{t(opt.labelKey)}</span>
                       </button>
                     );
                   })}
@@ -438,7 +440,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
               onClick={() => executeAction("below")}
             >
               <Plus size={13} />
-              <span>在下方插入段落</span>
+              <span>{t("mr.blockAction.insertBelow")}</span>
             </button>
             <button
               type="button"
@@ -449,7 +451,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
               onClick={() => executeAction("up")}
             >
               <ArrowUp size={13} />
-              <span>向上移动</span>
+              <span>{t("mr.blockAction.moveUp")}</span>
             </button>
             <button
               type="button"
@@ -460,7 +462,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
               onClick={() => executeAction("down")}
             >
               <ArrowDown size={13} />
-              <span>向下移动</span>
+              <span>{t("mr.blockAction.moveDown")}</span>
             </button>
             {onCopyBlockLink && (
               <button
@@ -470,7 +472,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
                 onClick={() => executeAction("copy-link")}
               >
                 <Link2 size={13} />
-                <span>复制段落链接</span>
+                <span>{t("mr.blockAction.copyLink")}</span>
               </button>
             )}
             <div className="vl-rich-menu-sep" />
@@ -481,7 +483,7 @@ export function BlockActionsOverlay({ onCopyBlockLink }: { onCopyBlockLink?: (an
               onClick={() => executeAction("delete")}
             >
               <Trash2 size={13} />
-              <span>删除此块</span>
+              <span>{t("mr.blockAction.deleteBlock")}</span>
             </button>
           </div>,
           document.body

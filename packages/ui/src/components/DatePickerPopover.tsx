@@ -1,6 +1,8 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 export interface DatePickerPopoverProps {
   value: string;
@@ -12,8 +14,29 @@ export interface DatePickerPopoverProps {
   className?: string;
 }
 
-const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"] as const;
-const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const WEEKDAY_KEYS = [
+  "sk.dateSun",
+  "sk.dateMon",
+  "sk.dateTue",
+  "sk.dateWed",
+  "sk.dateThu",
+  "sk.dateFri",
+  "sk.dateSat",
+] as const satisfies readonly I18nKey[];
+const MONTH_KEYS = [
+  "sk.month1",
+  "sk.month2",
+  "sk.month3",
+  "sk.month4",
+  "sk.month5",
+  "sk.month6",
+  "sk.month7",
+  "sk.month8",
+  "sk.month9",
+  "sk.month10",
+  "sk.month11",
+  "sk.month12",
+] as const satisfies readonly I18nKey[];
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -82,11 +105,14 @@ export function DatePickerPopover({
   value,
   onChange,
   disabled = false,
-  ariaLabel = "选择日期",
-  placeholder = "年 / 月 / 日",
+  ariaLabel,
+  placeholder,
   required = false,
   className = "",
 }: DatePickerPopoverProps) {
+  const { t } = useT();
+  const resolvedAriaLabel = ariaLabel ?? t("sk.dateSelect");
+  const resolvedPlaceholder = placeholder ?? t("sk.datePlaceholder");
   const today = useMemo(() => todayParts(), []);
   const parsed = useMemo(() => parseIsoDate(value), [value]);
 
@@ -175,7 +201,9 @@ export function DatePickerPopover({
   };
 
   const cells = useMemo(() => buildCalendarGrid(viewYear, viewMonth), [viewYear, viewMonth]);
-  const displayLabel = parsed ? `${parsed.year}/${pad2(parsed.month + 1)}/${pad2(parsed.day)}` : placeholder;
+  const displayLabel = parsed
+    ? `${parsed.year}/${pad2(parsed.month + 1)}/${pad2(parsed.day)}`
+    : resolvedPlaceholder;
 
   return (
     <>
@@ -183,7 +211,7 @@ export function DatePickerPopover({
         ref={triggerRef}
         type="button"
         disabled={disabled}
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         className={`vl-picker-trigger vl-date-trigger${parsed ? "" : " is-placeholder"}${className ? ` ${className}` : ""}`}
@@ -199,7 +227,7 @@ export function DatePickerPopover({
             ref={popoverRef}
             className="vl-picker-popover vl-date-popover"
             role="dialog"
-            aria-label={ariaLabel}
+            aria-label={resolvedAriaLabel}
             style={{ left: pos.left, top: pos.top }}
           >
             <div className="vl-date-head">
@@ -209,14 +237,18 @@ export function DatePickerPopover({
                 aria-expanded={pickingMonth}
                 onClick={() => setPickingMonth((v) => !v)}
               >
-                <span>{pickingMonth ? `${viewYear} 年` : `${viewYear} 年 ${viewMonth + 1} 月`}</span>
+                <span>
+                  {pickingMonth
+                    ? t("sk.dateYear", { year: viewYear })
+                    : t("sk.dateYearMonth", { year: viewYear, month: t(MONTH_KEYS[viewMonth]) })}
+                </span>
                 <ChevronDown size={13} className="vl-date-month-chevron" aria-hidden="true" />
               </button>
               <div className="vl-date-nav-group">
                 <button
                   type="button"
                   className="vl-date-nav-btn"
-                  aria-label={pickingMonth ? "上一年" : "上个月"}
+                  aria-label={pickingMonth ? t("sk.datePrevYear") : t("sk.datePrevMonth")}
                   onClick={() => (pickingMonth ? setViewYear((y) => y - 1) : shiftMonth(-1))}
                 >
                   <ChevronLeft size={14} />
@@ -224,7 +256,7 @@ export function DatePickerPopover({
                 <button
                   type="button"
                   className="vl-date-nav-btn"
-                  aria-label={pickingMonth ? "下一年" : "下个月"}
+                  aria-label={pickingMonth ? t("sk.dateNextYear") : t("sk.dateNextMonth")}
                   onClick={() => (pickingMonth ? setViewYear((y) => y + 1) : shiftMonth(1))}
                 >
                   <ChevronRight size={14} />
@@ -234,13 +266,12 @@ export function DatePickerPopover({
 
             {pickingMonth ? (
               <div className="vl-date-months-grid">
-                {MONTHS.map((m) => {
-                  const idx = m - 1;
+                {MONTH_KEYS.map((monthKey, idx) => {
                   const isSelected = parsed?.year === viewYear && parsed?.month === idx;
                   const isCurrent = today.year === viewYear && today.month === idx;
                   return (
                     <button
-                      key={m}
+                      key={monthKey}
                       type="button"
                       className={`vl-date-month-cell${isSelected ? " is-selected" : isCurrent ? " is-current" : ""}`}
                       onClick={() => {
@@ -248,7 +279,7 @@ export function DatePickerPopover({
                         setPickingMonth(false);
                       }}
                     >
-                      {m} 月
+                      {t(monthKey)}
                     </button>
                   );
                 })}
@@ -256,9 +287,9 @@ export function DatePickerPopover({
             ) : (
               <>
                 <div className="vl-date-weekdays" aria-hidden="true">
-                  {WEEKDAYS.map((day) => (
-                    <span key={day} className="vl-date-weekday">
-                      {day}
+                  {WEEKDAY_KEYS.map((dayKey) => (
+                    <span key={dayKey} className="vl-date-weekday">
+                      {t(dayKey)}
                     </span>
                   ))}
                 </div>
@@ -297,7 +328,7 @@ export function DatePickerPopover({
                     setOpen(false);
                   }}
                 >
-                  清除
+                  {t("sk.dateClear")}
                 </button>
               )}
               <button
@@ -308,7 +339,7 @@ export function DatePickerPopover({
                   setOpen(false);
                 }}
               >
-                今天
+                {t("sk.dateToday")}
               </button>
             </div>
           </div>,

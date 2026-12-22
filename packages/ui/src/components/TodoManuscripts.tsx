@@ -1,4 +1,5 @@
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -49,14 +50,14 @@ type View = Pick<
 >;
 type Open = TodoReviewHubViewProps["onOpenLoomDoc"];
 type Reading = { task: Task; catalog: LoomCatalog; p: CoreProposal; open: Open };
-const labels = {
-  draft: "草稿",
-  document: "文稿",
-  plan: "方案",
-  patch: "修改预览",
-  decision: "待决定",
-  todo: "待办",
-};
+const KIND_LABEL_KEYS = {
+  draft: "lt.manuscripts.kindDraft",
+  document: "lt.manuscripts.kindDocument",
+  plan: "lt.manuscripts.kindPlan",
+  patch: "lt.manuscripts.kindPatch",
+  decision: "lt.manuscripts.kindDecision",
+  todo: "lt.manuscripts.kindTodo",
+} as const;
 
 export function manuscripts(task: Task) {
   const items = task.proposals.filter(
@@ -81,11 +82,12 @@ function Tabs({
   active: string;
   select(id: string): void;
 }) {
+  const { t } = useT();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   if (items.length < 2) return null;
   return (
     <div className="vl-capsule-seg lc-manuscripts">
-      <div className="vl-capsule-seg-track" role="tablist" aria-label="待审内容">
+      <div className="vl-capsule-seg-track" role="tablist" aria-label={t("lt.manuscripts.tabsAria")}>
         {items.map((item, index) => {
           const current = item.id === active;
           const single = items.filter((i) => i.kind === item.kind).length === 1;
@@ -122,9 +124,13 @@ function Tabs({
                 buttons.current.get(id)?.focus();
               }}
             >
-              <span>{single && item.kind === "plan" ? labels.plan : item.title}</span>
+              <span>{single && item.kind === "plan" ? t(KIND_LABEL_KEYS.plan) : item.title}</span>
               {item.state === "changed" && (
-                <AlertTriangle size={13} className="lc-warn" aria-label="依据已变" />
+                <AlertTriangle
+                  size={13}
+                  className="lc-warn"
+                  aria-label={t("lt.manuscripts.evidenceChanged")}
+                />
               )}
             </button>
           );
@@ -136,6 +142,7 @@ function Tabs({
 
 type ProofSelection = { doc: CoreDocument; evidence: EvidenceView };
 function Proof({ task, p, catalog, open, inspect }: Reading & { inspect(selection: ProofSelection): void }) {
+  const { t } = useT();
   const doc = task.context;
   const citations = catalog.citations(p.documentRefs, doc.domain);
   // Fact IDs can collide across independent source projections. Read the passage
@@ -158,14 +165,15 @@ function Proof({ task, p, catalog, open, inspect }: Reading & { inspect(selectio
           <button key={key} type="button" className="lc-citation" onClick={() => open(memory.id, key)}>
             <BookOpen size={15} />
             <span>
-              <b>{masked ? "敏感文档" : memory.title}</b> · 第 {number} 段
+              <b>{masked ? t("lt.common.sensitiveDoc") : memory.title}</b> ·{" "}
+              {t("lt.common.paragraphNum", { number })}
             </span>
             <ArrowRight size={14} />
           </button>
         );
       })}
       {!!p.documentRefs?.some((ref) => !catalog.lookup(ref, doc.domain)) && (
-        <p className="lc-warn">部分引用已变化，请重新核对。</p>
+        <p className="lc-warn">{t("lt.manuscripts.partialCitationsChanged")}</p>
       )}
       {sharedPassages(evidence.map((item) => item.evidence)).map(({ first: e }) => (
         <button
@@ -183,12 +191,12 @@ function Proof({ task, p, catalog, open, inspect }: Reading & { inspect(selectio
 }
 
 type Pane = "proof" | "history" | "feedback" | "mask";
-const paneTitle = {
-  proof: "查看依据",
-  history: "版本与修改记录",
-  feedback: "反馈记录",
-  mask: "预览遮盖建议",
-};
+const PANE_TITLE_KEYS = {
+  proof: "lt.common.viewEvidence",
+  history: "lt.manuscripts.paneHistory",
+  feedback: "lt.manuscripts.paneFeedback",
+  mask: "lt.common.previewRedaction",
+} as const;
 
 function ReviewTools({
   task,
@@ -205,6 +213,7 @@ function ReviewTools({
   map: boolean;
   toggleMap(): void;
 }) {
+  const { t } = useT();
   const [pane, setPane] = useState<Pane>();
   const [source, inspect] = useState<ProofSelection>();
   const [togglingTodo, setTogglingTodo] = useState(false);
@@ -254,13 +263,13 @@ function ReviewTools({
     const items: FileMenuItem[] = [];
     if (p.why || p.refs.length || p.documentRefs?.length)
       items.push({
-        label: "查看依据",
+        label: t("lt.common.viewEvidence"),
         icon: <BookOpen size={15} />,
         run: () => setPane("proof"),
       });
     if (correct)
       items.push({
-        label: "纠正事实",
+        label: t("lt.manuscripts.correctFacts"),
         icon: <SpellCheck size={15} />,
         disabled,
         run: () => {
@@ -270,20 +279,23 @@ function ReviewTools({
       });
     if (history)
       items.push({
-        label: p.state === "changed" || p.state === "pending" ? "重新准备" : "修改记录",
+        label:
+          p.state === "changed" || p.state === "pending"
+            ? t("lt.manuscripts.reprepare")
+            : t("lt.manuscripts.editHistory"),
         icon: <History size={15} />,
         disabled,
         run: () => setPane("history"),
       });
     items.push({
-      label: "反馈记录",
+      label: t("lt.manuscripts.paneFeedback"),
       icon: <MessageSquare size={15} />,
       disabled,
       run: () => setPane("feedback"),
     });
     if (download)
       items.push(null, {
-        label: "导出 Markdown",
+        label: t("lt.manuscripts.exportMd"),
         icon: <Download size={15} />,
         run: download,
         disabled: noExport,
@@ -291,7 +303,7 @@ function ReviewTools({
     return (
       <FileMenuButton
         className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-        label="更多操作"
+        label={t("lt.common.moreActions")}
         items={items}
       />
     );
@@ -301,7 +313,11 @@ function ReviewTools({
       {controls.editing ? (
         <>
           <small role="status">
-            {controls.saving ? "保存中" : controls.dirty ? "有未保存的更改" : "已保存"}
+            {controls.saving
+              ? t("lt.common.saving")
+              : controls.dirty
+                ? t("lt.manuscripts.unsavedChanges")
+                : t("lt.common.saved")}
           </small>
           {mask && (
             <button
@@ -310,7 +326,7 @@ function ReviewTools({
               disabled={disabled}
               onClick={() => setPane("mask")}
             >
-              遮盖建议
+              {t("lt.manuscripts.redactionAdvice")}
             </button>
           )}
           {controls.edit && (
@@ -321,7 +337,7 @@ function ReviewTools({
               onClick={controls.edit}
             >
               <Check size={15} />
-              完成编辑
+              {t("lt.manuscripts.finishEdit")}
             </button>
           )}
         </>
@@ -331,18 +347,18 @@ function ReviewTools({
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral"
-              aria-label={map ? "查看正文" : "查看方案导图"}
+              aria-label={map ? t("lt.manuscripts.viewBodyAria") : t("lt.manuscripts.viewMapAria")}
               onClick={toggleMap}
             >
               {map ? <FileText size={15} /> : <Network size={15} />}
-              {map ? "正文" : "导图"}
+              {map ? t("lt.manuscripts.bodyTab") : t("lt.manuscripts.mapTab")}
             </button>
           )}
           {controls.edit && (
             <button
               type="button"
-              aria-label="编辑正文"
-              title="编辑正文"
+              aria-label={t("lt.manuscripts.editBody")}
+              title={t("lt.manuscripts.editBody")}
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               disabled={blocked}
               onClick={controls.edit}
@@ -365,7 +381,7 @@ function ReviewTools({
                 void (async () => {
                   try {
                     const client = tryGetVeloomClient();
-                    if (!client) throw new Error("无法连接本地服务");
+                    if (!client) throw new Error(t("lt.manuscripts.localServiceUnavailable"));
                     const openState = isOpenStatus(task.item.status);
                     if (openState) {
                       await client.loom2.completeActionManually(GLOBAL_LOOM_ID, task.item.actionId);
@@ -374,7 +390,7 @@ function ReviewTools({
                     }
                     await onRefresh();
                   } catch (err) {
-                    toast.error(formatIpcError(err, "更新待办状态失败"));
+                    toast.error(formatIpcError(err, t("lt.manuscripts.updateStatusFailed")));
                   } finally {
                     setTogglingTodo(false);
                   }
@@ -382,7 +398,11 @@ function ReviewTools({
               }}
             >
               <Check size={15} />
-              {togglingTodo ? "更新中…" : isOpenStatus(task.item.status) ? "我已处理" : "重新打开"}
+              {togglingTodo
+                ? t("lt.manuscripts.updating")
+                : isOpenStatus(task.item.status)
+                  ? t("lt.manuscripts.iHandledIt")
+                  : t("lt.common.reopen")}
             </button>
           )}
           {catalog.canMakeReport(doc, p) && (
@@ -422,11 +442,11 @@ function ReviewTools({
               aria-describedby={undefined}
             >
               <div className="lc-bar lc-modal-head">
-                <Dialog.Title className="vl-dialog-title">{paneTitle[pane]}</Dialog.Title>
+                <Dialog.Title className="vl-dialog-title">{t(PANE_TITLE_KEYS[pane])}</Dialog.Title>
                 <Dialog.Close asChild>
                   <button
                     type="button"
-                    aria-label="关闭"
+                    aria-label={t("lt.common.close")}
                     className="vl-settings-close"
                     disabled={controls.busy}
                   >
@@ -446,9 +466,9 @@ function ReviewTools({
                   <>
                     <div className="lc-alert">
                       <span>
-                        <b>请核对外发范围</b> · {redactionSummary(mask.locations)}
+                        <b>{t("lt.common.checkOutboundScope")}</b> · {redactionSummary(mask.locations)}
                         <br />
-                        遮盖后仍需检查其他敏感内容，原稿保留在历史中。
+                        {t("lt.manuscripts.maskWarning")}
                       </span>
                     </div>
                     <div className="lc-diff">{mask.masked}</div>
@@ -461,7 +481,7 @@ function ReviewTools({
                         setPane(undefined);
                       }}
                     >
-                      采用遮盖建议
+                      {t("lt.common.applyRedaction")}
                     </button>
                   </>
                 )}
@@ -488,6 +508,7 @@ export function TodoManuscripts({
   open: Open;
   hold(id: string | null): void;
 }) {
+  const { t } = useT();
   const { catalog } = view;
   const task = catalog?.tasks.get(id);
   const items = task ? manuscripts(task) : [];
@@ -521,10 +542,10 @@ export function TodoManuscripts({
   if (!selected)
     return (
       <div className="lv2-page lc lc-center">
-        <p role="status">{view.loadError || "这条待办已更新或结束，原建议已撤下。"}</p>
+        <p role="status">{view.loadError || t("lt.manuscripts.withdrawn")}</p>
         {view.loadError && (
           <button type="button" className="vl-modal-pill-btn" onClick={() => void view.onRefresh()}>
-            重新读取
+            {t("lt.manuscripts.reload")}
           </button>
         )}
       </div>
@@ -567,7 +588,7 @@ export function TodoManuscripts({
           );
           return (
             <>
-              <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+              <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("lt.common.todoActions")}>
                 <div className="vl-catalog-start" ref={tabs}>
                   {!controls.editing && <Tabs items={items} active={p.id} select={choose} />}
                 </div>
@@ -593,30 +614,32 @@ export function TodoManuscripts({
                     {[doc.group, doc.period].filter(Boolean).join(" · ")}
                     {due && (
                       <span className={late ? "lc-warn" : ""}>
-                        {late ? "已逾期" : "截止"} {due}
+                        {late ? t("lt.common.overdue") : t("lt.common.due")} {due}
                       </span>
                     )}
                   </div>
                   {p.state === "changed" && (
                     <div role="alert" className="lc-alert">
-                      依据已变化，旧稿请勿使用。
+                      {t("lt.manuscripts.staleDraftAlert")}
                     </div>
                   )}
                   {!p.risk && (warnings.size || catalog.privateTask(task)) ? (
                     <div role="alert" className="lc-alert">
                       <AlertTriangle size={16} />
-                      <b>可能含敏感信息，请核对外发范围</b>
+                      <b>{t("lt.common.maybeSensitiveCheck")}</b>
                       {[...warnings].join(" ")}
                     </div>
                   ) : null}
                   {conflict.map((link, index) => (
                     <div className="lc-alert" key={index}>
-                      依据有冲突 · {link.why}
+                      {t("lt.manuscripts.conflictEvidence", { why: link.why })}
                     </div>
                   ))}
                   <div className="lc-task-author">
-                    {p.edited ? "本人已修改" : "AI " + labels[p.kind]}
-                    {p.kind === "draft" && !p.targetRef && " · 尚未发送"}
+                    {p.edited
+                      ? t("lt.common.userEdited")
+                      : t("lt.manuscripts.aiKind", { kind: t(KIND_LABEL_KEYS[p.kind]) })}
+                    {p.kind === "draft" && !p.targetRef && ` · ${t("lt.manuscripts.unsent")}`}
                   </div>
                   {controls.content}
                 </div>

@@ -20,6 +20,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import type { MindMapDocument, MindMapNode } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import { MINDMAP_HIGHLIGHTS, MINDMAP_INK_COLORS, type MindMapGeometry } from "./Layout.js";
 import { FollowToolbarOverlay } from "./MindMapOverlays.js";
 import type { FollowSubmenuKind } from "./MindMapTypes.js";
@@ -77,13 +78,14 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
     onRemoveImage,
   } = props;
 
+  const { t } = useT();
   const isMultiSelected = selected.length > 1;
 
   const renderColorMenu = () => (
     <div className="mm-menu-pop mm-follow-pop">
-      {MINDMAP_INK_COLORS.map(([label, hex]) => (
+      {MINDMAP_INK_COLORS.map(([labelKey, hex]) => (
         <button
-          key={label}
+          key={labelKey}
           type="button"
           className="mm-menu-item"
           onClick={() => {
@@ -92,7 +94,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           }}
         >
           {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
-          <span>{label}</span>
+          <span>{t(labelKey)}</span>
         </button>
       ))}
     </div>
@@ -100,9 +102,9 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
 
   const renderHighlightMenu = () => (
     <div className="mm-menu-pop mm-follow-pop">
-      {MINDMAP_HIGHLIGHTS.map(([label, hex]) => (
+      {MINDMAP_HIGHLIGHTS.map(([labelKey, hex]) => (
         <button
-          key={label}
+          key={labelKey}
           type="button"
           className="mm-menu-item"
           onClick={() => {
@@ -111,7 +113,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           }}
         >
           {hex ? <span className="mm-swatch" style={{ background: hex }} /> : <Slash size={12} />}
-          <span>{label}</span>
+          <span>{t(labelKey)}</span>
         </button>
       ))}
     </div>
@@ -122,8 +124,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
       <button
         type="button"
         className={`mm-follow-btn mm-follow-ai-icon${inlineRewriteActive ? " active" : ""}`}
-        title="AI 改写所选节点"
-        aria-label="AI 改写所选节点"
+        title={t("ms.mm.aiRewriteSelected")}
+        aria-label={t("ms.mm.aiRewriteSelected")}
         onClick={onToggleInlineRewrite}
       >
         <Sparkles size={14} />
@@ -132,8 +134,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
         <button
           type="button"
           className="mm-follow-btn"
-          title="以所选分支及其中图片、附件为提示词自由创作（PPT / 文档 / HTML 等）"
-          aria-label="以此创作"
+          title={t("ms.mm.createFromSelectionTitle")}
+          aria-label={t("ms.mm.createFromMap")}
           onClick={onCreateFromSelection}
         >
           <Wand2 size={14} />
@@ -143,12 +145,12 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
 
       {isMultiSelected ? (
         <>
-          <span className="mm-follow-count">{selected.length} 个节点</span>
+          <span className="mm-follow-count">{t("ms.mm.nodeCount", { count: selected.length })}</span>
           <button
             type="button"
             className="mm-follow-btn"
-            title="为所选节点添加外框"
-            aria-label="添加外框"
+            title={t("ms.mm.addFrameForSelectedTitle")}
+            aria-label={t("ms.mm.addFrame")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onAddFrameForSelected();
@@ -160,8 +162,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             <button
               type="button"
               className={`mm-follow-btn${followSubmenu === "color" ? " active" : ""}`}
-              title="节点文字颜色"
-              aria-label="节点文字颜色"
+              title={t("ms.mm.nodeTextColor")}
+              aria-label={t("ms.mm.nodeTextColor")}
               onClick={() => onSetFollowSubmenu((m) => (m === "color" ? null : "color"))}
             >
               <Palette size={14} />
@@ -172,8 +174,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             <button
               type="button"
               className={`mm-follow-btn${followSubmenu === "highlight" ? " active" : ""}`}
-              title="节点文字高亮"
-              aria-label="节点文字高亮"
+              title={t("ms.mm.nodeTextHighlight")}
+              aria-label={t("ms.mm.nodeTextHighlight")}
               onClick={() => onSetFollowSubmenu((m) => (m === "highlight" ? null : "highlight"))}
             >
               <Highlighter size={14} />
@@ -185,8 +187,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             type="button"
             className="mm-follow-btn"
             disabled={selected.includes(doc.rootId)}
-            title="删除所选节点"
-            aria-label="删除所选节点"
+            title={t("ms.mm.deleteSelectedNodes")}
+            aria-label={t("ms.mm.deleteSelectedNodes")}
             onClick={onRemoveSelectedNodes}
           >
             <Trash2 size={14} />
@@ -197,8 +199,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="添加子主题 (Tab)"
-            aria-label="添加子主题"
+            title={t("ms.mm.addChildTitle")}
+            aria-label={t("ms.mm.addChild")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onAddNode(false);
@@ -210,8 +212,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             type="button"
             className="mm-follow-btn"
             disabled={!primaryNode?.parentId}
-            title="添加同级主题 (Enter)"
-            aria-label="添加同级主题"
+            title={t("ms.mm.addSiblingTitle")}
+            aria-label={t("ms.mm.addSibling")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onAddNode(true);
@@ -226,8 +228,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             <button
               type="button"
               className={`mm-follow-btn${followSubmenu === "color" ? " active" : ""}`}
-              title="文字颜色"
-              aria-label="文字颜色"
+              title={t("ms.mm.textColor")}
+              aria-label={t("ms.mm.textColor")}
               onClick={() => onSetFollowSubmenu((m) => (m === "color" ? null : "color"))}
             >
               <Palette size={14} />
@@ -239,8 +241,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             <button
               type="button"
               className={`mm-follow-btn${followSubmenu === "highlight" ? " active" : ""}`}
-              title="高亮底色"
-              aria-label="高亮底色"
+              title={t("ms.mm.highlightBg")}
+              aria-label={t("ms.mm.highlightBg")}
               onClick={() => onSetFollowSubmenu((m) => (m === "highlight" ? null : "highlight"))}
             >
               <Highlighter size={14} />
@@ -253,8 +255,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="插入网页链接"
-            aria-label="插入网页链接"
+            title={t("ms.mm.insertWebLink")}
+            aria-label={t("ms.mm.insertWebLink")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onOpenLinkDialog("url");
@@ -265,8 +267,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="挂载附件 / 参考文件"
-            aria-label="挂载附件"
+            title={t("ms.mm.attachRefFileTitle")}
+            aria-label={t("ms.mm.attachRefFile")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onOpenLinkDialog("filePath");
@@ -277,8 +279,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="插入节点图片"
-            aria-label="插入节点图片"
+            title={t("ms.mm.insertNodeImage")}
+            aria-label={t("ms.mm.insertNodeImage")}
             onClick={() => {
               if (!primaryNode) return;
               onSetFollowSubmenu(null);
@@ -293,8 +295,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="跨节点连接线"
-            aria-label="跨节点连接线"
+            title={t("ms.mm.crossLink")}
+            aria-label={t("ms.mm.crossLink")}
             onClick={(e) => {
               if (!primaryNode) return;
               onSetFollowSubmenu(null);
@@ -306,8 +308,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           <button
             type="button"
             className="mm-follow-btn"
-            title="外框分组"
-            aria-label="外框分组"
+            title={t("ms.mm.frameGroup")}
+            aria-label={t("ms.mm.frameGroup")}
             onClick={() => {
               onSetFollowSubmenu(null);
               onStartFrameMode();
@@ -320,8 +322,8 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
             <button
               type="button"
               className={`mm-follow-btn${followSubmenu === "more" ? " active" : ""}`}
-              title="更多节点操作"
-              aria-label="更多节点操作"
+              title={t("ms.mm.moreNodeActions")}
+              aria-label={t("ms.mm.moreNodeActions")}
               onClick={() => onSetFollowSubmenu((m) => (m === "more" ? null : "more"))}
             >
               <Ellipsis size={14} />
@@ -337,7 +339,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
                   }}
                 >
                   <Pencil size={13} />
-                  <span>编辑文字</span>
+                  <span>{t("ms.mm.editText")}</span>
                 </button>
                 <button
                   type="button"
@@ -348,7 +350,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
                   }}
                 >
                   <MessageSquareText size={13} />
-                  <span>{primaryNode.note ? "编辑批注" : "添加批注"}</span>
+                  <span>{primaryNode.note ? t("ms.mm.editNote") : t("ms.mm.addNote")}</span>
                 </button>
                 {primaryNode.url && (
                   <button
@@ -360,7 +362,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
                     }}
                   >
                     <Unlink size={13} />
-                    <span>移除网页链接</span>
+                    <span>{t("ms.mm.removeWebLink")}</span>
                   </button>
                 )}
                 {primaryNode.image && (
@@ -373,7 +375,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
                     }}
                   >
                     <ImageOff size={13} />
-                    <span>移除节点图片</span>
+                    <span>{t("ms.mm.removeNodeImage")}</span>
                   </button>
                 )}
                 {primaryNode.parentId && (
@@ -388,7 +390,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
                       }}
                     >
                       <Trash2 size={13} />
-                      <span>删除节点</span>
+                      <span>{t("ms.mm.deleteNode")}</span>
                     </button>
                   </>
                 )}

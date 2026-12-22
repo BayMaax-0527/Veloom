@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   OfficialCliUsageProbe,
@@ -8,10 +9,30 @@ import type {
 import { getVeloomClient } from "../services/VeloomClient.js";
 
 export const RANGE_OPTIONS: ReadonlyArray<{ id: UsageRange; label: string }> = [
-  { id: "today", label: "今日" },
-  { id: "7d", label: "近 7 天" },
-  { id: "30d", label: "近 30 天" },
-  { id: "all", label: "全部" },
+  {
+    id: "today",
+    get label() {
+      return t("cm.usage.rangeToday");
+    },
+  },
+  {
+    id: "7d",
+    get label() {
+      return t("cm.panorama.recent7Days");
+    },
+  },
+  {
+    id: "30d",
+    get label() {
+      return t("cm.usage.range30d");
+    },
+  },
+  {
+    id: "all",
+    get label() {
+      return t("cm.common.all");
+    },
+  },
 ];
 
 export function formatTokens(n: number) {
@@ -22,7 +43,7 @@ export function formatTokens(n: number) {
 
 export function formatReportedTokens(n: number, group?: { turns: number; reportedTokenTurns: number }) {
   if (!group?.turns) return "—";
-  return group.reportedTokenTurns > 0 ? formatTokens(n) : "未上报";
+  return group.reportedTokenTurns > 0 ? formatTokens(n) : t("cm.usage.notReported");
 }
 
 export function formatCosts(costs: Record<string, number>) {
@@ -77,7 +98,7 @@ export function useUsageLedger(range: UsageRange, projectId: string | null, enab
         if (current) setReceipt({ key, stats });
       },
       (error) => {
-        if (current) setReceipt({ key, error: errorMessage(error) || "读取失败" });
+        if (current) setReceipt({ key, error: errorMessage(error) || t("cm.usage.readFailed") });
       }
     );
     return () => {
@@ -128,6 +149,6 @@ export async function refreshOfficialClis() {
     const probes = await getVeloomClient().usage.probeOfficialClis();
     setCliStatus({ probes, pending: false, error: null });
   } catch (error) {
-    setCliStatus({ ...cliStatus, pending: false, error: errorMessage(error) || "探测失败" });
+    setCliStatus({ ...cliStatus, pending: false, error: errorMessage(error) || t("cm.usage.probeFailed") });
   }
 }

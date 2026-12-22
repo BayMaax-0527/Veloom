@@ -14,6 +14,8 @@ import {
 import type React from "react";
 import { useMemo, useState } from "react";
 import type { ProviderInfo } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
+import { describeInstalledPluginScope } from "./LoomiScopeAddDrawer.js";
 import {
   buildInstalledPluginGroups,
   categorySortIndex,
@@ -22,7 +24,6 @@ import {
 } from "./PluginPresentation.js";
 import { type InstalledPluginEntry, PluginAvatar } from "./PluginsSidebar.js";
 import { ActionMenu } from "./PluginsWorkbenchHelpers.js";
-import { describeInstalledPluginScope } from "./LoomiScopeAddDrawer.js";
 
 export interface PluginsInstalledGroupViewProps {
   navCapsule?: React.ReactNode;
@@ -55,10 +56,12 @@ export function PluginsInstalledGroupView({
   onOpenCliModal,
   runAction,
 }: PluginsInstalledGroupViewProps) {
+  const { t, locale } = useT();
   const [search, setSearch] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
   const group = useMemo(() => {
+    void locale;
     const groups = buildInstalledPluginGroups(installedEntries, providers);
     return (
       groups.find((g) => g.id === groupId) ?? {
@@ -71,7 +74,7 @@ export function PluginsInstalledGroupView({
         needsActionCount: 0,
       }
     );
-  }, [groupId, installedEntries, providers]);
+  }, [groupId, installedEntries, providers, locale]);
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -85,6 +88,7 @@ export function PluginsInstalledGroupView({
   }, [group.entries, search]);
 
   const sections = useMemo(() => {
+    void locale;
     if (search.trim() || filteredEntries.length < 6) return null;
     const byCategory = new Map<string, InstalledPluginEntry[]>();
     for (const entry of filteredEntries) {
@@ -97,7 +101,7 @@ export function PluginsInstalledGroupView({
     return Array.from(byCategory.entries())
       .sort(([a], [b]) => categorySortIndex(a) - categorySortIndex(b))
       .map(([title, items]) => ({ title, items }));
-  }, [filteredEntries, search]);
+  }, [filteredEntries, search, locale]);
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -145,13 +149,13 @@ export function PluginsInstalledGroupView({
               </span>
             )}
             {!scopeMeta.isMemoryInternal && scopeMeta.canEnterLoomiScope && !needsConfig && !needsLogin && (
-              <span className="vl-mp-scope-tag" title="在 Loomi 视野中核对只读能力和账号，授权后才能读取。">
-                Loomi 来源候选
+              <span className="vl-mp-scope-tag" title={t("pc.installed.loomiScopeTip")}>
+                {t("pc.installed.loomiCandidate")}
               </span>
             )}
-            {!entry.enabled && <span className="vl-mp-scope-tag">已停用</span>}
-            {needsLogin && <span className="vl-mp-scope-tag is-warn">待登录</span>}
-            {needsConfig && <span className="vl-mp-scope-tag is-warn">待配置</span>}
+            {!entry.enabled && <span className="vl-mp-scope-tag">{t("common.disabled")}</span>}
+            {needsLogin && <span className="vl-mp-scope-tag is-warn">{t("pc.installed.needsLogin")}</span>}
+            {needsConfig && <span className="vl-mp-scope-tag is-warn">{t("pc.installed.needsConfig")}</span>}
           </div>
           <p className="vl-mp-card-desc">{entry.shortDescription || entry.sourceName}</p>
         </div>
@@ -160,8 +164,8 @@ export function PluginsInstalledGroupView({
           <button
             type="button"
             className="vl-mp-card-icon-btn installed"
-            title="查看详情与配置"
-            aria-label={`查看 ${entry.displayName} 详情`}
+            title={t("pc.installed.viewDetail")}
+            aria-label={t("pc.card.viewDetailAria", { name: entry.displayName })}
             onClick={() => onOpenDetail(entry)}
           >
             <MoreHorizontal size={16} />
@@ -173,13 +177,19 @@ export function PluginsInstalledGroupView({
 
   return (
     <>
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label={`已安装 · ${group.label}`}>
+      <div
+        className="vl-catalog-toolbar"
+        role="toolbar"
+        aria-label={t("pc.installed.toolbarAria", { label: group.label })}
+      >
         <div className="vl-catalog-start">
           {navCapsule ?? (
             <h1 tabIndex={-1} className="vl-capsule-pill vl-capsule-identity">
               {group.kind === "common" ? <Blocks size={15} /> : <Terminal size={15} />}
               <span className="vl-capsule-title">{group.label}</span>
-              <span className="vl-capsule-count">{group.entries.length} 个</span>
+              <span className="vl-capsule-count">
+                {t("pc.common.countPlugins", { count: group.entries.length })}
+              </span>
             </h1>
           )}
         </div>
@@ -191,15 +201,15 @@ export function PluginsInstalledGroupView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`搜索「${group.label}」`}
-              aria-label={`搜索已安装的${group.label}`}
+              placeholder={t("pc.common.searchIn", { label: group.label })}
+              aria-label={t("pc.installed.searchAria", { label: group.label })}
             />
             {search && (
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title="清除搜索"
-                aria-label="清除搜索"
+                title={t("sidebar.clearSearch")}
+                aria-label={t("sidebar.clearSearch")}
                 onClick={() => setSearch("")}
               >
                 <X size={13} />
@@ -210,8 +220,8 @@ export function PluginsInstalledGroupView({
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="刷新已安装插件"
-            aria-label="刷新已安装插件"
+            title={t("pc.installed.refresh")}
+            aria-label={t("pc.installed.refresh")}
             disabled={refreshing || loadingCatalog}
             onClick={() => void handleRefresh()}
           >
@@ -221,7 +231,7 @@ export function PluginsInstalledGroupView({
           <ActionMenu
             trigger={
               <button type="button" className="vl-capsule-pill vl-capsule-primary">
-                <span>添加</span>
+                <span>{t("pc.common.add")}</span>
                 <ChevronDown size={14} />
               </button>
             }
@@ -238,7 +248,7 @@ export function PluginsInstalledGroupView({
                   }}
                 >
                   <FolderPlus size={14} />
-                  <span>导入本地插件 / 技能文件夹</span>
+                  <span>{t("pc.menu.importLocal")}</span>
                 </button>
                 <button
                   type="button"
@@ -250,7 +260,7 @@ export function PluginsInstalledGroupView({
                   }}
                 >
                   <Globe size={14} />
-                  <span>添加自定义市场源 (marketplace.json)</span>
+                  <span>{t("pc.menu.addSource")}</span>
                 </button>
                 <div className="vl-dropdown-sep" />
                 <button
@@ -263,7 +273,7 @@ export function PluginsInstalledGroupView({
                   }}
                 >
                   <Plug size={14} />
-                  <span>新增 MCP 服务 (Remote / Stdio)</span>
+                  <span>{t("pc.menu.addMcp")}</span>
                 </button>
                 <button
                   type="button"
@@ -275,7 +285,7 @@ export function PluginsInstalledGroupView({
                   }}
                 >
                   <Terminal size={14} />
-                  <span>登记本机 CLI 工具</span>
+                  <span>{t("pc.menu.registerCli")}</span>
                 </button>
               </>
             )}
@@ -288,9 +298,11 @@ export function PluginsInstalledGroupView({
           <div
             className="vl-mp-skeleton-stage"
             role="status"
-            aria-label={`正在同步 ${group.label} 已安装插件`}
+            aria-label={t("pc.installed.syncingAria", { label: group.label })}
           >
-            <div className="vl-mp-skeleton-caption">正在同步 {group.label} 已安装插件…</div>
+            <div className="vl-mp-skeleton-caption">
+              {t("pc.installed.syncingCaption", { label: group.label })}
+            </div>
             <div className="vl-mp-skeleton-grid" aria-hidden="true">
               {Array.from({ length: 4 }).map((_, idx) => (
                 <div key={idx} className="vl-mp-skeleton-card">
@@ -309,17 +321,17 @@ export function PluginsInstalledGroupView({
             {group.kind === "common" ? <Blocks size={22} /> : <Terminal size={22} />}
             <span>
               {search.trim()
-                ? `未在「${group.label}」中找到匹配的已安装插件`
-                : `当前暂未安装「${group.label}」插件`}
+                ? t("pc.installed.emptySearch", { label: group.label })
+                : t("pc.installed.emptyNone", { label: group.label })}
             </span>
             {search.trim() ? (
               <button type="button" className="vl-mp-secondary-btn" onClick={() => setSearch("")}>
-                清空搜索
+                {t("pc.installed.clearSearch")}
               </button>
             ) : (
               <button type="button" className="vl-mp-secondary-btn" onClick={onOpenMarketplace}>
                 <Compass size={14} />
-                <span>浏览插件市场</span>
+                <span>{t("pc.installed.browseMarket")}</span>
               </button>
             )}
           </div>

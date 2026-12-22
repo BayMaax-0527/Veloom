@@ -1,6 +1,7 @@
 import type React from "react";
 import { History, ArrowUpRight, BookOpen, ChevronRight, FileText, Layers } from "lucide-react";
 import type { CoreDocument, DocumentReference, TrackedMatter } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { memoryExcerpt } from "./CoreOverview.js";
 import { librarySensitive, libraryTitle } from "../../../shared/src/LibraryAccess.js";
 import {
@@ -20,16 +21,25 @@ import { LOOM_ROLE_LABEL } from "./LoomSidebarV2.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
 import { MarkdownBlocks } from "./MarkdownView.js";
 
-const INSIGHT_LABELS = { risk: "风险", opportunity: "机会", problem: "问题", goal: "目标" } as const;
+const INSIGHT_LABEL_KEYS = {
+  risk: "lt.catalog.insightRisk",
+  opportunity: "lt.catalog.insightOpportunity",
+  problem: "lt.catalog.insightProblem",
+  goal: "lt.catalog.insightGoal",
+} as const;
 
 type Links = { catalog: LoomCatalog; open: OpenLoomItem };
-const domainLabel = (domain: string) => (domain === "personal" ? "个人" : "工作");
-const privacy = <span className="lc-urgent">可能含敏感信息</span>;
+
+function PrivacyBadge() {
+  const { t } = useT();
+  return <span className="lc-urgent">{t("lt.common.maybeSensitive")}</span>;
+}
 
 function EmptyList({ searching, children }: { searching: boolean; children: React.ReactNode }) {
+  const { t } = useT();
   return (
     <p className="lc-secondary" role="status">
-      {searching ? "没有匹配的内容，请换个关键词。" : children}
+      {searching ? t("lt.catalog.emptySearch") : children}
     </p>
   );
 }
@@ -43,15 +53,15 @@ export function DocumentList({
   open: OpenLoomItem;
   searching: boolean;
 }) {
-  if (!items.length)
-    return <EmptyList searching={searching}>更新脉络后，可在这里查阅和修改已归纳的文档。</EmptyList>;
+  const { t } = useT();
+  if (!items.length) return <EmptyList searching={searching}>{t("lt.catalog.emptyDocs")}</EmptyList>;
   return (
-    <div className="lc-list lc-matters lc-library-list lc-index" aria-label="脉络文档">
+    <div className="lc-list lc-matters lc-library-list lc-index" aria-label={t("lt.catalog.docsAria")}>
       <div className="lc-list-labels">
-        <span>文档与内容摘要</span>
-        <span>类型</span>
-        <span>归属</span>
-        <span>最近更新</span>
+        <span>{t("lt.catalog.colDocSummary")}</span>
+        <span>{t("lt.catalog.colType")}</span>
+        <span>{t("lt.common.domain")}</span>
+        <span>{t("lt.common.recentlyUpdated")}</span>
       </div>
       {items.map(({ doc, masked, snippet, anchor }) => {
         return (
@@ -60,17 +70,27 @@ export function DocumentList({
               <BookOpen aria-hidden size={16} />
               <span>
                 <b>{libraryTitle(doc)}</b>
-                {doc.status !== "current" && <em>{doc.status === "history" ? "历史" : "待核实"}</em>}
-                {doc.compactReview && <em>待精简</em>}
+                {doc.status !== "current" && (
+                  <em>
+                    {doc.status === "history"
+                      ? t("lt.catalog.statusHistory")
+                      : t("lt.catalog.statusNeedsVerify")}
+                  </em>
+                )}
+                {doc.compactReview && <em>{t("lt.catalog.compactReview")}</em>}
                 <small>
-                  {masked
-                    ? privacy
-                    : [doc.period, snippet || doc.paragraphs.length + " 段"].filter(Boolean).join(" · ")}
+                  {masked ? (
+                    <PrivacyBadge />
+                  ) : (
+                    [doc.period, snippet || t("lt.catalog.paragraphCount", { count: doc.paragraphs.length })]
+                      .filter(Boolean)
+                      .join(" · ")
+                  )}
                 </small>
               </span>
             </span>
             <small>{LOOM_ROLE_LABEL[doc.role]}</small>
-            <small>{domainLabel(doc.domain)}</small>
+            <small>{doc.domain === "personal" ? t("lt.common.personal") : t("lt.common.work")}</small>
             <small>
               <time dateTime={doc.createdAt}>{shortTime(doc.createdAt)}</time>
             </small>
@@ -109,13 +129,14 @@ function progress(m: TrackedMatter, catalog: LoomCatalog) {
 }
 
 export function MatterList({ catalog, open, search }: Links & { search: string }) {
+  const { t } = useT();
   const items = findMatters(catalog, search);
-  if (!items.length) return <EmptyList searching={!!search.trim()}>暂无持续跟进的事项。</EmptyList>;
+  if (!items.length) return <EmptyList searching={!!search.trim()}>{t("lt.catalog.emptyMatters")}</EmptyList>;
   return (
-    <div className="lc-list lc-matters lc-index lc-progress-list" aria-label="持续跟进的事项">
+    <div className="lc-list lc-matters lc-index lc-progress-list" aria-label={t("lt.catalog.mattersAria")}>
       <div className="lc-list-labels">
-        <span>事项与进展</span>
-        <span>最近更新</span>
+        <span>{t("lt.catalog.colMatterProgress")}</span>
+        <span>{t("lt.common.recentlyUpdated")}</span>
       </div>
       {items.map((m) => {
         const masked = catalog.privateMatter(m);
@@ -125,9 +146,15 @@ export function MatterList({ catalog, open, search }: Links & { search: string }
             <span className="lc-index-name">
               <Layers aria-hidden size={16} />
               <span>
-                <b>{masked ? "敏感事项" : m.title}</b>
+                <b>{masked ? t("lt.catalog.sensitiveMatter") : m.title}</b>
                 {m.status !== "active" && <em>{statusLabel[m.status]}</em>}
-                {masked ? <small>{privacy}</small> : brief && <small>{memoryExcerpt(brief, 140)}</small>}
+                {masked ? (
+                  <small>
+                    <PrivacyBadge />
+                  </small>
+                ) : (
+                  brief && <small>{memoryExcerpt(brief, 140)}</small>
+                )}
               </span>
             </span>
             <small>
@@ -142,6 +169,7 @@ export function MatterList({ catalog, open, search }: Links & { search: string }
 }
 
 export function CitationLink({ entry, open }: { entry: Adoption; open: OpenLoomItem }) {
+  const { t } = useT();
   const { doc, paragraph, number } = entry;
   const masked = entry.masked || librarySensitive(doc);
   return (
@@ -149,9 +177,9 @@ export function CitationLink({ entry, open }: { entry: Adoption; open: OpenLoomI
       <FileText size={15} />
       <span>
         <b>
-          {libraryTitle(doc)} · 第 {number} 段
+          {libraryTitle(doc)} · {t("lt.common.paragraphNum", { number })}
         </b>
-        <small>{masked ? privacy : memoryExcerpt(paragraph.text, 130)}</small>
+        <small>{masked ? <PrivacyBadge /> : memoryExcerpt(paragraph.text, 130)}</small>
       </span>
       <ArrowUpRight size={14} />
     </button>
@@ -163,24 +191,26 @@ export function DocumentCitations({
   refs,
   domain,
   open,
-  title = "采用的文档段落",
+  title,
 }: Links & {
   refs?: DocumentReference[];
   domain: CoreDocument["domain"];
   title?: string;
 }) {
+  const { t } = useT();
   if (!refs?.length) return null;
+  const resolvedTitle = title ?? t("lt.catalog.citedParagraphs");
   const matched = catalog.citations(refs, domain);
   const missing = refs.some((ref) => !catalog.lookup(ref, domain));
   return (
-    <section className="lc-cited" aria-label={title}>
-      <h3>{title}</h3>
+    <section className="lc-cited" aria-label={resolvedTitle}>
+      <h3>{resolvedTitle}</h3>
       {matched.map((entry) => (
         <CitationLink key={targetFor(entry.doc.id, entry.paragraph)} entry={entry} open={open} />
       ))}
       {missing && (
         <p role="status" className="lc-warn">
-          部分段落已更新或暂时无法读取，请核对引用版本。
+          {t("lt.catalog.citationsChanged")}
         </p>
       )}
     </section>
@@ -192,13 +222,14 @@ export function taskOutputs(task: Task) {
 }
 
 export function TaskCitations({ catalog, task, open }: Links & { task: Task }) {
+  const { t } = useT();
   const own = task.primary.documentRefs;
   const refs = own?.length ? own : taskOutputs(task).flatMap((p) => p.documentRefs ?? []);
   return (
     <DocumentCitations
       {...{ catalog, open, refs }}
       domain={task.context.domain}
-      title={own?.length ? "这项待办采用的段落" : "关联稿件采用的段落"}
+      title={own?.length ? t("lt.catalog.todoCitationsTitle") : t("lt.catalog.draftCitationsTitle")}
     />
   );
 }
@@ -229,15 +260,16 @@ function historyRows(m: TrackedMatter, catalog: LoomCatalog) {
 }
 
 export function MatterHistory({ catalog, matter: m, open }: Links & { matter: TrackedMatter }) {
+  const { t } = useT();
   if (!m.timeline.length && !m.documentRefs.length) return null;
   return (
     <LoomReadingSheet
       key={m.id + catalog.scopeRevision}
-      title={m.title + " · 经过"}
+      title={t("lt.catalog.historyTitle", { title: m.title })}
       trigger={
         <button type="button" className="vl-capsule-pill vl-capsule-neutral">
           <History size={15} />
-          查看经过
+          {t("lt.catalog.viewHistory")}
         </button>
       }
     >
@@ -245,7 +277,7 @@ export function MatterHistory({ catalog, matter: m, open }: Links & { matter: Tr
         const rows = historyRows(m, catalog);
         return (
           <ol className="lc-matter-history">
-            {!rows.length && <li role="status">引用段落已变化或暂时无法读取。</li>}
+            {!rows.length && <li role="status">{t("lt.catalog.historyUnavailable")}</li>}
             {rows.map(([target, { when, text, entry }]) => (
               <li key={target}>
                 {Number.isFinite(Date.parse(when)) && <time dateTime={when}>{shortTime(when)}</time>}
@@ -261,7 +293,8 @@ export function MatterHistory({ catalog, matter: m, open }: Links & { matter: Tr
                   }}
                 >
                   <BookOpen size={13} />
-                  {libraryTitle(entry.doc)} · 第 {entry.number} 段<ArrowUpRight size={13} />
+                  {libraryTitle(entry.doc)} · {t("lt.common.paragraphNum", { number: entry.number })}
+                  <ArrowUpRight size={13} />
                 </button>
               </li>
             ))}
@@ -281,6 +314,7 @@ export function MatterDetail({
   matter: TrackedMatter;
   compact?: boolean;
 }) {
+  const { t } = useT();
   const current = catalog
     .linkedContexts(m)
     .filter((c) => c.status === "current" && c.documentRefs?.every((ref) => !!catalog.lookup(ref, c.domain)));
@@ -302,7 +336,8 @@ export function MatterDetail({
     .filter(unique);
   const decisions = current.flatMap((c) => c.decisions).filter(unique);
   const period = current.find((c) => c.period)?.period;
-  const group = m.group && m.title.includes(m.group) ? "" : m.group || domainLabel(m.domain);
+  const domainText = m.domain === "personal" ? t("lt.common.personal") : t("lt.common.work");
+  const group = m.group && m.title.includes(m.group) ? "" : m.group || domainText;
   return (
     <article className={"lc-detail lc-tracked" + (compact ? " is-compact" : "")}>
       <div className="lc-secondary">
@@ -311,12 +346,12 @@ export function MatterDetail({
       <h1>{m.title}</h1>
       {catalog.privateMatter(m) && (
         <p className="lc-alert">
-          <b>可能含敏感信息，请核对外发范围</b> {m.risk}
+          <b>{t("lt.common.maybeSensitiveCheck")}</b> {m.risk}
         </p>
       )}
       {showConclusion && (
         <div className="lc-summary">
-          <b>核心判断</b>
+          <b>{t("lt.catalog.coreJudgment")}</b>
           <p>{conclusion}</p>
         </div>
       )}
@@ -327,7 +362,7 @@ export function MatterDetail({
       )}
       {insights.map((item, idx) => (
         <section className="lc-summary" key={item.kind + ":" + idx}>
-          <b>{INSIGHT_LABELS[item.kind]}</b>
+          <b>{t(INSIGHT_LABEL_KEYS[item.kind])}</b>
           <p>{item.note}</p>
         </section>
       ))}
@@ -335,8 +370,8 @@ export function MatterDetail({
         <p key={text}>{text}</p>
       ))}
       {concerns.length > 0 && (
-        <section className="lc-matter-concerns" aria-label="待核实">
-          <h3>待核实</h3>
+        <section className="lc-matter-concerns" aria-label={t("lt.catalog.statusNeedsVerify")}>
+          <h3>{t("lt.catalog.statusNeedsVerify")}</h3>
           <ul>
             {concerns.map((text) => (
               <li key={text}>{text}</li>

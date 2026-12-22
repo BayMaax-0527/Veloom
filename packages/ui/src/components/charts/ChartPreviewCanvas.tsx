@@ -1,10 +1,16 @@
 import type React from "react";
 import { useMemo, useState } from "react";
 import { ArrowLeft, BarChart3, Sparkles } from "lucide-react";
-import { CHART_CATALOG_SPECS, type ChartInteractiveHotspot } from "@veloom/shared/ChartEngine.js";
+import type { ChartInteractiveHotspot } from "@veloom/shared/ChartEngine.js";
+import { useT } from "../../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
 import { ViewFilterStrip } from "../ViewFilterStrip.js";
-import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./VeloomChartCard.js";
+import {
+  getChartTypeLabel,
+  VeloomChartCard,
+  VeloomChartErrorCard,
+  tryPrepareVeloomChart,
+} from "./VeloomChartCard.js";
 import styles from "./VeloomChartCard.module.css";
 
 export interface ChartPreviewCanvasProps {
@@ -30,17 +36,15 @@ export function ChartPreviewCanvas({
   onAnchorChange,
   onAskAiForSelection,
 }: ChartPreviewCanvasProps) {
+  const { t } = useT();
   const [mode, setMode] = useState<"chart" | "source">("chart");
   const [selectedHotspot, setSelectedHotspot] = useState<ChartInteractiveHotspot | null>(null);
 
   const parsed = useMemo(() => tryPrepareVeloomChart(rawContent), [rawContent]);
   const specLabel = useMemo(() => {
-    if (!parsed.ok) return "图表";
-    return (
-      CHART_CATALOG_SPECS.find((s) => s.type === parsed.block.definition.type)?.label ??
-      parsed.block.definition.type
-    );
-  }, [parsed]);
+    if (!parsed.ok) return t("ms.chart.fallbackLabel");
+    return getChartTypeLabel(parsed.block.definition.type, t);
+  }, [parsed, t]);
 
   function handleSelectHotspot(hotspot: ChartInteractiveHotspot | null) {
     setSelectedHotspot(hotspot);
@@ -51,11 +55,11 @@ export function ChartPreviewCanvas({
     const target = hotspot ?? selectedHotspot;
     if (target) {
       onAskAiForSelection(
-        `关于图表文件 \`${relativePath}\` 中选中的数据项（${target.summaryText}），请帮我深入分析或调整图表：`
+        t("ms.chart.askSelectedPrompt", { path: relativePath, summary: target.summaryText })
       );
     } else {
       onAskAiForSelection(
-        `请查看项目图表文件 \`${relativePath}\`（${parsed.ok ? parsed.block.title : fileName}）：`
+        t("ms.chart.askFilePrompt", { path: relativePath, title: parsed.ok ? parsed.block.title : fileName })
       );
     }
   }
@@ -63,7 +67,7 @@ export function ChartPreviewCanvas({
   const toolbarItems: ToolbarActionItem[] = [
     {
       id: "chart-ask-ai",
-      label: selectedHotspot ? "追问选中项" : "在此询问",
+      label: selectedHotspot ? t("ms.chart.askSelectedBtn") : t("ms.chart.askHereBtn"),
       icon: <Sparkles size={14} />,
       display: "pill",
       priority: 10,
@@ -73,14 +77,14 @@ export function ChartPreviewCanvas({
 
   return (
     <div className="dp-root">
-      <header className="rp-subtoolbar" role="toolbar" aria-label="图表文件预览工具栏">
+      <header className="rp-subtoolbar" role="toolbar" aria-label={t("ms.chart.previewToolbarAria")}>
         <div className="editor-header-start">
           {onBack && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="返回文件列表"
-              aria-label="返回文件列表"
+              title={t("ms.common.backToFiles")}
+              aria-label={t("ms.common.backToFiles")}
               onClick={onBack}
             >
               <ArrowLeft size={15} />
@@ -91,25 +95,25 @@ export function ChartPreviewCanvas({
             <strong>{fileName}</strong>
             <span className="vl-capsule-count">
               {specLabel}
-              {parsed.ok ? ` · ${parsed.block.data.rows.length} 行` : ""}
+              {parsed.ok ? t("ms.chart.capsuleRows", { count: parsed.block.data.rows.length }) : ""}
             </span>
           </span>
         </div>
 
         <div className="rp-subtoolbar-actions">
           <ViewFilterStrip
-            ariaLabel="图表视图或源码"
+            ariaLabel={t("ms.chart.viewOrSourceAria")}
             groupKey={`vchart-mode:${filePath}`}
             items={[
               {
                 id: "chart",
-                label: "图表视图",
+                label: t("ms.chart.chartView"),
                 active: mode === "chart",
                 onSelect: () => setMode("chart"),
               },
               {
                 id: "source",
-                label: "JSON 源码",
+                label: t("ms.chart.jsonSource"),
                 active: mode === "source",
                 onSelect: () => setMode("source"),
               },
@@ -117,7 +121,7 @@ export function ChartPreviewCanvas({
           />
           <ResponsiveToolbarActions
             items={toolbarItems}
-            menuLabel="更多文件操作"
+            menuLabel={t("ms.chart.moreFileActions")}
             extraMenuChildren={fileActions}
           />
         </div>
@@ -148,11 +152,14 @@ export function ChartPreviewCanvas({
         <span className="vl-viewer-statusbar-left">
           <BarChart3 size={12} />
           <span>
-            VCHART · {specLabel} · {mode === "source" ? "JSON 源码" : "Airy Modern 交互视图"}
+            VCHART · {specLabel} ·{" "}
+            {mode === "source" ? t("ms.chart.jsonSource") : t("ms.chart.interactiveView")}
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">
-          {selectedHotspot ? `已选中：${selectedHotspot.title}` : "点击数据图形可选中追问"}
+          {selectedHotspot
+            ? t("ms.chart.selectedItem", { summary: selectedHotspot.title })
+            : t("ms.chart.clickGraphicHint")}
         </span>
       </footer>
     </div>

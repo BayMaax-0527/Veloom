@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ComponentProps } from "react";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
+import { useT } from "./UseLocale.js";
 
 const LazySpaceView = lazy(async () => ({
   default: (await import("../components/SpaceView.js")).SpaceView,
@@ -24,17 +25,19 @@ const LazyOnboardingWizard = lazy(async () => ({
 }));
 
 function ViewLoadingFallback({ label }: { label: string }) {
+  const { t } = useT();
   return (
     <div className="dp-placeholder" role="status" style={{ padding: 32 }}>
-      正在加载{label}…
+      {t("ah.lazy.loading", { label })}
     </div>
   );
 }
 
 export function SpaceView(props: ComponentProps<typeof LazySpaceView>) {
+  const { t } = useT();
   return (
-    <ErrorBoundary variant="panel" resetKey={props.project?.id ?? "space"} title="空间视图加载异常">
-      <Suspense fallback={<ViewLoadingFallback label="空间工作台" />}>
+    <ErrorBoundary variant="panel" resetKey={props.project?.id ?? "space"} title={t("ah.err.spaceView")}>
+      <Suspense fallback={<ViewLoadingFallback label={t("ah.lazy.spaceWorkbench")} />}>
         <LazySpaceView {...props} />
       </Suspense>
     </ErrorBoundary>
@@ -42,13 +45,14 @@ export function SpaceView(props: ComponentProps<typeof LazySpaceView>) {
 }
 
 export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
+  const { t } = useT();
   return (
     <ErrorBoundary
       variant="panel"
       resetKey={props.selectedTaskId ?? props.activeView}
-      title="定时任务视图加载异常"
+      title={t("ah.err.schedulesView")}
     >
-      <Suspense fallback={<ViewLoadingFallback label="定时任务" />}>
+      <Suspense fallback={<ViewLoadingFallback label={t("ah.lazy.schedules")} />}>
         <LazySchedulesView {...props} />
       </Suspense>
     </ErrorBoundary>
@@ -56,8 +60,9 @@ export function SchedulesView(props: ComponentProps<typeof LazySchedulesView>) {
 }
 
 export function ProactiveAgentView(props: ComponentProps<typeof LazyProactiveAgentView>) {
+  const { t } = useT();
   return (
-    <ErrorBoundary variant="panel" resetKey="agent" title="Loomi 加载异常">
+    <ErrorBoundary variant="panel" resetKey="agent" title={t("ah.err.loomiView")}>
       <Suspense fallback={<ViewLoadingFallback label="Loomi" />}>
         <LazyProactiveAgentView {...props} />
       </Suspense>
@@ -65,13 +70,14 @@ export function ProactiveAgentView(props: ComponentProps<typeof LazyProactiveAge
   );
 }
 export function RightAgentWorkTab(props: ComponentProps<typeof LazyRightAgentWorkTab>) {
+  const { t } = useT();
   return (
     <ErrorBoundary
       variant="panel"
       resetKey={props.agent.card?.id ?? props.agent.work?.id ?? "work"}
-      title="工作详情加载异常"
+      title={t("ah.err.workDetail")}
     >
-      <Suspense fallback={<ViewLoadingFallback label="工作详情" />}>
+      <Suspense fallback={<ViewLoadingFallback label={t("ah.lazy.workDetail")} />}>
         <LazyRightAgentWorkTab {...props} />
       </Suspense>
     </ErrorBoundary>
@@ -79,9 +85,10 @@ export function RightAgentWorkTab(props: ComponentProps<typeof LazyRightAgentWor
 }
 
 export function AppPluginsPage(props: ComponentProps<typeof LazyAppPluginsPage>) {
+  const { t } = useT();
   return (
-    <ErrorBoundary variant="panel" resetKey="plugins" title="插件与技能市场加载异常">
-      <Suspense fallback={<ViewLoadingFallback label="插件与技能市场" />}>
+    <ErrorBoundary variant="panel" resetKey="plugins" title={t("ah.err.pluginsMarketplace")}>
+      <Suspense fallback={<ViewLoadingFallback label={t("ah.lazy.pluginsMarketplace")} />}>
         <LazyAppPluginsPage {...props} />
       </Suspense>
     </ErrorBoundary>
@@ -89,9 +96,10 @@ export function AppPluginsPage(props: ComponentProps<typeof LazyAppPluginsPage>)
 }
 
 export function SettingsModal(props: ComponentProps<typeof LazySettingsModal>) {
+  const { t } = useT();
   if (!props.open) return null;
   return (
-    <ErrorBoundary variant="panel" resetKey={props.section ?? "settings"} title="设置窗口加载异常">
+    <ErrorBoundary variant="panel" resetKey={props.section ?? "settings"} title={t("ah.err.settingsModal")}>
       <Suspense fallback={null}>
         <LazySettingsModal {...props} />
       </Suspense>
@@ -100,9 +108,10 @@ export function SettingsModal(props: ComponentProps<typeof LazySettingsModal>) {
 }
 
 export function OnboardingWizard(props: ComponentProps<typeof LazyOnboardingWizard>) {
+  const { t } = useT();
   if (!props.open) return null;
   return (
-    <ErrorBoundary variant="panel" resetKey="onboarding" title="引导向导加载异常">
+    <ErrorBoundary variant="panel" resetKey="onboarding" title={t("ah.err.onboarding")}>
       <Suspense fallback={null}>
         <LazyOnboardingWizard {...props} />
       </Suspense>

@@ -1,5 +1,6 @@
-import type { AgentController } from "../app/UseProactiveAgent.js";
+import { t } from "@veloom/shared/I18n.js";
 import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
+import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { LoomiProps } from "./ProactiveAgentView.js";
 
 export type LoomiComposerDrafts = ReturnType<typeof useLoomiDrafts> &
@@ -17,12 +18,12 @@ export function attachFiles(
   const todo = effectiveMode === "todo";
   const chat = effectiveMode === "chat";
   if (chat && (agent.selection || agent.brief) && !agent.focusedDomain)
-    return agent.setError("尚未确认当前事项的范围，请稍后重试。");
+    return agent.setError(t("lc.attach.unconfirmedDomain"));
   const present = new Set(draft.attachments.flatMap((a) => (a.kind === "file" ? [a.path] : [])));
   const additions = [...new Set(paths)].filter((path) => !present.has(path));
   if (!additions.length) return;
   if (!chat && additions.length + present.size > (todo ? 40 : 8))
-    return agent.setError(todo ? "一条待办最多关联 40 个文件。" : "一条记录最多附带 8 个文件。");
+    return agent.setError(todo ? t("lc.attach.todoLimit") : t("lc.attach.recordLimit"));
   const files = additions.map(
     (path): LoomiAttachment => ({
       id: crypto.randomUUID(),
@@ -44,11 +45,11 @@ export function readLoomiPastedImage(file: File): Promise<LoomiAttachment> {
     const reader = new FileReader();
     reader.onloadend = () => {
       const dataBase64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
-      if (!dataBase64) return reject(Error("无法读取图片，请重新粘贴。"));
+      if (!dataBase64) return reject(Error(t("lc.readImageFailed")));
       resolve({
         id: crypto.randomUUID(),
         kind: "image",
-        name: file.name || "截图.png",
+        name: file.name || t("lc.attach.defaultScreenshot"),
         mimeType: file.type,
         dataBase64,
         size: file.size,

@@ -1,17 +1,25 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useState } from "react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 
 const groups = {
   decision: {
-    label: "待确认",
+    labelKey: "cm.learnMap.group.decision",
     match:
       /^(?:未决点|未决事项|待决事项|待定|待确认(?:事项)?|待决策|需(?:要)?(?:本人)?(?:决定|决策)(?:的事项|点|事项)?|决策(?:点|事项)?|关键决策)$/,
   },
-  risk: { label: "风险", match: /^(?:(?:主要|关键|潜在)?风险(?:点|与应对|及应对)?|注意事项)$/ },
-  goal: { label: "目标", match: /^(?:主要|核心|方案)?目标$/ },
-  path: { label: "路径", match: /^(?:实施|执行|行动|推进|建议|实现)?(?:步骤|路径|计划)$/ },
-  points: { label: "要点", match: /^(?:方案)?要点$/ },
-};
+  risk: {
+    labelKey: "cm.learnMap.group.risk",
+    match: /^(?:(?:主要|关键|潜在)?风险(?:点|与应对|及应对)?|注意事项)$/,
+  },
+  goal: { labelKey: "cm.learnMap.group.goal", match: /^(?:主要|核心|方案)?目标$/ },
+  path: {
+    labelKey: "cm.learnMap.group.path",
+    match: /^(?:实施|执行|行动|推进|建议|实现)?(?:步骤|路径|计划)$/,
+  },
+  points: { labelKey: "cm.learnMap.group.points", match: /^(?:方案)?要点$/ },
+} as const;
 type Group = keyof typeof groups;
 const order = Object.keys(groups) as Group[];
 
@@ -83,7 +91,7 @@ export function planBranches(body: string) {
   append(from, source.length);
   return order
     .filter((key) => rows[key].length)
-    .map((key) => ({ key, label: groups[key].label, items: rows[key] }));
+    .map((key) => ({ key, label: t(groups[key].labelKey), items: rows[key] }));
 }
 
 type Props = {
@@ -102,6 +110,7 @@ function Branch({
 }: Pick<Props, "locate" | "disabled"> & {
   group: ReturnType<typeof planBranches>[number];
 }) {
+  const { t: tr } = useT();
   const { key, label, items } = group;
   const [expanded, setExpanded] = useState(false);
   const count = key === "path" ? 3 : 2;
@@ -115,7 +124,7 @@ function Branch({
               <button
                 type="button"
                 disabled={disabled}
-                title={"编辑正文中的" + label + " · 第 " + (i + 1) + " 项"}
+                title={tr("cm.learnMap.editBranchTitle", { label, index: i + 1 })}
                 style={{
                   display: "block",
                   textAlign: "left",
@@ -137,10 +146,12 @@ function Branch({
           <li>
             {locate ? (
               <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-                {expanded ? "收起" : "再看 " + (items.length - count) + " 项"}
+                {expanded
+                  ? tr("common.collapse")
+                  : tr("cm.learnMap.viewMore", { count: items.length - count })}
               </button>
             ) : (
-              <small>另有 {items.length - count} 项，详见正文</small>
+              <small>{tr("cm.learnMap.moreInBody", { count: items.length - count })}</small>
             )}
           </li>
         )}
@@ -150,6 +161,7 @@ function Branch({
 }
 
 export function CorePlanMap({ doc, proposal, draft, locate, disabled, standalone }: Props) {
+  const { t: tr } = useT();
   const plan = doc.proposals.find((p) => p.id === proposal.id);
   if (
     !plan ||
@@ -171,7 +183,7 @@ export function CorePlanMap({ doc, proposal, draft, locate, disabled, standalone
   if (!tree.length) return null;
   const content = (
     <>
-      {locate && <small>点选分支，在正文中编辑对应原文。</small>}
+      {locate && <small>{tr("cm.learnMap.clickBranchHint")}</small>}
       <div className="lc-plan-tree">
         <b className="lc-plan-root">{excerpt(plan.title, 40)}</b>
         <ul className="lc-plan-branches">
@@ -186,9 +198,14 @@ export function CorePlanMap({ doc, proposal, draft, locate, disabled, standalone
   return (
     <details className="lc-plan-map">
       <summary>
-        <b>方案导图</b> · v{doc.revision} · {draft ? "编辑中" : plan.edited ? "本人已修改" : "AI 建议"}
-        {locate && !draft && <span className="lc-plan-text">查看正文</span>}
-        {(doc.risk || plan.risk) && <span className="lc-warn">可能含敏感信息，请核对外发范围</span>}
+        <b>{tr("cm.learnMap.summaryTitle")}</b> · v{doc.revision} ·{" "}
+        {draft
+          ? tr("cm.learnMap.editing")
+          : plan.edited
+            ? tr("cm.proposal.statusEdited")
+            : tr("cm.reprepare.aiSuggestion")}
+        {locate && !draft && <span className="lc-plan-text">{tr("cm.learnMap.viewBody")}</span>}
+        {(doc.risk || plan.risk) && <span className="lc-warn">{tr("cm.common.sensitiveCheckScope")}</span>}
       </summary>
       {content}
     </details>

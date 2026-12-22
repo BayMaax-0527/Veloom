@@ -1,4 +1,4 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t as translate } from "@veloom/shared/I18n.js";
 import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowRight, ChevronRight, Clock3, CornerDownLeft, Newspaper, X } from "lucide-react";
@@ -11,6 +11,7 @@ import {
 } from "../../../shared/src/LoomBrief.js";
 import type { PromptAttachment } from "../../../shared/src/CoreTypes.js";
 import type { AppState } from "../app/UseAppState.js";
+import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { BriefAsideLine } from "./BriefAsideLine.js";
 import { priorityLabel } from "./CoreOverview.js";
@@ -18,6 +19,7 @@ import { priorityLabel } from "./CoreOverview.js";
 type OpenBrief = { brief?: CoreBrief; open(): void };
 export const BriefContext = createContext<OpenBrief | null>(null);
 export function CoreBriefStrip({ home = false }: { home?: boolean }) {
+  const { t } = useT();
   const context = useContext(BriefContext);
   const b = context?.brief;
   if (!b) return null;
@@ -28,12 +30,12 @@ export function CoreBriefStrip({ home = false }: { home?: boolean }) {
   const capacity = b.conflicts.length - conflict;
   const pending = b.items.length;
   const counts = [
-    pending && pending + " 项待看",
-    conflict && conflict + " 处时间冲突",
-    capacity && capacity + " 条安排提醒",
-    changed && changed + " 项进展",
-    reviews && reviews + " 项临期复核",
-    b.later.length && b.later.length + " 项已搁置",
+    pending && t("cc.brief.pendingCount", { count: pending }),
+    conflict && t("cc.brief.conflictCount", { count: conflict }),
+    capacity && t("cc.brief.capacityCount", { count: capacity }),
+    changed && t("cc.brief.changedCount", { count: changed }),
+    reviews && t("cc.brief.reviewCount", { count: reviews }),
+    b.later.length && t("cc.brief.laterCount", { count: b.later.length }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -41,10 +43,10 @@ export function CoreBriefStrip({ home = false }: { home?: boolean }) {
   return (
     <button type="button" className={"lb-strip" + (home ? " is-home" : "")} onClick={context.open}>
       <Newspaper size={16} />
-      <strong>脉络简报</strong>
-      {!!fresh && <span className="lb-fresh" aria-label={fresh + " 项未读"} />}
+      <strong>{t("cc.brief.title")}</strong>
+      {!!fresh && <span className="lb-fresh" aria-label={t("cc.brief.unreadCount", { count: fresh })} />}
       <span className="lb-counts">{counts}</span>
-      {!home && !!pending && <span className="lb-tip">一句话安排</span>}
+      {!home && !!pending && <span className="lb-tip">{t("cc.brief.quickArrangeTip")}</span>}
       <ChevronRight size={14} />
     </button>
   );
@@ -73,7 +75,7 @@ export function stageBrief(brief: CoreBrief, reply: BriefReply, instruction: str
       brief: { scope: brief.scope, signal: ref.id, revision: ref.revision, position: ref.position },
     });
   }
-  if (!references.length) throw new Error("所选内容已变化，请按最新简报核对");
+  if (!references.length) throw new Error(translate("cc.brief.selectionChanged"));
   // Keep system guidance out of the user's message and automatic session title.
   return { prompt: instruction.trim(), references };
 }
@@ -87,20 +89,21 @@ function stamp(value: string) {
   });
 }
 function Caution({ risk }: { risk: boolean }) {
-  return risk ? <strong className="lb-private">可能含敏感信息，请核对外发范围</strong> : null;
+  const { t } = useT();
+  return risk ? <strong className="lb-private">{t("cc.common.sensitiveCaution")}</strong> : null;
 }
 function resultText(r: BriefReply) {
+  const listSep = translate("cc.common.listSep");
+  const sentenceSep = translate("cc.common.sentenceSep");
   return [
-    r.held.length && "第 " + r.held.join("、") + " 项已搁置",
-    r.skipped.length && "第 " + r.skipped.join("、") + " 项已变化，跳过",
+    r.held.length && translate("cc.brief.resultHeld", { items: r.held.join(listSep) }),
+    r.skipped.length && translate("cc.brief.resultSkipped", { items: r.skipped.join(listSep) }),
     r.note,
     !!r.references.length &&
-      "可把第 " +
-        r.references.map((i) => i.position).join("、") +
-        " 项的正文和建议带到新对话。仅整理供审阅的内容，不调用工具",
+      translate("cc.brief.resultRefs", { items: r.references.map((i) => i.position).join(listSep) }),
   ]
     .filter(Boolean)
-    .join("。");
+    .join(sentenceSep);
 }
 
 /** Match the existing send route. Merely opening the brief must not select or create a project. */
@@ -108,19 +111,20 @@ export function briefDestination(
   app: Pick<AppState, "activeProject" | "activeProjectId" | "projects" | "nav">
 ) {
   if (app.activeProject && app.activeProject.id === app.activeProjectId) {
-    return "发送后，新对话将保存在当前项目「" + app.activeProject.name + "」。";
+    return translate("cc.brief.destActive", { name: app.activeProject.name });
   }
-  if (app.activeProjectId || !app.nav.quickAvailable) return "发送前请确认新对话所在的项目。";
+  if (app.activeProjectId || !app.nav.quickAvailable) return translate("cc.brief.destConfirm");
   const recent = app.projects.reduce(
     (latest, project) => (project.lastOpenedAt > latest.lastOpenedAt ? project : latest),
     app.projects[0]
   );
   return recent
-    ? "当前未选项目。发送时默认使用最近打开的项目「" + recent.name + "」。"
-    : "当前没有项目。发送时将在「个人工作区」新建对话。";
+    ? translate("cc.brief.destRecent", { name: recent.name })
+    : translate("cc.brief.destPersonal");
 }
 
 export function CoreBriefPanel({ app, close }: { app: AppState; close: () => void }) {
+  const { t } = useT();
   const { loom, nav } = app;
   const state = loom.loom2Snapshot;
   const current = state?.options.enabled ? state.brief : undefined;
@@ -142,9 +146,9 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
   const hasReviews = current?.changes.some((c) => c.deadlineReview);
   const heading = hasReviews
     ? current?.changes.some((c) => !c.deadlineReview)
-      ? "近期进展与临期复核"
-      : "临期复核"
-    : "近期进展";
+      ? t("cc.brief.headingMixed")
+      : t("cc.brief.headingReview")
+    : t("cc.brief.headingChanges");
   useEffect(() => {
     if (
       !current ||
@@ -181,7 +185,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
     if (lock.current) return;
     const task = loom.loomCatalog?.tasks.get(item.proposal);
     if (!task || task.context.id !== item.matter || task.context.revision !== item.revision) {
-      setError("待办已变化，请查看最新简报。");
+      setError(t("cc.brief.todoChanged"));
       return;
     }
     if (!(await nav.setNavTab("todo"))) return;
@@ -215,7 +219,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
       }
       await refresh();
     } catch (e) {
-      if (sequence.current === token) setError(formatIpcError(e, "未能安排，指令已保留"));
+      if (sequence.current === token) setError(formatIpcError(e, t("cc.brief.arrangeFailed")));
     } finally {
       lock.current = false;
       if (sequence.current === token) setBusy(false);
@@ -224,7 +228,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
   function prepare() {
     if (!reply || !current || !sameScope || busy) return;
     if (app.isStreaming) {
-      setError("当前对话还在回复。请等回复结束后再带入简报。");
+      setError(t("cc.brief.chatStreaming"));
       return;
     }
     const quick = nav.quickAvailable;
@@ -233,7 +237,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
         ? !!(app.quickInput || app.quickAttachments.length || app.quickSources.length)
         : !!(app.input || app.attachments.length)
     ) {
-      setError("对话中已有未发送内容。请先保留或处理草稿，再带入简报。");
+      setError(t("cc.brief.draftExists"));
       return;
     }
     try {
@@ -244,7 +248,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
       } else app.setAttachments(references, prompt);
       close();
     } catch (e) {
-      setError(formatIpcError(e, "简报有变化，请核对"));
+      setError(formatIpcError(e, t("cc.brief.briefChanged")));
     }
   }
   const refs = snapshot?.items ?? [];
@@ -268,24 +272,24 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
           <div className="lc-bar lb-heading">
             <Dialog.Title className="vl-dialog-title">
               <Newspaper size={19} />
-              脉络简报
+              {t("cc.brief.title")}
             </Dialog.Title>
-            <Dialog.Close className="vl-settings-close" aria-label="关闭简报" disabled={busy}>
+            <Dialog.Close className="vl-settings-close" aria-label={t("cc.brief.closeAria")} disabled={busy}>
               <X size={17} />
             </Dialog.Close>
           </div>
           <Dialog.Description className="vl-dialog-desc lb-desc">
             {refs.length
               ? refs.length === 1
-                ? "收起不改变待办，执行仍需单独签发。"
-                : "按编号一起安排，执行仍需单独签发。"
+                ? t("cc.brief.descSingle")
+                : t("cc.brief.descMulti")
               : hasReviews
-                ? "临期复核仅供查看，未核实的旧安排不会重新加入待办。"
-                : "查看近期变化和已搁置的事项。"}
+                ? t("cc.brief.descReviews")
+                : t("cc.brief.descDefault")}
           </Dialog.Description>
           <div className="lb-body">
             {!sameScope || !current ? (
-              <p className="lc-alert">读取范围已变化，请重新打开简报。</p>
+              <p className="lc-alert">{t("cc.brief.scopeChanged")}</p>
             ) : (
               <>
                 {current.conflicts.map((c) => (
@@ -294,7 +298,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                       <Clock3 size={14} />
                       {c.title}
                     </b>{" "}
-                    · {stamp(c.start)} 至 {stamp(c.end)}
+                    · {t("cc.brief.timeRange", { start: stamp(c.start), end: stamp(c.end) })}
                     <div>{c.detail}</div>
                   </section>
                 ))}
@@ -325,7 +329,9 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                             <Caution risk={item.risk} />
                           </button>
                         ) : (
-                          <span className="lc-secondary">{held ? "已搁置" : "内容已变化，不再沿用"}</span>
+                          <span className="lc-secondary">
+                            {held ? t("cc.brief.heldLabel") : t("cc.brief.itemChanged")}
+                          </span>
                         )}
                       </div>
                       {item &&
@@ -354,17 +360,17 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                       if (!e.currentTarget.open || !newChanges || frozen) return;
                       void window.veloom.loom2.core
                         .arrange({ op: "seen", id: current.readId, section: "changes" })
-                        .catch(() => setError("简报已展开，未能更新已读状态"));
+                        .catch(() => setError(t("cc.brief.seenUpdateFailed")));
                     }}
                   >
                     <summary>
                       {heading} · {current.changes.length}
-                      {newChanges ? " · " + newChanges + " 项未读" : ""}
+                      {newChanges ? ` · ${t("cc.brief.unreadCount", { count: newChanges })}` : ""}
                     </summary>
                     {current.changes.map((c) => (
                       <button type="button" key={c.id} className="lb-item" onClick={() => inspect(c.matter)}>
                         <b>
-                          {c.deadlineReview && "临期复核 · "}
+                          {c.deadlineReview && t("cc.brief.reviewPrefix")}
                           {c.title}
                         </b>
                         <small>{c.detail}</small>
@@ -375,7 +381,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                 )}
                 {!!current.later.length && (
                   <details className="lb-group">
-                    <summary>已搁置 · {current.later.length}</summary>
+                    <summary>{t("cc.brief.heldHeading", { count: current.later.length })}</summary>
                     {current.later.map((item) => (
                       <div key={item.id} className="lb-line">
                         <button
@@ -385,7 +391,10 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                         >
                           <b>{item.detail}</b>
                           <small>
-                            {item.until ? "暂缓至 " + stamp(item.until) : "本次忽略"} · {item.title}
+                            {item.until
+                              ? t("cc.brief.deferredUntil", { time: stamp(item.until) })
+                              : t("cc.brief.ignoredThisTime")}{" "}
+                            · {item.title}
                           </small>
                           <Caution risk={item.risk} />
                         </button>
@@ -395,14 +404,14 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                           disabled={busy}
                           onClick={() => dispatch(item)}
                         >
-                          恢复
+                          {t("cc.brief.restore")}
                         </button>
                       </div>
                     ))}
                   </details>
                 )}
                 {!refs.length && !current.conflicts.length && !current.changes.length && (
-                  <p className="lc-secondary">暂时没有需要你处理的新变化。</p>
+                  <p className="lc-secondary">{t("cc.brief.empty")}</p>
                 )}
               </>
             )}
@@ -410,19 +419,19 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
           {sameScope && !!refs.length && (
             <div className="lb-instruction">
               {frozen && frozen.id !== current?.id && !reply && (
-                <p className="lc-secondary">简报已更新。沿用原编号，跳过已改变的事项。</p>
+                <p className="lc-secondary">{t("cc.brief.updatedBanner")}</p>
               )}
               {!reply ? (
                 <>
                   <textarea
-                    aria-label="一句话安排简报"
+                    aria-label={t("cc.brief.inputAria")}
                     ref={ref}
                     value={input}
                     maxLength={4000}
                     rows={2}
                     disabled={busy}
                     placeholder={
-                      refs.length === 1 ? "例如，第一项暂缓一天" : "例如，第二项暂缓，其余按建议处理"
+                      refs.length === 1 ? t("cc.brief.placeholderSingle") : t("cc.brief.placeholderMulti")
                     }
                     onChange={(e) => {
                       if (!e.target.value.trim()) setFrozen(undefined);
@@ -438,14 +447,14 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                     }}
                   />
                   <div className="lc-bar">
-                    <small>暂缓一天或忽略本次。其他安排可带到对话。</small>
+                    <small>{t("cc.brief.inputHint")}</small>
                     <button
                       type="button"
                       className="vl-modal-pill-btn is-primary lc-primary"
                       disabled={!input.trim() || busy}
                       onClick={() => dispatch()}
                     >
-                      安排
+                      {t("cc.brief.arrangeBtn")}
                       <CornerDownLeft size={13} />
                     </button>
                   </div>
@@ -461,7 +470,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                   <Caution risk={!!hasRisk} />
                   <div className="lc-bar">
                     <button type="button" className="vl-modal-text-btn" disabled={busy} onClick={reset}>
-                      查看最新简报
+                      {t("cc.brief.viewLatest")}
                     </button>
                     {!!reply.references.length && (
                       <button
@@ -470,7 +479,7 @@ export function CoreBriefPanel({ app, close }: { app: AppState; close: () => voi
                         className="vl-modal-pill-btn is-primary lc-primary"
                         onClick={prepare}
                       >
-                        带到新对话审核
+                        {t("cc.brief.bringToChat")}
                         <ArrowRight size={14} />
                       </button>
                     )}

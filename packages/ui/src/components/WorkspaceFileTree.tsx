@@ -1,4 +1,5 @@
 import { useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { useT } from "../app/UseLocale.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
@@ -68,6 +69,7 @@ export function WorkspaceFileTree({
   onFileRenamed,
   onFileDeleted,
 }: WorkspaceFileTreeProps) {
+  const { t } = useT();
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FileEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({});
@@ -263,7 +265,7 @@ export function WorkspaceFileTree({
   function startCreate(kind: "markdown" | "mindmap" | "folder", targetDir?: FileEntry | null) {
     if (!projectRoot) return;
     const parentDir = targetDir ? targetDir.path : projectRoot;
-    const parentLabel = targetDir ? targetDir.relativePath : "根目录";
+    const parentLabel = targetDir ? targetDir.relativePath : t("sf.tree.rootLabel");
     setCreatingState((prev) =>
       prev && prev.kind === kind && prev.parentDir === parentDir ? null : { kind, parentDir, parentLabel }
     );
@@ -280,7 +282,9 @@ export function WorkspaceFileTree({
     try {
       await createItem();
     } catch (error) {
-      showToast(`创建失败：${error instanceof Error ? error.message : String(error)}`);
+      showToast(
+        t("sf.tree.createFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 
@@ -288,7 +292,12 @@ export function WorkspaceFileTree({
     if (!projectRoot || !creatingState) return;
     const { kind, parentDir } = creatingState;
     const raw =
-      newItemName.trim() || (kind === "markdown" ? "新文档" : kind === "mindmap" ? "新脑图" : "新建文件夹");
+      newItemName.trim() ||
+      (kind === "markdown"
+        ? t("sf.tree.defaultDocName")
+        : kind === "mindmap"
+          ? t("sf.tree.defaultMindmapName")
+          : t("sf.common.newFolder"));
     const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
     const normParent = parentDir.replace(/\/+$/, "");
     const normRoot = projectRoot.replace(/\/+$/, "");
@@ -370,7 +379,7 @@ export function WorkspaceFileTree({
     try {
       const flushed = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
       if (!flushed) {
-        showToast("有未保存的编辑未能落盘，请先保存后再重命名");
+        showToast(t("sf.tree.unsavedBeforeRename"));
         return;
       }
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
@@ -403,21 +412,23 @@ export function WorkspaceFileTree({
             await loadDir(res.newPath, showHidden);
           }
         }
-        showToast(`已重命名为「${trimmed}」`);
+        showToast(t("sf.tree.renamedTo", { name: trimmed }));
       }
     } catch (err) {
-      showToast(`重命名失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(t("sf.tree.renameFailed", { message: err instanceof Error ? err.message : String(err) }));
     }
   }
 
   async function handleDeleteEntry(entry: FileEntry) {
     if (!projectRoot) return;
-    const label = entry.isDirectory ? `文件夹「${entry.name}」及其内容` : `文件「${entry.name}」`;
+    const target = entry.isDirectory
+      ? t("sf.tree.trashFolderTarget", { name: entry.name })
+      : t("sf.tree.trashFileTarget", { name: entry.name });
     if (
       !(await confirmAction({
-        title: "移至废纸篓？",
-        description: `确定将${label}移至系统废纸篓吗？`,
-        confirmLabel: "移至废纸篓",
+        title: t("sf.tree.trashConfirmTitle"),
+        description: t("sf.tree.trashConfirmDesc", { target }),
+        confirmLabel: t("sf.common.moveToTrash"),
         tone: "danger",
       }))
     ) {
@@ -430,10 +441,10 @@ export function WorkspaceFileTree({
         const parent = getParentDir(entry.path);
         await loadDir(parent, showHidden);
         onFileDeleted?.(entry.path, entry.isDirectory);
-        showToast(`已移至废纸篓：${entry.name}`);
+        showToast(t("sf.tree.movedToTrash", { name: entry.name }));
       }
     } catch (err) {
-      showToast(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(t("sf.tree.deleteFailed", { message: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -447,10 +458,10 @@ export function WorkspaceFileTree({
           setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
         }
         await loadDir(targetDir, showHidden);
-        showToast(`已导入 ${res.imported.length} 个文件`);
+        showToast(t("sf.tree.importedCount", { count: res.imported.length }));
       }
     } catch (err) {
-      showToast(`导入失败：${err instanceof Error ? err.message : String(err)}`);
+      showToast(t("sf.tree.importFailed", { message: err instanceof Error ? err.message : String(err) }));
     }
   }
 
@@ -478,7 +489,7 @@ export function WorkspaceFileTree({
     return (
       <div className="rft-empty">
         <Folder size={22} />
-        <div>先在左侧打开一个本地项目文件夹，即可在此浏览完整目录树与管理文件。</div>
+        <div>{t("sf.tree.noProjectHint")}</div>
       </div>
     );
   }
@@ -490,7 +501,7 @@ export function WorkspaceFileTree({
       <input
         ref={renameInputRef}
         className="rft-rename-input"
-        aria-label={`重命名 ${entry.name}`}
+        aria-label={t("sf.tree.renameAria", { name: entry.name })}
         value={renameDraft}
         onChange={(event) => setRenameDraft(event.target.value)}
         onBlur={() => void handleCommitRename()}
@@ -515,8 +526,8 @@ export function WorkspaceFileTree({
         className="rft-row-more"
         aria-haspopup="menu"
         aria-expanded={contextMenu?.entry.path === entry.path}
-        aria-label={`${entry.name} 更多操作`}
-        title="更多操作"
+        aria-label={t("sf.common.itemMoreActions", { name: entry.name })}
+        title={t("sf.common.moreActions")}
         onClick={(event) =>
           setContextMenu(
             contextMenu?.entry.path === entry.path
@@ -603,11 +614,11 @@ export function WorkspaceFileTree({
             isExpanded &&
             (isLoadingDir && children.length === 0 ? (
               <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
-                读取中…
+                {t("sf.tree.loading")}
               </div>
             ) : children.length === 0 ? (
               <div className="rft-sub-note" style={{ paddingLeft: 32 + depth * 14 }}>
-                空文件夹
+                {t("sf.tree.emptyFolder")}
               </div>
             ) : (
               renderNodes(children, depth + 1)
@@ -621,14 +632,22 @@ export function WorkspaceFileTree({
   function creationActions(directory: FileEntry | null): FileMenuItem[] {
     return [
       {
-        label: "新建 Markdown 文档",
+        label: t("sf.common.newMarkdown"),
         icon: <FilePlus2 size={14} />,
         run: () => startCreate("markdown", directory),
       },
-      { label: "新建思维导图", icon: <GitBranch size={14} />, run: () => startCreate("mindmap", directory) },
-      { label: "新建文件夹", icon: <FolderPlus size={14} />, run: () => startCreate("folder", directory) },
       {
-        label: "导入本地文件…",
+        label: t("sf.common.newMindmap"),
+        icon: <GitBranch size={14} />,
+        run: () => startCreate("mindmap", directory),
+      },
+      {
+        label: t("sf.common.newFolder"),
+        icon: <FolderPlus size={14} />,
+        run: () => startCreate("folder", directory),
+      },
+      {
+        label: t("sf.common.importLocalFiles"),
         icon: <Upload size={14} />,
         run: () => void handleImportFiles(directory?.path ?? rootPath),
       },
@@ -639,19 +658,19 @@ export function WorkspaceFileTree({
     ...creationActions(null),
     null,
     {
-      label: "显示隐藏文件",
+      label: t("sf.common.showHiddenFiles"),
       icon: showHidden ? <Eye size={14} /> : <EyeOff size={14} />,
       checked: showHidden,
       run: () => setShowHidden((value) => !value),
     },
     {
-      label: "折叠全部目录",
+      label: t("sf.tree.collapseAll"),
       icon: <ChevronsDownUp size={14} />,
       disabled: !hasExpandedDirs,
       run: () => setExpandedDirs({}),
     },
     {
-      label: "在访达中打开根目录",
+      label: t("sf.tree.revealRoot"),
       icon: <FolderOpen size={14} />,
       run: () => void window.veloom.files.revealInFinder(rootPath, rootPath),
     },
@@ -661,14 +680,20 @@ export function WorkspaceFileTree({
     const actions: FileMenuItem[] = entry.isDirectory
       ? creationActions(entry)
       : [
-          { label: "在标签页打开", icon: <FileText size={14} />, run: () => onOpenFile(entry) },
+          { label: t("sf.tree.openInTab"), icon: <FileText size={14} />, run: () => onOpenFile(entry) },
           ...(onOpenInSpace
-            ? [{ label: "在空间中打开", icon: <Maximize2 size={14} />, run: () => onOpenInSpace(entry.path) }]
+            ? [
+                {
+                  label: t("sf.tree.openInSpace"),
+                  icon: <Maximize2 size={14} />,
+                  run: () => onOpenInSpace(entry.path),
+                },
+              ]
             : []),
           ...(onAttachFileToChat
             ? [
                 {
-                  label: "引用到当前对话",
+                  label: t("sf.tree.attachToCurrentChat"),
                   icon: <AtSign size={14} />,
                   run: () => {
                     onAttachFileToChat({
@@ -678,7 +703,7 @@ export function WorkspaceFileTree({
                       path: entry.path,
                       relativePath: entry.relativePath,
                     });
-                    showToast(`已引用到对话：${entry.name}`);
+                    showToast(t("sf.tree.attachedToChat", { name: entry.name }));
                   },
                 },
               ]
@@ -688,7 +713,7 @@ export function WorkspaceFileTree({
       ...actions,
       null,
       {
-        label: "重命名",
+        label: t("sf.common.rename"),
         icon: <Pencil size={14} />,
         run: () => {
           setRenamingEntry(entry);
@@ -696,19 +721,21 @@ export function WorkspaceFileTree({
         },
       },
       {
-        label: "复制相对路径",
+        label: t("sf.tree.copyRelativePath"),
         icon: <Copy size={14} />,
         run: () =>
-          void navigator.clipboard?.writeText(entry.relativePath).then(() => showToast("已复制相对路径")),
+          void navigator.clipboard
+            ?.writeText(entry.relativePath)
+            .then(() => showToast(t("sf.tree.copiedRelativePath"))),
       },
       {
-        label: "在访达中显示",
+        label: t("sf.common.showInFinder"),
         icon: <FolderOpen size={14} />,
         run: () => void window.veloom.files.revealInFinder(entry.path, rootPath),
       },
       null,
       {
-        label: "移至废纸篓",
+        label: t("sf.common.moveToTrash"),
         icon: <Trash2 size={14} />,
         danger: true,
         run: () => void handleDeleteEntry(entry),
@@ -718,19 +745,19 @@ export function WorkspaceFileTree({
 
   return (
     <div className="rft-root">
-      <div className="rp-subtoolbar rft-toolbar" role="toolbar" aria-label="本地文件工具栏">
+      <div className="rp-subtoolbar rft-toolbar" role="toolbar" aria-label={t("sf.tree.toolbarAria")}>
         <span className="vl-capsule-pill vl-capsule-identity rft-identity" title={projectRoot}>
           <FolderOpen size={13} />
           <span className="vl-capsule-title">
-            {projectName || projectRoot.split("/").pop() || "项目目录"}
+            {projectName || projectRoot.split("/").pop() || t("sf.tree.projectDirFallback")}
           </span>
         </span>
         <div className="vl-capsule-search rft-search-capsule">
           <Search size={13} className="vl-capsule-search-icon" />
           <input
             className="rft-search-input"
-            placeholder="搜索文件名或路径…"
-            aria-label="搜索文件名或路径"
+            placeholder={t("sf.tree.searchPlaceholder")}
+            aria-label={t("sf.tree.searchAria")}
             value={searchQuery}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
@@ -756,8 +783,8 @@ export function WorkspaceFileTree({
               type="button"
               className="vl-capsule-search-clear"
               onClick={() => setSearchQuery("")}
-              title="清空搜索"
-              aria-label="清空搜索"
+              title={t("sf.common.clearSearch")}
+              aria-label={t("sf.common.clearSearch")}
             >
               <X size={12} />
             </button>
@@ -767,14 +794,14 @@ export function WorkspaceFileTree({
           <button
             type="button"
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-            title="刷新目录树"
-            aria-label="刷新目录树"
+            title={t("sf.tree.refreshTree")}
+            aria-label={t("sf.tree.refreshTree")}
             onClick={() => void refreshTree()}
           >
             <RefreshCw size={13} />
           </button>
           <FileMenuButton
-            label="更多目录操作"
+            label={t("sf.tree.moreDirActions")}
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             items={directoryActions}
           />
@@ -807,9 +834,9 @@ export function WorkspaceFileTree({
             renderMoreButton={moreButton}
           />
         ) : loadingDirs[projectRoot] && rootEntries.length === 0 ? (
-          <div className="rft-sub-note">读取目录中…</div>
+          <div className="rft-sub-note">{t("sf.tree.loadingDir")}</div>
         ) : rootEntries.length === 0 ? (
-          <div className="rft-sub-note">目录为空</div>
+          <div className="rft-sub-note">{t("sf.tree.emptyDir")}</div>
         ) : (
           renderNodes(rootEntries, 0)
         )}

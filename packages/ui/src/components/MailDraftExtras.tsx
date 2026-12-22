@@ -6,6 +6,7 @@ import {
 } from "@veloom/shared/LoomDelivery";
 import { Paperclip, Plus, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -46,6 +47,7 @@ export function MailCcEditor({
   onChange: (next: string[]) => void;
   onPendingChange?: (pendingText: string) => void;
 }) {
+  const { t } = useT();
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
 
@@ -65,20 +67,20 @@ export function MailCcEditor({
     const next = [...value];
     for (const addr of parts) {
       if (!isValidMailAddress(addr)) {
-        setError(`抄送邮箱格式无效：${addr}`);
+        setError(t("dr.mail.ccInvalid", { addr }));
         return false;
       }
       const lower = addr.toLowerCase();
       if (primaryLower && lower === primaryLower) {
-        setError("抄送地址不能与主收件人重复");
+        setError(t("dr.mail.ccDupPrimary"));
         return false;
       }
       if (existing.has(lower)) {
-        setError(`抄送地址已添加：${addr}`);
+        setError(t("dr.mail.ccAlreadyAdded", { addr }));
         return false;
       }
       if (next.length >= MAIL_CC_MAX_COUNT) {
-        setError(`抄送人数最多 ${MAIL_CC_MAX_COUNT} 人`);
+        setError(t("dr.mail.ccMaxCount", { count: MAIL_CC_MAX_COUNT }));
         return false;
       }
       existing.add(lower);
@@ -91,11 +93,11 @@ export function MailCcEditor({
   }
 
   return (
-    <section className={styles.section} aria-label="抄送 (Cc)">
+    <section className={styles.section} aria-label={t("dr.field.ccParen")}>
       <div className={styles.header}>
         <span className={styles.title}>
           <Users size={13} />
-          抄送（Cc）
+          {t("delivery.mail.ccLabel")}
         </span>
         <span className={styles.meter}>
           {value.length} / {MAIL_CC_MAX_COUNT}
@@ -103,8 +105,8 @@ export function MailCcEditor({
       </div>
       <div className={styles.inputRow}>
         <Input
-          aria-label="添加抄送邮箱"
-          placeholder="输入抄送邮箱（不支持密送），按回车添加"
+          aria-label={t("dr.mail.ccAddAria")}
+          placeholder={t("delivery.mail.ccPlaceholder")}
           value={input}
           disabled={disabled || value.length >= MAIL_CC_MAX_COUNT}
           onChange={(e) => {
@@ -127,7 +129,7 @@ export function MailCcEditor({
           onClick={() => commitRaw(input)}
         >
           <Plus size={12} />
-          添加抄送
+          {t("delivery.mail.ccAdd")}
         </Button>
       </div>
       {value.length > 0 && (
@@ -139,7 +141,7 @@ export function MailCcEditor({
                 type="button"
                 className={styles.chipRemove}
                 disabled={disabled}
-                aria-label={`移除抄送 ${addr}`}
+                aria-label={t("dr.mail.ccRemoveAria", { addr })}
                 onClick={() => onChange(value.filter((item) => item !== addr))}
               >
                 <X size={12} />
@@ -153,7 +155,7 @@ export function MailCcEditor({
           {error}
         </p>
       )}
-      <p className={styles.hint}>抄送人仅由本人手动添加，不支持密送（Bcc），发送前须逐一核对。</p>
+      <p className={styles.hint}>{t("delivery.mail.ccHint")}</p>
     </section>
   );
 }
@@ -171,6 +173,7 @@ export function MailAttachmentPicker({
   files?: AttachableWorkspaceFile[];
   onChange: (next: string[]) => void;
 }) {
+  const { t } = useT();
   const [loadedFiles, setLoadedFiles] = useState<AttachableWorkspaceFile[]>(providedFiles ?? []);
   const [loading, setLoading] = useState(!providedFiles);
   const [error, setError] = useState("");
@@ -219,18 +222,16 @@ export function MailAttachmentPicker({
       return;
     }
     if (selectedIds.length >= MAIL_ATTACHMENT_MAX_FILES) {
-      setError(`最多附带 ${MAIL_ATTACHMENT_MAX_FILES} 个空间文件，请先移除已有附件。`);
+      setError(t("dr.mail.attMaxFiles", { max: MAIL_ATTACHMENT_MAX_FILES }));
       return;
     }
     const lowerName = file.name.trim().toLowerCase();
     if (selectedIds.some((id) => byId.get(id)?.name.trim().toLowerCase() === lowerName)) {
-      setError(`已选附件中存在同名文件「${file.name}」，请勿重复附带同名文件。`);
+      setError(t("dr.mail.attDupName", { name: file.name }));
       return;
     }
     if (selectedBytes + file.bytes > MAIL_ATTACHMENT_MAX_BYTES) {
-      setError(
-        `添加「${file.name}」（${formatAttachmentSize(file.bytes)}）将超过 512 KiB 回执可核验上限，请减少文件或改用受控链接。`
-      );
+      setError(t("dr.mail.attOverSize", { name: file.name, size: formatAttachmentSize(file.bytes) }));
       return;
     }
     setError("");
@@ -238,27 +239,30 @@ export function MailAttachmentPicker({
   }
 
   return (
-    <section className={styles.section} aria-label="附带已授权空间文件">
+    <section className={styles.section} aria-label={t("dr.mail.attSectionAria")}>
       <div className={styles.header}>
         <span className={styles.title}>
           <Paperclip size={13} />
-          附带空间文件（仅限已授权空间原件）
+          {t("delivery.mail.attachLabel")}
         </span>
         <span className={`${styles.meter}${overLimit ? ` ${styles.meterOver}` : ""}`}>
-          已选 {selectedIds.length} / {MAIL_ATTACHMENT_MAX_FILES} 个 · {formatAttachmentSize(selectedBytes)} /
-          512 KiB
+          {t("dr.mail.attMeter", {
+            count: selectedIds.length,
+            max: MAIL_ATTACHMENT_MAX_FILES,
+            size: formatAttachmentSize(selectedBytes),
+          })}
         </span>
       </div>
       {orphanIds.length > 0 && (
         <div className={styles.chipList}>
           {orphanIds.map((id) => (
             <span key={id} className={styles.chip}>
-              <span>已选附件（{id.slice(0, 8)}… 当前未在已授权清单中）</span>
+              <span>{t("dr.mail.attOrphan", { id: id.slice(0, 8) })}</span>
               <button
                 type="button"
                 className={styles.chipRemove}
                 disabled={disabled}
-                aria-label={`移除不可用附件 ${id}`}
+                aria-label={t("dr.mail.attRemoveOrphanAria", { id })}
                 onClick={() => onChange(selectedIds.filter((item) => item !== id))}
               >
                 <X size={12} />
@@ -268,13 +272,11 @@ export function MailAttachmentPicker({
         </div>
       )}
       {loading ? (
-        <p className={styles.hint}>正在加载已授权空间文件…</p>
+        <p className={styles.hint}>{t("dr.mail.attLoading")}</p>
       ) : loadedFiles.length === 0 ? (
-        <p className={styles.hint}>
-          当前领域暂无可附带的已授权空间文件；请先在「Loomi → 视野」授权空间并同步。
-        </p>
+        <p className={styles.hint}>{t("dr.mail.attEmpty")}</p>
       ) : (
-        <div className={styles.fileList} role="group" aria-label="可选空间附件清单">
+        <div className={styles.fileList} role="group" aria-label={t("dr.mail.attListAria")}>
           {loadedFiles.map((file) => {
             const checked = selectedIds.includes(file.originalId);
             return (
@@ -304,9 +306,7 @@ export function MailAttachmentPicker({
           {error}
         </p>
       )}
-      <p className={styles.hint}>
-        仅支持从已授权空间中手动勾选；最多 4 个文件且合计不超过 512 KiB，发送前由主进程复核 SHA-256 版本。
-      </p>
+      <p className={styles.hint}>{t("dr.mail.attHint")}</p>
     </section>
   );
 }

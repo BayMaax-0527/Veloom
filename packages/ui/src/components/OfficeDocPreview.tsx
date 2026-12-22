@@ -22,14 +22,16 @@ import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { useT } from "../app/UseLocale.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
 function PdfPreview(props: ComponentProps<typeof LazyPdf>) {
+  const { t } = useT();
   return (
     <React.Suspense
       fallback={
         <div className="dp-placeholder" role="status">
-          正在加载 PDF…
+          {t("sf.office.loadingPdf")}
         </div>
       }
     >
@@ -71,12 +73,14 @@ export function OfficeDocPreview({
   location,
   compact = false,
   onBack,
-  backLabel = "返回文件列表",
+  backLabel,
   fileActions,
   onAnchorChange,
   onAskAi,
   onAskHere,
 }: Props) {
+  const { t } = useT();
+  const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
   const displayName = fileName || relativePath.split("/").pop() || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
   const canUsePdfLayout = hasPdfLayer && !data.pdfCjkDegraded;
@@ -134,32 +138,41 @@ export function OfficeDocPreview({
 
   // Pure PDF file or LibreOffice PDF layout mode — single unified capsule header owned by PdfPreview
   if ((data.kind === "pdf" || viewMode === "pdf") && data.pdfBase64) {
-    const structuredLabel = data.kind === "word" ? "段落" : "结构";
-    const docKindLabel = data.kind === "word" ? "Word 版式" : data.kind === "ppt" ? "PPT 版式" : "PDF";
+    const structuredLabel = data.kind === "word" ? t("sf.office.paragraph") : t("sf.office.structure");
+    const docKindLabel =
+      data.kind === "word"
+        ? t("sf.office.wordLayout")
+        : data.kind === "ppt"
+          ? t("sf.office.pptLayout")
+          : "PDF";
     const modeSwitchItem: ToolbarActionItem | undefined =
       hasPdfLayer && data.kind !== "pdf"
         ? {
             id: `${data.kind}-mode-switch`,
-            label: `切换到${data.kind === "word" ? "段落结构" : "幻灯片结构"}`,
+            label:
+              data.kind === "word"
+                ? t("sf.office.switchToWordStructured")
+                : t("sf.office.switchToPptStructured"),
             icon: <Layers size={14} />,
             priority: 15,
             onSelect: () => setViewMode("structured"),
             control: (
               <ViewFilterStrip
-                ariaLabel="视图模式"
+                ariaLabel={t("sf.common.viewMode")}
                 groupKey={`office-mode:${relativePath}`}
                 items={[
                   {
                     id: "pdf",
-                    label: "版式",
-                    title: "按原版式渲染 (PDF)",
+                    label: t("sf.office.layout"),
+                    title: t("sf.office.renderPdfTitle"),
                     active: true,
                     onSelect: () => setViewMode("pdf"),
                   },
                   {
                     id: "structured",
                     label: structuredLabel,
-                    title: data.kind === "word" ? "按段落结构阅读与锚定" : "按页面结构阅读与锚定",
+                    title:
+                      data.kind === "word" ? t("sf.office.wordOutlineTitle") : t("sf.office.pptOutlineTitle"),
                     active: false,
                     onSelect: () => setViewMode("structured"),
                   },
@@ -179,7 +192,7 @@ export function OfficeDocPreview({
         location={location?.kind === "pdf" ? location : undefined}
         compact={compact}
         onBack={onBack}
-        backLabel={backLabel}
+        backLabel={resolvedBackLabel}
         fileActions={fileActions}
         onAnchorChange={(a) =>
           onAnchorChange(
@@ -203,7 +216,7 @@ export function OfficeDocPreview({
     return (
       <div className={`office-wrap${compact ? " compact" : ""}`}>
         <div className="space-empty">
-          {data.warnings?.length ? data.warnings.join(" ") : "无法加载该 PDF 预览内容。"}
+          {data.warnings?.length ? data.warnings.join(" ") : t("sf.office.pdfLoadFailed")}
         </div>
       </div>
     );
@@ -237,21 +250,29 @@ export function OfficeDocPreview({
 
     const activeText = wordPhrase || selectedWordBlock?.text || "";
     const anchorLabel = wordPhrase
-      ? `已划词 ${wordPhrase.length} 字${selectedWordBlock ? `（第 ${selectedWordBlock.index} 块）` : ""}`
+      ? selectedWordBlock
+        ? t("sf.office.wordPhraseInBlock", { count: wordPhrase.length, index: selectedWordBlock.index })
+        : t("sf.office.wordPhrase", { count: wordPhrase.length })
       : selectedWordBlock
-        ? `已锚定第 ${selectedWordBlock.index} ${selectedWordBlock.type === "table" ? "块（表格）" : "段"}`
+        ? selectedWordBlock.type === "table"
+          ? t("sf.office.wordAnchoredTable", { index: selectedWordBlock.index })
+          : t("sf.office.wordAnchoredPara", { index: selectedWordBlock.index })
         : "";
 
     return (
       <div className={`office-wrap${compact ? " compact" : ""}`}>
-        <header className="editor-header office-single-header" role="toolbar" aria-label="Word 文档工具栏">
+        <header
+          className="editor-header office-single-header"
+          role="toolbar"
+          aria-label={t("sf.office.wordToolbarAria")}
+        >
           <div className="editor-header-start">
             {onBack && (
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-                title={backLabel}
-                aria-label={backLabel}
+                title={resolvedBackLabel}
+                aria-label={resolvedBackLabel}
                 onClick={onBack}
               >
                 <ArrowLeft size={15} />
@@ -272,26 +293,26 @@ export function OfficeDocPreview({
                   ? [
                       {
                         id: "word-mode",
-                        label: "切换版式预览 (PDF)",
+                        label: t("sf.office.switchToPdfLayout"),
                         icon: <Layers size={14} />,
                         priority: 15,
                         onSelect: () => setViewMode("pdf"),
                         control: (
                           <ViewFilterStrip
-                            ariaLabel="视图模式"
+                            ariaLabel={t("sf.common.viewMode")}
                             groupKey={`office-mode:${relativePath}`}
                             items={[
                               {
                                 id: "pdf",
-                                label: "版式",
-                                title: "按原版式渲染 (PDF)",
+                                label: t("sf.office.layout"),
+                                title: t("sf.office.renderPdfTitle"),
                                 active: false,
                                 onSelect: () => setViewMode("pdf"),
                               },
                               {
                                 id: "structured",
-                                label: "段落",
-                                title: "按段落结构阅读与锚定",
+                                label: t("sf.office.paragraph"),
+                                title: t("sf.office.wordOutlineTitle"),
                                 active: true,
                                 onSelect: () => setViewMode("structured"),
                               },
@@ -305,7 +326,7 @@ export function OfficeDocPreview({
                   ? [
                       {
                         id: "ask-here",
-                        label: "在此询问",
+                        label: t("sf.common.askHere"),
                         icon: <Sparkles size={14} />,
                         display: "pill" as const,
                         priority: 10,
@@ -317,7 +338,7 @@ export function OfficeDocPreview({
               return (
                 <ResponsiveToolbarActions
                   items={wordItems}
-                  menuLabel="更多文档操作"
+                  menuLabel={t("sf.office.moreDocActions")}
                   extraMenuChildren={fileActions}
                 />
               );
@@ -332,7 +353,7 @@ export function OfficeDocPreview({
         <div className="word-scroll" onMouseUp={handleWordMouseUp}>
           <div className={`word-sheet ${compact ? "compact" : ""}`}>
             {blocks.length === 0 ? (
-              <div className="space-empty">文档内容为空或未能解析出文本段落。</div>
+              <div className="space-empty">{t("sf.office.wordEmpty")}</div>
             ) : (
               blocks.map((block) => {
                 const isSelected = selectedWordBlock?.id === block.id;
@@ -385,15 +406,21 @@ export function OfficeDocPreview({
                 className="btn-primary mm-tool-btn"
                 onClick={() => {
                   const loc = selectedWordBlock
-                    ? `第 ${selectedWordBlock.index} ${selectedWordBlock.type === "table" ? "块表格" : "段"}`
-                    : "选中内容";
+                    ? selectedWordBlock.type === "table"
+                      ? t("sf.office.wordLocTable", { index: selectedWordBlock.index })
+                      : t("sf.office.wordLocPara", { index: selectedWordBlock.index })
+                    : t("sf.office.wordLocSelected");
                   onAskAi(
-                    `针对 Word 文档 \`${relativePath}\` 的 ${loc}：\n> ${activeText.slice(0, 500)}\n\n请帮我润色优化或直接修改原文档对应位置：`
+                    t("sf.office.wordAskPrompt", {
+                      path: relativePath,
+                      location: loc,
+                      excerpt: activeText.slice(0, 500),
+                    })
                   );
                 }}
               >
                 <Sparkles size={12} />
-                <span>定点让 AI 修改</span>
+                <span>{t("sf.common.askAiTargetedEdit")}</span>
               </button>
               <button
                 type="button"
@@ -403,7 +430,7 @@ export function OfficeDocPreview({
                   setWordPhrase("");
                   onAnchorChange(null);
                 }}
-                title="清除锚点"
+                title={t("sf.common.clearAnchor")}
               >
                 <X size={13} />
               </button>
@@ -414,12 +441,12 @@ export function OfficeDocPreview({
         <footer className="vl-viewer-statusbar">
           <span className="vl-viewer-statusbar-left">
             <FileText size={12} />
-            <span>Word 文档 · {blocks.length} 个内容块</span>
+            <span>{t("sf.office.wordStatus", { count: blocks.length })}</span>
           </span>
           <span className="vl-viewer-statusbar-right">
             {viewMode === "canvas" && !hasPdfLayer
-              ? "内置版式预览 · 可安装 LibreOffice 插件增强"
-              : "只读预览"}
+              ? t("sf.office.builtinLayoutHint")
+              : t("sf.common.readOnlyPreview")}
           </span>
         </footer>
       </div>
@@ -465,14 +492,18 @@ export function OfficeDocPreview({
 
   return (
     <div className={`office-wrap${compact ? " compact" : ""}`}>
-      <header className="editor-header office-single-header" role="toolbar" aria-label="幻灯片工具栏">
+      <header
+        className="editor-header office-single-header"
+        role="toolbar"
+        aria-label={t("sf.office.slideToolbarAria")}
+      >
         <div className="editor-header-start">
           {onBack && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={backLabel}
-              aria-label={backLabel}
+              title={resolvedBackLabel}
+              aria-label={resolvedBackLabel}
               onClick={onBack}
             >
               <ArrowLeft size={15} />
@@ -492,18 +523,25 @@ export function OfficeDocPreview({
             const pptItems: ToolbarActionItem[] = [
               {
                 id: "ppt-nav",
-                label: `幻灯片 (${currentSlide ? currentSlide.slideNumber : 0} / ${slides.length})`,
+                label: t("sf.office.slideProgress", {
+                  current: currentSlide ? currentSlide.slideNumber : 0,
+                  total: slides.length,
+                }),
                 icon: <ChevronRight size={14} />,
                 priority: 5,
                 control: (
-                  <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="幻灯片翻页">
+                  <div
+                    className="vl-capsule-view pdf-page-capsule"
+                    role="group"
+                    aria-label={t("sf.office.slideNavAria")}
+                  >
                     <button
                       type="button"
                       className="vl-capsule-view-btn"
                       disabled={slideIdx <= 0}
                       onClick={() => goSlide(slideIdx - 1)}
-                      title="上一页幻灯片"
-                      aria-label="上一页幻灯片"
+                      title={t("sf.office.prevSlide")}
+                      aria-label={t("sf.office.prevSlide")}
                     >
                       <ChevronLeft size={13} />
                     </button>
@@ -515,8 +553,8 @@ export function OfficeDocPreview({
                       className="vl-capsule-view-btn"
                       disabled={slideIdx >= slides.length - 1}
                       onClick={() => goSlide(slideIdx + 1)}
-                      title="下一页幻灯片"
-                      aria-label="下一页幻灯片"
+                      title={t("sf.office.nextSlide")}
+                      aria-label={t("sf.office.nextSlide")}
                     >
                       <ChevronRight size={13} />
                     </button>
@@ -525,14 +563,14 @@ export function OfficeDocPreview({
                 submenu: [
                   {
                     id: "ppt-prev",
-                    label: "上一页幻灯片",
+                    label: t("sf.office.prevSlide"),
                     icon: <ChevronLeft size={14} />,
                     disabled: slideIdx <= 0,
                     onSelect: () => goSlide(slideIdx - 1),
                   },
                   {
                     id: "ppt-next",
-                    label: "下一页幻灯片",
+                    label: t("sf.office.nextSlide"),
                     icon: <ChevronRight size={14} />,
                     disabled: slideIdx >= slides.length - 1,
                     onSelect: () => goSlide(slideIdx + 1),
@@ -543,7 +581,7 @@ export function OfficeDocPreview({
                 ? [
                     {
                       id: "ask-here",
-                      label: "在此询问",
+                      label: t("sf.common.askHere"),
                       icon: <Sparkles size={14} />,
                       display: "pill" as const,
                       priority: 10,
@@ -555,27 +593,30 @@ export function OfficeDocPreview({
                 ? [
                     {
                       id: "ppt-view-mode",
-                      label: viewMode === "structured" ? "切换到版式预览" : "切换到结构大纲",
+                      label:
+                        viewMode === "structured"
+                          ? t("sf.office.switchToLayoutPreview")
+                          : t("sf.office.switchToStructuredOutline"),
                       icon: <Layers size={14} />,
                       priority: 15,
                       control: (
                         <ViewFilterStrip
-                          ariaLabel="演示文稿预览模式"
+                          ariaLabel={t("sf.office.pptViewModeAria")}
                           groupKey={`office-mode:${relativePath}`}
                           items={[
                             {
                               id: canUsePdfLayout ? "pdf" : "canvas",
-                              label: "版式",
+                              label: t("sf.office.layout"),
                               title: canUsePdfLayout
-                                ? "按原版式渲染 (LibreOffice PDF)"
-                                : "按幻灯片样式与排版预览",
+                                ? t("sf.office.renderLibreOfficePdfTitle")
+                                : t("sf.office.renderCanvasTitle"),
                               active: viewMode !== "structured",
                               onSelect: () => setViewMode(canUsePdfLayout ? "pdf" : "canvas"),
                             },
                             {
                               id: "structured",
-                              label: "结构",
-                              title: "按页面文本结构阅读与锚定",
+                              label: t("sf.office.structure"),
+                              title: t("sf.office.pptTextOutlineTitle"),
                               active: viewMode === "structured",
                               onSelect: () => setViewMode("structured"),
                             },
@@ -593,7 +634,7 @@ export function OfficeDocPreview({
                 ? [
                     {
                       id: "ppt-anchor-slide",
-                      label: "锚定本页发给 AI",
+                      label: t("sf.office.anchorSlideForAi"),
                       icon: <FileCheck2 size={14} />,
                       menuOnly: true,
                       onSelect: handleAnchorSlide,
@@ -605,7 +646,7 @@ export function OfficeDocPreview({
             return (
               <ResponsiveToolbarActions
                 items={pptItems}
-                menuLabel="更多幻灯片操作"
+                menuLabel={t("sf.office.moreSlideActions")}
                 extraMenuChildren={fileActions}
               />
             );
@@ -638,7 +679,7 @@ export function OfficeDocPreview({
 
       <div className="ppt-stage-scroll">
         {!currentSlide ? (
-          <div className="space-empty">未解析出幻灯片内容。</div>
+          <div className="space-empty">{t("sf.office.pptEmpty")}</div>
         ) : (
           <>
             {viewMode === "canvas" ? (
@@ -660,7 +701,7 @@ export function OfficeDocPreview({
                     (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
                   );
                   if (structuredBlocks.length === 0) {
-                    return <div className="space-empty">本页暂无文本或表格内容</div>;
+                    return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
                   }
                   return (
                     <div className="ppt-slide-blocks">
@@ -691,7 +732,7 @@ export function OfficeDocPreview({
                             ) : block.kind === "image" && block.imageDataUrl ? (
                               <img
                                 src={block.imageDataUrl}
-                                alt={block.text || "幻灯片图片"}
+                                alt={block.text || t("sf.office.slideImageAlt")}
                                 style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
                               />
                             ) : (
@@ -710,7 +751,7 @@ export function OfficeDocPreview({
               <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
                 <div className="ppt-notes-head">
                   <StickyNote size={12} />
-                  <span>演讲者备注（第 {currentSlide.slideNumber} 页）</span>
+                  <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
                 </div>
                 <div className="ppt-notes-body">{currentSlide.notes}</div>
               </div>
@@ -723,8 +764,12 @@ export function OfficeDocPreview({
         <div className="selection-bar">
           <span className="pdf-anchor-summary">
             <strong>
-              第 {currentSlide.slideNumber} 页
-              {selectedSlideBlock ? ` · 模块 ${selectedSlideBlock.id}` : "（整页）"}
+              {selectedSlideBlock
+                ? t("sf.office.slideAnchorBlock", {
+                    page: currentSlide.slideNumber,
+                    blockId: selectedSlideBlock.id,
+                  })
+                : t("sf.office.slideAnchorWhole", { page: currentSlide.slideNumber })}
             </strong>
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
@@ -733,18 +778,33 @@ export function OfficeDocPreview({
               className="btn-primary mm-tool-btn"
               onClick={() => {
                 const targetDesc = selectedSlideBlock
-                  ? `第 ${currentSlide.slideNumber} 页幻灯片中的模块（${selectedSlideBlock.kind === "title" ? "标题" : selectedSlideBlock.kind === "table" ? "表格" : "正文块"}）`
-                  : `第 ${currentSlide.slideNumber} 页整页幻灯片（标题：${currentSlide.title}）`;
+                  ? t("sf.office.slideTargetBlock", {
+                      page: currentSlide.slideNumber,
+                      kind:
+                        selectedSlideBlock.kind === "title"
+                          ? t("sf.office.slideBlockKindTitle")
+                          : selectedSlideBlock.kind === "table"
+                            ? t("sf.office.slideBlockKindTable")
+                            : t("sf.office.slideBlockKindBody"),
+                    })
+                  : t("sf.office.slideTargetWhole", {
+                      page: currentSlide.slideNumber,
+                      title: currentSlide.title,
+                    });
                 const excerpt = selectedSlideBlock
                   ? selectedSlideBlock.text
                   : currentSlide.blocks.map((b) => b.text).join("\n");
                 onAskAi(
-                  `针对演示文稿 \`${relativePath}\` 的 ${targetDesc}：\n> ${excerpt.slice(0, 500)}\n\n请帮我优化文案结构或修改原 PPT 对应页面：`
+                  t("sf.office.pptAskPrompt", {
+                    path: relativePath,
+                    target: targetDesc,
+                    excerpt: excerpt.slice(0, 500),
+                  })
                 );
               }}
             >
               <Sparkles size={12} />
-              <span>定点优化该页</span>
+              <span>{t("sf.office.optimizeSlide")}</span>
             </button>
             <button
               type="button"
@@ -754,7 +814,7 @@ export function OfficeDocPreview({
                 setAnchorWholeSlide(false);
                 onAnchorChange(null);
               }}
-              title="清除锚点"
+              title={t("sf.common.clearAnchor")}
             >
               <X size={13} />
             </button>
@@ -766,11 +826,16 @@ export function OfficeDocPreview({
         <span className="vl-viewer-statusbar-left">
           <Presentation size={12} />
           <span>
-            演示文稿 · 第 {currentSlide ? currentSlide.slideNumber : 0} / {slides.length} 页
+            {t("sf.office.pptStatus", {
+              current: currentSlide ? currentSlide.slideNumber : 0,
+              total: slides.length,
+            })}
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">
-          {viewMode === "canvas" && !hasPdfLayer ? "内置版式预览 · 可安装 LibreOffice 插件增强" : "只读预览"}
+          {viewMode === "canvas" && !hasPdfLayer
+            ? t("sf.office.builtinLayoutHint")
+            : t("sf.common.readOnlyPreview")}
         </span>
       </footer>
     </div>

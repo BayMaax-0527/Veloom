@@ -6,8 +6,11 @@ import styles from "./ComputerUseAuthCard.module.css";
 
 export function isComputerUsePermissionRequest(req: PermissionRequestPayload): boolean {
   return (
+    // i18n-allow-cjk: backend protocol permission title prefix
     req.title.startsWith("允许桌面操控") ||
+    // i18n-allow-cjk: backend protocol permission title prefix
     req.title.startsWith("高危确认：操控") ||
+    // i18n-allow-cjk: backend protocol permission title prefix
     req.title.startsWith("允许本会话执行桌面操控")
   );
 }
@@ -35,6 +38,7 @@ export interface ComputerUseAuthCardProps {
 
 export function ComputerUseAuthCard({ request, onDecision }: ComputerUseAuthCardProps) {
   const { locale, t } = useT();
+  // i18n-allow-cjk: backend protocol high-risk title prefix
   const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
   const targetApp = extractCuaTargetAppName(request.title);
   const lines = (request.summary || "")

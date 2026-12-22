@@ -1,5 +1,6 @@
 import { BUILTIN_CALENDAR_PLUGIN_ID, BUILTIN_MAIL_PLUGIN_ID, type PluginEngineScope } from "@veloom/shared";
 import type { ConnectorReadGrant, ConnectorReadOption } from "@veloom/shared/ConnectorReadTypes";
+import { t as translate } from "@veloom/shared/I18n.js";
 import type { CoreOptions, CoreSelection } from "@veloom/shared/LoomCoreTypes";
 import {
   ArrowUpRight,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { chooseAccountGrants, grantIdentity } from "./CoreSettingsScope.js";
 import { cleanConnectorLabel, inspectedGrants } from "./CoreSettingsSources.js";
@@ -38,7 +40,9 @@ export function describeLoomiModelMode(options: CoreOptions): {
     return {
       isApi: true,
       providerId,
-      modeLabel: matched ? `API 直连（${matched}）` : "API 直连",
+      modeLabel: matched
+        ? translate("lc.add.apiDirectNamed", { label: matched })
+        : translate("lc.add.apiDirect"),
     };
   }
   const cleanCli =
@@ -79,9 +83,9 @@ export function describeInstalledPluginScope(
   if (entry.engineScope !== "all") {
     const cliName = ENGINE_SHORT_NAMES[entry.engineScope] ?? entry.engineScope;
     return {
-      invocationBadge: `仅 ${cliName}`,
-      invocationCardBadge: `仅 ${cliName} CLI`,
-      invocationTip: "仅在 " + cliName + " 对话中可用，无法用作 Loomi 后台来源。",
+      invocationBadge: translate("lc.add.cliOnlyBadge", { cli: cliName }),
+      invocationCardBadge: translate("lc.add.cliOnlyCardBadge", { cli: cliName }),
+      invocationTip: translate("lc.add.cliOnlyTip", { cli: cliName }),
       canEnterLoomiScope: false,
       isMemoryInternal,
       isSkillDrivenRead: hasCliSkills,
@@ -90,9 +94,11 @@ export function describeInstalledPluginScope(
 
   if (!hasLoomiReadMechanism) {
     return {
-      invocationBadge: "仅对话",
-      invocationCardBadge: entry.manifest?.cli ? "对话工具" : "对话技能",
-      invocationTip: "在主对话中按需触发指令或动作，无后台定时只读数据源",
+      invocationBadge: translate("lc.add.chatOnlyBadge"),
+      invocationCardBadge: entry.manifest?.cli
+        ? translate("lc.add.chatToolBadge")
+        : translate("lc.add.chatSkillBadge"),
+      invocationTip: translate("lc.add.chatOnlyTip"),
       canEnterLoomiScope: false,
       isMemoryInternal,
       isSkillDrivenRead: false,
@@ -101,9 +107,9 @@ export function describeInstalledPluginScope(
 
   if (hasCliSkills) {
     return {
-      invocationBadge: "技能采集",
-      invocationCardBadge: "API & CLI 通用",
-      invocationTip: "由 Loomi 推理模型按本地技能指南规划只读命令采集，API 直连与 CLI 引擎均支持",
+      invocationBadge: translate("lc.add.skillReadBadge"),
+      invocationCardBadge: translate("lc.add.universalCardBadge"),
+      invocationTip: translate("lc.add.skillReadTip"),
       canEnterLoomiScope: entry.enabled,
       isMemoryInternal,
       isSkillDrivenRead: true,
@@ -111,9 +117,9 @@ export function describeInstalledPluginScope(
   }
 
   return {
-    invocationBadge: "通用",
-    invocationCardBadge: "API & CLI 通用",
-    invocationTip: "API 直连与 CLI 对话均支持。后台读取需单独核对并授权。",
+    invocationBadge: translate("lc.general"),
+    invocationCardBadge: translate("lc.add.universalCardBadge"),
+    invocationTip: translate("lc.add.universalTip"),
     canEnterLoomiScope: entry.enabled,
     isMemoryInternal,
     isSkillDrivenRead: false,
@@ -234,6 +240,7 @@ export function LoomiScopeAddDrawer({
   onOpenPluginDetail,
   onOpenMarketplace,
 }: DrawerProps) {
+  const { t } = useT();
   const form = options.selection;
   const modelMode = describeLoomiModelMode(options);
   const [probing, setProbing] = useState<string | null>(null);
@@ -325,9 +332,7 @@ export function LoomiScopeAddDrawer({
       const hadExisting = Boolean(form.connectors?.some((g) => g.instance === base.instance));
       const firstIssue =
         checked.find((r) => r.unavailable)?.unavailable ||
-        (hadExisting
-          ? "当前已配置的只读能力均已授权；如需添加更多群聊，请先到插件详情勾选群聊"
-          : "未发现可新增的只读能力，请核对插件登录或配置");
+        (hadExisting ? t("lc.add.allAuthorizedHint") : t("lc.add.noReadonlyFound"));
       if (isWriteOnlyToolIssue(firstIssue)) {
         onMarkWriteOnly(base.instance);
         setShowRestricted(true);
@@ -335,7 +340,7 @@ export function LoomiScopeAddDrawer({
         setProbeIssues((prev) => ({ ...prev, [base.instance]: firstIssue }));
       }
     } catch (err) {
-      const msg = formatIpcError(err, "未能连接该插件，请核对配置");
+      const msg = formatIpcError(err, t("lc.add.connectFailed"));
       if (isWriteOnlyToolIssue(msg)) {
         onMarkWriteOnly(base.instance);
         setShowRestricted(true);
@@ -371,6 +376,7 @@ export function LoomiScopeAddDrawer({
     badge: string;
     reason: string;
     detailKey?: string;
+    disabled?: boolean;
   };
 
   const addableRows: AddableRow[] = [];
@@ -380,9 +386,9 @@ export function LoomiScopeAddDrawer({
     addableRows.push({
       id: "builtin-mail",
       icon: "mail",
-      title: "邮箱",
-      scopeBadge: "通用",
-      scopeTip: "由宿主直读 IMAP 收发件箱，API 直连与 CLI 引擎均可用",
+      title: t("lc.mail"),
+      scopeBadge: t("lc.general"),
+      scopeTip: t("lc.add.mailTip"),
       needsConfig: true,
       detailKey: `veloom:${BUILTIN_MAIL_PLUGIN_ID}`,
     });
@@ -392,9 +398,9 @@ export function LoomiScopeAddDrawer({
     addableRows.push({
       id: "builtin-calendar",
       icon: "calendar",
-      title: "日历",
-      scopeBadge: "通用",
-      scopeTip: "支持系统日历与 ICS 订阅，API 直连与 CLI 引擎均可用",
+      title: t("lc.calendar"),
+      scopeBadge: t("lc.general"),
+      scopeTip: t("lc.add.calendarTip"),
       needsConfig: true,
       detailKey: `veloom:${BUILTIN_CALENDAR_PLUGIN_ID}`,
     });
@@ -431,8 +437,8 @@ export function LoomiScopeAddDrawer({
       restrictedRows.push({
         id: base.instance,
         title,
-        badge: "仅对话",
-        reason: "仅含操作或写入工具，无后台只读拉取接口",
+        badge: t("lc.add.chatOnlyBadge"),
+        reason: t("lc.add.writeOnlyReason"),
         detailKey: entry?.key,
       });
       continue;
@@ -458,8 +464,8 @@ export function LoomiScopeAddDrawer({
       id: base.instance,
       icon: "plug",
       title,
-      scopeBadge: scopeMeta?.invocationBadge ?? "通用",
-      scopeTip: scopeMeta?.invocationTip ?? "由 Veloom 宿主安全读取，API 直连模型与 CLI 引擎均可用",
+      scopeBadge: scopeMeta?.invocationBadge ?? t("lc.general"),
+      scopeTip: scopeMeta?.invocationTip ?? t("lc.add.hostSafeTip"),
       issue,
       needsConfig: authNeedsSetup || Boolean(probeIssues[base.instance]),
       detailKey: connectorPluginKey(base),
@@ -475,9 +481,10 @@ export function LoomiScopeAddDrawer({
       restrictedRows.push({
         id: entry.key,
         title: entry.displayName,
-        badge: "已停用",
-        reason: "插件当前处于停用状态，启用后可核对范围",
+        badge: t("common.disabled"),
+        reason: t("lc.add.disabledReason"),
         detailKey: entry.key,
+        disabled: true,
       });
     } else if (entry.engineScope !== "all") {
       restrictedRows.push({
@@ -492,23 +499,23 @@ export function LoomiScopeAddDrawer({
         id: entry.key,
         title: entry.displayName,
         badge: meta.invocationBadge,
-        reason: "仅在主对话中按需调用，无后台定时只读数据源",
+        reason: t("lc.add.chatDemandReason"),
         detailKey: entry.key,
       });
     }
   }
 
   return (
-    <div className={styles.addDrawer} role="region" aria-label="添加已安装来源">
+    <div className={styles.addDrawer} role="region" aria-label={t("lc.add.drawerTitle")}>
       <div className={styles.drawerHead}>
-        <span>添加已安装来源</span>
-        <span className={styles.enginePill} title="当前 Loomi 整理模型的调用方式">
+        <span>{t("lc.add.drawerTitle")}</span>
+        <span className={styles.enginePill} title={t("lc.add.enginePillTitle")}>
           {modelMode.modeLabel}
         </span>
       </div>
 
       {addableRows.length === 0 ? (
-        <div className={styles.drawerEmpty}>当前已安装的可读来源均已纳入视野。</div>
+        <div className={styles.drawerEmpty}>{t("lc.add.allAdded")}</div>
       ) : (
         <div className={styles.cardGroup}>
           {addableRows.map((item) => {
@@ -536,8 +543,8 @@ export function LoomiScopeAddDrawer({
                         type="button"
                         className={styles.plusBtn}
                         disabled={locked || Boolean(probing)}
-                        aria-label={`添加 ${item.title}`}
-                        data-tooltip="探测只读能力并加入视野"
+                        aria-label={t("lc.add.addAria", { title: item.title })}
+                        data-tooltip={t("lc.add.probeTooltip")}
                         onClick={() => void handleQuickAddConnector(item.connector!)}
                       >
                         {isProbing ? (
@@ -551,10 +558,10 @@ export function LoomiScopeAddDrawer({
                         type="button"
                         className={styles.configLinkBtn}
                         disabled={locked}
-                        aria-label={`去配置 ${item.title}`}
+                        aria-label={t("lc.add.configAria", { title: item.title })}
                         onClick={() => jumpToDetail(item.detailKey)}
                       >
-                        <span>去配置</span>
+                        <span>{t("lc.add.goConfig")}</span>
                         <ArrowUpRight size={11} aria-hidden />
                       </button>
                     )}
@@ -571,7 +578,7 @@ export function LoomiScopeAddDrawer({
                         disabled={locked || Boolean(probing)}
                         onClick={() => void handleQuickAddConnector(item.connector!)}
                       >
-                        重试
+                        {t("lc.retry")}
                       </button>
                     )}
                   </div>
@@ -586,7 +593,7 @@ export function LoomiScopeAddDrawer({
                           type="button"
                           className={styles.plusBtn}
                           disabled={locked}
-                          aria-label={`添加 ${item.title} · ${acc.label}`}
+                          aria-label={t("lc.add.addAccountAria", { title: item.title, account: acc.label })}
                           onClick={() => {
                             onPatch(chooseAccountGrants(form, acc.grants, true));
                             setMultiAccounts((prev) => {
@@ -619,7 +626,7 @@ export function LoomiScopeAddDrawer({
             onClick={() => setShowRestricted((v) => !v)}
           >
             {showRestricted ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
-            <span>受模型范围或能力限制 ({restrictedRows.length})</span>
+            <span>{t("lc.add.restrictedToggle", { count: restrictedRows.length })}</span>
           </button>
 
           {showRestricted && (
@@ -635,13 +642,13 @@ export function LoomiScopeAddDrawer({
                   </div>
                   <div className={styles.restrictedSub}>
                     <span>{r.reason}</span>
-                    {r.badge === "已停用" && r.detailKey && (
+                    {r.disabled && r.detailKey && (
                       <button
                         type="button"
                         className={styles.retryInlineBtn}
                         onClick={() => jumpToDetail(r.detailKey)}
                       >
-                        去启用
+                        {t("lc.add.goEnable")}
                       </button>
                     )}
                   </div>
@@ -654,7 +661,7 @@ export function LoomiScopeAddDrawer({
 
       <button type="button" className={styles.marketLink} onClick={onOpenMarketplace}>
         <Compass size={13} aria-hidden />
-        <span>去插件市场安装新来源</span>
+        <span>{t("lc.add.openMarket")}</span>
         <ArrowUpRight size={12} aria-hidden />
       </button>
     </div>

@@ -1,5 +1,3 @@
-import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildCachedPluginIconUrl,
   type MarketplacePluginItem,
@@ -12,6 +10,10 @@ import {
   type ProviderId,
   type ProviderInfo,
 } from "@veloom/shared";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { Blocks, Compass, Sparkles, Terminal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { buildInstalledPluginGroups } from "./PluginPresentation.js";
 
@@ -73,13 +75,13 @@ export function pickPluginAccent(seed: string, explicit?: string): string {
 export function engineScopeLabel(scope: PluginEngineScope): string {
   switch (scope) {
     case "all":
-      return "全引擎通用";
+      return translate("pc.scope.all");
     case "codex":
-      return "仅 Codex";
+      return translate("pc.scope.only", { engine: "Codex" });
     case "antigravity":
-      return "仅 Antigravity";
+      return translate("pc.scope.only", { engine: "Antigravity" });
     case "gemini":
-      return "仅 Gemini";
+      return translate("pc.scope.only", { engine: "Gemini" });
   }
 }
 
@@ -262,17 +264,18 @@ export function PluginsSidebar({
   providers,
   skillsCount,
 }: PluginsSidebarProps) {
-  const installedGroups = useMemo(
-    () => buildInstalledPluginGroups(installedEntries, providers),
-    [installedEntries, providers]
-  );
+  const { t, locale } = useT();
+  const installedGroups = useMemo(() => {
+    void locale;
+    return buildInstalledPluginGroups(installedEntries, providers);
+  }, [installedEntries, providers, locale]);
 
   return (
-    <aside className="vl-context" aria-label="插件与技能导航">
-      <div className="vl-context-heading">插件与技能</div>
+    <aside className="vl-context" aria-label={t("pc.sidebar.navAria")}>
+      <div className="vl-context-heading">{t("pc.sidebar.heading")}</div>
 
-      <div className="vl-sidebar-group">探索</div>
-      <nav className="vl-context-nav" aria-label="探索与发现">
+      <div className="vl-sidebar-group">{t("pc.sidebar.explore")}</div>
+      <nav className="vl-context-nav" aria-label={t("pc.sidebar.exploreAria")}>
         <button
           type="button"
           className="vl-nav-row"
@@ -281,7 +284,7 @@ export function PluginsSidebar({
         >
           <Compass size={15} />
           <span className="vl-nav-label-flex">
-            <span>插件市场</span>
+            <span>{t("pc.nav.marketplace")}</span>
           </span>
         </button>
 
@@ -293,14 +296,14 @@ export function PluginsSidebar({
         >
           <Sparkles size={15} />
           <span className="vl-nav-label-flex">
-            <span>技能</span>
+            <span>{t("pc.nav.skills")}</span>
             {skillsCount > 0 && <small>{skillsCount}</small>}
           </span>
         </button>
       </nav>
 
-      <div className="vl-sidebar-group">已安装</div>
-      <nav className="vl-context-nav vl-context-nav-scroll" aria-label="已安装插件分组">
+      <div className="vl-sidebar-group">{t("pc.sidebar.installed")}</div>
+      <nav className="vl-context-nav vl-context-nav-scroll" aria-label={t("pc.sidebar.installedAria")}>
         {installedGroups.map((group) => {
           const active = activeView.kind === "installed" && activeView.groupId === group.id;
           return (
@@ -318,7 +321,7 @@ export function PluginsSidebar({
                   {group.needsActionCount > 0 && (
                     <span
                       className="vl-plugin-status-dot warn"
-                      title={`有 ${group.needsActionCount} 个插件需要登录或完成配置`}
+                      title={t("pc.sidebar.needsAction", { count: group.needsActionCount })}
                     />
                   )}
                   <small>{group.entries.length}</small>

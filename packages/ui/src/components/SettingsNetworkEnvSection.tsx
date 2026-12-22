@@ -17,6 +17,7 @@ import type {
   RuntimeEnvProbeResult,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { SettingsWebSearchSection } from "./SettingsWebSearchSection.js";
 
@@ -33,6 +34,7 @@ export function SettingsNetworkEnvSection({
   onUpdatePreferences,
   onNotice,
 }: SettingsNetworkEnvSectionProps) {
+  const { t } = useT();
   const [proxyEnabled, setProxyEnabled] = useState(Boolean(preferences.networkProxy?.enabled));
   const [proxyUrl, setProxyUrl] = useState(preferences.networkProxy?.url ?? "");
   const [proxyBypass, setProxyBypass] = useState(
@@ -75,7 +77,7 @@ export function SettingsNetworkEnvSection({
       const nextBypass = proxyBypass.trim() || "localhost,127.0.0.1,::1";
       if (nextEnabled && !trimmed) {
         if (!silent) {
-          setProxyTestMsg({ ok: false, text: "启用代理前请先填写代理地址（如 http://127.0.0.1:7890）" });
+          setProxyTestMsg({ ok: false, text: t("sc.net.proxyNeedUrl") });
         }
         return;
       }
@@ -89,14 +91,16 @@ export function SettingsNetworkEnvSection({
         });
         if (!silent) {
           onNotice?.(
-            nextEnabled && trimmed ? `已启用网络代理：${trimmed}` : "已关闭自定义代理（恢复跟随系统网络）"
+            nextEnabled && trimmed
+              ? t("sc.net.proxyEnabledNotice", { url: trimmed })
+              : t("sc.net.proxyDisabledNotice")
           );
         }
       } catch (err) {
-        onNotice?.(formatIpcError(err, "保存代理配置失败"));
+        onNotice?.(formatIpcError(err, t("sc.net.proxySaveFailed")));
       }
     },
-    [proxyEnabled, proxyUrl, proxyBypass, onUpdatePreferences, onNotice]
+    [proxyEnabled, proxyUrl, proxyBypass, onUpdatePreferences, onNotice, t]
   );
 
   const proxyDirty =
@@ -118,10 +122,12 @@ export function SettingsNetworkEnvSection({
       const res = await window.veloom.settings.testProxy(proxyUrl);
       setProxyTestMsg({
         ok: res.ok,
-        text: res.ok ? `代理端口已连通（${res.latencyMs}ms）` : res.error || "连接失败",
+        text: res.ok
+          ? t("sc.net.proxyTestOk", { ms: res.latencyMs })
+          : res.error || t("sc.net.proxyTestConnFail"),
       });
     } catch (err) {
-      setProxyTestMsg({ ok: false, text: formatIpcError(err, "测试失败") });
+      setProxyTestMsg({ ok: false, text: formatIpcError(err, t("sc.net.proxyTestFailed")) });
     } finally {
       setTestingProxy(false);
     }
@@ -130,49 +136,49 @@ export function SettingsNetworkEnvSection({
   const extraPathDirs = preferences.runtimeEnv?.extraPathDirs ?? [];
   const customVars = preferences.runtimeEnv?.customVars ?? {};
   const customVarEntries = Object.entries(customVars);
-  const readyToolCount = (envProbe?.tools ?? []).filter((t) => t.available).length;
+  const readyToolCount = (envProbe?.tools ?? []).filter((tool) => tool.available).length;
   const totalToolCount = envProbe?.tools?.length ?? 0;
 
   async function handleAddPathDir() {
-    const picked = await window.veloom.settings.pickDirectory("选择附加到 PATH 的可执行文件目录");
+    const picked = await window.veloom.settings.pickDirectory(t("sc.net.pickPathTitle"));
     if (!picked) return;
     if (extraPathDirs.includes(picked)) {
-      onNotice?.("该目录已在扩展 PATH 列表中");
+      onNotice?.(t("sc.net.pathDuplicate"));
       return;
     }
     await onUpdatePreferences({ runtimeEnv: { extraPathDirs: [...extraPathDirs, picked] } });
-    onNotice?.("已添加扩展 PATH 目录");
+    onNotice?.(t("sc.net.pathAdded"));
     void runEnvProbe();
   }
 
   async function handleAddEnvVar() {
     const k = newVarKey.trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
-      onNotice?.("变量名需符合标识符格式（字母/下划线开头，如 PIP_INDEX_URL）");
+      onNotice?.(t("sc.net.envInvalidKey"));
       return;
     }
     const next = { ...customVars, [k]: newVarVal };
     await onUpdatePreferences({ runtimeEnv: { customVars: next } });
     setNewVarKey("");
     setNewVarVal("");
-    onNotice?.(`已保存环境变量 ${k}`);
+    onNotice?.(t("sc.net.envSaved", { key: k }));
   }
 
   const sections = (
     <>
       <section className="vl-settings-section">
         <header>
-          <h3>网络代理</h3>
+          <h3>{t("sc.net.proxyHeading")}</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">启用应用内网络代理</div>
-              <p>支持 HTTP / HTTPS / SOCKS5 代理地址，同步透传给本机 CLI 与远程请求</p>
+              <div className="vl-setting-label">{t("sc.net.proxyToggleLabel")}</div>
+              <p>{t("sc.net.proxyToggleDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="启用应用内网络代理"
+              aria-label={t("sc.net.proxyToggleLabel")}
               checked={proxyEnabled}
               onCheckedChange={(checked) => {
                 setProxyEnabled(checked);
@@ -190,8 +196,8 @@ export function SettingsNetworkEnvSection({
               <input
                 type="text"
                 className="text-input"
-                aria-label="代理地址"
-                placeholder="例如：http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                aria-label={t("sc.net.proxyUrlAria")}
+                placeholder={t("sc.net.proxyUrlPlaceholder")}
                 value={proxyUrl}
                 onChange={(e) => setProxyUrl(e.target.value)}
                 onBlur={() => void flushProxySave()}
@@ -203,14 +209,14 @@ export function SettingsNetworkEnvSection({
                 onClick={() => void handleTestProxy()}
               >
                 {testingProxy ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
-                <span>测试连通</span>
+                <span>{t("sc.net.proxyTestBtn")}</span>
               </button>
             </div>
             <input
               type="text"
               className="text-input"
-              aria-label="不走代理的主机列表"
-              placeholder="绕过列表（逗号分隔）：localhost,127.0.0.1,::1"
+              aria-label={t("sc.net.proxyBypassAria")}
+              placeholder={t("sc.net.proxyBypassPlaceholder")}
               value={proxyBypass}
               onChange={(e) => setProxyBypass(e.target.value)}
               onBlur={() => void flushProxySave()}
@@ -229,22 +235,22 @@ export function SettingsNetworkEnvSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>运行环境与工具链</h3>
+          <h3>{t("sc.net.envHeading")}</h3>
         </header>
         <div className="vl-settings-list">
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">本机运行环境自检</span>
+                <span className="vl-setting-label">{t("sc.net.probeTitle")}</span>
                 <span className="vl-disclosure-summary-sub">
                   {envProbe
                     ? `Veloom ${envProbe.appVersion} · Electron ${envProbe.electronVersion} · Node ${envProbe.nodeVersion}`
-                    : "检查 CLI Agent 与本地 MCP 依赖的命令行工具"}
+                    : t("sc.net.probeDesc")}
                 </span>
               </div>
               {totalToolCount > 0 && (
                 <span className="pill-tag">
-                  {readyToolCount} / {totalToolCount} 就绪
+                  {t("sc.net.probeReadyCount", { ready: readyToolCount, total: totalToolCount })}
                 </span>
               )}
               <ChevronRight size={14} />
@@ -252,8 +258,8 @@ export function SettingsNetworkEnvSection({
             <div className="vl-disclosure-rows">
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">工具链探测状态</div>
-                  <p>核对 Node、Python、Git 等命令行工具是否在 PATH 中</p>
+                  <div className="vl-setting-label">{t("sc.net.probeStatusLabel")}</div>
+                  <p>{t("sc.net.probeStatusDesc")}</p>
                 </div>
                 <button
                   type="button"
@@ -262,7 +268,7 @@ export function SettingsNetworkEnvSection({
                   onClick={() => void runEnvProbe()}
                 >
                   <RefreshCw size={12} className={probingEnv ? "spin" : ""} />
-                  <span>重新检测</span>
+                  <span>{t("sc.net.reprobe")}</span>
                 </button>
               </div>
               <div className="vl-env-grid">
@@ -275,17 +281,19 @@ export function SettingsNetworkEnvSection({
                         <XCircle size={14} className="vl-env-miss" />
                       )}
                       <strong>{tool.label}</strong>
-                      <span className="vl-env-ver">{tool.available ? tool.version : "未检测到"}</span>
+                      <span className="vl-env-ver">
+                        {tool.available ? tool.version : t("sc.net.notDetected")}
+                      </span>
                     </div>
                     <div className="vl-env-path" title={tool.path ?? undefined}>
-                      {tool.path || `命令 ${tool.command} 不在当前 PATH 中`}
+                      {tool.path || t("sc.net.cmdNotInPath", { command: tool.command })}
                     </div>
                   </div>
                 ))}
               </div>
               {envProbe && (
                 <div className="vl-settings-row vl-env-runtime-row">
-                  <div className="vl-setting-label">运行时版本</div>
+                  <div className="vl-setting-label">{t("sc.net.runtimeVersion")}</div>
                   <span className="vl-env-runtime-val">
                     Veloom {envProbe.appVersion} · Electron {envProbe.electronVersion} · Node{" "}
                     {envProbe.nodeVersion} · {envProbe.platform}-{envProbe.arch}
@@ -298,15 +306,16 @@ export function SettingsNetworkEnvSection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">子进程 PATH 与自定义环境变量</span>
-                <span className="vl-disclosure-summary-sub">
-                  解决 nvm / conda / Homebrew 或企业镜像源路径问题
-                </span>
+                <span className="vl-setting-label">{t("sc.net.pathEnvTitle")}</span>
+                <span className="vl-disclosure-summary-sub">{t("sc.net.pathEnvDesc")}</span>
               </div>
               <span className="pill-tag">
                 {extraPathDirs.length + customVarEntries.length > 0
-                  ? `${extraPathDirs.length} 目录 · ${customVarEntries.length} 变量`
-                  : "未配置"}
+                  ? t("sc.net.pathEnvSummary", {
+                      dirs: extraPathDirs.length,
+                      vars: customVarEntries.length,
+                    })
+                  : t("sc.net.unconfigured")}
               </span>
               <ChevronRight size={14} />
             </summary>
@@ -314,12 +323,12 @@ export function SettingsNetworkEnvSection({
               <div className="vl-settings-row vl-settings-row-col">
                 <div className="vl-settings-inline-spread">
                   <div>
-                    <div className="vl-setting-label">附加可执行目录（PATH）</div>
-                    <p>优先拼入子进程 PATH 头部，添加后自动重新探测</p>
+                    <div className="vl-setting-label">{t("sc.net.extraPathLabel")}</div>
+                    <p>{t("sc.net.extraPathDesc")}</p>
                   </div>
                   <button type="button" className="vl-modal-pill-btn" onClick={() => void handleAddPathDir()}>
                     <FolderPlus size={13} />
-                    <span>添加目录</span>
+                    <span>{t("sc.common.addDir")}</span>
                   </button>
                 </div>
                 {extraPathDirs.length > 0 && (
@@ -330,8 +339,8 @@ export function SettingsNetworkEnvSection({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          data-tooltip={`移除 PATH 目录 ${dir}`}
-                          aria-label={`移除 PATH 目录 ${dir}`}
+                          data-tooltip={t("sc.net.removePathDir", { dir })}
+                          aria-label={t("sc.net.removePathDir", { dir })}
                           onClick={() => {
                             void onUpdatePreferences({
                               runtimeEnv: { extraPathDirs: extraPathDirs.filter((d) => d !== dir) },
@@ -347,7 +356,7 @@ export function SettingsNetworkEnvSection({
               </div>
 
               <div className="vl-settings-row vl-settings-row-col">
-                <div className="vl-setting-label">自定义环境变量（ENV）</div>
+                <div className="vl-setting-label">{t("sc.net.customEnvLabel")}</div>
                 {customVarEntries.length > 0 && (
                   <div className="vl-trusted-dir-list">
                     {customVarEntries.map(([k, v]) => (
@@ -358,8 +367,8 @@ export function SettingsNetworkEnvSection({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          data-tooltip={`删除环境变量 ${k}`}
-                          aria-label={`删除环境变量 ${k}`}
+                          data-tooltip={t("sc.net.deleteEnvVar", { key: k })}
+                          aria-label={t("sc.net.deleteEnvVar", { key: k })}
                           onClick={() => {
                             const next = { ...customVars };
                             delete next[k];
@@ -376,16 +385,16 @@ export function SettingsNetworkEnvSection({
                   <input
                     type="text"
                     className="text-input vl-settings-env-key"
-                    aria-label="环境变量名"
-                    placeholder="变量名（如 PIP_INDEX_URL）"
+                    aria-label={t("sc.net.envKeyAria")}
+                    placeholder={t("sc.net.envKeyPlaceholder")}
                     value={newVarKey}
                     onChange={(e) => setNewVarKey(e.target.value)}
                   />
                   <input
                     type="text"
                     className="text-input vl-settings-env-val"
-                    aria-label="环境变量值"
-                    placeholder="变量值"
+                    aria-label={t("sc.net.envValAria")}
+                    placeholder={t("sc.net.envValPlaceholder")}
                     value={newVarVal}
                     onChange={(e) => setNewVarVal(e.target.value)}
                     onKeyDown={(e) => {
@@ -402,7 +411,7 @@ export function SettingsNetworkEnvSection({
                     onClick={() => void handleAddEnvVar()}
                   >
                     <Plus size={13} />
-                    <span>添加</span>
+                    <span>{t("sc.common.add")}</span>
                   </button>
                 </div>
               </div>
@@ -420,7 +429,7 @@ export function SettingsNetworkEnvSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>网络与环境</h2>
+        <h2>{t("settings.data.tabNetwork")}</h2>
       </header>
       {sections}
     </div>

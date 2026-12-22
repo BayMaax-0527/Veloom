@@ -2,6 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useT } from "../app/UseLocale.js";
 import "../styles/vendor/VendorXterm.css";
 import styles from "./SettingsCliAuthTerminal.module.css";
 
@@ -37,6 +38,7 @@ export default function SettingsCliAuthTerminal({
   onData,
   onResize,
 }: SettingsCliAuthTerminalProps) {
+  const { t } = useT();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -142,11 +144,7 @@ export default function SettingsCliAuthTerminal({
       <div className={styles.bar}>
         <span className={styles.barLabel}>
           <TerminalIcon size={12} />
-          <span>
-            {active
-              ? "内置交互终端 · 点击此处后可使用方向键、回车与粘贴完成授权"
-              : "内置交互终端 · 会话已结束"}
-          </span>
+          <span>{active ? t("sp.cliAuth.termActive") : t("sp.cliAuth.termEnded")}</span>
         </span>
       </div>
       <div ref={hostRef} className={styles.viewport} />

@@ -128,3 +128,15 @@ export function formatLocalePlural(
   const template = locale === "zh-CN" ? forms.zh : count === 1 ? forms.one : forms.other;
   return template.replaceAll("{count}", formattedCount);
 }
+
+/**
+ * Formats a persisted session title for display, localizing the legacy stored
+ * default title ("新对话") into the active locale without mutating SQLite rows.
+ */
+export function formatSessionTitle(title: string | null | undefined, localeOverride?: VeloomLocale): string {
+  const trimmed = (title ?? "").trim();
+  if (!trimmed || trimmed === "新对话") {
+    return t("titlebar.newChat", undefined, localeOverride);
+  }
+  return trimmed;
+}

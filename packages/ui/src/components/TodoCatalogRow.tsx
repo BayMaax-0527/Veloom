@@ -1,6 +1,7 @@
 import { Check, CheckCircle2, CheckSquare, ChevronRight, Sparkles, Square } from "lucide-react";
 import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { FileMenuButton, type FileMenuItem } from "./FileActionMenu.js";
 import { priorityLabel } from "./CoreOverview.js";
 import type { Task } from "./LoomCatalog.js";
@@ -15,11 +16,14 @@ import {
   todoOverdue,
 } from "./TodoReviewHubHelpers.js";
 
+type TranslateFn = ReturnType<typeof useT>["t"];
+
 // A preparation is only counted for its own duty, never for the surrounding document.
-function preparation(item: LoomActionItem, task?: Task, fallback?: CoreProposal) {
+function preparation(t: TranslateFn, item: LoomActionItem, task?: Task, fallback?: CoreProposal) {
   const primary = task?.primary ?? fallback;
-  if (item.staleNeedsRefresh || primary?.state === "changed") return { summary: "依据已变化，待核对" };
-  if (task?.context.unresolvedDelivery || item.status === "unknown") return { summary: "执行结果待核验" };
+  if (item.staleNeedsRefresh || primary?.state === "changed") return { summary: t("lt.row.staleEvidence") };
+  if (task?.context.unresolvedDelivery || item.status === "unknown")
+    return { summary: t("lt.row.deliveryOutcomeUnverified") };
   if (["issued", "executing", "awaiting_review"].includes(item.status))
     return { summary: STATUS_LABEL[item.status] };
   const group = task?.proposals ?? (primary ? [primary] : []);
@@ -28,40 +32,43 @@ function preparation(item: LoomActionItem, task?: Task, fallback?: CoreProposal)
   const drafts = ready.filter((p) => p.kind === "draft" || p.kind === "document").length;
   const patches = ready.filter((p) => p.kind === "patch").length;
   const counts = [
-    plans && plans + " 份方案",
-    drafts && drafts + " 份草稿",
-    patches && patches + " 处修改",
+    plans && t("lt.row.planCount", { count: plans }),
+    drafts && t("lt.row.draftCount", { count: drafts }),
+    patches && t("lt.row.patchCount", { count: patches }),
   ].filter(Boolean);
   const edited = ready.some((p) => p.edited);
   const pending = group.filter((p) => p.state !== "preview" && p.kind !== "todo" && p.kind !== "decision");
   const summary = [
-    counts.length && (edited ? "" : "AI 已备好 ") + counts.join(" · "),
-    edited && "本人已修改",
-    pending.some((p) => p.state === "changed") ? "有内容待核对" : pending.length && "尚未备好",
+    counts.length && (edited ? counts.join(" · ") : t("lt.row.aiPrepared", { items: counts.join(" · ") })),
+    edited && t("lt.common.userEdited"),
+    pending.some((p) => p.state === "changed")
+      ? t("lt.row.needsReview")
+      : pending.length && t("lt.row.notReady"),
   ]
     .filter(Boolean)
     .join(" · ");
   const action =
     primary?.kind === "decision"
-      ? "待拍板"
+      ? t("lt.row.actionDecide")
       : plans
-        ? "审阅方案"
+        ? t("lt.row.actionReviewPlan")
         : drafts
-          ? "审阅草稿"
+          ? t("lt.row.actionReviewDraft")
           : patches
-            ? "审阅修改"
+            ? t("lt.row.actionReviewPatch")
             : undefined;
   return { summary, action };
 }
 
-function when(item: LoomActionItem, nowMs: number, primary?: CoreProposal) {
+function when(t: TranslateFn, item: LoomActionItem, nowMs: number, primary?: CoreProposal) {
   if (!isOpenStatus(item.status)) return { text: STATUS_LABEL[item.status] };
   if (isActionSnoozed(item, nowMs) && item.snoozedUntil)
-    return { text: "延后至 " + formatShortTime(item.snoozedUntil) };
+    return { text: t("lt.row.snoozedUntil", { time: formatShortTime(item.snoozedUntil) }) };
   if (primary?.due) return { text: primary.due, warn: primary.priority === "critical" };
   if (item.dueAt) {
     const warn = todoOverdue(item.dueAt, nowMs);
-    return { text: (warn ? "已逾期 · " : "截止 ") + todoDueLabel(item.dueAt), warn };
+    const due = todoDueLabel(item.dueAt);
+    return { text: t(warn ? "lt.row.overdueDue" : "lt.row.dueAt", { due }), warn };
   }
 }
 
@@ -92,15 +99,16 @@ export function TodoCatalogRow({
   complete,
   select,
 }: RowProps) {
+  const { t } = useT();
   const manual = isUserOrigin(item);
   const closed = !isOpenStatus(item.status);
   const primary = task?.primary ?? fallback;
   const priority = primary && priorityLabel[primary.priority];
   const risk = !manual && (item.reasoningView.risks.some(Boolean) || task?.context.risk || primary?.risk);
-  const meta = when(item, nowMs, primary);
+  const meta = when(t, item, nowMs, primary);
   const { summary, action } = manual
     ? { summary: extractUserTodoNotes(item).trim(), action: undefined }
-    : preparation(item, task, fallback);
+    : preparation(t, item, task, fallback);
   const isPureAiReminder =
     !manual &&
     item.origin === "ai" &&
@@ -120,7 +128,7 @@ export function TodoCatalogRow({
           className="icon-btn-sm"
           aria-pressed={selected}
           disabled={disabled}
-          aria-label={`选择「${item.title}」`}
+          aria-label={t("lt.row.selectAria", { title: item.title })}
           onClick={select}
         >
           {selected ? <CheckSquare size={16} /> : <Square size={16} />}
@@ -129,8 +137,8 @@ export function TodoCatalogRow({
         <button
           type="button"
           className="vl-todo-row-check"
-          title="标记完成"
-          aria-label={`标记「${item.title}」为已完成`}
+          title={t("lt.common.markDone")}
+          aria-label={t("lt.row.markDoneAria", { title: item.title })}
           disabled={disabled}
           onClick={complete}
         >
@@ -155,7 +163,12 @@ export function TodoCatalogRow({
           </strong>
           {(risk || summary) && (
             <small className="vl-todo-row-summary">
-              {risk && <b className="vl-todo-emphasis">可能含敏感信息{summary && " · "}</b>}
+              {risk && (
+                <b className="vl-todo-emphasis">
+                  {t("lt.common.maybeSensitive")}
+                  {summary && " · "}
+                </b>
+              )}
               {summary}
             </small>
           )}
@@ -169,7 +182,11 @@ export function TodoCatalogRow({
         {!selecting && !manual && <ChevronRight size={14} aria-hidden="true" />}
       </button>
       {!selecting && menu && (
-        <FileMenuButton className="icon-btn-sm" label={`「${item.title}」的更多操作`} items={menu} />
+        <FileMenuButton
+          className="icon-btn-sm"
+          label={t("lt.row.moreActionsAria", { title: item.title })}
+          items={menu}
+        />
       )}
     </div>
   );

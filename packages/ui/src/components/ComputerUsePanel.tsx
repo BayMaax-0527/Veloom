@@ -4,6 +4,7 @@ import {
   type ComputerUseRoutePolicy,
   type ComputerUseStatusSnapshot,
 } from "@veloom/shared";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import {
   Copy,
   Download,
@@ -17,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ComputerUsePanel.module.css";
 
@@ -27,34 +29,38 @@ export interface ComputerUsePanelProps {
 
 const ROUTE_OPTIONS: ReadonlyArray<{
   value: ComputerUseRoutePolicy;
-  label: string;
-  desc: string;
+  labelKey: I18nKey;
+  descKey: I18nKey;
 }> = [
   {
     value: "auto",
-    label: "自动嗅探并退让（默认）",
-    desc: "Direct API 全量启用；ACP CLI 若已内置原生 CUA 自动退让，否则自动补位",
+    labelKey: "sp.cua.routeAutoLabel",
+    descKey: "sp.cua.routeAutoDesc",
   },
   {
     value: "direct_only",
-    label: "仅 Direct API 模式启用",
-    desc: "不为外部 ACP CLI 注入统一桌面操控插件",
+    labelKey: "sp.cua.routeDirectLabel",
+    descKey: "sp.cua.routeDirectDesc",
   },
   {
     value: "force_inject",
-    label: "强制注入统一插件",
-    desc: "无论宿主 CLI 是否存在原生能力，均通过 Veloom 协议层审批桥注入",
+    labelKey: "sp.cua.routeForceLabel",
+    descKey: "sp.cua.routeForceDesc",
   },
 ];
 
-function lightLabel(light: ComputerUsePermissionLight): { text: string; cls: string } {
-  if (light === "granted") return { text: "已授权", cls: styles.dotOk };
-  if (light === "denied") return { text: "未授权", cls: styles.dotWarn };
-  if (light === "unsupported") return { text: "当前系统无需单独配置", cls: styles.dotNeutral };
-  return { text: "待检测", cls: styles.dotNeutral };
+function lightLabel(
+  light: ComputerUsePermissionLight,
+  t: (key: I18nKey) => string
+): { text: string; cls: string } {
+  if (light === "granted") return { text: t("sp.common.granted"), cls: styles.dotOk };
+  if (light === "denied") return { text: t("sp.cua.lightDenied"), cls: styles.dotWarn };
+  if (light === "unsupported") return { text: t("sp.cua.lightUnsupported"), cls: styles.dotNeutral };
+  return { text: t("sp.cua.lightPending"), cls: styles.dotNeutral };
 }
 
 export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
+  const { t } = useT();
   const client = useVeloomClient();
   const [status, setStatus] = useState<ComputerUseStatusSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,9 +90,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     try {
       const next = await client.computerUse.setRoutePolicy(nextPolicy);
       setStatus(next);
-      onNotice?.("已更新桌面操控路由策略");
+      onNotice?.(t("sp.cua.routeUpdated"));
     } catch {
-      onNotice?.("更新路由策略失败", "error");
+      onNotice?.(t("sp.cua.routeUpdateFailed"), "error");
     } finally {
       setBusy(false);
     }
@@ -98,9 +104,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     try {
       const next = await client.computerUse.removeAppRule(appKey);
       setStatus(next);
-      onNotice?.(`已撤销「${appName}」的桌面操控授权`);
+      onNotice?.(t("sp.cua.ruleRevoked", { app: appName }));
     } catch {
-      onNotice?.("撤销授权失败", "error");
+      onNotice?.(t("sp.cua.ruleRevokeFailed"), "error");
     } finally {
       setBusy(false);
     }
@@ -113,12 +119,12 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
       const res = await client.computerUse.installRuntime();
       setStatus(res.status);
       if (res.ok) {
-        onNotice?.("独立运行时 @deepseek-ai/dsh 已安装就绪（无需安装 DSH 桌面端）");
+        onNotice?.(t("sp.cua.runtimeReadyNotice"));
       } else {
-        onNotice?.(res.error || "独立运行时安装失败，请检查本机 npm 与网络", "error");
+        onNotice?.(res.error || t("sp.cua.runtimeInstallFailedHint"), "error");
       }
     } catch (err) {
-      onNotice?.(err instanceof Error ? err.message : "独立运行时安装失败", "error");
+      onNotice?.(err instanceof Error ? err.message : t("sp.cua.runtimeInstallFailed"), "error");
     } finally {
       setBusy(false);
     }
@@ -130,12 +136,10 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     try {
       const res = await client.computerUse.openPermissionSettings(kind);
       if (res.copiedPath) {
-        onNotice?.(
-          "已打开系统设置并复制 DSH Computer Use.app 路径：点列表左下角「+」→ 按 ⌘⇧G → ⌘V 粘贴选中即可"
-        );
+        onNotice?.(t("sp.cua.openPermCopiedNotice"));
       }
     } catch {
-      onNotice?.("打开系统权限设置失败，请手动前往系统设置检查", "error");
+      onNotice?.(t("sp.cua.openPermFailed"), "error");
     } finally {
       setBusy(false);
     }
@@ -146,9 +150,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     if (!target) return;
     try {
       await navigator.clipboard.writeText(target);
-      onNotice?.("已复制 DSH Computer Use.app 路径，可在系统设置「+」弹窗按 ⌘⇧G 粘贴定位");
+      onNotice?.(t("sp.cua.copyPathNotice"));
     } catch {
-      onNotice?.("复制路径失败，请点击「在访达中定位」查看", "error");
+      onNotice?.(t("sp.cua.copyPathFailed"), "error");
     }
   }
 
@@ -158,11 +162,13 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     try {
       const res = await client.computerUse.emergencyStop();
       onNotice?.(
-        res.abortedCount > 0 ? `已紧急停止 ${res.abortedCount} 个桌面操控会话` : "当前无活跃桌面操控会话"
+        res.abortedCount > 0
+          ? t("sp.cua.emergencyStopped", { count: res.abortedCount })
+          : t("sp.cua.noActiveSession")
       );
       await refresh();
     } catch {
-      onNotice?.("紧急停止请求失败，请直接按全局快捷键中断", "error");
+      onNotice?.(t("sp.cua.emergencyStopFailed"), "error");
     } finally {
       setBusy(false);
     }
@@ -175,21 +181,22 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
 
   if (mode === "security" && status) {
     return (
-      <section className="vl-settings-section" aria-label="桌面自动操控应用授权">
+      <section className="vl-settings-section" aria-label={t("sp.cua.securitySectionAria")}>
         <header>
-          <h3>桌面自动操控（Computer Use）应用权限</h3>
+          <h3>{t("sp.cua.securitySectionTitle")}</h3>
         </header>
         <div className="vl-settings-list">
           <div className={styles.securityWrap}>
             <div className={styles.securityNote}>
               <ShieldCheck size={14} />
               <span>
-                已硬隔离 Veloom 自身、密码管理器与定时任务；随时按{" "}
-                {status.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Shift+Esc"} 紧急停机。
+                {t("sp.cua.securityIsolationNote", {
+                  shortcut: status.platform === "darwin" ? "⌘⇧Esc" : "Ctrl+Shift+Esc",
+                })}
               </span>
             </div>
             {status.appRules.length === 0 ? (
-              <div className={styles.empty}>暂无已记住的桌面应用授权（每次访问应用均会先向你确认）。</div>
+              <div className={styles.empty}>{t("sp.cua.securityEmptyRules")}</div>
             ) : (
               <div className={styles.ruleList}>
                 {status.appRules.map((rule) => (
@@ -197,7 +204,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                     <div className={styles.ruleInfo}>
                       <span className={styles.ruleName}>{rule.appName}</span>
                       <span className={styles.ruleBadge}>
-                        {rule.decision === "always_allow" ? "已允许" : "已禁止"}
+                        {rule.decision === "always_allow"
+                          ? t("sp.cua.decisionAllow")
+                          : t("sp.cua.decisionDeny")}
                       </span>
                     </div>
                     <button
@@ -207,7 +216,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                       onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                     >
                       <Trash2 size={13} />
-                      <span>撤销</span>
+                      <span>{t("sp.cua.revoke")}</span>
                     </button>
                   </div>
                 ))}
@@ -219,8 +228,8 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     );
   }
 
-  const accLight = lightLabel(status?.accessibility ?? "unknown");
-  const screenLight = lightLabel(status?.screenRecording ?? "unknown");
+  const accLight = lightLabel(status?.accessibility ?? "unknown", t);
+  const screenLight = lightLabel(status?.screenRecording ?? "unknown", t);
   const isMac = (status?.platform ?? "darwin") === "darwin";
 
   return (
@@ -229,7 +238,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
         <div className={styles.cardHead}>
           <div className={styles.titleRow}>
             <MonitorCog size={15} />
-            <strong>后端驱动与合规隔离</strong>
+            <strong>{t("sp.cua.backendCardTitle")}</strong>
           </div>
           <div className={styles.headActions}>
             {status?.activeKillSwitch && (
@@ -240,33 +249,36 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 onClick={() => void handleEmergencyStop()}
               >
                 <OctagonX size={13} />
-                <span>紧急停止</span>
+                <span>{t("sp.cua.emergencyStop")}</span>
               </button>
             )}
             <button type="button" className={styles.ghostBtn} disabled={busy} onClick={() => void refresh()}>
               <RefreshCw size={13} />
-              <span>重新检测</span>
+              <span>{t("sp.cua.recheck")}</span>
             </button>
           </div>
         </div>
         <div className={styles.kvList}>
           <div className={styles.kvRow}>
-            <span>首选后端</span>
+            <span>{t("sp.cua.preferredBackend")}</span>
             <strong>{status?.backendLabel ?? "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)"}</strong>
           </div>
           <div className={styles.kvRow}>
-            <span>本机状态</span>
+            <span>{t("sp.cua.localStatus")}</span>
             <strong>
               {status?.cliPath
                 ? status.versionOk
-                  ? `已就绪 · v${status.cliVersion}`
-                  : `版本过低（当前 ${status.cliVersion ?? "未知"}，需要 ≥ ${status.minVersion}）`
-                : "未检测到 dsh（可一键安装独立 @deepseek-ai/dsh，无需安装 DSH 桌面端）"}
+                  ? t("sp.cua.statusReadyVersion", { version: status.cliVersion ?? "" })
+                  : t("sp.cua.statusVersionTooLow", {
+                      current: status.cliVersion ?? t("sp.cua.unknownVersion"),
+                      min: status.minVersion,
+                    })
+                : t("sp.cua.dshNotFound")}
             </strong>
           </div>
           {status?.dataDirRoot && (
             <div className={styles.kvRow}>
-              <span>隔离目录</span>
+              <span>{t("sp.cua.isolatedDir")}</span>
               <code className={styles.codePath}>{status.dataDirRoot}</code>
             </div>
           )}
@@ -280,7 +292,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               onClick={() => void handleInstallRuntime()}
             >
               <Download size={13} />
-              <span>{busy ? "正在安装独立运行时…" : "一键安装独立运行时（无需装 DSH 桌面端）"}</span>
+              <span>{busy ? t("sp.cua.installingRuntime") : t("sp.cua.installRuntimeBtn")}</span>
             </button>
             <button
               type="button"
@@ -293,7 +305,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               }
             >
               <ExternalLink size={13} />
-              <span>官方仓库</span>
+              <span>{t("sp.cua.officialRepo")}</span>
             </button>
           </div>
         )}
@@ -304,19 +316,16 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
           <div className={styles.cardHead}>
             <div className={styles.titleRow}>
               <ShieldAlert size={15} />
-              <strong>macOS 系统权限引导（DSH Computer Use.app）</strong>
+              <strong>{t("sp.cua.macPermCardTitle")}</strong>
             </div>
-            <span className={styles.mutedHint}>返回窗口后自动复检</span>
+            <span className={styles.mutedHint}>{t("sp.cua.autoRecheckHint")}</span>
           </div>
-          <div className={styles.mutedHint}>
-            点击「去授权」将自动打开系统设置并复制 DSH Computer Use.app 路径：在列表左下角点「+」→ 按 ⌘⇧G → ⌘V
-            粘贴 → 回车选中并点「打开」即可。
-          </div>
+          <div className={styles.mutedHint}>{t("sp.cua.macPermGuide")}</div>
           <div className={styles.lightGrid}>
             <div className={styles.lightItem}>
               <span className={`${styles.dot} ${accLight.cls}`} />
               <div className={styles.lightText}>
-                <strong>辅助功能（系统与 App 保护覆盖）</strong>
+                <strong>{t("sp.cua.accessibilityLabel")}</strong>
                 <span>{accLight.text}</span>
               </div>
               <button
@@ -325,13 +334,13 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 disabled={busy || !status?.helperAppPath}
                 onClick={() => void handleOpenPermission("accessibility")}
               >
-                {status?.accessibility === "granted" ? "打开设置" : "去授权"}
+                {status?.accessibility === "granted" ? t("sp.cua.openSettings") : t("sp.cua.authorize")}
               </button>
             </div>
             <div className={styles.lightItem}>
               <span className={`${styles.dot} ${screenLight.cls}`} />
               <div className={styles.lightText}>
-                <strong>屏幕录制（Screen Recording）</strong>
+                <strong>{t("sp.cua.screenRecordingLabel")}</strong>
                 <span>{screenLight.text}</span>
               </div>
               <button
@@ -340,7 +349,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 disabled={busy || !status?.helperAppPath}
                 onClick={() => void handleOpenPermission("screen")}
               >
-                {status?.screenRecording === "granted" ? "打开设置" : "去授权"}
+                {status?.screenRecording === "granted" ? t("sp.cua.openSettings") : t("sp.cua.authorize")}
               </button>
             </div>
           </div>
@@ -352,7 +361,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               onClick={() => void handleCopyHelperPath()}
             >
               <Copy size={13} />
-              <span>复制 Helper 路径</span>
+              <span>{t("sp.cua.copyHelperPath")}</span>
             </button>
             <button
               type="button"
@@ -361,7 +370,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               onClick={() => void client.computerUse.revealHelper()}
             >
               <FolderSearch size={13} />
-              <span>在访达中定位 DSH Computer Use.app</span>
+              <span>{t("sp.cua.revealHelperInFinder")}</span>
             </button>
           </div>
         </div>
@@ -371,10 +380,10 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
         <div className={styles.cardHead}>
           <div className={styles.titleRow}>
             <ShieldCheck size={15} />
-            <strong>多引擎退让与路由策略</strong>
+            <strong>{t("sp.cua.routeCardTitle")}</strong>
           </div>
         </div>
-        <div className={styles.radioList} role="radiogroup" aria-label="原生 CUA 路由策略">
+        <div className={styles.radioList} role="radiogroup" aria-label={t("sp.cua.routeGroupAria")}>
           {ROUTE_OPTIONS.map((opt) => {
             const active = (status?.routePolicy ?? "auto") === opt.value;
             return (
@@ -387,8 +396,8 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 className={`${styles.radioItem}${active ? ` ${styles.radioItemActive}` : ""}`}
                 onClick={() => void handleRoutePolicy(opt.value)}
               >
-                <span className={styles.radioLabel}>{opt.label}</span>
-                <span className={styles.radioDesc}>{opt.desc}</span>
+                <span className={styles.radioLabel}>{t(opt.labelKey)}</span>
+                <span className={styles.radioDesc}>{t(opt.descKey)}</span>
               </button>
             );
           })}
@@ -399,14 +408,14 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
         <div className={styles.cardHead}>
           <div className={styles.titleRow}>
             <ShieldCheck size={15} />
-            <strong>已授权桌面应用（随时可撤销）</strong>
+            <strong>{t("sp.cua.appsCardTitle")}</strong>
           </div>
-          <span className={styles.mutedHint}>急停热键：{isMac ? "⌘⇧Esc" : "Ctrl+Shift+Esc"}</span>
+          <span className={styles.mutedHint}>
+            {t("sp.cua.killHotkey", { shortcut: isMac ? "⌘⇧Esc" : "Ctrl+Shift+Esc" })}
+          </span>
         </div>
         {!status?.appRules.length ? (
-          <div className={styles.empty}>
-            尚未保存任何常驻应用白名单。首次操控目标应用时会在对话流内原地向你确认。
-          </div>
+          <div className={styles.empty}>{t("sp.cua.appsEmpty")}</div>
         ) : (
           <div className={styles.ruleList}>
             {status.appRules.map((rule) => (
@@ -414,7 +423,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 <div className={styles.ruleInfo}>
                   <span className={styles.ruleName}>{rule.appName}</span>
                   <span className={styles.ruleBadge}>
-                    {rule.decision === "always_allow" ? "已允许" : "已禁止"}
+                    {rule.decision === "always_allow" ? t("sp.cua.decisionAllow") : t("sp.cua.decisionDeny")}
                   </span>
                 </div>
                 <button
@@ -424,7 +433,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                   onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                 >
                   <Trash2 size={13} />
-                  <span>撤销</span>
+                  <span>{t("sp.cua.revoke")}</span>
                 </button>
               </div>
             ))}

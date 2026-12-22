@@ -1,6 +1,3 @@
-import type React from "react";
-import { useEffect, useMemo, useState } from "react";
-import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
@@ -10,16 +7,18 @@ import {
   type McpTestResult,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
+import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
+import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { OfficeConnectorsPanel } from "./OfficeConnectorsPanel.js";
 import { PluginGroupPicker } from "./PluginGroupPicker.js";
-import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import { readArgs } from "./PluginPresentation.js";
 import { PluginsHttpMcpAuthFields, PluginsStdioMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import type { InstalledPluginEntry, PluginsNavView } from "./PluginsSidebar.js";
-import { readArgs } from "./PluginPresentation.js";
 import { errorMessage, formatKeyValueLines, parseKeyValueLines } from "./PluginsWorkbenchHelpers.js";
-
-const loomReadHint = "脉络默认不采集。在「Loomi → 视野」检查账户与工具，核实并勾选只读来源后保存授权。";
 
 export interface PluginsWorkbenchDetailConfigProps {
   open: boolean;
@@ -54,6 +53,8 @@ export function PluginsWorkbenchDetailConfig({
   showNotice,
   onReloadExtensions,
 }: PluginsWorkbenchDetailConfigProps) {
+  const { t } = useT();
+  const loomReadHint = t("pc.detailConfig.loomReadHint");
   const [testingMcpId, setTestingMcpId] = useState<string | null>(null);
   const [importingGhCli, setImportingGhCli] = useState(false);
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResult | null>(null);
@@ -152,7 +153,7 @@ export function PluginsWorkbenchDetailConfig({
 
   async function preserveLoomEdits() {
     if (await saveBeforeLoomScopeChange()) return true;
-    showNotice("脉络中还有未保存的内容，请核对后再更改连接。", "error");
+    showNotice(t("pc.detailConfig.unsavedLoom"), "error");
     return false;
   }
 
@@ -164,7 +165,7 @@ export function PluginsWorkbenchDetailConfig({
     const trimmedPort = inlineOAuthCallbackPort.trim();
     const parsedPort = trimmedPort ? normalizeOAuthCallbackPort(trimmedPort) : undefined;
     if (srv.transport === "http" && trimmedPort && !parsedPort) {
-      throw new Error("OAuth 回调端口必须为 1024–65535 之间的整数。");
+      throw new Error(t("pc.detailConfig.invalidOAuthPort"));
     }
 
     let finalHeaders: Record<string, string> | undefined;
@@ -173,14 +174,14 @@ export function PluginsWorkbenchDetailConfig({
       const rawBearer = bearerTokenDraft.trim();
       if (rawBearer) {
         if (/[\r\n]/.test(rawBearer)) {
-          throw new Error("访问令牌不能包含换行符，请粘贴单行有效令牌。");
+          throw new Error(t("pc.detailConfig.tokenNewline"));
         }
         for (const k of Object.keys(finalHeaders)) {
           if (k.toLowerCase() === "authorization") delete finalHeaders[k];
         }
         const tokenBody = rawBearer.replace(/^bearer\s+/i, "").trim();
         if (!tokenBody) {
-          throw new Error("访问令牌不能为空。");
+          throw new Error(t("pc.detailConfig.tokenEmpty"));
         }
         finalHeaders.Authorization = `Bearer ${tokenBody}`;
       }
@@ -223,9 +224,7 @@ export function PluginsWorkbenchDetailConfig({
 
   async function handleSaveInlineMcp() {
     if (!(await persistInlineMcp())) return;
-    showNotice(
-      `已保存「${entry.displayName}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「Loomi → 视野」重新检查账户与工具。`
-    );
+    showNotice(t("pc.detailConfig.mcpSavedNotice", { name: entry.displayName }));
     recheckWithSavedConfig(entry.key);
   }
 
@@ -246,12 +245,12 @@ export function PluginsWorkbenchDetailConfig({
       invalidateAuth(entry.key);
       const res = await window.veloom.extensions.importLocalCliTokenToMcp(entry.mcpServer.id);
       if (!res.ok) {
-        showNotice(res.error || "未能从本机 GitHub CLI 导入授权凭据", "error");
+        showNotice(res.error || t("pc.detailConfig.ghCliImportFailed"), "error");
         return;
       }
       await onReloadExtensions();
       recheckWithSavedConfig(entry.key);
-      showNotice(`已同步本机 GitHub CLI 登录态，「${entry.displayName}」已保存凭据，请检测连接。`);
+      showNotice(t("pc.detailConfig.ghCliImportSuccess", { name: entry.displayName }));
     } catch (err) {
       showNotice(errorMessage(err), "error");
     } finally {
@@ -296,8 +295,8 @@ export function PluginsWorkbenchDetailConfig({
       recheckWithSavedConfig(entry.key);
       showNotice(
         entry.manifest?.senseSources?.length
-          ? `已保存「${label}」并重新探测状态；请前往「Loomi → 视野」重新检查读取范围。`
-          : `已保存「${label}」并重新探测状态。`
+          ? t("pc.detailConfig.settingSavedSense", { label })
+          : t("pc.detailConfig.settingSaved", { label })
       );
     });
   }
@@ -319,8 +318,8 @@ export function PluginsWorkbenchDetailConfig({
     <div className="vl-detail-config-card">
       {entry.mcpServer && (
         <div className="vl-detail-config-form">
-          <h3>MCP 连接与授权</h3>
-          <p className="vl-field-hint">连接成功不代表工具适用于脉络。{loomReadHint}</p>
+          <h3>{t("pc.detailConfig.mcpHeading")}</h3>
+          <p className="vl-field-hint">{t("pc.detailConfig.mcpLoomHint", { hint: loomReadHint })}</p>
           {entry.mcpServer.transport === "http" ? (
             <PluginsHttpMcpAuthFields
               server={entry.mcpServer}
@@ -351,8 +350,8 @@ export function PluginsWorkbenchDetailConfig({
               onCopyCallbackUri={(uri) => {
                 void navigator.clipboard
                   .writeText(uri)
-                  .then(() => showNotice(`已复制回调地址：${uri}`))
-                  .catch(() => showNotice("复制失败，请手动复制回调地址", "error"));
+                  .then(() => showNotice(t("pc.detailConfig.callbackCopied", { uri })))
+                  .catch(() => showNotice(t("pc.detailConfig.callbackCopyFailed"), "error"));
               }}
             />
           ) : (
@@ -381,7 +380,9 @@ export function PluginsWorkbenchDetailConfig({
                 onClick={() => void runAction(entry.key, handleSaveAndLoginMcp)}
               >
                 {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
-                <span>{loggingIn ? "等待浏览器授权…" : "保存并在默认浏览器登录"}</span>
+                <span>
+                  {loggingIn ? t("pc.auth.waitingBrowser") : t("pc.detailConfig.saveAndBrowserLogin")}
+                </span>
               </button>
             )}
             <button
@@ -390,7 +391,9 @@ export function PluginsWorkbenchDetailConfig({
               disabled={busyKeys.has(entry.key)}
               onClick={() => void runAction(entry.key, handleSaveInlineMcp)}
             >
-              {bearerTokenDraft.trim() ? "保存令牌并连接" : "保存配置"}
+              {bearerTokenDraft.trim()
+                ? t("pc.detailConfig.saveTokenConnect")
+                : t("pc.detailConfig.saveConfig")}
             </button>
             <button
               type="button"
@@ -403,17 +406,21 @@ export function PluginsWorkbenchDetailConfig({
               ) : (
                 <RefreshCw size={13} />
               )}
-              <span>测试连接</span>
+              <span>{t("pc.common.testConnection")}</span>
             </button>
           </div>
           {mcpTestResult && (
             <div className={`vl-detail-test-out ${mcpTestResult.ok ? "ok" : "err"}`}>
               {mcpTestResult.ok
-                ? `连接成功（${mcpTestResult.latencyMs}ms），发现 ${mcpTestResult.tools.length} 个工具：${mcpTestResult.tools
-                    .slice(0, 6)
-                    .map((t) => t.name)
-                    .join("、")}`
-                : mcpTestResult.error || "连接失败"}
+                ? t("pc.detailConfig.mcpTestSuccess", {
+                    latencyMs: mcpTestResult.latencyMs,
+                    count: mcpTestResult.tools.length,
+                    tools: mcpTestResult.tools
+                      .slice(0, 6)
+                      .map((tool) => tool.name)
+                      .join(t("pc.sep.list")),
+                  })
+                : mcpTestResult.error || t("pc.detailConfig.connectFailed")}
             </div>
           )}
         </div>
@@ -430,10 +437,10 @@ export function PluginsWorkbenchDetailConfig({
       {entry.manifest?.cli &&
         (entry.manifest.id.startsWith("local.cli.") ? (
           <div className="vl-detail-config-form">
-            <h3>本机 CLI 插件配置</h3>
+            <h3>{t("pc.detailConfig.localCliHeading")}</h3>
             <div className="vl-detail-config-grid">
               <label className="vl-field">
-                <span>CLI 命令</span>
+                <span>{t("pc.detailConfig.cliCommandLabel")}</span>
                 <input
                   type="text"
                   value={cliEditCommand}
@@ -441,7 +448,7 @@ export function PluginsWorkbenchDetailConfig({
                 />
               </label>
               <label className="vl-field">
-                <span>版本检测参数（JSON 数组）</span>
+                <span>{t("pc.detailConfig.cliVersionArgsLabel")}</span>
                 <input
                   type="text"
                   value={cliEditVersionArgs}
@@ -450,16 +457,16 @@ export function PluginsWorkbenchDetailConfig({
               </label>
             </div>
             <label className="vl-field">
-              <span>简介</span>
+              <span>{t("pc.cli.descLabel")}</span>
               <input type="text" value={cliEditDesc} onChange={(e) => setCliEditDesc(e.target.value)} />
             </label>
             <label className="vl-field">
-              <span>AI 调用规范说明（可选，留空保持原 SKILL.md）</span>
+              <span>{t("pc.detailConfig.cliInstructionsLabel")}</span>
               <textarea
                 rows={3}
                 value={cliEditInstructions}
                 onChange={(e) => setCliEditInstructions(e.target.value)}
-                placeholder="填写常用命令示例与安全注意事项…"
+                placeholder={t("pc.detailConfig.cliInstructionsPlaceholder")}
               />
             </label>
             <div className="vl-detail-config-actions">
@@ -479,16 +486,16 @@ export function PluginsWorkbenchDetailConfig({
                       instructions: cliEditInstructions.trim() || undefined,
                     });
                     if (!res.ok) {
-                      showNotice(res.error || "保存失败", "error");
+                      showNotice(res.error || t("error.saveFailed"), "error");
                       return;
                     }
                     await onReloadExtensions();
                     recheckWithSavedConfig(entry.key);
-                    showNotice("已保存本机 CLI 插件配置。");
+                    showNotice(t("pc.detailConfig.localCliSaved"));
                   })
                 }
               >
-                保存修改
+                {t("pc.common.saveChanges")}
               </button>
               <button
                 type="button"
@@ -506,26 +513,29 @@ export function PluginsWorkbenchDetailConfig({
                 }
               >
                 <Terminal size={13} />
-                <span>探测命令</span>
+                <span>{t("pc.detailConfig.probeCommand")}</span>
               </button>
             </div>
             {cliProbe && (
               <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
                 {cliProbe.installed
-                  ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
-                  : cliProbe.error || "本机未找到该命令"}
+                  ? t("pc.cli.found", {
+                      path: cliProbe.cliPath ?? "",
+                      version: cliProbe.version ? ` (${cliProbe.version})` : "",
+                    })
+                  : cliProbe.error || t("pc.detailConfig.cliNotFoundLocal")}
               </div>
             )}
           </div>
         ) : (
           <div className="vl-detail-config-form">
-            <h3>{entry.manifest.cli.hint || "官方 CLI 连接器配置"}</h3>
+            <h3>{entry.manifest.cli.hint || t("pc.detailConfig.officialCliHeading")}</h3>
 
             {Boolean(entry.manifest.cli.loginArgs?.length) && onOpenLogin && (
               <div className="vl-detail-browser-auth-callout">
                 <div className="vl-detail-browser-auth-copy">
-                  <strong>默认浏览器扫码 / 账号授权</strong>
-                  <span>点击右侧按钮将自动调用官方 CLI 拉起你的系统默认浏览器完成登录或切换组织账号。</span>
+                  <strong>{t("pc.detailConfig.cliBrowserAuthTitle")}</strong>
+                  <span>{t("pc.detailConfig.cliBrowserAuthDesc")}</span>
                 </div>
                 <button
                   type="button"
@@ -536,10 +546,10 @@ export function PluginsWorkbenchDetailConfig({
                   {loggingIn ? <Loader2 size={13} className="spin" /> : <LogIn size={13} />}
                   <span>
                     {loggingIn
-                      ? "等待浏览器授权…"
+                      ? t("pc.auth.waitingBrowser")
                       : authProbe?.state === "ready"
-                        ? "重新在浏览器登录 / 切换账号"
-                        : "拉起默认浏览器登录"}
+                        ? t("pc.detailConfig.cliRelogin")
+                        : t("pc.detailConfig.cliLogin")}
                   </span>
                 </button>
               </div>
@@ -564,7 +574,7 @@ export function PluginsWorkbenchDetailConfig({
                           void handleSaveDeclarativeSetting(field.key, nextVal, field.label);
                         }}
                       >
-                        <option value="">{field.placeholder || "自动使用当前默认账号"}</option>
+                        <option value="">{field.placeholder || t("pc.detailConfig.defaultProfile")}</option>
                         {hasCustomValue && <option value={selectedVal}>{selectedVal}</option>}
                         {profiles.map((p) => (
                           <option key={p.id} value={p.id}>
@@ -579,7 +589,9 @@ export function PluginsWorkbenchDetailConfig({
                         onClick={onRunAuthProbe}
                       >
                         {checkingAuth ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-                        <span>{checkingAuth ? "检测中…" : "检测账号"}</span>
+                        <span>
+                          {checkingAuth ? t("pc.common.checking") : t("pc.detailConfig.checkAccount")}
+                        </span>
                       </button>
                     </div>
                     {field.description && <small className="vl-field-hint">{field.description}</small>}
@@ -631,11 +643,11 @@ export function PluginsWorkbenchDetailConfig({
                       disabled={busyKeys.has(`${entry.key}:setting:${field.key}`)}
                       onClick={() => void handleSaveDeclarativeSetting(field.key, currentValue, field.label)}
                     >
-                      {isSettingDirty ? "保存更改" : "保存"}
+                      {isSettingDirty ? t("pc.detailConfig.saveDirty") : t("common.save")}
                     </button>
                   </div>
                   {isSettingDirty && (
-                    <small className="vl-field-hint">修改尚未保存，按回车或点击「保存更改」生效。</small>
+                    <small className="vl-field-hint">{t("pc.detailConfig.dirtySettingHint")}</small>
                   )}
                   {field.description && <small className="vl-field-hint">{field.description}</small>}
                 </label>
@@ -646,12 +658,15 @@ export function PluginsWorkbenchDetailConfig({
               <>
                 <div className="vl-detail-config-divider" />
                 <p className="vl-field-hint" role="status">
-                  插件声明了 {senseSources.length} 项只读来源（{senseSources.map((s) => s.label).join("、")}
-                  ）， 实际可用范围以检查结果为准。{loomReadHint}
+                  {t("pc.detailConfig.senseSourcesHint", {
+                    count: senseSources.length,
+                    labels: senseSources.map((s) => s.label).join(t("pc.sep.list")),
+                    hint: loomReadHint,
+                  })}
                 </p>
               </>
             ) : (
-              <p className="vl-field-hint">此插件未声明脉络可检查的只读来源。</p>
+              <p className="vl-field-hint">{t("pc.detailConfig.noSenseSources")}</p>
             )}
 
             <details
@@ -659,10 +674,10 @@ export function PluginsWorkbenchDetailConfig({
               open={cliAdvancedOpen}
               onToggle={(e) => setCliAdvancedOpen(e.currentTarget.open)}
             >
-              <summary>高级：CLI 可执行路径与终端备用命令</summary>
+              <summary>{t("pc.detailConfig.cliAdvancedSummary")}</summary>
               <div className="vl-detail-advanced-body">
                 <label className="vl-field">
-                  <span>可执行路径 / 命令</span>
+                  <span>{t("pc.detailConfig.cliPathLabel")}</span>
                   <div className="vl-field-inline">
                     <input
                       type="text"
@@ -685,11 +700,11 @@ export function PluginsWorkbenchDetailConfig({
                           );
                           await onReloadExtensions();
                           recheckWithSavedConfig(entry.key);
-                          showNotice(`已保存「${entry.displayName}」CLI 路径并重新探测。`);
+                          showNotice(t("pc.detailConfig.cliPathSaved", { name: entry.displayName }));
                         })
                       }
                     >
-                      保存路径
+                      {t("pc.detailConfig.savePath")}
                     </button>
                   </div>
                 </label>
@@ -697,13 +712,13 @@ export function PluginsWorkbenchDetailConfig({
                   <div className="vl-detail-config-grid">
                     {entry.manifest.cli.installCommand && (
                       <label className="vl-field">
-                        <span>官方安装命令</span>
+                        <span>{t("pc.detailConfig.installCommandLabel")}</span>
                         <input type="text" readOnly value={entry.manifest.cli.installCommand} />
                       </label>
                     )}
                     {entry.manifest.cli.loginCommand && (
                       <label className="vl-field">
-                        <span>终端备用登录命令</span>
+                        <span>{t("pc.detailConfig.loginCommandLabel")}</span>
                         <input type="text" readOnly value={entry.manifest.cli.loginCommand} />
                       </label>
                     )}
@@ -718,21 +733,21 @@ export function PluginsWorkbenchDetailConfig({
                         disabled={busyKeys.has("reinstall-cli")}
                         onClick={() =>
                           void runAction("reinstall-cli", async () => {
-                            showNotice(`正在自动获取并安装「${entry.displayName}」官方程序，请稍候…`);
+                            showNotice(t("pc.detailConfig.autoInstallStart", { name: entry.displayName }));
                             const res = await window.veloom.extensions.installMarketplaceItem(
                               entry.marketplaceItem!
                             );
                             if (!res.ok) {
-                              showNotice(res.error || "自动安装失败", "error");
+                              showNotice(res.error || t("pc.detailConfig.autoInstallFailed"), "error");
                               return;
                             }
                             await onReloadExtensions();
                             if (res.authProbe?.state === "ready") {
                               recheckWithSavedConfig(entry.key);
-                              showNotice(`「${entry.displayName}」已完成安装并就绪。`);
+                              showNotice(t("pc.detailConfig.autoInstallReady", { name: entry.displayName }));
                             } else {
                               showNotice(
-                                res.authProbe?.detail || "未检测到本机程序，请查看下方官方安装说明。",
+                                res.authProbe?.detail || t("pc.detailConfig.autoInstallNotDetected"),
                                 "error"
                               );
                             }
@@ -744,7 +759,11 @@ export function PluginsWorkbenchDetailConfig({
                         ) : (
                           <RefreshCw size={13} />
                         )}
-                        <span>{busyKeys.has("reinstall-cli") ? "正在下载并安装…" : "自动安装官方程序"}</span>
+                        <span>
+                          {busyKeys.has("reinstall-cli")
+                            ? t("pc.detailConfig.autoInstalling")
+                            : t("pc.detailConfig.autoInstallBtn")}
+                        </span>
                       </button>
                     )}
                   <button
@@ -763,14 +782,17 @@ export function PluginsWorkbenchDetailConfig({
                     }
                   >
                     <Terminal size={13} />
-                    <span>探测命令</span>
+                    <span>{t("pc.detailConfig.probeCommand")}</span>
                   </button>
                 </div>
                 {cliProbe && (
                   <div className={`vl-detail-test-out ${cliProbe.installed ? "ok" : "err"}`}>
                     {cliProbe.installed
-                      ? `已找到：${cliProbe.cliPath}${cliProbe.version ? ` (${cliProbe.version})` : ""}`
-                      : cliProbe.error || "本机未找到该命令"}
+                      ? t("pc.cli.found", {
+                          path: cliProbe.cliPath ?? "",
+                          version: cliProbe.version ? ` (${cliProbe.version})` : "",
+                        })
+                      : cliProbe.error || t("pc.detailConfig.cliNotFoundLocal")}
                   </div>
                 )}
               </div>

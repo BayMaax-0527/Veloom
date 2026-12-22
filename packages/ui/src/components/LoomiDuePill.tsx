@@ -1,4 +1,5 @@
 import { Clock3, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { Popover } from "../primitives/Popover.js";
 import { DuePresetButtons } from "./RightAgentWorkEditors.js";
 import styles from "./LoomiCards.module.css";
@@ -20,11 +21,12 @@ export function LoomiDuePill({
   onClear,
   className,
 }: LoomiDuePillProps) {
-  const triggerLabel = hasDue && dueLabel ? `调整截止时间，当前 ${dueLabel}` : "设置截止时间";
+  const { t } = useT();
+  const triggerLabel = hasDue && dueLabel ? t("lc.due.adjustAria", { dueLabel }) : t("lc.due.setAria");
   return (
     <Popover
       align="start"
-      ariaLabel="快捷设置截止时间"
+      ariaLabel={t("lc.due.popoverAria")}
       panelClassName={styles.duePanel}
       trigger={({ toggle, open: _, ...props }) => (
         <button
@@ -38,7 +40,7 @@ export function LoomiDuePill({
           onClick={toggle}
         >
           <Clock3 size={12} />
-          <span>{hasDue && dueLabel ? dueLabel : "+ 截止时间"}</span>
+          <span>{hasDue && dueLabel ? dueLabel : t("lc.due.addLabel")}</span>
         </button>
       )}
     >
@@ -64,7 +66,7 @@ export function LoomiDuePill({
                 }}
               >
                 <X size={12} />
-                <span>清除截止期</span>
+                <span>{t("lc.due.clear")}</span>
               </button>
             </>
           )}

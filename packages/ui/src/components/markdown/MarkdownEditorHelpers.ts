@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { pushFloatingToast } from "../FloatingToast.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 
@@ -169,9 +170,11 @@ export async function captureSelectedTextAsTodo(text: string, sourceLabel?: stri
     .split(/\r?\n/)
     .map((line) => line.replace(/^#+\s*|^\s*[-*•]\s*|\*\*/g, "").trim())
     .find((line) => line.length > 0);
-  const rawTitle = firstLine || sourceLabel || "文档摘录待办";
+  const rawTitle = firstLine || sourceLabel || t("mr.capture.defaultTodoTitle");
   const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
-  const notes = sourceLabel ? `【摘录自 ${sourceLabel}】\n${clean.slice(0, 1500)}` : clean.slice(0, 1500);
+  const notes = sourceLabel
+    ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 1500)}`
+    : clean.slice(0, 1500);
   try {
     await window.veloom.loom2.createManualTodo({
       title,
@@ -179,28 +182,40 @@ export async function captureSelectedTextAsTodo(text: string, sourceLabel?: stri
       notes,
     });
     window.dispatchEvent(new CustomEvent("veloom:todo-mutated"));
-    pushFloatingToast(`已存为待办：${title}`, { tone: "success" });
+    pushFloatingToast(t("mr.capture.savedAsTodo", { title }), { tone: "success" });
   } catch (err) {
-    pushFloatingToast(err instanceof Error ? `存为待办失败：${err.message}` : "存为待办失败", {
-      tone: "error",
-    });
+    pushFloatingToast(
+      err instanceof Error
+        ? t("mr.capture.saveTodoFailedDetail", { message: err.message })
+        : t("mr.capture.saveTodoFailed"),
+      {
+        tone: "error",
+      }
+    );
   }
 }
 
 export async function captureSelectedTextToLoom(text: string, sourceLabel?: string): Promise<void> {
   const clean = text.trim();
   if (!clean) return;
-  const payload = sourceLabel ? `【摘录自 ${sourceLabel}】\n${clean.slice(0, 4000)}` : clean.slice(0, 4000);
+  const payload = sourceLabel
+    ? `${t("mr.capture.excerptPrefix", { source: sourceLabel })}\n${clean.slice(0, 4000)}`
+    : clean.slice(0, 4000);
   try {
     const res = await window.veloom.quickInbox.submit({
       domainScope: "work",
       text: payload,
     });
-    if (!res.ok) throw new Error(res.error || "写入失败");
-    pushFloatingToast("已存入 Loomi 记录", { tone: "success" });
+    if (!res.ok) throw new Error(res.error || t("mr.capture.writeFailed"));
+    pushFloatingToast(t("mr.capture.savedToLoom"), { tone: "success" });
   } catch (err) {
-    pushFloatingToast(err instanceof Error ? `投入脉络失败：${err.message}` : "投入脉络失败", {
-      tone: "error",
-    });
+    pushFloatingToast(
+      err instanceof Error
+        ? t("mr.capture.sendToLoomFailedDetail", { message: err.message })
+        : t("mr.capture.sendToLoomFailed"),
+      {
+        tone: "error",
+      }
+    );
   }
 }

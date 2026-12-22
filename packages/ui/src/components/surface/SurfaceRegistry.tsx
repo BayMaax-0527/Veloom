@@ -20,6 +20,7 @@ import {
   type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronRight, Info } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { Badge } from "../../primitives/Badge.js";
 import { Button } from "../../primitives/Button.js";
 import { Input } from "../../primitives/Input.js";
@@ -100,6 +101,7 @@ function NumberField({
 }
 
 function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
+  const { t } = useT();
   const controlId = useId();
   const ctx = useContext(Context);
   const raw = ctx?.plan.source.elements[element.props.id];
@@ -111,7 +113,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
     return (
       <div className={styles.stack}>
         <div className={shellStyles.errorInline} role="status">
-          {raw.type} 的参数无法显示
+          {t("ms.surface.widgetParamsError", { type: raw.type })}
         </div>
         {children}
       </div>
@@ -287,15 +289,15 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
       const panels: ReactNode[] = Children.toArray(children);
       return (
         <Tabs value={String(value)} onValueChange={(v) => update({ [field]: v })} variant="compact">
-          <TabsList aria-label="切换面板">
-            {tabs.map((t) => (
-              <TabsTrigger key={t.id} value={t.id}>
-                {t.label}
+          <TabsList aria-label={t("ms.surface.switchTabs")}>
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id}>
+                {tab.label}
               </TabsTrigger>
             ))}
           </TabsList>
-          {tabs.map((t, i) => (
-            <TabsContent key={t.id} value={t.id}>
+          {tabs.map((tab, i) => (
+            <TabsContent key={tab.id} value={tab.id}>
               {panels[i]}
             </TabsContent>
           ))}
@@ -379,7 +381,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
               onChange={(e) => update({ [field]: e.target.value })}
             />
           )}
-          {type === "text" && <small>仅本次使用，不保存或随参数发送</small>}
+          {type === "text" && <small>{t("ms.surface.volatileTextHint")}</small>}
         </div>
       );
     }
@@ -433,7 +435,7 @@ function Node({ element, children }: ComponentRenderProps<{ id: string }>) {
           }}
         >
           {label}
-          {onClick.type === "prefill" ? " · 填入草稿" : ""}
+          {onClick.type === "prefill" ? t("ms.surface.prefillBtnSuffix") : ""}
         </Button>
       );
     }

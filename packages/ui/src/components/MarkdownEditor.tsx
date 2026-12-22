@@ -28,6 +28,7 @@ import {
 } from "./markdown/MarkdownEditorOverlays.js";
 import { useMarkdownSourceOps, usePreviewReadingPosition } from "./markdown/MarkdownEditorSourceOps.js";
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
+import { useT } from "../app/UseLocale.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -101,7 +102,7 @@ export function MarkdownEditor(props: EditorProps) {
 
 function MarkdownEditorDocument({
   value,
-  documentTitle = "未命名文档",
+  documentTitle,
   documentBadge,
   documentFilePath,
   projectRoot,
@@ -111,14 +112,14 @@ function MarkdownEditorDocument({
   fileActions,
   headerBanner,
   onBack,
-  backLabel = "返回文件列表",
+  backLabel,
   managed,
   initialMode = "preview",
   autoSaveScope,
   initialLine,
   lineSeq,
   lineLocation,
-  placeholder = "开始编写 Markdown 内容…",
+  placeholder,
   onSave,
   onContentChange,
   onDirtyChange,
@@ -138,6 +139,10 @@ function MarkdownEditorDocument({
   onRejectAiDraft,
   onRefineAiDraft,
 }: Props) {
+  const { t } = useT();
+  const effectiveDocumentTitle = documentTitle ?? t("cc.mdEditor.untitledDoc");
+  const effectiveBackLabel = backLabel ?? t("cc.mdEditor.backToFiles");
+  const effectivePlaceholder = placeholder ?? t("cc.mdEditor.placeholder");
   const [requestedMode, setMode] = useState<MarkdownEditorMode>(() =>
     resolveMode(managed?.dirty ? "edit" : initialMode, isMarkdown)
   );
@@ -338,19 +343,19 @@ function MarkdownEditorDocument({
   const handleCopyMarkdown = useCallback(() => {
     void navigator.clipboard?.writeText(draft).then(() => {
       setCopiedAll(true);
-      flashToast("已复制全文 Markdown", 1800);
+      flashToast(t("cc.mdEditor.copiedMarkdown"), 1800);
       setTimeout(() => setCopiedAll(false), 1600);
     });
-  }, [draft, flashToast]);
+  }, [draft, flashToast, t]);
 
   const handleCopyBlockLink = useCallback(
     (anchor: string) => {
       const target = documentFilePath ? `file://${encodeURI(documentFilePath)}#${anchor}` : `#${anchor}`;
       void navigator.clipboard?.writeText(target).then(() => {
-        flashToast("已复制段落链接", 2000);
+        flashToast(t("cc.mdEditor.copiedBlockLink"), 2000);
       });
     },
-    [documentFilePath, flashToast]
+    [documentFilePath, flashToast, t]
   );
 
   // Track Changes (Revision Mode) controls
@@ -358,7 +363,7 @@ function MarkdownEditorDocument({
     if (revisionBase === null) {
       if (mode === "preview") setMode(isMarkdown ? "rich" : "edit");
       setRevisionBase(draft);
-      flashToast("已开启修订模式，后续修改将高亮追踪");
+      flashToast(t("cc.mdEditor.revisionOn"));
       return;
     }
     if (manualRevisions.length > 0) {
@@ -366,14 +371,14 @@ function MarkdownEditorDocument({
     } else {
       setRevisionBase(null);
     }
-  }, [revisionBase, mode, isMarkdown, draft, manualRevisions.length, flashToast]);
+  }, [revisionBase, mode, isMarkdown, draft, manualRevisions.length, flashToast, t]);
 
   const resolveSingleRevision = useCallback(
     (change: ManualRevision, accept: boolean) => {
       if (revisionBase === null) return;
       if (accept) {
         if (revisionBase.slice(change.offset, change.offset + change.original.length) !== change.original) {
-          flashToast("修订基准已变化，请核对最新修改");
+          flashToast(t("cc.mdEditor.revisionBaseChanged"));
           return;
         }
         setRevisionBase(
@@ -384,27 +389,27 @@ function MarkdownEditorDocument({
           draft.slice(change.draftOffset, change.draftOffset + change.replacement.length) !==
           change.replacement
         ) {
-          flashToast("正文已变化，请核对最新修改");
+          flashToast(t("cc.mdEditor.bodyChanged"));
           return;
         }
         const restored = replaceRevisionText(draft, change.draftOffset, change.replacement, change.original);
         commitChange(restored, true);
       }
     },
-    [revisionBase, draft, commitChange, flashToast]
+    [revisionBase, draft, commitChange, flashToast, t]
   );
 
   const acceptAllRevisions = useCallback(() => {
     if (revisionBase === null) return;
     setRevisionBase(draft);
-    flashToast("已接受全部修订");
-  }, [revisionBase, draft, flashToast]);
+    flashToast(t("cc.mdEditor.acceptedAllRevisions"));
+  }, [revisionBase, draft, flashToast, t]);
 
   const rejectAllRevisions = useCallback(() => {
     if (revisionBase === null) return;
     commitChange(revisionBase, true);
-    flashToast("已还原全部修订为起点内容");
-  }, [revisionBase, commitChange, flashToast]);
+    flashToast(t("cc.mdEditor.rejectedAllRevisions"));
+  }, [revisionBase, commitChange, flashToast, t]);
 
   const handleExport = useCallback(
     async (format: MarkdownExportFormat) => {
@@ -412,10 +417,15 @@ function MarkdownEditorDocument({
       setExporting(true);
       try {
         const { exportMarkdownToFile } = await import("./markdown/Export.js");
-        const res = await exportMarkdownToFile(documentTitle, format === "markdown" ? draft : body, format, {
-          documentFilePath,
-          projectRoot,
-        });
+        const res = await exportMarkdownToFile(
+          effectiveDocumentTitle,
+          format === "markdown" ? draft : body,
+          format,
+          {
+            documentFilePath,
+            projectRoot,
+          }
+        );
         if (res.canceled) return;
         if (res.ok) {
           const labelMap: Record<MarkdownExportFormat, string> = {
@@ -423,19 +433,26 @@ function MarkdownEditorDocument({
             docx: "Word (.docx)",
             pdf: "PDF",
             markdown: "Markdown",
-            print: "打印",
+            print: t("cc.mdEditor.printLabel"),
           };
-          flashToast(format === "print" ? "已打开打印窗口" : `已导出 ${labelMap[format]}`);
+          flashToast(
+            format === "print"
+              ? t("cc.mdEditor.openedPrint")
+              : t("cc.mdEditor.exportedFormat", { format: labelMap[format] })
+          );
         } else if (res.error) {
-          flashToast(`导出失败：${res.error}`, 4000);
+          flashToast(t("cc.mdEditor.exportFailed", { error: res.error }), 4000);
         }
       } catch (error) {
-        flashToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, 4000);
+        flashToast(
+          t("cc.mdEditor.exportFailed", { error: error instanceof Error ? error.message : String(error) }),
+          4000
+        );
       } finally {
         setExporting(false);
       }
     },
-    [documentTitle, draft, body, exporting, documentFilePath, projectRoot, flashToast]
+    [effectiveDocumentTitle, draft, body, exporting, documentFilePath, projectRoot, flashToast, t]
   );
 
   const sourceOps = useMarkdownSourceOps({
@@ -502,7 +519,11 @@ function MarkdownEditorDocument({
     } else {
       sourceOps.insertSnippet(snippet);
     }
-    flashToast(items.length === 1 ? `已插入附件：${items[0].label}` : `已插入 ${items.length} 份附件`);
+    flashToast(
+      items.length === 1
+        ? t("cc.mdEditor.insertedOne", { label: items[0].label })
+        : t("cc.mdEditor.insertedMany", { count: items.length })
+    );
   }
 
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
@@ -535,7 +556,7 @@ function MarkdownEditorDocument({
         isMarkdown={isMarkdown}
         isRichMode={isRichMode}
         isSourceEditing={isSourceEditing}
-        documentTitle={documentTitle}
+        documentTitle={effectiveDocumentTitle}
         documentBadge={documentBadge}
         dirty={dirty}
         saving={saving}
@@ -548,7 +569,7 @@ function MarkdownEditorDocument({
         revisionActive={revisionActive}
         canUndo={past.length > 0}
         canRedo={future.length > 0}
-        backLabel={backLabel}
+        backLabel={effectiveBackLabel}
         fileActions={fileActions}
         effectiveAiStatus={effectiveAiStatus}
         browsedAi={browsedAi}
@@ -612,7 +633,7 @@ function MarkdownEditorDocument({
       {headerBanner}
       {recovery.error && (
         <div role="alert" className="disk-conflict-banner">
-          本地草稿空间不足，请保存文件以保留修改。
+          {t("cc.mdEditor.draftStorageLow")}
         </div>
       )}
 
@@ -623,7 +644,7 @@ function MarkdownEditorDocument({
             const restoredMode = isMarkdown ? (recoverableDraft.mode ?? "edit") : "edit";
             commitChange(recoverableDraft.content, true, restoredMode);
             setMode(restoredMode);
-            flashToast("已恢复未保存草稿");
+            flashToast(t("cc.mdEditor.restoredDraft"));
           }}
           onIgnore={() => {
             recovery.forget(recoverableDraft.content);
@@ -656,7 +677,7 @@ function MarkdownEditorDocument({
               setPast((p) => [...p.slice(-59), latestText]);
               setFuture([]);
               setDraft(nextContent);
-              flashToast("已采纳 AI 修订并写回文件");
+              flashToast(t("cc.mdEditor.acceptedAiDraft"));
             } catch (error) {
               flashToast(error instanceof Error ? error.message : String(error));
               throw error;
@@ -665,7 +686,7 @@ function MarkdownEditorDocument({
           onRejectAiDraft={async (draftId) => {
             try {
               if (onRejectAiDraft) await onRejectAiDraft(draftId);
-              flashToast("已拒绝该条 AI 修订");
+              flashToast(t("cc.mdEditor.rejectedAiDraft"));
             } catch (error) {
               flashToast(error instanceof Error ? error.message : String(error));
             }
@@ -706,7 +727,7 @@ function MarkdownEditorDocument({
             ref={richRef}
             value={body}
             isolateResources={!!managed}
-            documentTitle={documentTitle}
+            documentTitle={effectiveDocumentTitle}
             toolbarHost={toolbarHost}
             onAskHere={onAskHere}
             inlineAiStatus={effectiveAiStatus}
@@ -715,7 +736,7 @@ function MarkdownEditorDocument({
             documentFilePath={documentFilePath}
             projectRoot={projectRoot}
             compact={compact}
-            placeholder={placeholder}
+            placeholder={effectivePlaceholder}
             showFind={showFind}
             onCloseFind={() => setShowFind(false)}
             onChange={(next) => {
@@ -738,9 +759,9 @@ function MarkdownEditorDocument({
           <textarea
             ref={textareaRef}
             className="mde-textarea"
-            aria-label={managed ? "文档正文" : undefined}
+            aria-label={managed ? t("cc.mdEditor.bodyAria") : undefined}
             value={draft}
-            placeholder={placeholder}
+            placeholder={effectivePlaceholder}
             spellCheck={false}
             onChange={(e) => sourceOps.changeSource(e.target.value)}
             onKeyDown={sourceOps.handleEditorKeyDown}
@@ -762,7 +783,7 @@ function MarkdownEditorDocument({
             ) : isMarkdown ? (
               <MarkdownView
                 trackSourcePositions={Boolean(onAskAiForSelection)}
-                content={body || "（空文档）"}
+                content={body || t("cc.mdEditor.emptyDoc")}
                 documentFilePath={documentFilePath}
                 projectRoot={projectRoot}
                 onOpenLocalFile={onOpenLocalFile}
@@ -780,11 +801,11 @@ function MarkdownEditorDocument({
           selectedLength={selectedText.length}
           onSaveAsTodo={() => {
             const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
-            void captureSelectedTextAsTodo(text, documentTitle);
+            void captureSelectedTextAsTodo(text, effectiveDocumentTitle);
           }}
           onSendToLoom={() => {
             const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
-            void captureSelectedTextToLoom(text, documentTitle);
+            void captureSelectedTextToLoom(text, effectiveDocumentTitle);
           }}
           onAskHere={
             onAskHere
@@ -819,8 +840,8 @@ function MarkdownEditorDocument({
       <WorkspaceAttachmentPicker
         open={showAttachmentPicker}
         mode="insert"
-        title="插入附件 / 参考文件"
-        subtitle="项目内可按分类挑选或搜索；项目外点击右侧直接弹出系统文件浏览器"
+        title={t("cc.mdEditor.attachPickerTitle")}
+        subtitle={t("cc.mdEditor.attachPickerSub")}
         projectRoot={projectRoot}
         excludeFilePath={documentFilePath}
         onClose={() => setShowAttachmentPicker(false)}

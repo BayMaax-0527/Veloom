@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type {
   CoreDocument,
   DocumentReference,
@@ -21,14 +22,14 @@ export interface StarNode extends LoomStarMapNode {
 
 const limit = 80;
 const styles = {
-  document: ["doc", "doc", "planet", "文档"],
-  paragraph: ["doc_anchor", "experience", "planet", "段落"],
-  evidence: ["evidence", "evidence", "satellite", "原件"],
-  matter: ["inference", "inference", "star", "事项"],
-  task: ["action", "decision", "core", "待办"],
-  draft: ["action", "output", "star", "草稿"],
-  plan: ["action", "plan", "star", "方案"],
-  observation: ["inference", "conflict", "star", "风险线索"],
+  document: ["doc", "doc", "planet", "lc.document"],
+  paragraph: ["doc_anchor", "experience", "planet", "lc.star.kind.paragraph"],
+  evidence: ["evidence", "evidence", "satellite", "lc.original"],
+  matter: ["inference", "inference", "star", "lc.matter"],
+  task: ["action", "decision", "core", "nav.todo"],
+  draft: ["action", "output", "star", "lc.draft"],
+  plan: ["action", "plan", "star", "lc.plan"],
+  observation: ["inference", "conflict", "star", "lc.star.kind.riskClue"],
 } as const;
 
 type Star = Pick<StarNode, "kind" | "id" | "openId" | "anchor" | "masked" | "label" | "status"> &
@@ -42,8 +43,9 @@ const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 const key = (...parts: string[]) => JSON.stringify(parts);
 
 function star(data: Star): StarNode {
-  const [entityKind, group, effectiveTier, kindName] = styles[data.kind];
-  const label = data.masked ? "敏感" + kindName : data.label.trim() || kindName;
+  const [entityKind, group, effectiveTier, kindNameKey] = styles[data.kind];
+  const kindName = t(kindNameKey);
+  const label = data.masked ? t("lc.star.maskedLabel", { kind: kindName }) : data.label.trim() || kindName;
   return {
     ...data,
     entityId: data.entityId ?? data.id,
@@ -53,7 +55,7 @@ function star(data: Star): StarNode {
     entityKind,
     label,
     shortLabel: memoryExcerpt(label, 14),
-    summary: data.masked ? "可能含敏感信息，请在详情中核对。" : memoryExcerpt(data.summary ?? "", 140),
+    summary: data.masked ? t("lc.star.maskedSummary") : memoryExcerpt(data.summary ?? "", 140),
   };
 }
 
@@ -175,7 +177,11 @@ function relationships(catalog: LoomCatalog, source: Readings) {
         label: doc.title,
         summary: masked ? "" : doc.body,
         docRole: doc.role,
-        status: archived ? "历史" : doc.status === "pending" ? "待核实" : "第 " + doc.revision + " 版",
+        status: archived
+          ? t("lc.history")
+          : doc.status === "pending"
+            ? t("lc.star.pendingCheck")
+            : t("lc.star.docVersion", { revision: doc.revision }),
         docTemperature: archived ? "cold" : "warm",
       },
       archived ? 9 : 6
@@ -189,10 +195,10 @@ function relationships(catalog: LoomCatalog, source: Readings) {
   }
   const priority = { critical: 0, high: 1, normal: 3 };
   const outputLabel: Record<string, string> = {
-    draft: "回复草稿",
-    document: "文稿",
-    patch: "修改预览",
-    plan: "方案",
+    draft: t("lc.star.out.draft"),
+    document: t("lc.star.out.document"),
+    patch: t("lc.star.out.patch"),
+    plan: t("lc.plan"),
   };
   for (const task of catalog.tasks.values()) {
     const { item, primary, context } = task;
@@ -221,7 +227,10 @@ function relationships(catalog: LoomCatalog, source: Readings) {
         anchor: primary.id,
         masked,
         label: item.title,
-        status: primary.kind === "decision" ? "待决定" : (["紧急待办", "重要待办"][rank] ?? "待办"),
+        status:
+          primary.kind === "decision"
+            ? t("lc.star.status.decision")
+            : ([t("lc.star.status.urgentTodo"), t("lc.star.status.highTodo")][rank] ?? t("nav.todo")),
       },
       rank
     );
@@ -229,7 +238,7 @@ function relationships(catalog: LoomCatalog, source: Readings) {
     alias(item.actionId, id);
     alias(primary.taskId, id);
     index(contexts, context.id, id);
-    cite(id, basis, "采用");
+    cite(id, basis, t("lc.star.rel.adopted"));
     for (const { p, refs } of prepared) {
       const own = key("output", context.id, p.id);
       const status = outputLabel[p.kind];
@@ -249,7 +258,7 @@ function relationships(catalog: LoomCatalog, source: Readings) {
       owners.set(own, id);
       index(outputs, id, own);
       if (p.id !== primary.id) alias(p.id, own);
-      cite(own, refs, "稿件采用");
+      cite(own, refs, t("lc.star.rel.draftAdopted"));
     }
   }
 
@@ -287,7 +296,7 @@ function relationships(catalog: LoomCatalog, source: Readings) {
       },
       archived ? 8 : 2
     );
-    cite(matter.id, basis, archived ? "历史记录" : "事项进展");
+    cite(matter.id, basis, archived ? t("lc.star.rel.history") : t("lc.star.rel.progress"));
     for (const task of tasks) {
       index(lanes, task, matter.id);
       index(duties, matter.id, task);
@@ -317,15 +326,15 @@ function relationships(catalog: LoomCatalog, source: Readings) {
         openId: host.entry.doc.id,
         anchor: host.id,
         masked,
-        status: reduced ? "风险减弱" : "风险线索",
+        status: reduced ? t("lc.star.status.riskReduced") : t("lc.star.kind.riskClue"),
         label: observation.note,
         summary: observation.limit,
       },
       reduced ? 5 : 1
     );
     alias(observation.id, id);
-    cite(id, refs, "风险依据");
-    cite(id, counter, "反向证据", "contradicts");
+    cite(id, refs, t("lc.star.rel.riskBasis"));
+    cite(id, counter, t("lc.star.rel.counter"), "contradicts");
   }
   return { nodes, weights, uses, owners, outputs, lanes, duties, contexts, contextParts, aliases };
 }
@@ -426,7 +435,8 @@ function select(source: Readings, graph: Relations, focused?: string | null, ful
 export function projectLoomStars(
   catalog: LoomCatalog,
   focused?: string | null,
-  full = false
+  full = false,
+  translateFn: typeof t = t
 ): {
   nodes: StarNode[];
   edges: StarEdge[];
@@ -464,7 +474,7 @@ export function projectLoomStars(
     if (visible.has(part.id)) return;
     const { doc, paragraph: p, number } = part.entry;
     const masked = source.privateDocs.has(doc.id);
-    const heading = "第 " + number + " 段";
+    const heading = translateFn("lc.star.paraHeading", { n: number });
     visible.set(
       part.id,
       star({
@@ -476,11 +486,11 @@ export function projectLoomStars(
         anchor: part.id,
         masked,
         label: masked ? heading : heading + " · " + memoryExcerpt(p.text, 30),
-        status: p.human ? "本人修改" : "文档段落",
+        status: p.human ? translateFn("lc.star.status.humanEdit") : translateFn("lc.star.status.docPara"),
         summary: p.text,
       })
     );
-    edge(doc.id, part.id, "收录", "parent_of");
+    edge(doc.id, part.id, translateFn("lc.star.rel.includes"), "parent_of");
     order.add(doc.id);
     order.add(part.id);
     let first = true;
@@ -499,13 +509,13 @@ export function projectLoomStars(
             anchor: e.id,
             masked,
             label: e.title,
-            status: "原件",
+            status: translateFn("lc.original"),
           })
         );
       edge(
         id,
         part.id,
-        "原件依据",
+        translateFn("lc.star.rel.evidencedBy"),
         "evidenced_by",
         excerpts.map((p) => p.id)
       );
@@ -529,11 +539,16 @@ export function projectLoomStars(
     const owner = owners.get(id);
     if (owner && objects.has(owner)) {
       order.add(owner);
-      edge(owner, id, node.kind === "plan" ? "关联方案" : "关联稿件", "drives");
+      edge(
+        owner,
+        id,
+        node.kind === "plan" ? translateFn("lc.star.rel.linkedPlan") : translateFn("lc.star.rel.linkedDraft"),
+        "drives"
+      );
     }
     order.add(id);
     for (const lane of lanes.get(id) ?? []) {
-      if (objects.has(lane)) edge(lane, id, "关联待办", "involves");
+      if (objects.has(lane)) edge(lane, id, translateFn("lc.star.rel.linkedTodo"), "involves");
     }
     for (const { part, relation, edgeKind } of uses.get(id) ?? []) {
       if (focusId || full) {

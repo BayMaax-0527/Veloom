@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import type { FileEntry, SearchLocation } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -79,18 +80,19 @@ export function createGuideTab(): Extract<RightTabItem, { kind: "guide" }> {
   return {
     id: `guide:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
     kind: "guide",
-    title: "新标签页",
+    title: t("dr.newTab"),
   };
 }
 
 export function createBrowserTabItem(url = ""): Extract<RightTabItem, { kind: "browser" }> {
   const id = `browser:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-  let title = "内置浏览器";
+  const fallbackTitle = t("dr.builtinBrowser");
+  let title = fallbackTitle;
   if (url) {
     try {
-      title = new URL(url).hostname || "内置浏览器";
+      title = new URL(url).hostname || fallbackTitle;
     } catch {
-      title = "内置浏览器";
+      title = fallbackTitle;
     }
   }
   return { id, kind: "browser", title, initialUrl: url, currentUrl: url };

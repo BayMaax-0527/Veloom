@@ -1,5 +1,5 @@
 import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
+import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
@@ -86,18 +86,27 @@ export interface InlineAiTaskState {
 }
 
 export const NAV_LABEL: Record<AppNavTab, string> = {
-  chat: "对话",
-  todo: "待办",
-  space: "空间",
-  loom: "Loomi",
-  schedules: "定时任务",
-  plugins: "插件",
+  get chat() {
+    return getNavLabel("chat");
+  },
+  get todo() {
+    return getNavLabel("todo");
+  },
+  get space() {
+    return getNavLabel("space");
+  },
+  get loom() {
+    return getNavLabel("loom");
+  },
+  get schedules() {
+    return getNavLabel("schedules");
+  },
+  get plugins() {
+    return getNavLabel("plugins");
+  },
 };
 
-export function getNavLabel(
-  tab: AppNavTab,
-  locale?: import("../../../shared/src/I18n.js").VeloomLocale
-): string {
+export function getNavLabel(tab: AppNavTab, locale?: VeloomLocale): string {
   const key =
     tab === "chat"
       ? "nav.chat"
@@ -217,6 +226,7 @@ export function syncMatterReferences(
         ),
       ];
     }
+    // i18n-allow-cjk: protocol-sentinel
     const sourceLabel = isSensitiveMatter(doc) ? "可能含敏感信息" : undefined;
     if (
       a.name === doc.title &&
@@ -300,11 +310,12 @@ export function estimateConversationTokens(messages: MessageRecord[], activeUsag
 
 export function buildChatTurnRailItems(
   messages: MessageRecord[],
-  activeLiveTurn: LiveTurnState | null
+  activeLiveTurn: LiveTurnState | null,
+  locale?: VeloomLocale
 ): ChatTurnRailItem[] {
   const cleanPreview = (raw: string, maxLen: number): string =>
     raw
-      .replace(/```[\s\S]*?```/g, " [代码] ")
+      .replace(/```[\s\S]*?```/g, ` ${t("ah.timeline.codePlaceholder", undefined, locale)} `)
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[`*_#>~|]+/g, " ")
       .replace(/\s+/g, " ")
@@ -318,7 +329,11 @@ export function buildChatTurnRailItems(
     const promptText =
       cleanPreview(m.content || "", 120) ||
       (m.attachments && m.attachments.length > 0
-        ? `[附件] ${m.attachments.map((a) => a.name).join("、")}`.slice(0, 120)
+        ? t(
+            "ah.timeline.attachmentPreview",
+            { names: m.attachments.map((a) => a.name).join(t("ah.listSeparator", undefined, locale)) },
+            locale
+          ).slice(0, 120)
         : "");
     const responseParts: string[] = [];
     let j = i + 1;
@@ -387,7 +402,7 @@ export function buildInlineAiStatusMap(
 export function buildCommandPaletteActions(params: {
   theme: "light" | "dark";
   loomiName?: string;
-  locale?: import("../../../shared/src/I18n.js").VeloomLocale;
+  locale?: VeloomLocale;
   onNewSession: () => void;
   onSelectTab: (tab: AppNavTab) => void;
   onOpenPluginHome: () => void;
@@ -412,7 +427,7 @@ export function buildCommandPaletteActions(params: {
       id: "new-chat",
       label: t("nav.newChat", undefined, locale),
       subtitle: t("palette.act.newChatSub", undefined, locale),
-      keywords: "new chat session 对话 新建",
+      keywords: t("ah.palette.kw.newChat", undefined, locale),
       icon: "new-chat",
       badge: "⌘N",
       onRun: onNewSession,
@@ -421,7 +436,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-loom",
       label: t("palette.act.openLoom", { loomiName }, locale),
       subtitle: t("palette.act.openLoomSub", { loomiName }, locale),
-      keywords: `${loomiName} loomi loom memory todo agent 智能体 脉络 待办 草稿`,
+      keywords: t("ah.palette.kw.openLoom", { loomiName }, locale),
       icon: "loom",
       badge: "⌘2",
       onRun: () => onSelectTab("loom"),
@@ -430,7 +445,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-space",
       label: t("palette.act.openSpace", undefined, locale),
       subtitle: t("palette.act.openSpaceSub", undefined, locale),
-      keywords: "space files markdown mindmap 空间 文件",
+      keywords: t("ah.palette.kw.openSpace", undefined, locale),
       icon: "space",
       onRun: () => onSelectTab("space"),
     },
@@ -438,7 +453,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-schedules",
       label: t("palette.act.openSchedules", undefined, locale),
       subtitle: t("palette.act.openSchedulesSub", undefined, locale),
-      keywords: "schedule cron task 定时 任务",
+      keywords: t("ah.palette.kw.openSchedules", undefined, locale),
       icon: "schedules",
       onRun: () => onSelectTab("schedules"),
     },
@@ -446,7 +461,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-plugins",
       label: t("palette.act.openPlugins", undefined, locale),
       subtitle: t("palette.act.openPluginsSub", undefined, locale),
-      keywords: "plugin marketplace mcp skill connector 插件 市场 技能",
+      keywords: t("ah.palette.kw.openPlugins", undefined, locale),
       icon: "plugins",
       onRun: onOpenPluginHome,
     },
@@ -454,7 +469,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-usage",
       label: t("palette.act.openUsage", undefined, locale),
       subtitle: t("palette.act.openUsageSub", undefined, locale),
-      keywords: "usage stats tokens cli cost 用量 统计 账本",
+      keywords: t("ah.palette.kw.openUsage", undefined, locale),
       icon: "usage",
       onRun: onOpenUsage,
     },
@@ -462,7 +477,7 @@ export function buildCommandPaletteActions(params: {
       id: "open-settings",
       label: t("palette.act.openSettings", undefined, locale),
       subtitle: t("palette.act.openSettingsSub", undefined, locale),
-      keywords: "settings config theme 设置 权限 模型",
+      keywords: t("ah.palette.kw.openSettings", undefined, locale),
       icon: "settings",
       badge: "⌘,",
       onRun: onOpenSettings,
@@ -471,7 +486,7 @@ export function buildCommandPaletteActions(params: {
       id: "toggle-theme",
       label: t(theme === "light" ? "palette.act.toggleDark" : "palette.act.toggleLight", undefined, locale),
       subtitle: t("palette.act.toggleThemeSub", undefined, locale),
-      keywords: "theme dark light 主题 深色 浅色",
+      keywords: t("ah.palette.kw.toggleTheme", undefined, locale),
       icon: "theme",
       onRun: onToggleTheme,
     },

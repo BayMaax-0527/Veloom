@@ -1,14 +1,16 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import type { LiteArtifactView, LiteCardView } from "@veloom/shared/LoomLite";
 import { Calendar, ChevronRight, FileSpreadsheet, FileText, ShieldCheck } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import styles from "./LoomiCards.module.css";
 import { openCard } from "./LoomiProducts.js";
 
 export function artifactLabel(artifact: LiteArtifactView) {
-  if (artifact.kind === "mindmap") return "思维导图";
-  if (artifact.kind === "html") return "HTML 交互视图";
+  if (artifact.kind === "mindmap") return translate("lc.outcome.mindmap");
+  if (artifact.kind === "html") return translate("lc.outcome.htmlView");
   const suffix = artifact.filePath?.match(/\.([a-z\d]{1,9})$/i)?.[1];
-  return suffix ? suffix.toUpperCase() + " 文件" : "文档";
+  return suffix ? translate("lc.outcome.extFile", { ext: suffix.toUpperCase() }) : translate("lc.document");
 }
 
 export function outcomeItems(card: LiteCardView) {
@@ -17,12 +19,12 @@ export function outcomeItems(card: LiteCardView) {
     ...(tables ?? []).map((item) => ({
       item,
       Icon: FileSpreadsheet,
-      label: "数据表 · " + (item.totalRows ?? item.rows.length) + " 行",
+      label: translate("lc.tableRows", { count: item.totalRows ?? item.rows.length }),
     })),
     ...(events ?? []).map((item) => ({
       item,
       Icon: Calendar,
-      label: item.conflict ? "日程冲突" : "日程提议",
+      label: item.conflict ? translate("lc.eventConflict") : translate("lc.eventProposal"),
     })),
     ...(artifacts ?? []).map((item) => ({ item, Icon: FileText, label: artifactLabel(item) })),
   ];
@@ -37,6 +39,7 @@ export function LoomiOutcomeList({
   agent: AgentController;
   overview?: boolean;
 }) {
+  const { t } = useT();
   const items = outcomeItems(card);
   const { confirm } = card.facets;
   if (!items.length && !confirm) return null;
@@ -57,7 +60,7 @@ export function LoomiOutcomeList({
             <span className={styles.subMeta}>
               {label}
               {item.revision !== undefined && " · v" + item.revision}
-              {"edited" in item && item.edited && " · 已编辑"}
+              {"edited" in item && item.edited && t("lc.outcome.editedSuffix")}
             </span>
           </button>
           <ChevronRight size={13} />
@@ -81,7 +84,7 @@ export function LoomiOutcomeList({
           ) : (
             <button type="button" className={styles.subMain} onClick={() => openCard(agent, card)}>
               <span className={styles.subTitle}>{confirm.title}</span>
-              <span className={styles.subMeta}>查看影响范围</span>
+              <span className={styles.subMeta}>{t("lc.outcome.viewImpact")}</span>
             </button>
           )}
         </div>
@@ -91,6 +94,7 @@ export function LoomiOutcomeList({
 }
 
 export function VersionLinks({ agent, card }: { agent: AgentController; card: LiteCardView }) {
+  const { t } = useT();
   const cards = agent.view?.cards ?? [];
   const previous = cards.find(
     (c) =>
@@ -125,14 +129,16 @@ export function VersionLinks({ agent, card }: { agent: AgentController; card: Li
     <div className={styles.footLeft}>
       {previous ? (
         <button type="button" className={styles.btn} onClick={() => focus(previous)}>
-          上一版
+          {t("lc.outcome.prevVersion")}
         </button>
       ) : (
-        card.facets.execution?.previousCardId && <span className={styles.footHint}>上一版未载入</span>
+        card.facets.execution?.previousCardId && (
+          <span className={styles.footHint}>{t("lc.outcome.prevNotLoaded")}</span>
+        )
       )}
       {latest !== card && (
         <button type="button" className={styles.btn} onClick={() => focus(latest)}>
-          查看新版
+          {t("lc.outcome.viewNewer")}
         </button>
       )}
     </div>

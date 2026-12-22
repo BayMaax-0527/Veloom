@@ -28,6 +28,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { MD_FONT_SIZES, MD_HIGHLIGHT_COLORS, MD_TEXT_COLORS } from "./RichFormatting.js";
 import {
   ALIGN_OPTIONS,
@@ -81,6 +82,7 @@ export function RichMarkdownTopToolbar({
   insertCodeBlock,
   insertHr,
 }: RichMarkdownTopToolbarProps) {
+  const { t } = useT();
   const preventFocusLoss = (e: React.MouseEvent) => e.preventDefault();
 
   return (
@@ -90,7 +92,7 @@ export function RichMarkdownTopToolbar({
         createPortal(
           <EditorToolStrip
             className="vl-rich-toolbar"
-            label="更多文字格式"
+            label={t("mr.rich.moreFormat")}
             priority={RICH_TOOL_PRIORITY}
             labeledThreshold={560}
           >
@@ -98,7 +100,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="undo"
               className="mde-fmt-btn"
-              title="撤销 (Cmd+Z)"
+              title={t("mr.format.undoShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("undo")}
             >
@@ -108,7 +110,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="redo"
               className="mde-fmt-btn"
-              title="重做 (Cmd+Shift+Z)"
+              title={t("mr.format.redoShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("redo")}
             >
@@ -123,7 +125,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 className={`mde-fmt-btn vl-fmt-pill ${openMenu === "paragraph" ? "active" : ""}`}
                 disabled={inTable}
-                title="段落样式"
+                title={t("mr.format.paragraphStyle")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "paragraph" ? null : "paragraph"))}
               >
@@ -144,7 +146,7 @@ export function RichMarkdownTopToolbar({
                         setOpenMenu(null);
                       }}
                     >
-                      <span>{opt.label}</span>
+                      <span>{t(opt.labelKey)}</span>
                       {currentParagraphId === opt.id && <Check size={12} />}
                     </button>
                   ))}
@@ -157,12 +159,12 @@ export function RichMarkdownTopToolbar({
               <button
                 type="button"
                 className={`mde-fmt-btn vl-fmt-pill ${openMenu === "size" ? "active" : ""}`}
-                title="字号"
+                title={t("mr.format.fontSize")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "size" ? null : "size"))}
               >
                 <Type size={12} />
-                <span>{currentSize ? `${currentSize}` : "字号"}</span>
+                <span>{currentSize ? `${currentSize}` : t("mr.format.fontSize")}</span>
                 <ChevronDown size={11} />
               </button>
               {openMenu === "size" && (
@@ -176,7 +178,7 @@ export function RichMarkdownTopToolbar({
                       setOpenMenu(null);
                     }}
                   >
-                    <span>默认字号</span>
+                    <span>{t("mr.format.defaultFontSize")}</span>
                     {!currentSize && <Check size={12} />}
                   </button>
                   {MD_FONT_SIZES.map((sz) => (
@@ -205,7 +207,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="bold"
               className={`mde-fmt-btn ${formats.bold ? "active" : ""}`}
-              title="加粗 (Cmd+B)"
+              title={t("mr.format.boldShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("bold")}
             >
@@ -215,7 +217,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="italic"
               className={`mde-fmt-btn ${formats.italic ? "active" : ""}`}
-              title="斜体 (Cmd+I)"
+              title={t("mr.format.italicShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("italic")}
             >
@@ -225,7 +227,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="underline"
               className={`mde-fmt-btn ${formats.underline ? "active" : ""}`}
-              title="下划线 (Cmd+U)"
+              title={t("mr.format.underlineShortcut")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("underline")}
             >
@@ -235,7 +237,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="strikethrough"
               className={`mde-fmt-btn ${formats.strikethrough ? "active" : ""}`}
-              title="删除线"
+              title={t("mr.format.strikethrough")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("strikethrough")}
             >
@@ -245,7 +247,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="code"
               className={`mde-fmt-btn ${formats.code ? "active" : ""}`}
-              title="行内代码"
+              title={t("mr.format.inlineCode")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("code")}
             >
@@ -261,7 +263,7 @@ export function RichMarkdownTopToolbar({
               <button
                 type="button"
                 className={`mde-fmt-btn ${openMenu === "color" ? "active" : ""}`}
-                title="文字颜色"
+                title={t("mr.format.textColor")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "color" ? null : "color"))}
               >
@@ -279,7 +281,7 @@ export function RichMarkdownTopToolbar({
                     }}
                   >
                     <Eraser size={12} />
-                    <span>默认颜色</span>
+                    <span>{t("mr.format.defaultColor")}</span>
                   </button>
                   {MD_TEXT_COLORS.map((c) => (
                     <button
@@ -293,7 +295,7 @@ export function RichMarkdownTopToolbar({
                       }}
                     >
                       <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                      <span>{c.name}</span>
+                      <span>{t(c.nameKey)}</span>
                       {activeColor?.id === c.id && <Check size={12} />}
                     </button>
                   ))}
@@ -310,7 +312,7 @@ export function RichMarkdownTopToolbar({
               <button
                 type="button"
                 className={`mde-fmt-btn ${openMenu === "highlight" || activeHighlight ? "active" : ""}`}
-                title="文字高亮"
+                title={t("mr.format.highlight")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "highlight" ? null : "highlight"))}
               >
@@ -340,7 +342,7 @@ export function RichMarkdownTopToolbar({
                     }}
                   >
                     <Eraser size={12} />
-                    <span>无高亮</span>
+                    <span>{t("mr.format.noHighlight")}</span>
                   </button>
                   {MD_HIGHLIGHT_COLORS.map((c) => (
                     <button
@@ -354,7 +356,7 @@ export function RichMarkdownTopToolbar({
                       }}
                     >
                       <span className="vl-color-dot" style={{ backgroundColor: c.value }} />
-                      <span>{c.name}高亮</span>
+                      <span>{t("mr.highlight.named", { color: t(c.nameKey) })}</span>
                       {activeHighlight?.id === c.id && <Check size={12} />}
                     </button>
                   ))}
@@ -370,7 +372,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 className={`mde-fmt-btn ${openMenu === "align" ? "active" : ""}`}
                 disabled={inTable}
-                title="对齐方式"
+                title={t("mr.align.label")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => setOpenMenu((m) => (m === "align" ? null : "align"))}
               >
@@ -392,7 +394,7 @@ export function RichMarkdownTopToolbar({
                         }}
                       >
                         <IconComp size={13} />
-                        <span>{a.label}</span>
+                        <span>{t(a.labelKey)}</span>
                       </button>
                     );
                   })}
@@ -406,7 +408,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="list-bullet"
               className={`mde-fmt-btn ${listType === "bullet" ? "active" : ""}`}
               disabled={inTable}
-              title="无序列表"
+              title={t("mr.block.bulletList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-bullet")}
             >
@@ -417,7 +419,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="list-number"
               className={`mde-fmt-btn ${listType === "number" ? "active" : ""}`}
               disabled={inTable}
-              title="有序列表"
+              title={t("mr.block.numberList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-number")}
             >
@@ -428,7 +430,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="list-check"
               className={`mde-fmt-btn ${listType === "check" ? "active" : ""}`}
               disabled={inTable}
-              title="任务清单"
+              title={t("mr.block.taskList")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("list-check")}
             >
@@ -442,7 +444,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="link"
               className="mde-fmt-btn"
-              title="插入链接"
+              title={t("mr.insert.link")}
               onMouseDown={preventFocusLoss}
               onClick={() => openLinkDialog()}
             >
@@ -453,7 +455,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 data-tool-id="attachment"
                 className="mde-fmt-btn"
-                title="插入附件 / 参考文件（项目内分类搜索或系统文件浏览）"
+                title={t("mr.insert.attachmentHint")}
                 onMouseDown={preventFocusLoss}
                 onClick={onOpenAttachmentPicker}
               >
@@ -465,7 +467,7 @@ export function RichMarkdownTopToolbar({
                 type="button"
                 data-tool-id="image"
                 className="mde-fmt-btn"
-                title="插入图片（支持本地文件或项目相对路径）"
+                title={t("mr.insert.imageHint")}
                 onMouseDown={preventFocusLoss}
                 onClick={() => openImageDialog()}
               >
@@ -477,7 +479,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="table"
               className="mde-fmt-btn"
               disabled={inTable}
-              title="插入表格"
+              title={t("mr.insert.table")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertTable({ rows: 2, columns: 2 })}
             >
@@ -487,7 +489,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="codeblock"
               className="mde-fmt-btn"
-              title="插入代码块"
+              title={t("mr.insert.codeBlock")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertCodeBlock({ language: "text" })}
             >
@@ -497,7 +499,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="hr"
               className="mde-fmt-btn"
-              title="插入分隔线"
+              title={t("mr.insert.divider")}
               onMouseDown={preventFocusLoss}
               onClick={() => insertHr()}
             >
@@ -512,9 +514,7 @@ export function RichMarkdownTopToolbar({
               data-tool-id="paint"
               data-active={painting || undefined}
               className={`mde-fmt-btn ${painting ? "active" : ""}`}
-              title={
-                painting ? "格式刷已就绪：拖选目标文字即可应用（Esc 退出）" : "格式刷（先选中样本文字再点击）"
-              }
+              title={painting ? t("mr.rich.painterReady") : t("mr.rich.painterHint")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand(painting ? "cancel-paint" : "paint")}
             >
@@ -524,7 +524,7 @@ export function RichMarkdownTopToolbar({
               type="button"
               data-tool-id="clear"
               className="mde-fmt-btn"
-              title="清除所选文字格式"
+              title={t("mr.format.clearSelection")}
               onMouseDown={preventFocusLoss}
               onClick={() => applyCommand("clear")}
             >
@@ -536,12 +536,12 @@ export function RichMarkdownTopToolbar({
 
       {painting && (
         <div className="vl-paint-pill">
-          格式刷已激活 · 拖选文字应用
+          {t("mr.rich.painterActivePill")}
           <button
             type="button"
             className="icon-btn-sm"
             onClick={() => applyCommand("cancel-paint")}
-            title="取消格式刷"
+            title={t("mr.rich.painterCancel")}
           >
             <X size={11} />
           </button>

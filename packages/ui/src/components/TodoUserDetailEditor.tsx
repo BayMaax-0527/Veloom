@@ -1,6 +1,7 @@
 import type React from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { LoomDomainScope } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { TodoDuePicker } from "./TodoDuePicker.js";
 
 export interface TodoUserDetailEditorProps {
@@ -40,6 +41,7 @@ export function TodoUserDetailEditor({
   onChangeNotes,
   onSaveShortcut,
 }: TodoUserDetailEditorProps) {
+  const { t } = useT();
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -48,13 +50,13 @@ export function TodoUserDetailEditor({
   };
 
   return (
-    <section className="vl-todo-doc-sheet" aria-label="编辑待办详情" onKeyDown={handleKeyDown}>
+    <section className="vl-todo-doc-sheet" aria-label={t("lt.editor.aria")} onKeyDown={handleKeyDown}>
       <input
         type="text"
         autoFocus={creating}
         className="vl-todo-doc-title-input"
-        aria-label="待办标题"
-        placeholder="输入待办标题…"
+        aria-label={t("lt.editor.titleAria")}
+        placeholder={t("lt.editor.titlePlaceholder")}
         disabled={isClosed || busy}
         value={title}
         maxLength={500}
@@ -63,15 +65,15 @@ export function TodoUserDetailEditor({
 
       <div className="vl-todo-doc-meta-strip">
         <div className="vl-todo-doc-meta-item">
-          <span className="vl-todo-doc-meta-label">归属</span>
-          <div className="vl-domain-toggle" role="group" aria-label="待办归属域">
+          <span className="vl-todo-doc-meta-label">{t("lt.common.domain")}</span>
+          <div className="vl-domain-toggle" role="group" aria-label={t("lt.editor.domainAria")}>
             <button
               type="button"
               disabled={isClosed || busy}
               className={domain === "work" ? "is-active" : undefined}
               onClick={() => onChangeDomain("work")}
             >
-              工作事项
+              {t("lt.todo.catWork")}
             </button>
             <button
               type="button"
@@ -79,13 +81,13 @@ export function TodoUserDetailEditor({
               className={domain === "personal" ? "is-active" : undefined}
               onClick={() => onChangeDomain("personal")}
             >
-              个人事务
+              {t("lt.todo.catPersonal")}
             </button>
           </div>
         </div>
 
         <div className="vl-todo-doc-meta-item">
-          <span className="vl-todo-doc-meta-label">截止</span>
+          <span className="vl-todo-doc-meta-label">{t("lt.common.due")}</span>
           <TodoDuePicker
             date={dueDate}
             time={dueTime}
@@ -99,9 +101,9 @@ export function TodoUserDetailEditor({
 
       <textarea
         className="vl-todo-doc-notes"
-        aria-label="待办说明与备注"
+        aria-label={t("lt.editor.notesAria")}
         disabled={isClosed || busy}
-        placeholder="添加待办说明、关键背景或跟进记录…"
+        placeholder={t("lt.editor.notesPlaceholder")}
         value={notes}
         maxLength={120000}
         onChange={(e) => onChangeNotes(e.target.value)}
@@ -112,11 +114,15 @@ export function TodoUserDetailEditor({
           {isClosed ? (
             <span className="vl-todo-doc-status is-done">
               <CheckCircle2 size={13} />
-              该待办已完成归档
+              {t("lt.editor.archivedStatus")}
             </span>
           ) : (
             <span className="vl-todo-doc-status">
-              {saving ? "保存中…" : dirty ? "待自动保存…" : "已自动保存"}
+              {saving
+                ? t("lt.common.savingEllipsis")
+                : dirty
+                  ? t("lt.editor.pendingAutoSave")
+                  : t("lt.editor.autoSaved")}
             </span>
           )}
         </div>

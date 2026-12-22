@@ -6,6 +6,7 @@ import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.
 import type { MemoryInput } from "../../../shared/src/LoomMemoryTypes.js";
 import type { LoomActionItem, PromptAttachment } from "../../../shared/src/Types.js";
 import type { AppState } from "../app/UseAppState.js";
+import { useT } from "../app/UseLocale.js";
 import { CoreRecheck } from "./CoreRecheck.js";
 import { useLearning } from "./CoreLearning.js";
 import { isSensitiveMatter } from "./CoreOverview.js";
@@ -27,10 +28,11 @@ type Context = {
 const CorrectionContext = createContext<Context | null>(null);
 
 function Trigger({ lookup, showTitle }: { lookup: string; showTitle?: boolean }) {
+  const { t } = useT();
   const ctx = useContext(CorrectionContext);
   const target = ctx?.targets.get(lookup);
   if (!ctx || !target) return null;
-  const label = "纠正「" + target.subject + "」的脉络判断";
+  const label = t("cm.correct.triggerAria", { subject: target.subject });
   return (
     <button
       type="button"
@@ -43,7 +45,9 @@ function Trigger({ lookup, showTitle }: { lookup: string; showTitle?: boolean })
         ctx.open(target, event.currentTarget);
       }}
     >
-      {showTitle ? "纠正「" + target.subject + "」" : "纠正"}
+      {showTitle
+        ? t("cm.correct.triggerWithTitle", { subject: target.subject })
+        : t("cm.correct.triggerShort")}
     </button>
   );
 }
@@ -84,6 +88,7 @@ export function MatterCorrectionProvider({
   app: ProviderInput;
   children: React.ReactNode;
 }) {
+  const { locale } = useT();
   const [session, setSession] = useState<Session>();
   const { activeProjectId: project, activeSessionId: id, activeSession, navTab: tab, loom } = app;
   const chatEnabled = id
@@ -97,10 +102,10 @@ export function MatterCorrectionProvider({
     [project, id, chatEnabled, tab, quick]
   );
   const sources = app.quickSources;
-  const targets = useMemo(
-    () => correctionTargets(state, owner, files, sources),
-    [state, owner, files, sources]
-  );
+  const targets = useMemo(() => {
+    void locale;
+    return correctionTargets(state, owner, files, sources);
+  }, [state, owner, files, sources, locale]);
   const ctx = useMemo<Context>(
     () => ({
       targets,
@@ -150,6 +155,7 @@ interface DialogProps {
   refresh(): Promise<void>;
 }
 function CorrectionDialog({ session, doc, current, validate, close, refresh }: DialogProps) {
+  const { t } = useT();
   const { target, origin } = session;
   const editor = useRef<HTMLTextAreaElement>(null);
   const [saved, setSaved] = useState("");
@@ -182,7 +188,7 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
     async beforeCommit(request) {
       // Recheck the read-only projection on the user's click. The writer still validates the pinned revision.
       const fresh = await getVeloomClient().loom2.core.overview();
-      if (!live.current) throw Error("已离开本次纠正");
+      if (!live.current) throw Error(t("cm.correct.errLeft"));
       const next = fresh.documents.find((d) => d.id === target.id && d.status !== "restricted");
       const undo = request.kind === "undo";
       if (
@@ -195,10 +201,10 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
       ) {
         setExpired(true);
         await refresh();
-        throw Error("事项或权限已变化，请重新核对。");
+        throw Error(t("cm.correct.errChanged"));
       }
       const same = !undo && ownCorrection(next, request.text, undefined, target.proposal);
-      if (same && !same.canReassert) throw Error("已有这句纠正，未新增记录。");
+      if (same && !same.canReassert) throw Error(t("cm.correct.errDuplicate"));
     },
     onCommitted(request: MemoryInput) {
       if (request.kind === "undo") setUndone(true);
@@ -229,7 +235,7 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
         >
           <div>
             <Dialog.Title className="vl-dialog-title">
-              {target.proposal ? "纠正事实" : "纠正脉络的判断"}
+              {target.proposal ? t("cm.correct.titleFact") : t("cm.correct.titleJudgment")}
             </Dialog.Title>
             <Dialog.Description asChild>
               <div className="lc-secondary">
@@ -246,25 +252,25 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
           </div>
           {(row?.risk || isSensitiveMatter(doc)) && (
             <div className="lc-alert">
-              <b>可能含敏感信息，请核对外发范围</b>
+              <b>{t("cm.common.sensitiveCheckScope")}</b>
             </div>
           )}
           {saved ? (
             <div role="status">
-              <strong>{undone ? "已撤销这次纠正" : "已记录这次纠正"}</strong>
+              <strong>{undone ? t("cm.correct.undoneTitle") : t("cm.correct.savedTitle")}</strong>
               {!undone && <p>{saved}</p>}
               <small>
                 {doc.status === "pending" &&
-                  (doc.recheck ? "将用已读材料重新核对。" : "等待更新后重新核对。")}
-                {chat && "发送前请重新核对引用。"}
+                  (doc.recheck ? t("cm.correct.recheckReadNote") : t("cm.correct.recheckWaitNote"))}
+                {chat && t("cm.correct.chatRecheckNote")}
               </small>
             </div>
           ) : (
             <>
               <textarea
                 ref={editor}
-                aria-label="写一句纠正"
-                placeholder="这件事哪里需要纠正？"
+                aria-label={t("cm.correct.textareaAria")}
+                placeholder={t("cm.correct.textareaPlaceholder")}
                 rows={3}
                 readOnly={blocked}
                 value={text}
@@ -282,38 +288,34 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
                 }}
               />
               {!changed && (
-                <small>
-                  {chat
-                    ? "仅用于这件事，不会发送对话。旧引用失效后需重新选择。"
-                    : "仅用于这件事。原建议会暂时撤下，等待重新核对。"}
-                </small>
+                <small>{chat ? t("cm.correct.scopeHintChat") : t("cm.correct.scopeHintDefault")}</small>
               )}
             </>
           )}
           {!!saved && <CoreRecheck doc={doc} disabled={blocked} onRefresh={refresh} />}
           {((!saved && changed) || error) && (
             <div role="alert" className="lc-alert">
-              {error || "事项已变化。请关闭后重新选择要纠正的事项。"}
+              {error || t("cm.correct.changedAlert")}
             </div>
           )}
           <div className="lc-bar">
             <small role="status">
-              {working ? "处理中…" : !saved && text.length > 180 ? text.length + "/240" : ""}
+              {working ? t("cm.common.processing") : !saved && text.length > 180 ? text.length + "/240" : ""}
             </small>
             <div className="lc-row vl-dialog-footer">
               {row && (
                 <button type="button" disabled={blocked} onClick={() => void submit(row.id)}>
-                  撤销这次纠正
+                  {t("cm.correct.undoBtn")}
                 </button>
               )}
               <Dialog.Close asChild>
                 <button className="vl-modal-text-btn" type="button" disabled={working}>
-                  {saved || changed ? "关闭" : "取消"}
+                  {saved || changed ? t("common.close") : t("common.cancel")}
                 </button>
               </Dialog.Close>
               {state.reload && (saved || !changed) && (
                 <button type="button" disabled={working} onClick={() => void state.retryRefresh()}>
-                  刷新事项
+                  {t("cm.common.refreshMatter")}
                 </button>
               )}
               {!saved && !changed && !state.reload && (
@@ -323,7 +325,7 @@ function CorrectionDialog({ session, doc, current, validate, close, refresh }: D
                   disabled={blocked || !text.trim() || state.stale}
                   onClick={() => void submit()}
                 >
-                  记录纠正
+                  {t("cm.correct.submitBtn")}
                 </button>
               )}
             </div>

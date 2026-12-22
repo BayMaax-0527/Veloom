@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import type { MessageRecord, ProjectRecord, ProviderId, SessionRecord } from "../../../shared/src/Types.js";
 import { buildProjectReference, type InlineAiTaskState } from "./AppTypes.js";
@@ -31,12 +32,12 @@ export async function runInlineAiRewriteAction(
 ): Promise<{ requestId: string; sessionId: string } | null> {
   const projectId = ctx.activeProjectId;
   if (!projectId || !ctx.activeProject) {
-    ctx.flashSessionToast("请先选择一个项目");
+    ctx.flashSessionToast(t("ah.selectProjectFirst"));
     return null;
   }
   const key = ctx.activeSessionId ?? `new:${projectId}`;
   if (ctx.isStreaming || ctx.sendingRef.current.has(key)) {
-    ctx.flashSessionToast("当前对话正在运行中，请稍候再发起改写");
+    ctx.flashSessionToast(t("ah.rewrite.busy"));
     return null;
   }
 
@@ -111,7 +112,7 @@ export async function runInlineAiRewriteAction(
       sentAttachments.length ? sentAttachments : undefined
     );
     if (!result.ok) {
-      throw new Error(result.error || "发送改写指令失败");
+      throw new Error(result.error || t("ah.rewrite.sendFailed"));
     }
     return { requestId, sessionId };
   } catch (error) {

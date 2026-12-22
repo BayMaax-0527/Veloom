@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useT } from "../app/UseLocale.js";
 
 export interface ChatTurnRailItem {
   /** 1-based display turn number */
@@ -32,6 +33,7 @@ function preferredScrollBehavior(): ScrollBehavior {
 }
 
 export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: ChatTurnNavigatorProps) {
+  const { t } = useT();
   const [activeTurn, setActiveTurn] = useState<number | null>(() =>
     items.length > 0 ? items[items.length - 1].turn : null
   );
@@ -159,7 +161,7 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     <div className="vl-turn-slot" aria-hidden={false}>
       <nav
         className="vl-turn-frame"
-        aria-label="对话轮次导航"
+        aria-label={t("cc.turnNav.aria")}
         onPointerEnter={() => {
           pointerInsideRef.current = true;
         }}
@@ -184,7 +186,7 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
                   type="button"
                   className={`vl-turn-mark${isActive ? " is-active" : isPreview ? " is-preview" : ""}${item.streaming ? " is-busy" : ""}`}
                   style={{ transform: `translateY(${top}px)` }}
-                  aria-label={`跳转到第 ${item.turn} 轮对话`}
+                  aria-label={t("cc.turnNav.jumpAria", { turn: item.turn })}
                   aria-current={isActive ? "true" : undefined}
                   aria-describedby={isPreview ? previewId : undefined}
                   onPointerEnter={() => setPreviewTurn(item.turn)}
@@ -206,7 +208,9 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
             className="vl-turn-preview"
             style={{ "--turn-preview-center": `${previewCenterY}px` } as CSSProperties}
           >
-            <div className="vl-turn-preview-prompt">{preview.prompt || `第 ${preview.turn} 轮对话`}</div>
+            <div className="vl-turn-preview-prompt">
+              {preview.prompt || t("cc.turnNav.turnFallback", { turn: preview.turn })}
+            </div>
             {preview.response && <div className="vl-turn-preview-response">{preview.response}</div>}
           </div>
         )}

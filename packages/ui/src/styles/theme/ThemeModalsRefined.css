@@ -193,8 +193,8 @@
   gap: 10px;
 }
 
-.vl-settings-panel .vl-settings-section > header > div,
-.vl-loom-cfg-panel .vl-settings-section > header > div {
+.vl-settings-panel .vl-settings-section > header > div:not(:has(> button)),
+.vl-loom-cfg-panel .vl-settings-section > header > div:not(:has(> button)) {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -274,6 +274,7 @@
 /* Signature Outer-White / Inner-Grey Sculpted Capsules inside Modals */
 .vl-settings-panel .vl-segmented,
 .vl-loom-cfg-panel .vl-segmented {
+  flex-direction: row;
   padding: 4px;
   gap: 2px;
   background: var(--vl-capsule-bg);

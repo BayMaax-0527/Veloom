@@ -1,4 +1,5 @@
 import { lazy, Suspense, type ComponentProps } from "react";
+import { useT } from "../app/UseLocale.js";
 
 export { MarkdownEditor } from "./LazyMarkdownEditor.js";
 const MindMap = lazy(async () => ({ default: (await import("./MindMapCanvas.js")).MindMapCanvas }));
@@ -7,9 +8,10 @@ const CodeEditor = lazy(async () => ({ default: (await import("./CodeFileEditor.
 const TerminalTab = lazy(async () => ({ default: (await import("./RightTerminalTab.js")).RightTerminalTab }));
 
 function LoadingDocument() {
+  const { t } = useT();
   return (
     <div className="dp-placeholder" role="status">
-      正在加载视图…
+      {t("cc.lazyDoc.loadingView")}
     </div>
   );
 }

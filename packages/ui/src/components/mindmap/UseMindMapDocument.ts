@@ -6,6 +6,7 @@ import {
   type MindMapDocument,
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import { useEditorDraft } from "../EditorDrafts.js";
 import { useDebouncedAutoSave, type AutoSaveScope } from "../AutoSaveRegistry.js";
 import { exportMindMapToFile, type MindMapExportFormat } from "./Export.js";
@@ -38,6 +39,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setOpenMenu,
   } = params;
 
+  const { t } = useT();
   const [doc, setDoc] = useState(parsed);
   const [editMode, setEditMode] = useState(initialMode);
   const recovery = useEditorDraft(filePath, "map", rawContent);
@@ -230,7 +232,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
       if (!parent) return;
 
       const newId = makeId("n");
-      const label = asSibling ? "同级主题" : "子主题";
+      const label = asSibling ? t("ms.mm.siblingTopic") : t("ms.mm.childTopic");
       const nextChildren = [...parent.children];
       if (asSibling) {
         const idx = nextChildren.indexOf(target.id);
@@ -252,13 +254,13 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
       selectionRangeRef.current = null;
       setTyping({ id: newId, text: label });
     },
-    [primaryNode, flushTypingToDoc, commitDoc, startRename]
+    [primaryNode, flushTypingToDoc, commitDoc, startRename, t]
   );
 
   const removeSelectedNodes = useCallback(() => {
     if (selected.length === 0) return;
     if (selected.includes(doc.rootId)) {
-      setNotice("中心主题需要保留，可以直接双击编辑名称。");
+      setNotice(t("ms.mm.rootCannotDelete"));
       return;
     }
     const dropped = collectBranchIds(doc, selected);
@@ -278,7 +280,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setSelected([fallbackSel]);
     setTyping(null);
     setMode(null);
-  }, [selected, doc, primaryNode, commitDoc, setNotice]);
+  }, [selected, doc, primaryNode, commitDoc, setNotice, t]);
 
   const toggleFold = useCallback(
     (id: string) => {
@@ -336,9 +338,9 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
       setMode(null);
       setSelected([]);
       setRelation({ kind: "frame", id: frameId, point: null });
-      setNotice("已添加外框分组（双击外框边线可编辑名称，按 Delete 可移除）");
+      setNotice(t("ms.mm.frameAddedNotice"));
     },
-    [doc.nodes, flushTypingToDoc, commitDoc, setNotice]
+    [doc.nodes, flushTypingToDoc, commitDoc, setNotice, t]
   );
 
   const changeCaption = useCallback((text: string) => {
@@ -403,7 +405,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
       const targetId = imageTargetIdRef.current;
       if (!file || !targetId) return;
       if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type) || file.size > 10_000_000) {
-        setNotice("请选择 10 MB 以内的 PNG、JPEG、WebP 或 GIF 图片。");
+        setNotice(t("ms.mm.imageSizeTypeError"));
         return;
       }
       const reader = new FileReader();
@@ -427,7 +429,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
                   imageName: file.name,
                 }))
               );
-              setNotice(`已保存节点图片至 ${saved.relativePath}`);
+              setNotice(t("ms.mm.imageSavedNotice", { path: saved.relativePath }));
             })
             .catch(() => {
               commitDoc(
@@ -437,7 +439,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
                   imageName: file.name,
                 }))
               );
-              setNotice(`已为节点插入图片：${file.name}`);
+              setNotice(t("ms.mm.imageInsertedNotice", { name: file.name }));
             });
           return;
         }
@@ -448,11 +450,11 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
             imageName: file.name,
           }))
         );
-        setNotice(`已为节点插入图片：${file.name}`);
+        setNotice(t("ms.mm.imageInsertedNotice", { name: file.name }));
       };
       reader.readAsDataURL(file);
     },
-    [commitDoc, filePath, projectRoot, updateNode, setNotice]
+    [commitDoc, filePath, projectRoot, updateNode, setNotice, t]
   );
 
   const handleExport = useCallback(
@@ -463,17 +465,17 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
         const finalized = flushTypingToDoc();
         const res = await exportMindMapToFile(finalized, format, { projectRoot, filePath });
         if (res.ok && res.savedPath) {
-          setNotice(`已导出到：${res.savedPath.split("/").pop()}`);
+          setNotice(t("ms.mm.exportedNotice", { name: res.savedPath.split("/").pop() ?? "" }));
         } else if (!res.canceled && res.error) {
-          setNotice(`导出失败：${res.error}`);
+          setNotice(t("ms.mm.exportFailedNotice", { error: res.error }));
         }
       } catch (err) {
-        setNotice(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+        setNotice(t("ms.mm.exportFailedNotice", { error: err instanceof Error ? err.message : String(err) }));
       } finally {
         setExporting(false);
       }
     },
-    [filePath, flushTypingToDoc, projectRoot, setNotice, setOpenMenu]
+    [filePath, flushTypingToDoc, projectRoot, setNotice, setOpenMenu, t]
   );
 
   return {

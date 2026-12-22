@@ -1,4 +1,3 @@
-import { getActiveLocale } from "@veloom/shared/I18n.js";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Widget, SurfaceState } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { prepareSurfaceChart } from "@veloom/shared/surface/SurfaceChart.js";
+import { useT } from "../../app/UseLocale.js";
 import { Input } from "../../primitives/Input.js";
 import { VeloomChartCard } from "../charts/VeloomChartCard.js";
 import { pushFloatingToast } from "../FloatingToast.js";
@@ -24,6 +24,7 @@ import styles from "./SurfaceWidgets.module.css";
 
 type PropsFor<K extends Widget["type"]> = Extract<Widget, { type: K }>["props"];
 
+// i18n-allow-cjk: parse numeric table cells with Chinese currency/unit suffixes
 const NUMERIC_UNITS = ["%", "‰", "万元", "亿元", "美元", "万", "亿", "元", "$", "€", "¥"];
 
 function isNumericCell(value: unknown): boolean {
@@ -63,6 +64,7 @@ export function SurfaceChart({
   data: PropsFor<"VeloomChart">;
   ask?: (message: string) => void;
 }) {
+  const { t } = useT();
   const deferred = useDeferredValue(data);
   const chart = useMemo(() => {
     try {
@@ -74,19 +76,24 @@ export function SurfaceChart({
   if (!chart)
     return (
       <div role="status" className={surfaceStyles.errorInline}>
-        图表字段或数据不匹配，请检查数据行和坐标轴。
+        {t("ms.surface.chartMismatch")}
       </div>
     );
   return (
     <VeloomChartCard
       block={chart}
       flush
-      onAskAiAboutHotspot={ask ? (hs) => ask("请分析所选数据项 " + hs.summaryText.slice(0, 120)) : undefined}
+      onAskAiAboutHotspot={
+        ask
+          ? (hs) => ask(t("ms.surface.askAnalyzeItem", { summary: hs.summaryText.slice(0, 120) }))
+          : undefined
+      }
     />
   );
 }
 
 function CopyButton({ text }: { text: string }) {
+  const { t } = useT();
   const [done, setDone] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -116,17 +123,18 @@ function CopyButton({ text }: { text: string }) {
             timerRef.current = null;
           }, 1800);
         } catch {
-          pushFloatingToast("请手动复制所选内容", { tone: "error" });
+          pushFloatingToast(t("ms.surface.copyManual"), { tone: "error" });
         }
       }}
     >
       {done ? <Check size={12} strokeWidth={2} /> : <Copy size={12} strokeWidth={1.75} />}
-      {done ? "已复制" : "复制"}
+      {done ? t("ms.common.copied") : t("ms.common.copy")}
     </button>
   );
 }
 
 function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
+  const { t, locale } = useT();
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState({ key: "", direction: 1 });
   const indexedRows = useMemo(() => data.rows.map((row, idx) => ({ row, idx })), [data.rows]);
@@ -154,7 +162,7 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
     visible.sort(
       (a, b) =>
         sort.direction *
-        String(a.row[sort.key] ?? "").localeCompare(String(b.row[sort.key] ?? ""), getActiveLocale(), {
+        String(a.row[sort.key] ?? "").localeCompare(String(b.row[sort.key] ?? ""), locale, {
           numeric: true,
         })
     );
@@ -173,9 +181,9 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
           <span className={styles.title}>{data.title}</span>
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${styles.tagSuccess}`}>
-              数据表 · {data.columns.length} 列 × {data.rows.length} 行
+              {t("ms.surface.tableMeta", { cols: data.columns.length, rows: data.rows.length })}
             </span>
-            <span>模拟建议</span>
+            <span>{t("ms.surface.simulatedSuggestion")}</span>
           </div>
         </div>
       </div>
@@ -184,15 +192,15 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
           <div className={styles.tableSearch}>
             <Input
               size="sm"
-              aria-label="筛选行"
-              placeholder="筛选行"
+              aria-label={t("ms.surface.filterRows")}
+              placeholder={t("ms.surface.filterRows")}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
           </div>
           {query && (
             <span className={styles.footHint}>
-              匹配 {visible.length}/{data.rows.length} 行
+              {t("ms.surface.matchedRows", { visible: visible.length, total: data.rows.length })}
             </span>
           )}
         </div>
@@ -236,7 +244,7 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
               ))}
             </tbody>
           </table>
-          {!visible.length && <span className={styles.emptyTable}>没有匹配的数据</span>}
+          {!visible.length && <span className={styles.emptyTable}>{t("ms.surface.noMatchingData")}</span>}
         </div>
       </div>
       <div className={styles.foot}>
@@ -244,7 +252,7 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
           <CopyButton text={copyPayload} />
         </div>
         <div className={styles.footRight}>
-          <span className={styles.footHint}>点击列头可排序</span>
+          <span className={styles.footHint}>{t("ms.surface.clickHeaderToSort")}</span>
         </div>
       </div>
     </section>
@@ -252,13 +260,14 @@ function TableCard({ data }: { data: PropsFor<"LoomiDataTable"> }) {
 }
 
 function Promote({ title, bridge }: { title: string; bridge: SurfaceBridge }) {
+  const { t } = useT();
   const [status, setStatus] = useState<"ready" | "choose" | "pending" | "done" | "failed">("ready");
   if (!bridge.promote) return null;
   if (status === "done")
     return (
       <span role="status" className={`${styles.tag} ${styles.tagSuccess}`}>
         <span className={styles.statusDot} />
-        已添加到 Loomi 待办
+        {t("ms.surface.addedToLoomiTodo")}
       </span>
     );
   if (status === "ready")
@@ -268,12 +277,12 @@ function Promote({ title, bridge }: { title: string; bridge: SurfaceBridge }) {
         className={`${styles.btn} ${styles.btnAccent}`}
         onClick={() => setStatus("choose")}
       >
-        转为 Loomi 待办
+        {t("ms.surface.promoteToLoomiTodo")}
       </button>
     );
   return (
     <div className={styles.promoteGroup}>
-      <span>{status === "failed" ? "添加失败，请重试" : "添加到"}</span>
+      <span>{status === "failed" ? t("ms.surface.promoteFailed") : t("ms.surface.addTo")}</span>
       {(["work", "personal"] as const)
         .filter((domain) => !bridge.domain || bridge.domain === domain)
         .map((domain) => (
@@ -291,7 +300,7 @@ function Promote({ title, bridge }: { title: string; bridge: SurfaceBridge }) {
               }
             }}
           >
-            {domain === "work" ? "工作" : "个人"}
+            {domain === "work" ? t("ms.common.work") : t("ms.common.personal")}
           </button>
         ))}
       <button
@@ -300,7 +309,7 @@ function Promote({ title, bridge }: { title: string; bridge: SurfaceBridge }) {
         disabled={status === "pending"}
         onClick={() => setStatus("ready")}
       >
-        取消
+        {t("ms.common.cancel")}
       </button>
     </div>
   );
@@ -320,6 +329,7 @@ export function SurfaceSuggestion({
   state: SurfaceState;
   update: (patch: SurfaceState) => void;
 }) {
+  const { t } = useT();
   const todoId = useId();
   if (node.type === "LoomiDataTable") return <TableCard data={node.props} />;
 
@@ -339,7 +349,9 @@ export function SurfaceSuggestion({
               id={todoId}
               type="checkbox"
               className={styles.checkInput}
-              aria-label={done ? `取消完成 ${title}` : `完成 ${title}`}
+              aria-label={
+                done ? t("ms.surface.uncompleteTodo", { title }) : t("ms.surface.completeTodo", { title })
+              }
               checked={done}
               onChange={(e) => update({ [field]: e.target.checked })}
             />
@@ -352,9 +364,9 @@ export function SurfaceSuggestion({
             <div className={styles.metaRow}>
               <span className={`${styles.tag} ${done ? styles.tagSuccess : styles.tagAccent}`}>
                 <span className={styles.statusDot} />
-                {done ? "已完成" : "待办建议"}
+                {done ? t("ms.surface.completed") : t("ms.surface.todoSuggestion")}
               </span>
-              <span>模拟建议</span>
+              <span>{t("ms.surface.simulatedSuggestion")}</span>
             </div>
           </div>
         </div>
@@ -366,7 +378,7 @@ export function SurfaceSuggestion({
         <div className={styles.foot}>
           <div className={styles.footLeft}>
             <label htmlFor={todoId} className={`${styles.btn} ${styles.btnSoft}`}>
-              {done ? "取消本地完成" : "本地标记完成"}
+              {done ? t("ms.surface.unmarkLocalDone") : t("ms.surface.markLocalDone")}
             </label>
           </div>
           <div className={styles.footRight}>
@@ -389,9 +401,9 @@ export function SurfaceSuggestion({
             <div className={styles.metaRow}>
               <span className={`${styles.tag} ${styles.tagWarn}`}>
                 <span className={styles.statusDot} />
-                日程建议
+                {t("ms.surface.eventSuggestion")}
               </span>
-              <span>模拟建议</span>
+              <span>{t("ms.surface.simulatedSuggestion")}</span>
             </div>
           </div>
         </div>
@@ -412,7 +424,7 @@ export function SurfaceSuggestion({
         </div>
         <div className={styles.foot}>
           <div className={styles.footLeft}>
-            <span className={styles.footHint}>日程仅作预览，不会自动写入日历</span>
+            <span className={styles.footHint}>{t("ms.surface.eventPreviewOnly")}</span>
           </div>
           <div className={styles.footRight}>
             <Promote
@@ -442,9 +454,9 @@ export function SurfaceSuggestion({
             <div className={styles.metaRow}>
               <span className={`${styles.tag} ${styles.tagWarn}`}>
                 <span className={styles.statusDot} />
-                待比较
+                {t("ms.surface.pendingCompare")}
               </span>
-              <span>模拟建议</span>
+              <span>{t("ms.surface.simulatedSuggestion")}</span>
             </div>
           </div>
         </div>
@@ -462,21 +474,21 @@ export function SurfaceSuggestion({
           )}
           <div className={styles.riskBar} role="note">
             <AlertTriangle size={13} strokeWidth={1.75} />
-            <span>仅供比较，未提交任何操作</span>
+            <span>{t("ms.surface.compareOnlyNote")}</span>
           </div>
         </div>
         <div className={styles.foot}>
           <div className={styles.footLeft}>
-            <span className={styles.footHint}>确认前不会触发外部操作</span>
+            <span className={styles.footHint}>{t("ms.surface.noExternalBeforeConfirm")}</span>
           </div>
           {ask && (
             <div className={styles.footRight}>
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnAccent}`}
-                onClick={() => ask("请继续评估「" + title + "」")}
+                onClick={() => ask(t("ms.surface.askContinueEval", { title }))}
               >
-                起草追问
+                {t("ms.surface.draftFollowUp")}
               </button>
             </div>
           )}
@@ -495,8 +507,8 @@ export function SurfaceSuggestion({
           <div className={styles.headMain}>
             <span className={styles.title}>{title}</span>
             <div className={styles.metaRow}>
-              <span className={`${styles.tag} ${styles.tagAccent}`}>草稿建议</span>
-              <span>模拟建议</span>
+              <span className={`${styles.tag} ${styles.tagAccent}`}>{t("ms.surface.draftSuggestion")}</span>
+              <span>{t("ms.surface.simulatedSuggestion")}</span>
             </div>
           </div>
         </div>
@@ -512,9 +524,9 @@ export function SurfaceSuggestion({
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnAccent}`}
-                onClick={() => ask("请继续评估「" + title + "」")}
+                onClick={() => ask(t("ms.surface.askContinueEval", { title }))}
               >
-                起草追问
+                {t("ms.surface.draftFollowUp")}
               </button>
             </div>
           )}
@@ -533,8 +545,8 @@ export function SurfaceSuggestion({
           <div className={styles.headMain}>
             <span className={styles.title}>{title}</span>
             <div className={styles.metaRow}>
-              <span className={`${styles.tag} ${styles.tagTeal}`}>记忆线索</span>
-              <span>未经核实</span>
+              <span className={`${styles.tag} ${styles.tagTeal}`}>{t("ms.surface.memoryClue")}</span>
+              <span>{t("ms.surface.unverified")}</span>
             </div>
           </div>
         </div>
@@ -543,7 +555,7 @@ export function SurfaceSuggestion({
             <div className={styles.factText}>{node.props.body}</div>
             <div className={styles.factMeta}>
               <span>
-                模型提供的线索，未经核实
+                {t("ms.surface.memoryUnverified")}
                 {node.props.source ? ` · ${node.props.source}` : ""}
               </span>
             </div>
@@ -551,7 +563,7 @@ export function SurfaceSuggestion({
         </div>
         <div className={styles.foot}>
           <div className={styles.footLeft}>
-            <span className={styles.footHint}>仅作参考线索，请以原件为准</span>
+            <span className={styles.footHint}>{t("ms.surface.memoryRefOnly")}</span>
           </div>
         </div>
       </section>
@@ -567,8 +579,8 @@ export function SurfaceSuggestion({
         <div className={styles.headMain}>
           <span className={styles.title}>{title}</span>
           <div className={styles.metaRow}>
-            <span className={styles.tag}>内容摘要</span>
-            <span>模拟建议</span>
+            <span className={styles.tag}>{t("ms.surface.contentSummary")}</span>
+            <span>{t("ms.surface.simulatedSuggestion")}</span>
           </div>
         </div>
       </div>
@@ -580,7 +592,7 @@ export function SurfaceSuggestion({
           <CopyButton text={node.props.body} />
         </div>
         <div className={styles.footRight}>
-          <span className={styles.footHint}>模拟内容预览</span>
+          <span className={styles.footHint}>{t("ms.surface.simulatedPreview")}</span>
         </div>
       </div>
     </section>

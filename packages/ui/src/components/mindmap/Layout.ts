@@ -1,3 +1,4 @@
+import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import type { MindMapDocument, MindMapEdgeStyle, MindMapNode } from "../../../../shared/src/Mindmap.js";
 
 export const BRANCH_PALETTE = [
@@ -10,22 +11,22 @@ export const BRANCH_PALETTE = [
   "#64748b",
 ] as const;
 
-export const MINDMAP_INK_COLORS: ReadonlyArray<readonly [string, string]> = [
-  ["默认", ""],
-  ["朱红", "#b3423a"],
-  ["棕橙", "#98551e"],
-  ["墨绿", "#246951"],
-  ["蓝色", "#3466a4"],
-  ["紫色", "#7553a1"],
+export const MINDMAP_INK_COLORS: ReadonlyArray<readonly [I18nKey, string]> = [
+  ["ms.mm.color.default", ""],
+  ["ms.mm.color.crimson", "#b3423a"],
+  ["ms.mm.color.amber", "#98551e"],
+  ["ms.mm.color.forest", "#246951"],
+  ["ms.mm.color.blue", "#3466a4"],
+  ["ms.mm.color.purple", "#7553a1"],
 ];
 
-export const MINDMAP_HIGHLIGHTS: ReadonlyArray<readonly [string, string]> = [
-  ["无高亮", ""],
-  ["浅黄", "#ffedaa"],
-  ["浅橙", "#ffcfad"],
-  ["浅绿", "#c2e7cd"],
-  ["浅蓝", "#c5dffb"],
-  ["浅紫", "#e3d2f2"],
+export const MINDMAP_HIGHLIGHTS: ReadonlyArray<readonly [I18nKey, string]> = [
+  ["ms.mm.highlight.none", ""],
+  ["ms.mm.highlight.yellow", "#ffedaa"],
+  ["ms.mm.highlight.orange", "#ffcfad"],
+  ["ms.mm.highlight.green", "#c2e7cd"],
+  ["ms.mm.highlight.blue", "#c5dffb"],
+  ["ms.mm.highlight.purple", "#e3d2f2"],
 ];
 
 export type LayoutDirection = "left" | "right" | "up" | "down" | "catalog" | "timeline";
@@ -101,7 +102,7 @@ function measureNodeBox(node: MindMapNode, depth: number): { w: number; h: numbe
   const hasFileBadge = fileRefTargets.size > 0;
   const hasUrlBadge = Boolean(node.url);
   const badgeExtraWidth = (hasFileBadge ? (fileRefTargets.size > 1 ? 30 : 20) : 0) + (hasUrlBadge ? 20 : 0);
-  const textWidth = measureTextWidth(node.label || "新主题", font) + badgeExtraWidth;
+  const textWidth = measureTextWidth(node.label || t("ms.mm.newTopic"), font) + badgeExtraWidth;
   const lines = Math.max(1, Math.ceil(textWidth / Math.max(80, maxW - padding)));
 
   return {

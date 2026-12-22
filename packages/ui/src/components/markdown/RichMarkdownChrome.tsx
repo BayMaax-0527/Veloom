@@ -34,6 +34,7 @@ import {
 import { $createHeadingNode, $createQuoteNode, type HeadingTagType } from "@lexical/rich-text";
 import { $patchStyleText } from "@lexical/selection";
 import { ChevronDown, ChevronUp, Replace, X } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import {
   MD_ALIGNMENTS,
   MD_HIGHLIGHT_COLORS,
@@ -57,6 +58,7 @@ import { RichMarkdownTopToolbar } from "./RichMarkdownTopToolbar.js";
 import { RichMarkdownSelectionOverlay } from "./RichMarkdownSelectionOverlay.js";
 
 function VisualSearchBar({ onClose }: { onClose: () => void }) {
+  const { t } = useT();
   const search = useEditorSearch();
   const latestRef = useRef(search);
   latestRef.current = search;
@@ -94,7 +96,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
         <input
           className="text-input mm-input"
           style={{ flex: 1 }}
-          placeholder="在文档中查找…"
+          placeholder={t("mr.find.placeholderInDoc")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -114,7 +116,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           className="icon-btn-sm"
           disabled={!synced || total === 0}
           onClick={() => search.prev()}
-          title="上一个"
+          title={t("mr.common.prev")}
         >
           <ChevronUp size={13} />
         </button>
@@ -123,11 +125,11 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           className="icon-btn-sm"
           disabled={!synced || total === 0}
           onClick={() => search.next()}
-          title="下一个"
+          title={t("mr.common.next")}
         >
           <ChevronDown size={13} />
         </button>
-        <button type="button" className="icon-btn-sm" onClick={onClose} title="关闭查找">
+        <button type="button" className="icon-btn-sm" onClick={onClose} title={t("mr.find.closeFind")}>
           <X size={13} />
         </button>
       </div>
@@ -135,7 +137,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
         <input
           className="text-input mm-input"
           style={{ flex: 1 }}
-          placeholder="替换为…"
+          placeholder={t("mr.find.replacePlaceholder")}
           value={replacement}
           onChange={(e) => setReplacement(e.target.value)}
           onKeyDown={(e) => {
@@ -152,7 +154,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           onClick={() => search.replace(replacement)}
         >
           <Replace size={11} />
-          <span>替换</span>
+          <span>{t("mr.common.replace")}</span>
         </button>
         <button
           type="button"
@@ -160,7 +162,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
           disabled={!query || !synced || total === 0}
           onClick={() => search.replaceAll(replacement)}
         >
-          <span>全部</span>
+          <span>{t("mr.common.all")}</span>
         </button>
       </div>
     </div>
@@ -168,6 +170,7 @@ function VisualSearchBar({ onClose }: { onClose: () => void }) {
 }
 
 export function RichEditorChrome() {
+  const { t } = useT();
   const bridge = useContext(SurfaceBridgeContext);
   const editor = useCellValue(activeEditor$);
   const selection = useCellValue(currentSelection$);
@@ -570,7 +573,9 @@ export function RichEditorChrome() {
   if (!bridge) return null;
 
   const currentParagraphId = `block-${blockType || "paragraph"}`;
-  const currentParagraphLabel = PARAGRAPH_OPTIONS.find((p) => p.id === currentParagraphId)?.label ?? "正文";
+  const currentParagraphLabel = t(
+    PARAGRAPH_OPTIONS.find((p) => p.id === currentParagraphId)?.labelKey ?? "mr.block.paragraph"
+  );
   const currentSize = appearance?.fontSize?.replace("px", "") || "";
   const activeColor = MD_TEXT_COLORS.find((c) => c.value === appearance?.color);
   const hasHighlight = selection?.hasFormat("highlight") ?? false;

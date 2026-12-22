@@ -1,5 +1,3 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import {
   MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
   parseMultiSelectSetting,
@@ -9,6 +7,9 @@ import {
   type PluginSettingOptionProbeResult,
   type SelectedPluginOptionEntry,
 } from "@veloom/shared/PluginMarketplaceTypes";
+import { Loader2, Plus, RefreshCw, Search, Users, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import styles from "./PluginGroupPicker.module.css";
 
@@ -39,6 +40,7 @@ export function PluginGroupPicker({
   onChange,
   onSave,
 }: PluginGroupPickerProps) {
+  const { t } = useT();
   const maxSelections = Math.min(
     MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
     Math.max(1, field.maxSelections ?? MAX_CONNECTOR_GROUPS_PER_ACCOUNT)
@@ -98,7 +100,7 @@ export function PluginGroupPicker({
       });
       if (epoch !== requestEpochRef.current) return;
       if (!res.ok) {
-        setProbeError(res.error || "未能拉取群列表，可先使用下方手动添加群 ID。");
+        setProbeError(res.error || t("pc.groups.fetchFailed"));
         setProbeMeta({
           accountLabel: res.accountLabel,
           manualFallbackRecommended: res.manualFallbackRecommended,
@@ -196,7 +198,7 @@ export function PluginGroupPicker({
           <Users size={14} />
           <span>{field.label}</span>
           <span className={styles.counter}>
-            已选 {selected.length} / {maxSelections} 个群
+            {t("pc.groups.selectedCount", { count: selected.length, max: maxSelections })}
           </span>
         </div>
         {field.optionProbe && (
@@ -210,7 +212,7 @@ export function PluginGroupPicker({
                   setLoading(false);
                 }}
               >
-                取消拉取
+                {t("pc.groups.cancelFetch")}
               </button>
             )}
             <button
@@ -220,7 +222,9 @@ export function PluginGroupPicker({
               onClick={() => void fetchOptions({ append: false })}
             >
               {loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-              <span>{candidates.length > 0 ? "刷新群列表" : "拉取群列表"}</span>
+              <span>
+                {candidates.length > 0 ? t("connector.groups.refresh") : t("connector.groups.fetch")}
+              </span>
             </button>
           </div>
         )}
@@ -228,15 +232,17 @@ export function PluginGroupPicker({
 
       {probeMeta && (probeMeta.accountLabel || probeMeta.truncated) && (
         <div className={styles.metaBar}>
-          {probeMeta.accountLabel && <span className={styles.badge}>账号：{probeMeta.accountLabel}</span>}
-          {probeMeta.truncated && (
-            <span className={styles.hint}>仅展示前批候选，可输入关键词筛选或使用下方手动添加。</span>
+          {probeMeta.accountLabel && (
+            <span className={styles.badge}>
+              {t("pc.groups.accountBadge", { account: probeMeta.accountLabel })}
+            </span>
           )}
+          {probeMeta.truncated && <span className={styles.hint}>{t("pc.groups.truncatedHint")}</span>}
         </div>
       )}
 
       {selected.length > 0 && (
-        <div className={styles.selectedList} role="group" aria-label="已选群列表">
+        <div className={styles.selectedList} role="group" aria-label={t("pc.groups.selectedListAria")}>
           {selected.map((entry) => (
             <span key={entry.id} className={styles.chip}>
               <span className={styles.chipLabel}>{entry.label || entry.id}</span>
@@ -246,7 +252,7 @@ export function PluginGroupPicker({
               <button
                 type="button"
                 className={styles.chipRemove}
-                aria-label={`移除群 ${entry.label || entry.id}`}
+                aria-label={t("pc.groups.removeAria", { name: entry.label || entry.id })}
                 disabled={disabled}
                 onClick={() => updateSelected(selected.filter((item) => item.id !== entry.id))}
               >
@@ -269,8 +275,8 @@ export function PluginGroupPicker({
           <input
             type="search"
             className={`lv2-input ${styles.searchInput}`}
-            aria-label="筛选候选群列表"
-            placeholder="搜索群名称、组织或群 ID…"
+            aria-label={t("pc.groups.filterAria")}
+            placeholder={t("pc.groups.filterPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -293,7 +299,7 @@ export function PluginGroupPicker({
               disabled={disabled || loading}
               onClick={() => void fetchOptions({ append: false, query: searchQuery })}
             >
-              远程检索
+              {t("pc.groups.remoteSearch")}
             </button>
           )}
         </div>
@@ -301,15 +307,15 @@ export function PluginGroupPicker({
 
       {candidates.length > 0 && (
         <>
-          <div className={styles.candidateList} role="group" aria-label="可选群列表">
+          <div className={styles.candidateList} role="group" aria-label={t("pc.groups.candidateListAria")}>
             {filteredCandidates.map((item) => {
               const checked = selectedIds.has(item.value);
               const rowDisabled = Boolean(disabled) || (!checked && atLimit);
               const identityTag =
                 item.identityKind === "bot"
-                  ? "机器人身份"
+                  ? t("pc.groups.identityBot")
                   : item.identityKind === "user"
-                    ? "个人身份"
+                    ? t("pc.groups.identityUser")
                     : undefined;
               const metaParts = [
                 item.org,
@@ -335,9 +341,7 @@ export function PluginGroupPicker({
                 </label>
               );
             })}
-            {filteredCandidates.length === 0 && (
-              <span className={styles.hint}>当前筛选条件下无匹配群聊。</span>
-            )}
+            {filteredCandidates.length === 0 && <span className={styles.hint}>{t("pc.groups.noMatch")}</span>}
           </div>
           {probeMeta?.nextCursor && (
             <div>
@@ -347,7 +351,7 @@ export function PluginGroupPicker({
                 disabled={disabled || loading}
                 onClick={() => void fetchOptions({ cursor: probeMeta.nextCursor ?? undefined, append: true })}
               >
-                {loading ? "加载中…" : "加载更多群"}
+                {loading ? t("pc.common.loading") : t("pc.groups.loadMoreGroups")}
               </button>
             </div>
           )}
@@ -360,8 +364,8 @@ export function PluginGroupPicker({
             <input
               type="text"
               className={`lv2-input ${styles.manualId}`}
-              aria-label="手动输入群 ID"
-              placeholder={field.placeholder || "手动输入群 ID（接口受限时备用）"}
+              aria-label={t("pc.groups.manualIdAria")}
+              placeholder={field.placeholder || t("pc.groups.manualIdPlaceholder")}
               value={manualId}
               disabled={disabled || atLimit}
               onChange={(e) => setManualId(e.target.value)}
@@ -375,8 +379,8 @@ export function PluginGroupPicker({
             <input
               type="text"
               className={`lv2-input ${styles.manualLabel}`}
-              aria-label="手动群聊备注名称"
-              placeholder="群名称备注（可选）"
+              aria-label={t("pc.groups.manualLabelAria")}
+              placeholder={t("pc.groups.manualLabelPlaceholder")}
               value={manualLabel}
               disabled={disabled || atLimit}
               onChange={(e) => setManualLabel(e.target.value)}
@@ -388,12 +392,12 @@ export function PluginGroupPicker({
               onClick={handleAddManual}
             >
               <Plus size={13} />
-              <span>添加群 ID</span>
+              <span>{t("connector.groups.manualAdd")}</span>
             </button>
           </div>
           {manualId.trim() && selectedIds.has(manualId.trim()) && (
             <div className={styles.hint} role="status">
-              该群 ID 已在当前已选列表中。
+              {t("pc.groups.duplicateHint")}
             </div>
           )}
         </>
@@ -402,10 +406,10 @@ export function PluginGroupPicker({
       <div className={styles.footer}>
         <span className={styles.hint}>
           {atLimit
-            ? `已达到单账号最多 ${maxSelections} 个群的上限；取消勾选部分群后可添加新群。`
+            ? t("pc.groups.atLimitHint", { max: maxSelections })
             : isDirty
-              ? "群列表修改尚未保存，点击右侧「保存群列表」生效。"
-              : field.description || "每个已选群均独立保存读取授权与同步游标。"}
+              ? t("pc.groups.dirtyHint")
+              : field.description || t("pc.groups.defaultHint")}
         </span>
         <button
           type="button"
@@ -413,7 +417,7 @@ export function PluginGroupPicker({
           disabled={disabled || saving || !isDirty}
           onClick={() => void onSave(value)}
         >
-          {saving ? "保存中…" : isDirty ? "保存群列表" : "已保存"}
+          {saving ? t("pc.common.saving") : isDirty ? t("connector.groups.save") : t("pc.common.saved")}
         </button>
       </div>
     </div>

@@ -2,6 +2,7 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type { PluginAuthProbeResult } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 type AuthAlertTarget = { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" };
 
@@ -18,6 +19,7 @@ interface AuthAlertPillProps {
 }
 
 export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarget }: AuthAlertPillProps) {
+  const { t } = useT();
   const [mailAlerts, setMailAlerts] = useState<AuthAlertItem[]>([]);
 
   useEffect(() => {
@@ -60,8 +62,8 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
   const primary = alerts[0];
   const label =
     alerts.length === 1
-      ? `连接器「${primary.label}」授权异常或需重连`
-      : `${alerts.length} 个连接器（含 ${primary.label}）授权异常或需重连`;
+      ? t("cc.authAlert.single", { label: primary.label })
+      : t("cc.authAlert.multi", { count: alerts.length, label: primary.label });
 
   return (
     <div className="vl-auth-alert-wrap">
@@ -69,12 +71,12 @@ export function AuthAlertPill({ refreshSignal = 0, pluginAuthProbes, onOpenTarge
         type="button"
         className="vl-auth-alert-pill"
         onClick={() => onOpenTarget(primary.target)}
-        title="点击前往重新授权或检查连接器配置"
+        title={t("cc.authAlert.tooltip")}
       >
         <AlertTriangle size={13} />
         <span>{label}</span>
         <span className="vl-auth-alert-action">
-          前往处理
+          {t("cc.authAlert.action")}
           <ChevronRight size={12} />
         </span>
       </button>

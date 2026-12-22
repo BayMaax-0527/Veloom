@@ -1,7 +1,9 @@
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
+import { t } from "@veloom/shared/I18n.js";
 import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
 import { useEffect, useMemo, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
   Check,
@@ -73,7 +75,7 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
   switch (block.type) {
     case "thought": {
       const snippet = extractThoughtPreview(block.text, preferLatestLine);
-      return snippet || "正在思考…";
+      return snippet || t("cm.tl.thinkingEllipsis");
     }
     case "tool": {
       const action = formatToolActionLabel(block.tool.kind, block.tool.status);
@@ -81,22 +83,22 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
     }
     case "text": {
       const snippet = extractThoughtPreview(block.text, preferLatestLine);
-      return snippet || "正在输出中间过程…";
+      return snippet || t("cm.tl.streamingIntermediate");
     }
     case "plan":
-      return "更新执行计划";
+      return t("cm.tl.updateExecPlan");
     case "compaction":
-      return block.status === "in_progress" ? "正在压缩会话上下文…" : "已完成上下文压缩";
+      return t(block.status === "in_progress" ? "cm.tl.compacting" : "cm.tl.compacted");
     case "loom_recall":
-      return `参考了 ${block.hits.length} 篇脉络`;
+      return t("cm.tl.recallHits", { hits: block.hits.length });
     case "notice":
       return block.title;
     case "image":
-      return block.alt || "生成图片";
+      return block.alt || t("cm.tl.generatedImage");
     case "web_grounding":
       return block.grounding.citations.length > 0
-        ? `已检索 ${block.grounding.citations.length} 条网页来源`
-        : "网页检索状态";
+        ? t("cm.tl.webSourcesCount", { count: block.grounding.citations.length })
+        : t("cm.tl.webSearchStatus");
   }
 }
 
@@ -125,6 +127,7 @@ export function MessageTimeline({
   onOpenLoomDoc,
   onCreateTodo,
 }: MessageTimelineProps) {
+  const { t: tr, locale } = useT();
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
   const [todoPickerOpen, setTodoPickerOpen] = useState(false);
@@ -161,10 +164,10 @@ export function MessageTimeline({
 
   const elapsedLabel = elapsedMs >= 1000 ? `${(elapsedMs / 1000).toFixed(1)}s` : "";
 
-  const deliverables = useMemo(
-    () => (isStreaming ? [] : extractDeliverables(blocks, projectRoot)),
-    [blocks, isStreaming, projectRoot]
-  );
+  const deliverables = useMemo(() => {
+    void locale;
+    return isStreaming ? [] : extractDeliverables(blocks, projectRoot);
+  }, [blocks, isStreaming, projectRoot, locale]);
 
   const plainReplyText = useMemo(
     () =>
@@ -210,13 +213,14 @@ export function MessageTimeline({
 
   const isProcessStreaming = isStreaming && trailingBlocks.length === 0;
   const rollingStepPreview = useMemo(() => {
+    void locale;
     if (!leadingProcesses.length) return "";
     const runningTool = [...leadingProcesses]
       .reverse()
       .find((b) => b.type === "tool" && (b.tool.status === "in_progress" || b.tool.status === "pending"));
     const target = runningTool ?? leadingProcesses[leadingProcesses.length - 1]!;
     return summarizeProcessStep(target, isProcessStreaming);
-  }, [leadingProcesses, isProcessStreaming]);
+  }, [leadingProcesses, isProcessStreaming, locale]);
 
   function handleCopyReply() {
     if (!plainReplyText) return;
@@ -337,7 +341,7 @@ export function MessageTimeline({
         <div className="tl-running-row">
           <span className="stream-pulse-dot" />
           <span className="tl-running-text">
-            {providerLabel} · {stageLabel || "正在思考并生成回复…"}
+            {providerLabel} · {stageLabel || tr("cm.tl.thinkingAndReplying")}
             {elapsedLabel ? ` (${elapsedLabel})` : ""}
           </span>
         </div>
@@ -350,7 +354,7 @@ export function MessageTimeline({
                 className="tl-process-toggle"
                 data-open={processGroupOpen ? "true" : undefined}
                 aria-expanded={processGroupOpen}
-                title={processGroupOpen ? "收起思考与执行过程" : "展开思考与执行过程"}
+                title={processGroupOpen ? tr("cm.tl.collapseProcess") : tr("cm.tl.expandProcess")}
                 onClick={() => setProcessGroupOpen((v) => !v)}
               >
                 {isProcessStreaming && (
@@ -360,10 +364,13 @@ export function MessageTimeline({
                 )}
                 <span className="tl-process-label">
                   {isProcessStreaming
-                    ? `思考与执行 · ${leadingProcesses.length} 步`
-                    : `已完成 ${leadingProcesses.length} 步过程${
-                        processToolCount > 0 ? `（含 ${processToolCount} 次工具调用）` : ""
-                      }`}
+                    ? tr("cm.tl.processStreamingSteps", { count: leadingProcesses.length })
+                    : processToolCount > 0
+                      ? tr("cm.tl.processDoneWithTools", {
+                          steps: leadingProcesses.length,
+                          tools: processToolCount,
+                        })
+                      : tr("cm.tl.processDoneSteps", { steps: leadingProcesses.length })}
                 </span>
                 {!processGroupOpen && rollingStepPreview && (
                   <>
@@ -424,7 +431,7 @@ export function MessageTimeline({
           <span className="stream-pulse-dot" />
           <span className="tl-running-text" data-stage={stage ?? undefined}>
             {providerLabel}
-            {stageLabel ? ` · ${stageLabel}` : " · 生成中…"}
+            {stageLabel ? ` · ${stageLabel}` : tr("cm.tl.generatingSuffix")}
             {elapsedLabel ? ` ${elapsedLabel}` : ""}
           </span>
         </div>
@@ -442,8 +449,8 @@ export function MessageTimeline({
                   type="button"
                   className="tl-outcome-cover"
                   onClick={() => onOpenLocalFile?.(item.path)}
-                  title={`点击在右侧打开：${item.path}`}
-                  aria-label={`打开 ${item.name}`}
+                  title={tr("cm.tl.clickOpenRightPath", { path: item.path })}
+                  aria-label={tr("cm.tl.openFileAria", { name: item.name })}
                 />
                 <span className="tl-outcome-icon" aria-hidden="true">
                   <DeliverableIcon ext={item.ext} name={item.name} />
@@ -456,7 +463,7 @@ export function MessageTimeline({
                         {item.relPath !== item.name ? `${item.relPath} · ` : ""}
                         {item.badge}
                       </span>
-                      <span className="tl-outcome-hover-hint">点击在右侧预览</span>
+                      <span className="tl-outcome-hover-hint">{tr("cm.tl.clickPreviewRightShort")}</span>
                     </span>
                   </div>
                   {onOpenInSpace && (
@@ -464,8 +471,8 @@ export function MessageTimeline({
                       <button
                         type="button"
                         className="tl-outcome-icon-btn"
-                        title="在空间全屏打开"
-                        aria-label={`在空间全屏打开 ${item.name}`}
+                        title={tr("cm.tl.openSpaceFullscreen")}
+                        aria-label={tr("cm.tl.openSpaceFullscreenAria", { name: item.name })}
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenInSpace(item.path);
@@ -485,7 +492,11 @@ export function MessageTimeline({
               className="tl-outcome-more"
               onClick={() => setShowAllDeliverables((v) => !v)}
             >
-              <span>{showAllDeliverables ? "收起部分文件" : `展开全部 ${deliverables.length} 个文件`}</span>
+              <span>
+                {showAllDeliverables
+                  ? tr("cm.tl.collapseFiles")
+                  : tr("cm.tl.expandAllFiles", { count: deliverables.length })}
+              </span>
               {showAllDeliverables ? (
                 <ChevronDown size={13} style={{ transform: "rotate(180deg)" }} />
               ) : (
@@ -502,8 +513,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title={copiedReply ? "已复制" : "复制全文"}
-              aria-label={copiedReply ? "已复制" : "复制全文"}
+              title={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
+              aria-label={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
               onClick={handleCopyReply}
             >
               {copiedReply ? <Check size={15} /> : <Copy size={15} />}
@@ -513,8 +524,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="存为空间 Markdown 文档"
-              aria-label="存为文档"
+              title={tr("cm.tl.saveSpaceMdTitle")}
+              aria-label={tr("cm.tl.saveDocAria")}
               onClick={onExportToSpace}
             >
               <FileDown size={15} />
@@ -524,8 +535,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="将这条回复存入 Loomi 记录"
-              aria-label="存入 Loomi 记录"
+              title={tr("cm.tl.saveLoomiTitle")}
+              aria-label={tr("cm.tl.saveLoomiAria")}
               onClick={onDistillToLoom}
             >
               <LoomGraphIcon size={15} strokeWidth={1.75} />
@@ -536,8 +547,8 @@ export function MessageTimeline({
               <button
                 type="button"
                 className="msg-icon-action"
-                title="将此回复转为待办（可选工作/个人）"
-                aria-label="转为待办"
+                title={tr("cm.tl.createTodoTitle")}
+                aria-label={tr("cm.tl.createTodoAria")}
                 aria-haspopup="menu"
                 aria-expanded={todoPickerOpen}
                 onClick={() => setTodoPickerOpen((v) => !v)}
@@ -545,7 +556,11 @@ export function MessageTimeline({
                 <CheckSquare size={15} />
               </button>
               {todoPickerOpen && (
-                <span className="vl-msg-todo-popover" role="menu" aria-label="选择待办归属">
+                <span
+                  className="vl-msg-todo-popover"
+                  role="menu"
+                  aria-label={tr("cm.tl.selectTodoDomainAria")}
+                >
                   <button
                     type="button"
                     role="menuitem"
@@ -554,7 +569,7 @@ export function MessageTimeline({
                       onCreateTodo("work");
                     }}
                   >
-                    工作待办
+                    {tr("cm.tl.workTodo")}
                   </button>
                   <button
                     type="button"
@@ -564,7 +579,7 @@ export function MessageTimeline({
                       onCreateTodo("personal");
                     }}
                   >
-                    个人待办
+                    {tr("cm.tl.personalTodo")}
                   </button>
                 </span>
               )}
@@ -574,8 +589,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="从此节点分支新建对话"
-              aria-label="分支新建对话"
+              title={tr("cm.tl.forkTitle")}
+              aria-label={tr("cm.tl.forkAria")}
               onClick={onForkFromMessage}
             >
               <GitFork size={15} />
@@ -585,8 +600,8 @@ export function MessageTimeline({
             <button
               type="button"
               className="msg-icon-action"
-              title="重新生成"
-              aria-label="重新生成"
+              title={tr("cm.tl.regenerate")}
+              aria-label={tr("cm.tl.regenerate")}
               onClick={onRegenerate}
             >
               <RotateCcw size={15} />
@@ -597,7 +612,7 @@ export function MessageTimeline({
           <span className="msg-end-info">
             <span>{providerLabel}</span>
             {usage && usage.size > 0 && (
-              <span title={`上下文占用 ${usage.used} / ${usage.size} tokens`}>
+              <span title={tr("cm.tl.contextUsageTitle", { used: usage.used, size: usage.size })}>
                 {formatTokenCount(usage.used)} / {formatTokenCount(usage.size)}
               </span>
             )}

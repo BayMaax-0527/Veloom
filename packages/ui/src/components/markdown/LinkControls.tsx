@@ -14,6 +14,7 @@ import {
   type PreviewLinkDialog,
 } from "@mdxeditor/editor";
 import { Check, Copy, ExternalLink, Pencil, Unlink } from "lucide-react";
+import { useT } from "../../app/UseLocale.js";
 import { isSafeDocumentUrl } from "./RichFormatting.js";
 
 export interface LinkActionsCallbacks {
@@ -22,6 +23,7 @@ export interface LinkActionsCallbacks {
 }
 
 function LinkEditForm({ link, onClose }: { link: EditLinkDialog; onClose: () => void }) {
+  const { t } = useT();
   const [url, setUrl] = useState(link.url);
   const [text, setText] = useState(link.text);
   const [invalid, setInvalid] = useState(false);
@@ -45,11 +47,11 @@ function LinkEditForm({ link, onClose }: { link: EditLinkDialog; onClose: () => 
   return (
     <form className="vl-link-form" onSubmit={handleSubmit}>
       <label className="vl-field-group">
-        <span>链接地址</span>
+        <span>{t("mr.link.urlLabel")}</span>
         <input
           className="text-input"
           value={url}
-          placeholder="https://... 或 file://..."
+          placeholder={t("mr.link.urlPlaceholder")}
           autoFocus
           onChange={(e) => {
             setUrl(e.target.value);
@@ -59,24 +61,22 @@ function LinkEditForm({ link, onClose }: { link: EditLinkDialog; onClose: () => 
       </label>
       {link.withAnchorText && (
         <label className="vl-field-group">
-          <span>链接文字</span>
+          <span>{t("mr.link.textLabel")}</span>
           <input
             className="text-input"
             value={text}
-            placeholder="显示文字"
+            placeholder={t("mr.link.textPlaceholder")}
             onChange={(e) => setText(e.target.value)}
           />
         </label>
       )}
-      {invalid && (
-        <div className="mm-modal-error">请输入有效的链接地址（https://、mailto: 或相对路径）。</div>
-      )}
+      {invalid && <div className="mm-modal-error">{t("mr.link.invalidUrl")}</div>}
       <div className="vl-link-form-actions">
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onClose}>
-          取消
+          {t("mr.common.cancel")}
         </button>
         <button type="submit" className="btn-primary mm-tool-btn" disabled={!url.trim()}>
-          保存
+          {t("mr.common.save")}
         </button>
       </div>
     </form>
@@ -92,6 +92,7 @@ function LinkPreviewStrip({
   callbacks?: LinkActionsCallbacks;
   onClose: () => void;
 }) {
+  const { t } = useT();
   const [copied, setCopied] = useState(false);
   const edit = usePublisher(switchFromPreviewToLinkEdit$);
   const remove = usePublisher(removeLink$);
@@ -160,7 +161,7 @@ function LinkPreviewStrip({
       <button
         type="button"
         className="mde-fmt-btn"
-        title="编辑链接"
+        title={t("mr.link.edit")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => edit()}
       >
@@ -169,7 +170,7 @@ function LinkPreviewStrip({
       <button
         type="button"
         className="mde-fmt-btn"
-        title={copied ? "已复制链接" : "复制链接"}
+        title={copied ? t("mr.link.copied") : t("mr.link.copy")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleCopy}
       >
@@ -178,7 +179,7 @@ function LinkPreviewStrip({
       <button
         type="button"
         className="mde-fmt-btn"
-        title="移除链接"
+        title={t("mr.link.remove")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => remove()}
       >
@@ -190,6 +191,7 @@ function LinkPreviewStrip({
 
 export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks) {
   return function VeloomLinkDialog() {
+    const { t } = useT();
     const [link, editor] = useCellValues(linkDialogState$, activeEditor$);
     const cancel = usePublisher(cancelLinkEdit$);
     const setLink = usePublisher(linkDialogState$);
@@ -237,7 +239,7 @@ export function createVeloomLinkDialog(callbacks?: LinkActionsCallbacks) {
         className={`vl-link-popover ${link.type === "edit" ? "is-edit" : "is-preview"}`}
         style={{ position: "fixed", left, top, zIndex: 1240 }}
         role="dialog"
-        aria-label={link.type === "edit" ? "编辑链接" : "链接操作"}
+        aria-label={link.type === "edit" ? t("mr.link.edit") : t("mr.link.actionsAria")}
       >
         {link.type === "edit" ? (
           <LinkEditForm link={link} onClose={dismiss} />

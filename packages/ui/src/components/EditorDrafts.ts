@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
@@ -27,7 +28,7 @@ function trackWrite(operation: Promise<void>) {
 function committed(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error("本地草稿未写入"));
+    transaction.onabort = () => reject(transaction.error ?? new Error(t("cm.drafts.writeFailed")));
   });
 }
 
@@ -47,7 +48,7 @@ if (typeof window !== "undefined") {
       failure ??= results.find((result) => result.status === "rejected");
     }
     if (failure) throw failure.reason;
-    if (!saved) pushFloatingToast("更改尚未保存，已取消退出。", { tone: "error" });
+    if (!saved) pushFloatingToast(t("cm.drafts.unsavedCancelQuit"), { tone: "error" });
     return saved;
   };
 }

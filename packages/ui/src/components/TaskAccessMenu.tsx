@@ -1,37 +1,22 @@
+import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
 import { createContext, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
-import { useLocale } from "../app/UseLocale.js";
+import { useT } from "../app/UseLocale.js";
 
-const choices = [
-  [
-    "ask",
-    "请求批准",
-    "修改原件、外部操作、搜索前先询问。",
-    "Ask for approval",
-    "Review original edits, external actions and search queries.",
-  ],
-  [
-    "assist",
-    "帮我批准",
-    "自动批准本轮明确给出的低风险公开查询。",
-    "Auto-review",
-    "Allow low-risk public queries from your message.",
-  ],
-  [
-    "full",
-    "完全访问权限",
-    "本任务可在当前项目新建成果、检索公开资料。修改原件、执行命令、外发仍须确认。",
-    "Full access",
-    "This task only. Create documents and run public searches. Originals, commands and external actions still need approval.",
-  ],
-] as const;
-const restrictions = [
-  ["readOnly", "只读", "Read only"],
-  ["noCommands", "禁止命令", "Block commands"],
-  ["noExtensions", "禁止外部扩展", "Block extensions"],
-  ["noDesktop", "禁止桌面控制", "Block computer use"],
-] as const;
+const choices: ReadonlyArray<readonly [TaskAccess["preset"], I18nKey, I18nKey]> = [
+  ["ask", "cc.access.ask.label", "cc.access.ask.desc"],
+  ["assist", "cc.access.assist.label", "cc.access.assist.desc"],
+  ["full", "cc.access.full.label", "cc.access.full.desc"],
+];
+const restrictions: ReadonlyArray<
+  readonly ["readOnly" | "noCommands" | "noExtensions" | "noDesktop", I18nKey]
+> = [
+  ["readOnly", "cc.access.readOnly"],
+  ["noCommands", "cc.access.noCommands"],
+  ["noExtensions", "cc.access.noExtensions"],
+  ["noDesktop", "cc.access.noDesktop"],
+];
 export function useTaskAccess(
   session: string,
   providerId: string,
@@ -93,17 +78,19 @@ export function useComposerAccess(
 }
 export type TaskMenu = ReturnType<typeof useTaskAccess>;
 export const TaskMenuContext = createContext<TaskMenu | null>(null);
-export function taskLabel({ value }: TaskMenu, en = false) {
+export function taskLabel({ value }: TaskMenu, en?: boolean) {
+  const loc = en === undefined ? undefined : en ? "en-US" : "zh-CN";
   const selected = choices.find((c) => c[0] === value.preset)!;
   return (
-    selected[en ? 3 : 1] + (restrictions.some(([id]) => value[id]) ? (en ? " · Custom" : " · 已调整") : "")
+    translate(selected[1], undefined, loc) +
+    (restrictions.some(([id]) => value[id]) ? translate("cc.access.customSuffix", undefined, loc) : "")
   );
 }
 export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => void }) {
+  const { t } = useT();
   const [expanded, expand] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const { value, set } = menu;
-  const en = useLocale().startsWith("en");
   const key = value.providerId + "|" + value.modelId;
   const previous = useRef(key);
   useEffect(() => {
@@ -115,7 +102,7 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
   }, [key]);
   return (
     <>
-      {choices.map(([id, label, description, english, detail]) => {
+      {choices.map(([id, labelKey, descKey]) => {
         const isWarnConfirm = confirm && id === "full";
         return (
           <button
@@ -136,9 +123,9 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
           >
             <span className="ec-engine-option-copy">
               <span className="ec-engine-option-name">
-                {isWarnConfirm ? (en ? "Confirm for this task" : "确认仅本任务使用") : en ? english : label}
+                {isWarnConfirm ? t("cc.access.confirmFull") : t(labelKey)}
               </span>
-              <span className="ec-engine-option-desc ec-access-description">{en ? detail : description}</span>
+              <span className="ec-engine-option-desc ec-access-description">{t(descKey)}</span>
             </span>
             <span className="ec-engine-check">{value.preset === id ? <Check size={14} /> : null}</span>
           </button>
@@ -156,14 +143,14 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
           }}
         >
           <span className="ec-engine-option-copy">
-            <span className="ec-engine-option-name">{en ? "Adjust scope" : "调整范围"}</span>
+            <span className="ec-engine-option-name">{t("cc.access.adjustScope")}</span>
           </span>
           <span className="ec-engine-check">
             <ChevronDown size={14} className={`ec-engine-chevron-rot${expanded ? " is-open" : ""}`} />
           </span>
         </button>
         {expanded &&
-          restrictions.map(([id, label, english]) => (
+          restrictions.map(([id, labelKey]) => (
             <button
               type="button"
               key={id}
@@ -173,7 +160,7 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
               onClick={() => set({ ...value, [id]: !value[id] })}
             >
               <span className="ec-engine-option-copy">
-                <span className="ec-engine-option-name">{en ? english : label}</span>
+                <span className="ec-engine-option-name">{t(labelKey)}</span>
               </span>
               <span className="ec-engine-check">{value[id] ? <Check size={14} /> : null}</span>
             </button>

@@ -1,14 +1,27 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { CoreOptions, CoreSelection, LoomDomain, SourceOption } from "@veloom/shared/LoomCoreTypes";
 import { chooseAccountGrants, chooseGrant, grantIdentity, isMail, selectId } from "./CoreSettingsScope.js";
 import type { ScopeCategory } from "./CoreSettingsSources.js";
 
 export const categoryNames = {
-  workspace: "项目",
-  chat: "对话",
-  capture: "Loomi 记录",
-  mail: "邮箱",
-  calendar: "日历",
-  plugins: "插件和 MCP",
+  get workspace() {
+    return t("lc.scope.cat.workspace");
+  },
+  get chat() {
+    return t("lc.scope.cat.chat");
+  },
+  get capture() {
+    return t("lc.scope.cat.capture");
+  },
+  get mail() {
+    return t("lc.mail");
+  },
+  get calendar() {
+    return t("lc.calendar");
+  },
+  get plugins() {
+    return t("lc.scope.cat.plugins");
+  },
 };
 
 export function sourceCategory(item: SourceOption): ScopeCategory {
@@ -48,22 +61,26 @@ export function sourceSummary(options: CoreOptions, category: ScopeCategory) {
     (category === "calendar" && !options.calendars?.length);
   const autoChatIdle = category === "chat" && !!f.autoProjectChats && !count;
   const status = autoChatIdle
-    ? "跟随项目"
+    ? t("lc.scope.st.followProject")
     : !count
       ? disconnected
-        ? "未连接"
-        : "未授权"
+        ? t("lc.scope.st.disconnected")
+        : t("lc.scope.st.unauthorized")
       : off
-        ? "已暂停"
+        ? t("loomi.statusPaused")
         : paused
-          ? "部分暂停"
+          ? t("lc.scope.st.partialPaused")
           : items.some((s) => s.unavailable)
-            ? "需核对"
+            ? t("lc.scope.st.needsCheck")
             : category === "capture"
-              ? { local: "提取文字", vision: "允许识图", text: "仅文字" }[f.captureAttachments ?? "text"]
+              ? {
+                  local: t("lc.scope.st.extractText"),
+                  vision: t("lc.scope.st.allowVision"),
+                  text: t("lc.textOnly"),
+                }[f.captureAttachments ?? "text"]
               : category === "calendar" && f.calendarIds?.every((id) => f.busyCalendarIds?.includes(id))
-                ? "仅本机忙闲"
-                : "已授权 " + count;
+                ? t("lc.scope.st.busyOnly")
+                : t("lc.scope.st.authorizedCount", { count });
   return { status, active: (!!count || (autoChatIdle && f.projectIds.length > 0)) && !off };
 }
 
@@ -95,10 +112,10 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
     return {
       title: p ? p.name + " · " + p.path : projectId,
       detail: office
-        ? "也读取 Word、Excel、PPT 和 PDF 正文。图片、公式和复杂版式可能不完整。"
+        ? t("lc.scope.rev.officeDetail")
         : project
-          ? "读取项目中的 Markdown、纯文本和表格文本。"
-          : "更改项目材料的归属。",
+          ? t("lc.scope.rev.projectDetail")
+          : t("lc.scope.rev.projectDomain"),
       domain: next.personalProjectIds?.includes(projectId) ? "personal" : "work",
       setDomain: project
         ? (d) => ({ personalProjectIds: selectId(next.personalProjectIds, projectId, d === "personal") })
@@ -112,8 +129,10 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
     const c = options.chats?.find((c) => c.id === chatId);
     const p = options.projects.find((p) => p.id === c?.projectId);
     return {
-      title: [c?.name || "未命名对话", p?.name, chatId.slice(-6)].filter(Boolean).join(" · "),
-      detail: chat ? "仅读取你在此对话中输入的文字，排除模型回复和附件。" : "更改此对话的归属。",
+      title: [c?.name || t("lc.scope.rev.untitledChat"), p?.name, chatId.slice(-6)]
+        .filter(Boolean)
+        .join(" · "),
+      detail: chat ? t("lc.scope.rev.chatDetail") : t("lc.scope.rev.chatDomain"),
       domain: next.personalChatIds?.includes(chatId) ? "personal" : "work",
       setDomain: chat
         ? (d) => ({ personalChatIds: selectId(next.personalChatIds, chatId, d === "personal") })
@@ -125,7 +144,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
     const m = options.mail.find((m) => m.id === box);
     return {
       title: m ? m.name + " · " + m.email : box,
-      detail: "只读收件箱和已发送的正文，按邮箱设置的归属整理。不改变已读状态。",
+      detail: t("lc.scope.rev.mailDetail"),
     };
   }
   const calendarId = added(next.calendarIds, f.calendarIds) ?? added(f.busyCalendarIds, next.busyCalendarIds);
@@ -136,9 +155,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
       title: c?.name ?? calendarId,
       domain: c?.domain,
       localOnly,
-      detail: localOnly
-        ? "只在本机比对忙闲时段，不向模型发送日程详情。"
-        : "读取最近 30 天和未来 7 天的日程。标题、地点和描述会交给所选模型。",
+      detail: localOnly ? t("lc.scope.rev.calBusyDetail") : t("lc.scope.rev.calFullDetail"),
     };
   }
   if (
@@ -148,19 +165,19 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
       (next.captureAttachments === "local" && !f.captureAttachments))
   ) {
     return {
-      title: "Loomi 记录",
+      title: t("lc.scope.cat.capture"),
       detail:
         next.captureAttachments === "vision"
-          ? "附件文字会交给模型。本机读不清时，允许将图片或扫描页发送给该来源的初筛模型。"
+          ? t("lc.scope.rev.capVision")
           : next.captureAttachments === "local"
-            ? "在本机提取附件文字并交给模型。原图和扫描页留在本机。"
-            : "分别整理工作和个人速记。仅读取文字，附件不在授权范围内。",
+            ? t("lc.scope.rev.capLocal")
+            : t("lc.scope.rev.capText"),
     };
   }
   if (next.autoProjectChats && !f.autoProjectChats) {
     return {
-      title: "自动纳入已授权项目的对话",
-      detail: "自动读取已授权项目中开启了 Loomi 引用的新旧对话，仅读取你输入的文字并沿用项目的归属。",
+      title: t("lc.autoProjectChatsTitle"),
+      detail: t("lc.scope.rev.autoChatsDetail"),
     };
   }
   const addedGrants =
@@ -175,10 +192,17 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
     const first = addedGrants[0]!;
     const name = options.connectors?.find((c) => c.instance === first.instance)?.label;
     return {
-      title: [name, first.instance.slice(-6), first.account, "共 " + addedGrants.length + " 项只读能力"]
+      title: [
+        name,
+        first.instance.slice(-6),
+        first.account,
+        t("lc.scope.rev.readonlyCount", { count: addedGrants.length }),
+      ]
         .filter(Boolean)
         .join(" · "),
-      detail: "允许通过已核对的账户读取：" + addedGrants.map((g) => g.tool).join("、") + "。",
+      detail: t("lc.scope.rev.connectorMulti", {
+        tools: addedGrants.map((g) => g.tool).join(t("lc.listSep")),
+      }),
       domain: first.domain,
       setDomain: (d) => chooseAccountGrants(next, addedGrants, true, d),
     };
@@ -188,7 +212,7 @@ export function permissionReview(options: CoreOptions, patch: Patch): ReadReview
     const name = options.connectors?.find((c) => c.instance === grant.instance)?.label;
     return {
       title: [name, grant.instance.slice(-6), grant.account, grant.tool].filter(Boolean).join(" · "),
-      detail: "只允许通过已核对的账户和这个版本的只读工具获取材料。",
+      detail: t("lc.scope.rev.connectorSingle"),
       domain: grant.domain,
       setDomain: (d) => chooseGrant(f, grant, true, d),
     };

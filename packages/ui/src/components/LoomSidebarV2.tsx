@@ -1,30 +1,56 @@
+import { t as translate } from "@veloom/shared/I18n.js";
+import { BookMarked, Briefcase, Layers, Lightbulb, Users, Wrench } from "lucide-react";
 import type React from "react";
 import { useMemo } from "react";
-import { BookMarked, Briefcase, Layers, Lightbulb, Users, Wrench } from "lucide-react";
-import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import type { LoomDocRole, ProjectRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
+import { LoomGraphIcon } from "./LoomGraphIcon.js";
+import { LOOM_ROLE_LABEL } from "./LoomRoleLabels.js";
 import type { LoomSubView, LoomWorkspaceSnapshot } from "./LoomWorkbenchV2View.js";
 
 export type LoomDocCategoryFilter = LoomDocRole | "all";
-
-export const LOOM_ROLE_LABEL: Record<LoomDocRole, string> = {
-  entity: "人物与组织",
-  matter: "事项与项目",
-  domain: "领域与知识",
-  case: "案例与复盘",
-  playbook: "方法与套路",
-};
+export { LOOM_ROLE_LABEL };
 
 export const LOOM_DOC_CATEGORIES: Array<{
   id: LoomDocRole;
   label: string;
   icon: React.ComponentType<{ size?: number }>;
 }> = [
-  { id: "entity", label: "人物与组织", icon: Users },
-  { id: "matter", label: "事项与项目", icon: Briefcase },
-  { id: "domain", label: "领域与知识", icon: Lightbulb },
-  { id: "case", label: "案例与复盘", icon: BookMarked },
-  { id: "playbook", label: "方法与套路", icon: Wrench },
+  {
+    id: "entity",
+    get label() {
+      return translate("lc.role.entity");
+    },
+    icon: Users,
+  },
+  {
+    id: "matter",
+    get label() {
+      return translate("lc.role.matter");
+    },
+    icon: Briefcase,
+  },
+  {
+    id: "domain",
+    get label() {
+      return translate("lc.role.domain");
+    },
+    icon: Lightbulb,
+  },
+  {
+    id: "case",
+    get label() {
+      return translate("lc.role.case");
+    },
+    icon: BookMarked,
+  },
+  {
+    id: "playbook",
+    get label() {
+      return translate("lc.role.playbook");
+    },
+    icon: Wrench,
+  },
 ];
 
 export interface LoomSidebarV2Props {
@@ -43,6 +69,7 @@ export function LoomSidebarV2({
   onOpenStarMap,
   onSelectRoleFilter,
 }: LoomSidebarV2Props) {
+  const { t } = useT();
   const docs = snapshot?.libraryCards ?? [];
 
   const counts = useMemo(() => {
@@ -66,11 +93,11 @@ export function LoomSidebarV2({
   const inDocs = subView === "docs";
 
   return (
-    <aside className="vl-context" aria-label="脉络导航">
-      <div className="vl-context-heading">脉络</div>
+    <aside className="vl-context" aria-label={t("lc.sidebar.navAria")}>
+      <div className="vl-context-heading">{t("lc.sidebar.heading")}</div>
 
-      <div className="vl-sidebar-group">视图</div>
-      <nav className="vl-context-nav" aria-label="脉络视图">
+      <div className="vl-sidebar-group">{t("lc.sidebar.viewGroup")}</div>
+      <nav className="vl-context-nav" aria-label={t("lc.sidebar.viewAria")}>
         <button
           type="button"
           className="vl-nav-row"
@@ -78,7 +105,7 @@ export function LoomSidebarV2({
           onClick={onOpenStarMap}
         >
           <LoomGraphIcon size={15} />
-          <span>脉络星图</span>
+          <span>{t("lc.sidebar.starMap")}</span>
         </button>
         <button
           type="button"
@@ -88,14 +115,14 @@ export function LoomSidebarV2({
         >
           <Layers size={15} />
           <span className="vl-nav-label-flex">
-            <span>全部文档</span>
+            <span>{t("lc.sidebar.allDocs")}</span>
             <small>{counts.all}</small>
           </span>
         </button>
       </nav>
 
-      <div className="vl-sidebar-group">文档分类</div>
-      <nav className="vl-context-nav" aria-label="脉络文档分类">
+      <div className="vl-sidebar-group">{t("lc.sidebar.docCategories")}</div>
+      <nav className="vl-context-nav" aria-label={t("lc.sidebar.docCategoriesAria")}>
         {LOOM_DOC_CATEGORIES.map(({ id, label, icon: IconComp }) => (
           <button
             key={id}

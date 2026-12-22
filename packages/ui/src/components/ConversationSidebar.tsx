@@ -1,6 +1,8 @@
+import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
+import { useT } from "../app/UseLocale.js";
 import {
   Archive,
   Check,
@@ -54,7 +56,11 @@ interface Props {
   onRemoveGroup: (groupId: string) => Promise<void>;
 }
 
-function buildSections(sessions: SessionRecord[], org: ConversationOrganization) {
+function buildSections(
+  sessions: SessionRecord[],
+  org: ConversationOrganization,
+  labels: { pinned: string; ungrouped: string }
+) {
   let rows = sessions.filter((s) =>
     org.archive === "show" ? true : org.archive === "only" ? s.archived : !s.archived
   );
@@ -75,7 +81,7 @@ function buildSections(sessions: SessionRecord[], org: ConversationOrganization)
     rows: SessionRecord[];
   }> = [];
   if (pinned.length > 0) {
-    sections.push({ id: "pinned", name: "置顶", rows: pinned });
+    sections.push({ id: "pinned", name: labels.pinned, rows: pinned });
   }
   if (!org.grouped) {
     sections.push({ id: "all", name: "", rows: rest });
@@ -93,13 +99,14 @@ function buildSections(sessions: SessionRecord[], org: ConversationOrganization)
   }
   sections.push({
     id: "ungrouped",
-    name: org.groups.length > 0 ? "未分组" : "",
+    name: org.groups.length > 0 ? labels.ungrouped : "",
     rows: rest.filter((s) => !s.groupId || !groupIds.has(s.groupId)),
   });
   return sections;
 }
 
 export function ConversationSidebar(props: Props) {
+  const { locale, t } = useT();
   const {
     projects,
     activeProject,
@@ -180,11 +187,18 @@ export function ConversationSidebar(props: Props) {
     };
   }, []);
 
-  const sections = useMemo(() => buildSections(sessions, organization), [sessions, organization]);
+  const sections = useMemo(
+    () =>
+      buildSections(sessions, organization, {
+        pinned: t("cc.sidebar.pinned"),
+        ungrouped: t("cc.sidebar.ungrouped"),
+      }),
+    [sessions, organization, t]
+  );
   const allEmpty = sections.every((s) => s.rows.length === 0);
 
   return (
-    <aside className="vl-context" ref={sidebarRef} aria-label="项目与对话导航">
+    <aside className="vl-context" ref={sidebarRef} aria-label={t("cc.sidebar.navAria")}>
       {/* Project switcher matching evercalc-next */}
       <div className="vl-context-project" data-popover-root>
         <button
@@ -195,7 +209,7 @@ export function ConversationSidebar(props: Props) {
         >
           <Folder size={19} strokeWidth={1.85} />
           <span>
-            <strong>{activeProject ? activeProject.name : "选择本地项目"}</strong>
+            <strong>{activeProject ? activeProject.name : t("cc.sidebar.pickProject")}</strong>
           </span>
           <ChevronDown size={15} />
         </button>
@@ -204,7 +218,7 @@ export function ConversationSidebar(props: Props) {
           <div className="vl-menu vl-menu-project">
             {projects.length > 0 && (
               <>
-                <div className="vl-menu-label">已打开的项目</div>
+                <div className="vl-menu-label">{t("cc.sidebar.openProjects")}</div>
                 {projects.map((p) => (
                   <div className="vl-menu-project-row" key={p.id}>
                     <button
@@ -222,7 +236,7 @@ export function ConversationSidebar(props: Props) {
                     <button
                       type="button"
                       className="vl-menu-row-close"
-                      title="从列表中隐藏该项目"
+                      title={t("cc.sidebar.hideProject")}
                       onClick={(e) => {
                         e.stopPropagation();
                         props.onRemoveProject(p.id);
@@ -244,7 +258,7 @@ export function ConversationSidebar(props: Props) {
               }}
             >
               <FolderOpen size={14} />
-              <span>打开本地文件夹…</span>
+              <span>{t("cc.sidebar.openLocalFolder")}</span>
             </button>
           </div>
         )}
@@ -254,18 +268,20 @@ export function ConversationSidebar(props: Props) {
       <div className="vl-home-actions">
         <button type="button" className="vl-nav-row" disabled={!activeProject} onClick={props.onNewSession}>
           <SquarePen size={17} />
-          <span>新建对话</span>
+          <span>{t("cc.common.newConversation")}</span>
         </button>
       </div>
 
       {/* Section header: Conversations + Search / Organize / New Group */}
       <div className="vl-sidebar-section-heading">
-        <span>{organization.archive === "only" ? "已归档对话" : "对话记录"}</span>
+        <span>
+          {organization.archive === "only" ? t("cc.sidebar.archivedChats") : t("cc.sidebar.chatHistory")}
+        </span>
         <div className="vl-sidebar-header-actions" data-popover-root>
           <button
             type="button"
             className={`vl-icon-button ${searchOpen || searchQuery ? "active" : ""}`}
-            title="搜索当前项目的对话（标题与正文）"
+            title={t("cc.sidebar.searchProjectTooltip")}
             disabled={!activeProject}
             onClick={() => {
               setSearchOpen((v) => {
@@ -281,7 +297,7 @@ export function ConversationSidebar(props: Props) {
             <button
               type="button"
               className={`vl-icon-button ${orgMenuOpen ? "active" : ""}`}
-              title="对话编排"
+              title={t("cc.sidebar.organizeTooltip")}
               disabled={!activeProject}
               onClick={() => setOrgMenuOpen((v) => !v)}
             >
@@ -290,7 +306,7 @@ export function ConversationSidebar(props: Props) {
 
             {orgMenuOpen && (
               <div className="vl-menu vl-menu-end">
-                <div className="vl-menu-label">对话分组</div>
+                <div className="vl-menu-label">{t("cc.sidebar.groupHeading")}</div>
                 <button
                   type="button"
                   className="vl-menu-item"
@@ -300,7 +316,7 @@ export function ConversationSidebar(props: Props) {
                   }}
                 >
                   <Folder size={14} />
-                  <span className="vl-menu-item-text">按分组显示</span>
+                  <span className="vl-menu-item-text">{t("cc.sidebar.groupBy")}</span>
                   {organization.grouped && <Check size={13} />}
                 </button>
                 <button
@@ -312,7 +328,7 @@ export function ConversationSidebar(props: Props) {
                   }}
                 >
                   <List size={14} />
-                  <span className="vl-menu-item-text">平铺显示</span>
+                  <span className="vl-menu-item-text">{t("cc.sidebar.flatList")}</span>
                   {!organization.grouped && <Check size={13} />}
                 </button>
                 {organization.groups.map((g) => (
@@ -327,12 +343,12 @@ export function ConversationSidebar(props: Props) {
                     }}
                   >
                     <Pencil size={13} />
-                    <span className="vl-menu-item-text">管理分组：{g.name}</span>
+                    <span className="vl-menu-item-text">{t("cc.sidebar.manageGroup", { name: g.name })}</span>
                   </button>
                 ))}
 
                 <div className="vl-menu-sep" />
-                <div className="vl-menu-label">排序</div>
+                <div className="vl-menu-label">{t("cc.sidebar.sortHeading")}</div>
                 <button
                   type="button"
                   className="vl-menu-item"
@@ -342,7 +358,7 @@ export function ConversationSidebar(props: Props) {
                   }}
                 >
                   <Clock size={14} />
-                  <span className="vl-menu-item-text">最近更新</span>
+                  <span className="vl-menu-item-text">{t("cc.sidebar.sortUpdated")}</span>
                   {organization.order === "updated" && <Check size={13} />}
                 </button>
                 <button
@@ -354,17 +370,17 @@ export function ConversationSidebar(props: Props) {
                   }}
                 >
                   <SlidersHorizontal size={14} />
-                  <span className="vl-menu-item-text">手动排序（支持拖拽）</span>
+                  <span className="vl-menu-item-text">{t("cc.sidebar.sortManual")}</span>
                   {organization.order === "manual" && <Check size={13} />}
                 </button>
 
                 <div className="vl-menu-sep" />
-                <div className="vl-menu-label">归档</div>
+                <div className="vl-menu-label">{t("cc.sidebar.archiveHeading")}</div>
                 {(
                   [
-                    ["hide", "隐藏已归档对话"],
-                    ["show", "显示已归档对话"],
-                    ["only", "仅显示已归档对话"],
+                    ["hide", t("cc.sidebar.archiveHide")],
+                    ["show", t("cc.sidebar.archiveShow")],
+                    ["only", t("cc.sidebar.archiveOnly")],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -388,7 +404,7 @@ export function ConversationSidebar(props: Props) {
           <button
             type="button"
             className="vl-icon-button"
-            title="新建对话分组"
+            title={t("cc.sidebar.newGroup")}
             disabled={!activeProject}
             onClick={() => {
               setGroupName("");
@@ -407,7 +423,7 @@ export function ConversationSidebar(props: Props) {
           <input
             className="vl-search-input"
             autoFocus
-            placeholder="搜索当前项目对话…"
+            placeholder={t("cc.sidebar.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
           />
@@ -416,8 +432,8 @@ export function ConversationSidebar(props: Props) {
               type="button"
               className="vl-search-clear"
               onClick={() => onSearchQueryChange("")}
-              title="清除搜索"
-              aria-label="清除搜索"
+              title={t("cc.common.clearSearch")}
+              aria-label={t("cc.common.clearSearch")}
             >
               <X size={12} />
             </button>
@@ -447,7 +463,7 @@ export function ConversationSidebar(props: Props) {
                     <button
                       type="button"
                       className="vl-icon-button vl-icon-button-xs"
-                      title="分组操作"
+                      title={t("cc.sidebar.groupActions")}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenRowMenu(null);
@@ -482,7 +498,7 @@ export function ConversationSidebar(props: Props) {
                             }}
                           >
                             <Pencil size={13} />
-                            <span>重命名分组</span>
+                            <span>{t("cc.sidebar.renameGroup")}</span>
                           </button>
                           <button
                             type="button"
@@ -493,7 +509,7 @@ export function ConversationSidebar(props: Props) {
                             }}
                           >
                             <Trash2 size={13} />
-                            <span>删除分组</span>
+                            <span>{t("cc.sidebar.deleteGroup")}</span>
                           </button>
                         </div>,
                         document.body
@@ -507,6 +523,7 @@ export function ConversationSidebar(props: Props) {
               const isSelected = item.id === activeSessionId;
               const isRunning = item.id === streamingSessionId;
               const menuOpen = openRowMenuId === item.id;
+              const displayTitle = formatSessionTitle(item.title, locale);
               return (
                 <div
                   key={item.id}
@@ -539,14 +556,14 @@ export function ConversationSidebar(props: Props) {
                   <button
                     type="button"
                     className="vl-session-open"
-                    title={item.title}
+                    title={displayTitle}
                     onClick={() => props.onSelectSession(item.id)}
                   >
                     <span>
-                      {item.title}
-                      {item.archived ? " · 已归档" : ""}
+                      {displayTitle}
+                      {item.archived ? t("cc.sidebar.archivedSuffix") : ""}
                     </span>
-                    {isRunning && <span className="vl-running-dot" title="运行中" />}
+                    {isRunning && <span className="vl-running-dot" title={t("cc.common.running")} />}
                   </button>
 
                   <div className="vl-session-actions" data-popover-root>
@@ -554,7 +571,7 @@ export function ConversationSidebar(props: Props) {
                       <button
                         type="button"
                         className="vl-icon-button vl-icon-button-xs"
-                        title="更多操作"
+                        title={t("cc.sidebar.moreActions")}
                         onClick={(e) => {
                           e.stopPropagation();
                           setOpenGroupMenu(null);
@@ -589,12 +606,12 @@ export function ConversationSidebar(props: Props) {
                               className="vl-menu-item"
                               onClick={() => {
                                 setOpenRowMenu(null);
-                                setRenameValue(item.title);
+                                setRenameValue(displayTitle);
                                 setRenameModal(item);
                               }}
                             >
                               <Pencil size={13} />
-                              <span>重命名</span>
+                              <span>{t("cc.sidebar.rename")}</span>
                             </button>
                             <button
                               type="button"
@@ -605,7 +622,9 @@ export function ConversationSidebar(props: Props) {
                               }}
                             >
                               <Archive size={13} />
-                              <span>{item.archived ? "取消归档" : "归档对话"}</span>
+                              <span>
+                                {item.archived ? t("cc.sidebar.unarchive") : t("cc.sidebar.archiveChat")}
+                              </span>
                             </button>
                             {!item.archived && (
                               <button
@@ -617,14 +636,14 @@ export function ConversationSidebar(props: Props) {
                                 }}
                               >
                                 <Pin size={13} />
-                                <span>{item.pinned ? "取消置顶" : "置顶对话"}</span>
+                                <span>{item.pinned ? t("cc.sidebar.unpin") : t("cc.sidebar.pin")}</span>
                               </button>
                             )}
 
                             {organization.groups.length > 0 && (
                               <>
                                 <div className="vl-menu-sep" />
-                                <div className="vl-menu-label">移动到分组</div>
+                                <div className="vl-menu-label">{t("cc.sidebar.moveToGroup")}</div>
                                 <button
                                   type="button"
                                   className="vl-menu-item"
@@ -633,7 +652,7 @@ export function ConversationSidebar(props: Props) {
                                     void props.onMoveToGroup(item.id, null);
                                   }}
                                 >
-                                  <span className="vl-menu-item-text">未分组</span>
+                                  <span className="vl-menu-item-text">{t("cc.sidebar.ungrouped")}</span>
                                   {!item.groupId && <Check size={13} />}
                                 </button>
                                 {organization.groups.map((g) => (
@@ -663,7 +682,7 @@ export function ConversationSidebar(props: Props) {
                               }}
                             >
                               <Trash2 size={13} />
-                              <span>删除对话</span>
+                              <span>{t("cc.sidebar.deleteChat")}</span>
                             </button>
                           </div>,
                           document.body
@@ -673,7 +692,7 @@ export function ConversationSidebar(props: Props) {
                     <button
                       type="button"
                       className="vl-icon-button vl-icon-button-xs"
-                      title={item.archived ? "取消归档" : "归档对话"}
+                      title={item.archived ? t("cc.sidebar.unarchive") : t("cc.sidebar.archiveChat")}
                       onClick={(e) => {
                         e.stopPropagation();
                         void props.onToggleArchive(item.id, !item.archived);
@@ -686,7 +705,7 @@ export function ConversationSidebar(props: Props) {
                       <button
                         type="button"
                         className={`vl-icon-button vl-icon-button-xs ${item.pinned ? "active" : ""}`}
-                        title={item.pinned ? "取消置顶" : "置顶对话"}
+                        title={item.pinned ? t("cc.sidebar.unpin") : t("cc.sidebar.pin")}
                         onClick={(e) => {
                           e.stopPropagation();
                           void props.onTogglePin(item.id, !item.pinned);
@@ -705,12 +724,12 @@ export function ConversationSidebar(props: Props) {
         {allEmpty && (
           <p className="vl-sidebar-empty">
             {!activeProject
-              ? "先打开一个本地项目文件夹"
+              ? t("cc.sidebar.emptyNoProject")
               : searchQuery
-                ? "没有匹配的对话"
+                ? t("cc.sidebar.emptyNoMatch")
                 : organization.archive === "only"
-                  ? "暂无已归档对话"
-                  : "从新对话开始这个项目"}
+                  ? t("cc.sidebar.emptyNoArchived")
+                  : t("cc.sidebar.emptyStartProject")}
           </p>
         )}
       </div>
@@ -721,15 +740,17 @@ export function ConversationSidebar(props: Props) {
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
             <Dialog.Title className="vl-dialog-title">
-              {groupModal?.mode === "edit" ? "管理对话分组" : "新建对话分组"}
+              {groupModal?.mode === "edit" ? t("cc.sidebar.manageGroupTitle") : t("cc.sidebar.newGroup")}
             </Dialog.Title>
             <Dialog.Description className="vl-dialog-desc">
-              当前项目：{activeProject?.name ?? "未选择"}
+              {t("cc.sidebar.currentProject", {
+                name: activeProject?.name ?? t("cc.sidebar.unselected"),
+              })}
             </Dialog.Description>
             <input
               className="text-input"
               autoFocus
-              placeholder="输入分组名称"
+              placeholder={t("cc.sidebar.groupNamePlaceholder")}
               value={groupName}
               maxLength={60}
               onChange={(e) => setGroupName(e.target.value)}
@@ -746,7 +767,7 @@ export function ConversationSidebar(props: Props) {
               }}
             />
             {groupModal?.mode === "edit" && (
-              <p className="vl-dialog-hint">删除分组后，组内对话会回到“未分组”，对话内容不会删除。</p>
+              <p className="vl-dialog-hint">{t("cc.sidebar.deleteGroupHint")}</p>
             )}
             <div className="vl-dialog-footer">
               {groupModal?.mode === "edit" && groupModal.group && (
@@ -760,11 +781,11 @@ export function ConversationSidebar(props: Props) {
                     void props.onRemoveGroup(id);
                   }}
                 >
-                  删除分组
+                  {t("cc.sidebar.deleteGroup")}
                 </button>
               )}
               <button type="button" className="vl-modal-text-btn" onClick={() => setGroupModal(null)}>
-                取消
+                {t("cc.common.cancel")}
               </button>
               <button
                 type="button"
@@ -781,7 +802,7 @@ export function ConversationSidebar(props: Props) {
                   }
                 }}
               >
-                {groupModal?.mode === "edit" ? "保存" : "创建"}
+                {groupModal?.mode === "edit" ? t("cc.common.save") : t("cc.common.create")}
               </button>
             </div>
           </Dialog.Content>
@@ -793,7 +814,7 @@ export function ConversationSidebar(props: Props) {
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">重命名对话</Dialog.Title>
+            <Dialog.Title className="vl-dialog-title">{t("cc.sidebar.renameChatTitle")}</Dialog.Title>
             <input
               className="text-input"
               autoFocus
@@ -810,7 +831,7 @@ export function ConversationSidebar(props: Props) {
             />
             <div className="vl-dialog-footer">
               <button type="button" className="vl-modal-text-btn" onClick={() => setRenameModal(null)}>
-                取消
+                {t("cc.common.cancel")}
               </button>
               <button
                 type="button"
@@ -823,7 +844,7 @@ export function ConversationSidebar(props: Props) {
                   void props.onRenameSession(id, renameValue.trim());
                 }}
               >
-                保存
+                {t("cc.common.save")}
               </button>
             </div>
           </Dialog.Content>

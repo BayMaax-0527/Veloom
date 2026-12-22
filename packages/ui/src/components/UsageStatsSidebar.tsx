@@ -1,5 +1,6 @@
 import { BarChart3, Cpu, FolderOpen, Globe, Terminal } from "lucide-react";
 import type { ProjectRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 export type UsageSidebarTab = "overview" | "clis" | "breakdown";
 export type UsageScopeMode = "all" | "project";
@@ -19,13 +20,14 @@ export function UsageStatsSidebar({
   onSelectScope,
   activeProject,
 }: UsageStatsSidebarProps) {
+  const { t } = useT();
   return (
-    <aside className="vl-context" aria-label="用量与统计导航">
+    <aside className="vl-context" aria-label={t("sp.usage.navAria")}>
       <div className="vl-usage-side-head">
-        <span className="vl-usage-side-title">用量与统计</span>
+        <span className="vl-usage-side-title">{t("sp.usage.navTitle")}</span>
       </div>
 
-      <div className="vl-sidebar-group">统计视图</div>
+      <div className="vl-sidebar-group">{t("sp.usage.navViewsGroup")}</div>
       <nav className="vl-context-nav">
         <button
           type="button"
@@ -35,7 +37,7 @@ export function UsageStatsSidebar({
         >
           <BarChart3 size={15} />
           <span className="vl-nav-label-flex">
-            <span>总览与趋势</span>
+            <span>{t("sp.usage.navOverview")}</span>
           </span>
         </button>
 
@@ -47,7 +49,7 @@ export function UsageStatsSidebar({
         >
           <Terminal size={15} />
           <span className="vl-nav-label-flex">
-            <span>官方 CLI 状态</span>
+            <span>{t("sp.usage.navClis")}</span>
           </span>
         </button>
 
@@ -59,7 +61,7 @@ export function UsageStatsSidebar({
         >
           <Cpu size={15} />
           <span className="vl-nav-label-flex">
-            <span>引擎与模型明细</span>
+            <span>{t("sp.usage.navBreakdown")}</span>
           </span>
         </button>
       </nav>
@@ -67,7 +69,7 @@ export function UsageStatsSidebar({
       {activeTab !== "clis" && (
         <>
           <div className="vl-sidebar-group" style={{ marginTop: 14 }}>
-            本地账本范围
+            {t("sp.usage.navScopeGroup")}
           </div>
           <nav className="vl-context-nav">
             <button
@@ -78,7 +80,7 @@ export function UsageStatsSidebar({
             >
               <Globe size={15} />
               <span className="vl-nav-label-flex">
-                <span>全部项目</span>
+                <span>{t("sp.usage.allProjects")}</span>
               </span>
             </button>
             <button
@@ -86,12 +88,14 @@ export function UsageStatsSidebar({
               className="vl-nav-row"
               aria-current={scope === "project" ? "page" : undefined}
               disabled={!activeProject}
-              title={activeProject ? activeProject.path : "请先打开一个本地项目"}
+              title={activeProject ? activeProject.path : t("sp.usage.openProjectHint")}
               onClick={() => onSelectScope("project")}
             >
               <FolderOpen size={15} />
               <span className="vl-nav-label-flex">
-                <span className="usage-scope-name">{activeProject ? activeProject.name : "未打开项目"}</span>
+                <span className="usage-scope-name">
+                  {activeProject ? activeProject.name : t("sp.usage.noProject")}
+                </span>
               </span>
             </button>
           </nav>

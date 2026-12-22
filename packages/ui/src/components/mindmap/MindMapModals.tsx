@@ -2,6 +2,7 @@ import React from "react";
 import { X } from "lucide-react";
 import { formatAttachmentKindLabel } from "../../../../shared/src/AttachmentTypes.js";
 import type { MindMapDocument, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import {
   AttachmentKindIcon,
   WorkspaceAttachmentPicker,
@@ -54,6 +55,7 @@ export function MindMapModals(props: MindMapModalsProps) {
     onSubmitAiPrompt,
   } = props;
 
+  const { t } = useT();
   if (!dialog) return null;
 
   if (dialog.kind === "filePath") {
@@ -74,8 +76,8 @@ export function MindMapModals(props: MindMapModalsProps) {
       <WorkspaceAttachmentPicker
         open
         mode="manage"
-        title="挂载参考资料 / 附件"
-        subtitle="项目内可按分类挑选或搜索；项目外点击右侧直接弹出系统文件浏览器"
+        title={t("ms.mm.modal.attachTitle")}
+        subtitle={t("ms.mm.modal.attachSubtitle")}
         projectRoot={projectRoot}
         excludeFilePath={filePath}
         mountedItems={mountedItems}
@@ -98,16 +100,22 @@ export function MindMapModals(props: MindMapModalsProps) {
         <div className="mm-modal-head">
           <strong>
             {dialog.kind === "url"
-              ? "插入网页链接"
+              ? t("ms.mm.insertWebLink")
               : dialog.kind === "fileView"
-                ? "节点参考资料"
+                ? t("ms.mm.modal.refsTitle")
                 : dialog.kind === "keys"
-                  ? "思维导图快捷操作"
+                  ? t("ms.mm.modal.shortcutsTitle")
                   : dialog.kind === "aiRewrite"
-                    ? "AI 改写所选节点"
-                    : "从导图开始分析"}
+                    ? t("ms.mm.aiRewriteSelected")
+                    : t("ms.mm.modal.analysisTitle")}
           </strong>
-          <button type="button" className="icon-btn-sm" title="关闭" aria-label="关闭" onClick={onClose}>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            title={t("ms.common.close")}
+            aria-label={t("ms.common.close")}
+            onClick={onClose}
+          >
             <X size={13} />
           </button>
         </div>
@@ -135,7 +143,9 @@ export function MindMapModals(props: MindMapModalsProps) {
               <div className="mm-ref-view-list">
                 {dialog.refs.map((ref) => {
                   const kindBadge =
-                    ref.kind === "loom_note" ? "脉络" : formatAttachmentKindLabel(ref.target || ref.label);
+                    ref.kind === "loom_note"
+                      ? t("ms.mm.loomNoteBadge")
+                      : formatAttachmentKindLabel(ref.target || ref.label);
                   return (
                     <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
                       <AttachmentKindIcon nameOrPath={ref.target || ref.label} size={15} />
@@ -151,7 +161,7 @@ export function MindMapModals(props: MindMapModalsProps) {
                         className="btn-ghost mm-tool-btn"
                         onClick={() => onOpenSingleRef(ref)}
                       >
-                        {ref.kind === "file" && hasOpenLocalFile ? "打开" : "复制"}
+                        {ref.kind === "file" && hasOpenLocalFile ? t("ms.common.open") : t("ms.common.copy")}
                       </button>
                     </div>
                   );
@@ -163,15 +173,15 @@ export function MindMapModals(props: MindMapModalsProps) {
           {dialog.kind === "keys" && (
             <dl className="mm-key-grid">
               {[
-                ["双击节点", "编辑节点文字"],
-                ["Tab / Enter", "新增子主题 / 同级主题"],
-                ["F2 / Delete", "编辑 / 删除所选节点"],
-                ["Shift + 单击 / 空白拖动", "多选或框选节点"],
-                ["单击 / 双击边线或外框", "选中 / 编辑连线或外框文字"],
-                ["选中边线或外框按 Delete", "移除跨节点连线或外框"],
-                ["Cmd / Ctrl + Z / Shift+Z", "撤销 / 重做"],
-                ["Cmd / Ctrl + S", "保存到本地文件"],
-                ["右键拖动 / 滚轮", "平移画布 / 缩放"],
+                [t("ms.mm.key.dblClickNode"), t("ms.mm.key.dblClickNodeDesc")],
+                ["Tab / Enter", t("ms.mm.key.tabEnterDesc")],
+                ["F2 / Delete", t("ms.mm.key.f2DeleteDesc")],
+                [t("ms.mm.key.multiSelect"), t("ms.mm.key.multiSelectDesc")],
+                [t("ms.mm.key.clickEdgeFrame"), t("ms.mm.key.clickEdgeFrameDesc")],
+                [t("ms.mm.key.deleteEdgeFrame"), t("ms.mm.key.deleteEdgeFrameDesc")],
+                ["Cmd / Ctrl + Z / Shift+Z", t("ms.mm.key.undoRedoDesc")],
+                ["Cmd / Ctrl + S", t("ms.mm.key.saveDesc")],
+                [t("ms.mm.key.panZoom"), t("ms.mm.key.panZoomDesc")],
               ].map(([k, v]) => (
                 <React.Fragment key={k}>
                   <dt>{v}</dt>
@@ -189,7 +199,7 @@ export function MindMapModals(props: MindMapModalsProps) {
                   className={analysisScope === "map" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
                   onClick={() => onSetAnalysisScope("map")}
                 >
-                  整张导图
+                  {t("ms.mm.scopeFullMap")}
                 </button>
                 <button
                   type="button"
@@ -197,7 +207,7 @@ export function MindMapModals(props: MindMapModalsProps) {
                   className={analysisScope === "branch" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
                   onClick={() => onSetAnalysisScope("branch")}
                 >
-                  所选分支 ({selectedCount})
+                  {t("ms.mm.scopeSelectedBranchCount", { count: selectedCount })}
                 </button>
               </div>
               <textarea
@@ -213,12 +223,15 @@ export function MindMapModals(props: MindMapModalsProps) {
           {dialog.kind === "aiRewrite" && (
             <>
               <div style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
-                所选节点（{dialog.nodeIds.length} 个）：{dialog.excerpt.slice(0, 120)}
+                {t("ms.mm.selectedNodesExcerpt", {
+                  count: dialog.nodeIds.length,
+                  excerpt: dialog.excerpt.slice(0, 120),
+                })}
               </div>
               <textarea
                 className="mm-note-textarea"
                 rows={3}
-                placeholder="告诉 AI 如何扩展、细化或重构这些节点…"
+                placeholder={t("ms.mm.aiRewritePlaceholder")}
                 value={dialogValue}
                 autoFocus
                 onChange={(e) => onSetDialogValue(e.target.value)}
@@ -234,10 +247,10 @@ export function MindMapModals(props: MindMapModalsProps) {
           {dialog.kind === "url" && (
             <>
               <button type="button" className="btn-ghost" onClick={onClose}>
-                取消
+                {t("ms.common.cancel")}
               </button>
               <button type="button" className="btn-primary" onClick={onSubmitUrl}>
-                应用
+                {t("ms.common.apply")}
               </button>
             </>
           )}
@@ -245,23 +258,23 @@ export function MindMapModals(props: MindMapModalsProps) {
             <>
               {editing && (
                 <button type="button" className="btn-ghost" onClick={() => onManageFileRefs(dialog.nodeId)}>
-                  管理资料
+                  {t("ms.mm.manageRefs")}
                 </button>
               )}
               <button type="button" className="btn-primary" onClick={onClose}>
-                完成
+                {t("ms.common.done")}
               </button>
             </>
           )}
           {dialog.kind === "keys" && (
             <button type="button" className="btn-primary" onClick={onClose}>
-              完成
+              {t("ms.common.done")}
             </button>
           )}
           {(dialog.kind === "analysis" || dialog.kind === "aiRewrite") && (
             <>
               <button type="button" className="btn-ghost" onClick={onClose}>
-                取消
+                {t("ms.common.cancel")}
               </button>
               <button
                 type="button"
@@ -269,7 +282,7 @@ export function MindMapModals(props: MindMapModalsProps) {
                 disabled={!dialogValue.trim()}
                 onClick={onSubmitAiPrompt}
               >
-                发送给 AI
+                {t("ms.mm.sendToAi")}
               </button>
             </>
           )}

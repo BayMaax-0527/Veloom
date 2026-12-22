@@ -1,8 +1,10 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { optionalGap } from "../../../shared/src/LoomBrief.js";
 import { useEffect, useRef, useState } from "react";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import type { MemoryInput, MemoryKind, MemoryView } from "../../../shared/src/LoomMemoryTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { CoreRecheck } from "./CoreRecheck.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { requestFor, type RequestTicket } from "./CoreOverview.js";
@@ -20,19 +22,24 @@ interface Props {
   onCommitted?(input: MemoryInput): void;
 }
 
-const kinds = {
-  correction: ["纠正本次判断", "仅用于这件事，下次更新时重新核对。", "例如，这次只统计正式成员。"],
-  preference: ["同类偏好", "只在对象和情境相符时参考。", "例如，月报先列异常，再列原因。"],
-  goal: ["长期目标", "只在相关事项中参考，更新目标可再写一条。", "例如，今年优先降低退单率。"],
-  success: ["实际有效", "请写实际结果，供以后参考。", "例如，提前发提纲后，评审当天定稿了。"],
-  failure: ["未奏效", "请写实际结果，供以后参考。", "例如，合并两份表后漏了候补。"],
-  adopted: ["已采纳", "只记录你的反馈，成效可另行补充。", "采纳了哪项建议？"],
-  sent: ["已发出", "只记录你的反馈，不会发送或确认送达。", "已发出了什么？"],
-} satisfies Record<MemoryKind, [string, string, string]>;
-const other = { idea: "待验证的想法", collaborator: "协作分工", case: "相关经验" };
+const kindKeys = {
+  correction: ["cc.learn.correction.label", "cc.learn.correction.hint", "cc.learn.correction.placeholder"],
+  preference: ["cc.learn.preference.label", "cc.learn.preference.hint", "cc.learn.preference.placeholder"],
+  goal: ["cc.learn.goal.label", "cc.learn.goal.hint", "cc.learn.goal.placeholder"],
+  success: ["cc.learn.success.label", "cc.learn.success.hint", "cc.learn.success.placeholder"],
+  failure: ["cc.learn.failure.label", "cc.learn.success.hint", "cc.learn.failure.placeholder"],
+  adopted: ["cc.learn.adopted.label", "cc.learn.adopted.hint", "cc.learn.adopted.placeholder"],
+  sent: ["cc.learn.sent.label", "cc.learn.sent.hint", "cc.learn.sent.placeholder"],
+} satisfies Record<MemoryKind, [I18nKey, I18nKey, I18nKey]>;
 
-function caption(kind: MemoryView["kind"]) {
-  return kind === "idea" || kind === "case" || kind === "collaborator" ? other[kind] : kinds[kind][0];
+const otherKeys = {
+  idea: "cc.learn.other.idea",
+  collaborator: "cc.learn.other.collaborator",
+  case: "cc.learn.other.case",
+} satisfies Record<"idea" | "collaborator" | "case", I18nKey>;
+
+function captionKey(kind: MemoryView["kind"]): I18nKey {
+  return kind === "idea" || kind === "case" || kind === "collaborator" ? otherKeys[kind] : kindKeys[kind][0];
 }
 
 /** The draft stays bound to the revision on which typing started, including after a failed write. */
@@ -45,6 +52,7 @@ export function useLearning({
   proposal,
   feedbackOnly,
 }: Props) {
+  const { t } = useT();
   const first = feedbackOnly ? "preference" : "correction";
   const [kind, setKind] = useState<MemoryKind>(first);
   const [text, setText] = useState("");
@@ -91,7 +99,7 @@ export function useLearning({
     } catch (e) {
       if (mounted.current) {
         setReload(true);
-        setError("未能刷新事项。" + formatIpcError(e, "请重试"));
+        setError(t("cc.learn.refreshFailed", { detail: formatIpcError(e, t("cc.learn.retryPrompt")) }));
       }
     }
   }
@@ -138,13 +146,14 @@ export function useLearning({
         setText("");
         setKind(first);
       }
-      setNotice(entry !== undefined ? "已撤销这条记录" : "已记录");
+      setNotice(entry !== undefined ? t("cc.learn.undoneNotice") : t("cc.learn.recordedNotice"));
       // Once a write succeeds, even a failed read can only retry the read.
       await refresh();
     } catch (e) {
       if (!mounted.current) return;
-      const message = formatIpcError(e, "操作失败，请重试");
+      const message = formatIpcError(e, t("cc.common.actionFailedRetry"));
       setError(message);
+      // i18n-allow-cjk: matches backend Loom core revision mismatch error
       if (message.includes("版本已变化")) setReload(true);
     } finally {
       locked.current = false;
@@ -172,37 +181,42 @@ export function useLearning({
 }
 
 function LearningPanel(props: Props) {
+  const { t } = useT();
   const { doc, disabled } = props;
   const [expanded, setExpanded] = useState(!!props.expanded);
   const rows = doc.memory ?? [];
   const state = useLearning(props);
   const { text, kind, blocked, working, stale, submit } = state;
-  const [, hint, placeholder] = kinds[kind];
+  const [, hintKey, placeholderKey] = kindKeys[kind];
   const gap = expanded && !blocked && !stale && kind === "correction" && optionalGap(doc);
   const rowView = (row: MemoryView, index: number) => (
     <li key={row.id}>
       <div className="lc-bar">
         <small>
-          <b>{caption(row.kind)}</b>
-          {row.fromPeriod ? " · " + row.fromPeriod : row.canUndo ? " · 本人记录" : " · 脉络归纳"}
-          {!row.active && " · 已不再参考"}
+          <b>{t(captionKey(row.kind))}</b>
+          {row.fromPeriod
+            ? " · " + row.fromPeriod
+            : row.canUndo
+              ? t("cc.learn.sourceUser")
+              : t("cc.learn.sourceLoom")}
+          {!row.active && t("cc.learn.inactiveSuffix")}
         </small>
         {row.canUndo && (
           <button
             className="vl-modal-text-btn"
             type="button"
             disabled={blocked}
-            aria-label={"撤销第 " + (index + 1) + " 条记录"}
+            aria-label={t("cc.learn.undoAria", { index: index + 1 })}
             onClick={() => void submit(row.id)}
           >
-            撤销
+            {t("cc.learn.undo")}
           </button>
         )}
       </div>
       {row.risk && (
         <div className="lc-alert">
           <span>
-            <b>可能含敏感信息，请核对外发范围</b>
+            <b>{t("cc.common.sensitiveCaution")}</b>
             <br />
             {row.risk}
           </span>
@@ -220,29 +234,32 @@ function LearningPanel(props: Props) {
         open={props.expanded}
         onToggle={(e) => setExpanded(e.currentTarget.open)}
       >
-        <summary>纠正与反馈{rows.length > 0 && " · " + rows.length}</summary>
+        <summary>
+          {t("cc.learn.summaryTitle")}
+          {rows.length > 0 && " · " + rows.length}
+        </summary>
         <div className="lc-row">
           <select
             className="vl-settings-select"
-            aria-label="反馈类型"
+            aria-label={t("cc.learn.kindAria")}
             value={kind}
             disabled={blocked}
             onChange={(e) => state.select(e.target.value as MemoryKind)}
           >
-            {(Object.keys(kinds) as MemoryKind[])
+            {(Object.keys(kindKeys) as MemoryKind[])
               .filter((key) => !props.feedbackOnly || key !== "correction")
               .map((key) => (
                 <option value={key} key={key}>
-                  {kinds[key][0]}
+                  {t(kindKeys[key][0])}
                 </option>
               ))}
           </select>
-          <small>{hint}</small>
+          <small>{t(hintKey)}</small>
         </div>
-        {gap && <small className="lc-gap-note">可选补充 · {gap}</small>}
+        {gap && <small className="lc-gap-note">{t("cc.learn.optionalGap", { gap })}</small>}
         <textarea
-          aria-label="写一句反馈"
-          placeholder={placeholder}
+          aria-label={t("cc.learn.inputAria")}
+          placeholder={t(placeholderKey)}
           value={text}
           rows={2}
           maxLength={240}
@@ -257,19 +274,21 @@ function LearningPanel(props: Props) {
         />
         {stale && (
           <div className="lc-learning-version">
-            <span>事项已更新，请先核对新内容。输入已保留。</span>
+            <span>{t("cc.learn.staleNotice")}</span>
             <button
               className="vl-modal-pill-btn"
               type="button"
               disabled={blocked}
               onClick={state.acceptVersion}
             >
-              已核对 v{doc.revision}
+              {t("cc.learn.reviewedVersion", { revision: doc.revision })}
             </button>
           </div>
         )}
         <div className="lc-bar lc-learning-save">
-          <small role="status">{working ? "处理中…" : state.notice || "不创建待办"}</small>
+          <small role="status">
+            {working ? t("cc.learn.working") : state.notice || t("cc.learn.noTodoHint")}
+          </small>
           <div className="lc-row">
             {text.length > 180 && <small>{text.length}/240</small>}
             {state.reload ? (
@@ -279,7 +298,7 @@ function LearningPanel(props: Props) {
                 disabled={working || disabled}
                 onClick={() => void state.retryRefresh()}
               >
-                刷新事项
+                {t("cc.learn.refreshBtn")}
               </button>
             ) : (
               <button
@@ -288,7 +307,7 @@ function LearningPanel(props: Props) {
                 disabled={blocked || stale || !text.trim()}
                 onClick={() => void submit()}
               >
-                记录
+                {t("cc.learn.recordBtn")}
               </button>
             )}
           </div>
@@ -301,7 +320,7 @@ function LearningPanel(props: Props) {
         {!!rows.length && <ul className="lc-learning-notes">{rows.slice(0, 3).map(rowView)}</ul>}
         {rows.length > 3 && (
           <details>
-            <summary>其余 {rows.length - 3} 条记录</summary>
+            <summary>{t("cc.learn.moreRecords", { count: rows.length - 3 })}</summary>
             <ul className="lc-learning-notes">
               {rows.slice(3).map((row, index) => rowView(row, index + 3))}
             </ul>

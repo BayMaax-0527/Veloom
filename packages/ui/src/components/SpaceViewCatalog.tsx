@@ -1,4 +1,5 @@
 import { SelectionPreview, MovePreview, type SpaceSelection } from "./SpaceSelection.js";
+import { useT } from "../app/UseLocale.js";
 import type React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -175,10 +176,16 @@ export function SpaceViewCatalog({
   onSetContextMenu,
   onAttachEntryToChat,
 }: SpaceViewCatalogProps) {
+  const { t } = useT();
   const selectedPaths = selection.paths;
   const createItems: FileMenuItem[] = [
     ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
-      label: kind === "markdown" ? "新建 Markdown 文档" : kind === "mindmap" ? "新建思维导图" : "新建文件夹",
+      label:
+        kind === "markdown"
+          ? t("sf.common.newMarkdown")
+          : kind === "mindmap"
+            ? t("sf.common.newMindmap")
+            : t("sf.common.newFolder"),
       icon:
         kind === "markdown" ? (
           <FilePlus2 size={14} />
@@ -190,30 +197,36 @@ export function SpaceViewCatalog({
       run: () => onOpenCreateModal(kind),
     })),
     null,
-    { label: "导入本地文件…", icon: <Upload size={14} />, run: onImport },
+    { label: t("sf.common.importLocalFiles"), icon: <Upload size={14} />, run: onImport },
   ];
 
   const viewOptions: FileMenuItem[] = [
     ...(["name", "mtime", "size"] as const).map((key) => ({
-      label: `按${SPACE_SORT_LABELS[key]}排序${sortBy === key ? (sortDir === "asc" ? " · 升序" : " · 降序") : ""}`,
+      label:
+        sortBy === key
+          ? t("sf.catalog.sortByDir", {
+              field: SPACE_SORT_LABELS[key],
+              dir: sortDir === "asc" ? t("sf.catalog.sortAsc") : t("sf.catalog.sortDesc"),
+            })
+          : t("sf.catalog.sortBy", { field: SPACE_SORT_LABELS[key] }),
       icon: <ArrowDownUp size={14} />,
       checked: sortBy === key,
       run: () => onChangeSort(key),
     })),
     null,
     {
-      label: "批量选择",
+      label: t("sf.catalog.batchSelect"),
       icon: <CheckSquare size={14} />,
       checked: selectionMode,
       run: onToggleSelectionMode,
     },
     {
-      label: "显示隐藏文件",
+      label: t("sf.common.showHiddenFiles"),
       icon: showHidden ? <Eye size={14} /> : <EyeOff size={14} />,
       checked: showHidden,
       run: onToggleShowHidden,
     },
-    { label: "刷新目录", icon: <RefreshCw size={14} />, run: onRefreshFiles },
+    { label: t("sf.catalog.refreshDir"), icon: <RefreshCw size={14} />, run: onRefreshFiles },
   ];
 
   const catalogRoot = project.path;
@@ -229,12 +242,12 @@ export function SpaceViewCatalog({
     })),
     ...(projects.length > 0 ? [null] : []),
     {
-      label: "打开其他本地文件夹…",
+      label: t("sf.catalog.openOtherFolder"),
       icon: <FolderPlus size={14} />,
       run: onPickProject,
     },
     {
-      label: "在访达中打开当前目录",
+      label: t("sf.catalog.revealCurrentDir"),
       icon: <ExternalLink size={14} />,
       run: () => void window.veloom.files.revealInFinder(currentDir ?? catalogRoot, catalogRoot),
     },
@@ -243,49 +256,65 @@ export function SpaceViewCatalog({
     const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
     return [
       {
-        label: entry.isDirectory ? "打开文件夹" : "打开文件",
+        label: entry.isDirectory ? t("sf.catalog.openFolder") : t("sf.catalog.openFile"),
         icon: <FolderOpen size={14} />,
         run: () => onOpenEntry(entry),
       },
       ...(!entry.isDirectory && onAttachEntryToChat
-        ? [{ label: "引用到对话", icon: <AtSign size={14} />, run: () => onAttachEntryToChat(entry) }]
+        ? [
+            {
+              label: t("sf.catalog.attachToChat"),
+              icon: <AtSign size={14} />,
+              run: () => onAttachEntryToChat(entry),
+            },
+          ]
         : []),
       ...(isMarkdownLike
         ? [
             null,
             {
-              label: "一键生成 Word (.docx)",
+              label: t("sf.catalog.generateDocx"),
               icon: <FileText size={14} />,
               run: () => onConvertEntryToOffice(entry, "docx"),
             },
             {
-              label: "一键生成 PPT (.pptx)",
+              label: t("sf.catalog.generatePptx"),
               icon: <Presentation size={14} />,
               run: () => onConvertEntryToOffice(entry, "pptx"),
             },
           ]
         : []),
       null,
-      { label: "重命名", icon: <Pencil size={14} />, run: () => onOpenRename(entry) },
-      { label: "移动到目录…", icon: <FolderInput size={14} />, run: () => onOpenMoveDialog([entry.path]) },
-      { label: "创建副本", icon: <Copy size={14} />, run: () => onDuplicate(entry) },
+      { label: t("sf.common.rename"), icon: <Pencil size={14} />, run: () => onOpenRename(entry) },
       {
-        label: "在访达中显示",
+        label: t("sf.catalog.moveToDir"),
+        icon: <FolderInput size={14} />,
+        run: () => onOpenMoveDialog([entry.path]),
+      },
+      { label: t("sf.catalog.duplicate"), icon: <Copy size={14} />, run: () => onDuplicate(entry) },
+      {
+        label: t("sf.common.showInFinder"),
         icon: <ExternalLink size={14} />,
         run: () => void window.veloom.files.revealInFinder(entry.path, catalogRoot),
       },
       null,
-      { label: "移至废纸篓", icon: <Trash2 size={14} />, danger: true, run: () => onDelete(entry) },
+      {
+        label: t("sf.common.moveToTrash"),
+        icon: <Trash2 size={14} />,
+        danger: true,
+        run: () => onDelete(entry),
+      },
     ];
   }
 
   function entryMore(entry: FileEntry, grid = false) {
+    const moreLabel = t("sf.common.itemMoreActions", { name: entry.name });
     return (
       <button
         type="button"
         className={`icon-btn-sm file-row-more${grid ? " space-grid-more" : ""}`}
-        title={`${entry.name} 更多操作`}
-        aria-label={`${entry.name} 更多操作`}
+        title={moreLabel}
+        aria-label={moreLabel}
         aria-haspopup="menu"
         aria-expanded={contextMenu?.entry.path === entry.path}
         onClick={(event) =>
@@ -316,22 +345,27 @@ export function SpaceViewCatalog({
 
   return (
     <div className="space-page vl-management-page file-catalog">
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="文件目录" key={String(active)}>
+      <div
+        className="vl-catalog-toolbar"
+        role="toolbar"
+        aria-label={t("sf.catalog.toolbarAria")}
+        key={String(active)}
+      >
         <div className="vl-catalog-start">
           {folder && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="上一级文件夹"
-              aria-label="上一级文件夹"
+              title={t("sf.catalog.parentFolder")}
+              aria-label={t("sf.catalog.parentFolder")}
               onClick={() => onNavigateParent(breadcrumbs[breadcrumbs.length - 2].path)}
             >
               <ArrowLeft size={15} />
             </button>
           )}
           <FileMenuButton
-            label="切换或打开本地文件夹"
-            title={`当前文件夹：${folder?.path ?? project.path}（点击切换或打开其他本地文件夹）`}
+            label={t("sf.catalog.switchFolderLabel")}
+            title={t("sf.catalog.currentFolderTitle", { path: folder?.path ?? project.path })}
             className="vl-capsule-pill vl-capsule-neutral vl-space-folder-trigger"
             items={folderMenuItems}
           >
@@ -341,7 +375,7 @@ export function SpaceViewCatalog({
           </FileMenuButton>
           {onSelectCategory && (
             <ViewFilterStrip
-              ariaLabel="空间资产分类"
+              ariaLabel={t("sf.catalog.categoryAria")}
               items={SPACE_FILTER_ITEMS.map<ViewFilterItem>(({ id, label }) => ({
                 id,
                 label,
@@ -358,8 +392,8 @@ export function SpaceViewCatalog({
           <div className="vl-capsule-search">
             <Search size={15} className="vl-capsule-search-icon" />
             <input
-              placeholder="搜索空间文件"
-              aria-label="搜索空间文件"
+              placeholder={t("sf.catalog.searchPlaceholder")}
+              aria-label={t("sf.catalog.searchPlaceholder")}
               value={searchQuery}
               onChange={(event) => onChangeSearchQuery(event.target.value)}
             />
@@ -367,8 +401,8 @@ export function SpaceViewCatalog({
               <button
                 type="button"
                 className="vl-capsule-search-clear"
-                title="清空搜索"
-                aria-label="清空搜索"
+                title={t("sf.common.clearSearch")}
+                aria-label={t("sf.common.clearSearch")}
                 onClick={() => onChangeSearchQuery("")}
               >
                 <X size={13} />
@@ -376,19 +410,19 @@ export function SpaceViewCatalog({
             )}
           </div>
           <ViewFilterStrip
-            ariaLabel="视图模式"
+            ariaLabel={t("sf.common.viewMode")}
             groupKey="space-view-mode"
             items={[
               {
                 id: "list",
-                title: "列表视图",
+                title: t("sf.catalog.listView"),
                 icon: List,
                 active: viewMode === "list",
                 onSelect: () => onChangeViewMode("list"),
               },
               {
                 id: "grid",
-                title: "网格视图",
+                title: t("sf.catalog.gridView"),
                 icon: LayoutGrid,
                 active: viewMode === "grid",
                 onSelect: () => onChangeViewMode("grid"),
@@ -396,13 +430,17 @@ export function SpaceViewCatalog({
             ]}
           />
           <FileMenuButton
-            label="目录更多操作"
+            label={t("sf.catalog.moreDirActions")}
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             items={viewOptions}
           />
-          <FileMenuButton label="创建" className="vl-capsule-pill vl-capsule-primary" items={createItems}>
+          <FileMenuButton
+            label={t("sf.common.create")}
+            className="vl-capsule-pill vl-capsule-primary"
+            items={createItems}
+          >
             <Plus size={15} />
-            <span>创建</span>
+            <span>{t("sf.common.create")}</span>
             <ChevronDown size={13} />
           </FileMenuButton>
         </div>
@@ -412,7 +450,7 @@ export function SpaceViewCatalog({
         (() => {
           const selectedFileCount = selection.files.length;
           return (
-            <div className="space-batch-bar" role="group" aria-label="批量管理">
+            <div className="space-batch-bar" role="group" aria-label={t("sf.catalog.batchBarAria")}>
               <SelectionPreview selection={selection} />
               <button
                 type="button"
@@ -420,51 +458,49 @@ export function SpaceViewCatalog({
                 disabled={!visibleEntries.length}
                 onClick={onSelectAllOrNone}
               >
-                {selection.allVisible ? "取消全选可见项" : "全选可见项"}
+                {selection.allVisible ? t("sf.catalog.deselectAllVisible") : t("sf.catalog.selectAllVisible")}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-accent"
                 disabled={selectedFileCount < 2}
-                title={
-                  selectedFileCount < 2 ? "请至少选择 2 份文档进行横向对比" : "多文档横向对比成表并生成 Excel"
-                }
+                title={selectedFileCount < 2 ? t("sf.catalog.compareNeedTwo") : t("sf.catalog.compareTitle")}
                 onClick={() => onBatchOfficeAction("compare_table")}
               >
                 <Table2 size={13} />
-                横向对比成表
+                {t("sf.catalog.compareLabel")}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-accent"
                 disabled={selectedFileCount < 2}
                 title={
-                  selectedFileCount < 2 ? "请至少选择 2 份文档进行差异与风险审查" : "多版本差异与风险条款审查"
+                  selectedFileCount < 2 ? t("sf.catalog.diffRiskNeedTwo") : t("sf.catalog.diffRiskTitle")
                 }
                 onClick={() => onBatchOfficeAction("diff_risk")}
               >
                 <Sparkles size={13} />
-                差异与风险核查
+                {t("sf.catalog.diffRiskLabel")}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-accent"
                 disabled={selectedFileCount < 1}
-                title="提炼所选资料核心要点并生成汇报 PPT (.pptx)"
+                title={t("sf.catalog.summarizeDeckTitle")}
                 onClick={() => onBatchOfficeAction("summarize_deck")}
               >
                 <Presentation size={13} />
-                汇总成 PPT
+                {t("sf.catalog.summarizeDeckLabel")}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-accent"
                 disabled={selectedFileCount < 1}
-                title="将所选资料（含参考文档/导图）带入对话起草新文档"
+                title={t("sf.catalog.draftDocTitle")}
                 onClick={() => onBatchOfficeAction("draft_document")}
               >
                 <FileText size={13} />
-                参考起草
+                {t("sf.catalog.draftDocLabel")}
               </button>
               <span className="space-batch-divider" aria-hidden="true" />
               <button
@@ -474,7 +510,7 @@ export function SpaceViewCatalog({
                 onClick={() => onOpenMoveDialog(selectedPaths)}
               >
                 <FolderInput size={13} />
-                移动
+                {t("sf.common.move")}
               </button>
               <button
                 type="button"
@@ -483,14 +519,14 @@ export function SpaceViewCatalog({
                 onClick={onBatchDelete}
               >
                 <Trash2 size={13} />
-                废纸篓
+                {t("sf.common.trash")}
               </button>
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral"
                 onClick={onExitSelectionMode}
               >
-                完成
+                {t("sf.common.done")}
               </button>
             </div>
           );
@@ -498,12 +534,10 @@ export function SpaceViewCatalog({
 
       <div className="space-list-scroll">
         {loading ? (
-          <div className="space-empty">正在读取项目文件…</div>
+          <div className="space-empty">{t("sf.catalog.loadingFiles")}</div>
         ) : visibleEntries.length === 0 ? (
           <div className="space-empty">
-            {searchQuery
-              ? "没有匹配的文件"
-              : "当前分类下还没有文件，可以点击右上角「+ 创建」新建 Markdown 文档、思维导图或导入本地文件。"}
+            {searchQuery ? t("sf.catalog.noMatches") : t("sf.catalog.emptyCategory")}
           </div>
         ) : viewMode === "grid" ? (
           <div className="space-grid">
@@ -522,8 +556,12 @@ export function SpaceViewCatalog({
                     <button
                       type="button"
                       className="space-grid-check"
-                      title={isSelected ? "取消选择" : "选择此项"}
-                      aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
+                      title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
+                      aria-label={
+                        isSelected
+                          ? t("sf.catalog.deselectItem", { name: entry.name })
+                          : t("sf.catalog.selectItem", { name: entry.name })
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleSelectPath(entry.path);
@@ -535,7 +573,13 @@ export function SpaceViewCatalog({
                   <button
                     type="button"
                     className="space-grid-thumb"
-                    title={selectionMode ? (isSelected ? "取消选择" : "选择此项") : entry.relativePath}
+                    title={
+                      selectionMode
+                        ? isSelected
+                          ? t("sf.catalog.deselect")
+                          : t("sf.catalog.selectThis")
+                        : entry.relativePath
+                    }
                     onClick={() => (selectionMode ? onToggleSelectPath(entry.path) : onOpenEntry(entry))}
                   >
                     {isImg ? (
@@ -562,7 +606,9 @@ export function SpaceViewCatalog({
                         ) : (
                           <FileText size={24} />
                         )}
-                        <span>{kind === "folder" ? "文件夹" : entry.ext || "文件"}</span>
+                        <span>
+                          {kind === "folder" ? t("sf.common.folder") : entry.ext || t("sf.common.file")}
+                        </span>
                       </div>
                     )}
                   </button>
@@ -572,7 +618,7 @@ export function SpaceViewCatalog({
                       {entry.name}
                     </span>
                     <span className="space-grid-sub">
-                      {entry.isDirectory ? "文件夹" : formatBytes(entry.size) || entry.ext}
+                      {entry.isDirectory ? t("sf.common.folder") : formatBytes(entry.size) || entry.ext}
                       {entry.mtimeMs ? ` · ${formatModifiedTime(entry.mtimeMs)}` : ""}
                     </span>
                   </div>
@@ -583,11 +629,11 @@ export function SpaceViewCatalog({
         ) : (
           <div className="space-table">
             <div className="space-table-columns" role="row">
-              <span>名称</span>
-              <span className="space-col-type">类型</span>
-              <span className="space-col-time">最近更新</span>
-              <span className="space-col-size">大小</span>
-              <span className="space-col-actions">操作</span>
+              <span>{t("sf.catalog.colName")}</span>
+              <span className="space-col-type">{t("sf.catalog.colType")}</span>
+              <span className="space-col-time">{t("sf.catalog.colUpdated")}</span>
+              <span className="space-col-size">{t("sf.catalog.colSize")}</span>
+              <span className="space-col-actions">{t("sf.catalog.colActions")}</span>
             </div>
             {visibleEntries.map((entry) => {
               const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
@@ -603,8 +649,12 @@ export function SpaceViewCatalog({
                       <button
                         type="button"
                         className="icon-btn-sm"
-                        title={isSelected ? "取消选择" : "选择此项"}
-                        aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
+                        title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
+                        aria-label={
+                          isSelected
+                            ? t("sf.catalog.deselectItem", { name: entry.name })
+                            : t("sf.catalog.selectItem", { name: entry.name })
+                        }
                         onClick={() => onToggleSelectPath(entry.path)}
                       >
                         {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
@@ -648,9 +698,9 @@ export function SpaceViewCatalog({
                   </div>
                   <span className="space-row-type">
                     {kind === "folder"
-                      ? "文件夹"
+                      ? t("sf.common.folder")
                       : kind === "mindmap"
-                        ? "思维导图"
+                        ? t("sf.common.mindmap")
                         : kind === "markdown"
                           ? "Markdown"
                           : kind === "office"
@@ -660,12 +710,12 @@ export function SpaceViewCatalog({
                                 ? "PPT"
                                 : "Word"
                             : kind === "spreadsheet"
-                              ? "表格"
+                              ? t("sf.common.spreadsheet")
                               : kind === "media"
                                 ? isVideoMediaExt(entry.ext)
-                                  ? "视频"
-                                  : "图片"
-                                : entry.ext || "文件"}
+                                  ? t("sf.common.video")
+                                  : t("sf.common.image")
+                                : entry.ext || t("sf.common.file")}
                   </span>
                   <span className="space-row-mtime">{formatModifiedTime(entry.mtimeMs) || "—"}</span>
                   <span className="space-row-size">{formatBytes(entry.size) || "—"}</span>
@@ -675,8 +725,8 @@ export function SpaceViewCatalog({
                       <button
                         type="button"
                         className="icon-btn-sm"
-                        title="引用到对话"
-                        aria-label={`引用 ${entry.name} 到对话`}
+                        title={t("sf.catalog.attachToChat")}
+                        aria-label={t("sf.catalog.attachItemToChat", { name: entry.name })}
                         onClick={() => onAttachEntryToChat(entry)}
                       >
                         <AtSign size={13} />
@@ -708,9 +758,11 @@ export function SpaceViewCatalog({
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">移动 {moveTargets?.length ?? 0} 项到目录</Dialog.Title>
+            <Dialog.Title className="vl-dialog-title">
+              {t("sf.catalog.moveDialogTitle", { count: moveTargets?.length ?? 0 })}
+            </Dialog.Title>
             <Dialog.Description className="vl-dialog-desc">
-              选择当前项目内的目标文件夹（同名项将自动加编号防覆盖）。
+              {t("sf.catalog.moveDialogDesc")}
             </Dialog.Description>
             {moveTargets && <MovePreview paths={moveTargets} root={project.path} hidden={selection.hidden} />}
             <div className="space-move-dir-list">
@@ -720,7 +772,7 @@ export function SpaceViewCatalog({
                 );
                 const rel =
                   dir === project.path
-                    ? `${project.name}（根目录）`
+                    ? t("sf.catalog.rootDirOption", { name: project.name })
                     : dir.slice(project.path.length).replace(/^\/+/, "");
                 return (
                   <button
@@ -729,7 +781,7 @@ export function SpaceViewCatalog({
                     className={`vl-nav-row ${moveDestination === dir ? "active" : ""}`}
                     aria-current={moveDestination === dir ? "page" : undefined}
                     disabled={moving || insideSelection}
-                    title={insideSelection ? "不能将文件夹移入自身或子目录" : undefined}
+                    title={insideSelection ? t("sf.catalog.cannotMoveIntoSelf") : undefined}
                     onClick={() => onChangeMoveDestination(dir)}
                   >
                     <Folder size={14} />
@@ -745,7 +797,7 @@ export function SpaceViewCatalog({
                 disabled={moving}
                 onClick={onCloseMoveDialog}
               >
-                取消
+                {t("sf.common.cancel")}
               </button>
               <button
                 type="button"
@@ -753,7 +805,7 @@ export function SpaceViewCatalog({
                 disabled={moving}
                 onClick={onConfirmMove}
               >
-                {moving ? "正在移动…" : "确认移动"}
+                {moving ? t("sf.catalog.moving") : t("sf.catalog.confirmMove")}
               </button>
             </div>
           </Dialog.Content>
@@ -767,14 +819,16 @@ export function SpaceViewCatalog({
           <Dialog.Content className="vl-dialog-content">
             <Dialog.Title className="vl-dialog-title">
               {createModal === "markdown"
-                ? "新建 Markdown 文档"
+                ? t("sf.common.newMarkdown")
                 : createModal === "mindmap"
-                  ? "新建思维导图"
-                  : "新建文件夹"}
+                  ? t("sf.common.newMindmap")
+                  : t("sf.common.newFolder")}
             </Dialog.Title>
             <Dialog.Description className="vl-dialog-desc">
               <span title={currentDir ?? project.path}>
-                保存位置为 {breadcrumbs.map((item) => item.label).join(" / ") || project.name}
+                {t("sf.catalog.saveLocation", {
+                  path: breadcrumbs.map((item) => item.label).join(" / ") || project.name,
+                })}
               </span>
             </Dialog.Description>
             <input
@@ -782,10 +836,10 @@ export function SpaceViewCatalog({
               autoFocus
               placeholder={
                 createModal === "markdown"
-                  ? "输入文档名称，如：项目方案"
+                  ? t("sf.catalog.createMarkdownPlaceholder")
                   : createModal === "mindmap"
-                    ? "输入脑图名称，如：周报流程"
-                    : "输入文件夹名称"
+                    ? t("sf.catalog.createMindmapPlaceholder")
+                    : t("sf.catalog.createFolderPlaceholder")
               }
               value={createName}
               onChange={(e) => onChangeCreateName(e.target.value)}
@@ -800,7 +854,7 @@ export function SpaceViewCatalog({
             )}
             <div className="vl-dialog-footer">
               <button type="button" className="vl-modal-text-btn" onClick={onCloseCreateModal}>
-                取消
+                {t("sf.common.cancel")}
               </button>
               <button
                 type="button"
@@ -808,7 +862,7 @@ export function SpaceViewCatalog({
                 disabled={!createName.trim()}
                 onClick={onSubmitCreate}
               >
-                创建
+                {t("sf.common.create")}
               </button>
             </div>
           </Dialog.Content>
@@ -820,7 +874,7 @@ export function SpaceViewCatalog({
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
           <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">重命名</Dialog.Title>
+            <Dialog.Title className="vl-dialog-title">{t("sf.common.rename")}</Dialog.Title>
             <input
               className="text-input"
               autoFocus
@@ -837,7 +891,7 @@ export function SpaceViewCatalog({
             )}
             <div className="vl-dialog-footer">
               <button type="button" className="vl-modal-text-btn" onClick={onCloseRename}>
-                取消
+                {t("sf.common.cancel")}
               </button>
               <button
                 type="button"
@@ -845,7 +899,7 @@ export function SpaceViewCatalog({
                 disabled={!renameValue.trim()}
                 onClick={onSubmitRename}
               >
-                保存
+                {t("sf.common.save")}
               </button>
             </div>
           </Dialog.Content>

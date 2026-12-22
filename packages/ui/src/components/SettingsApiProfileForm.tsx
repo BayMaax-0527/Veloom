@@ -24,7 +24,9 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/shared/Types.js";
+import { useT } from "../app/UseLocale.js";
 import {
   API_VENDOR_CATALOG,
   API_VENDOR_GROUPS,
@@ -60,9 +62,9 @@ function uniqueNonEmpty(items: string[]): string[] {
   return Array.from(new Set(items.map((s) => s.trim()).filter(Boolean)));
 }
 
-function protocolLabel(protocol: ApiProtocol): string {
+function protocolLabel(protocol: ApiProtocol, t: (key: I18nKey) => string): string {
   if (protocol === "gemini") return "Google Gemini";
-  return "OpenAI 兼容";
+  return t("sp.api.protocolOpenAiCompat");
 }
 
 export interface SettingsApiProfileFormProps {
@@ -89,6 +91,7 @@ export function SettingsApiProfileForm({
   onSaved,
   onNotice,
 }: SettingsApiProfileFormProps) {
+  const { t } = useT();
   const matchedPreset = initialProfile
     ? (findVendorPresetByBaseUrl(initialProfile.baseUrl) ?? null)
     : initialPreset;
@@ -197,7 +200,7 @@ export function SettingsApiProfileForm({
     const detected = detectProtocolFromUrl(nextRaw);
     if (detected && activePreset?.isCustom && detected !== apiProtocol) {
       setApiProtocol(detected);
-      setUrlHint(`已按接口地址自动识别为 ${protocolLabel(detected)} 协议`);
+      setUrlHint(t("sp.api.autoDetectedProtocol", { protocol: protocolLabel(detected, t) }));
     }
   }
 
@@ -205,7 +208,7 @@ export function SettingsApiProfileForm({
     const res = sanitizeDraftBaseUrl(apiBaseUrl, apiProtocol);
     if (res.stripped && res.url && res.url !== apiBaseUrl.trim()) {
       setApiBaseUrl(res.url);
-      setUrlHint(`已自动移除多余接口后缀「${res.stripped}」`);
+      setUrlHint(t("sp.api.strippedUrlSuffix", { suffix: res.stripped }));
     }
   }
 
@@ -247,7 +250,7 @@ export function SettingsApiProfileForm({
     const effectiveDefault =
       defaultModel && orderedModels.includes(defaultModel) ? defaultModel : (orderedModels[0] ?? "");
     const thoughtLevels = uniqueNonEmpty(apiThoughtText.split(/[\n,]+/));
-    const displayName = apiName.trim() || activePreset?.label || "自定义 API";
+    const displayName = apiName.trim() || activePreset?.label || t("sp.api.customApiFallback");
     const slug =
       editingApiId ||
       displayName
@@ -274,7 +277,7 @@ export function SettingsApiProfileForm({
     const targetUrl = sanitized.url;
     if (!targetUrl) {
       setAdvancedOpen(true);
-      onNotice("请先在高级连接设置中填写 API Base URL。");
+      onNotice(t("sp.api.fillBaseUrlAdvanced"));
       return;
     }
     if (isBlockedApiBaseUrl(targetUrl)) {
@@ -284,7 +287,7 @@ export function SettingsApiProfileForm({
     }
     if (sanitized.stripped && targetUrl !== apiBaseUrl.trim()) {
       setApiBaseUrl(targetUrl);
-      setUrlHint(`已自动移除多余接口后缀「${sanitized.stripped}」`);
+      setUrlHint(t("sp.api.strippedUrlSuffix", { suffix: sanitized.stripped }));
     }
     setFetchingApiModels(true);
     onNotice(null);
@@ -298,7 +301,7 @@ export function SettingsApiProfileForm({
       if (res.ok && res.models.length > 0) {
         if (res.normalizedBaseUrl && res.normalizedBaseUrl !== targetUrl) {
           setApiBaseUrl(res.normalizedBaseUrl);
-          setUrlHint(`已自动补全并修正接口地址为 ${res.normalizedBaseUrl}`);
+          setUrlHint(t("sp.api.normalizedBaseUrl", { url: res.normalizedBaseUrl }));
         }
         setFetchedModels(res.models);
         setModelSearch("");
@@ -309,9 +312,13 @@ export function SettingsApiProfileForm({
           if (!defaultModel && starter[0]) setDefaultModel(starter[0]);
           return starter;
         });
-        onNotice(`已发现 ${res.models.length} 个可用模型，请在下方搜索并勾选需要启用的模型。`);
+        onNotice(t("sp.api.fetchedModelsNotice", { count: res.models.length }));
       } else {
-        onNotice(`拉取模型列表失败：${res.error || "服务未返回模型列表，可直接在下方手动添加模型 ID。"}`);
+        onNotice(
+          t("sp.api.fetchModelsFailed", {
+            error: res.error || t("sp.api.fetchModelsEmptyFallback"),
+          })
+        );
       }
     } finally {
       setFetchingApiModels(false);
@@ -342,11 +349,11 @@ export function SettingsApiProfileForm({
     const draft = buildDraftApiProfile();
     if (!draft.baseUrl) {
       setAdvancedOpen(true);
-      onNotice("请填写 API Base URL。");
+      onNotice(t("sp.api.fillBaseUrl"));
       return;
     }
     if (draft.models.length === 0) {
-      onNotice("请至少勾选或添加一个模型 ID。");
+      onNotice(t("sp.api.requireOneModel"));
       return;
     }
     try {
@@ -373,15 +380,15 @@ export function SettingsApiProfileForm({
         <div className="vl-api-inline-head">
           <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
             <ArrowLeft size={13} />
-            <span>返回列表</span>
+            <span>{t("sp.common.backToList")}</span>
           </button>
-          <span className="vl-api-inline-title">选择模型服务厂商</span>
+          <span className="vl-api-inline-title">{t("sp.api.pickVendorTitle")}</span>
           <div className="vl-api-search-pill">
             <Search size={13} />
             <input
               type="search"
-              aria-label="搜索模型服务厂商"
-              placeholder="搜索厂商（如 DeepSeek、智谱、OpenRouter）"
+              aria-label={t("sp.api.searchVendorAria")}
+              placeholder={t("sp.api.searchVendorPlaceholder")}
               value={vendorSearch}
               onChange={(e) => setVendorSearch(e.target.value)}
             />
@@ -422,9 +429,7 @@ export function SettingsApiProfileForm({
             </div>
           ))}
           {filteredGroups.length === 0 && (
-            <div className="vl-cli-empty-channels">
-              没有匹配的内置厂商，可直接点击「自定义 OpenAI 兼容」接入任意网关。
-            </div>
+            <div className="vl-cli-empty-channels">{t("sp.api.noMatchingVendor")}</div>
           )}
         </div>
       </div>
@@ -442,7 +447,7 @@ export function SettingsApiProfileForm({
           onClick={() => (editingApiId ? onCancel() : setStep("pick"))}
         >
           <ArrowLeft size={13} />
-          <span>{editingApiId ? "返回列表" : "更换厂商"}</span>
+          <span>{editingApiId ? t("sp.common.backToList") : t("sp.api.changeVendor")}</span>
         </button>
         <div className="vl-api-inline-brand">
           <ProviderBrandIcon
@@ -459,14 +464,16 @@ export function SettingsApiProfileForm({
             className="vl-engine-brand"
           />
           <strong>
-            {editingApiId ? `编辑：${apiName || editingApiId}` : activePreset?.label || "自定义模型服务"}
+            {editingApiId
+              ? t("sp.api.editTitle", { name: apiName || editingApiId })
+              : activePreset?.label || t("sp.api.customServiceTitle")}
           </strong>
-          <span className="vl-api-proto-pill">{protocolLabel(apiProtocol)}</span>
+          <span className="vl-api-proto-pill">{protocolLabel(apiProtocol, t)}</span>
         </div>
         {keychainEncrypted && (
-          <span className="pill-tag" title="API Key 与自定义请求头已由系统安全存储加密落盘">
+          <span className="pill-tag" title={t("sp.api.keychainTooltip")}>
             <ShieldCheck size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} />
-            钥匙串加密
+            {t("sp.api.keychainBadge")}
           </span>
         )}
       </div>
@@ -476,7 +483,7 @@ export function SettingsApiProfileForm({
         <div className="vl-settings-row vl-api-form-col">
           <div className="vl-api-field-head">
             <label className="vl-setting-label" htmlFor="vl-api-key-input">
-              API Key{!requiresKey && <small className="vl-api-opt-tag">本地免密钥</small>}
+              API Key{!requiresKey && <small className="vl-api-opt-tag">{t("sp.api.localNoKey")}</small>}
             </label>
             {apiBaseUrl && !advancedOpen && (
               <span className="vl-api-url-preview" title={apiBaseUrl}>
@@ -493,7 +500,7 @@ export function SettingsApiProfileForm({
               type={showApiKey ? "text" : "password"}
               placeholder={
                 activePreset?.apiKeyHint ||
-                (requiresKey ? "粘贴 API Key（仅存于本机钥匙串）" : "本地运行通常可留空")
+                (requiresKey ? t("sp.api.keyPlaceholderRequired") : t("sp.api.keyPlaceholderOptional"))
               }
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
@@ -501,8 +508,8 @@ export function SettingsApiProfileForm({
             <button
               type="button"
               className="vl-modal-pill-btn is-icon"
-              data-tooltip={showApiKey ? "隐藏密钥" : "显示密钥"}
-              aria-label={showApiKey ? "隐藏密钥" : "显示密钥"}
+              data-tooltip={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
+              aria-label={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
               onClick={() => setShowApiKey((v) => !v)}
             >
               {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -514,7 +521,7 @@ export function SettingsApiProfileForm({
               onClick={() => void handleFetchDraftModels()}
             >
               {fetchingApiModels ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
-              <span>{fetchingApiModels ? "拉取中…" : "拉取可用模型"}</span>
+              <span>{fetchingApiModels ? t("sp.api.fetchingModels") : t("sp.api.fetchModels")}</span>
             </button>
           </div>
           {credentialIssue && <p role="status">{credentialIssue}</p>}
@@ -524,13 +531,15 @@ export function SettingsApiProfileForm({
         {/* Core Row 2: Selected Models + ★ Default + Searchable Checklist + Manual Add */}
         <div className="vl-settings-row vl-api-form-col">
           <div className="vl-api-field-head">
-            <div className="vl-setting-label">已启用模型（{selectedModels.length}）</div>
-            <span className="vl-api-field-tip">点击星标设为默认模型</span>
+            <div className="vl-setting-label">
+              {t("sp.api.enabledModelsLabel", { count: selectedModels.length })}
+            </div>
+            <span className="vl-api-field-tip">{t("sp.api.starToSetDefaultHint")}</span>
           </div>
 
-          <div className="vl-api-selected-chips" aria-label="已启用模型列表">
+          <div className="vl-api-selected-chips" aria-label={t("sp.api.enabledModelsAria")}>
             {selectedModels.length === 0 ? (
-              <span className="vl-rule-empty">暂未选择模型，可点上方「拉取可用模型」或在下方手动添加</span>
+              <span className="vl-rule-empty">{t("sp.api.noModelsSelected")}</span>
             ) : (
               selectedModels.map((modelId) => {
                 const isDefault = (defaultModel || selectedModels[0]) === modelId;
@@ -539,8 +548,16 @@ export function SettingsApiProfileForm({
                     <button
                       type="button"
                       className={`vl-api-model-star${isDefault ? " is-active" : ""}`}
-                      data-tooltip={isDefault ? "当前默认模型" : `将 ${modelId} 设为默认模型`}
-                      aria-label={isDefault ? `${modelId} 是默认模型` : `将 ${modelId} 设为默认模型`}
+                      data-tooltip={
+                        isDefault
+                          ? t("sp.api.currentDefaultModel")
+                          : t("sp.api.setDefaultModel", { model: modelId })
+                      }
+                      aria-label={
+                        isDefault
+                          ? t("sp.api.isDefaultModelAria", { model: modelId })
+                          : t("sp.api.setDefaultModel", { model: modelId })
+                      }
                       onClick={() => setDefaultModel(modelId)}
                     >
                       <Star size={11} fill={isDefault ? "currentColor" : "none"} />
@@ -549,8 +566,8 @@ export function SettingsApiProfileForm({
                     <button
                       type="button"
                       className="vl-rule-chip-rm"
-                      data-tooltip={`移除 ${modelId}`}
-                      aria-label={`移除 ${modelId}`}
+                      data-tooltip={t("sp.api.removeModel", { model: modelId })}
+                      aria-label={t("sp.api.removeModel", { model: modelId })}
                       onClick={() => toggleModelSelection(modelId)}
                     >
                       <X size={11} />
@@ -568,8 +585,10 @@ export function SettingsApiProfileForm({
                   <Search size={12} />
                   <input
                     type="search"
-                    aria-label="筛选已拉取的模型"
-                    placeholder={`搜索可用模型（共 ${fetchedModels.length} 个）…`}
+                    aria-label={t("sp.api.filterFetchedModelsAria")}
+                    placeholder={t("sp.api.searchAvailableModelsPlaceholder", {
+                      count: fetchedModels.length,
+                    })}
                     value={modelSearch}
                     onChange={(e) => setModelSearch(e.target.value)}
                   />
@@ -586,7 +605,7 @@ export function SettingsApiProfileForm({
                     });
                   }}
                 >
-                  全选当前{filteredFetchedModels.length > 30 ? "前 30 项" : ""}
+                  {filteredFetchedModels.length > 30 ? t("sp.api.selectFirst30") : t("sp.api.selectAllShown")}
                 </button>
                 {selectedModels.length > 0 && (
                   <button
@@ -597,11 +616,15 @@ export function SettingsApiProfileForm({
                       setDefaultModel("");
                     }}
                   >
-                    清空已选
+                    {t("sp.api.clearSelected")}
                   </button>
                 )}
               </div>
-              <div className="vl-api-fetched-list" role="listbox" aria-label="拉取到的模型清单">
+              <div
+                className="vl-api-fetched-list"
+                role="listbox"
+                aria-label={t("sp.api.fetchedModelsListAria")}
+              >
                 {filteredFetchedModels.map((modelId) => {
                   const checked = selectedModels.includes(modelId);
                   return (
@@ -619,7 +642,9 @@ export function SettingsApiProfileForm({
                   );
                 })}
                 {filteredFetchedModels.length === 0 && (
-                  <div className="vl-api-fetched-empty">没有匹配「{modelSearch}」的模型</div>
+                  <div className="vl-api-fetched-empty">
+                    {t("sp.api.noMatchingModel", { query: modelSearch })}
+                  </div>
                 )}
               </div>
             </div>
@@ -630,8 +655,8 @@ export function SettingsApiProfileForm({
               type="text"
               className="text-input"
               style={{ fontFamily: "var(--mono)" }}
-              aria-label="手动添加模型 ID"
-              placeholder="手动添加模型 ID（支持逗号分隔批量添加）"
+              aria-label={t("sp.api.manualModelAria")}
+              placeholder={t("sp.api.manualModelPlaceholder")}
               value={manualModelInput}
               onChange={(e) => setManualModelInput(e.target.value)}
               onKeyDown={(e) => {
@@ -648,7 +673,7 @@ export function SettingsApiProfileForm({
               onClick={handleAddManualModels}
             >
               <Plus size={13} />
-              <span>添加</span>
+              <span>{t("sp.api.add")}</span>
             </button>
           </div>
         </div>
@@ -660,32 +685,30 @@ export function SettingsApiProfileForm({
           onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
         >
           <summary>
-            <span>高级连接设置</span>
-            <small>名称、接口地址、协议、思考强度与请求头</small>
+            <span>{t("sp.api.advancedSummary")}</span>
+            <small>{t("sp.api.advancedSub")}</small>
             <ChevronRight size={14} />
           </summary>
           <div className="vl-api-advanced-grid">
             <label className="vl-api-adv-field">
-              <span>显示名称</span>
+              <span>{t("sp.api.displayName")}</span>
               <input
                 className="text-input"
-                aria-label="API 显示名称"
-                placeholder="例如：DeepSeek / 公司中转"
+                aria-label={t("sp.api.displayNameAria")}
+                placeholder={t("sp.api.displayNamePlaceholder")}
                 value={apiName}
                 onChange={(e) => setApiName(e.target.value)}
               />
             </label>
             <label className="vl-api-adv-field">
-              <span>接口协议</span>
+              <span>{t("sp.api.protocolLabel")}</span>
               <select
                 className="text-input"
-                aria-label="API 协议"
+                aria-label={t("sp.api.protocolAria")}
                 value={apiProtocol}
                 onChange={(e) => setApiProtocol(e.target.value as ApiProtocol)}
               >
-                <option value="openai-compatible">
-                  OpenAI 兼容（DeepSeek / Qwen / OpenRouter / Ollama）
-                </option>
+                <option value="openai-compatible">{t("sp.api.protocolOpenAiOption")}</option>
                 <option value="gemini">Google Gemini API</option>
               </select>
             </label>
@@ -695,29 +718,29 @@ export function SettingsApiProfileForm({
                 className="text-input"
                 style={{ fontFamily: "var(--mono)" }}
                 aria-label="API Base URL"
-                placeholder="例如：https://api.deepseek.com/v1（误贴完整路径会自动修正）"
+                placeholder={t("sp.api.baseUrlPlaceholder")}
                 value={apiBaseUrl}
                 onChange={(e) => handleBaseUrlChange(e.target.value)}
                 onBlur={handleBaseUrlBlur}
               />
             </label>
             <label className="vl-api-adv-field is-full">
-              <span>思考强度预设（可选）</span>
+              <span>{t("sp.api.thoughtLevelsLabel")}</span>
               <input
                 className="text-input"
-                aria-label="可选思考强度预设"
-                placeholder="逗号分隔，例如 low, medium, high；不支持可留空"
+                aria-label={t("sp.api.thoughtLevelsAria")}
+                placeholder={t("sp.api.thoughtLevelsPlaceholder")}
                 value={apiThoughtText}
                 onChange={(e) => setApiThoughtText(e.target.value)}
               />
             </label>
             <label className="vl-api-adv-field is-full">
-              <span>自定义 HTTP 请求头（可选）</span>
+              <span>{t("sp.api.customHeadersLabel")}</span>
               <textarea
                 className="sched-textarea"
                 rows={2}
-                aria-label="自定义 HTTP 请求头"
-                placeholder="每行一项，例如 HTTP-Referer: https://veloom.local"
+                aria-label={t("sp.api.customHeadersAria")}
+                placeholder={t("sp.api.customHeadersPlaceholder")}
                 value={apiHeadersText}
                 onChange={(e) => setApiHeadersText(e.target.value)}
               />
@@ -732,8 +755,14 @@ export function SettingsApiProfileForm({
             {draftApiTestResult.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
             <span>
               {draftApiTestResult.ok
-                ? `连通成功（${draftApiTestResult.latencyMs} ms）· 返回：「${draftApiTestResult.replyPreview}」`
-                : `连接失败（${draftApiTestResult.latencyMs} ms）：${draftApiTestResult.error}`}
+                ? t("sp.api.testSuccess", {
+                    ms: draftApiTestResult.latencyMs,
+                    preview: draftApiTestResult.replyPreview ?? "",
+                  })
+                : t("sp.common.connFailed", {
+                    ms: draftApiTestResult.latencyMs,
+                    error: draftApiTestResult.error ?? "",
+                  })}
             </span>
           </div>
         </div>
@@ -756,10 +785,10 @@ export function SettingsApiProfileForm({
             checked={setAsDefaultChat}
             onChange={(e) => setSetAsDefaultChat(e.target.checked)}
           />
-          <span>设为默认主对话引擎</span>
+          <span>{t("sp.api.setAsDefaultEngine")}</span>
         </label>
         <button type="button" className="vl-modal-text-btn" onClick={onCancel}>
-          取消
+          {t("common.cancel")}
         </button>
         <button
           type="button"
@@ -768,14 +797,14 @@ export function SettingsApiProfileForm({
           onClick={() => void handleTestDraftApi()}
         >
           {testingDraft ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
-          <span>{testingDraft ? "测试中…" : "测试连通性"}</span>
+          <span>{testingDraft ? t("sp.api.testing") : t("sp.common.testConnection")}</span>
         </button>
         <button
           className="vl-modal-pill-btn is-primary is-concentric"
           type="submit"
           disabled={!!credentialIssue || saving || !apiBaseUrl.trim() || selectedModels.length === 0}
         >
-          {saving ? "保存中…" : editingApiId ? "保存修改" : "保存并启用"}
+          {saving ? t("sp.api.saving") : editingApiId ? t("sp.api.saveChanges") : t("sp.api.saveAndEnable")}
         </button>
       </div>
     </form>

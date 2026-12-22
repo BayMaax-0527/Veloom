@@ -1,3 +1,4 @@
+import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
 import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
 import type React from "react";
@@ -86,7 +87,7 @@ export interface AppChatTimelineProps {
 }
 
 export function AppChatTimeline(props: AppChatTimelineProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const {
     inline = false,
     messages: originalMessages,
@@ -214,8 +215,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   );
 
   const turnRailItems = useMemo<ChatTurnRailItem[]>(
-    () => buildChatTurnRailItems(messages, activeLiveTurn),
-    [messages, activeLiveTurn]
+    () => buildChatTurnRailItems(messages, activeLiveTurn, locale),
+    [messages, activeLiveTurn, locale]
   );
 
   const handleJumpToTurn = useCallback(
@@ -286,8 +287,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
           )}
           {inline && messages.length === 0 && !activeLiveTurn && (
             <div className="vl-quick-empty">
-              <div className="vl-quick-empty-title">随时发起快捷对话</div>
-              <div className="vl-quick-empty-sub">支持当前页面上下文、@ 引用空间文件或 / 调用技能</div>
+              <div className="vl-quick-empty-title">{t("ah.timeline.quickEmptyTitle")}</div>
+              <div className="vl-quick-empty-sub">{t("ah.timeline.quickEmptySub")}</div>
             </div>
           )}
           {messages.map((m, idx) =>
@@ -325,7 +326,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         className="btn-ghost mm-tool-btn"
                         onClick={() => setEditingUserMsgId(null)}
                       >
-                        取消
+                        {t("ah.cancel")}
                       </button>
                       <button
                         type="button"
@@ -333,7 +334,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         disabled={!editingUserMsgText.trim() || isStreaming}
                         onClick={() => void submitEditResend(m.id)}
                       >
-                        保存并重发
+                        {t("ah.timeline.saveAndResend")}
                       </button>
                     </div>
                   </div>
@@ -349,8 +350,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                                 type="button"
                                 className="msg-user-att-thumb"
                                 key={att.id}
-                                title={`${att.name} · 点击查看原图`}
-                                aria-label={`${att.name}，点击查看原图`}
+                                title={t("ah.timeline.viewOriginalImageTitle", { name: att.name })}
+                                aria-label={t("ah.timeline.viewOriginalImageAria", { name: att.name })}
                                 onClick={() => onPreviewMessageImage({ src, alt: att.name })}
                               >
                                 <img src={src} alt={att.name} />
@@ -362,8 +363,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                           const meta =
                             att.kind === "loom_note"
                               ? att.sourceLabel
-                                ? "仅供审核"
-                                : "本轮引用"
+                                ? t("ah.timeline.reviewOnly")
+                                : t("ah.timeline.turnReference")
                               : attachmentMetaText(att);
                           const canOpen = Boolean(att.path && activeProject);
                           const handleOpenAtt = () => {
@@ -419,9 +420,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       >
                         <AlertTriangle size={13} />
                         <div className="tl-notice-body">
-                          <div className="tl-notice-title">
-                            该提问未收到有效回复（不会混入后续提问上下文）
-                          </div>
+                          <div className="tl-notice-title">{t("ah.timeline.turnFailedNotice")}</div>
                         </div>
                         {!isStreaming && (
                           <button
@@ -431,7 +430,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                             onClick={() => onRegenerate(m.id)}
                           >
                             <RotateCcw size={12} />
-                            <span>重试</span>
+                            <span>{t("ah.retry")}</span>
                           </button>
                         )}
                       </div>
@@ -441,8 +440,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         <button
                           type="button"
                           className="msg-icon-action"
-                          title={copiedUserMsgId === m.id ? "已复制" : "复制"}
-                          aria-label={copiedUserMsgId === m.id ? "已复制" : "复制"}
+                          title={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
+                          aria-label={copiedUserMsgId === m.id ? t("ah.copied") : t("ah.copy")}
                           onClick={() => {
                             void navigator.clipboard?.writeText(m.content).then(() => {
                               setCopiedUserMsgId(m.id);
@@ -457,8 +456,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         <button
                           type="button"
                           className="msg-icon-action"
-                          title="从此节点分支新建对话"
-                          aria-label="分支新建对话"
+                          title={t("ah.timeline.forkTitle")}
+                          aria-label={t("ah.timeline.forkAria")}
                           onClick={() => onForkFromMessage(m.id)}
                         >
                           <GitFork size={14} />
@@ -468,8 +467,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         <button
                           type="button"
                           className="msg-icon-action"
-                          title="编辑并重发"
-                          aria-label="编辑重发"
+                          title={t("ah.editAndResend")}
+                          aria-label={t("ah.timeline.editResendAria")}
                           onClick={() => {
                             setEditingUserMsgId(m.id);
                             setEditingUserMsgText(m.content);
@@ -486,11 +485,12 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   idx < messages.length - 1 ||
                   !!activeLiveTurn?.blocks.length) &&
                   m.attachments?.some(
+                    // i18n-allow-cjk: protocol-sentinel
                     (a) => a.kind === "loom_note" && a.sourceLabel === "可能含敏感信息"
                   ) && (
                     <div className="lc lc-alert" role="note" style={{ alignSelf: "flex-start", margin: 0 }}>
                       <ShieldAlert size={16} aria-hidden="true" />
-                      <strong>本轮回复可能含敏感信息，请核对外发范围</strong>
+                      <strong>{t("ah.timeline.sensitiveReplyWarning")}</strong>
                     </div>
                   )}
                 {onJumpToSessionMessage && branchesByMessageId.get(m.id)?.length ? (
@@ -520,7 +520,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                       ? { ...props.surface, messageId: m.id, sessionId: m.sessionId }
                       : undefined
                   }
-                  providerLabel={m.role === "system" ? "上下文摘要" : getProviderLabel(m.providerId)}
+                  providerLabel={
+                    m.role === "system" ? t("ah.timeline.contextSummary") : getProviderLabel(m.providerId)
+                  }
                   isLatest={idx === lastAssistantIdx && !activeLiveTurn}
                   projectRoot={activeProject?.path ?? null}
                   onOpenLocalFile={onOpenLocalFile}
@@ -549,14 +551,26 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   }
                   onDistillToLoom={
                     loomEnabled && !isStreaming && m.role === "assistant"
-                      ? () => onDistillToLoom(m.content, activeSession?.title || "对话回复")
+                      ? () =>
+                          onDistillToLoom(
+                            m.content,
+                            activeSession?.title
+                              ? formatSessionTitle(activeSession.title, locale)
+                              : t("ah.timeline.chatReply")
+                          )
                       : undefined
                   }
                   onOpenLoomDoc={onOpenLoomDoc}
                   onCreateTodo={
                     !isStreaming && m.role === "assistant" && onCreateTodoFromMessage
                       ? (domainScope) =>
-                          onCreateTodoFromMessage(m.content, activeSession?.title || "对话回复", domainScope)
+                          onCreateTodoFromMessage(
+                            m.content,
+                            activeSession?.title
+                              ? formatSessionTitle(activeSession.title, locale)
+                              : t("ah.timeline.chatReply"),
+                            domainScope
+                          )
                       : undefined
                   }
                 />

@@ -1,6 +1,3 @@
-import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Calendar, CheckCircle2, FolderOpen, Loader2, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
 import type {
   CalendarFeedConfig,
   CalendarFeedTestResult,
@@ -8,6 +5,10 @@ import type {
   MacCalendarListResult,
   MacCalendarOption,
 } from "@veloom/shared/OfficeConnectorTypes";
+import { Calendar, CheckCircle2, FolderOpen, Loader2, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import styles from "./OfficeConnectors.module.css";
@@ -25,6 +26,7 @@ export function CalendarConnectorSettings({
   onReload,
   onChanged,
 }: CalendarConnectorSettingsProps) {
+  const { t } = useT();
   const [showCalForm, setShowCalForm] = useState(false);
   const [editingCalId, setEditingCalId] = useState<string | undefined>(undefined);
   const [calEnabled, setCalEnabled] = useState(true);
@@ -69,7 +71,7 @@ export function CalendarConnectorSettings({
     const groups = new Map<string, { label: string; items: MacCalendarOption[] }>();
     for (const cal of macCalList?.calendars ?? []) {
       const key = cal.sourceIdentifier || cal.sourceTitle || "local";
-      const label = cal.sourceTitle || "本机日历";
+      const label = cal.sourceTitle || t("pc.cal.localCalendar");
       const existing = groups.get(key);
       if (existing) {
         existing.items.push(cal);
@@ -78,7 +80,7 @@ export function CalendarConnectorSettings({
       }
     }
     return Array.from(groups.entries());
-  }, [macCalList]);
+  }, [macCalList, t]);
 
   function resetCalendarForm() {
     setEditingCalId(undefined);
@@ -161,7 +163,7 @@ export function CalendarConnectorSettings({
       const client = getVeloomClient();
       const res = await client.extensions.testCalendarFeed({
         id: editingCalId,
-        name: calName.trim() || "日程测试",
+        name: calName.trim() || t("pc.cal.testDefaultName"),
         sourceKind: calKind,
         location: calLocation.trim(),
         calendarIdentifier: calKind === "macos_calendar" ? calIdentifier : undefined,
@@ -247,12 +249,20 @@ export function CalendarConnectorSettings({
     onChanged?.();
   }
 
+  const calTestPassedDetail = calTestResult?.ok
+    ? `${t("pc.cal.testEventCount", { count: calTestResult.eventCount ?? 0 })}${
+        calTestResult.sampleTitles?.length
+          ? t("pc.cal.testSamples", { samples: calTestResult.sampleTitles.join(t("pc.sep.list")) })
+          : ""
+      }${calTestResult.migratedCalendarIdentifier ? t("pc.cal.testMigrated") : ""}`
+    : "";
+
   return (
-    <section className={cardClass} aria-label="日历与会议上下文">
+    <section className={cardClass} aria-label={t("pc.cal.aria")}>
       <div className="lv2-card-title">
         <span className={styles.titleGroup}>
           <Calendar size={15} />
-          日历与会议上下文（只读）
+          {t("pc.cal.title")}
         </span>
         <button
           type="button"
@@ -263,30 +273,27 @@ export function CalendarConnectorSettings({
           }}
         >
           <Plus size={13} />
-          添加日程源
+          {t("pc.cal.add")}
         </button>
       </div>
 
-      <p className={styles.intro}>
-        可添加 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。默认不采集。请在「Loomi →
-        视野」核实并勾选日历，选择只在本机比对忙闲，或将详情交给所选模型整理。
-      </p>
+      <p className={styles.intro}>{t("pc.cal.intro")}</p>
 
       {showCalForm && (
         <form className={`lv2-thought-block ${styles.form}`} onSubmit={(e) => void handleSaveCalendar(e)}>
           <div className="lv2-form-grid">
             <label className="lv2-field">
-              <span>日程源名称</span>
+              <span>{t("pc.cal.fieldName")}</span>
               <input
                 className="lv2-input"
                 required
-                placeholder="例如：工作日历"
+                placeholder={t("pc.cal.fieldNamePlaceholder")}
                 value={calName}
                 onChange={(e) => setCalName(e.target.value)}
               />
             </label>
             <label className="lv2-field">
-              <span>接入方式</span>
+              <span>{t("pc.cal.fieldKind")}</span>
               <select
                 className="lv2-input"
                 value={calKind}
@@ -300,47 +307,52 @@ export function CalendarConnectorSettings({
                   setCalTestResult(null);
                 }}
               >
-                <option value="ics_url">.ics 订阅链接 (HTTPS)</option>
-                <option value="ics_file">本地 .ics 文件路径</option>
-                <option value="macos_calendar">macOS 系统「日历」应用（按账号分组选择）</option>
+                <option value="ics_url">{t("pc.cal.kindIcsUrl")}</option>
+                <option value="ics_file">{t("pc.cal.kindIcsFile")}</option>
+                <option value="macos_calendar">{t("pc.cal.kindMacos")}</option>
               </select>
             </label>
             <label className="lv2-field">
-              <span>日历归属</span>
+              <span>{t("pc.cal.fieldScope")}</span>
               <select
                 className="lv2-input"
                 value={calDomain}
                 onChange={(e) => setCalDomain(e.target.value === "personal" ? "personal" : "work")}
               >
-                <option value="work">工作日程</option>
-                <option value="personal">个人日程</option>
+                <option value="work">{t("pc.cal.scopeWork")}</option>
+                <option value="personal">{t("pc.cal.scopePersonal")}</option>
               </select>
             </label>
 
             {calKind === "macos_calendar" ? (
               <div className={`lv2-field full ${styles.macCalPickerBox}`}>
                 <label className="lv2-field">
-                  <span>选择系统日历（自动绑定唯一标识，重命名后仍保持关联）</span>
+                  <span>{t("pc.cal.macSelectLabel")}</span>
                   <div className={styles.inlineRow}>
                     <select
                       className={`lv2-input ${styles.macCalSelect}`}
-                      aria-label="选择系统日历"
+                      aria-label={t("pc.cal.macSelectAria")}
                       value={calIdentifier ?? ""}
                       disabled={macCalLoading || groupedMacCalendars.length === 0}
                       onChange={(e) => handleSelectMacCalendar(e.target.value)}
                     >
                       <option value="">
                         {macCalLoading
-                          ? "正在读取系统日历列表…"
+                          ? t("pc.cal.macLoading")
                           : groupedMacCalendars.length > 0
-                            ? "请选择一个系统日历"
-                            : "暂未读取到可选日历"}
+                            ? t("pc.cal.macPlaceholder")
+                            : t("pc.cal.macEmpty")}
                       </option>
                       {groupedMacCalendars.map(([sourceKey, group]) => (
                         <optgroup key={sourceKey} label={group.label}>
                           {group.items.map((item) => (
                             <option key={item.calendarIdentifier} value={item.calendarIdentifier}>
-                              {item.title}（{item.allowsContentModifications ? "可写" : "只读"}）
+                              {t("pc.cal.macOptionLabel", {
+                                title: item.title,
+                                access: item.allowsContentModifications
+                                  ? t("connector.calendar.writable")
+                                  : t("connector.calendar.readOnly"),
+                              })}
                             </option>
                           ))}
                         </optgroup>
@@ -353,44 +365,39 @@ export function CalendarConnectorSettings({
                       onClick={() => void loadMacCalendars()}
                     >
                       {macCalLoading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
-                      刷新列表
+                      {t("pc.cal.refreshList")}
                     </button>
                   </div>
                 </label>
 
                 {macCalList?.permissionDenied && (
                   <div className="lv2-callout danger" role="status">
-                    <span>
-                      尚未获得 macOS「日历」读取权限。请前往「系统设置 → 隐私与安全性 → 日历」允许 Veloom
-                      访问，然后点击「刷新列表」。
-                    </span>
+                    <span>{t("pc.cal.permissionDenied")}</span>
                     <button
                       type="button"
                       className="lv2-btn sm"
                       onClick={() => void getVeloomClient().computerUse.openPermissionSettings("calendars")}
                     >
-                      打开系统日历隐私设置
+                      {t("pc.cal.openPermissionSettings")}
                     </button>
                   </div>
                 )}
                 {macCalList?.unsupportedPlatform && (
-                  <p className={styles.hint}>
-                    当前系统不是 macOS，无法直接读取 Apple 日历；请改用 .ics 订阅链接或本地 .ics 文件。
-                  </p>
+                  <p className={styles.hint}>{t("pc.cal.unsupportedPlatform")}</p>
                 )}
                 {macCalList &&
                   !macCalList.ok &&
                   !macCalList.permissionDenied &&
                   !macCalList.unsupportedPlatform && (
-                    <p className={styles.errorText}>{macCalList.error || "未能列出系统日历"}</p>
+                    <p className={styles.errorText}>{macCalList.error || t("pc.cal.listFailed")}</p>
                   )}
 
                 <label className="lv2-field">
-                  <span>系统日历名称（手填备用 / 兼容旧配置）</span>
+                  <span>{t("pc.cal.manualNameLabel")}</span>
                   <input
                     className="lv2-input"
                     required
-                    placeholder="与 macOS 日历中的名称完全一致"
+                    placeholder={t("pc.cal.manualNamePlaceholder")}
                     value={calLocation}
                     onChange={(e) => {
                       setCalLocation(e.target.value);
@@ -404,13 +411,18 @@ export function CalendarConnectorSettings({
                 </label>
                 {calIdentifier && (
                   <span className={styles.hint}>
-                    已绑定唯一标识（{calSourceTitle || "系统日历"} · {calAllowsWrite ? "可写" : "只读"}）
+                    {t("pc.cal.boundHint", {
+                      source: calSourceTitle || t("pc.cal.systemCalendar"),
+                      access: calAllowsWrite
+                        ? t("connector.calendar.writable")
+                        : t("connector.calendar.readOnly"),
+                    })}
                   </span>
                 )}
               </div>
             ) : (
               <label className="lv2-field full">
-                <span>{calKind === "ics_url" ? "ICS 订阅地址" : "本地 .ics 文件绝对路径"}</span>
+                <span>{calKind === "ics_url" ? t("pc.cal.icsUrlLabel") : t("pc.cal.icsFileLabel")}</span>
                 <div className={styles.inlineRow}>
                   <input
                     className="lv2-input"
@@ -433,7 +445,7 @@ export function CalendarConnectorSettings({
                       onClick={() => void handlePickCalendarIcsFile()}
                     >
                       <FolderOpen size={13} />
-                      选择文件
+                      {t("pc.cal.pickFile")}
                     </button>
                   )}
                 </div>
@@ -446,14 +458,12 @@ export function CalendarConnectorSettings({
               {calTestResult.ok ? (
                 <span>
                   <CheckCircle2 size={13} className={styles.statusIcon} />
-                  日程源读取正常（近期窗口共解析到 {calTestResult.eventCount ?? 0} 条日程
-                  {calTestResult.sampleTitles?.length
-                    ? `，例如：${calTestResult.sampleTitles.join("、")}`
-                    : ""}
-                  {calTestResult.migratedCalendarIdentifier ? "；已自动关联日历唯一标识" : ""}）
+                  {t("pc.cal.testPassed", { detail: calTestPassedDetail })}
                 </span>
               ) : (
-                <span>读取失败：{calTestResult.error || "请核对订阅地址、文件路径或系统日历名称"}</span>
+                <span>
+                  {t("pc.cal.testFailed", { error: calTestResult.error || t("pc.cal.testFailedDefault") })}
+                </span>
               )}
             </div>
           )}
@@ -466,7 +476,7 @@ export function CalendarConnectorSettings({
               onClick={() => void handleTestCalendar()}
             >
               <Wifi size={13} />
-              {testingCal ? "测试中…" : "测试读取"}
+              {testingCal ? t("pc.common.testing") : t("pc.cal.testRead")}
             </button>
             <div className="lv2-action-group">
               <button
@@ -477,14 +487,18 @@ export function CalendarConnectorSettings({
                   setShowCalForm(false);
                 }}
               >
-                取消
+                {t("common.cancel")}
               </button>
               <button
                 type="submit"
                 className="lv2-btn sm primary"
                 disabled={savingCal || !calName.trim() || (!calLocation.trim() && !calIdentifier)}
               >
-                {savingCal ? "保存中…" : editingCalId ? "保存修改" : "保存日程源"}
+                {savingCal
+                  ? t("pc.common.saving")
+                  : editingCalId
+                    ? t("pc.common.saveChanges")
+                    : t("pc.cal.saveFeed")}
               </button>
             </div>
           </div>
@@ -499,39 +513,45 @@ export function CalendarConnectorSettings({
                 <div className="lv2-chip-row">
                   <strong>{feed.name}</strong>
                   <span className={`lv2-badge ${feed.domainScope === "personal" ? "tone-blue" : ""}`}>
-                    {feed.domainScope === "personal" ? "个人" : "工作"}
+                    {feed.domainScope === "personal" ? t("common.personal") : t("common.work")}
                   </span>
                   <span className="lv2-badge">
                     {feed.sourceKind === "ics_url"
-                      ? "ICS 订阅"
+                      ? t("pc.cal.badgeIcsUrl")
                       : feed.sourceKind === "ics_file"
-                        ? "本地 ICS"
+                        ? t("pc.cal.badgeIcsFile")
                         : feed.sourceTitle
-                          ? `系统日历 · ${feed.sourceTitle}`
-                          : "系统日历"}
+                          ? t("pc.cal.badgeMacSource", { source: feed.sourceTitle })
+                          : t("pc.cal.systemCalendar")}
                   </span>
                   {feed.sourceKind === "macos_calendar" && typeof feed.allowsWrite === "boolean" && (
-                    <span className="lv2-badge">{feed.allowsWrite ? "可写" : "只读"}</span>
+                    <span className="lv2-badge">
+                      {feed.allowsWrite ? t("connector.calendar.writable") : t("connector.calendar.readOnly")}
+                    </span>
                   )}
-                  {feed.calendarIdentifier && <span className="lv2-badge">已绑定唯一标识</span>}
-                  <span className="lv2-badge">{feed.enabled ? "已启用" : "已停用"}</span>
+                  {feed.calendarIdentifier && (
+                    <span className="lv2-badge">{t("connector.calendar.boundId")}</span>
+                  )}
+                  <span className="lv2-badge">
+                    {feed.enabled ? t("common.enabled") : t("common.disabled")}
+                  </span>
                 </div>
                 <div className="lv2-action-group">
                   <button type="button" className="lv2-btn sm" onClick={() => startEditCalendar(feed)}>
-                    编辑
+                    {t("pc.common.edit")}
                   </button>
                   <button
                     type="button"
                     className="lv2-btn sm"
                     onClick={() => void handleToggleCalendar(feed)}
                   >
-                    {feed.enabled ? "停用" : "启用"}
+                    {feed.enabled ? t("pc.common.disable") : t("pc.common.enable")}
                   </button>
                   <button
                     type="button"
                     className="lv2-btn sm danger"
-                    data-tooltip={`删除日程源 ${feed.name}`}
-                    aria-label={`删除日程源 ${feed.name}`}
+                    data-tooltip={t("pc.cal.deleteAria", { name: feed.name })}
+                    aria-label={t("pc.cal.deleteAria", { name: feed.name })}
                     onClick={() => void handleDeleteCalendar(feed.id)}
                   >
                     <Trash2 size={12} />

@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { PromptAttachment, StreamEvent } from "../../packages/shared/src/Types.js";
 import type { MatterTurnTarget } from "../../packages/shared/src/MatterAttachment.js";
+import { setActiveLocale } from "../../packages/shared/src/I18n.js";
 
 // Exercise the real host callback without mounting its editor or the plugin stylesheet.
 const css = registerHooks({
@@ -20,11 +21,13 @@ const css = registerHooks({
     return next(specifier, context);
   },
 });
-const [{ useAppState }, { AppRightPaneHost }, { ChatWelcomeHero }] = await Promise.all([
-  import("../../packages/ui/src/app/UseAppState.js"),
-  import("../../packages/ui/src/app/AppRightPaneHost.js"),
-  import("../../packages/ui/src/components/ChatWelcomeHero.js"),
-]).finally(() => css.deregister());
+const [{ useAppState }, { AppRightPaneHost }, { ChatWelcomeHero }, { DEFAULT_PREFERENCES }] =
+  await Promise.all([
+    import("../../packages/ui/src/app/UseAppState.js"),
+    import("../../packages/ui/src/app/AppRightPaneHost.js"),
+    import("../../packages/ui/src/components/ChatWelcomeHero.js"),
+    import("../../packages/ui/src/app/AppTypes.js"),
+  ]).finally(() => css.deregister());
 
 const doc = {
   id: "x",
@@ -42,7 +45,8 @@ const noop = () => {};
 const empty = async () => [];
 
 async function mount(t: TestContext) {
-  const storage = new Map<string, string>();
+  const storage = new Map<string, string>([["veloom:locale", "zh-CN"]]);
+  setActiveLocale("zh-CN");
   const sent: { id: string; text: string; attachments?: PromptAttachment[] }[] = [];
   const handlers = new Set<(event: StreamEvent) => void>();
   const session = (id: string, projectId: string) => ({
@@ -58,7 +62,10 @@ async function mount(t: TestContext) {
     providers: { list: empty },
     schedules: { list: empty },
     files: { listDrafts: empty },
-    settings: { getPreferences: async () => null, setThemeSource: async () => null },
+    settings: {
+      getPreferences: async () => ({ ...DEFAULT_PREFERENCES, locale: "zh-CN" }),
+      setThemeSource: async () => null,
+    },
     projects: {
       list: async () => [
         { id: "p", path: "/sample" },
@@ -126,6 +133,7 @@ async function mount(t: TestContext) {
   } as unknown as HTMLElement);
   t.after(async () => {
     await act(async () => root.unmount());
+    setActiveLocale("zh-CN");
     for (const key of Object.keys(globals)) {
       if (before[key]) Object.defineProperty(globalThis, key, before[key]);
       else Reflect.deleteProperty(globalThis, key);

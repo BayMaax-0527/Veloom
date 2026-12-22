@@ -1,4 +1,5 @@
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -38,6 +39,7 @@ function current(state: CoreState, aside: BriefAside, item: BriefItem) {
 }
 
 export function BriefAsideLine(props: Props) {
+  const { t } = useT();
   const { aside, item, state } = props;
   const doc = current(state, aside, item);
   if (!doc) return null;
@@ -55,11 +57,7 @@ export function BriefAsideLine(props: Props) {
     )
       return null;
     const when = formatLocaleDateTime(new Date(aside.start), { month: "long", day: "numeric" });
-    return (
-      <small className="lb-aside">
-        {when}已报名的公开培训涵盖「{aside.topic}」，或许能帮你解决这个问题。
-      </small>
-    );
+    return <small className="lb-aside">{t("cm.aside.trainingHint", { when, topic: aside.topic })}</small>;
   }
   if (!doc.unknowns.some((note) => note.trim() === aside.text)) return null;
   return <OptionalAnswer {...props} doc={doc} question={aside.text} />;
@@ -75,6 +73,7 @@ function OptionalAnswer({
   refresh,
   dismiss,
 }: Props & { doc: CoreDocument; question: string }) {
+  const { t } = useT();
   const [answering, setAnswering] = useState(false);
   const answer = useLearning({
     doc,
@@ -88,7 +87,7 @@ function OptionalAnswer({
         latest.brief?.aside?.kind !== "question" ||
         latest.brief.aside.text !== question
       )
-        throw new Error("相关内容已变化，这条补充没有写入。");
+        throw new Error(t("cm.aside.contentChanged"));
     },
     onCommitted() {
       dismiss();
@@ -103,23 +102,28 @@ function OptionalAnswer({
     >
       <Dialog.Trigger asChild>
         <button className="lb-aside vl-modal-text-btn" type="button" disabled={busy}>
-          可选补充 · {question}
+          {t("cm.aside.optionalPrefix", { question })}
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="vl-dialog-overlay lb-supplement-shade" />
         <Dialog.Content className="vl-dialog-content lc lc-modal lb-supplement">
           <div className="lc-bar lc-modal-head">
-            <Dialog.Title className="vl-dialog-title">补充说明</Dialog.Title>
+            <Dialog.Title className="vl-dialog-title">{t("cm.aside.dialogTitle")}</Dialog.Title>
             <Dialog.Close asChild>
-              <button type="button" className="vl-settings-close" aria-label="关闭" disabled={answer.working}>
+              <button
+                type="button"
+                className="vl-settings-close"
+                aria-label={t("common.close")}
+                disabled={answer.working}
+              >
                 <X size={16} />
               </button>
             </Dialog.Close>
           </div>
           <Dialog.Description className="vl-dialog-desc">{question}</Dialog.Description>
           <textarea
-            aria-label="补充说明"
+            aria-label={t("cm.aside.dialogTitle")}
             rows={3}
             maxLength={240}
             value={answer.text}
@@ -128,14 +132,14 @@ function OptionalAnswer({
           />
           {answer.error && <p className="lc-alert">{answer.error}</p>}
           <div className="lc-bar">
-            <small>只补充这件事，不回答也不影响后续工作。</small>
+            <small>{t("cm.aside.optionalFootnote")}</small>
             <button
               className="vl-modal-pill-btn is-primary lc-primary"
               type="button"
               disabled={answer.blocked || !answer.text.trim()}
               onClick={() => void answer.submit()}
             >
-              记录补充
+              {t("cm.aside.submitBtn")}
             </button>
           </div>
         </Dialog.Content>

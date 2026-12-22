@@ -1,9 +1,11 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { useCallback } from "react";
 import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
 import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 
 function stemOf(name: string): string {
-  return name.replace(/\.[^.]+$/, "") || "文档";
+  return name.replace(/\.[^.]+$/, "") || translate("cc.common.document");
 }
 
 function parentDirOf(relPath: string): string {
@@ -29,7 +31,7 @@ export async function convertMarkdownFileToOffice(
     markdown: content,
   });
   if (!res.ok || !res.path || !res.relativePath) {
-    throw new Error(res.error || `生成 ${format.toUpperCase()} 失败`);
+    throw new Error(res.error || translate("cc.office.generateFailed", { format: format.toUpperCase() }));
   }
   return { path: res.path, relativePath: res.relativePath };
 }
@@ -62,33 +64,36 @@ export function useSpaceOfficeHandlers(params: {
   clearSelection: () => void;
   onOpenFullChat?: (promptText: string, filePath?: string, extraFilePaths?: string[]) => void;
 }) {
+  const { t } = useT();
   const { project, selectedFileEntries, refreshFiles, setStatusMessage, clearSelection, onOpenFullChat } =
     params;
 
   const handleBatchOfficeAction = useCallback(
     (action: BatchOfficeActionKind) => {
       if (!launchBatchOfficeAnalysis({ selectedEntries: selectedFileEntries, action, onOpenFullChat })) {
-        setStatusMessage("请先勾选要分析的文档");
+        setStatusMessage(t("cc.office.selectDocsFirst"));
         return;
       }
       clearSelection();
     },
-    [selectedFileEntries, onOpenFullChat, setStatusMessage, clearSelection]
+    [selectedFileEntries, onOpenFullChat, setStatusMessage, clearSelection, t]
   );
 
   const handleConvertEntryToOffice = useCallback(
     async (entry: FileEntry, format: "docx" | "pptx") => {
       if (!project) return;
-      setStatusMessage(`正在生成 ${format.toUpperCase()} 文档…`);
+      setStatusMessage(t("cc.office.generating", { format: format.toUpperCase() }));
       try {
         const res = await convertMarkdownFileToOffice(project, entry, format);
         await refreshFiles();
-        setStatusMessage(`已生成 ${res.relativePath}`);
+        setStatusMessage(t("cc.office.generated", { path: res.relativePath }));
       } catch (err) {
-        setStatusMessage(`生成失败：${err instanceof Error ? err.message : String(err)}`);
+        setStatusMessage(
+          t("cc.office.generateError", { error: err instanceof Error ? err.message : String(err) })
+        );
       }
     },
-    [project, refreshFiles, setStatusMessage]
+    [project, refreshFiles, setStatusMessage, t]
   );
 
   return {

@@ -13,6 +13,7 @@ import {
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { DeliveryReceipt } from "../../../shared/src/LoomDelivery.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { DatePickerPopover } from "./DatePickerPopover.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 import { currentImpacts } from "./CoreDeliveryImpact.js";
@@ -50,27 +51,30 @@ interface Props {
 }
 
 function SchedulePoint({
-  label,
+  kind,
   value,
   change,
 }: {
-  label: string;
+  kind: "start" | "end";
   value: string;
   change: (value: string) => void;
 }) {
+  const { t } = useT();
   const [date, time] = value.split("T");
+  const timeLabel = kind === "start" ? t("dr.sched.startTime") : t("dr.sched.endTime");
+  const dateLabel = kind === "start" ? t("dr.sched.startDate") : t("dr.sched.endDate");
   return (
-    <div role="group" aria-label={label + "时间"}>
-      <small>{label}时间</small>
+    <div role="group" aria-label={timeLabel}>
+      <small>{timeLabel}</small>
       <div className="lc-row">
         <DatePickerPopover
           required
-          ariaLabel={label + "日期"}
+          ariaLabel={dateLabel}
           value={date}
           onChange={(next) => change(next + "T" + time)}
         />
         <TimePickerPopover
-          ariaLabel={label + "时间"}
+          ariaLabel={timeLabel}
           value={time}
           onChange={(next) => change(date + "T" + next)}
         />
@@ -88,11 +92,12 @@ export function Timing({
   update: (schedule: Schedule | null) => void;
   reviews: ReviewMaterial[];
 }) {
+  const { t } = useT();
   const eligible = canSchedulePending(reviews);
   return (
     <div className="lc-delivery-time">
       <div className="lc-bar">
-        <b>{value ? "指定执行时段" : "签发后立即执行"}</b>
+        <b>{value ? t("dr.timing.scheduled") : t("dr.timing.immediate")}</b>
         <button
           type="button"
           className="vl-modal-pill-btn"
@@ -101,17 +106,17 @@ export function Timing({
           onClick={() => update(value ? null : defaultSchedule(Date.now()))}
         >
           <CalendarClock size={14} />
-          {value ? "改为立即执行" : "指定时段"}
+          {value ? t("dr.timing.switchImmediate") : t("dr.timing.setWindow")}
         </button>
       </div>
       {value && (
         <div className="lc-delivery-fields">
           <SchedulePoint
-            label="开始"
+            kind="start"
             value={value.start}
             change={(start) => update({ ...value, ...defaultSchedule(Date.now(), start) })}
           />
-          <SchedulePoint label="截止" value={value.end} change={(end) => update({ ...value, end })} />
+          <SchedulePoint kind="end" value={value.end} change={(end) => update({ ...value, end })} />
         </div>
       )}
       {value && (eligible || value.onlyIfPending) && (
@@ -123,7 +128,8 @@ export function Timing({
               onChange={(e) => update({ ...value, onlyIfPending: e.target.checked ? true : undefined })}
             />
             <span>
-              届时仍未交才发送<small>已交、无法核实或超过时段均不发送。</small>
+              {t("dr.timing.onlyIfPending")}
+              <small>{t("dr.timing.onlyIfPendingHint")}</small>
             </span>
           </label>
           {value.onlyIfPending &&
@@ -135,14 +141,14 @@ export function Timing({
               ))
             ) : (
               <div className="lc-alert" role="alert">
-                部分对象或待交内容已变化，请重新审阅。
+                {t("dr.timing.pendingChanged")}
               </div>
             ))}
         </>
       )}
       <small>
-        {value ? "限未来 24 小时内，按本地时间。请在时段内保持 Veloom 运行。" : "授权有效期 10 分钟。"}
-        仅在对象、内容和依据复核通过后执行一次，提交前可撤回。
+        {value ? t("dr.timing.windowHint") : t("dr.timing.ttlHint")}
+        {t("dr.timing.onceHint")}
       </small>
     </div>
   );
@@ -163,6 +169,7 @@ function Choices({
   disabled: boolean;
   prepare: (items: CoreProposal[]) => void;
 }) {
+  const { t } = useT();
   const single = items.length === 1;
   return (
     <div className={single ? "lc-delivery-single" : ""}>
@@ -183,11 +190,17 @@ function Choices({
               <span>
                 <b>{p.title}</b>
                 <small>
-                  {pluginChannel ? "发送至通道" : p.kind === "draft" ? "回复至" : "修改"} ·{" "}
-                  <bdi dir="ltr">{targetLabel(p)}</bdi>
+                  {pluginChannel
+                    ? t("dr.choice.sendChannel")
+                    : p.kind === "draft"
+                      ? t("dr.choice.replyTo")
+                      : t("dr.editAction")}{" "}
+                  · <bdi dir="ltr">{targetLabel(p)}</bdi>
                 </small>
               </span>
-              {p.risk && <AlertTriangle size={15} className="lc-warn" aria-label="可能含敏感信息" />}
+              {p.risk && (
+                <AlertTriangle size={15} className="lc-warn" aria-label={t("dr.sensitivePossible")} />
+              )}
             </>
           );
           return single ? (
@@ -211,7 +224,9 @@ function Choices({
       <div className="lc-bar">
         {!single && (
           <small>
-            {items.length > deliveryLimit ? "每次最多选择 " + deliveryLimit + " 项" : "可选多项，一起审阅"}
+            {items.length > deliveryLimit
+              ? t("dr.choice.maxSelect", { count: deliveryLimit })
+              : t("dr.choice.multiSelectHint")}
           </small>
         )}
         <button
@@ -222,13 +237,13 @@ function Choices({
         >
           {single
             ? isPluginChannelProposal(doc, items[0])
-              ? "审阅发送"
+              ? t("dr.choice.reviewSend")
               : items[0].kind === "draft"
-                ? "审阅回复"
-                : "审阅修改"
+                ? t("dr.choice.reviewReply")
+                : t("dr.choice.reviewModify")
             : selected.length
-              ? "审阅所选 " + selected.length + " 项"
-              : "审阅所选"}
+              ? t("dr.choice.reviewSelectedCount", { count: selected.length })
+              : t("dr.choice.reviewSelected")}
         </button>
       </div>
     </div>
@@ -236,6 +251,7 @@ function Choices({
 }
 
 function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, companionIds, activeId }: Props) {
+  const { t } = useT();
   const [reviewing, setReviewing] = useState(false);
   const [together, setTogether] = useState(false);
   // A verified preview may already have left the task list. Keep its receipt
@@ -349,12 +365,12 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
     const timer = window.setTimeout(
       () => {
         setReviews([]);
-        setIssues(["审阅已过期，请重新核对。"]);
+        setIssues([t("dr.err.reviewExpired")]);
       },
       Math.max(0, expires - Date.now())
     );
     return () => window.clearTimeout(timer);
-  }, [open, expires]);
+  }, [open, expires, t]);
   useEffect(() => {
     if (!focus.current || phase !== "idle") return;
     focus.current = false;
@@ -409,7 +425,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
     if (!alive.current) return;
     void refresh();
     void onRefresh().catch(() => {
-      if (alive.current) setNote("事项更新未完成，请刷新记录，不要重复提交。");
+      if (alive.current) setNote(t("dr.err.refreshIncomplete"));
     });
   }
 
@@ -419,7 +435,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
     try {
       deliveryWindow(schedule, now);
     } catch (e) {
-      setTimeError(formatIpcError(e, "请核对执行时段。"));
+      setTimeError(formatIpcError(e, t("dr.err.checkWindow")));
       return;
     }
     locked.current = true;
@@ -434,7 +450,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       merge(result.receipts);
       setIssues(result.errors);
     } catch (e) {
-      if (alive.current) setIssues([formatIpcError(e, "未取得签发回执，请核对执行记录，不要重复提交。")]);
+      if (alive.current) setIssues([formatIpcError(e, t("dr.err.noReceipt"))]);
     } finally {
       locked.current = false;
       if (alive.current) {
@@ -456,12 +472,12 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       const row = revoke ? await core.deliveryRevoke(r.ticket) : await core.deliveryVerify(r.ticket);
       if (!alive.current) return;
       if (row.ticket !== r.ticket || !relevant(row) || row.item.proposal !== r.item.proposal)
-        throw new Error("回执与当前事项不符，请刷新记录。");
+        throw new Error(t("dr.err.receiptMismatch"));
       merge([row]);
-      if (revoke && row.status === "attempting") setNote("已开始提交，无法撤回，请核对执行记录。");
+      if (revoke && row.status === "attempting") setNote(t("dr.err.alreadyAttempting"));
     } catch (e) {
       if (alive.current)
-        setNote(formatIpcError(e, revoke ? "未确认撤回，请刷新记录。" : "暂时无法核实，请查看原位置。"));
+        setNote(formatIpcError(e, revoke ? t("dr.err.revokeUnconfirmed") : t("dr.err.verifyUnavailable")));
     } finally {
       pending.current.delete(r.ticket);
       if (alive.current) {
@@ -493,11 +509,6 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
   )
     return null;
   const one = reviews.length === 1;
-  const submitLabel = one
-    ? reviews[0].view.kind === "draft"
-      ? "发送"
-      : "修改"
-    : "签发 " + reviews.length + " 项";
   const backButton = (
     <button
       type="button"
@@ -510,35 +521,39 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       }}
     >
       <ChevronLeft size={14} aria-hidden="true" />
-      返回选择
+      {t("dr.review.backToSelect")}
     </button>
   );
   const refreshButton = (
     <button
       className="lc-icon"
       type="button"
-      aria-label="刷新执行记录"
-      title="刷新执行记录"
+      aria-label={t("dr.review.refreshHistory")}
+      title={t("dr.review.refreshHistory")}
       onClick={() => refresh()}
     >
       <RefreshCw size={15} />
     </button>
   );
   const content = (
-    <section className="lc-delivery" aria-label="审阅与签发">
+    <section className="lc-delivery" aria-label={t("dr.review.title")}>
       {!proposalIds && (
         <div className="lc-bar lc-delivery-heading">
           <h3 tabIndex={-1} ref={title}>
-            {open ? "签发前核对" : available.length ? "审阅与签发" : "执行记录"}
+            {open
+              ? t("dr.review.checkBeforeIssue")
+              : available.length
+                ? t("dr.review.title")
+                : t("dr.review.history")}
           </h3>
           {open ? backButton : records.length > 0 && refreshButton}
         </div>
       )}
       {readError && (
         <div role="alert" className="lc-alert">
-          <span>无法核实最新回执，请先刷新记录，避免重复提交。</span>
+          <span>{t("dr.review.readError")}</span>
           <button type="button" className="vl-modal-pill-btn" onClick={() => refresh()}>
-            刷新记录
+            {t("dr.review.refreshRecords")}
           </button>
         </div>
       )}
@@ -553,11 +568,13 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
         </div>
       )}
       {phase !== "idle" && (
-        <small role="status">{phase === "review" ? "正在核对预览与对象…" : "正在等待签发结果…"}</small>
+        <small role="status">
+          {phase === "review" ? t("dr.review.phaseReview") : t("dr.review.phaseIssue")}
+        </small>
       )}
       {phase === "idle" && !open && !!others.length && !!own.length && (
         <div className="vl-capsule-seg">
-          <div className="vl-capsule-seg-track" role="group" aria-label="审阅范围">
+          <div className="vl-capsule-seg-track" role="group" aria-label={t("dr.review.scopeAria")}>
             <button
               className="vl-capsule-seg-btn"
               type="button"
@@ -567,7 +584,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
                 setSelected((ids) => ids.filter((id) => own.some((p) => p.id === id)));
               }}
             >
-              本待办
+              {t("dr.review.thisTodo")}
             </button>
             <button
               className="vl-capsule-seg-btn"
@@ -575,7 +592,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
               aria-pressed={combined}
               onClick={() => setTogether(true)}
             >
-              一并审阅 · {own.length + others.length} 项
+              {t("dr.review.reviewTogether", { count: own.length + others.length })}
             </button>
           </div>
         </div>
@@ -590,7 +607,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
             toggle={toggle}
             prepare={prepare}
           />
-          {disabled && <small>请先结束编辑或等待更新完成。</small>}
+          {disabled && <small>{t("dr.review.waitEdit")}</small>}
         </>
       )}
       {open && (
@@ -598,13 +615,21 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
           {proposalIds ? (
             <div className="lc-bar lc-delivery-meta">
               <small>
-                v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认
+                {t("dr.review.metaLine", {
+                  revision: doc.revision,
+                  count: reviews.length,
+                  time: time(new Date(expires).toISOString()),
+                })}
               </small>
               {backButton}
             </div>
           ) : (
             <small className="lc-delivery-meta-line">
-              v{doc.revision} · {reviews.length} 项 · 请在 {time(new Date(expires).toISOString())} 前确认
+              {t("dr.review.metaLine", {
+                revision: doc.revision,
+                count: reviews.length,
+                time: time(new Date(expires).toISOString()),
+              })}
             </small>
           )}
           {reviews.map((entry) => (
@@ -624,7 +649,7 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
             </div>
           )}
           <div className="lc-bar lc-delivery-submit">
-            <small>下一步将在系统窗口中确认{one ? "。" : "，逐项记录结果。"}</small>
+            <small>{one ? t("dr.review.nextConfirmOne") : t("dr.review.nextConfirmMany")}</small>
             <button
               className="vl-modal-pill-btn is-primary lc-primary"
               type="button"
@@ -632,9 +657,20 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
               disabled={!!schedule?.onlyIfPending && !canSchedulePending(reviews)}
             >
               {schedule?.onlyIfPending
-                ? "按条件授权" + (one ? "发送" : " " + reviews.length + " 项")
-                : (schedule ? "授权稍后" : "确认") + submitLabel}
-              …
+                ? one
+                  ? t("dr.submit.condSend")
+                  : t("dr.submit.condMany", { count: reviews.length })
+                : schedule
+                  ? one
+                    ? reviews[0].view.kind === "draft"
+                      ? t("dr.submit.schedSend")
+                      : t("dr.submit.schedEdit")
+                    : t("dr.submit.schedMany", { count: reviews.length })
+                  : one
+                    ? reviews[0].view.kind === "draft"
+                      ? t("dr.submit.confirmSend")
+                      : t("dr.submit.confirmEdit")
+                    : t("dr.submit.confirmMany", { count: reviews.length })}
             </button>
           </div>
         </>
@@ -646,11 +682,11 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       )}
       {records.length > 0 && (
         <div className="lc-delivery-history" aria-live="polite">
-          {(available.length > 0 || open) && <h4>执行记录</h4>}
+          {(available.length > 0 || open) && <h4>{t("dr.review.history")}</h4>}
           {records.filter(visible).map(line)}
           {history.length > 0 && (
             <details>
-              <summary>更早的执行记录 · {history.length}</summary>
+              <summary>{t("dr.review.earlierHistory", { count: history.length })}</summary>
               {history.map(line)}
             </details>
           )}
@@ -661,12 +697,12 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
   if (!proposalIds) return content;
   const needsReview = readError || records.some(needsAttention);
   const label = readError
-    ? "回执待核对"
+    ? t("dr.review.receiptNeedsCheck")
     : needsReview
-      ? "核对执行记录"
+      ? t("dr.review.checkHistory")
       : available.length
-        ? "审阅与签发"
-        : "执行记录";
+        ? t("dr.review.title")
+        : t("dr.review.history");
   const writing = phase !== "idle" || !!action.length;
   const selectedPreview = activeId && available.find((p) => p.id === activeId);
   const untouched =
@@ -688,7 +724,9 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
       }}
     >
       {untouched && selectedPreview && (
-        <small>{selectedPreview.kind === "draft" ? "尚未发送" : "尚未写入"}</small>
+        <small>
+          {selectedPreview.kind === "draft" ? t("dr.review.notSentYet") : t("dr.review.notWrittenYet")}
+        </small>
       )}
       <Dialog.Trigger asChild>
         <button type="button" className="vl-capsule-pill vl-capsule-neutral">
@@ -704,12 +742,17 @@ function Session({ doc, disabled, onRefresh, open: inspect, proposalIds, compani
         >
           <div className="lc-bar lc-modal-head">
             <Dialog.Title tabIndex={-1} ref={title} className="vl-dialog-title">
-              {open ? "签发前核对" : label}
+              {open ? t("dr.review.checkBeforeIssue") : label}
             </Dialog.Title>
             <div className="lc-modal-head-actions">
               {!open && records.length > 0 && refreshButton}
               <Dialog.Close asChild>
-                <button type="button" disabled={writing} aria-label="关闭" className="vl-settings-close">
+                <button
+                  type="button"
+                  disabled={writing}
+                  aria-label={t("common.close")}
+                  className="vl-settings-close"
+                >
                   <X size={16} />
                 </button>
               </Dialog.Close>

@@ -58,6 +58,7 @@ function RuleTagEditor({
   onChange: (next: string[]) => void;
   onReset?: () => void;
 }) {
+  const { t } = useT();
   const [draft, setDraft] = useState("");
 
   const addRule = () => {
@@ -73,7 +74,7 @@ function RuleTagEditor({
     <div className="vl-rule-editor">
       <div className="vl-rule-tags">
         {items.length === 0 ? (
-          <span className="vl-rule-empty">暂无规则</span>
+          <span className="vl-rule-empty">{t("sc.sec.noRules")}</span>
         ) : (
           items.map((rule) => (
             <span key={rule} className={`vl-rule-chip${tone === "danger" ? " is-danger" : ""}`}>
@@ -81,8 +82,8 @@ function RuleTagEditor({
               <button
                 type="button"
                 className="vl-rule-chip-rm"
-                data-tooltip={`移除规则 ${rule}`}
-                aria-label={`移除规则 ${rule}`}
+                data-tooltip={t("sc.sec.removeRule", { rule })}
+                aria-label={t("sc.sec.removeRule", { rule })}
                 disabled={disabled}
                 onClick={() => onChange(items.filter((x) => x !== rule))}
               >
@@ -115,7 +116,7 @@ function RuleTagEditor({
           onClick={addRule}
         >
           <Plus size={13} />
-          <span>添加</span>
+          <span>{t("sc.common.add")}</span>
         </button>
         {onReset && (
           <button
@@ -123,10 +124,10 @@ function RuleTagEditor({
             className="vl-modal-text-btn"
             disabled={disabled}
             onClick={onReset}
-            data-tooltip="恢复默认规则"
+            data-tooltip={t("sc.sec.resetDefaultsTooltip")}
           >
             <RotateCcw size={12} />
-            <span>恢复默认</span>
+            <span>{t("sc.sec.resetDefaults")}</span>
           </button>
         )}
       </div>
@@ -174,22 +175,22 @@ export function SettingsSecuritySection({
 
   async function handleAddTrustedDir() {
     if (!policy) return;
-    const picked = await window.veloom.settings.pickDirectory("选择允许 AI 只读访问的项目外信任目录");
+    const picked = await window.veloom.settings.pickDirectory(t("sc.sec.pickTrustedDir"));
     if (!picked) return;
     const current = policy.trustedExternalReadDirs ?? [];
     if (current.includes(picked)) {
-      onNotice("该目录已在信任列表中");
+      onNotice(t("sc.sec.trustedDirExists"));
       return;
     }
-    await updatePolicy({ trustedExternalReadDirs: [...current, picked] }, "已添加项目外只读信任目录");
+    await updatePolicy({ trustedExternalReadDirs: [...current, picked] }, t("sc.sec.trustedDirAdded"));
   }
 
   async function handleClearSessionApprovals() {
     const res = await window.veloom.settings.clearSessionApprovals();
     onNotice(
       res.clearedSessions > 0
-        ? `已清空 ${res.clearedSessions} 个活跃会话中记住的临时工具授权。`
-        : "当前没有需要清空的会话临时授权记录。"
+        ? t("sc.sec.clearedSessions", { count: res.clearedSessions })
+        : t("sc.sec.noSessionsToClear")
     );
   }
 
@@ -207,18 +208,18 @@ export function SettingsSecuritySection({
       <section className="vl-settings-section">
         <header>
           <h3>{t("settings.security.coreGroup")}</h3>
-          <p className="vl-settings-section-note">
-            在对话输入框的模型菜单中选择授权模式。下方安全限制适用于所有任务，切换档位不会解除禁令。
-          </p>
+          <p className="vl-settings-section-note">{t("sc.sec.coreNote")}</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">沿用原设置 · 自动批准范围</div>
+              <div className="vl-setting-label">{t("sc.sec.legacyAutoTitle")}</div>
               <p>
-                项目读取 {policy?.autoApproveProjectReads ? "允许" : "询问"} · 新建成果{" "}
-                {policy?.autoApproveProjectWrites ? "允许" : "询问"} · 可信外部读取{" "}
-                {policy?.autoApproveExternalMcpReads ? "允许" : "询问"}
+                {t("sc.sec.legacyAutoSummary", {
+                  reads: policy?.autoApproveProjectReads ? t("sc.sec.permAllow") : t("sc.sec.permAsk"),
+                  writes: policy?.autoApproveProjectWrites ? t("sc.sec.permAllow") : t("sc.sec.permAsk"),
+                  mcp: policy?.autoApproveExternalMcpReads ? t("sc.sec.permAllow") : t("sc.sec.permAsk"),
+                })}
               </p>
             </div>
             {policy &&
@@ -236,18 +237,18 @@ export function SettingsSecuritySection({
                         autoApproveProjectWrites: false,
                         autoApproveExternalMcpReads: false,
                       },
-                      "已撤销原设置的自动批准"
+                      t("sc.sec.revokedLegacyNotice")
                     )
                   }
                 >
-                  撤销自动批准
+                  {t("sc.sec.revokeLegacyBtn")}
                 </button>
               )}
           </div>
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.security.confirmShell")}</div>
-              <p>未命中白名单的命令弹窗核对；命中黑名单将直接拒绝</p>
+              <p>{t("sc.sec.confirmShellDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -263,7 +264,7 @@ export function SettingsSecuritySection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.security.rememberSession")}</div>
-              <p>同一对话中批准过的同类操作不再重复弹窗</p>
+              <p>{t("sc.sec.rememberSessionDesc")}</p>
             </div>
             <div className="vl-settings-inline-actions">
               <button
@@ -289,10 +290,7 @@ export function SettingsSecuritySection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.security.confirmMcpWrites")}</div>
-              <p>
-                开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。除已明确授权的持续委托外，Loomi
-                的外发草稿仍需你审阅并签发。
-              </p>
+              <p>{t("sc.sec.confirmMcpWritesDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -315,13 +313,11 @@ export function SettingsSecuritySection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">Shell 命令黑 / 白名单</span>
-                <span className="vl-disclosure-summary-sub">
-                  支持通配符 * 与串联命令逐段校验，黑名单优先级最高
-                </span>
+                <span className="vl-setting-label">{t("sc.sec.shellRulesTitle")}</span>
+                <span className="vl-disclosure-summary-sub">{t("sc.sec.shellRulesDesc")}</span>
               </div>
               <span className="pill-tag">
-                拦截 {denyCount} · 放行 {allowCount}
+                {t("sc.sec.shellRulesCount", { deny: denyCount, allow: allowCount })}
               </span>
               <ChevronRight size={14} />
             </summary>
@@ -329,30 +325,36 @@ export function SettingsSecuritySection({
               <div className="vl-settings-row vl-settings-row-col">
                 <div className="vl-setting-label vl-settings-inline-row">
                   <ShieldAlert size={14} />
-                  <span>永久拦截黑名单</span>
+                  <span>{t("sc.sec.shellDenyLabel")}</span>
                 </div>
                 <RuleTagEditor
                   items={policy?.shellDenyPatterns ?? []}
-                  placeholder="新增拦截规则，例如：curl * | sh 或 rm -rf *"
-                  ariaLabel="新增 Shell 拦截规则"
+                  placeholder={t("sc.sec.shellDenyPlaceholder")}
+                  ariaLabel={t("sc.sec.shellDenyAria")}
                   tone="danger"
                   disabled={!policy || saving}
                   onChange={(next) => void updatePolicy({ shellDenyPatterns: next })}
                   onReset={() =>
-                    void updatePolicy({ shellDenyPatterns: DEFAULT_SHELL_DENY }, "已恢复默认 Shell 黑名单")
+                    void updatePolicy(
+                      { shellDenyPatterns: DEFAULT_SHELL_DENY },
+                      t("sc.sec.shellDenyResetNotice")
+                    )
                   }
                 />
               </div>
               <div className="vl-settings-row vl-settings-row-col">
-                <div className="vl-setting-label">自动放行白名单</div>
+                <div className="vl-setting-label">{t("sc.sec.shellAllowLabel")}</div>
                 <RuleTagEditor
                   items={policy?.shellAllowPatterns ?? []}
-                  placeholder="新增自动放行命令，例如：npm test* 或 pytest*"
-                  ariaLabel="新增 Shell 自动放行规则"
+                  placeholder={t("sc.sec.shellAllowPlaceholder")}
+                  ariaLabel={t("sc.sec.shellAllowAria")}
                   disabled={!policy || saving}
                   onChange={(next) => void updatePolicy({ shellAllowPatterns: next })}
                   onReset={() =>
-                    void updatePolicy({ shellAllowPatterns: DEFAULT_SHELL_ALLOW }, "已恢复默认 Shell 白名单")
+                    void updatePolicy(
+                      { shellAllowPatterns: DEFAULT_SHELL_ALLOW },
+                      t("sc.sec.shellAllowResetNotice")
+                    )
                   }
                 />
               </div>
@@ -362,26 +364,24 @@ export function SettingsSecuritySection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">受保护敏感文件规则</span>
-                <span className="vl-disclosure-summary-sub">
-                  命中规则的密钥与凭据文件严禁自动读取或覆盖写入
-                </span>
+                <span className="vl-setting-label">{t("sc.sec.protectedFilesTitle")}</span>
+                <span className="vl-disclosure-summary-sub">{t("sc.sec.protectedFilesDesc")}</span>
               </div>
-              <span className="pill-tag">{protectedCount} 条规则</span>
+              <span className="pill-tag">{t("sc.sec.ruleCount", { count: protectedCount })}</span>
               <ChevronRight size={14} />
             </summary>
             <div className="vl-disclosure-body">
               <RuleTagEditor
                 items={policy?.protectedFilePatterns ?? []}
-                placeholder="例如：.env、*.pem、*token*"
-                ariaLabel="新增敏感文件保护规则"
+                placeholder={t("sc.sec.protectedFilesPlaceholder")}
+                ariaLabel={t("sc.sec.protectedFilesAria")}
                 tone="danger"
                 disabled={!policy || saving}
                 onChange={(next) => void updatePolicy({ protectedFilePatterns: next })}
                 onReset={() =>
                   void updatePolicy(
                     { protectedFilePatterns: DEFAULT_PROTECTED_FILES },
-                    "已恢复默认敏感文件保护列表"
+                    t("sc.sec.protectedFilesResetNotice")
                   )
                 }
               />
@@ -391,15 +391,15 @@ export function SettingsSecuritySection({
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">项目外只读信任目录</span>
-                <span className="vl-disclosure-summary-sub">允许在当前空间外只读参考指定目录，严禁写入</span>
+                <span className="vl-setting-label">{t("sc.sec.trustedDirsTitle")}</span>
+                <span className="vl-disclosure-summary-sub">{t("sc.sec.trustedDirsDesc")}</span>
               </div>
-              <span className="pill-tag">{trustedCount} 个目录</span>
+              <span className="pill-tag">{t("sc.sec.dirCount", { count: trustedCount })}</span>
               <ChevronRight size={14} />
             </summary>
             <div className="vl-disclosure-body vl-disclosure-stack">
               <div className="vl-settings-inline-spread">
-                <span className="vl-disclosure-summary-sub">添加桌面、下载或公共资料库供 AI 只读查阅</span>
+                <span className="vl-disclosure-summary-sub">{t("sc.sec.trustedDirsHint")}</span>
                 <button
                   type="button"
                   className="vl-modal-pill-btn"
@@ -407,7 +407,7 @@ export function SettingsSecuritySection({
                   onClick={() => void handleAddTrustedDir()}
                 >
                   <FolderPlus size={13} />
-                  <span>添加目录</span>
+                  <span>{t("sc.common.addDir")}</span>
                 </button>
               </div>
               {trustedCount > 0 ? (
@@ -418,8 +418,8 @@ export function SettingsSecuritySection({
                       <button
                         type="button"
                         className="icon-btn-sm"
-                        data-tooltip={`移除信任目录 ${dir}`}
-                        aria-label={`移除信任目录 ${dir}`}
+                        data-tooltip={t("sc.sec.removeTrustedDir", { dir })}
+                        aria-label={t("sc.sec.removeTrustedDir", { dir })}
                         disabled={saving}
                         onClick={() =>
                           void updatePolicy({
@@ -435,7 +435,7 @@ export function SettingsSecuritySection({
                   ))}
                 </div>
               ) : (
-                <span className="vl-rule-empty">暂未添加项目外信任目录</span>
+                <span className="vl-rule-empty">{t("sc.sec.trustedDirsEmpty")}</span>
               )}
             </div>
           </details>
@@ -443,13 +443,11 @@ export function SettingsSecuritySection({
           {onOpenLoomi && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">{loomiName} 外发保护与草稿边界</div>
-                <p>
-                  控制是否完全禁止 {loomiName} 外发消息和邮件，可在「{loomiName}」页面集中调整
-                </p>
+                <div className="vl-setting-label">{t("sc.sec.loomiOutboundTitle", { loomiName })}</div>
+                <p>{t("sc.sec.loomiOutboundDesc", { loomiName })}</p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenLoomi}>
-                <span>前往 {loomiName} 设置</span>
+                <span>{t("settings.notifications.openLoomi", { name: loomiName })}</span>
                 <ArrowUpRight size={12} />
               </button>
             </div>

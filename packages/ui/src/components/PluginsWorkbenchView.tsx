@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Compass, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type {
   MarketplaceCatalogResponse,
@@ -94,6 +95,7 @@ export function PluginsWorkbenchView({
   confirmDisableLoom,
   onRunPromptInChat,
 }: PluginsWorkbenchViewProps) {
+  const { t, locale } = useT();
   const [selectedSourceId, setSelectedSourceId] = useState<string>("all");
   const [marketSearch, setMarketSearch] = useState(resolvedCatalogQuery ?? "");
   const [skillSearch, setSkillSearch] = useState("");
@@ -344,9 +346,15 @@ export function PluginsWorkbenchView({
         const res = await window.veloom.speech.install();
         await refreshSpeechStatus();
         if (res.ok) {
-          showNotice("离线语音依赖已安装完成，请点击「前往语音设置」完成麦克风与引擎配置。");
-        } else if (res.error && !res.error.includes("取消")) {
-          showNotice(`安装离线语音包失败：${res.error}`, "error");
+          showNotice(t("pc.workbench.speechInstalled"));
+        } else if (
+          !res.canceled &&
+          res.error &&
+          !/cancel/i.test(res.error) &&
+          // i18n-allow-cjk: match backend Chinese cancellation error string
+          !res.error.includes("取消")
+        ) {
+          showNotice(t("pc.workbench.speechInstallFailed", { error: res.error }), "error");
         }
       });
       return;
@@ -355,7 +363,13 @@ export function PluginsWorkbenchView({
     await runAction("install:" + item.id, async () => {
       const res = await window.veloom.extensions.installMarketplaceItem(item);
       if (!res.ok) {
-        showNotice(`安装「${item.displayName}」失败：${res.error || "未知错误"}`, "error");
+        showNotice(
+          t("pc.workbench.installFailed", {
+            name: item.displayName,
+            error: res.error || t("pc.common.unknownError"),
+          }),
+          "error"
+        );
         return;
       }
       const nextKey = res.installedMcpId
@@ -388,10 +402,10 @@ export function PluginsWorkbenchView({
       }
       const nextHint =
         res.authProbe?.state === "needs_login"
-          ? `已安装「${item.displayName}」，请点击右上角「浏览器登录」在默认浏览器完成授权。`
+          ? t("pc.workbench.installedNeedsLogin", { name: item.displayName })
           : res.authProbe?.state === "needs_config"
-            ? `已安装「${item.displayName}」，请点击「配置」填写必要参数。`
-            : `已安装并启用「${item.displayName}」。`;
+            ? t("pc.workbench.installedNeedsConfig", { name: item.displayName })
+            : t("pc.workbench.installedReady", { name: item.displayName });
       showNotice(nextHint);
     });
   }
@@ -430,15 +444,15 @@ export function PluginsWorkbenchView({
       });
       if (!request.current()) return;
       if (!res.ok) {
-        showNotice(res.error || "无法打开登录授权流程，请尝试点击「配置」手动设置", "error");
+        showNotice(res.error || t("pc.workbench.loginOpenFailed"), "error");
         if (latestView.current === origin && entry.mcpServer) setConfigOpen(true);
       } else if (res.result) {
         request.publish(res.result);
         if (res.result.state === "ready") {
           await onReloadExtensions();
-          showNotice(`「${entry.displayName}」已完成授权并自动接续就绪。`);
+          showNotice(t("pc.workbench.loginReady", { name: entry.displayName }));
         } else {
-          showNotice(`已在系统默认浏览器发起「${entry.displayName}」登录授权，完成后将自动接续。`);
+          showNotice(t("pc.workbench.loginStarted", { name: entry.displayName }));
         }
       }
     } catch (err) {
@@ -452,7 +466,7 @@ export function PluginsWorkbenchView({
   async function handleUninstall(entry: InstalledPluginEntry) {
     const origin = latestView.current;
     if (entry.manifest?.bundled) {
-      showNotice("内置核心插件不支持卸载，可在菜单中停用。", "error");
+      showNotice(t("pc.workbench.bundledNoUninstall"), "error");
       return;
     }
     invalidateAuth(entry.key);
@@ -461,7 +475,7 @@ export function PluginsWorkbenchView({
     } else if (entry.manifest) {
       const res = await window.veloom.extensions.deletePlugin(entry.manifest.id);
       if (!res.ok) {
-        showNotice(res.error || "卸载失败", "error");
+        showNotice(res.error || t("pc.workbench.uninstallFailed"), "error");
         return;
       }
     } else if (entry.marketplaceItem) {
@@ -474,14 +488,14 @@ export function PluginsWorkbenchView({
         pluginId,
       });
       if (!res.ok) {
-        showNotice(res.error || "卸载失败", "error");
+        showNotice(res.error || t("pc.workbench.uninstallFailed"), "error");
         return;
       }
     }
     await onReloadExtensions();
     await onRefreshCatalog(false);
     if (mounted.current && latestView.current === origin) onSelectView(returnView.current);
-    showNotice(`已卸载「${entry.displayName}」。`);
+    showNotice(t("pc.workbench.uninstalled", { name: entry.displayName }));
   }
 
   async function handleToggleEnabled(entry: InstalledPluginEntry, nextEnabled: boolean) {
@@ -505,13 +519,17 @@ export function PluginsWorkbenchView({
         enabled: nextEnabled,
       });
       if (!res.ok) {
-        showNotice(res.error || "切换启停失败", "error");
+        showNotice(res.error || t("pc.workbench.toggleFailed"), "error");
         return;
       }
     }
     await onReloadExtensions();
     await onRefreshCatalog(false);
-    showNotice(nextEnabled ? `已启用「${entry.displayName}」。` : `已停用「${entry.displayName}」。`);
+    showNotice(
+      nextEnabled
+        ? t("pc.workbench.enabled", { name: entry.displayName })
+        : t("pc.workbench.disabled", { name: entry.displayName })
+    );
   }
 
   async function handleImportLocalPlugin() {
@@ -521,7 +539,9 @@ export function PluginsWorkbenchView({
       return;
     }
     await onReloadExtensions();
-    showNotice(res.kind === "skill-pack" ? "已自动封装并导入技能集群插件。" : "已导入本地插件。");
+    showNotice(
+      res.kind === "skill-pack" ? t("pc.workbench.importedSkillPack") : t("pc.workbench.importedLocalPlugin")
+    );
   }
 
   function handleMarketSearchChange(value: string) {
@@ -563,7 +583,7 @@ export function PluginsWorkbenchView({
     if (typeof window.veloom?.speech?.cancelInstall !== "function") return;
     await window.veloom.speech.cancelInstall();
     await refreshSpeechStatus();
-    showNotice("已取消离线语音包下载。");
+    showNotice(t("pc.workbench.speechInstallCanceled"));
   }
 
   async function handleUninstallSpeech() {
@@ -571,8 +591,8 @@ export function PluginsWorkbenchView({
     await runAction("install:runtime:speech", async () => {
       const res = await window.veloom.speech.uninstall();
       await refreshSpeechStatus();
-      if (res.ok) showNotice("已将离线语音包移入系统废纸篓。");
-      else showNotice(res.error || "卸载离线语音包失败", "error");
+      if (res.ok) showNotice(t("pc.workbench.speechUninstalled"));
+      else showNotice(res.error || t("pc.workbench.speechUninstallFailed"), "error");
     });
   }
 
@@ -582,10 +602,10 @@ export function PluginsWorkbenchView({
     }
   }
 
-  const allMarketSections = useMemo(
-    () => computeMarketSections(baseMarketItems, selectedSourceId, availableSources),
-    [baseMarketItems, selectedSourceId, availableSources]
-  );
+  const allMarketSections = useMemo(() => {
+    void locale;
+    return computeMarketSections(baseMarketItems, selectedSourceId, availableSources);
+  }, [baseMarketItems, selectedSourceId, availableSources, locale]);
 
   const activeFlatItems = useMemo(
     () =>
@@ -672,25 +692,28 @@ export function PluginsWorkbenchView({
 
   const returnLabel =
     returnView.current.kind === "installed"
-      ? `返回 ${getInstalledGroupLabel(returnView.current.groupId, providers)}`
+      ? t("pc.workbench.returnTo", {
+          label: getInstalledGroupLabel(returnView.current.groupId, providers),
+        })
       : returnView.current.kind === "marketplace" && returnView.current.category
         ? returnView.current.category
-        : "返回插件市场";
+        : t("pc.common.backToMarketplace");
 
   const pluginSubNavItems = useMemo<ViewFilterItem[]>(() => {
+    void locale;
     const installedGroups = buildInstalledPluginGroups(installedEntries, providers);
     const skillsCount = collectDirectorySkills(skills, installedEntries).all.length;
     return [
       {
         id: "marketplace",
-        label: "插件市场",
+        label: t("pc.nav.marketplace"),
         icon: Compass,
         active: activeView.kind === "marketplace",
         onSelect: () => onSelectView({ kind: "marketplace", category: null }),
       },
       {
         id: "skills",
-        label: "技能",
+        label: t("pc.nav.skills"),
         icon: Sparkles,
         count: skillsCount > 0 ? skillsCount : undefined,
         active: activeView.kind === "skills",
@@ -698,19 +721,25 @@ export function PluginsWorkbenchView({
       },
       ...installedGroups.map<ViewFilterItem>((group, index) => ({
         id: `installed:${group.id}`,
-        label: group.kind === "common" ? "通用" : group.label.replace(/\s*插件$/, ""),
+        label:
+          group.kind === "common"
+            ? t("pc.nav.commonShort")
+            : group.label.replace(/\s*(?:插件|Plugins?)$/i, ""),
         title: group.label,
         count: group.entries.length,
         active: activeView.kind === "installed" && activeView.groupId === group.id,
         warnDot: group.needsActionCount > 0,
-        warnTitle: `${group.label}：有 ${group.needsActionCount} 个插件需要登录或完成配置`,
+        warnTitle: t("pc.workbench.groupNeedsAction", {
+          label: group.label,
+          count: group.needsActionCount,
+        }),
         separatorBefore: index === 0,
         onSelect: () => onSelectView({ kind: "installed", groupId: group.id }),
       })),
     ];
-  }, [activeView, installedEntries, onSelectView, providers, skills]);
+  }, [activeView, installedEntries, onSelectView, providers, skills, locale, t]);
 
-  const pluginNavCapsule = <ViewFilterStrip ariaLabel="插件与技能导航" items={pluginSubNavItems} />;
+  const pluginNavCapsule = <ViewFilterStrip ariaLabel={t("pc.sidebar.navAria")} items={pluginSubNavItems} />;
 
   return (
     <div className="vl-plugins-workbench" ref={workbenchRef}>

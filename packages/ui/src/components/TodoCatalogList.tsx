@@ -15,6 +15,7 @@ import {
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared";
 import type { LoomActionItem, LoomDomainScope } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { currentSuggestions } from "./CoreOverview.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { CoreBriefStrip } from "./CoreBriefPanel.js";
@@ -83,8 +84,12 @@ function TodoChecklistMark() {
   );
 }
 
-const domains = { open: "全部", work: "工作", personal: "个人" };
-type DomainFilter = keyof typeof domains;
+const DOMAIN_KEYS = {
+  open: "lt.common.all",
+  work: "lt.common.work",
+  personal: "lt.common.personal",
+} as const;
+type DomainFilter = keyof typeof DOMAIN_KEYS;
 export type TodoListState = {
   sortMode: TodoSortMode;
   domain: DomainFilter;
@@ -144,6 +149,7 @@ export function TodoCatalogList({
   onDeleteTodo,
   onDelegateTodoToQuickAi,
 }: TodoCatalogListProps) {
+  const { t } = useT();
   const toast = useFloatingToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<TodoSortMode>(listState?.current?.sortMode ?? "default");
@@ -226,13 +232,13 @@ export function TodoCatalogList({
     try {
       await window.veloom.loom2.createManualTodo(input);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "创建待办失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.common.createTodoFailed"));
       return false;
     }
     try {
       await onRefresh();
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "刷新待办列表失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.todoList.refreshFailed"));
     }
     return true;
   };
@@ -242,11 +248,11 @@ export function TodoCatalogList({
     setBusyId(item.actionId);
     try {
       await onCompleteTodo(item);
-      toast.show(`已完成「${item.shortLabel || item.title}」`, {
+      toast.show(t("lt.todoList.completedToast", { title: item.shortLabel || item.title }), {
         tone: "success",
         durationMs: 5200,
         action: {
-          label: "撤销",
+          label: t("lt.todoList.undo"),
           onClick: () => {
             void (async () => {
               try {
@@ -256,14 +262,14 @@ export function TodoCatalogList({
                   await onRefresh();
                 }
               } catch (err) {
-                toast.error(err instanceof Error ? err.message : "撤销失败");
+                toast.error(err instanceof Error ? err.message : t("lt.todoList.undoFailed"));
               }
             })();
           },
         },
       });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "标记完成失败");
+      toast.error(err instanceof Error ? err.message : t("lt.todoList.completeFailed"));
     } finally {
       setBusyId(null);
     }
@@ -278,9 +284,9 @@ export function TodoCatalogList({
         await window.veloom.loom2.reopenAction(item.actionId);
         await onRefresh();
       }
-      toast.info(`已重新打开「${item.shortLabel || item.title}」`);
+      toast.info(t("lt.todoList.reopenedToast", { title: item.shortLabel || item.title }));
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "重新打开失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.todoList.reopenFailed"));
     } finally {
       setBusyId(null);
     }
@@ -297,9 +303,11 @@ export function TodoCatalogList({
         dueAt,
       });
       await onRefresh();
-      toast.info(dueAt ? `已设置截止日期 ${todoDueLabel(dueAt)}` : "已清除截止日期");
+      toast.info(
+        dueAt ? t("lt.todoList.dueSetToast", { due: todoDueLabel(dueAt) }) : t("lt.todoList.dueClearedToast")
+      );
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "更新截止日期失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.todoList.dueUpdateFailed"));
     } finally {
       setBusyId(null);
     }
@@ -310,9 +318,13 @@ export function TodoCatalogList({
     try {
       await window.veloom.loom2.snoozeAction(item.actionId, snoozedUntil);
       await onRefresh();
-      toast.info(snoozedUntil ? `已延后至 ${formatShortTime(snoozedUntil)}` : "已恢复到待处理列表");
+      toast.info(
+        snoozedUntil
+          ? t("lt.todoList.snoozedToast", { time: formatShortTime(snoozedUntil) })
+          : t("lt.todoList.unsnoozedToast")
+      );
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "更新延后状态失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.todoList.snoozeUpdateFailed"));
     } finally {
       setBusyId(null);
     }
@@ -322,9 +334,9 @@ export function TodoCatalogList({
     if (
       busyId ||
       !(await confirmAction({
-        title: "删除这条待办？",
+        title: t("lt.common.deleteTodoTitle"),
         description: target.title,
-        confirmLabel: "删除",
+        confirmLabel: t("lt.common.delete"),
         tone: "danger",
       }))
     )
@@ -333,7 +345,7 @@ export function TodoCatalogList({
     try {
       await onDeleteTodo(target);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "删除待办失败");
+      toast.error(err instanceof Error ? err.message : t("lt.todoList.deleteFailed"));
     } finally {
       setBusyId(null);
     }
@@ -345,9 +357,9 @@ export function TodoCatalogList({
     try {
       await window.veloom.loom2.dismissAction(GLOBAL_LOOM_ID, { actionId: item.actionId });
       await onRefresh();
-      toast.info(`已暂不处理「${item.shortLabel || item.title}」`);
+      toast.info(t("lt.todoList.dismissedToast", { title: item.shortLabel || item.title }));
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "操作失败");
+      toast.error(reason instanceof Error ? reason.message : t("lt.common.actionFailed"));
     } finally {
       setBusyId(null);
     }
@@ -357,11 +369,19 @@ export function TodoCatalogList({
     const items: FileMenuItem[] = [];
     if (isOpenStatus(item.status)) {
       items.push(
-        { label: "标记已完成", icon: <Check size={14} />, run: () => void handleRowComplete(item) },
-        { label: "暂不处理", icon: <X size={14} />, run: () => void handleRowDismiss(item) }
+        {
+          label: t("lt.todoList.markCompleted"),
+          icon: <Check size={14} />,
+          run: () => void handleRowComplete(item),
+        },
+        { label: t("lt.todoList.dismiss"), icon: <X size={14} />, run: () => void handleRowDismiss(item) }
       );
     } else if (item.status !== "dispatched") {
-      items.push({ label: "重新打开", icon: <RotateCcw size={14} />, run: () => void handleRowReopen(item) });
+      items.push({
+        label: t("lt.common.reopen"),
+        icon: <RotateCcw size={14} />,
+        run: () => void handleRowReopen(item),
+      });
     }
     return items;
   };
@@ -372,7 +392,7 @@ export function TodoCatalogList({
       if (onDelegateTodoToQuickAi)
         items.push(
           {
-            label: "询问 AI",
+            label: t("lt.common.askAi"),
             icon: <Sparkles size={14} />,
             run: () => onDelegateTodoToQuickAi(item),
           },
@@ -389,12 +409,16 @@ export function TodoCatalogList({
       );
     } else if (item.status !== "dispatched") {
       items.push(
-        { label: "重新打开", icon: <RotateCcw size={14} />, run: () => void handleRowReopen(item) },
+        {
+          label: t("lt.common.reopen"),
+          icon: <RotateCcw size={14} />,
+          run: () => void handleRowReopen(item),
+        },
         null
       );
     }
     items.push({
-      label: "删除待办",
+      label: t("lt.todoList.deleteTodo"),
       icon: <Trash2 size={14} />,
       danger: true,
       run: () => void handleDelete(item),
@@ -414,9 +438,9 @@ export function TodoCatalogList({
       for (const item of targets) await onCompleteTodo(item);
       setSelectedIds([]);
       setSelectionMode(false);
-      toast.success(`已批量完成 ${targets.length} 项待办`);
+      toast.success(t("lt.todoList.batchCompletedToast", { count: targets.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "部分待办未更新");
+      toast.error(err instanceof Error ? err.message : t("lt.todoList.batchPartialFailed"));
     } finally {
       setBatchBusy(false);
     }
@@ -433,9 +457,9 @@ export function TodoCatalogList({
       await onRefresh();
       setSelectedIds([]);
       setSelectionMode(false);
-      toast.info(`已将 ${selectedItems.length} 项待办延后到明天 09:00`);
+      toast.info(t("lt.todoList.batchSnoozedToast", { count: selectedItems.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "部分待办未更新");
+      toast.error(err instanceof Error ? err.message : t("lt.todoList.batchPartialFailed"));
     } finally {
       setBatchBusy(false);
     }
@@ -446,9 +470,9 @@ export function TodoCatalogList({
       !selectedItems.length ||
       batchBusy ||
       !(await confirmAction({
-        title: `删除选中的 ${selectedItems.length} 条待办？`,
-        description: "删除后无法恢复。",
-        confirmLabel: "删除",
+        title: t("lt.todoList.batchDeleteTitle", { count: selectedItems.length }),
+        description: t("lt.todoList.irreversibleDesc"),
+        confirmLabel: t("lt.common.delete"),
         tone: "danger",
       }))
     )
@@ -459,9 +483,9 @@ export function TodoCatalogList({
       for (const item of selectedItems) await onDeleteTodo(item);
       setSelectedIds([]);
       setSelectionMode(false);
-      toast.info(`已批量删除 ${count} 项待办`);
+      toast.info(t("lt.todoList.batchDeletedToast", { count }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "部分待办未更新");
+      toast.error(err instanceof Error ? err.message : t("lt.todoList.batchPartialFailed"));
     } finally {
       setBatchBusy(false);
     }
@@ -476,10 +500,14 @@ export function TodoCatalogList({
     const names = files.map((f) => f.name).filter(Boolean);
     if (!names.length) return;
     const title =
-      names.length === 1 ? `处理文件：${names[0]}` : `处理 ${names.length} 个文件（${names[0]} 等）`;
-    const notes = paths.length ? `关联文件：\n${paths.join("\n")}` : `关联文件：${names.join("、")}`;
+      names.length === 1
+        ? t("lt.todoList.dropSingleTitle", { name: names[0] })
+        : t("lt.todoList.dropMultiTitle", { count: names.length, first: names[0] });
+    const notes = paths.length
+      ? t("lt.todoList.dropNotesPaths", { paths: paths.join("\n") })
+      : t("lt.todoList.dropNotesNames", { names: names.join(t("lt.common.listSep")) });
     if (await handleQuickCreate({ title, domainScope: defaultDomain, dueAt: null, notes })) {
-      toast.success(`已从拖入文件创建待办「${title}」`);
+      toast.success(t("lt.todoList.dropCreatedToast", { title }));
     }
   };
 
@@ -501,9 +529,9 @@ export function TodoCatalogList({
   ];
   const filters: FileMenuItem[] = [];
   if (onSelectCategory) {
-    for (const key of Object.keys(domains) as DomainFilter[])
+    for (const key of Object.keys(DOMAIN_KEYS) as DomainFilter[])
       filters.push({
-        label: domains[key],
+        label: t(DOMAIN_KEYS[key]),
         checked: key === domain,
         run: () => (category === "open" ? onSelectCategory(key) : setSecondaryDomain(key)),
       });
@@ -517,7 +545,7 @@ export function TodoCatalogList({
     });
   if (selectable.length >= 2)
     filters.push(null, {
-      label: "批量管理待办",
+      label: t("lt.common.batchManage"),
       icon: <CheckSquare size={14} />,
       disabled: !!busyId,
       run: () => {
@@ -567,11 +595,11 @@ export function TodoCatalogList({
           }}
         />
       ) : (
-        <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办列表操作">
+        <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("lt.todoList.toolbarAria")}>
           <div className="vl-catalog-start">
             {onSelectCategory ? (
               <FileMenuButton
-                label="待办状态"
+                label={t("lt.common.todoStatus")}
                 className="vl-capsule-pill vl-capsule-identity"
                 items={statusMenu}
               >
@@ -587,8 +615,8 @@ export function TodoCatalogList({
               <Search size={15} className="vl-capsule-search-icon" />
               <input
                 type="text"
-                placeholder="搜索待办"
-                aria-label="搜索待办"
+                placeholder={t("lt.todoList.searchPlaceholder")}
+                aria-label={t("lt.todoList.searchPlaceholder")}
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
               />
@@ -596,8 +624,8 @@ export function TodoCatalogList({
                 <button
                   type="button"
                   className="vl-capsule-search-clear"
-                  title="清空搜索"
-                  aria-label="清空搜索"
+                  title={t("lt.common.clearSearch")}
+                  aria-label={t("lt.common.clearSearch")}
                   onClick={() => onSearchQueryChange("")}
                 >
                   <X size={13} />
@@ -605,17 +633,20 @@ export function TodoCatalogList({
               )}
             </div>
             <FileMenuButton
-              label="筛选与排序"
-              title={`筛选与排序 · ${domains[domain]} · ${TODO_SORT_LABELS[sortMode]}`}
+              label={t("lt.todoList.filterAndSort")}
+              title={t("lt.todoList.filterAndSortTitle", {
+                domain: t(DOMAIN_KEYS[domain]),
+                sort: TODO_SORT_LABELS[sortMode],
+              })}
               className={`vl-capsule-pill vl-capsule-neutral${domain === "open" ? " vl-capsule-icon" : ""}${sortMode !== "default" || domain !== "open" ? " is-active" : ""}`}
               items={filters}
             >
               <ListFilter size={15} />
-              {domain !== "open" && domains[domain]}
+              {domain !== "open" && t(DOMAIN_KEYS[domain])}
             </FileMenuButton>
             <button type="button" className="vl-capsule-pill vl-capsule-primary" onClick={onStartCreate}>
               <Plus size={15} />
-              <span>新建待办</span>
+              <span>{t("lt.todoList.newTodo")}</span>
             </button>
           </div>
         </div>
@@ -629,12 +660,12 @@ export function TodoCatalogList({
               <TodoChecklistMark />
               <h3>
                 {loading
-                  ? "正在读取待办…"
+                  ? t("lt.todoList.loading")
                   : loadError
-                    ? "未能读取待办"
+                    ? t("lt.todoList.loadError")
                     : searchQuery.trim() || domain !== "open"
-                      ? "没有符合条件的待办"
-                      : `暂无${statusLabel}的待办`}
+                      ? t("lt.todoList.emptyFiltered")
+                      : t("lt.todoList.emptyByStatus", { status: statusLabel })}
               </h3>
               {loadError && !loading && (
                 <>
@@ -644,7 +675,7 @@ export function TodoCatalogList({
                     className="vl-capsule-pill vl-capsule-neutral"
                     onClick={() => void onRefresh()}
                   >
-                    重试
+                    {t("lt.common.retry")}
                   </button>
                 </>
               )}
@@ -659,7 +690,11 @@ export function TodoCatalogList({
             if (listState?.current) listState.current.scrollTop = event.currentTarget.scrollTop;
           }}
         >
-          <div className="vl-todo-table" role="list" aria-label={`${statusLabel}列表`}>
+          <div
+            className="vl-todo-table"
+            role="list"
+            aria-label={t("lt.todoList.listAria", { status: statusLabel })}
+          >
             {visibleActions.map((item) => {
               const task = catalog?.tasks.get(item.actionId);
               const fallback = proposals.get(item.actionId);

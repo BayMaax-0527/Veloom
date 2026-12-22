@@ -52,6 +52,7 @@ import {
   veloomHighlightStyle,
 } from "./CodeFileEditorLanguages.js";
 import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
+import { useT } from "../app/UseLocale.js";
 
 export interface CodeSelectionAnchor {
   startLine: number;
@@ -105,7 +106,7 @@ export function CodeFileEditor({
   lineLocation,
   fileActions,
   onBack,
-  backLabel = "返回文件列表",
+  backLabel,
   onSave,
   onDirtyChange,
   onSelectionChange,
@@ -118,6 +119,8 @@ export function CodeFileEditor({
   onRejectAiDraft,
   onRefineAiDraft,
 }: CodeFileEditorProps) {
+  const { t } = useT();
+  const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
   const lowerExt = ext.toLowerCase();
   const isHtml = lowerExt === ".html" || lowerExt === ".htm";
   const isSvg = lowerExt === ".svg";
@@ -204,7 +207,7 @@ export function CodeFileEditor({
     scope: autoSaveScope,
     onSave: persistCode,
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "保存失败");
+      toast.error(err instanceof Error ? err.message : t("sf.code.saveFailed"));
     },
   });
 
@@ -355,9 +358,9 @@ export function CodeFileEditor({
     try {
       return { ok: true as const, data: JSON.parse(draft) as unknown };
     } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : "JSON 语法解析失败" };
+      return { ok: false as const, error: err instanceof Error ? err.message : t("sf.code.jsonParseFailed") };
     }
-  }, [isJson, viewKind, draft]);
+  }, [isJson, viewKind, draft, t]);
 
   const svgDataUrl = useMemo(() => {
     if (!isSvg || viewKind !== "preview") return null;
@@ -389,7 +392,7 @@ export function CodeFileEditor({
       ? [
           {
             id: "visual-mode",
-            label: viewKind === "preview" ? "查看源码" : "实时预览",
+            label: viewKind === "preview" ? t("sf.code.viewSource") : t("sf.code.livePreview"),
             icon: viewKind === "preview" ? <Code2 size={14} /> : <Eye size={14} />,
             priority: 5,
             onSelect: () => {
@@ -403,12 +406,12 @@ export function CodeFileEditor({
             },
             control: (
               <ViewFilterStrip
-                ariaLabel="预览或源码"
+                ariaLabel={t("sf.code.previewOrSourceAria")}
                 groupKey={`code-preview:${relativePath}`}
                 items={[
                   {
                     id: "preview",
-                    label: "预览",
+                    label: t("sf.code.previewTab"),
                     active: viewKind === "preview",
                     onSelect: () => {
                       if (dirty) void handleSave();
@@ -418,7 +421,7 @@ export function CodeFileEditor({
                   },
                   {
                     id: "source",
-                    label: "源码",
+                    label: t("sf.code.sourceTab"),
                     active: viewKind === "source",
                     onSelect: () => setViewKind("source"),
                   },
@@ -432,7 +435,7 @@ export function CodeFileEditor({
       ? [
           {
             id: "json-mode",
-            label: viewKind === "tree" ? "查看源码" : "树形视图",
+            label: viewKind === "tree" ? t("sf.code.viewSource") : t("sf.code.treeView"),
             icon: viewKind === "tree" ? <Code2 size={14} /> : <ListTree size={14} />,
             priority: 5,
             onSelect: () => {
@@ -446,12 +449,12 @@ export function CodeFileEditor({
             },
             control: (
               <ViewFilterStrip
-                ariaLabel="树形或源码"
+                ariaLabel={t("sf.code.treeOrSourceAria")}
                 groupKey={`json-mode:${relativePath}`}
                 items={[
                   {
                     id: "tree",
-                    label: "树形",
+                    label: t("sf.code.treeTab"),
                     active: viewKind === "tree",
                     onSelect: () => {
                       if (dirty) void handleSave();
@@ -461,7 +464,7 @@ export function CodeFileEditor({
                   },
                   {
                     id: "source",
-                    label: "源码",
+                    label: t("sf.code.sourceTab"),
                     active: viewKind === "source",
                     onSelect: () => setViewKind("source"),
                   },
@@ -475,15 +478,15 @@ export function CodeFileEditor({
       ? [
           {
             id: "svg-zoom",
-            label: `缩放 (${Math.round(svgZoom * 100)}%)`,
+            label: t("sf.common.zoomPct", { pct: Math.round(svgZoom * 100) }),
             icon: <ZoomIn size={14} />,
             priority: 25,
             control: (
-              <div className="vl-capsule-view" role="group" aria-label="SVG 缩放">
+              <div className="vl-capsule-view" role="group" aria-label={t("sf.code.svgZoomAria")}>
                 <button
                   type="button"
                   className="vl-capsule-view-btn"
-                  title="缩小"
+                  title={t("sf.common.zoomOut")}
                   onClick={() => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
                 >
                   <ZoomOut size={13} />
@@ -492,7 +495,7 @@ export function CodeFileEditor({
                 <button
                   type="button"
                   className="vl-capsule-view-btn"
-                  title="放大"
+                  title={t("sf.common.zoomIn")}
                   onClick={() => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
                 >
                   <ZoomIn size={13} />
@@ -502,17 +505,17 @@ export function CodeFileEditor({
             submenu: [
               {
                 id: "svg-zoom-in",
-                label: "放大",
+                label: t("sf.common.zoomIn"),
                 icon: <ZoomIn size={14} />,
                 onSelect: () => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
               },
               {
                 id: "svg-zoom-out",
-                label: "缩小",
+                label: t("sf.common.zoomOut"),
                 icon: <ZoomOut size={14} />,
                 onSelect: () => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
               },
-              { id: "svg-zoom-reset", label: "重置 100%", onSelect: () => setSvgZoom(1) },
+              { id: "svg-zoom-reset", label: t("sf.common.zoomResetShort"), onSelect: () => setSvgZoom(1) },
             ],
           },
         ]
@@ -521,7 +524,7 @@ export function CodeFileEditor({
       ? [
           {
             id: "reload-preview",
-            label: "重新渲染预览",
+            label: t("sf.code.reloadPreview"),
             icon: <RefreshCw size={13} />,
             priority: 22,
             onSelect: () => setPreviewKey((k) => k + 1),
@@ -532,7 +535,7 @@ export function CodeFileEditor({
       ? [
           {
             id: "ask-here",
-            label: "在此询问",
+            label: t("sf.common.askHere"),
             icon: <Sparkles size={14} />,
             display: "pill" as const,
             priority: 10,
@@ -544,15 +547,15 @@ export function CodeFileEditor({
       ? [
           {
             id: "search",
-            label: "查找与替换",
-            title: "查找与替换 (⌘F)",
+            label: t("sf.code.findReplace"),
+            title: t("sf.code.findReplaceTitle"),
             icon: <Search size={13} />,
             priority: 20,
             onSelect: handleOpenSearch,
           },
           {
             id: "wrap",
-            label: wordWrap ? "关闭自动换行" : "开启自动换行",
+            label: wordWrap ? t("sf.code.disableWordWrap") : t("sf.code.enableWordWrap"),
             icon: <WrapText size={13} />,
             menuOnly: true,
             active: wordWrap,
@@ -562,7 +565,7 @@ export function CodeFileEditor({
       : []),
     {
       id: "copy-all",
-      label: copiedAll ? "已复制源码" : "复制源码",
+      label: copiedAll ? t("sf.code.copiedSource") : t("sf.code.copySource"),
       icon: copiedAll ? <Check size={14} /> : <Copy size={14} />,
       menuOnly: true,
       dividerBefore: true,
@@ -574,40 +577,61 @@ export function CodeFileEditor({
     <button
       type="button"
       className="vl-capsule-pill vl-capsule-neutral"
-      title="完成编辑并返回阅读（内容已自动保存）"
+      title={t("sf.code.finishEditTitle")}
       onClick={() => {
         if (dirty) void handleSave();
         setEditing(false);
       }}
     >
       <Check size={14} />
-      <span>{autoSaving ? "保存中…" : "完成"}</span>
+      <span>{autoSaving ? t("sf.common.saving") : t("sf.common.done")}</span>
     </button>
   ) : (
     <button
       type="button"
       className="vl-capsule-pill vl-capsule-primary"
-      title="编辑源码"
+      title={t("sf.code.editSourceTitle")}
       onClick={() => {
         setViewKind("source");
         setEditing(true);
       }}
     >
       <Edit3 size={14} />
-      <span>编辑</span>
+      <span>{t("sf.common.edit")}</span>
     </button>
   );
 
+  const submitSelectionPrompt = () => {
+    if (!selectionAnchor || !onAskAiForSelection) return;
+    const rangeLabel =
+      selectionAnchor.startLine === selectionAnchor.endLine
+        ? `${relativePath}:${selectionAnchor.startLine}`
+        : `${relativePath}:${selectionAnchor.startLine}-${selectionAnchor.endLine}`;
+    const trimmed = selectionInstruction.trim();
+    const request = trimmed
+      ? t("sf.code.selectionReqWithInstr", { instruction: trimmed })
+      : t("sf.code.selectionReqDefault");
+    onAskAiForSelection(
+      t("sf.code.selectionPrompt", {
+        range: rangeLabel,
+        lang: lowerExt.replace(/^\./, ""),
+        snippet: selectionAnchor.text.slice(0, 1200),
+        request,
+      })
+    );
+    setSelectionInstruction("");
+  };
+
   return (
     <div className={`mde-root vl-code-editor-root${compact ? " compact" : ""}`}>
-      <header className="editor-header" role="toolbar" aria-label="代码编辑器工具栏">
+      <header className="editor-header" role="toolbar" aria-label={t("sf.code.toolbarAria")}>
         <div className="editor-header-start">
           {editing ? (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title="退出编辑"
-              aria-label="退出编辑"
+              title={t("sf.code.exitEdit")}
+              aria-label={t("sf.code.exitEdit")}
               onClick={() => {
                 if (dirty) void handleSave();
                 setEditing(false);
@@ -619,8 +643,8 @@ export function CodeFileEditor({
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={backLabel}
-              aria-label={backLabel}
+              title={resolvedBackLabel}
+              aria-label={resolvedBackLabel}
               onClick={onBack}
             >
               <ArrowLeft size={15} />
@@ -642,7 +666,7 @@ export function CodeFileEditor({
           <ResponsiveToolbarActions
             items={headerItems}
             primary={primaryButton}
-            menuLabel="更多代码操作"
+            menuLabel={t("sf.code.moreActions")}
             extraMenuChildren={fileActions}
           />
         </div>
@@ -651,7 +675,7 @@ export function CodeFileEditor({
       {recoverableDraft && (
         <div className="disk-conflict-banner">
           <span>
-            检测到上次未保存的本地草稿（{new Date(recoverableDraft.savedAt).toLocaleTimeString()}）：
+            {t("sf.code.recoverableDraft", { time: new Date(recoverableDraft.savedAt).toLocaleTimeString() })}
           </span>
           <div className="disk-conflict-actions">
             <button
@@ -669,17 +693,17 @@ export function CodeFileEditor({
                     changes: { from: 0, to: view.state.doc.length, insert: recoverableDraft.content },
                   });
                 }
-                flashToast("已恢复未保存草稿");
+                flashToast(t("sf.code.draftRestored"));
               }}
             >
-              恢复草稿
+              {t("sf.code.restoreDraft")}
             </button>
             <button
               type="button"
               className="btn-ghost mm-tool-btn"
               onClick={() => recovery.forget(recoverableDraft.content)}
             >
-              忽略
+              {t("sf.common.ignore")}
             </button>
           </div>
         </div>
@@ -710,7 +734,7 @@ export function CodeFileEditor({
               if (view) {
                 view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: nextContent } });
               }
-              flashToast("已采纳 AI 代码修订");
+              flashToast(t("sf.code.aiRevisionAccepted"));
             } catch (err) {
               flashToast(err instanceof Error ? err.message : String(err));
               throw err;
@@ -719,7 +743,7 @@ export function CodeFileEditor({
           onRejectAiDraft={async (draftId) => {
             try {
               if (onRejectAiDraft) await onRejectAiDraft(draftId);
-              flashToast("已拒绝该条修订");
+              flashToast(t("sf.code.aiRevisionRejected"));
             } catch (err) {
               flashToast(err instanceof Error ? err.message : String(err));
               throw err;
@@ -734,7 +758,7 @@ export function CodeFileEditor({
           <iframe
             key={previewKey}
             className="vl-html-preview-frame"
-            title={`HTML 预览：${fileName}`}
+            title={t("sf.code.htmlPreviewTitle", { fileName })}
             sandbox="allow-scripts"
             srcDoc={injectSrcDocCsp(draft)}
           />
@@ -755,7 +779,7 @@ export function CodeFileEditor({
             onCopyPath={(p) => {
               void navigator.clipboard?.writeText(p).then(() => {
                 setCopiedJsonPath(p);
-                flashToast(`已复制路径 ${p}`);
+                flashToast(t("sf.code.copiedPath", { path: p }));
                 window.setTimeout(() => setCopiedJsonPath((cur) => (cur === p ? null : cur)), 1400);
               });
             }}
@@ -770,9 +794,13 @@ export function CodeFileEditor({
       {viewKind === "source" && selectionAnchor && onAskAiForSelection && (
         <div className="selection-bar">
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            已选 L{selectionAnchor.startLine}
-            {selectionAnchor.endLine > selectionAnchor.startLine ? `–L${selectionAnchor.endLine}` : ""}（
-            {selectionAnchor.endLine - selectionAnchor.startLine + 1} 行）
+            {selectionAnchor.endLine > selectionAnchor.startLine
+              ? t("sf.code.selectedLineRange", {
+                  start: selectionAnchor.startLine,
+                  end: selectionAnchor.endLine,
+                  count: selectionAnchor.endLine - selectionAnchor.startLine + 1,
+                })
+              : t("sf.code.selectedSingleLine", { start: selectionAnchor.startLine, count: 1 })}
           </span>
           <input
             type="text"
@@ -780,54 +808,42 @@ export function CodeFileEditor({
             style={{ flex: 1, minWidth: 140, height: "var(--vl-control-md)", padding: "0 var(--vl-space-2)" }}
             value={selectionInstruction}
             onChange={(e) => setSelectionInstruction(e.target.value)}
-            placeholder="输入修改要求（回车直接生成修订草稿）…"
-            aria-label="代码选区修改要求"
+            placeholder={t("sf.code.selectionInputPlaceholder")}
+            aria-label={t("sf.code.selectionInputAria")}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                const rangeLabel =
-                  selectionAnchor.startLine === selectionAnchor.endLine
-                    ? `${relativePath}:${selectionAnchor.startLine}`
-                    : `${relativePath}:${selectionAnchor.startLine}-${selectionAnchor.endLine}`;
-                const req = selectionInstruction.trim()
-                  ? `改写要求：${selectionInstruction.trim()}\n请直接按要求修订该代码片段，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
-                  : "请帮我优化或修复这段代码，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-                onAskAiForSelection(
-                  `针对代码文件 \`${rangeLabel}\` 中选中的片段：\n\`\`\`${lowerExt.replace(/^\./, "")}\n${selectionAnchor.text.slice(0, 1200)}\n\`\`\`\n\n${req}`
-                );
-                setSelectionInstruction("");
+                submitSelectionPrompt();
               }
             }}
           />
-          <button
-            type="button"
-            className="btn-primary mm-tool-btn"
-            onClick={() => {
-              const rangeLabel =
-                selectionAnchor.startLine === selectionAnchor.endLine
-                  ? `${relativePath}:${selectionAnchor.startLine}`
-                  : `${relativePath}:${selectionAnchor.startLine}-${selectionAnchor.endLine}`;
-              const req = selectionInstruction.trim()
-                ? `改写要求：${selectionInstruction.trim()}\n请直接按要求修订该代码片段，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：`
-                : "请帮我优化或修复这段代码，并通过 MCP 工具 veloom_propose_edit 提交可对比采纳的修订草稿：";
-              onAskAiForSelection(
-                `针对代码文件 \`${rangeLabel}\` 中选中的片段：\n\`\`\`${lowerExt.replace(/^\./, "")}\n${selectionAnchor.text.slice(0, 1200)}\n\`\`\`\n\n${req}`
-              );
-              setSelectionInstruction("");
-            }}
-          >
+          <button type="button" className="btn-primary mm-tool-btn" onClick={submitSelectionPrompt}>
             <Sparkles size={12} />
-            <span>定点让 AI 修改</span>
+            <span>{t("sf.common.askAiTargetedEdit")}</span>
           </button>
         </div>
       )}
 
       <div className="mde-statusbar">
         <span>
-          {langInfo.label} · {lineCount} 行 · {draft.length} 字符
-          {viewKind === "preview" && isSvg ? ` · ${Math.round(svgZoom * 100)}%` : ""}
+          {viewKind === "preview" && isSvg
+            ? t("sf.code.statusSummaryZoom", {
+                lang: langInfo.label,
+                lines: lineCount,
+                chars: draft.length,
+                zoom: Math.round(svgZoom * 100),
+              })
+            : t("sf.code.statusSummary", { lang: langInfo.label, lines: lineCount, chars: draft.length })}
         </span>
-        <span>{autoSaving ? "保存中…" : dirty ? "待自动保存…" : editing ? "已自动保存" : "只读预览"}</span>
+        <span>
+          {autoSaving
+            ? t("sf.common.saving")
+            : dirty
+              ? t("sf.code.pendingAutoSave")
+              : editing
+                ? t("sf.code.autoSaved")
+                : t("sf.common.readOnlyPreview")}
+        </span>
       </div>
     </div>
   );

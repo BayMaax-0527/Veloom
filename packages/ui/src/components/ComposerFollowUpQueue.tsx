@@ -1,5 +1,6 @@
 import type { SurfaceReference } from "./surface/SurfaceReferences.js";
 import { Clock, CornerDownLeft, Pencil, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 
 export interface QueuedFollowUpItem {
@@ -18,23 +19,31 @@ export interface ComposerFollowUpQueueProps {
 }
 
 export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollowUpQueueProps) {
+  const { t } = useT();
   if (items.length === 0) return null;
   const pending = items.filter((item) => !item.review).length;
   return (
-    <div className="vl-followup-queue" role="region" aria-label="待发送排队消息">
+    <div className="vl-followup-queue" role="region" aria-label={t("cm.queue.regionAria")}>
       <div className="vl-followup-queue-head">
         <Clock size={12} aria-hidden="true" />
         <span>
-          {pending ? `当前回复完成后将依次自动发送（${pending}）` : "未发送的草稿"}
-          {pending < items.length && " · 待编辑的内容不会自动发送"}
+          {pending ? t("cm.queue.autoSendHeader", { count: pending }) : t("cm.queue.unsentDrafts")}
+          {pending < items.length && t("cm.queue.editNotAutoSendSuffix")}
         </span>
       </div>
       <div className="vl-followup-queue-list">
         {items.map((item) => {
           const snippet =
             item.text.trim().replace(/\s+/g, " ") ||
-            (item.attachments.length ? `（${item.attachments.length} 个附件）` : "");
-          const notice = item.review === "reselect" ? "需重新选择 Loomi" : item.review ? "待编辑" : "";
+            (item.attachments.length
+              ? t("cm.queue.attachmentsSnippet", { count: item.attachments.length })
+              : "");
+          const notice =
+            item.review === "reselect"
+              ? t("cm.queue.reselectLoomi")
+              : item.review
+                ? t("cm.queue.toBeEdited")
+                : "";
           return (
             <div className="vl-followup-queue-item" key={item.id}>
               <CornerDownLeft size={12} className="vl-followup-queue-arrow" aria-hidden="true" />
@@ -46,17 +55,19 @@ export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollo
               </span>
               {item.panels?.length ? (
                 <span className="vl-followup-queue-att" title={item.panels.map((p) => p.summary).join("\n")}>
-                  +{item.panels.length} 面板
+                  {t("cm.queue.panelsBadge", { count: item.panels.length })}
                 </span>
               ) : null}
               {item.attachments.length > 0 && (
-                <span className="vl-followup-queue-att">+{item.attachments.length} 附件</span>
+                <span className="vl-followup-queue-att">
+                  {t("cm.queue.attachmentsBadge", { count: item.attachments.length })}
+                </span>
               )}
               <button
                 type="button"
                 className="icon-btn-sm"
-                title="撤回输入框编辑"
-                aria-label="撤回输入框编辑"
+                title={t("cm.queue.editBack")}
+                aria-label={t("cm.queue.editBack")}
                 onClick={() => onEdit(item)}
               >
                 <Pencil size={12} />
@@ -64,8 +75,8 @@ export function ComposerFollowUpQueue({ items, onEdit, onRemove }: ComposerFollo
               <button
                 type="button"
                 className="icon-btn-sm"
-                title={item.review ? "丢弃草稿" : "取消排队"}
-                aria-label={item.review ? "丢弃草稿" : "取消排队"}
+                title={item.review ? t("cm.queue.discardDraft") : t("cm.queue.cancelQueue")}
+                aria-label={item.review ? t("cm.queue.discardDraft") : t("cm.queue.cancelQueue")}
                 onClick={() => onRemove(item.id)}
               >
                 <X size={12} />

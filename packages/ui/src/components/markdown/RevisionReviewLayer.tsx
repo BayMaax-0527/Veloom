@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCheck, FileDiff, RotateCcw, Send, Sparkles, X } from "lucide-react";
 import type { CanvasDraftRecord } from "../../../../shared/src/Types.js";
+import { useT } from "../../app/UseLocale.js";
 import { MarkdownView } from "../MarkdownView.js";
 import { parseRichMarkdownAst } from "./RichFormatting.js";
 import {
@@ -175,6 +176,7 @@ function RevisionDetailCard({
   onResolve: (accept: boolean) => void;
   onClose?: () => void;
 }) {
+  const { t } = useT();
   const formatOnly = useMemo(
     () => isFormatOnlyRevision(entry.original, entry.replacement),
     [entry.original, entry.replacement]
@@ -187,9 +189,16 @@ function RevisionDetailCard({
   return (
     <div className="vl-rev-detail">
       <div className="vl-rev-detail-head">
-        <span className="vl-rev-detail-title">{formatOnly ? "格式修订" : "正文修订"}</span>
+        <span className="vl-rev-detail-title">
+          {formatOnly ? t("mr.rev.formatRevision") : t("mr.rev.textRevision")}
+        </span>
         {onClose && (
-          <button type="button" className="vl-rev-close-btn" aria-label="关闭" onClick={onClose}>
+          <button
+            type="button"
+            className="vl-rev-close-btn"
+            aria-label={t("mr.common.close")}
+            onClick={onClose}
+          >
             <X size={14} />
           </button>
         )}
@@ -197,11 +206,11 @@ function RevisionDetailCard({
 
       {formatOnly ? (
         <div className="vl-rev-format-compare">
-          <div className="vl-rev-fmt-label">原格式</div>
+          <div className="vl-rev-fmt-label">{t("mr.rev.originalFormat")}</div>
           <div className="vl-rev-fmt-box">
             <MarkdownView content={entry.original} />
           </div>
-          <div className="vl-rev-fmt-label">修改后</div>
+          <div className="vl-rev-fmt-label">{t("mr.rev.modifiedFormat")}</div>
           <div className="vl-rev-fmt-box">
             <MarkdownView content={entry.replacement} />
           </div>
@@ -226,19 +235,19 @@ function RevisionDetailCard({
           <button
             type="button"
             className="vl-modal-text-btn is-danger vl-rev-btn-reject"
-            title="保留原文（撤销此项修改）"
+            title={t("mr.rev.keepOriginalTitle")}
             onClick={() => onResolve(false)}
           >
-            保留原文
+            {t("mr.rev.keepOriginal")}
           </button>
           <button
             type="button"
             className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
-            title="接受此项修改"
+            title={t("mr.rev.acceptChangeTitle")}
             onClick={() => onResolve(true)}
           >
             <Check size={13} />
-            <span>接受</span>
+            <span>{t("mr.common.accept")}</span>
           </button>
         </div>
       </div>
@@ -259,6 +268,7 @@ function AiDraftDetailCard({
   onRefine?: (instruction: string) => void;
   onClose?: () => void;
 }) {
+  const { t } = useT();
   const [refineOpen, setRefineOpen] = useState(false);
   const [refineText, setRefineText] = useState("");
   const chunks = useMemo(
@@ -271,10 +281,15 @@ function AiDraftDetailCard({
       <div className="vl-rev-detail-head">
         <span className="vl-rev-detail-title">
           <Sparkles size={13} aria-hidden="true" />
-          <span>AI 修订建议</span>
+          <span>{t("mr.rev.aiSuggestion")}</span>
         </span>
         {onClose && (
-          <button type="button" className="vl-rev-close-btn" aria-label="关闭" onClick={onClose}>
+          <button
+            type="button"
+            className="vl-rev-close-btn"
+            aria-label={t("mr.common.close")}
+            onClick={onClose}
+          >
             <X size={14} />
           </button>
         )}
@@ -305,7 +320,7 @@ function AiDraftDetailCard({
         <div className="vl-ai-refine-row">
           <input
             className="vl-ai-refine-input"
-            placeholder="告诉 AI 如何继续调整这段建议…"
+            placeholder={t("mr.rev.refinePlaceholder")}
             value={refineText}
             autoFocus
             onChange={(e) => setRefineText(e.target.value)}
@@ -320,8 +335,8 @@ function AiDraftDetailCard({
           <button
             type="button"
             className="vl-ai-refine-send"
-            title="发送补充修改要求"
-            aria-label="发送补充修改要求"
+            title={t("mr.rev.sendRefine")}
+            aria-label={t("mr.rev.sendRefine")}
             disabled={!refineText.trim()}
             onClick={() => {
               if (!refineText.trim()) return;
@@ -341,11 +356,11 @@ function AiDraftDetailCard({
             <button
               type="button"
               className={`vl-modal-text-btn vl-rev-btn-refine${refineOpen ? " is-active" : ""}`}
-              title="让 AI 继续调整这条建议"
+              title={t("mr.rev.refineTitle")}
               aria-expanded={refineOpen}
               onClick={() => setRefineOpen((v) => !v)}
             >
-              继续调整
+              {t("mr.rev.refineBtn")}
             </button>
           )}
         </div>
@@ -353,19 +368,19 @@ function AiDraftDetailCard({
           <button
             type="button"
             className="vl-modal-text-btn is-danger vl-rev-btn-reject"
-            title="拒绝此条 AI 修订"
+            title={t("mr.rev.rejectAiTitle")}
             onClick={onReject}
           >
-            拒绝
+            {t("mr.common.reject")}
           </button>
           <button
             type="button"
             className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
-            title="接受此条修订并写入文档"
+            title={t("mr.rev.acceptAiTitle")}
             onClick={onAccept}
           >
             <Check size={13} />
-            <span>接受</span>
+            <span>{t("mr.common.accept")}</span>
           </button>
         </div>
       </div>
@@ -390,6 +405,7 @@ export function RevisionReviewLayer({
   onRejectAiDraft,
   onRefineAiDraft,
 }: RevisionReviewLayerProps) {
+  const { t } = useT();
   const [marks, setMarks] = useState<PositionedMark[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
@@ -592,8 +608,8 @@ export function RevisionReviewLayer({
           <div className="vl-rev-banner-left">
             <Sparkles size={13} />
             <span>
-              <strong>AI 修订建议</strong>
-              {` · ${aiDrafts.length} 处待审（点击正文高亮或右侧 AI 标记逐条审阅）`}
+              <strong>{t("mr.rev.aiSuggestion")}</strong>
+              {t("mr.rev.aiPendingSummary", { count: aiDrafts.length })}
             </span>
           </div>
           <div className="vl-rev-banner-actions">
@@ -602,7 +618,9 @@ export function RevisionReviewLayer({
               className="btn-ghost mm-tool-btn"
               onClick={() => setAiDrawerOpen((v) => !v)}
             >
-              <span>{aiDrawerOpen ? "收起清单" : `展开清单 (${aiDrafts.length})`}</span>
+              <span>
+                {aiDrawerOpen ? t("mr.rev.collapseList") : t("mr.rev.expandList", { count: aiDrafts.length })}
+              </span>
             </button>
             {onRejectAiDraft && (
               <button
@@ -619,7 +637,7 @@ export function RevisionReviewLayer({
                 }}
               >
                 <X size={11} />
-                <span>全部拒绝</span>
+                <span>{t("mr.common.rejectAll")}</span>
               </button>
             )}
             {onAcceptAiDraft && (
@@ -637,7 +655,7 @@ export function RevisionReviewLayer({
                 }}
               >
                 <CheckCheck size={12} />
-                <span>全部接受</span>
+                <span>{t("mr.common.acceptAll")}</span>
               </button>
             )}
           </div>
@@ -665,10 +683,10 @@ export function RevisionReviewLayer({
           <div className="vl-rev-banner-left">
             <FileDiff size={13} />
             <span>
-              <strong>修订模式</strong>
+              <strong>{t("mr.rev.modeTitle")}</strong>
               {revisions.length > 0
-                ? ` · ${revisions.length} 处待审改动（点击高亮或右侧标记逐条审阅）`
-                : " · 正在追踪后续改动，修改正文即可生成修订标记"}
+                ? t("mr.rev.manualPendingSummary", { count: revisions.length })
+                : t("mr.rev.trackingSummary")}
             </span>
           </div>
           <div className="vl-rev-banner-actions">
@@ -679,30 +697,34 @@ export function RevisionReviewLayer({
                   className="btn-ghost mm-tool-btn"
                   onClick={() => setDrawerOpen((v) => !v)}
                 >
-                  <span>{drawerOpen ? "收起清单" : `查看清单 (${revisions.length})`}</span>
+                  <span>
+                    {drawerOpen
+                      ? t("mr.rev.collapseList")
+                      : t("mr.rev.viewList", { count: revisions.length })}
+                  </span>
                 </button>
                 <button
                   type="button"
                   className="btn-ghost mm-tool-btn"
-                  title="撤销所有待审修订，还原为修订起点"
+                  title={t("mr.rev.revertAllTitle")}
                   onClick={onRejectAll}
                 >
                   <RotateCcw size={11} />
-                  <span>全部还原</span>
+                  <span>{t("mr.rev.revertAll")}</span>
                 </button>
                 <button
                   type="button"
                   className="btn-primary mm-tool-btn"
-                  title="接受所有修订并更新审阅基准"
+                  title={t("mr.rev.acceptAllTitle")}
                   onClick={onAcceptAll}
                 >
                   <CheckCheck size={12} />
-                  <span>全部接受</span>
+                  <span>{t("mr.common.acceptAll")}</span>
                 </button>
               </>
             )}
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onExitRevision}>
-              关闭修订
+              {t("mr.rev.exitRevision")}
             </button>
           </div>
         </div>
@@ -721,7 +743,7 @@ export function RevisionReviewLayer({
       {scroller &&
         marks.length > 0 &&
         createPortal(
-          <div className="vl-rev-margin-layer" aria-label="修订标记栏">
+          <div className="vl-rev-margin-layer" aria-label={t("mr.rev.marginLayerAria")}>
             {marks.map((mark) => (
               <button
                 key={mark.key}
@@ -732,7 +754,11 @@ export function RevisionReviewLayer({
                 type="button"
                 className={`vl-rev-marker-btn ${mark.kind === "ai" ? "ai-mark" : ""} ${openKey === mark.key ? "active" : ""}`}
                 style={{ top: mark.top }}
-                title={mark.kind === "ai" ? "审阅 AI 修订建议" : `审阅此处修订（${mark.entries.length} 项）`}
+                title={
+                  mark.kind === "ai"
+                    ? t("mr.rev.reviewAiTitle")
+                    : t("mr.rev.reviewHereCount", { count: mark.entries.length })
+                }
                 onClick={(e) => {
                   if (openKey === mark.key) {
                     setOpenKey(null);
@@ -768,7 +794,7 @@ export function RevisionReviewLayer({
             className="vl-rev-popover"
             style={{ left: popoverPos.left, top: popoverPos.top }}
             role="dialog"
-            aria-label="审阅修订"
+            aria-label={t("mr.rev.reviewDialogAria")}
           >
             {activeMark.kind === "ai"
               ? activeMark.aiDrafts.map((draft, idx) => (

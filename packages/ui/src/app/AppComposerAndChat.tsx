@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
 import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
@@ -13,6 +14,7 @@ import { TaskMenuContext } from "../components/TaskAccessMenu.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
+import { useT } from "./UseLocale.js";
 
 export interface QuickComposerSlots {
   sources?: React.ReactNode;
@@ -70,7 +72,7 @@ export function renderAppComposer(
   const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
   return (
-    <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title="输入栏异常">
+    <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title={t("ah.err.composer")}>
       <TaskMenuContext.Provider value={app.taskMenu}>
         <Composer
           variant={hero ? "hero" : "docked"}
@@ -96,10 +98,10 @@ export function renderAppComposer(
           placeholder={
             quickMode === "bar"
               ? quickSources.some((s) => s.reference?.promptIntent === "create")
-                ? "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…"
+                ? t("ah.composer.quickPlaceholderCreate")
                 : quickSources.some((s) => s.kind === "todo")
-                  ? "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…"
-                  : "继续提问，或描述你想完成的任务…"
+                  ? t("ah.composer.quickPlaceholderTodo")
+                  : t("ah.composer.quickPlaceholderDefault")
               : undefined
           }
           showContextBar={!inline && !activeProject}
@@ -206,7 +208,11 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
   } = app;
 
   return (
-    <ErrorBoundary variant="panel" resetKey={activeSession?.id ?? "chat-timeline"} title="对话流渲染异常">
+    <ErrorBoundary
+      variant="panel"
+      resetKey={activeSession?.id ?? "chat-timeline"}
+      title={t("ah.err.timeline")}
+    >
       <AppChatTimeline
         inline={inline}
         messages={messages}
@@ -299,7 +305,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
               .map((q) => ({
                 id: `quote-${crypto.randomUUID()}`,
                 kind: "quote" as const,
-                name: q.text.split("\n")[0]?.slice(0, 36) || q.sourceTitle || "划词引文",
+                name: q.text.split("\n")[0]?.slice(0, 36) || q.sourceTitle || t("ah.quote.defaultName"),
                 quote: q,
               }));
             return additions.length ? [...prev, ...additions] : prev;
@@ -318,15 +324,15 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
             quote,
           });
           if (!res.ok) {
-            pushFloatingToast(res.error || "转存失败，请重新选择");
+            pushFloatingToast(res.error || t("ah.quote.saveFailed"));
             return;
           }
           void loom.refreshLoom2State();
           void app.agent.refresh();
           pushFloatingToast(
             target === "todo"
-              ? `已将选中片段记为${domain === "personal" ? "个人" : "工作"}待办`
-              : `已将选中片段存入${domain === "personal" ? "个人" : "工作"} Loomi`
+              ? t(domain === "personal" ? "ah.quote.savedPersonalTodo" : "ah.quote.savedWorkTodo")
+              : t(domain === "personal" ? "ah.quote.savedPersonalLoomi" : "ah.quote.savedWorkLoomi")
           );
         }}
         onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
@@ -341,6 +347,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
 }
 
 export function AppChatMainStage({ app }: { app: AppState }) {
+  useT();
   const { messages, isStreaming, loom, ext, nav } = app;
   const openAuthTarget = (target: { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" }) => {
     if (target.kind === "plugins") {

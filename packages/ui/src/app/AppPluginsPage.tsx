@@ -1,16 +1,18 @@
 import { saveBeforeLoomScopeChange } from "../components/LoomEditorSaves.js";
 import { PluginsWorkbenchView } from "../components/PluginsWorkbenchView.js";
 import type { AppState } from "./UseAppState.js";
+import { useT } from "./UseLocale.js";
 
 export function AppPluginsPage({ app }: { app: AppState }) {
+  const { t } = useT();
   const { ext, nav, activeProject, providers, currentProviderId, activeEngineLabel } = app;
   return (
     <>
       {ext.extensionError && (
         <div role="alert" className="error-banner">
-          本地扩展读取失败：{ext.extensionError}{" "}
+          {t("ah.plugins.loadFailed", { error: ext.extensionError })}{" "}
           <button type="button" onClick={() => void ext.reloadExtensions().catch(() => {})}>
-            重试
+            {t("ah.retry")}
           </button>
         </div>
       )}

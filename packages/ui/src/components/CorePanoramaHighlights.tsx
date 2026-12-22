@@ -1,5 +1,6 @@
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import { ArrowUpRight, ChevronRight, CalendarDays } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import type {
   CoreDocument,
   CoreLink,
@@ -23,14 +24,14 @@ interface Props {
   open(id: string, anchor?: string): void;
   inspect(doc: CoreDocument, ref: EvidenceView, trigger: HTMLElement): void;
 }
-const verbs: Record<CoreProposal["kind"], string> = {
-  decision: "待你拍板",
-  draft: "回复待审",
-  document: "文稿待审",
-  plan: "方案待审",
-  patch: "修改待审",
-  todo: "由你处理",
-};
+const verbKeys = {
+  decision: "cm.panorama.verb.decision",
+  draft: "cm.panorama.verb.draft",
+  document: "cm.panorama.verb.document",
+  plan: "cm.panorama.verb.plan",
+  patch: "cm.panorama.verb.patch",
+  todo: "cm.panorama.verb.todo",
+} as const satisfies Record<CoreProposal["kind"], string>;
 const day = {
   format: (value: Date | number) => formatLocaleDateTime(value, { month: "numeric", day: "numeric" }),
 };
@@ -47,20 +48,22 @@ const date = {
 };
 
 export function AsOf({ view }: { view: Panorama }) {
+  const { t } = useT();
   if (!view.ready) return null;
   return (
     <small className="lc-as-of">
-      {view.incomplete ? "仅据已读部分" : "依据已读原件"} · 截至{" "}
+      {t(view.incomplete ? "cm.panorama.asOfPartial" : "cm.panorama.asOfFull")}{" "}
       <time dateTime={new Date(view.at).toISOString()}>{date.format(view.at)}</time>
     </small>
   );
 }
 
 function Citations({ view, entry, inspect }: Pick<Props, "view" | "inspect"> & { entry: SourceLine }) {
+  const { t } = useT();
   const { doc, evidence } = entry;
   const labels = evidence.map((e) => {
     const scope = view.sourceMap.get(e.source)!;
-    const background = periodOf(e.when, view.at) === "background" ? "背景 · " : "";
+    const background = periodOf(e.when, view.at) === "background" ? t("cm.panorama.backgroundPrefix") : "";
     return background + sourceLabel[scope.category] + " " + day.format(Date.parse(e.when));
   });
   const button = (e: EvidenceView, i: number) => {
@@ -70,7 +73,7 @@ function Citations({ view, entry, inspect }: Pick<Props, "view" | "inspect"> & {
       <button
         key={e.id}
         type="button"
-        aria-label={"查看" + matterName(doc) + "的原文 · " + label}
+        aria-label={t("cm.panorama.viewSourceAria", { name: matterName(doc), label })}
         onClick={(event) => inspect(doc, e, event.currentTarget)}
       >
         {label}
@@ -83,7 +86,7 @@ function Citations({ view, entry, inspect }: Pick<Props, "view" | "inspect"> & {
       {evidence.slice(0, 2).map(button)}
       {evidence.length > 2 && (
         <details>
-          <summary>另有 {evidence.length - 2} 条原文</summary>
+          <summary>{t("cm.panorama.moreSources", { count: evidence.length - 2 })}</summary>
           {evidence.slice(2).map((e, i) => button(e, i + 2))}
         </details>
       )}
@@ -97,6 +100,7 @@ function ObservationLine({
   open,
   entry,
 }: Pick<Props, "view" | "inspect" | "open"> & { entry: Observation }) {
+  useT();
   const { doc, insight } = entry;
   return (
     <div className="lc-highlight" data-insight={insight.kind}>
@@ -114,6 +118,7 @@ function ObservationLine({
 }
 
 export function CorePanoramaHighlights({ view, labels, open, inspect }: Props) {
+  const { t } = useT();
   const { mine, compared, notes } = view;
   if (!mine.length && !compared && !notes.length) return null;
   const observation = (entry: Observation) => (
@@ -127,21 +132,25 @@ export function CorePanoramaHighlights({ view, labels, open, inspect }: Props) {
   );
   const brief = !!mine.length && !compared && !notes.length;
   return (
-    <section className={"lc-highlights" + (brief ? " is-brief" : "")} aria-label="近 7 天要点">
+    <section
+      className={"lc-highlights" + (brief ? " is-brief" : "")}
+      aria-label={t("cm.panorama.highlightsAria")}
+    >
       <div className="lc-bar">
         <h2>
-          <CalendarDays size={15} aria-hidden />近 7 天
+          <CalendarDays size={15} aria-hidden />
+          {t("cm.panorama.recent7Days")}
         </h2>
         <AsOf view={view} />
       </div>
       {!!mine.length && (
         <div className="lc-highlight lc-mine">
-          <b className="lc-highlight-label">与你有关</b>
+          <b className="lc-highlight-label">{t("cm.panorama.relatedToYou")}</b>
           <div className="lc-personal-lines">
             {mine.map(({ matter: { doc }, proposal }) => (
               <button key={doc.id} type="button" onClick={() => open(doc.id, proposal.id)}>
                 <strong>{matterName(doc)}</strong>
-                <span>{[verbs[proposal.kind], proposal.due].filter(Boolean).join(" · ")}</span>
+                <span>{[t(verbKeys[proposal.kind]), proposal.due].filter(Boolean).join(" · ")}</span>
                 <ChevronRight aria-hidden size={14} />
               </button>
             ))}
@@ -162,15 +171,15 @@ export function CorePanoramaHighlights({ view, labels, open, inspect }: Props) {
         </div>
       )}
       {!!notes.length && (
-        <section className="lc-observations" aria-label="组织动向">
+        <section className="lc-observations" aria-label={t("cm.panorama.orgTrends")}>
           <div className="lc-row">
-            <h3>组织动向</h3>
-            <small>仅供了解</small>
+            <h3>{t("cm.panorama.orgTrends")}</h3>
+            <small>{t("cm.panorama.forInfoOnly")}</small>
           </div>
           {notes.slice(0, 2).map(observation)}
           {notes.length > 2 && (
             <details className="lc-additional">
-              <summary>其他 {notes.length - 2} 条动向</summary>
+              <summary>{t("cm.panorama.moreTrends", { count: notes.length - 2 })}</summary>
               {notes.slice(2).map(observation)}
             </details>
           )}

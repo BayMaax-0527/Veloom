@@ -202,7 +202,9 @@ export function SettingsProvidersSection({
     await onRefreshProviders();
     setCliPathDrafts((prev) => ({ ...prev, [providerId]: trimmed }));
     onNotice(
-      trimmed ? `已更新 ${providerId} 可执行路径并重新探测。` : `已恢复 ${providerId} 自动探测 PATH。`
+      trimmed
+        ? t("sp.providers.cliPathUpdated", { id: providerId })
+        : t("sp.providers.cliPathReset", { id: providerId })
     );
   }
 
@@ -210,7 +212,7 @@ export function SettingsProvidersSection({
     await window.veloom.providers.setCliHidden(p.id, true);
     if (activeAuthCliId === p.id) setActiveAuthCliId(null);
     await onRefreshProviders();
-    onNotice(`已隐藏「${p.label}」（未卸载本机 CLI，可随时通过“添加 CLI”恢复）。`);
+    onNotice(t("sp.providers.cliHiddenNotice", { label: p.label }));
   }
 
   async function handleInstallCliAdapter(p: ProviderInfo) {
@@ -218,11 +220,11 @@ export function SettingsProvidersSection({
     try {
       const res = await window.veloom.providers.installCliAdapter(p.id);
       if (!res.ok) {
-        onNotice(res.error || `为 ${p.label} 安装 ACP 适配器失败`);
+        onNotice(res.error || t("sp.providers.adapterInstallFailed", { label: p.label }));
         return;
       }
       await onRefreshProviders();
-      onNotice(`已为 ${p.label} 补齐官方 ACP 适配器，现可直接调用。`);
+      onNotice(t("sp.providers.adapterInstallDone", { label: p.label }));
     } finally {
       setInstallingAdapterId(null);
     }
@@ -239,7 +241,7 @@ export function SettingsProvidersSection({
       </header>
 
       <div className="vl-settings-subtab-bar">
-        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="模型与用量视图">
+        <div className="vl-loom-cfg-tabs" role="tablist" aria-label={t("sp.providers.subTabsAria")}>
           <button
             type="button"
             role="tab"
@@ -331,15 +333,12 @@ export function SettingsProvidersSection({
         <section className="vl-settings-section">
           <header>
             <h3>{t("settings.providers.acpGroup")}</h3>
-            <p>支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Loomi」中分别选用。</p>
+            <p>{t("sp.providers.acpDesc")}</p>
           </header>
 
           <div className="vl-provider-cards">
             {visibleAcpProviders.length === 0 && (
-              <div className="vl-cli-empty-channels">
-                本机暂未检测到已安装的 CLI Agent。点击右上角「添加 CLI」即可从官方与 ACP
-                生态目录一键安装并完成浏览器登录授权，或切换到「直连 API」接入云端大模型。
-              </div>
+              <div className="vl-cli-empty-channels">{t("sp.providers.acpEmpty")}</div>
             )}
 
             {visibleAcpProviders.map((p) => {
@@ -355,14 +354,14 @@ export function SettingsProvidersSection({
               const needsLogin = p.authStatus === "needs_login";
               const dotClass = needsLogin ? "warn" : !p.ready ? "missing" : "ready";
               const stateLabel = needsAdapter
-                ? "缺少适配器"
+                ? t("sp.providers.stateMissingAdapter")
                 : needsLogin
-                  ? "待登录授权"
+                  ? t("sp.providers.stateNeedsLogin")
                   : !p.ready
-                    ? "未就绪"
+                    ? t("sp.providers.stateNotReady")
                     : p.authStatus === "authenticated"
-                      ? "已授权就绪"
-                      : "已就绪";
+                      ? t("sp.providers.stateAuthedReady")
+                      : t("common.ready");
               const pillClass = !p.ready || needsLogin ? "is-warn" : "is-ready";
 
               return (
@@ -377,8 +376,14 @@ export function SettingsProvidersSection({
                       <span className={`vl-cred-dot ${dotClass}`} />
                       <ProviderBrandIcon provider={p} size={15} className="vl-engine-brand" />
                       <strong>{p.label}</strong>
-                      <small>{p.catalogSource === "acp_registry" ? "ACP 生态" : "官方 CLI"}</small>
-                      {p.id === targetProviderId && <span className="pill-tag">默认对话</span>}
+                      <small>
+                        {p.catalogSource === "acp_registry"
+                          ? t("sp.providers.acpEcosystem")
+                          : t("sp.common.officialCli")}
+                      </small>
+                      {p.id === targetProviderId && (
+                        <span className="pill-tag">{t("sp.common.defaultChat")}</span>
+                      )}
                       <span className={`vl-cli-state-pill ${pillClass}`}>{stateLabel}</span>
                       <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
                     </button>
@@ -389,7 +394,9 @@ export function SettingsProvidersSection({
                           type="button"
                           className="vl-modal-pill-btn is-primary"
                           disabled={isInstallingAdapter}
-                          data-tooltip={`一键安装官方适配器 ${p.adapterPackage ?? ""}`}
+                          data-tooltip={t("sp.providers.installAdapterTip", {
+                            pkg: p.adapterPackage ?? "",
+                          })}
                           onClick={() => void handleInstallCliAdapter(p)}
                         >
                           {isInstallingAdapter ? (
@@ -397,7 +404,11 @@ export function SettingsProvidersSection({
                           ) : (
                             <Wrench size={12} />
                           )}
-                          <span>{isInstallingAdapter ? "补齐中…" : "补齐适配器"}</span>
+                          <span>
+                            {isInstallingAdapter
+                              ? t("sp.providers.installingAdapter")
+                              : t("sp.common.installAdapter")}
+                          </span>
                         </button>
                       )}
 
@@ -411,10 +422,10 @@ export function SettingsProvidersSection({
                               defaultModelId: null,
                               defaultThoughtLevel: null,
                             });
-                            onNotice(`已将「${p.label}」设为全局默认对话引擎。`);
+                            onNotice(t("sp.providers.setDefaultNotice", { label: p.label }));
                           }}
                         >
-                          <span>设为默认</span>
+                          <span>{t("sp.common.setDefault")}</span>
                         </button>
                       )}
 
@@ -422,19 +433,23 @@ export function SettingsProvidersSection({
                         <button
                           type="button"
                           className={needsLogin ? "vl-modal-pill-btn is-primary" : "vl-modal-pill-btn"}
-                          data-tooltip={`打开 ${p.label} 官方浏览器登录授权`}
+                          data-tooltip={t("sp.providers.openBrowserAuthTip", { label: p.label })}
                           onClick={() => setActiveAuthCliId(isAuthOpen ? null : p.id)}
                         >
                           <KeyRound size={12} />
-                          <span>{p.authStatus === "authenticated" ? "重新授权" : "登录授权"}</span>
+                          <span>
+                            {p.authStatus === "authenticated"
+                              ? t("sp.providers.reAuth")
+                              : t("sp.common.signInAuth")}
+                          </span>
                         </button>
                       )}
 
                       <button
                         type="button"
                         className="icon-btn-sm"
-                        data-tooltip={`隐藏 ${p.label}（不卸载本机 CLI，可随时恢复）`}
-                        aria-label={`隐藏 ${p.label}`}
+                        data-tooltip={t("sp.providers.hideCliTip", { label: p.label })}
+                        aria-label={t("sp.providers.hideCliAria", { label: p.label })}
                         onClick={() => void handleHideCliProvider(p)}
                       >
                         <EyeOff size={13} />
@@ -472,23 +487,32 @@ export function SettingsProvidersSection({
                   {isExpanded && (
                     <div className="vl-engine-details">
                       <p>
-                        {p.protocol === "acp-native" ? "原生 ACP" : "官方 ACP 适配器"} · {p.vendor}
+                        {p.protocol === "acp-native"
+                          ? t("sp.common.nativeAcp")
+                          : t("sp.providers.officialAcpAdapter")}{" "}
+                        · {p.vendor}
                         {p.authDetail ? ` · ${p.authDetail}` : ""}
                       </p>
                       <p className="vl-engine-path">
-                        {p.cliPath || "未找到可执行文件"}
+                        {p.cliPath || t("sp.providers.executableNotFound")}
                         {p.cliVersion && ` · ${p.cliVersion}`}
                       </p>
-                      {p.installDir && <p className="vl-engine-path">安装目录：{p.installDir}</p>}
+                      {p.installDir && (
+                        <p className="vl-engine-path">
+                          {t("sp.providers.installDir", { dir: p.installDir })}
+                        </p>
+                      )}
                       <label className="vl-field-label" htmlFor={`cli-path-${acpId}`}>
-                        可执行文件路径
+                        {t("sp.providers.executablePath")}
                       </label>
                       <div className="api-key-field">
                         <input
                           className="text-input"
                           style={{ flex: 1, fontFamily: "var(--mono)" }}
                           id={`cli-path-${acpId}`}
-                          placeholder={`留空则自动探测系统 PATH（如 /opt/homebrew/bin/${acpId === "antigravity" ? "agy" : acpId}）`}
+                          placeholder={t("sp.providers.executablePlaceholder", {
+                            bin: acpId === "antigravity" ? "agy" : acpId,
+                          })}
                           value={draftPath}
                           onChange={(e) => setCliPathDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
                           onBlur={() => {
@@ -515,7 +539,7 @@ export function SettingsProvidersSection({
                           }}
                         >
                           <FolderOpen size={13} />
-                          <span>浏览…</span>
+                          <span>{t("sp.common.browse")}</span>
                         </button>
                       </div>
                       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 8 }}>
@@ -526,7 +550,7 @@ export function SettingsProvidersSection({
                             onClick={() => void handleSaveCliPathOverride(acpId, null)}
                           >
                             <RotateCcw size={12} />
-                            <span>恢复自动探测</span>
+                            <span>{t("sp.providers.resetAutoDetect")}</span>
                           </button>
                         )}
                         <button
@@ -536,7 +560,9 @@ export function SettingsProvidersSection({
                           onClick={() => void handleTestAcpCli(acpId, draftPath)}
                         >
                           {isTestingCli ? <Loader2 size={12} className="spin" /> : <Activity size={12} />}
-                          <span>{isTestingCli ? "检测中…" : "测试启动"}</span>
+                          <span>
+                            {isTestingCli ? t("sp.providers.checking") : t("sp.providers.testLaunch")}
+                          </span>
                         </button>
                       </div>
                       {cliTest && (
@@ -545,8 +571,14 @@ export function SettingsProvidersSection({
                             {cliTest.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
                             <span>
                               {cliTest.ok
-                                ? `CLI 可正常启动（${cliTest.latencyMs} ms）· ${cliTest.version || cliTest.cliPath}`
-                                : `检测失败（${cliTest.latencyMs} ms）：${cliTest.error}`}
+                                ? t("sp.providers.cliLaunchOk", {
+                                    ms: cliTest.latencyMs,
+                                    target: cliTest.version || cliTest.cliPath || "",
+                                  })
+                                : t("sp.providers.cliCheckFailed", {
+                                    ms: cliTest.latencyMs,
+                                    error: cliTest.error ?? "",
+                                  })}
                             </span>
                           </div>
                         </div>
@@ -560,7 +592,7 @@ export function SettingsProvidersSection({
 
           {hiddenAcpProviders.length > 0 && (
             <div className="vl-cli-hidden-bar">
-              <span>已隐藏 {hiddenAcpProviders.length} 个本机已安装的 CLI Agent</span>
+              <span>{t("sp.providers.hiddenCountBar", { count: hiddenAcpProviders.length })}</span>
               <button
                 type="button"
                 className="vl-modal-pill-btn"
@@ -570,7 +602,7 @@ export function SettingsProvidersSection({
                 }}
               >
                 <Eye size={12} />
-                <span>管理 / 恢复</span>
+                <span>{t("sp.providers.manageRestore")}</span>
               </button>
             </div>
           )}
@@ -606,8 +638,8 @@ export function SettingsProvidersSection({
               }
               onNotice(
                 setAsDefault && savedProfile.enabled
-                  ? `已保存「${savedName}」并设为默认主对话引擎，对话、Loomi 和定时任务现可直接使用。`
-                  : `已保存模型服务「${savedName}」，现在可在对话、Loomi 和定时任务中选择使用。`
+                  ? t("sp.providers.savedAndDefaultNotice", { name: savedName })
+                  : t("sp.providers.savedApiNotice", { name: savedName })
               );
               closeApiForm();
             }}
@@ -616,12 +648,12 @@ export function SettingsProvidersSection({
           <section className="vl-settings-section">
             <header>
               <h3>{t("settings.providers.apiGroup")}</h3>
-              <p>只需选择厂商并粘贴 API Key 即可自动拉取可用模型；密钥仅加密保存在本机钥匙串中。</p>
+              <p>{t("sp.providers.apiDesc")}</p>
             </header>
 
             {apiProfiles.length === 0 ? (
               <div className="vl-api-empty-launch">
-                <p className="vl-api-empty-lead">尚未添加直连 API，选择一个常用厂商快速接入：</p>
+                <p className="vl-api-empty-lead">{t("sp.providers.apiEmptyLead")}</p>
                 <div className="vl-api-vendor-grid">
                   {quickStartVendors.map((preset) => (
                     <button
@@ -652,7 +684,7 @@ export function SettingsProvidersSection({
                 <div className="vl-api-empty-more">
                   <button type="button" className="vl-modal-text-btn" onClick={() => openNewApiForm(null)}>
                     <Plus size={12} />
-                    <span>查看全部 20+ 厂商或接入自定义兼容网关</span>
+                    <span>{t("sp.providers.viewAllVendors")}</span>
                   </button>
                 </div>
               </div>
@@ -697,11 +729,15 @@ export function SettingsProvidersSection({
                             className="vl-engine-brand"
                           />
                           <strong>{prof.name}</strong>
-                          {prof.credentialsUnavailable && <span className="pill-tag">待补密钥</span>}
+                          {prof.credentialsUnavailable && (
+                            <span className="pill-tag">{t("sp.providers.missingKeyBadge")}</span>
+                          )}
                           {primaryModel && <small className="vl-api-card-model">{primaryModel}</small>}
-                          {prof.models.length > 1 && <small>共 {prof.models.length} 个</small>}
+                          {prof.models.length > 1 && (
+                            <small>{t("sp.providers.modelsTotal", { count: prof.models.length })}</small>
+                          )}
                           {targetProviderId === `api:${prof.id}` && (
-                            <span className="pill-tag">默认对话</span>
+                            <span className="pill-tag">{t("sp.common.defaultChat")}</span>
                           )}
                           <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
                         </button>
@@ -719,18 +755,18 @@ export function SettingsProvidersSection({
                                     defaultModelId: primaryModel || null,
                                     defaultThoughtLevel: null,
                                   });
-                                  onNotice(`已将「${prof.name}」设为全局默认对话引擎。`);
+                                  onNotice(t("sp.providers.setDefaultNotice", { label: prof.name }));
                                 }}
                               >
-                                <span>设为默认</span>
+                                <span>{t("sp.common.setDefault")}</span>
                               </button>
                             )}
                           <button
                             type="button"
                             className="icon-btn-sm"
                             disabled={isTesting || prof.credentialsUnavailable}
-                            data-tooltip="测试连通性"
-                            aria-label={`测试 ${prof.name} 连通性`}
+                            data-tooltip={t("sp.common.testConnection")}
+                            aria-label={t("sp.providers.testProfileAria", { name: prof.name })}
                             onClick={() => void handleTestSavedApi(prof)}
                           >
                             {isTesting ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
@@ -738,16 +774,20 @@ export function SettingsProvidersSection({
                           <button
                             type="button"
                             className="icon-btn-sm"
-                            data-tooltip={`编辑 ${prof.name}`}
-                            aria-label={`编辑 ${prof.name}`}
+                            data-tooltip={t("sp.providers.editProfile", { name: prof.name })}
+                            aria-label={t("sp.providers.editProfile", { name: prof.name })}
                             onClick={() => startEditApiProfile(prof)}
                           >
                             <Pencil size={13} />
                           </button>
                           <Switch.Root
                             className="switch-root"
-                            data-tooltip={prof.enabled ? `停用 ${prof.name}` : `启用 ${prof.name}`}
-                            aria-label={`启用 ${prof.name}`}
+                            data-tooltip={
+                              prof.enabled
+                                ? t("sp.providers.disableProfile", { name: prof.name })
+                                : t("sp.providers.enableProfile", { name: prof.name })
+                            }
+                            aria-label={t("sp.providers.enableProfile", { name: prof.name })}
                             checked={prof.enabled}
                             onCheckedChange={async (checked) => {
                               setApiProfiles(
@@ -768,11 +808,12 @@ export function SettingsProvidersSection({
                           </p>
                           <p>
                             {prof.credentialsUnavailable
-                              ? "凭据不可用，请核对密钥和请求头"
+                              ? t("sp.providers.credUnavailable")
                               : prof.apiKey
-                                ? "已加密保存 API 密钥"
-                                : "未设置 API 密钥"}
-                            {` · ${prof.models.length} 个启用模型`}
+                                ? t("sp.providers.apiKeyEncrypted")
+                                : t("sp.providers.apiKeyNotSet")}
+                            {" · "}
+                            {t("sp.providers.enabledModelsCount", { count: prof.models.length })}
                           </p>
                           <div className="mcp-test-tools">
                             {prof.models.slice(0, 12).map((m) => (
@@ -793,8 +834,14 @@ export function SettingsProvidersSection({
                                 {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
                                 <span>
                                   {testRes.ok
-                                    ? `已连通（${testRes.latencyMs} ms）· 返回：「${testRes.replyPreview}」`
-                                    : `连接失败（${testRes.latencyMs} ms）：${testRes.error}`}
+                                    ? t("sp.providers.apiConnected", {
+                                        ms: testRes.latencyMs,
+                                        preview: testRes.replyPreview ?? "",
+                                      })
+                                    : t("sp.common.connFailed", {
+                                        ms: testRes.latencyMs,
+                                        error: testRes.error ?? "",
+                                      })}
                                 </span>
                               </div>
                             </div>
@@ -805,19 +852,19 @@ export function SettingsProvidersSection({
                               className="vl-modal-pill-btn"
                               onClick={() => startEditApiProfile(prof)}
                             >
-                              <span>编辑模型与配置</span>
+                              <span>{t("sp.providers.editModelsConfig")}</span>
                             </button>
                             <button
                               type="button"
                               className="vl-modal-text-btn is-danger"
-                              aria-label={`删除 ${prof.name}`}
+                              aria-label={t("sp.providers.deleteProfileAria", { name: prof.name })}
                               onClick={async () => {
                                 setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
                                 await onRefreshProviders();
                               }}
                             >
                               <Trash2 size={13} />
-                              <span>删除</span>
+                              <span>{t("sp.common.delete")}</span>
                             </button>
                           </div>
                         </div>

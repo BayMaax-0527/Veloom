@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { ApiProtocol } from "../../../shared/src/Types.js";
 import type { ProviderBrandId } from "./ProviderBrandResolver.js";
 
@@ -21,14 +22,34 @@ export interface ApiVendorPreset {
 }
 
 export const API_VENDOR_GROUPS: ReadonlyArray<{ id: ApiVendorGroup; label: string }> = [
-  { id: "domestic", label: "国内主流" },
-  { id: "global", label: "国际官方与聚合" },
-  { id: "local", label: "本地运行" },
-  { id: "custom", label: "自定义接入" },
+  {
+    id: "domestic",
+    get label() {
+      return t("cc.vendor.group.domestic");
+    },
+  },
+  {
+    id: "global",
+    get label() {
+      return t("cc.vendor.group.global");
+    },
+  },
+  {
+    id: "local",
+    get label() {
+      return t("cc.vendor.group.local");
+    },
+  },
+  {
+    id: "custom",
+    get label() {
+      return t("cc.vendor.group.custom");
+    },
+  },
 ];
 
 export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
-  // 国内主流
+  // Domestic mainstream
   {
     id: "deepseek",
     label: "DeepSeek",
@@ -40,79 +61,119 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     models: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash"],
     brandId: "deepseek",
     apiKeyHint: "sk-…",
-    keywords: "深度求索 r1 v3 v4 flash 多模态",
+    get keywords() {
+      return t("cc.vendor.deepseek.keywords");
+    },
   },
   {
     id: "qwen",
-    label: "通义千问",
-    name: "通义千问 (DashScope)",
+    get label() {
+      return t("cc.vendor.qwen.label");
+    },
+    get name() {
+      return t("cc.vendor.qwen.name");
+    },
     group: "domestic",
-    description: "阿里云百炼兼容模式",
+    get description() {
+      return t("cc.vendor.qwen.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     models: ["qwen-plus", "qwen-max", "qwen-turbo", "qwq-plus"],
     brandId: "qwen",
     apiKeyHint: "sk-…",
-    keywords: "aliyun dashscope bailian qwen 百炼 阿里 千问",
+    get keywords() {
+      return t("cc.vendor.qwen.keywords");
+    },
   },
   {
     id: "moonshot",
     label: "Kimi (Moonshot)",
     name: "Moonshot Kimi",
     group: "domestic",
-    description: "月之暗面 Kimi 长上下文",
+    get description() {
+      return t("cc.vendor.moonshot.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.moonshot.cn/v1",
     models: ["kimi-k2-0711-preview", "moonshot-v1-128k"],
     brandId: "kimi",
     apiKeyHint: "sk-…",
-    keywords: "月之暗面 kimi moonshot",
+    get keywords() {
+      return t("cc.vendor.moonshot.keywords");
+    },
   },
   {
     id: "zhipu",
-    label: "智谱 GLM",
-    name: "智谱 GLM",
+    get label() {
+      return t("cc.vendor.zhipu.label");
+    },
+    get name() {
+      return t("cc.vendor.zhipu.label");
+    },
     group: "domestic",
-    description: "BigModel 开放平台",
+    get description() {
+      return t("cc.vendor.zhipu.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     models: ["glm-4.5", "glm-4.5-air", "glm-4-plus"],
     brandId: "zhipu",
-    apiKeyHint: "智谱 API Key",
+    get apiKeyHint() {
+      return t("cc.vendor.zhipu.keyHint");
+    },
     keywords: "zhipu bigmodel chatglm glm",
   },
   {
     id: "doubao",
-    label: "火山方舟 / 豆包",
-    name: "火山方舟 (豆包)",
+    get label() {
+      return t("cc.vendor.doubao.label");
+    },
+    get name() {
+      return t("cc.vendor.doubao.name");
+    },
     group: "domestic",
-    description: "字节跳动方舟推理接入点",
+    get description() {
+      return t("cc.vendor.doubao.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
     models: ["doubao-seed-1-6-250615", "deepseek-v3-250324"],
     brandId: "doubao",
     apiKeyHint: "Ark API Key",
-    keywords: "volcengine ark bytedance 字节 火山 豆包",
+    get keywords() {
+      return t("cc.vendor.doubao.keywords");
+    },
   },
   {
     id: "siliconcloud",
-    label: "硅基流动",
-    name: "硅基流动 (SiliconFlow)",
+    get label() {
+      return t("cc.vendor.siliconcloud.label");
+    },
+    get name() {
+      return t("cc.vendor.siliconcloud.name");
+    },
     group: "domestic",
-    description: "聚合 DeepSeek / Qwen 等开源模型",
+    get description() {
+      return t("cc.vendor.siliconcloud.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.siliconflow.cn/v1",
     models: ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-72B-Instruct"],
     brandId: "siliconcloud",
     apiKeyHint: "sk-…",
-    keywords: "siliconflow siliconcloud 硅基",
+    get keywords() {
+      return t("cc.vendor.siliconcloud.keywords");
+    },
   },
   {
     id: "minimax",
     label: "MiniMax",
     name: "MiniMax",
     group: "domestic",
-    description: "MiniMax 开放平台",
+    get description() {
+      return t("cc.vendor.minimax.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.minimax.chat/v1",
     models: ["MiniMax-M1", "MiniMax-Text-01"],
@@ -122,38 +183,56 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
   },
   {
     id: "hunyuan",
-    label: "腾讯混元",
-    name: "腾讯混元",
+    get label() {
+      return t("cc.vendor.hunyuan.label");
+    },
+    get name() {
+      return t("cc.vendor.hunyuan.label");
+    },
     group: "domestic",
-    description: "腾讯云混元兼容接口",
+    get description() {
+      return t("cc.vendor.hunyuan.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.hunyuan.cloud.tencent.com/v1",
     models: ["hunyuan-turbos-latest", "hunyuan-t1-latest"],
     brandId: "hunyuan",
     apiKeyHint: "sk-…",
-    keywords: "tencent hunyuan 腾讯 混元",
+    get keywords() {
+      return t("cc.vendor.hunyuan.keywords");
+    },
   },
   {
     id: "stepfun",
-    label: "阶跃星辰",
-    name: "阶跃星辰",
+    get label() {
+      return t("cc.vendor.stepfun.label");
+    },
+    get name() {
+      return t("cc.vendor.stepfun.label");
+    },
     group: "domestic",
-    description: "Step 系列多模态与推理模型",
+    get description() {
+      return t("cc.vendor.stepfun.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.stepfun.com/v1",
     models: ["step-2-16k", "step-1-8k"],
     brandId: "stepfun",
     apiKeyHint: "StepFun API Key",
-    keywords: "stepfun 阶跃",
+    get keywords() {
+      return t("cc.vendor.stepfun.keywords");
+    },
   },
 
-  // 国际官方与聚合
+  // Global official & gateways
   {
     id: "openai",
     label: "OpenAI",
     name: "OpenAI",
     group: "global",
-    description: "GPT-4.1 / GPT-4o / o3 系列",
+    get description() {
+      return t("cc.vendor.openai.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.openai.com/v1",
     models: ["gpt-4.1", "gpt-4o", "o3-mini"],
@@ -167,7 +246,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     label: "Google Gemini",
     name: "Google Gemini",
     group: "global",
-    description: "Gemini Developer 原生接口",
+    get description() {
+      return t("cc.vendor.gemini.desc");
+    },
     protocol: "gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     models: ["gemini-2.5-pro", "gemini-2.5-flash"],
@@ -181,20 +262,26 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     label: "OpenRouter",
     name: "OpenRouter",
     group: "global",
-    description: "统一网关调用全球主流模型",
+    get description() {
+      return t("cc.vendor.openrouter.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     models: ["openai/gpt-4.1", "google/gemini-2.5-pro", "deepseek/deepseek-r1"],
     brandId: "openrouter",
     apiKeyHint: "sk-or-v1-…",
-    keywords: "router aggregator 聚合 中转",
+    get keywords() {
+      return t("cc.vendor.openrouter.keywords");
+    },
   },
   {
     id: "xai",
     label: "xAI Grok",
     name: "xAI Grok",
     group: "global",
-    description: "Grok 系列模型",
+    get description() {
+      return t("cc.vendor.xai.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://api.x.ai/v1",
     models: ["grok-3", "grok-3-mini"],
@@ -220,7 +307,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     label: "OpenCode",
     name: "OpenCode Zen",
     group: "global",
-    description: "OpenCode 官方聚合接口",
+    get description() {
+      return t("cc.vendor.opencode.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "https://opencode.ai/zen/v1",
     models: ["gpt-5", "gemini-2.5-pro"],
@@ -229,62 +318,94 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     keywords: "opencode zen go",
   },
 
-  // 本地运行
+  // Local runtime
   {
     id: "ollama",
-    label: "Ollama 本地",
+    get label() {
+      return t("cc.vendor.ollama.label");
+    },
     name: "Ollama Local",
     group: "local",
-    description: "本机 11434 端口，无需密钥",
+    get description() {
+      return t("cc.vendor.ollama.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
     models: ["qwen2.5:14b", "deepseek-r1:14b"],
     brandId: "ollama",
     requiresApiKey: false,
-    apiKeyHint: "本地免密钥（可留空）",
-    keywords: "local ollama 离线 本地",
+    get apiKeyHint() {
+      return t("cc.vendor.localKeyHint");
+    },
+    get keywords() {
+      return t("cc.vendor.ollama.keywords");
+    },
   },
   {
     id: "lmstudio",
-    label: "LM Studio 本地",
+    get label() {
+      return t("cc.vendor.lmstudio.label");
+    },
     name: "LM Studio",
     group: "local",
-    description: "本机 1234 端口，无需密钥",
+    get description() {
+      return t("cc.vendor.lmstudio.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "http://127.0.0.1:1234/v1",
     models: ["local-model"],
     requiresApiKey: false,
-    apiKeyHint: "本地免密钥（可留空）",
-    keywords: "local lmstudio 离线 本地",
+    get apiKeyHint() {
+      return t("cc.vendor.localKeyHint");
+    },
+    get keywords() {
+      return t("cc.vendor.lmstudio.keywords");
+    },
   },
 
-  // 自定义接入
+  // Custom endpoints
   {
     id: "custom-openai",
-    label: "自定义 OpenAI 兼容",
+    get label() {
+      return t("cc.vendor.customOpenai.label");
+    },
     name: "",
     group: "custom",
-    description: "自建网关、中转站或企业内网兼容接口",
+    get description() {
+      return t("cc.vendor.customOpenai.desc");
+    },
     protocol: "openai-compatible",
     baseUrl: "",
     models: [],
     isCustom: true,
-    apiKeyHint: "填写网关 API Key",
-    keywords: "custom relay proxy oneapi newapi 中转 自定义 网关",
+    get apiKeyHint() {
+      return t("cc.vendor.customOpenai.keyHint");
+    },
+    get keywords() {
+      return t("cc.vendor.customOpenai.keywords");
+    },
   },
   {
     id: "custom-gemini",
-    label: "自定义 Gemini",
+    get label() {
+      return t("cc.vendor.customGemini.label");
+    },
     name: "",
     group: "custom",
-    description: "兼容 Google Gemini REST 协议的自定义地址",
+    get description() {
+      return t("cc.vendor.customGemini.desc");
+    },
     protocol: "gemini",
     baseUrl: "",
     models: [],
     thoughtLevels: ["off", "low", "medium", "high"],
     isCustom: true,
-    apiKeyHint: "填写 Gemini 协议密钥",
-    keywords: "custom gemini google 中转 自定义",
+    get apiKeyHint() {
+      return t("cc.vendor.customGemini.keyHint");
+    },
+    get keywords() {
+      return t("cc.vendor.customGemini.keywords");
+    },
   },
 ];
 

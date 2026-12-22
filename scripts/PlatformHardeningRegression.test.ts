@@ -1,3 +1,4 @@
+import { t } from "../packages/shared/src/I18n.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -129,7 +130,8 @@ test("CrashGuard enforces host URL confinement, transient classification, and re
   const ebCss = readFileSync(join(REPO_ROOT, "packages/ui/src/styles/theme/ThemeErrorBoundary.css"), "utf8");
   assert.match(ebSrc, /Failed to fetch dynamically imported module/);
   assert.match(ebSrc, /isStaleChunkError/);
-  assert.match(ebSrc, /刷新窗口/);
+  assert.match(ebSrc, /t\("cc\.errBoundary\.refreshWindow"\)/);
+  assert.equal(t("cc.errBoundary.refreshWindow", undefined, "zh-CN"), "刷新窗口");
   assert.match(ebCss, /border:\s*(?:0\.5px|var\(--vl-border-width\)) solid/);
 });
 

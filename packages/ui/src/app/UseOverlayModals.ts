@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { mergePromptAttachments } from "../components/ComposerHelpers.js";
@@ -126,12 +127,12 @@ export function useQuickChatDropHandler(opts: {
         quickAttachmentsRef.current = merged.nextAttachments;
         setQuickAttachments(merged.nextAttachments);
         if (merged.added.length > 0) {
-          pushFloatingToast(`已附带 ${merged.added.length} 份文件到快捷对话`, { tone: "success" });
+          pushFloatingToast(t("ah.quick.attachedFiles", { count: merged.added.length }), { tone: "success" });
         } else if (merged.warning) {
           pushFloatingToast(merged.warning, { tone: "error" });
         }
       } catch (err) {
-        pushFloatingToast(err instanceof Error ? err.message : "添加文件到快捷对话失败", {
+        pushFloatingToast(err instanceof Error ? err.message : t("ah.quick.attachFailed"), {
           tone: "error",
         });
       }

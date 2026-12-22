@@ -3,6 +3,7 @@ import { Clock, MessageSquare, Trash2 } from "lucide-react";
 import { FileMenuButton } from "./FileActionMenu.js";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { useTodoAutoSave } from "./UseTodoAutoSave.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { TodoManuscripts } from "./TodoManuscripts.js";
@@ -31,6 +32,7 @@ const values = (item: LoomActionItem) => ({
 const api = () => window.veloom.loom2;
 
 function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHubViewProps }) {
+  const { t } = useT();
   const [form, setForm] = useState(() => values(item));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -74,9 +76,9 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
       if (kind === "delete") {
         if (
           !(await confirmAction({
-            title: "删除这条待办？",
+            title: t("lt.common.deleteTodoTitle"),
             description: form.title,
-            confirmLabel: "删除",
+            confirmLabel: t("lt.common.delete"),
             tone: "danger",
           }))
         )
@@ -92,14 +94,14 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
       await view.onRefresh();
       view.onBackToList();
     } catch (e) {
-      setError(formatIpcError(e, "待办更新失败"));
+      setError(formatIpcError(e, t("lt.hub.updateFailed")));
     } finally {
       setBusy(false);
     }
   }
   return (
     <div className="lv2-page vl-management-page">
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="待办操作">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("lt.common.todoActions")}>
         <div className="vl-catalog-start" />
         <div className="vl-catalog-actions">
           {!isClosed && dirty && (
@@ -109,18 +111,18 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
               disabled={busy || savingUserTodo}
               onClick={() => flushUserTodo()}
             >
-              保存
+              {t("lt.common.save")}
             </button>
           )}
           <FileMenuButton
-            label="更多操作"
+            label={t("lt.common.moreActions")}
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
             items={[
               ...(isClosed
                 ? []
                 : [
                     {
-                      label: snoozed ? "取消延后" : "延后一天",
+                      label: snoozed ? t("lt.hub.cancelSnooze") : t("lt.hub.snoozeOneDay"),
                       disabled: busy,
                       icon: <Clock size={15} />,
                       run: () => void submit("snooze"),
@@ -129,7 +131,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
               ...(!isClosed && view.onDelegateTodoToQuickAi
                 ? [
                     {
-                      label: "询问 AI",
+                      label: t("lt.common.askAi"),
                       disabled: busy,
                       icon: <MessageSquare size={15} />,
                       run: () => void submit("delegate"),
@@ -137,7 +139,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
                   ]
                 : []),
               {
-                label: "删除",
+                label: t("lt.common.delete"),
                 disabled: busy,
                 danger: true,
                 icon: <Trash2 size={15} />,
@@ -151,7 +153,7 @@ function ManualDetail({ item, view }: { item: LoomActionItem; view: TodoReviewHu
             disabled={busy}
             onClick={() => submit("toggle")}
           >
-            {isClosed ? "重新打开" : "标记完成"}
+            {isClosed ? t("lt.common.reopen") : t("lt.common.markDone")}
           </button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
 import { formatConfirmationFields, deliveryActionLabel } from "../apps/desktop/src/CoreConfirmFormat.js";
@@ -294,27 +294,17 @@ test("B4-03: ZhCn and EnUs dictionaries maintain strict key/placeholder parity a
     );
   }
 
-  for (const rel of [
+  const i18nFiles = [
     "packages/shared/src/I18n.ts",
     "packages/shared/src/i18n/ZhCn.ts",
     "packages/shared/src/i18n/EnUs.ts",
-    "packages/shared/src/i18n/zh/Common.ts",
-    "packages/shared/src/i18n/zh/Onboarding.ts",
-    "packages/shared/src/i18n/zh/Chat.ts",
-    "packages/shared/src/i18n/zh/Settings.ts",
-    "packages/shared/src/i18n/zh/Loomi.ts",
-    "packages/shared/src/i18n/zh/Space.ts",
-    "packages/shared/src/i18n/zh/Schedules.ts",
-    "packages/shared/src/i18n/zh/Plugins.ts",
-    "packages/shared/src/i18n/en/Common.ts",
-    "packages/shared/src/i18n/en/Onboarding.ts",
-    "packages/shared/src/i18n/en/Chat.ts",
-    "packages/shared/src/i18n/en/Settings.ts",
-    "packages/shared/src/i18n/en/Loomi.ts",
-    "packages/shared/src/i18n/en/Space.ts",
-    "packages/shared/src/i18n/en/Schedules.ts",
-    "packages/shared/src/i18n/en/Plugins.ts",
-  ]) {
+  ];
+  for (const dir of ["packages/shared/src/i18n/zh", "packages/shared/src/i18n/en"]) {
+    for (const name of readdirSync(resolve(dir)).sort()) {
+      if (name.endsWith(".ts")) i18nFiles.push(`${dir}/${name}`);
+    }
+  }
+  for (const rel of i18nFiles) {
     const src = readFileSync(resolve(rel), "utf8");
     assert.equal(src.includes("node:"), false, `${rel} must remain browser-safe without node:* imports`);
   }
@@ -355,6 +345,7 @@ test("B4-03: resolveLocalePreference and locale formatting helpers work for zh-C
   setActiveLocale("en-US");
   assert.equal(getActiveLocale(), "en-US");
   assert.equal(t("settings.section.general"), "General");
+  setActiveLocale("zh-CN");
 });
 
 test("B4-03: CoreConfirmFormat and TrayMenuLabels localize cleanly across zh-CN and en-US", () => {

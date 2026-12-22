@@ -348,11 +348,17 @@ function Timeline({
               Boolean(cuaMonitor!.sessionId?.startsWith("loomi-scope:")));
           const liveActivityLabel = isLiveCuaForLoomi
             ? cuaMonitor!.phase === "pending_auth"
-              ? `等待你确认操控「${cuaMonitor!.pendingAuth?.appName || cuaMonitor!.activeAppName || "桌面应用"}」…`
+              ? t("lc.view.cuaPendingAuth", {
+                  app:
+                    cuaMonitor!.pendingAuth?.appName || cuaMonitor!.activeAppName || t("lc.view.desktopApp"),
+                })
               : cuaMonitor!.activeAppName && cuaMonitor!.activeLabel
                 ? cuaMonitor!.activeLabel.includes(cuaMonitor!.activeAppName)
-                  ? `正在操控 · ${cuaMonitor!.activeLabel}`
-                  : `正在操控「${cuaMonitor!.activeAppName}」· ${cuaMonitor!.activeLabel}`
+                  ? t("lc.view.cuaRunning", { label: cuaMonitor!.activeLabel })
+                  : t("lc.view.cuaRunningApp", {
+                      app: cuaMonitor!.activeAppName,
+                      label: cuaMonitor!.activeLabel,
+                    })
                 : cuaMonitor!.activeLabel || execution.label
             : execution.label;
           return (
@@ -434,14 +440,15 @@ function Timeline({
             quote,
           });
           if (!res.ok) {
-            agent.setError(res.error || "转存失败，请重新选择");
+            agent.setError(res.error || t("lc.view.saveQuoteFailed"));
             return;
           }
           await agent.refresh();
+          const domainLabel = domain === "personal" ? t("common.personal") : t("common.work");
           pushFloatingToast(
             target === "todo"
-              ? `已将选中片段记为${domain === "personal" ? "个人" : "工作"}待办`
-              : `已将选中片段存入${domain === "personal" ? "个人" : "工作"} Loomi`
+              ? t("lc.view.savedQuoteTodo", { domain: domainLabel })
+              : t("lc.view.savedQuoteLoomi", { domain: domainLabel })
           );
         }}
       />
@@ -573,7 +580,7 @@ export function ProactiveAgentView(props: LoomiProps) {
       } else await onRun();
       await Promise.all([agent.refresh(), onRefresh()]);
     } catch (e) {
-      agent.setError(formatIpcError(e, "更新失败"));
+      agent.setError(formatIpcError(e, t("lc.view.updateFailed")));
     } finally {
       setChanging(false);
     }
@@ -606,7 +613,7 @@ export function ProactiveAgentView(props: LoomiProps) {
         const files = Array.from(event.dataTransfer.files);
         const paths = client.quickInbox.getDroppedFilePaths(files);
         if (!paths.length || paths.length !== files.length) {
-          agent.setError("部分文件无法识别，请重新拖入或通过按钮选择。");
+          agent.setError(t("loomi.popup.dropUnrecognized"));
           return;
         }
 

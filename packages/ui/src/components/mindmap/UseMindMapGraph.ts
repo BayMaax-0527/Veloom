@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useReactFlow, type Edge, type Node } from "@xyflow/react";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 import { resolveMindMapImageAbsPath } from "./Export.js";
 import { branchColor, branchPath, crossPath, frameBounds, layoutMindMap, pathMidpoint } from "./Layout.js";
@@ -105,6 +106,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
     onOpenWebUrl,
   } = params;
 
+  const { t } = useT();
   const flow = useReactFlow();
 
   // Compute exact 5-layout geometry + ReactFlow nodes & custom SVG edges
@@ -189,14 +191,14 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
 
       if (mode?.kind === "link") {
         if (id === mode.from) {
-          setNotice("请点击另一个不同的节点进行连接。");
+          setNotice(t("ms.mm.linkPickAnother"));
           return;
         }
         const exists = doc.links.some(
           (l) => (l.from === mode.from && l.to === id) || (l.from === id && l.to === mode.from)
         );
         if (exists) {
-          setNotice("这两个节点之间已存在跨节点连接线。");
+          setNotice(t("ms.mm.linkAlreadyExists"));
           return;
         }
         commitDoc({
@@ -205,7 +207,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         });
         setMode(null);
         setSelected([id]);
-        setNotice("已创建跨节点连接线（双击连线可加标注，选中按 Delete 可移除）");
+        setNotice(t("ms.mm.linkCreatedNotice"));
         return;
       }
 
@@ -215,7 +217,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         setSelected([id]);
       }
     },
-    [typing, finishTyping, mode, doc, commitDoc, setMode, setNotice, setOpenMenu, setRelation, setSelected]
+    [typing, finishTyping, mode, doc, commitDoc, setMode, setNotice, setOpenMenu, setRelation, setSelected, t]
   );
 
   const handleEdgeClick = useCallback(
@@ -391,9 +393,9 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         target: item.target,
       }));
       commitDoc(updateNode(base, nodeId, (n) => withNodeFileRefs(n, [...current, ...added])));
-      setNotice(`已为节点挂载 ${added.length} 份附件`);
+      setNotice(t("ms.mm.refsAttachedNotice", { count: added.length }));
     },
-    [commitDoc, flushTypingToDoc, setNotice, updateNode]
+    [commitDoc, flushTypingToDoc, setNotice, t, updateNode]
   );
 
   const openSingleRef = useCallback(
@@ -423,29 +425,29 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         ) {
           void window.veloom.files.revealInFinder(target, projectRoot).catch(() => {
             void navigator.clipboard?.writeText(target);
-            setNotice("已复制文件路径");
+            setNotice(t("ms.mm.copiedFilePath"));
           });
           return;
         }
       }
       void navigator.clipboard?.writeText(ref.target);
-      setNotice("已复制文件路径");
+      setNotice(t("ms.mm.copiedFilePath"));
     },
-    [onOpenLocalFile, onOpenWebUrl, projectRoot, setDialog, setNotice]
+    [onOpenLocalFile, onOpenWebUrl, projectRoot, setDialog, setNotice, t]
   );
 
   const submitUrlOrFileDialog = useCallback(() => {
     if (!dialog || dialog.kind !== "url") return;
     const trimmed = dialogValue.trim();
     if (!trimmed) {
-      setDialogError("请输入有效地址");
+      setDialogError(t("ms.mm.urlRequiredError"));
       return;
     }
     try {
       const u = new URL(trimmed);
       if (!["http:", "https:"].includes(u.protocol)) throw new Error();
     } catch {
-      setDialogError("请输入以 https:// 或 http:// 开头的网页地址");
+      setDialogError(t("ms.mm.urlProtocolError"));
       return;
     }
     const base = flushTypingToDoc();
@@ -457,7 +459,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
     );
     setTyping(null);
     setDialog(null);
-  }, [commitDoc, dialog, dialogValue, flushTypingToDoc, setDialog, setDialogError, setTyping, updateNode]);
+  }, [commitDoc, dialog, dialogValue, flushTypingToDoc, setDialog, setDialogError, setTyping, t, updateNode]);
 
   return {
     flow,

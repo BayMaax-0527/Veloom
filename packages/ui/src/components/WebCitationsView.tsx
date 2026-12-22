@@ -1,6 +1,7 @@
 import { isSafeCitationHttpUrl, type WebSearchGroundingPayload } from "@veloom/shared/WebSearchTypes.js";
 import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, Globe, Info } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import styles from "./WebCitationsView.module.css";
 
 export interface WebCitationsViewProps {
@@ -17,6 +18,7 @@ function hostFromUrl(url: string): string {
 }
 
 export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewProps) {
+  const { t } = useT();
   const [expanded, setExpanded] = useState(false);
 
   const safeCitations = grounding.citations.filter((c) => isSafeCitationHttpUrl(c.url));
@@ -67,10 +69,15 @@ export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewPr
               <span className={styles.summaryLeft}>
                 <Globe size={13} />
                 <span>
-                  已参考 {safeCitations.length} 条网页来源 · {grounding.serviceLabel}
+                  {t("cm.webCite.summary", {
+                    count: safeCitations.length,
+                    service: grounding.serviceLabel,
+                  })}
                 </span>
                 {grounding.searchCount > 0 && (
-                  <span className={styles.summaryMeta}>（{grounding.searchCount} 次检索）</span>
+                  <span className={styles.summaryMeta}>
+                    {t("cm.webCite.searchCount", { count: grounding.searchCount })}
+                  </span>
                 )}
               </span>
               {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -115,8 +122,12 @@ export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewPr
           )}
 
           {safeSuggestions.length > 0 && (
-            <div className={styles.suggestions} role="region" aria-label="Google 搜索建议">
-              <span className={styles.suggestionsLabel}>Google 搜索建议：</span>
+            <div
+              className={styles.suggestions}
+              role="region"
+              aria-label={t("cm.webCite.googleSuggestionsAria")}
+            >
+              <span className={styles.suggestionsLabel}>{t("cm.webCite.googleSuggestionsLabel")}</span>
               {safeSuggestions.map((chip) => (
                 <button
                   type="button"
@@ -133,8 +144,7 @@ export function WebCitationsView({ grounding, onOpenWebUrl }: WebCitationsViewPr
 
           {(!grounding.persistAllowed || grounding.retentionNotice) && (
             <div className={styles.retention}>
-              {grounding.retentionNotice ??
-                "按搜索服务条款，上述搜索建议与未获授权缓存的引文仅在当前会话展示，不写入本地数据库或导出备份。"}
+              {grounding.retentionNotice ?? t("cm.webCite.retentionNotice")}
             </div>
           )}
         </div>

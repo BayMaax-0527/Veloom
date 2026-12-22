@@ -1,8 +1,9 @@
 import { getLoomiDisplayName, type LoomiAppearanceConfig } from "@veloom/shared";
 import { Square } from "lucide-react";
 import { useRef, useState } from "react";
-import styles from "./ProactiveAgentView.module.css";
+import { useT } from "../app/UseLocale.js";
 import { LoomiAvatar } from "./LoomiAvatar.js";
+import styles from "./ProactiveAgentView.module.css";
 
 export function LoomiThinkingBubble({
   appearance,
@@ -15,6 +16,7 @@ export function LoomiThinkingBubble({
   onStop?: () => Promise<void>;
   origin?: string;
 }) {
+  const { t } = useT();
   const [stopping, setStopping] = useState(false);
   const locked = useRef(false);
   async function stop() {
@@ -29,7 +31,7 @@ export function LoomiThinkingBubble({
     }
   }
   const loomiName = getLoomiDisplayName(appearance);
-  const text = stopping ? "正在请求停止" : activityLabel || "正在提交请求";
+  const text = stopping ? t("lc.thinking.stopping") : activityLabel || t("loomi.submitting");
   return (
     <div
       className={styles.thinkingBubble}
@@ -51,8 +53,8 @@ export function LoomiThinkingBubble({
         <button
           type="button"
           className="vl-icon-button"
-          aria-label={"停止" + (origin || "") + "执行"}
-          title="停止执行"
+          aria-label={origin ? t("lc.thinking.stopOriginAria", { origin }) : t("lc.thinking.stopAria")}
+          title={t("lc.thinking.stopAria")}
           disabled={stopping}
           onClick={() => void stop()}
         >

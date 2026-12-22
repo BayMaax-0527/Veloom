@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { PptBlockPreview, PptSlidePreview } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import styles from "./PptSlideCanvas.module.css";
 
 const PT_TO_PX = 96 / 72;
@@ -57,6 +58,7 @@ export function PptSlideCanvas({
   selectedBlockRef,
   onSelectBlock,
 }: PptSlideCanvasProps) {
+  const { t } = useT();
   const frameRef = useRef<HTMLDivElement>(null);
   const baseW = slide.slideWidthPx && slide.slideWidthPx >= 200 ? slide.slideWidthPx : 1280;
   const baseH =
@@ -117,7 +119,7 @@ export function PptSlideCanvas({
     >
       <div className={styles.stage} style={stageStyle}>
         {!hasVisibleBlocks && slide.blocks.length === 0 ? (
-          <div className={styles.emptySlide}>本页幻灯片为空</div>
+          <div className={styles.emptySlide}>{t("cc.ppt.emptySlide")}</div>
         ) : (
           slide.blocks.map((block, index) => {
             const box = block.box ?? {

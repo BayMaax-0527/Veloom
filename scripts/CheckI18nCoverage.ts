@@ -23,8 +23,8 @@ export interface I18nCoverageReport {
  * in packages/ui/src production source files.
  * Goal: monotonically ratchet both ceilings down to 0 so all UI copy flows through @veloom/shared/I18n.
  */
-export const MAX_UI_CJK_STRINGS = 7573;
-export const MAX_UI_CJK_FILES = 283;
+export const MAX_UI_CJK_STRINGS = 0;
+export const MAX_UI_CJK_FILES = 0;
 
 const CJK_RE = /[\u4e00-\u9fff]/;
 const ALLOW_COMMENT_RE = /i18n-allow-cjk\b/;

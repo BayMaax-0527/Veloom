@@ -1,3 +1,4 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
@@ -22,10 +23,11 @@ import type {
   ScheduledTaskRecord,
   ScheduledTaskRunRecord,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import {
   ScheduleRunDetails,
   ScheduleTaskHistory,
-  RUN_LABELS,
+  getRunStatusLabel,
   formatScheduleTime,
 } from "./ScheduleRunDetails.js";
 import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
@@ -58,20 +60,25 @@ interface Props {
   onDistillRunToLoom?: (taskName: string, output: string) => void;
 }
 
-const FILTERS = { all: "全部", enabled: "已启用", paused: "已暂停" } as const;
-type StatusFilter = keyof typeof FILTERS;
+const FILTER_KEYS = {
+  all: "sk.filterAll",
+  enabled: "sk.filterEnabled",
+  paused: "sk.filterPaused",
+} as const satisfies Record<string, I18nKey>;
+type StatusFilter = keyof typeof FILTER_KEYS;
 type ProjectRun = ScheduledTaskRunRecord & { taskName: string };
 type Panel =
   { kind: "new" } | { kind: "task"; id: string; tab: "edit" | "runs" } | { kind: "run"; run: ProjectRun };
 
 export function SchedulesView(props: Props) {
+  const { t } = useT();
   if (!props.project) {
     return (
       <section className="space-page schedule-page">
         <div className="schedule-empty">
           <CalendarClock size={38} strokeWidth={1.3} />
-          <h2>先打开一个本地项目</h2>
-          <p>定时任务与运行记录保存在对应项目中。</p>
+          <h2>{t("sk.openProjectFirst")}</h2>
+          <p>{t("sk.savedPerProject")}</p>
         </div>
       </section>
     );
@@ -101,6 +108,7 @@ function ScheduleWorkspace({
   onOpenLoom,
   onDistillRunToLoom,
 }: Props & { project: ProjectRecord }) {
+  const { t } = useT();
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
   const [runs, setRuns] = useState<ProjectRun[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -145,7 +153,7 @@ function ScheduleWorkspace({
       )
   );
   const visibleRuns = runs.filter((run) =>
-    [run.taskName, run.output, run.error ?? "", RUN_LABELS[run.status]].some((value) =>
+    [run.taskName, run.output, run.error ?? "", getRunStatusLabel(run.status)].some((value) =>
       value.toLowerCase().includes(query)
     )
   );
@@ -240,9 +248,9 @@ function ScheduleWorkspace({
     if (
       action === "delete" &&
       !(await confirmAction({
-        title: `删除定时任务「${task.name}」？`,
-        description: "该定时任务及其历史运行记录将被一并移除，无法撤销。",
-        confirmLabel: "删除任务",
+        title: t("sk.deleteConfirmTitle", { name: task.name }),
+        description: t("sk.deleteConfirmDesc"),
+        confirmLabel: t("sk.deleteTask"),
         tone: "danger",
       }))
     ) {
@@ -255,7 +263,7 @@ function ScheduleWorkspace({
       switch (action) {
         case "run": {
           const res = await window.veloom.schedules.runNow(task.id);
-          if (!res.ok) throw new Error(res.error || "任务触发失败");
+          if (!res.ok) throw new Error(res.error || t("sk.triggerFailed"));
           if (alive.current)
             setPanel((current) => (current === panel ? { kind: "task", id: task.id, tab: "runs" } : current));
           break;
@@ -281,28 +289,30 @@ function ScheduleWorkspace({
   }
   async function saveOutput(name: string, run: ScheduledTaskRunRecord) {
     if (!run.output.trim() || run.projectId !== project.id) return;
-    const safeName = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || "定时产出";
+    const outputDirName = t("sk.outputDir");
+    const safeName = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || outputDirName;
     const stamp = new Date(run.startedAt).toISOString().slice(0, -1).replace(/[:.]/g, "-");
-    const dir = `${project.path.replace(/\/$/, "")}/定时产出`;
+    const dir = `${project.path.replace(/\/$/, "")}/${outputDirName}`;
     const path = `${dir}/${safeName}-${stamp}.md`;
     try {
       await window.veloom.files.createDir(dir, project.path).catch((reason) => {
+        // i18n-allow-cjk: matches backend MainIpcWorkspace/ProjectFiles existing-target error message
         if (!String(reason).includes("目标名称已存在")) throw reason;
       });
       await window.veloom.files.createText(
         path,
         project.path,
-        `# ${name}\n\n> 执行时间：${formatScheduleTime(run.startedAt)} · 引擎：${run.providerId}\n\n${run.output}\n`
+        `# ${name}\n\n> ${t("sk.outputMeta", { time: formatScheduleTime(run.startedAt), engine: run.providerId })}\n\n${run.output}\n`
       );
       if (alive.current) {
-        setFeedback({ message: `已保存至 定时产出/${safeName}-${stamp}.md` });
+        setFeedback({ message: t("sk.savedTo", { path: `${outputDirName}/${safeName}-${stamp}.md` }) });
         onOpenLocalFile?.(path);
       }
     } catch (reason) {
       if (alive.current)
         setFeedback({
           error: true,
-          message: `保存失败 · ${reason instanceof Error ? reason.message : String(reason)}`,
+          message: t("sk.saveFailed", { reason: reason instanceof Error ? reason.message : String(reason) }),
         });
     }
   }
@@ -314,7 +324,7 @@ function ScheduleWorkspace({
       if (!profile) return;
       if (provider.credentialsUnavailable) {
         return {
-          label: "补齐密钥",
+          label: t("sk.repairKey"),
           perform: () => {
             setRepairRunId(run.id);
             onRepairCredentials(profile);
@@ -330,7 +340,7 @@ function ScheduleWorkspace({
         task.lastRunStatus !== "running"
       ) {
         return {
-          label: "按当前任务配置重试一次",
+          label: t("sk.retryOnceWithConfig"),
           disabled: busyIds.has(task.id),
           perform: () => {
             setRepairRunId(null);
@@ -346,12 +356,13 @@ function ScheduleWorkspace({
   };
   const openNew = (event: React.MouseEvent<HTMLButtonElement>) =>
     openPanel({ kind: "new" }, event.currentTarget);
-  const title = history ? "运行记录" : "定时任务";
+  const title = history ? t("sk.runHistory") : t("sk.title");
   const hasPanel = panel?.kind === "new" || Boolean(activeTask || activeRun);
   const compactSearch = hasPanel && !searchExpanded && !search.trim();
-  const searchLabel = history ? "搜索运行记录" : "搜索任务";
+  const searchLabel = history ? t("sk.searchRuns") : t("sk.searchTasks");
+  const visibleCount = (history ? visibleRuns : visibleTasks).length;
   return (
-    <section className="space-page vl-management-page schedule-page" aria-label="定时任务工作区">
+    <section className="space-page vl-management-page schedule-page" aria-label={t("sk.workspaceAria")}>
       <div
         className="schedule-shell"
         data-panel={hasPanel || undefined}
@@ -375,11 +386,11 @@ function ScheduleWorkspace({
             <div className="vl-catalog-start" ref={heading} tabIndex={-1}>
               {onSelectView ? (
                 <ViewFilterStrip
-                  ariaLabel="定时任务视图"
+                  ariaLabel={t("sk.viewsAria")}
                   items={[
                     {
                       id: "all",
-                      label: "任务列表",
+                      label: t("sk.taskList"),
                       icon: Clock,
                       count: tasks.length,
                       active: !history,
@@ -387,7 +398,7 @@ function ScheduleWorkspace({
                     },
                     {
                       id: "history",
-                      label: "运行记录",
+                      label: t("sk.runHistory"),
                       icon: History,
                       active: history,
                       onSelect: () => onSelectView("history"),
@@ -398,18 +409,24 @@ function ScheduleWorkspace({
                 <h2 className="vl-capsule-pill vl-capsule-identity">
                   {history ? <History size={15} /> : <CalendarClock size={15} />}
                   <span className="vl-capsule-title">{title}</span>
-                  <span className="vl-capsule-count">{(history ? visibleRuns : visibleTasks).length} 项</span>
+                  <span className="vl-capsule-count">
+                    {visibleCount === 1
+                      ? t("sk.itemCountOne", { count: visibleCount })
+                      : t("sk.itemCount", { count: visibleCount })}
+                  </span>
                 </h2>
               )}
               {!history && (
                 <ViewFilterStrip
-                  ariaLabel="任务状态"
-                  items={(Object.entries(FILTERS) as Array<[StatusFilter, string]>).map(([key, label]) => ({
-                    id: key,
-                    label,
-                    active: filter === key,
-                    onSelect: () => setFilter(key),
-                  }))}
+                  ariaLabel={t("sk.taskStatusAria")}
+                  items={(Object.entries(FILTER_KEYS) as Array<[StatusFilter, I18nKey]>).map(
+                    ([key, labelKey]) => ({
+                      id: key,
+                      label: t(labelKey),
+                      active: filter === key,
+                      onSelect: () => setFilter(key),
+                    })
+                  )}
                 />
               )}
             </div>
@@ -452,8 +469,8 @@ function ScheduleWorkspace({
                     <button
                       type="button"
                       className="vl-capsule-search-clear"
-                      title={search ? "清空搜索" : "收起搜索"}
-                      aria-label={search ? "清空搜索" : "收起搜索"}
+                      title={search ? t("sk.clearSearch") : t("sk.collapseSearch")}
+                      aria-label={search ? t("sk.clearSearch") : t("sk.collapseSearch")}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
                         setSearch("");
@@ -468,8 +485,8 @@ function ScheduleWorkspace({
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon schedule-refresh"
-                aria-label="刷新任务列表"
-                title="刷新任务列表"
+                aria-label={t("sk.refreshTasks")}
+                title={t("sk.refreshTasks")}
                 onClick={() => void refresh()}
               >
                 <RefreshCw size={15} />
@@ -477,27 +494,27 @@ function ScheduleWorkspace({
               <button
                 type="button"
                 className="vl-capsule-pill vl-capsule-primary schedule-new"
-                aria-label="新建定时任务"
-                title="新建定时任务"
+                aria-label={t("sk.newTask")}
+                title={t("sk.newTask")}
                 onClick={openNew}
               >
                 <Plus size={15} />
-                <span>新建</span>
+                <span>{t("sk.newShort")}</span>
               </button>
             </div>
           </div>
           {loadError && (
             <div className="schedule-alert schedule-error" role="alert">
-              <span>加载失败 · {loadError}</span>
+              <span>{t("sk.loadFailed", { reason: loadError })}</span>
               <button type="button" className="schedule-text-action" onClick={() => void refresh()}>
-                重试
+                {t("sk.retry")}
               </button>
             </div>
           )}
           <div className="schedule-list-scroll">
             {!loaded && !loadError ? (
               <div className="schedule-empty" role="status">
-                正在加载{title}…
+                {t("sk.loadingView", { title })}
               </div>
             ) : !(history ? visibleRuns : visibleTasks).length ? (
               !loadError && (
@@ -509,28 +526,30 @@ function ScheduleWorkspace({
                   )}
                   <h3>
                     {query
-                      ? "没有匹配的结果"
+                      ? t("sk.noMatches")
                       : history
-                        ? "暂无运行记录"
+                        ? t("sk.emptyRuns")
                         : filter === "all"
-                          ? "暂无定时任务"
-                          : `没有${FILTERS[filter]}的任务`}
+                          ? t("sk.emptyTasks")
+                          : filter === "enabled"
+                            ? t("sk.emptyEnabledTasks")
+                            : t("sk.emptyPausedTasks")}
                   </h3>
                   {query ? (
                     <button type="button" className="vl-modal-pill-btn" onClick={() => setSearch("")}>
-                      清空搜索
+                      {t("sk.clearSearch")}
                     </button>
                   ) : (
                     !history && (
                       <button type="button" className="vl-modal-pill-btn" onClick={openNew}>
-                        新建定时任务
+                        {t("sk.newTask")}
                       </button>
                     )
                   )}
                 </div>
               )
             ) : history ? (
-              <ul className="schedule-rows" aria-label="项目运行记录">
+              <ul className="schedule-rows" aria-label={t("sk.projectRunsAria")}>
                 {visibleRuns.map((run) => (
                   <li key={run.id}>
                     <button
@@ -550,7 +569,7 @@ function ScheduleWorkspace({
                         <strong>{run.taskName}</strong>
                         <span className="schedule-row-meta">
                           <span className="schedule-status" data-status={run.status}>
-                            {RUN_LABELS[run.status]}
+                            {getRunStatusLabel(run.status)}
                           </span>
                           <span>{formatScheduleTime(run.startedAt)}</span>
                         </span>
@@ -560,7 +579,7 @@ function ScheduleWorkspace({
                 ))}
               </ul>
             ) : (
-              <ul className="schedule-rows" aria-label="项目定时任务">
+              <ul className="schedule-rows" aria-label={t("sk.projectTasksAria")}>
                 {visibleTasks.map((task) => {
                   const running = task.lastRunStatus === "running";
                   const busy = busyIds.has(task.id);
@@ -580,7 +599,11 @@ function ScheduleWorkspace({
                         type="button"
                         className="schedule-list-row"
                         aria-expanded={activeTask?.id === task.id}
-                        aria-label={`${retired ? "查看" : "编辑"} ${task.name}`}
+                        aria-label={
+                          retired
+                            ? t("sk.viewTaskAria", { name: task.name })
+                            : t("sk.editTaskAria", { name: task.name })
+                        }
                         onClick={(event) =>
                           openPanel({ kind: "task", id: task.id, tab: "edit" }, event.currentTarget)
                         }
@@ -595,22 +618,26 @@ function ScheduleWorkspace({
                               }
                               title={task.retiredReason}
                             >
-                              {retired ? "已停用" : task.enabled ? "已启用" : "已暂停"}
+                              {retired
+                                ? t("sk.statusRetired")
+                                : task.enabled
+                                  ? t("sk.filterEnabled")
+                                  : t("sk.filterPaused")}
                             </span>
                             <span>{scheduleFrequencyLabel(task.cron)}</span>
                           </span>
                           <span className="schedule-row-meta">
-                            <span>最近运行 {formatScheduleTime(task.lastRunAt)}</span>
+                            <span>{t("sk.lastRunAt", { time: formatScheduleTime(task.lastRunAt) })}</span>
                             {task.lastRunStatus && (
                               <span className="schedule-status" data-status={task.lastRunStatus}>
-                                {RUN_LABELS[task.lastRunStatus]}
+                                {getRunStatusLabel(task.lastRunStatus)}
                               </span>
                             )}
-                            {summaryOnly && <span>（备份摘要）</span>}
+                            {summaryOnly && <span>{t("sk.backupSummaryTag")}</span>}
                             {!retired &&
                               !task.providerId.startsWith("api:") &&
                               !task.permissions.nativeAgent && (
-                                <span className="schedule-warn-pill">待授权本机引擎</span>
+                                <span className="schedule-warn-pill">{t("sk.needsNativeAuth")}</span>
                               )}
                           </span>
                         </span>
@@ -620,8 +647,12 @@ function ScheduleWorkspace({
                           type="button"
                           className="icon-btn-sm"
                           disabled={busy || (retired && !running)}
-                          title={running ? "停止" : (task.retiredReason ?? "立即运行")}
-                          aria-label={`${running ? "停止" : "立即运行"} ${task.name}`}
+                          title={running ? t("sk.stop") : (task.retiredReason ?? t("sk.runNow"))}
+                          aria-label={
+                            running
+                              ? t("sk.stopTaskAria", { name: task.name })
+                              : t("sk.runNowTaskAria", { name: task.name })
+                          }
                           onClick={(event) => {
                             opener.current = event.currentTarget;
                             void taskAction(task, running ? "stop" : "run");
@@ -632,8 +663,8 @@ function ScheduleWorkspace({
                         <button
                           type="button"
                           className="icon-btn-sm"
-                          title="运行记录"
-                          aria-label={`查看 ${task.name} 的运行记录`}
+                          title={t("sk.runHistory")}
+                          aria-label={t("sk.viewTaskRunsAria", { name: task.name })}
                           onClick={(event) =>
                             openPanel({ kind: "task", id: task.id, tab: "runs" }, event.currentTarget)
                           }
@@ -645,9 +676,11 @@ function ScheduleWorkspace({
                           checked={task.enabled}
                           disabled={busy || (retired && !task.enabled)}
                           title={
-                            task.enabled ? `暂停 ${task.name}` : (task.retiredReason ?? `启用 ${task.name}`)
+                            task.enabled
+                              ? t("sk.pauseTaskAria", { name: task.name })
+                              : (task.retiredReason ?? t("sk.enableTaskAria", { name: task.name }))
                           }
-                          aria-label={`启用 ${task.name}`}
+                          aria-label={t("sk.enableTaskAria", { name: task.name })}
                           onCheckedChange={() => void taskAction(task, "toggle")}
                         >
                           <Switch.Thumb className="switch-thumb" />
@@ -663,26 +696,26 @@ function ScheduleWorkspace({
         {hasPanel && (
           <aside
             className="schedule-detail"
-            aria-label={activeRun ? "运行详情" : activeTask ? "任务详情" : "新建定时任务"}
+            aria-label={activeRun ? t("sk.runDetails") : activeTask ? t("sk.taskDetails") : t("sk.newTask")}
           >
             <header className="schedule-detail-header">
               <h2 className="schedule-detail-title" title={activeRun?.taskName ?? activeTask?.name}>
-                {activeRun?.taskName ?? activeTask?.name ?? "新建定时任务"}
+                {activeRun?.taskName ?? activeTask?.name ?? t("sk.newTask")}
               </h2>
               <div className="schedule-detail-actions">
                 {activeTask && panel?.kind === "task" && (
                   <ViewFilterStrip
-                    ariaLabel="任务详情"
+                    ariaLabel={t("sk.taskDetails")}
                     items={[
                       {
                         id: "edit",
-                        label: "配置",
+                        label: t("sk.tabConfig"),
                         active: panel.tab === "edit",
                         onSelect: () => setPanel({ ...panel, tab: "edit" }),
                       },
                       {
                         id: "runs",
-                        label: "记录",
+                        label: t("sk.tabRuns"),
                         active: panel.tab === "runs",
                         onSelect: () => setPanel({ ...panel, tab: "runs" }),
                       },
@@ -694,8 +727,8 @@ function ScheduleWorkspace({
                     type="button"
                     className="vl-settings-close"
                     disabled={busyIds.has(activeTask.id)}
-                    aria-label="删除定时任务"
-                    title="删除定时任务"
+                    aria-label={t("sk.deleteScheduledTask")}
+                    title={t("sk.deleteScheduledTask")}
                     onClick={() => void taskAction(activeTask, "delete")}
                   >
                     <Trash2 size={15} />
@@ -705,8 +738,8 @@ function ScheduleWorkspace({
                   ref={closeButton}
                   type="button"
                   className="vl-settings-close"
-                  aria-label="关闭详情，返回列表"
-                  title="关闭详情 (Esc)"
+                  aria-label={t("sk.closeDetailsAria")}
+                  title={t("sk.closeDetailsTitle")}
                   onClick={closePanel}
                 >
                   <X size={16} />
@@ -733,7 +766,7 @@ function ScheduleWorkspace({
                     return;
                   }
                   setPanel((current) => (current === panel ? null : current));
-                  setFeedback({ message: `已创建定时任务「${saved.name}」` });
+                  setFeedback({ message: t("sk.taskCreated", { name: saved.name }) });
                   void refresh();
                 }}
               />

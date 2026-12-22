@@ -3,17 +3,18 @@ import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { CoreState, SourceCoverage } from "../../../shared/src/LoomCoreTypes.js";
 import { formatUserFacingLoomIssue } from "../../../shared/src/LoomIssueFormatter.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { hasSourceGap, stageText } from "./CoreOverview.js";
 import { shortTime } from "./LoomStarMapCanvas.js";
 
-const STATUS_TEXT = {
-  pending: "未读取",
-  complete: "已读",
-  partial: "有缺口",
-  failed: "失败",
-  disabled: "未启用",
-};
+const STATUS_KEYS = {
+  pending: "lt.coverage.statusPending",
+  complete: "lt.coverage.statusComplete",
+  partial: "lt.coverage.statusPartial",
+  failed: "lt.coverage.statusFailed",
+  disabled: "lt.coverage.statusDisabled",
+} as const;
 
 export interface LoomCoverageCardProps {
   state: CoreState;
@@ -22,6 +23,7 @@ export interface LoomCoverageCardProps {
 }
 
 export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardProps) {
+  const { t } = useT();
   const { coverage, progress, options, library } = state;
   const [resettingSource, setResettingSource] = useState<string | null>(null);
   const [resetError, setResetError] = useState("");
@@ -39,7 +41,7 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
         else await api.run();
       }
     } catch (e) {
-      setResetError(e instanceof Error ? e.message : "未能解除历史跳过限制");
+      setResetError(e instanceof Error ? e.message : t("lt.coverage.resetFailed"));
     } finally {
       setResettingSource(null);
     }
@@ -63,6 +65,7 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
     if (written > 0 || c.received === 0 || c.processed === 0) return false;
     return (
       c.category === "calendar" ||
+      // i18n-allow-cjk: backend diagnostic phrase match
       Boolean(progress?.issues.some((msg) => msg.includes(c.label) && msg.includes("未写入")))
     );
   };
@@ -77,13 +80,12 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
   return (
     <div className="lc lc-coverage">
       <b>
-        {gaps.length ? `${gaps.length} 处范围未核实` : "读取与处理范围"} · {count} 条原件
+        {gaps.length ? t("lt.coverage.gapsHeader", { count: gaps.length }) : t("lt.coverage.scopeHeader")} ·{" "}
+        {t("lt.coverage.itemCount", { count })}
         {progress && ` · ${shortTime(progress.finishedAt || progress.startedAt)}`}
       </b>
       {children}
-      <p className="lc-secondary">
-        深读近 7 天，概览第 8 至 30 天。仅统计已授权来源与支持的格式，邮件附件不参与判断。
-      </p>
+      <p className="lc-secondary">{t("lt.coverage.windowHint")}</p>
       {coverage.map((c) => {
         const writtenCount = writtenBySource.get(c.source) ?? 0;
         const showWritten = library !== undefined && c.category !== "sent";
@@ -100,31 +102,37 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
             <div className="lc-bar">
               <b>{c.label}</b>
               {c.paused ? (
-                <small>已暂停 · 显示上次核实结果</small>
+                <small>{t("lt.coverage.pausedRetained")}</small>
               ) : (
-                c.retained && <small>沿用上次核实结果</small>
+                c.retained && <small>{t("lt.coverage.retained")}</small>
               )}
               <span>
-                {STATUS_TEXT[c.status]} · 原件 {c.received} 条 · 已提取 {c.processed}/{c.blocks} 段
-                {showWritten ? ` · 已成文 ${writtenCount} 篇` : ""}
+                {t("lt.coverage.sourceStats", {
+                  status: t(STATUS_KEYS[c.status]),
+                  received: c.received,
+                  processed: c.processed,
+                  blocks: c.blocks,
+                })}
+                {showWritten ? t("lt.coverage.sourceWritten", { count: writtenCount }) : ""}
               </span>
             </div>
             {c.from && (
               <small>
-                {shortTime(c.from)} 至 {shortTime(c.until)}
+                {t("lt.coverage.rangeTo", { from: shortTime(c.from), until: shortTime(c.until) })}
               </small>
             )}
             {zeroDocRetry && (
-              <p className="lc-warn">
-                已提取 {c.processed} 段内容，但尚未通过校验生成记忆文档，可点击下方按钮重试成文。
-              </p>
+              <p className="lc-warn">{t("lt.coverage.zeroDocRetry", { count: c.processed })}</p>
             )}
             {skippedByClear && c.clearedAt && (
               <div className="lc-warn">
                 <p>
                   {c.clearedSkipped
-                    ? `已按你于 ${shortTime(c.clearedAt)} 执行的清除记录跳过 ${c.clearedSkipped} 条更早的原件（重新勾选来源默认仅纳入清除之后新增或修改的内容）。`
-                    : `你于 ${shortTime(c.clearedAt)} 清除过该来源记录，默认仅纳入此后新增或修改的原件。`}
+                    ? t("lt.coverage.clearedSkipped", {
+                        time: shortTime(c.clearedAt),
+                        count: c.clearedSkipped,
+                      })
+                    : t("lt.coverage.clearedNoCount", { time: shortTime(c.clearedAt) })}
                 </p>
                 <button
                   type="button"
@@ -133,20 +141,17 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
                   onClick={() => void handleResetClear(c.source)}
                 >
                   <RefreshCw size={13} />
-                  {resettingSource === c.source ? "正在解除限制..." : "允许重新读取清除前的文件"}
+                  {resettingSource === c.source
+                    ? t("lt.coverage.resettingLimit")
+                    : t("lt.coverage.allowReread")}
                 </button>
               </div>
             )}
-            {zeroWorkspaceHint && (
-              <small>
-                近 30 天窗口内未发现修改过的可直读文档（早于 30 天的历史文件不自动纳入；如需读取
-                Word/Excel/PPT/PDF 请在脉络来源设置中勾选）。
-              </small>
-            )}
+            {zeroWorkspaceHint && <small>{t("lt.coverage.zeroWorkspaceHint")}</small>}
             {c.gaps.map((g, i) => (
               <p key={i}>{g}</p>
             ))}
-            {c.next && <small>还有下一页，更新时继续</small>}
+            {c.next && <small>{t("lt.coverage.hasNextPage")}</small>}
           </div>
         );
       })}
@@ -157,7 +162,9 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
           onClick={() => retry(retryTargets.map((c) => c.source))}
         >
           <RefreshCw size={13} />
-          {gaps.some((c) => !c.paused) ? "重试有缺口或未成文的来源" : "重试未成文的来源"}
+          {gaps.some((c) => !c.paused)
+            ? t("lt.coverage.retryGapsOrUnwritten")
+            : t("lt.coverage.retryUnwritten")}
         </button>
       )}
       {resetError && <p className="lc-alert">{resetError}</p>}
@@ -168,23 +175,28 @@ export function LoomCoverageCard({ state, retry, children }: LoomCoverageCardPro
       ))}
       {progress?.status === "cancelled" &&
         progress.previousIssues?.map((issue, i) => (
-          <small key={`prev-${i}`}>上次未完成原因：{formatUserFacingLoomIssue(issue)}</small>
+          <small key={`prev-${i}`}>
+            {t("lt.coverage.prevIssue", { issue: formatUserFacingLoomIssue(issue) })}
+          </small>
         ))}
       <div className="lc-source-row">
         <span>
           {options.provider} ·{" "}
-          {!options.model || options.model === "default" ? "引擎默认模型" : options.model}
+          {!options.model || options.model === "default" ? t("lt.common.engineDefaultModel") : options.model}
         </span>
         {!!progress && (
           <p>
-            最近一次共 {calls.length} 次调用 · {unknown ? "已知用量 " : ""}
-            {tokens.toLocaleString()} tokens
+            {t(unknown ? "lt.coverage.lastRunKnownTokens" : "lt.coverage.lastRunTokens", {
+              calls: calls.length,
+              tokens: tokens.toLocaleString(),
+            })}
           </p>
         )}
         {calls.map((call, i) => (
           <small key={i}>
-            {stageText[call.stage] ?? call.stage} · {call.reported || "未返回型号"} ·{" "}
-            {Math.round(call.elapsedMs / 100) / 10} 秒{call.attempt > 1 && " · 重试"}
+            {stageText[call.stage] ?? call.stage} · {call.reported || t("lt.coverage.unreportedModel")} ·{" "}
+            {t("lt.overview.elapsedSec", { sec: Math.round(call.elapsedMs / 100) / 10 })}
+            {call.attempt > 1 && t("lt.coverage.retrySuffix")}
             {call.error && ` · ${formatUserFacingLoomIssue(call.error)}`}
           </small>
         ))}

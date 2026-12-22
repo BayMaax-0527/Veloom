@@ -145,6 +145,20 @@ export const sampleCoreState: CoreState = {
   ],
 };
 
+export const sampleCoreStateEn: CoreState = {
+  ...sampleCoreState,
+  coverage: [
+    {
+      ...sampleCoreState.coverage[0]!,
+      label: "Veloom Local Workspace",
+    },
+    {
+      ...sampleCoreState.coverage[1]!,
+      label: "Work Mailbox",
+    },
+  ],
+};
+
 export const { client: showcaseClient } = installMockVeloomClient({
   usage: {
     getStats: async (range, id) => makeUsageSummary(range, id ?? null),

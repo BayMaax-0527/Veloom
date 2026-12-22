@@ -1,5 +1,6 @@
 import type { LiteTableView } from "@veloom/shared/LoomLite";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import {
@@ -26,6 +27,7 @@ export function LoomiTableEditor({
   agent: AgentController;
   close: () => void;
 }) {
+  const { t } = useT();
   const { table, cardId, revision } = edit;
   const [rows, setRows] = useState(table.rows);
   const [query, setQuery] = useState("");
@@ -59,7 +61,7 @@ export function LoomiTableEditor({
         const value = row[col.key];
         if (typeof source[col.key] !== "number" || typeof value !== "string") continue;
         if (!value.trim() || !Number.isFinite(Number(value)))
-          return setError("请核对第 " + (index + 1) + " 行的「" + col.label + "」，原值为数值。");
+          return setError(t("lc.tbl.numericError", { row: index + 1, col: col.label }));
         changed[col.key] = Number(value);
       }
       next[index] = changed;
@@ -79,15 +81,13 @@ export function LoomiTableEditor({
     >
       <DialogContent size="lg">
         <DialogHeader showClose={!dirty && !agent.pending}>
-          <DialogTitle>编辑表格</DialogTitle>
-          <DialogDescription>
-            {table.title} · v{revision} · 修改按原始行序保存
-          </DialogDescription>
+          <DialogTitle>{t("lc.tbl.editTitle")}</DialogTitle>
+          <DialogDescription>{t("lc.tbl.editDesc", { title: table.title, revision })}</DialogDescription>
         </DialogHeader>
         <DialogBody>
           <Input
-            aria-label="查找原始行"
-            placeholder="查找原始行"
+            aria-label={t("lc.tbl.searchPlaceholder")}
+            placeholder={t("lc.tbl.searchPlaceholder")}
             value={query}
             onChange={(e) => {
               setPage(0);
@@ -98,7 +98,7 @@ export function LoomiTableEditor({
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th>原行</th>
+                  <th>{t("lc.tbl.origRowCol")}</th>
                   {table.columns.map((col) => (
                     <th key={col.key}>{col.label}</th>
                   ))}
@@ -113,7 +113,7 @@ export function LoomiTableEditor({
                         <Input
                           size="sm"
                           containerClassName={styles.cellEditor}
-                          aria-label={"第 " + (index + 1) + " 行 " + col.label}
+                          aria-label={t("lc.tbl.cellAria", { row: index + 1, col: col.label })}
                           value={rows[index][col.key] ?? ""}
                           disabled={!!agent.pending}
                           onChange={(e) => {
@@ -136,7 +136,7 @@ export function LoomiTableEditor({
           {filtered.length > pageSize && (
             <div className={styles.footLeft}>
               <Button disabled={!page} size="sm" onClick={() => setPage(page - 1)}>
-                上一页
+                {t("lc.tbl.prevPage")}
               </Button>
               <span>
                 {page + 1} / {Math.ceil(filtered.length / pageSize)}
@@ -146,7 +146,7 @@ export function LoomiTableEditor({
                 disabled={(page + 1) * pageSize >= filtered.length}
                 onClick={() => setPage(page + 1)}
               >
-                下一页
+                {t("lc.tbl.nextPage")}
               </Button>
             </div>
           )}
@@ -158,10 +158,10 @@ export function LoomiTableEditor({
         </DialogBody>
         <DialogFooter>
           <Button disabled={!!agent.pending} onClick={close}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button disabled={!!agent.pending || !dirty} variant="primary" onClick={() => void save()}>
-            保存表格
+            {t("lc.tbl.saveTable")}
           </Button>
         </DialogFooter>
       </DialogContent>

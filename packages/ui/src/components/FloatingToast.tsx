@@ -1,6 +1,7 @@
 import type React from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 export type ToastTone = "info" | "success" | "error";
 export type ToastScope = "app" | "right";
@@ -149,6 +150,7 @@ export function useFloatingToast() {
 }
 
 export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
+  const { t } = useT();
   const [items, setItems] = useState<FloatingToastItem[]>(() =>
     storeItems.filter((item) => item.scope === scope)
   );
@@ -212,8 +214,8 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
           <button
             type="button"
             className="vl-floating-toast-close"
-            title="关闭提示"
-            aria-label="关闭提示"
+            title={t("cm.toast.closeNotice")}
+            aria-label={t("cm.toast.closeNotice")}
             onClick={() => dismissFloatingToast(item.id)}
           >
             <X size={13} />

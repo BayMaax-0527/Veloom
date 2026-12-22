@@ -1,16 +1,18 @@
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type { PlanWorkRequest, PlanWorkReview } from "../../../shared/src/LoomPlanWork.js";
+import { useT } from "../app/UseLocale.js";
 
-const labels = {
-  ready: "待制作",
-  blocked: "待核对",
-  verified: "已核验",
-  uncertain: "待核实",
-  failed: "未完成",
+const statusKeys: Record<PlanWorkReview["steps"][number]["status"], I18nKey> = {
+  ready: "cc.plan.status.ready",
+  blocked: "cc.plan.status.blocked",
+  verified: "cc.plan.status.verified",
+  uncertain: "cc.plan.status.uncertain",
+  failed: "cc.plan.status.failed",
 };
 export function CorePlanReview({
   doc,
@@ -21,6 +23,7 @@ export function CorePlanReview({
   p: CoreProposal;
   disabled: boolean;
 }) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<PlanWorkReview>();
   const [busy, setBusy] = useState(false);
@@ -47,7 +50,7 @@ export function CorePlanReview({
       setReview(value);
     } catch (e) {
       setReview(undefined);
-      setError(e instanceof Error ? e.message : "无法核实本地制作条件，请刷新后重试。");
+      setError(e instanceof Error ? e.message : t("cc.plan.checkFailed"));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -62,7 +65,7 @@ export function CorePlanReview({
         onClick={() => void run("review")}
         disabled={disabled || busy}
       >
-        制作报告
+        {t("cc.plan.produceReportBtn")}
       </button>
       <Dialog.Root
         open={open}
@@ -77,15 +80,20 @@ export function CorePlanReview({
             aria-describedby={undefined}
           >
             <div className="lc-bar lc-modal-head">
-              <Dialog.Title className="vl-dialog-title">本地指标报告</Dialog.Title>
+              <Dialog.Title className="vl-dialog-title">{t("cc.plan.dialogTitle")}</Dialog.Title>
               <Dialog.Close asChild>
-                <button type="button" aria-label="关闭" className="vl-settings-close" disabled={busy}>
+                <button
+                  type="button"
+                  aria-label={t("cc.common.close")}
+                  className="vl-settings-close"
+                  disabled={busy}
+                >
                   <X size={16} />
                 </button>
               </Dialog.Close>
             </div>
             <div className="lc-scroll">
-              {busy && <p role="status">正在核对方案、原件和成果…</p>}
+              {busy && <p role="status">{t("cc.plan.checking")}</p>}
               {error && (
                 <p className="lc-alert" role="alert">
                   {error}
@@ -95,17 +103,17 @@ export function CorePlanReview({
                 <>
                   {review.caution && (
                     <p className="lc-alert" role="alert">
-                      可能含敏感信息。{review.caution} 请核对目录共享范围。
+                      {t("cc.plan.caution", { caution: review.caution })}
                     </p>
                   )}
-                  <p>分组比较同一指标和单位。只新建下列文件，不修改原件或外发。</p>
+                  <p>{t("cc.plan.intro")}</p>
                   <small>{review.directory}</small>
                   {review.steps.map((s) => (
                     <div className="lc-row" key={s.id}>
                       <div>
                         <b>{s.file}</b>
                         <div>
-                          {labels[s.status]} · {s.reason || s.label}
+                          {t(statusKeys[s.status])} · {s.reason || s.label}
                         </div>
                         {s.hash && (
                           <small title={s.hash}>
@@ -121,22 +129,20 @@ export function CorePlanReview({
                           disabled={disabled || busy}
                           onClick={() => void run("reveal", s.id)}
                         >
-                          在文件夹中查看
+                          {t("cc.plan.revealInFolder")}
                         </button>
                       )}
                     </div>
                   ))}
-                  <h4>本次采用的指标</h4>
+                  <h4>{t("cc.plan.metricsHeading")}</h4>
                   {review.values.map((v, i) => (
                     <p key={i}>
                       {v.label} · {v.metric} <b>{v.amount}</b>　<small>{v.source}</small>
                     </p>
                   ))}
-                  {review.status === "review" && (
-                    <p>数值、文件和报告渲染已核对。请查看成品，确认符合本次目标。</p>
-                  )}
+                  {review.status === "review" && <p>{t("cc.plan.readyForReview")}</p>}
                   {review.status === "accepted" && (
-                    <p>已验收 · {new Date(review.acceptedAt!).toLocaleString()}</p>
+                    <p>{t("cc.plan.acceptedAt", { time: new Date(review.acceptedAt!).toLocaleString() })}</p>
                   )}
                 </>
               )}
@@ -149,7 +155,7 @@ export function CorePlanReview({
                   disabled={disabled || busy}
                   onClick={() => void run("produce")}
                 >
-                  {review?.approvedAt ? "继续制作" : "核对并批准"}
+                  {review?.approvedAt ? t("cc.plan.continueProduce") : t("cc.plan.approveProduce")}
                 </button>
               )}
               {review?.status === "review" && (
@@ -159,7 +165,7 @@ export function CorePlanReview({
                   disabled={disabled || busy}
                   onClick={() => void run("accept")}
                 >
-                  确认验收
+                  {t("cc.plan.confirmAccept")}
                 </button>
               )}
               {(error || review?.status === "partial") && (
@@ -169,7 +175,7 @@ export function CorePlanReview({
                   disabled={disabled || busy}
                   onClick={() => void run("review")}
                 >
-                  重新检查
+                  {t("cc.plan.recheck")}
                 </button>
               )}
             </div>

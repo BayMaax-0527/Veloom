@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   chatScope,
   references,
@@ -307,11 +308,7 @@ export function useChatActions(params: UseChatActionsParams) {
       });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
       if (!next) forgetHint();
-      setSessionToast(
-        next
-          ? "当前模型可按需查询本项目获准的记忆和工作进展。"
-          : "已关闭本对话的脉络查询，手动添加的文档仍保留。"
-      );
+      setSessionToast(next ? t("ah.chat.loomRefEnabledToast") : t("ah.chat.loomRefDisabledToast"));
       return true;
     } catch (reason) {
       setSessions((prev) =>
@@ -485,12 +482,12 @@ export function useChatActions(params: UseChatActionsParams) {
         : attachments
     ).map(matterAttachmentHandle);
     if (sentAttachments.some((a) => a.fileIdentity === "pending")) {
-      flashSessionToast("正在核对附件，请稍后再发送。");
+      flashSessionToast(t("ah.chat.verifyingAttachments"));
       return;
     }
     const missing = sentAttachments.find((a) => a.fileIdentity === "missing");
     if (missing) {
-      flashSessionToast(`「${missing.name}」已失效，请移除后重新选择文件。`);
+      flashSessionToast(t("ah.chat.attachmentMissing", { name: missing.name }));
       return;
     }
     const brief = hasBrief(sentAttachments);
@@ -500,13 +497,13 @@ export function useChatActions(params: UseChatActionsParams) {
         !(activeSessionId ? params.activeSession?.loomReferenceEnabled : draftLoomRef) ||
         !params.access.instances?.[currentProviderId])
     ) {
-      flashSessionToast("请单独引用所选段落，并核对当前模型及脉络开关。也可移除段落，继续发送。");
+      flashSessionToast(t("ah.chat.libraryAnchorInvalid"));
       return;
     }
     if (brief) {
       const issue =
         briefTurnIssue(sentAttachments, currentProviderId) ||
-        (inline && quickSources.length ? "简报只处理选中的事项，请先移除其他对话资料。" : "");
+        (inline && quickSources.length ? t("ah.chat.briefOtherSourcesBlocked") : "");
       if (issue) {
         flashSessionToast(issue);
         return;
@@ -523,7 +520,7 @@ export function useChatActions(params: UseChatActionsParams) {
       if (isStreaming) return;
       changeInput("");
       if (!activeSessionId) {
-        flashSessionToast("当前还没有可压缩的历史对话");
+        flashSessionToast(t("ah.chat.nothingToCompact"));
         return;
       }
       await handleCompactSession();
@@ -553,7 +550,7 @@ export function useChatActions(params: UseChatActionsParams) {
 
       if (hasMatter) {
         if (params.access.revision === undefined || !params.access.allows(sentAttachments)) {
-          flashSessionToast("事项或授权已变，请重新核对后发送。");
+          flashSessionToast(t("ah.chat.matterAccessChanged"));
           return;
         }
         const instanceId = params.access.instances?.[currentProviderId];
@@ -641,7 +638,7 @@ export function useChatActions(params: UseChatActionsParams) {
         : expected
           ? await window.veloom.chat.send(sessionId, text, sentAttachments, expected)
           : await window.veloom.chat.send(sessionId, text, outgoing);
-      if (!result.ok) throw new Error(result.error || "发送失败");
+      if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
       removeReferences(scope, selected);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

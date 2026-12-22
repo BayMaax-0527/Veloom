@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { IMAGE_EXTS, type RightTabItem } from "./RightWorkbenchTypes.js";
 
 type StripTab = RightTabItem | { kind: "agent"; id: "agent"; title: string };
@@ -82,6 +83,7 @@ export function RightWorkbenchTabStrip({
   onToggleFullscreen,
   onCollapse,
 }: RightWorkbenchTabStripProps) {
+  const { t } = useT();
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [overflowLeft, setOverflowLeft] = useState(false);
   const [overflowRight, setOverflowRight] = useState(false);
@@ -115,7 +117,7 @@ export function RightWorkbenchTabStrip({
   }, [activeTabId, tabs.length, visible, syncTabOverflow]);
 
   return (
-    <div className="rp-tabstrip" role="tablist" aria-label="右侧工作台标签栏">
+    <div className="rp-tabstrip" role="tablist" aria-label={t("dr.strip.tabListAria")}>
       <div
         ref={tabsScrollRef}
         className="rp-tabs-scroll"
@@ -134,7 +136,8 @@ export function RightWorkbenchTabStrip({
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
-          const displayTitle = tab.kind === "guide" ? (loomiMode ? "事项" : "新标签页") : tab.title;
+          const displayTitle =
+            tab.kind === "guide" ? (loomiMode ? t("dr.matters") : t("dr.newTab")) : tab.title;
           return (
             <div
               key={tab.id}
@@ -160,18 +163,18 @@ export function RightWorkbenchTabStrip({
                   tab.kind === "agent"
                     ? tab.title
                     : tab.kind === "browser"
-                      ? tab.currentUrl || "内置浏览器"
+                      ? tab.currentUrl || t("dr.builtinBrowser")
                       : tab.kind === "preview"
                         ? tab.entry.relativePath
                         : tab.kind === "loom_note"
-                          ? `脉络 · ${tab.relativePath}`
+                          ? t("dr.strip.loomNoteTitle", { path: tab.relativePath })
                           : tab.kind === "catalog"
-                            ? "项目内容索引"
+                            ? t("dr.strip.catalogTitle")
                             : tab.kind === "files"
-                              ? "工作区完整本地文件树"
+                              ? t("dr.strip.filesTitle")
                               : loomiMode
-                                ? "Loomi 事项卡与本地工具"
-                                : "开始"
+                                ? t("dr.strip.loomiGuideTitle")
+                                : t("dr.strip.startTitle")
                 }
               >
                 <span className="rp-tab-icon" data-tab-kind={tab.kind}>
@@ -182,8 +185,8 @@ export function RightWorkbenchTabStrip({
                   <button
                     type="button"
                     className="rp-tab-close"
-                    title={`关闭 ${displayTitle}`}
-                    aria-label={`关闭 ${displayTitle}`}
+                    title={t("dr.strip.closeTab", { title: displayTitle })}
+                    aria-label={t("dr.strip.closeTab", { title: displayTitle })}
                     onClick={(e) => {
                       e.stopPropagation();
                       onCloseTab(tab.id);
@@ -198,12 +201,12 @@ export function RightWorkbenchTabStrip({
         })}
       </div>
 
-      {onOpenGuide && !tabs.some((t) => t.kind === "guide") && (
+      {onOpenGuide && !tabs.some((item) => item.kind === "guide") && (
         <button
           type="button"
           className="rp-add-btn"
-          title={loomiMode ? "打开事项列表" : "新建标签页"}
-          aria-label={loomiMode ? "打开事项列表" : "新建标签页"}
+          title={loomiMode ? t("dr.strip.openMatters") : t("dr.strip.newTabBtn")}
+          aria-label={loomiMode ? t("dr.strip.openMatters") : t("dr.strip.newTabBtn")}
           onClick={onOpenGuide}
         >
           {loomiMode ? <Sparkles size={14} strokeWidth={1.75} /> : <Plus size={14} strokeWidth={1.75} />}
@@ -214,8 +217,8 @@ export function RightWorkbenchTabStrip({
         <button
           type="button"
           className="vl-icon-button"
-          title={fullscreen ? "恢复分栏" : "放大右栏"}
-          aria-label={fullscreen ? "恢复分栏" : "放大右栏"}
+          title={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
+          aria-label={fullscreen ? t("dr.pane.restoreSplit") : t("dr.pane.expandRight")}
           onClick={onToggleFullscreen}
         >
           {fullscreen ? <Minimize size={16} strokeWidth={1.75} /> : <Maximize size={16} strokeWidth={1.75} />}
@@ -223,8 +226,8 @@ export function RightWorkbenchTabStrip({
         <button
           type="button"
           className="vl-icon-button"
-          title="收起右侧栏"
-          aria-label="收起右侧栏"
+          title={t("dr.pane.collapseRight")}
+          aria-label={t("dr.pane.collapseRight")}
           onClick={onCollapse}
         >
           <PanelRight size={16} strokeWidth={1.75} />

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ComputerUseLiveOverlay.module.css";
 
@@ -59,6 +60,7 @@ function formatStepElapsed(stepAt: number, baseAt: number): string {
 }
 
 export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerUseLiveOverlayProps) {
+  const { t } = useT();
   const client = getVeloomClient();
   const [minimized, setMinimized] = useState(false);
   const [dismissedRunKey, setDismissedRunKey] = useState<string | null>(null);
@@ -281,7 +283,7 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
     isRunning ? styles.pipRunning : isPending ? styles.pipPending : isStopped ? styles.pipStopped : ""
   }`;
 
-  const appLabel = activeWindow?.appName || snapshot.activeAppName || "桌面应用";
+  const appLabel = activeWindow?.appName || snapshot.activeAppName || t("sp.cua.desktopAppFallback");
   const winTitleTooltip = activeWindow?.title ? `${appLabel} · ${activeWindow.title}` : appLabel;
   const recentSteps = snapshot.steps.slice(-12);
   const firstStepAt = recentSteps[0]?.at ?? Date.now();
@@ -292,13 +294,13 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
     (!snapshot.keyCue.windowId || !activeWindow || snapshot.keyCue.windowId === activeWindow.windowId);
 
   const stageChip = isPending
-    ? "等待授权"
+    ? t("sp.cua.stagePending")
     : isStopped
       ? closeCountdown !== null
-        ? `已停止 · ${closeCountdown}s 后关闭`
-        : "已停止"
+        ? t("sp.cua.stageStoppedCountdown", { seconds: closeCountdown })
+        : t("sp.cua.stageStopped")
       : isDone && closeCountdown !== null
-        ? `${closeCountdown}s 后关闭`
+        ? t("sp.cua.stageDoneCountdown", { seconds: closeCountdown })
         : null;
 
   function attachWindowPointerDrag(onMove: (ev: PointerEvent) => void) {
@@ -377,20 +379,20 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           <span className={dotClass} />
           <span>
             {isDone
-              ? `回看桌面操控 · ${appLabel}`
+              ? t("sp.cua.miniDone", { app: appLabel })
               : isStopped
-                ? `已停止 · ${appLabel}`
+                ? t("sp.cua.miniStopped", { app: appLabel })
                 : isPending
-                  ? `等待授权 · ${appLabel}`
-                  : `操控中 · ${appLabel}`}
+                  ? t("sp.cua.miniPending", { app: appLabel })
+                  : t("sp.cua.miniRunning", { app: appLabel })}
           </span>
-          <span className={styles.miniExpand}>展开</span>
+          <span className={styles.miniExpand}>{t("sp.cua.expand")}</span>
         </button>
         <button
           type="button"
           className={styles.miniCloseBtn}
-          aria-label="关闭监控胶囊"
-          title="关闭桌面监控浮窗"
+          aria-label={t("sp.cua.closeMiniAria")}
+          title={t("sp.cua.closeMonitorTitle")}
           onClick={handleClose}
         >
           <X size={12} />
@@ -407,7 +409,7 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
       ref={pipRef}
       className={pipClass}
       data-cua-live-overlay="true"
-      aria-label="Computer Use 实时监控"
+      aria-label={t("sp.cua.overlayAria")}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -417,13 +419,17 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           : { right: `${rightOffset}px` }),
       }}
     >
-      <div className={styles.resizeHandle} title="拖拉缩放浮窗大小" onPointerDown={handleStartResize} />
+      <div
+        className={styles.resizeHandle}
+        title={t("sp.cua.resizeTitle")}
+        onPointerDown={handleStartResize}
+      />
 
-      <div className={styles.head} onPointerDown={handleStartDrag} title="拖动调整浮窗位置">
+      <div className={styles.head} onPointerDown={handleStartDrag} title={t("sp.cua.dragTitle")}>
         <div className={styles.headLeft}>
           <span className={dotClass} />
           {snapshot.windows.length > 1 ? (
-            <div className={styles.tabs} role="tablist" aria-label="监控窗口切换">
+            <div className={styles.tabs} role="tablist" aria-label={t("sp.cua.windowTabsAria")}>
               {snapshot.windows.map((win) => {
                 const isSelected = activeWindow?.windowId === win.windowId;
                 return (
@@ -452,8 +458,8 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           <button
             type="button"
             className={styles.iconBtn}
-            title="放到台前查看真实窗口（显示蓝色外框与模拟指针）"
-            aria-label="唤到前台"
+            title={t("sp.cua.bringFrontTitle")}
+            aria-label={t("sp.cua.bringFrontAria")}
             onClick={() => void handleBringToFront()}
           >
             <ExternalLink size={14} />
@@ -461,8 +467,8 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           <button
             type="button"
             className={styles.iconBtn}
-            title="收起为胶囊"
-            aria-label="收起浮窗"
+            title={t("sp.cua.minimizeTitle")}
+            aria-label={t("sp.cua.minimizeAria")}
             onClick={() => setMinimized(true)}
           >
             <Minus size={14} />
@@ -470,8 +476,8 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           <button
             type="button"
             className={styles.iconBtn}
-            title="关闭浮窗（运行中由顶部急停条持续兜底）"
-            aria-label="关闭浮窗"
+            title={t("sp.cua.closeOverlayTitle")}
+            aria-label={t("sp.cua.closeOverlayAria")}
             onClick={handleClose}
           >
             <X size={14} />
@@ -483,14 +489,18 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
         {activeWindow?.frameDataUrl ? (
           <img
             src={activeWindow.frameDataUrl}
-            alt={`${appLabel} 实时窗口预览`}
+            alt={t("sp.cua.frameAlt", { app: appLabel })}
             className={styles.frameImg}
             draggable={false}
           />
         ) : (
           <div className={styles.stagePlaceholder}>
             <Monitor size={18} />
-            <span>{isPending ? `等待确认操控「${appLabel}」` : `正在连接「${appLabel}」窗口画面…`}</span>
+            <span>
+              {isPending
+                ? t("sp.cua.waitingConfirm", { app: appLabel })
+                : t("sp.cua.connectingFrame", { app: appLabel })}
+            </span>
           </div>
         )}
 
@@ -592,16 +602,22 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
           className={styles.actionBtn}
           onClick={() => setStepsOpen((prev) => !prev)}
           aria-expanded={stepsOpen}
-          title="点击展开或收起单步操作记录"
+          title={t("sp.cua.toggleStepsTitle")}
         >
           {stepsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          <span className={styles.actionText}>{snapshot.activeLabel || "准备执行桌面操控…"}</span>
-          {snapshot.steps.length > 0 && <span className={styles.stepCount}>{snapshot.steps.length} 步</span>}
+          <span className={styles.actionText}>{snapshot.activeLabel || t("sp.cua.preparingAction")}</span>
+          {snapshot.steps.length > 0 && (
+            <span className={styles.stepCount}>
+              {t("sp.cua.stepsCount", { count: snapshot.steps.length })}
+            </span>
+          )}
         </button>
         <button
           type="button"
           className={`${styles.stopBtn} ${isFinished ? styles.stopBtnDone : ""}`}
-          title={isFinished ? "关闭桌面监控浮窗" : `立即停止桌面操控 (${shortcutHint})`}
+          title={
+            isFinished ? t("sp.cua.closeMonitorTitle") : t("sp.cua.stopNowTitle", { shortcut: shortcutHint })
+          }
           onClick={() => void handleFooterAction()}
         >
           {!isFinished && (
@@ -609,7 +625,7 @@ export function ComputerUseLiveOverlay({ snapshot, rightOffset = 20 }: ComputerU
               <rect width="6" height="6" rx="1.5" fill="currentColor" />
             </svg>
           )}
-          <span>{isFinished ? "关闭" : "停止"}</span>
+          <span>{isFinished ? t("common.close") : t("common.stop")}</span>
         </button>
       </div>
     </section>

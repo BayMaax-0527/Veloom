@@ -292,10 +292,13 @@ test("Quick Chat expand/collapse, instant hover tooltips, and /compact slash com
 
   // Quick Chat header buttons carry instant optical hover tooltips (data-tooltip) backed by GlobalOpticalTooltip portal
   const mainTsxSrc = await readFile(join(process.cwd(), "packages/ui/src/Main.tsx"), "utf8");
-  assert.match(quickChatSrc, /data-tooltip="切回底部输入条"/);
-  assert.match(quickChatSrc, /data-tooltip=\{quickDocked \? "取消固定到右侧" : "固定到右侧栏"\}/);
-  assert.match(quickChatSrc, /data-tooltip="在完整对话中打开"/);
-  assert.match(quickChatSrc, /data-tooltip="收起快捷对话 \(Esc\)"/);
+  assert.match(quickChatSrc, /data-tooltip=\{t\("ah\.quick\.backToBar"\)\}/);
+  assert.match(
+    quickChatSrc,
+    /data-tooltip=\{quickDocked \? t\("ah\.quick\.unpinRight"\) : t\("ah\.quick\.pinRight"\)\}/
+  );
+  assert.match(quickChatSrc, /data-tooltip=\{t\("ah\.quick\.openFullChat"\)\}/);
+  assert.match(quickChatSrc, /data-tooltip=\{t\("ah\.quick\.collapseTooltip"\)\}/);
   assert.match(shellCss, /\.vl-optical-tooltip\s*\{/);
   assert.match(mainTsxSrc, /<GlobalOpticalTooltip\s*\/>/);
 

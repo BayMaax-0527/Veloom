@@ -3,6 +3,7 @@ import { Check, CheckCircle2, FileDiff, Pin, PinOff, X } from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import { GLOBAL_LOOM_ID } from "../../../shared/src/LoomTypes.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { computeInlineWordDiff } from "./markdown/Revisions.js";
@@ -21,6 +22,7 @@ function makeRequestId(): string {
 }
 
 export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: Props) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -54,10 +56,10 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
               rejectDraftRevision: true,
             }
       );
-      pushFloatingToast(accept ? "已采纳修订并固化为当前版本。" : "已保留当前草稿版本。");
+      pushFloatingToast(accept ? t("cm.draftBar.acceptedToast") : t("cm.draftBar.keptToast"));
       await onRefresh?.();
     } catch (err) {
-      setError(formatIpcError(err, "处理修订失败，请先刷新后重试。"));
+      setError(formatIpcError(err, t("cm.draftBar.handleFailed")));
     } finally {
       setBusy(false);
     }
@@ -69,10 +71,10 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
     setError("");
     try {
       await getVeloomClient().loom2.completeActionManually(GLOBAL_LOOM_ID, p.id);
-      pushFloatingToast("已标记该待办为完成。");
+      pushFloatingToast(t("cm.draftBar.markedCompleteToast"));
       await onRefresh?.();
     } catch (err) {
-      setError(formatIpcError(err, "标记完成失败。"));
+      setError(formatIpcError(err, t("cm.draftBar.markCompleteFailed")));
     } finally {
       setBusy(false);
     }
@@ -84,10 +86,10 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
     setError("");
     try {
       await getVeloomClient().loom2.dismissCloseHint?.(p.id, p.closeHint);
-      pushFloatingToast("已保留该行动项。");
+      pushFloatingToast(t("cm.draftBar.keptActionToast"));
       await onRefresh?.();
     } catch (err) {
-      setError(formatIpcError(err, "操作失败。"));
+      setError(formatIpcError(err, t("cm.draftBar.opFailed")));
     } finally {
       setBusy(false);
     }
@@ -98,10 +100,10 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
   return (
     <>
       {p.draftRevision && (
-        <div className="lc-reprepare-review" role="region" aria-label="草稿修订对比">
+        <div className="lc-reprepare-review" role="region" aria-label={t("cm.draftBar.diffRegionAria")}>
           <div className="lc-bar">
             <b>
-              <FileDiff size={14} /> 依据有更新 · 待确认修订
+              <FileDiff size={14} /> {t("cm.draftBar.basisUpdatedTitle")}
             </b>
             <div className="lc-row">
               <button
@@ -111,7 +113,7 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
                 onClick={() => void handleDraftDecision(true)}
               >
                 <Check size={13} />
-                采纳修订
+                {t("cm.draftBar.acceptRevision")}
               </button>
               <button
                 type="button"
@@ -120,13 +122,13 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
                 onClick={() => void handleDraftDecision(false)}
               >
                 <X size={13} />
-                保留原稿
+                {t("cm.draftBar.keepOriginalDraft")}
               </button>
             </div>
           </div>
           {p.draftRevision.reason && <small>{p.draftRevision.reason}</small>}
-          <small>红色为当前版本，绿色为基于新依据的建议修订：</small>
-          <div className="lc-diff" aria-label="行内修订差异">
+          <small>{t("cm.draftBar.inlineDiffLegend")}</small>
+          <div className="lc-diff" aria-label={t("cm.draftBar.inlineDiffAria")}>
             {diffParts.map((part, idx) => {
               if (part.added) {
                 return (
@@ -149,9 +151,9 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
       )}
 
       {p.closeHint && (
-        <div className="lc-reprepare-review" role="status" aria-label="可能已完成提示">
+        <div className="lc-reprepare-review" role="status" aria-label={t("cm.draftBar.closeHintAria")}>
           <div className="lc-bar">
-            <b>依据显示可能已完成</b>
+            <b>{t("cm.draftBar.maybeCompletedTitle")}</b>
             <div className="lc-row">
               {p.kind === "todo" && (
                 <button
@@ -161,7 +163,7 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
                   onClick={() => void handleCompleteFromHint()}
                 >
                   <CheckCircle2 size={13} />
-                  标记完成
+                  {t("cm.draftBar.markComplete")}
                 </button>
               )}
               <button
@@ -170,7 +172,7 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
                 disabled={locked}
                 onClick={() => void handleDismissCloseHint()}
               >
-                仍需保留
+                {t("cm.draftBar.keepOpen")}
               </button>
             </div>
           </div>
@@ -179,12 +181,12 @@ export function CoreDraftRevisionBar({ doc, proposal: p, disabled, onRefresh }: 
       )}
 
       {!!p.updates?.length && (
-        <div className="lc-reprepare-review" aria-label="最近进展补充">
-          <b>最新进展补充</b>
+        <div className="lc-reprepare-review" aria-label={t("cm.draftBar.updatesAria")}>
+          <b>{t("cm.draftBar.updatesTitle")}</b>
           {p.updates.map((upd, idx) => (
             <small key={`${upd.at}-${idx}`}>
               {upd.at} · {upd.note}
-              {upd.source ? `（${upd.source}）` : ""}
+              {upd.source ? t("cm.draftBar.updateSourceWrap", { source: upd.source }) : ""}
             </small>
           ))}
         </div>
@@ -208,6 +210,7 @@ export function PinProposalButton({
   disabled?: boolean;
   onRefresh?(): Promise<void>;
 }) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   if (p.kind !== "todo" || p.state === "changed") return null;
 
@@ -217,10 +220,10 @@ export function PinProposalButton({
     try {
       const nextLocked = !p.locked;
       await getVeloomClient().loom2.pinProposal?.(p.id, nextLocked);
-      pushFloatingToast(nextLocked ? "已固定该待办，后续新进展只追加补充、不改本体。" : "已取消固定。");
+      pushFloatingToast(nextLocked ? t("cm.draftBar.pinnedToast") : t("cm.draftBar.unpinnedToast"));
       await onRefresh?.();
     } catch (err) {
-      pushFloatingToast(formatIpcError(err, "更新固定状态失败。"), { tone: "error" });
+      pushFloatingToast(formatIpcError(err, t("cm.draftBar.pinFailed")), { tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -231,11 +234,11 @@ export function PinProposalButton({
       type="button"
       className="vl-modal-pill-btn"
       disabled={Boolean(disabled || busy)}
-      title={p.locked ? "已固定：更新脉络时不改写本体，点击可取消固定" : "固定后，更新脉络仅追加进展补充"}
+      title={p.locked ? t("cm.draftBar.pinnedTitle") : t("cm.draftBar.unpinnedTitle")}
       onClick={() => void togglePin()}
     >
       {p.locked ? <PinOff size={13} /> : <Pin size={13} />}
-      {p.locked ? "已固定" : "固定"}
+      {p.locked ? t("cm.proposal.statusLocked") : t("cm.draftBar.pin")}
     </button>
   );
 }

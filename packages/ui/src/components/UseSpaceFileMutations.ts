@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { publishProjectPathChange } from "../app/ProjectPathChanges.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
@@ -132,16 +133,18 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         );
       }
     } catch (error) {
-      setStatusMessage(`创建失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.createFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 
   async function handleRenameSubmit() {
     if (!projectRoot || !renameTarget || !renameValue.trim()) return;
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error("请先保存右栏的编辑");
+      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
       const result = await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
-      if (!result.ok) throw new Error("请检查文件是否仍在原位置");
+      if (!result.ok) throw new Error(t("cm.spaceMut.checkOriginalLocation"));
       publishProjectPathChange({
         root: projectRoot,
         from: renameTarget.path,
@@ -152,7 +155,9 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       setRenameValue("");
       await refreshFiles();
     } catch (error) {
-      setStatusMessage(`重命名失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.renameFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 
@@ -164,10 +169,12 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         setOpenFile(null);
       }
       clearSelected(new Set([entry.path]));
-      setStatusMessage(`已移至废纸篓：${entry.name}`);
+      setStatusMessage(t("cm.spaceMut.trashedItem", { name: entry.name }));
       await refreshFiles();
     } catch (error) {
-      setStatusMessage(`删除失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.deleteFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 
@@ -176,11 +183,13 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     try {
       const res = await window.veloom.files.duplicateItem(entry.path, projectRoot);
       if (res.ok) {
-        setStatusMessage(`已创建副本：${res.newPath.split("/").pop() ?? ""}`);
+        setStatusMessage(t("cm.spaceMut.duplicatedItem", { name: res.newPath.split("/").pop() ?? "" }));
         await refreshFiles();
       }
     } catch (error) {
-      setStatusMessage(`复制失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.duplicateFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 
@@ -194,7 +203,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (moving || !projectRoot || !moveTargets?.length || !moveDestination) return;
     setMoving(true);
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error("请先保存右栏的编辑");
+      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
       const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
       // Remove completed sources before broadcasting the new paths to selection listeners.
       clearSelected(new Set(res.moved.map((item) => item.from)));
@@ -209,15 +218,25 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         });
       }
       if (res.error) {
-        const destinations = res.moved.map((item) => item.to.slice(projectRoot.length + 1)).join("、");
-        setStatusMessage(`已移动 ${res.moved.length} 项（${destinations}）。其余项目移动中断：${res.error}`);
+        const destinations = res.moved
+          .map((item) => item.to.slice(projectRoot.length + 1))
+          .join(t("cm.common.listSep"));
+        setStatusMessage(
+          t("cm.spaceMut.movedPartialError", {
+            count: res.moved.length,
+            destinations,
+            error: res.error,
+          })
+        );
       } else {
         clearSelected();
         setSelectionMode(false);
-        setStatusMessage(`已移动 ${res.moved.length} 项到目标目录`);
+        setStatusMessage(t("cm.spaceMut.movedDone", { count: res.moved.length }));
       }
     } catch (error) {
-      setStatusMessage(`移动失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.moveFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     } finally {
       setMoveTargets(null);
       setMoving(false);
@@ -229,15 +248,16 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (!projectRoot || selectedPaths.length === 0) return;
     if (
       !(await confirmAction({
-        title: "移至废纸篓？",
+        title: t("cm.spaceMut.trashConfirmTitle"),
         description: [
-          `确定将选中的 ${selectedPaths.length} 项移至系统废纸篓吗？`,
+          t("cm.spaceMut.trashConfirmDesc", { count: selectedPaths.length }),
           ...selectedPaths.map(
             (path) =>
-              path.slice(projectRoot.length).replace(/^\/+/, "") + (hiddenPaths.has(path) ? "（已隐藏）" : "")
+              path.slice(projectRoot.length).replace(/^\/+/, "") +
+              (hiddenPaths.has(path) ? t("cm.spaceMut.hiddenSuffix") : "")
           ),
         ].join("\n"),
-        confirmLabel: "移至废纸篓",
+        confirmLabel: t("cm.spaceMut.moveToTrash"),
         tone: "danger",
       }))
     ) {
@@ -249,17 +269,18 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
         await window.veloom.files.deleteItem(target, projectRoot);
         deleted.add(target);
       }
-      setStatusMessage(`已将 ${deleted.size} 项移至废纸篓`);
+      setStatusMessage(t("cm.spaceMut.trashedBatch", { count: deleted.size }));
       clearSelected();
       setSelectionMode(false);
     } catch (error) {
       if (deleted.size > 0) {
         clearSelected(deleted);
       }
+      const message = error instanceof Error ? error.message : String(error);
       setStatusMessage(
         deleted.size > 0
-          ? `已移至废纸篓 ${deleted.size} 项，其余删除失败：${error instanceof Error ? error.message : String(error)}`
-          : `删除失败：${error instanceof Error ? error.message : String(error)}`
+          ? t("cm.spaceMut.trashedPartialError", { count: deleted.size, message })
+          : t("cm.spaceMut.deleteFailed", { message })
       );
     } finally {
       await refreshFiles();
@@ -272,11 +293,13 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     try {
       const res = await window.veloom.files.importFiles(baseDir, projectRoot);
       if (res.imported.length > 0) {
-        setStatusMessage(`已导入 ${res.imported.length} 个文件`);
+        setStatusMessage(t("cm.spaceMut.importedCount", { count: res.imported.length }));
         await refreshFiles();
       }
     } catch (error) {
-      setStatusMessage(`导入失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatusMessage(
+        t("cm.spaceMut.importFailed", { message: error instanceof Error ? error.message : String(error) })
+      );
     }
   }
 

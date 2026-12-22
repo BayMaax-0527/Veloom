@@ -1,3 +1,4 @@
+import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import type {
   Nodes,
   Table as MdastTable,
@@ -76,7 +77,7 @@ function renderInlineHtml(nodes: Nodes[]): string {
         case "image": {
           const img = node as MdastImage;
           const safeSrc = isSafeDocumentImage(img.url);
-          if (!safeSrc) return escapeHtml(img.alt || "[图片]");
+          if (!safeSrc) return escapeHtml(img.alt || t("mr.export.imageFallback"));
           const sized = parseDocumentImageSize(img.title);
           const dimAttrs = sized ? ` width="${sized.width}" height="${sized.height}"` : "";
           const titleAttr = sized?.title
@@ -204,10 +205,10 @@ export function renderRichMarkdownToHtml(markdown: string): string {
 }
 
 export function buildStandaloneDocumentHtml(title: string, markdown: string): string {
-  const safeTitle = escapeHtml(title || "未命名文档");
+  const safeTitle = escapeHtml(title || t("mr.doc.untitled"));
   const bodyHtml = renderRichMarkdownToHtml(markdown);
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${getActiveLocale()}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -287,7 +288,7 @@ function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
       const doc = iframe.contentDocument ?? win?.document;
       if (!win || !doc) {
         cleanup();
-        resolve({ ok: false, error: "无法创建打印视图" });
+        resolve({ ok: false, error: t("mr.export.printViewFailed") });
         return;
       }
       doc.open();
@@ -608,7 +609,7 @@ export async function exportMarkdownToFile(
 
   const veloom = window.veloom;
   if (!veloom?.files) {
-    return { ok: false, error: "导出服务不可用" };
+    return { ok: false, error: t("mr.export.serviceUnavailable") };
   }
 
   try {
@@ -624,7 +625,7 @@ export async function exportMarkdownToFile(
       const html = buildStandaloneDocumentHtml(title || baseName, resolvedMarkdown);
       return await veloom.files.saveExportFile({
         defaultFileName: `${baseName}.html`,
-        filters: [{ name: "HTML 网页", extensions: ["html", "htm"] }],
+        filters: [{ name: t("mr.export.filterHtml"), extensions: ["html", "htm"] }],
         textContent: html,
       });
     }
@@ -641,12 +642,12 @@ export async function exportMarkdownToFile(
       const base64 = await buildDocumentDocxBase64(title || baseName, resolvedMarkdown);
       return await veloom.files.saveExportFile({
         defaultFileName: `${baseName}.docx`,
-        filters: [{ name: "Word 文档", extensions: ["docx"] }],
+        filters: [{ name: t("mr.export.filterDocx"), extensions: ["docx"] }],
         dataBase64: base64,
       });
     }
 
-    return { ok: false, error: `不支持的导出格式: ${format}` };
+    return { ok: false, error: t("mr.export.unsupportedFormat", { format }) };
   } catch (err) {
     return {
       ok: false,

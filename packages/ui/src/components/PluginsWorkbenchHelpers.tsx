@@ -1,7 +1,7 @@
+import { t } from "@veloom/shared/I18n.js";
 import React, { useEffect, useRef, useState } from "react";
 import {
   RECOMMENDED_MARKETPLACE_CATEGORY_ID,
-  RECOMMENDED_MARKETPLACE_CATEGORY_TITLE,
   type MarketplaceCatalogResponse,
   type MarketplacePluginItem,
   type MarketplaceSourceStatus,
@@ -12,7 +12,10 @@ import { matchesEngineScope, type InstalledPluginEntry, type PluginsNavView } fr
 import { categorySortIndex, normalizeUnifiedCategory } from "./PluginPresentation.js";
 
 export const HOME_SECTION_TOP_LIMIT = 6;
-export const HOT_CATEGORY_TITLE = "热门";
+
+export function getHotCategoryTitle(): string {
+  return t("pc.market.hot");
+}
 
 export type ActivePluginDetail =
   | {
@@ -46,7 +49,7 @@ export function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<st
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
     const idx = trimmed.indexOf(separator);
-    if (idx <= 0) throw new Error(`请按 key${separator}value 格式填写每行配置。`);
+    if (idx <= 0) throw new Error(t("pc.error.kvLineFormat", { separator }));
     const key = trimmed.slice(0, idx).trim();
     const value = trimmed.slice(idx + 1).trim();
     if (key) out[key] = value;
@@ -133,7 +136,7 @@ export function computeMarketSections(
     const cat =
       selectedSourceId === "all"
         ? normalizeUnifiedCategory(item.category)
-        : (item.category || "其他工具").trim();
+        : (item.category || t("pc.cat.other")).trim();
     const arr = byCat.get(cat) ?? [];
     arr.push(item);
     byCat.set(cat, arr);
@@ -149,8 +152,15 @@ export function computeMarketSections(
       const aIdx = categorySortIndex(a.title);
       const bIdx = categorySortIndex(b.title);
       if (aIdx !== bIdx) return aIdx - bIdx;
-      const aIsMisc = a.title === "其他工具" || a.title === "其他";
-      const bIsMisc = b.title === "其他工具" || b.title === "其他";
+      const isMisc = (title: string) =>
+        title === t("pc.cat.other") ||
+        title === t("pc.cat.other", undefined, "zh-CN") ||
+        title === t("pc.cat.other", undefined, "en-US") ||
+        title === t("pc.cat.otherShort") ||
+        title === t("pc.cat.otherShort", undefined, "zh-CN") ||
+        title === t("pc.cat.otherShort", undefined, "en-US");
+      const aIsMisc = isMisc(a.title);
+      const bIsMisc = isMisc(b.title);
       if (aIsMisc !== bIsMisc) return aIsMisc ? 1 : -1;
       if (b.items.length !== a.items.length) return b.items.length - a.items.length;
       if (b.topScore !== a.topScore) return b.topScore - a.topScore;
@@ -170,7 +180,7 @@ export function computeMarketSections(
   if (recommended.length > 0) {
     sections.unshift({
       id: RECOMMENDED_MARKETPLACE_CATEGORY_ID,
-      title: RECOMMENDED_MARKETPLACE_CATEGORY_TITLE,
+      title: t("pc.market.recommended"),
       items: recommended,
     });
   }
@@ -234,7 +244,7 @@ export async function probeInstalledPluginAuth(entry: InstalledPluginEntry): Pro
       cliProfile: profileKey ? entry.manifest.settings?.[profileKey] : undefined,
     });
   }
-  return { pluginKey: entry.key, state: "ready", detail: "已就绪" };
+  return { pluginKey: entry.key, state: "ready", detail: t("common.ready") };
 }
 
 export function ActionMenu({

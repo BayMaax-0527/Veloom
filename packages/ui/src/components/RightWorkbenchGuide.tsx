@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { FileEntry, LoomDocSummaryCard } from "@veloom/shared";
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes";
+import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 /** Retained for compatibility with any tab strip icon reference. */
@@ -88,6 +89,7 @@ export function RightWorkbenchGuide({
   onOpenLoom2Doc,
   onOpenGlobalSearch,
 }: RightWorkbenchGuideProps) {
+  const { t } = useT();
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [focused, setFocused] = useState(false);
@@ -134,7 +136,7 @@ export function RightWorkbenchGuide({
       out.push({
         id: `url:${url}`,
         kind: "url",
-        label: `打开网页 · ${raw}`,
+        label: t("dr.guide.openWeb", { url: raw }),
         subtitle: url,
         url,
       });
@@ -165,7 +167,7 @@ export function RightWorkbenchGuide({
         (doc) =>
           doc.title.toLowerCase().includes(q) ||
           doc.semanticSummary.toLowerCase().includes(q) ||
-          doc.tags.some((t) => t.toLowerCase().includes(q))
+          doc.tags.some((tag) => tag.toLowerCase().includes(q))
       )
       .slice(0, 3);
 
@@ -174,7 +176,7 @@ export function RightWorkbenchGuide({
         id: `loom:${doc.docId}`,
         kind: "loom",
         label: doc.title,
-        subtitle: doc.docId.startsWith("doc:") ? "脉络文档" : "脉络事项",
+        subtitle: doc.docId.startsWith("doc:") ? t("dr.loomDocs") : t("dr.loomMatters"),
         doc,
       });
     }
@@ -183,14 +185,14 @@ export function RightWorkbenchGuide({
       out.push({
         id: `global:${raw}`,
         kind: "global_search",
-        label: `在全局全文搜索中查找「${raw}」`,
-        subtitle: "跨代码、配置、文档正文与历史对话检索 (⌘⇧F)",
+        label: t("dr.guide.globalSearchItem", { query: raw }),
+        subtitle: t("dr.guide.globalSearchSub"),
         query: raw,
       });
     }
 
     return out;
-  }, [files, loom2Docs, onOpenGlobalSearch, query]);
+  }, [files, loom2Docs, onOpenGlobalSearch, query, t]);
 
   useEffect(() => {
     if (query !== undefined || suggestions.length >= 0) {
@@ -228,8 +230,8 @@ export function RightWorkbenchGuide({
               role="combobox"
               aria-controls="rp-guide-suggest-listbox"
               className="rp-guide-omnibox-input"
-              placeholder="搜索文件或输入 URL"
-              aria-label="搜索文件或输入 URL"
+              placeholder={t("dr.guide.omniboxPlaceholder")}
+              aria-label={t("dr.guide.omniboxPlaceholder")}
               aria-expanded={showDropdown}
               value={query}
               onFocus={() => setFocused(true)}
@@ -280,8 +282,8 @@ export function RightWorkbenchGuide({
               <button
                 type="button"
                 className="rp-guide-omnibox-clear"
-                data-tooltip="清空输入"
-                aria-label="清空输入"
+                data-tooltip={t("dr.guide.clearInput")}
+                aria-label={t("dr.guide.clearInput")}
                 onClick={() => {
                   setQuery("");
                   inputRef.current?.focus();
@@ -297,7 +299,7 @@ export function RightWorkbenchGuide({
               id="rp-guide-suggest-listbox"
               className="rp-guide-suggest"
               role="listbox"
-              aria-label="快捷跳转建议"
+              aria-label={t("dr.guide.suggestAria")}
             >
               {suggestions.map((item, idx) => (
                 <button
@@ -340,16 +342,16 @@ export function RightWorkbenchGuide({
         {/* Section Header + 2-Column Soft Rounded Tile Grid */}
         <div className="rp-guide-section">
           <div className="rp-guide-section-head">
-            <span className="rp-guide-section-title">打开</span>
+            <span className="rp-guide-section-title">{t("dr.guide.openSection")}</span>
             {onOpenGlobalSearch && (
               <button
                 type="button"
                 className="rp-guide-section-action"
-                title="打开全局全文搜索 (⌘⇧F)"
+                title={t("dr.guide.fullTextTooltip")}
                 onClick={() => onOpenGlobalSearch()}
               >
                 <Search size={12} />
-                <span>全文搜索</span>
+                <span>{t("dr.guide.fullText")}</span>
               </button>
             )}
           </div>
@@ -358,25 +360,25 @@ export function RightWorkbenchGuide({
             <button
               type="button"
               className="rp-guide-tile"
-              title="浏览与管理项目本地文件目录"
+              title={t("dr.guide.filesTooltip")}
               onClick={() => onOpenFiles(tabId)}
             >
               <span className="rp-guide-tile-top">
                 <FolderOpen size={16} strokeWidth={1.75} />
               </span>
-              <span className="rp-guide-tile-label">本地文件</span>
+              <span className="rp-guide-tile-label">{t("dr.localFiles")}</span>
             </button>
 
             <button
               type="button"
               className="rp-guide-tile"
-              title="按类型查找文档与思维导图"
+              title={t("dr.guide.catalogTooltip")}
               onClick={() => onOpenCatalog(tabId)}
             >
               <span className="rp-guide-tile-top">
                 <Layers size={16} strokeWidth={1.75} />
               </span>
-              <span className="rp-guide-tile-label">内容索引</span>
+              <span className="rp-guide-tile-label">{t("dr.contentCatalog")}</span>
             </button>
 
             <button
@@ -384,8 +386,8 @@ export function RightWorkbenchGuide({
               className="rp-guide-tile"
               title={
                 pendingDraftsCount > 0
-                  ? `查看 Git Diff 与 ${pendingDraftsCount} 条待审 AI 修订草稿`
-                  : "查看 Git Diff 与待审 AI 修订草稿"
+                  ? t("dr.guide.changesTooltipCount", { count: pendingDraftsCount })
+                  : t("dr.guide.changesTooltip")
               }
               onClick={() => onOpenChanges(pendingDraftsCount > 0 ? "drafts" : "git", tabId)}
             >
@@ -395,37 +397,37 @@ export function RightWorkbenchGuide({
                   <span
                     className="rp-guide-tile-dot"
                     role="img"
-                    aria-label={`${pendingDraftsCount} 条待审草稿`}
+                    aria-label={t("dr.guide.pendingDraftsAria", { count: pendingDraftsCount })}
                   />
                 )}
               </span>
-              <span className="rp-guide-tile-label">变更</span>
+              <span className="rp-guide-tile-label">{t("dr.guide.changes")}</span>
             </button>
 
             <button
               type="button"
               className="rp-guide-tile"
-              title="在项目目录运行命令与查看实时日志"
+              title={t("dr.guide.terminalTooltip")}
               onClick={() => onOpenTerminal(tabId)}
             >
               <span className="rp-guide-tile-top">
                 <Terminal size={16} strokeWidth={1.75} />
               </span>
-              <span className="rp-guide-tile-label">终端</span>
+              <span className="rp-guide-tile-label">{t("dr.guide.terminal")}</span>
             </button>
 
             {hasLoomTile && (
               <button
                 type="button"
                 className="rp-guide-tile"
-                title="查阅与修订脉络文档"
+                title={t("dr.guide.loomTooltip")}
                 onClick={() => onOpenLoom2Doc(loom2Docs[0].docId, loom2Docs[0].title, tabId)}
               >
                 <span className="rp-guide-tile-top">
                   <Sparkles size={16} strokeWidth={1.75} />
                 </span>
                 <span className="rp-guide-tile-label">
-                  {loom2Docs[0].docId.startsWith("doc:") ? "脉络文档" : "脉络事项"}
+                  {loom2Docs[0].docId.startsWith("doc:") ? t("dr.loomDocs") : t("dr.loomMatters")}
                 </span>
               </button>
             )}

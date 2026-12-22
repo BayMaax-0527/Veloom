@@ -16,6 +16,7 @@ import {
   type LoomWorkspaceSnapshot,
 } from "./CoreOverview.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import { LoomCoverageCard } from "./LoomCoverageCard.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -70,6 +71,7 @@ export interface LoomWorkbenchV2ViewProps {
 }
 
 export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
+  const { t } = useT();
   const {
     snapshot: s,
     selectedDocId,
@@ -185,10 +187,10 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   if (!s || !catalog)
     return (
       <div className="lc lc-center">
-        {props.loadError || "正在读取脉络…"}
+        {props.loadError || t("lc.wb.loading")}
         {props.loadError && (
           <button type="button" className="vl-modal-pill-btn" onClick={onRefreshAll}>
-            重试
+            {t("lc.retry")}
           </button>
         )}
       </div>
@@ -221,14 +223,14 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
   const attention =
     !busy && enabled
       ? coverage.length
-        ? progressWarning(s, catalog.legacy ? "事项" : "判断")
+        ? progressWarning(s, catalog.legacy ? "matter" : "judgment")
         : options.scopeIssue
       : "";
   async function stop() {
     try {
       await window.veloom.loom2.core.cancel();
     } catch (e) {
-      setError(formatIpcError(e, "停止更新失败"));
+      setError(formatIpcError(e, t("lc.wb.stopFailed")));
     } finally {
       await onRefreshAll();
     }
@@ -250,7 +252,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
         report = next;
       }
     } catch (e) {
-      setError(formatIpcError(e, "重新核对失败"));
+      setError(formatIpcError(e, t("lc.wb.retryFailed")));
     } finally {
       setPending(false);
       setLive(undefined);
@@ -287,7 +289,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       await window.veloom.loom2.core.setEnabled(!enabled);
       await onRefreshAll();
     } catch (e) {
-      setError(formatIpcError(e, "无法更改启用状态"));
+      setError(formatIpcError(e, t("lc.wb.toggleFailed")));
     } finally {
       setPending(false);
     }
@@ -321,7 +323,7 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
       {busy && (
         <div className="lc-status" role="status">
           <LoaderCircle size={15} className="lc-rotate" />
-          {progress?.status === "running" ? progressText(progress, nowMs) : "准备更新…"}
+          {progress?.status === "running" ? progressText(progress, nowMs) : t("lc.wb.preparing")}
         </div>
       )}
       {attention ? (
@@ -329,16 +331,19 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
           <span>{attention}</span>
           {options.scopeIssue && (
             <button type="button" onClick={() => void openSettings("sources")}>
-              核对范围
+              {t("lc.wb.checkScope")}
             </button>
           )}
           {retryGaps && gapSources.length > 0 && (
             <button type="button" onClick={() => void retryGaps(gapSources)}>
-              继续处理剩余部分
+              {t("lc.wb.continueRemaining")}
             </button>
           )}
           {(coverage.length > 0 || Boolean(s.progress)) && (
-            <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
+            <LoomReadingSheet
+              title={t("lc.wb.coverageSheetTitle")}
+              trigger={<button type="button">{t("lc.viewDetails")}</button>}
+            >
               {(leave) => (
                 <LoomCoverageCard
                   state={s}
@@ -366,11 +371,17 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                     const receivedTotal = coverage.reduce((n, c) => n + c.received, 0);
                     const clearedSkippedTotal = coverage.reduce((n, c) => n + (c.clearedSkipped ?? 0), 0);
                     return clearedSkippedTotal > 0
-                      ? `已核实 ${receivedTotal} 条原件（已跳过 ${clearedSkippedTotal} 条清除前的旧原件）`
-                      : `已核实 ${receivedTotal} 条原件`;
+                      ? t("lc.wb.verifiedWithSkipped", {
+                          count: receivedTotal,
+                          skipped: clearedSkippedTotal,
+                        })
+                      : t("lc.wb.verifiedOriginals", { count: receivedTotal });
                   })()}
             </span>
-            <LoomReadingSheet title="读取与处理范围" trigger={<button type="button">查看详情</button>}>
+            <LoomReadingSheet
+              title={t("lc.wb.coverageSheetTitle")}
+              trigger={<button type="button">{t("lc.viewDetails")}</button>}
+            >
               {(leave) => (
                 <LoomCoverageCard
                   state={s}
@@ -400,20 +411,16 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
             !editor && (
               <div className="lc-empty">
                 <LoomGraphIcon size={40} />
-                <h1>{enabled ? "从你最近的工作开始" : "让脉络认识你的工作"}</h1>
-                <p>
-                  脉络会归纳邮件、工作区和速记中的信息，提前准备需要你审阅的内容。更新后，在「全景」的星图里查看关联，在「文档」里查阅和编辑记忆。
-                </p>
-                <p>
-                  默认手动更新，可按需开启定期或变化更新。文档保存在本机数据库，发送和修改原件需单独签发。
-                </p>
+                <h1>{enabled ? t("lc.wb.emptyTitleEnabled") : t("lc.wb.emptyTitleDisabled")}</h1>
+                <p>{t("lc.wb.emptyDesc1")}</p>
+                <p>{t("lc.wb.emptyDesc2")}</p>
                 <button
                   type="button"
                   className="vl-capsule-pill vl-capsule-primary"
                   disabled={pending}
                   onClick={() => (enabled ? void openSettings("sources") : void toggle())}
                 >
-                  {enabled ? "选择读取范围" : "启用脉络"}
+                  {enabled ? t("loomi.chooseSources") : t("lc.wb.enableLoom")}
                   <ChevronRight size={15} />
                 </button>
               </div>
@@ -422,9 +429,9 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
             <>
               {id && !editor && (
                 <div className="lc-empty">
-                  <p role="status">内容已变化或不在当前读取范围内。</p>
+                  <p role="status">{t("lc.wb.notInScope")}</p>
                   <button type="button" className="vl-modal-pill-btn" onClick={back}>
-                    返回
+                    {t("lc.back")}
                   </button>
                 </div>
               )}
@@ -446,8 +453,8 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                       <div className="lc-list lc-matters">
                         {!!items.length && (
                           <div className="lc-list-labels">
-                            <span>事项与当前判断</span>
-                            <span>最近更新</span>
+                            <span>{t("lc.wb.colMatterJudgment")}</span>
+                            <span>{t("sidebar.sortUpdated")}</span>
                           </div>
                         )}
                         {items.map((d) => (
@@ -455,8 +462,12 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                             <span>
                               <b>{d.title}</b>
                               <small>
-                                {isSensitiveMatter(d) && <span className="lc-urgent">可能含敏感信息 · </span>}
-                                {d.status === "history" ? "历史" : pendingJudgment(d) || judgmentText(d)}
+                                {isSensitiveMatter(d) && (
+                                  <span className="lc-urgent">{t("lc.wb.sensitivePrefix")}</span>
+                                )}
+                                {d.status === "history"
+                                  ? t("lc.history")
+                                  : pendingJudgment(d) || judgmentText(d)}
                               </small>
                             </span>
                             <small>{shortTime(d.createdAt)}</small>
@@ -465,7 +476,9 @@ export function LoomWorkbenchV2View(props: LoomWorkbenchV2ViewProps) {
                         ))}
                       </div>
                       {!items.length && (
-                        <p className="lc-secondary">{q ? "没有匹配的事项" : "更新后可以在这里查看事项。"}</p>
+                        <p className="lc-secondary">
+                          {q ? t("lc.wb.noMatchMatters") : t("lc.wb.emptyMatters")}
+                        </p>
                       )}
                     </div>
                   ) : (

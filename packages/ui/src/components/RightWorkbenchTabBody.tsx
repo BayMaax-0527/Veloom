@@ -6,6 +6,7 @@ import type {
   PromptAttachment,
   SearchLocation,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
@@ -130,6 +131,7 @@ export function RightWorkbenchTabBody({
   onRejectDraft,
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
+  const { t } = useT();
   return (
     <div className="rp-body" style={hidden ? { display: "none" } : undefined}>
       {tabs.map((tab) => {
@@ -225,7 +227,7 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "browser") {
           return (
-            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title="内嵌浏览器标签异常">
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.browserError")}>
               <RightBrowserTab
                 initialUrl={tab.initialUrl}
                 active={isTabActive}
@@ -268,7 +270,7 @@ export function RightWorkbenchTabBody({
 
         if (tab.kind === "terminal") {
           return (
-            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title="内置终端面板异常">
+            <ErrorBoundary key={tab.id} variant="inline" resetKey={tab.id} title={t("dr.body.terminalError")}>
               <RightTerminalTab
                 projectRoot={projectRoot}
                 projectName={projectName}
@@ -307,7 +309,7 @@ export function RightWorkbenchTabBody({
               key={tab.id}
               variant="inline"
               resetKey={`${tab.id}:${tab.entry.path}`}
-              title={`文档视图「${tab.entry.name}」渲染异常`}
+              title={t("dr.body.docError", { name: tab.entry.name })}
             >
               <DocumentPreviewTab
                 projectRoot={projectRoot}

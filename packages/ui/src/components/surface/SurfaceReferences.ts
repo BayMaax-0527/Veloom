@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import {
   formatSurfaceUnit,
@@ -36,7 +37,10 @@ function replace(scope: string, next: readonly SurfaceReference[]) {
     const kept = next.slice(-limit);
     const dropped = next.slice(0, -limit);
     const notice = dropped.length
-      ? "最多引用 " + limit + " 个面板，已移除「" + dropped.map((item) => item.summary).join("」「") + "」"
+      ? t("ms.surface.refLimitNotice", {
+          limit,
+          removed: dropped.map((item) => item.summary).join(t("ms.surface.refDroppedJoin")),
+        })
       : kept.length === limit
         ? referenceNotice(previous)
         : undefined;
@@ -95,7 +99,8 @@ export function stageReference(
       continue;
     }
     let label = "";
-    let display = typeof value === "boolean" ? (value ? "开" : "关") : String(value);
+    let display =
+      typeof value === "boolean" ? (value ? t("ms.surface.boolOn") : t("ms.surface.boolOff")) : String(value);
     if (control) {
       const p = control.props;
       label = "label" in p ? clean(p.label) : control.type === "LoomiTodo" ? clean(control.props.title) : "";
@@ -110,7 +115,7 @@ export function stageReference(
           control.props.items
             .filter((item) => value.includes(item.id))
             .map((item) => item.label)
-            .join("、") || "未勾选";
+            .join(t("ms.common.listSep")) || t("ms.surface.unchecked");
     } else if (action) {
       display = action.labels.get(JSON.stringify(value)) ?? display;
     }
@@ -119,7 +124,11 @@ export function stageReference(
   }
   if (labels.length) {
     const title = clean(plan.title).replace(/[<>]/g, "");
-    const summary = [title, ...labels, ...(omitted ? ["另有 " + omitted + " 项未引用"] : [])].join(" · ");
+    const summary = [
+      title,
+      ...labels,
+      ...(omitted ? [t("ms.surface.refMoreOmitted", { count: omitted })] : []),
+    ].join(" · ");
     const named = JSON.stringify([title, fields]);
     kept.push({ id, request, summary, payload: size(named) <= budget ? named : JSON.stringify(fields) });
   }
@@ -141,7 +150,7 @@ export async function withReferences(text: string, items: readonly SurfaceRefere
       }
     })
   );
-  if (scope && references(scope) !== items) throw Error("面板引用已变更，请核对后再发送。");
-  if (!allowed.every(Boolean)) throw Error("面板已不可用，请移除参数引用后再发送。");
-  return text + "\n\n面板参数（仅数据） " + items.map((item) => item.payload).join(" ");
+  if (scope && references(scope) !== items) throw Error(t("ms.surface.refChangedError"));
+  if (!allowed.every(Boolean)) throw Error(t("ms.surface.refUnavailableError"));
+  return text + "\n\n" + t("ms.surface.refDataPrefix") + items.map((item) => item.payload).join(" ");
 }

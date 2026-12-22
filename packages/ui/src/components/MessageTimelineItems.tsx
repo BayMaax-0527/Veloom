@@ -26,6 +26,8 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import { t } from "@veloom/shared/I18n.js";
+import { useT } from "../app/UseLocale.js";
 import { ToolImagesGrid } from "./SafeMediaPreview.js";
 import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "../../../shared/src/Types.js";
 
@@ -70,21 +72,21 @@ export function formatToolActionLabel(kind: string, status: string): string {
   const running = status === "in_progress" || status === "pending";
   switch (kind) {
     case "execute":
-      return running ? "正在运行命令" : "运行命令";
+      return t(running ? "cm.tl.tool.execRunning" : "cm.tl.tool.exec");
     case "read":
-      return running ? "正在读取" : "读取文件";
+      return t(running ? "cm.tl.tool.readRunning" : "cm.tl.tool.read");
     case "edit":
-      return running ? "正在编辑" : "编辑文件";
+      return t(running ? "cm.tl.tool.editRunning" : "cm.tl.tool.edit");
     case "move":
-      return running ? "正在移动" : "移动文件";
+      return t(running ? "cm.tl.tool.moveRunning" : "cm.tl.tool.move");
     case "delete":
-      return running ? "正在删除" : "删除文件";
+      return t(running ? "cm.tl.tool.deleteRunning" : "cm.tl.tool.delete");
     case "search":
-      return running ? "正在检索" : "搜索内容";
+      return t(running ? "cm.tl.tool.searchRunning" : "cm.tl.tool.search");
     case "fetch":
-      return running ? "正在获取" : "访问网页";
+      return t(running ? "cm.tl.tool.fetchRunning" : "cm.tl.tool.fetch");
     default:
-      return running ? "正在执行" : "调用工具";
+      return t(running ? "cm.tl.tool.defaultRunning" : "cm.tl.tool.default");
   }
 }
 
@@ -125,6 +127,7 @@ export function extractDeliverables(
     return p.startsWith(normalizedRoot);
   };
 
+  const docRefBadge = t("cm.tl.badgeDocRef");
   const register = (rawPath: string, badge: string) => {
     const clean = rawPath.split("#")[0].trim();
     if (!clean || !isInsideWorkspace(clean)) return;
@@ -132,7 +135,7 @@ export function extractDeliverables(
     if (!name || name.startsWith(".")) return;
     const existing = map.get(clean);
     if (existing) {
-      if (existing.badge === "文档引用" && badge !== "文档引用") {
+      if (existing.badge === docRefBadge && badge !== docRefBadge) {
         existing.badge = badge;
       }
       return;
@@ -159,22 +162,22 @@ export function extractDeliverables(
 
       if (tool.diffs && tool.diffs.length > 0) {
         for (const diff of tool.diffs) {
-          register(diff.path, diff.oldText ? "已修改" : "已新建");
+          register(diff.path, t(diff.oldText ? "cm.tl.badgeModified" : "cm.tl.badgeCreated"));
         }
       }
       if (isEditKind && tool.locations && tool.locations.length > 0) {
         for (const loc of tool.locations) {
-          register(loc.path, isGenerate ? "已新建" : "已变更");
+          register(loc.path, t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
         }
       } else if (isEditKind && tool.outputPreview) {
         try {
           const parsed = JSON.parse(tool.outputPreview) as { path?: unknown };
           if (typeof parsed?.path === "string" && parsed.path.trim().startsWith("/")) {
-            register(parsed.path.trim(), isGenerate ? "已新建" : "已变更");
+            register(parsed.path.trim(), t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
           }
         } catch {
           const m = /"path"\s*:\s*"(\/[^"]+)"/.exec(tool.outputPreview);
-          if (m?.[1]) register(m[1], isGenerate ? "已新建" : "已变更");
+          if (m?.[1]) register(m[1], t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
         }
       }
     } else if (block.type === "text" && block.text) {
@@ -183,9 +186,9 @@ export function extractDeliverables(
       while ((match = regex.exec(block.text)) !== null) {
         try {
           const decoded = decodeURIComponent(match[1]);
-          register(decoded, "文档引用");
+          register(decoded, docRefBadge);
         } catch {
-          register(match[1], "文档引用");
+          register(match[1], docRefBadge);
         }
       }
     }
@@ -233,6 +236,7 @@ function ToolKindIcon({ kind }: { kind: string }) {
 
 /** Single-line rolling ReasoningRow with always-visible lightweight expand/collapse chevron */
 export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isActiveTrailing: boolean }) {
+  const { t: tr } = useT();
   const [expanded, setExpanded] = useState(false);
   const preview = useMemo(() => extractThoughtPreview(text, isActiveTrailing), [text, isActiveTrailing]);
 
@@ -245,7 +249,7 @@ export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isA
         type="button"
         className="tl-disc-row"
         aria-expanded={expanded}
-        title={expanded ? "收起思考过程" : "展开思考过程"}
+        title={expanded ? tr("cm.tl.collapseThought") : tr("cm.tl.expandThought")}
         onClick={() => setExpanded((v) => !v)}
       >
         <span className="tl-disc-leading" aria-hidden="true">
@@ -256,7 +260,9 @@ export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isA
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </span>
         </span>
-        <span className="tl-disc-title">{isActiveTrailing ? "思考中" : "思考过程"}</span>
+        <span className="tl-disc-title">
+          {isActiveTrailing ? tr("cm.tl.thinking") : tr("cm.tl.thoughtProcess")}
+        </span>
         {preview && !expanded && (
           <>
             <span className="tl-disc-sep" aria-hidden="true" />
@@ -295,6 +301,7 @@ function EditDiffCardView({
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
 }) {
+  const { t: tr } = useT();
   const diffs = tool.diffs ?? [];
   const toolImages = tool.images ?? [];
   const lineStats = useMemo(() => countDiffLines(diffs), [diffs]);
@@ -351,21 +358,23 @@ function EditDiffCardView({
             <button
               type="button"
               className="tl-tool-loc clickable"
-              title="点击展开或收起工具截图"
+              title={tr("cm.tl.toggleToolShots")}
               onClick={() => setExpanded((v) => !v)}
             >
-              {toolImages.length} 张截图
+              {tr(toolImages.length === 1 ? "cm.tl.screenshotOne" : "cm.tl.screenshotsCount", {
+                count: toolImages.length,
+              })}
             </button>
           )}
-          {isFailed && <span className="tl-tool-fail-tag">失败</span>}
+          {isFailed && <span className="tl-tool-fail-tag">{tr("cm.common.failed")}</span>}
           {primaryPath && onOpenLocalFile && (
             <button
               type="button"
               className="tl-disc-open-link"
-              title={`在右侧打开：${primaryPath}`}
+              title={tr("cm.tl.openRightPath", { path: primaryPath })}
               onClick={() => onOpenLocalFile(primaryPath)}
             >
-              打开
+              {tr("cm.common.open")}
             </button>
           )}
         </div>
@@ -431,6 +440,7 @@ export function ToolBlockView({
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onPreviewImage?: (img: { src: string; alt: string }) => void;
 }) {
+  const { t: tr } = useT();
   const [expanded, setExpanded] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
@@ -503,7 +513,7 @@ export function ToolBlockView({
                   type="button"
                   className={`tl-tool-loc${onOpenLocalFile ? " clickable" : ""}`}
                   key={`${loc.path}-${idx}`}
-                  title={`点击在右侧预览：${loc.path}`}
+                  title={tr("cm.tl.clickPreviewRight", { path: loc.path })}
                   onClick={() => onOpenLocalFile?.(loc.path, loc.line ?? undefined)}
                 >
                   {formatRelPath(loc.path, projectRoot)}
@@ -517,14 +527,16 @@ export function ToolBlockView({
             <button
               type="button"
               className="tl-tool-loc clickable"
-              title="点击展开或收起工具中间截图"
+              title={tr("cm.tl.toggleToolMidShots")}
               onClick={() => setExpanded((v) => !v)}
             >
-              {toolImages.length} 张截图
+              {tr(toolImages.length === 1 ? "cm.tl.screenshotOne" : "cm.tl.screenshotsCount", {
+                count: toolImages.length,
+              })}
             </button>
           )}
-          {isRunning && <span className="tl-tool-running-dot" aria-label="执行中" />}
-          {isFailed && <span className="tl-tool-fail-tag">失败</span>}
+          {isRunning && <span className="tl-tool-running-dot" aria-label={tr("cm.tl.executing")} />}
+          {isFailed && <span className="tl-tool-fail-tag">{tr("cm.common.failed")}</span>}
         </div>
       </div>
 
@@ -543,7 +555,7 @@ export function ToolBlockView({
                 <button
                   type="button"
                   className="tl-term-copy"
-                  title="复制命令或参数"
+                  title={tr("cm.tl.copyCmdOrArgs")}
                   onClick={() => {
                     void navigator.clipboard?.writeText(tool.inputPreview || "").then(() => {
                       setCopiedCmd(true);
@@ -580,13 +592,14 @@ export function PlanBlockView({
   block: Extract<TimelineBlock, { type: "plan" }>;
   projectRoot?: string | null;
 }) {
+  const { t: tr } = useT();
   if (block.format === "markdown") {
     return (
       <div className="tl-plan">
         <div className="tl-plan-head">
           <span className="tl-plan-title">
             <ListChecks size={13} />
-            <span>执行计划</span>
+            <span>{tr("cm.tl.execPlan")}</span>
           </span>
           {block.path && <span className="tl-tool-loc">{formatRelPath(block.path, projectRoot)}</span>}
         </div>
@@ -603,7 +616,7 @@ export function PlanBlockView({
       <div className="tl-plan-head">
         <span className="tl-plan-title">
           <ListChecks size={13} />
-          <span>执行计划</span>
+          <span>{tr("cm.tl.execPlan")}</span>
         </span>
         <span className="tl-plan-count">
           {completedCount} / {entries.length}
@@ -630,6 +643,7 @@ export function PlanBlockView({
 }
 
 export function CompactionBlockView({ block }: { block: Extract<TimelineBlock, { type: "compaction" }> }) {
+  const { t: tr } = useT();
   const [expanded, setExpanded] = useState(false);
   const running = block.status === "in_progress";
   const hasDetail = Boolean(block.summary || block.error);
@@ -653,7 +667,7 @@ export function CompactionBlockView({ block }: { block: Extract<TimelineBlock, {
             </span>
           )}
         </span>
-        <span className="tl-disc-title">{running ? "正在压缩会话上下文…" : "已完成上下文压缩"}</span>
+        <span className="tl-disc-title">{running ? tr("cm.tl.compacting") : tr("cm.tl.compacted")}</span>
         {block.summary && !expanded && (
           <>
             <span className="tl-disc-sep" aria-hidden="true" />
@@ -678,6 +692,7 @@ export function LoomRecallBlockView({
   block: Extract<TimelineBlock, { type: "loom_recall" }>;
   onOpenLoomDoc?: (docId: string) => void;
 }) {
+  const { t: tr } = useT();
   const [expanded, setExpanded] = useState(false);
   const hitCount = block.hits.length;
   const clueCount = block.linkedClues.length;
@@ -685,8 +700,8 @@ export function LoomRecallBlockView({
 
   const previewTitles = block.hits
     .slice(0, 2)
-    .map((h) => `《${h.title}》`)
-    .join("、");
+    .map((h) => tr("cm.tl.quotedTitle", { title: h.title }))
+    .join(tr("cm.common.listSep"));
 
   return (
     <div className="tl-loom-recall">
@@ -705,7 +720,9 @@ export function LoomRecallBlockView({
           </span>
         </span>
         <span className="tl-disc-title">
-          参考了 {hitCount} 篇脉络{clueCount > 0 ? ` · ${clueCount} 条关联线索` : ""}
+          {clueCount > 0
+            ? tr("cm.tl.recallWithClues", { hits: hitCount, clues: clueCount })
+            : tr("cm.tl.recallHits", { hits: hitCount })}
         </span>
         {previewTitles && !expanded && (
           <>
@@ -723,10 +740,10 @@ export function LoomRecallBlockView({
                 type="button"
                 className="tl-loom-recall-chip"
                 onClick={() => onOpenLoomDoc?.(hit.docId)}
-                title={`打开脉络文档《${hit.title}》`}
+                title={tr("cm.tl.openLoomDocTitle", { title: hit.title })}
               >
-                {hit.confidential && <Lock size={11} aria-label="高敏" />}
-                <span>《{hit.title}》</span>
+                {hit.confidential && <Lock size={11} aria-label={tr("cm.common.confidential")} />}
+                <span>{tr("cm.tl.quotedTitle", { title: hit.title })}</span>
               </button>
             ))}
           </div>
@@ -738,13 +755,15 @@ export function LoomRecallBlockView({
                   type="button"
                   className="tl-loom-recall-clue"
                   onClick={() => onOpenLoomDoc?.(clue.docId)}
-                  title={`打开关联线索文档《${clue.title}》`}
+                  title={tr("cm.tl.openClueDocTitle", { title: clue.title })}
                 >
                   <span>
-                    ↳ 经《{clue.viaDocTitle}》{clue.linkLabel ? `· ${clue.linkLabel}` : ""} →
+                    {clue.linkLabel
+                      ? tr("cm.tl.viaDocWithLabel", { title: clue.viaDocTitle, label: clue.linkLabel })
+                      : tr("cm.tl.viaDoc", { title: clue.viaDocTitle })}
                   </span>
-                  {clue.confidential && <Lock size={11} aria-label="高敏" />}
-                  <strong>《{clue.title}》</strong>
+                  {clue.confidential && <Lock size={11} aria-label={tr("cm.common.confidential")} />}
+                  <strong>{tr("cm.tl.quotedTitle", { title: clue.title })}</strong>
                 </button>
               ))}
             </div>

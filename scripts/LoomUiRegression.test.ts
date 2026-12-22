@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DisclosureNotice } from "../packages/ui/src/components/CoreRedaction.js";
 import assert from "node:assert/strict";
+import { t } from "../packages/shared/src/I18n.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
@@ -95,8 +96,15 @@ test("App shell has one agent entry, work filters, native previews and no legacy
   const loomSrc = page + toolbar;
   const loomSideSrc = readSrc("packages/ui/src/components/LoomSidebarV2.tsx");
   const loomDetailSrc = readSrc("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
-  for (const roleLabel of ["人物与组织", "事项与项目", "领域与知识", "案例与复盘", "方法与套路"]) {
-    assert.ok(loomSideSrc.includes(roleLabel), `LoomSidebarV2 must include 5-role label ${roleLabel}`);
+  for (const [roleKey, roleLabel] of [
+    ["lc.role.entity", "人物与组织"],
+    ["lc.role.matter", "事项与项目"],
+    ["lc.role.domain", "领域与知识"],
+    ["lc.role.case", "案例与复盘"],
+    ["lc.role.playbook", "方法与套路"],
+  ] as const) {
+    assert.ok(loomSideSrc.includes(roleKey), `LoomSidebarV2 must reference i18n key ${roleKey}`);
+    assert.equal(t(roleKey, undefined, "zh-CN"), roleLabel);
   }
   const config =
     readSrc("packages/ui/src/components/LoomiScopeDetails.tsx") +
@@ -109,18 +117,22 @@ test("App shell has one agent entry, work filters, native previews and no legacy
     readSrc("packages/ui/src/components/LoomStarMapCanvas.tsx") +
     readSrc("packages/ui/src/components/CoreEvidenceDialog.tsx");
   const sched = readSrc("packages/ui/src/components/ScheduleTaskEditor.tsx");
-  assert.ok((loomSrc + coverageCard).includes("读取与处理范围") && loomSrc.includes("onProgress"));
-  assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("更新脉络"));
+  assert.ok((loomSrc + coverageCard).includes("lt.coverage.scopeHeader") && loomSrc.includes("onProgress"));
+  assert.equal(t("lt.coverage.scopeHeader", undefined, "zh-CN"), "读取与处理范围");
+  assert.ok(loomSrc.includes("onSearchQueryChange") && loomSrc.includes("lt.toolbar.refreshLoom"));
+  assert.equal(t("lt.toolbar.refreshLoom", undefined, "zh-CN"), "更新脉络");
   assert.ok(
-    config.includes("core.configure") && config.includes("我的姓名") && config.includes("需要遵守的规则")
+    config.includes("core.configure") &&
+      config.includes("lc.id.nameLabel") &&
+      config.includes("lc.id.rulesLabel")
   );
   for (const token of [
     "core.history",
     "core.edit",
-    "历史差异",
+    "lc.historyDiff",
     "useDebouncedAutoSave",
-    "事项正文",
-    "事项标题",
+    "lc.doc.matterBodyAria",
+    "lc.doc.matterTitleAria",
   ]) {
     assert.ok(loomDetailSrc.includes(token), token);
   }
@@ -135,11 +147,16 @@ test("App shell has one agent entry, work filters, native previews and no legacy
   assert.match(alert, /请核对外发范围/);
   assert.match(alert, /account@example.test/);
   assert.match(alert, /role="alert"/);
-  for (const token of ["core.decide", "core.checkPreview", "core.editPreview", "仅供审阅"]) {
+  for (const token of [
+    "core.decide",
+    "core.checkPreview",
+    "core.editPreview",
+    "cm.proposal.statusReviewOnly",
+  ]) {
     assert.ok(proposal.includes(token), token);
   }
   const secureIpc = readSrc("apps/desktop/src/SecureIpc.ts");
-  assert.ok(star.includes("core.inspect") && star.includes("doc.links") && star.includes("聚焦"));
+  assert.ok(star.includes("core.inspect") && star.includes("doc.links") && star.includes("lc.map.focus"));
   assert.match(ipc, /registerSecureIpc\(/);
   assert.match(ipc, /scope:\s*"main-only"/);
   assert.match(secureIpc, /event\.sender === wc && event\.senderFrame === wc\.mainFrame/);

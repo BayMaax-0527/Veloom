@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   chatScope,
   references,
@@ -258,7 +259,7 @@ export function useChatSessionMemory({
         entry.review ? entry : entry.expected ? pause(entry) : { ...entry, review: "draft" as const }
       );
       replaceQueue(sessionId, paused);
-      pushFloatingToast("当前回复未正常完成，排队追问已暂停自动发送，可在输入框上方编辑后手动发送");
+      pushFloatingToast(t("ah.queue.pausedAfterFailure"));
       return true;
     };
 
@@ -285,7 +286,7 @@ export function useChatSessionMemory({
               : item;
             if (!mounted) break;
             const result = await sendQueued(sessionId, outbound);
-            if (!result.ok) throw new Error(result.error || "发送失败");
+            if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
             if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
               if (mounted) pausePendingQueue(sessionId);
               break;
@@ -302,7 +303,9 @@ export function useChatSessionMemory({
                 replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
               }
               pushFloatingToast(
-                `排队消息发送失败：${error instanceof Error ? error.message : String(error)}`,
+                t("ah.queue.sendFailedDetail", {
+                  detail: error instanceof Error ? error.message : String(error),
+                }),
                 { tone: "error" }
               );
             }
@@ -354,11 +357,11 @@ export function useChatSessionMemory({
     )
       return;
     if (attachments.some((a) => a.fileIdentity === "pending")) {
-      pushFloatingToast("正在核对附件，请稍后再加入队列。");
+      pushFloatingToast(t("ah.queue.verifyingAttachments"));
       return;
     }
     if (hasBrief(attachments)) {
-      pushFloatingToast("简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。");
+      pushFloatingToast(t("ah.queue.briefNeedsNewChat"));
       return;
     }
     const item: FollowUp = {
@@ -401,7 +404,7 @@ export function useChatSessionMemory({
     setInput("");
     setAttachments([]);
     saveSessionDraft(activeProjectId, activeSessionId, "");
-    pushFloatingToast("已加入发送队列，本轮回复完成后将自动发送");
+    pushFloatingToast(t("ah.queue.enqueued"));
   }, [
     activeProjectId,
     activeSessionId,
@@ -430,7 +433,7 @@ export function useChatSessionMemory({
         review: reselect ? "reselect" : "draft",
       };
       replaceQueue(sessionId, [...(queuedRef.current[sessionId] ?? []), item]);
-      pushFloatingToast("未发送的内容已保留在原对话，可在输入框上方找回。");
+      pushFloatingToast(t("ah.queue.retainedUnsent"));
     },
     [replaceQueue]
   );
@@ -462,7 +465,7 @@ export function useChatSessionMemory({
       if (item.attachments.length > 0) {
         setAttachments((prev) => [...prev, ...item.attachments], item.suggested ? item.text : undefined);
       }
-      if (item.review === "reselect") pushFloatingToast("请重新选择需要引用的脉络事项，确认后再发送。");
+      if (item.review === "reselect") pushFloatingToast(t("ah.queue.reselectMatter"));
     },
     [activeSessionId, activeProjectId, key, removeQueuedFollowUp, setAttachments, setInput]
   );

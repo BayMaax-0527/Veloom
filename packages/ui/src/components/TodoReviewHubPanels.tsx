@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Check, FilePenLine, FolderOpen, Plus, ShieldAlert } from "lucide-react";
 import type { LoomActionItem, LoomDispatchAuditRecord, LoomDomainScope } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { extractUserTodoNotes, isUserOrigin, resolveEditedTodoDueAt } from "./TodoReviewHubHelpers.js";
 import { TodoUserDetailEditor } from "./TodoUserDetailEditor.js";
 
@@ -12,17 +13,15 @@ export interface TodoNoticeState {
 }
 
 export function TodoNoProjectEmptyState({ onPickProject }: { onPickProject: () => void }) {
+  const { t } = useT();
   return (
     <div className="lv2-page">
       <div className="lv2-empty-stage">
         <FolderOpen size={28} />
-        <h3>请先打开一个项目空间</h3>
-        <p>
-          Veloom 的「待办」与「脉络」按空间严格隔离。打开本地项目后，AI
-          会在后台自动整理本空间的决策建议、预制草稿与人工待办。
-        </p>
+        <h3>{t("lt.panels.openProjectTitle")}</h3>
+        <p>{t("lt.panels.openProjectDesc")}</p>
         <button type="button" className="lv2-btn primary" onClick={onPickProject}>
-          打开项目文件夹
+          {t("lt.panels.openProjectBtn")}
         </button>
       </div>
     </div>
@@ -38,6 +37,7 @@ export function TodoManualCreateStage({
   onCreated: (action: LoomActionItem) => void;
   onCancel: () => void;
 }) {
+  const { t } = useT();
   const [title, setTitle] = useState("");
   const [domain, setDomain] = useState<LoomDomainScope>(defaultDomain);
   const [dueDate, setDueDate] = useState("");
@@ -60,7 +60,7 @@ export function TodoManualCreateStage({
       });
       onCreated(created);
     } catch (reason) {
-      setErr(reason instanceof Error ? reason.message : "创建待办失败");
+      setErr(reason instanceof Error ? reason.message : t("lt.common.createTodoFailed"));
     } finally {
       setSaving(false);
     }
@@ -78,7 +78,7 @@ export function TodoManualCreateStage({
           onCancel();
       }}
     >
-      <div className="vl-catalog-toolbar" role="toolbar" aria-label="新建待办">
+      <div className="vl-catalog-toolbar" role="toolbar" aria-label={t("lt.todoList.newTodo")}>
         <div className="vl-catalog-start" />
         <div className="vl-catalog-actions">
           <button
@@ -87,7 +87,7 @@ export function TodoManualCreateStage({
             disabled={saving}
             onClick={onCancel}
           >
-            取消
+            {t("lt.common.cancel")}
           </button>
           <button
             type="submit"
@@ -95,7 +95,7 @@ export function TodoManualCreateStage({
             disabled={saving || !title.trim()}
           >
             <Plus size={14} />
-            {saving ? "创建中…" : "创建待办"}
+            {saving ? t("lt.panels.creating") : t("lt.panels.createTodo")}
           </button>
         </div>
       </div>
@@ -169,6 +169,7 @@ export function TodoActionBriefAndAlerts({
   onOpenLoomDoc,
   onOpenSpaceFile,
 }: TodoActionBriefAndAlertsProps) {
+  const { t } = useT();
   return (
     <>
       {cycleFeedback && (
@@ -176,7 +177,7 @@ export function TodoActionBriefAndAlerts({
           <div className="lv2-callout-body">{cycleFeedback.text}</div>
           {onClearCycleFeedback && (
             <button type="button" className="lv2-btn sm subtle" onClick={onClearCycleFeedback}>
-              知道了
+              {t("lt.common.gotIt")}
             </button>
           )}
         </div>
@@ -196,7 +197,7 @@ export function TodoActionBriefAndAlerts({
                   onOpenSpaceFile(target);
                 }}
               >
-                在空间打开预览
+                {t("lt.panels.openInSpace")}
               </button>
             )}
             {notice.actionLinkId && onSelectAction && (
@@ -209,7 +210,7 @@ export function TodoActionBriefAndAlerts({
                   onSelectAction(targetId);
                 }}
               >
-                去查看通知草稿
+                {t("lt.panels.viewNotifyDraft")}
               </button>
             )}
             {notice.docLink && (
@@ -218,11 +219,11 @@ export function TodoActionBriefAndAlerts({
                 className="lv2-btn sm accent"
                 onClick={() => onOpenLoomDoc(notice.docLink!.docId, notice.docLink!.anchorId)}
               >
-                打开相关脉络文档
+                {t("lt.panels.openLoomDoc")}
               </button>
             )}
             <button type="button" className="lv2-btn sm subtle" onClick={onClearNotice}>
-              知道了
+              {t("lt.common.gotIt")}
             </button>
           </div>
         </div>
@@ -246,27 +247,29 @@ export function TodoActionBriefAndAlerts({
             (() => {
               const userNotes = extractUserTodoNotes(action);
               return (
-                <section className="lv2-brief" aria-label="待办说明">
+                <section className="lv2-brief" aria-label={t("lt.panels.todoNotesAria")}>
                   <div className="lv2-brief-head">
-                    <span className="lv2-brief-title">待办说明</span>
+                    <span className="lv2-brief-title">{t("lt.panels.todoNotesAria")}</span>
                   </div>
                   {userNotes ? (
                     <p className="lv2-brief-line" style={{ whiteSpace: "pre-wrap" }}>
                       {userNotes}
                     </p>
                   ) : (
-                    <p className="lv2-brief-sub">暂无补充说明。</p>
+                    <p className="lv2-brief-sub">{t("lt.panels.noNotes")}</p>
                   )}
                 </section>
               );
             })()
           ) : (
-            <section className="lv2-brief" aria-label="推演脉络说明">
+            <section className="lv2-brief" aria-label={t("lt.panels.reasoningAria")}>
               <div className="lv2-brief-head">
-                <span className="lv2-brief-title">起因与目的</span>
+                <span className="lv2-brief-title">{t("lt.panels.originAndGoal")}</span>
                 <span className="lv2-brief-provenance">
-                  采纳 {action.compiledAnchorIds.length} 处文档段落 · {action.evidenceVersionIds.length}{" "}
-                  条事实来源
+                  {t("lt.panels.provenance", {
+                    anchors: action.compiledAnchorIds.length,
+                    evidence: action.evidenceVersionIds.length,
+                  })}
                 </span>
               </div>
               <p className="lv2-brief-line">
@@ -280,19 +283,19 @@ export function TodoActionBriefAndAlerts({
                 <div className="lv2-chip-row">
                   {action.reasoningView.appliedRules.map((rule, i) => (
                     <span key={`r-${i}`} className="lv2-badge tone-blue">
-                      遵循规则：{rule}
+                      {t("lt.panels.appliedRule", { rule })}
                     </span>
                   ))}
                   {action.reasoningView.risks.map((risk, i) => (
                     <span key={`k-${i}`} className="lv2-badge tone-warn">
-                      风险：{risk}
+                      {t("lt.panels.riskLabel", { risk })}
                     </span>
                   ))}
                 </div>
               )}
               {action.reasoningView.simulationCheck && (
                 <details className="lv2-brief-check">
-                  <summary>生成前自检</summary>
+                  <summary>{t("lt.panels.simulationCheck")}</summary>
                   <p>{action.reasoningView.simulationCheck}</p>
                 </details>
               )}
@@ -306,10 +309,8 @@ export function TodoActionBriefAndAlerts({
         <div className="lv2-callout warn">
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div className="lv2-callout-body">
-            <strong>依据已变动，原授权摘要已失效</strong>
-            <span>
-              {action.staleReason || "关联的脉络文档或推演节点发生过修改，请重新复核内容后再确认或执行。"}
-            </span>
+            <strong>{t("lt.panels.staleTitle")}</strong>
+            <span>{action.staleReason || t("lt.panels.staleDefault")}</span>
           </div>
         </div>
       )}
@@ -320,7 +321,7 @@ export function TodoActionBriefAndAlerts({
           <div className="lv2-callout warn">
             <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
             <div className="lv2-callout-body">
-              <strong>注意：本条推演与你之前的文档改写存在冲突</strong>
+              <strong>{t("lt.panels.humanConflictTitle")}</strong>
               {action.reasoningView.humanEditConflictNotes.map((note, idx) => (
                 <span key={idx}>{note}</span>
               ))}
@@ -333,16 +334,13 @@ export function TodoActionBriefAndAlerts({
         <div className="lv2-callout danger">
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div className="lv2-callout-body">
-            <strong>执行结果待核验（已锁定，防止重复发送）</strong>
-            <span>
-              {unknownAttempt?.errorMessage ||
-                "上次授权执行因网络中断或通道超时未能收到明确回执。请先到目标位置确认是否已经生效，再选择下方核验结果："}
-            </span>
+            <strong>{t("lt.panels.unknownTitle")}</strong>
+            <span>{unknownAttempt?.errorMessage || t("lt.panels.unknownDefault")}</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
               <input
                 className="lv2-input"
                 style={{ maxWidth: 240, height: "var(--vl-control-md)", fontSize: "var(--vl-text-xs)" }}
-                placeholder="可选：填写核实后的回执编号/说明"
+                placeholder={t("lt.panels.reconcilePlaceholder")}
                 value={reconcileReceiptId}
                 onChange={(e) => onChangeReconcileReceiptId(e.target.value)}
               />
@@ -353,7 +351,7 @@ export function TodoActionBriefAndAlerts({
                 onClick={() => onReconcile("dispatched")}
               >
                 <Check size={13} />
-                核实已发出（标记闭环）
+                {t("lt.panels.reconcileSent")}
               </button>
               <button
                 type="button"
@@ -361,7 +359,7 @@ export function TodoActionBriefAndAlerts({
                 disabled={busy}
                 onClick={() => onReconcile("failed")}
               >
-                核实未发出（解锁重发）
+                {t("lt.panels.reconcileNotSent")}
               </button>
             </div>
           </div>
@@ -396,10 +394,11 @@ export function TodoDecisionCard({
   onChangeRationale,
   onDecide,
 }: TodoDecisionCardProps) {
+  const { t } = useT();
   return (
-    <section className="lv2-card" aria-label="拍板选项">
+    <section className="lv2-card" aria-label={t("lt.panels.decisionAria")}>
       <div className="lv2-card-title">
-        <span>选择或自定义最终拍板结论</span>
+        <span>{t("lt.panels.decisionTitle")}</span>
       </div>
 
       {action.decisionOptions.length > 0 && (
@@ -423,7 +422,7 @@ export function TodoDecisionCard({
                 <div className="lv2-option-quote">{opt.quote}</div>
                 {opt.sourceLabel?.trim() && (
                   <span style={{ fontSize: "var(--vl-text-2xs)", color: "var(--vl-muted)" }}>
-                    依据：{opt.sourceLabel.trim()}
+                    {t("lt.panels.optionSource", { source: opt.sourceLabel.trim() })}
                   </span>
                 )}
               </button>
@@ -433,22 +432,22 @@ export function TodoDecisionCard({
       )}
 
       <label className="lv2-field">
-        <span>自定义拍板结论（若填写则优先采纳此处口径）</span>
+        <span>{t("lt.panels.customDecisionLabel")}</span>
         <input
           className="lv2-input"
           disabled={isClosed}
-          placeholder="例如：优先保 Q3 主线，边缘需求排入下一迭代…"
+          placeholder={t("lt.panels.customDecisionPlaceholder")}
           value={customSummary}
           onChange={(e) => onChangeCustomSummary(e.target.value)}
         />
       </label>
 
       <label className="lv2-field">
-        <span>补充理由（可选，会随拍板记录沉淀进事项文档）</span>
+        <span>{t("lt.panels.rationaleLabel")}</span>
         <input
           className="lv2-input"
           disabled={isClosed}
-          placeholder="可留空"
+          placeholder={t("lt.panels.rationalePlaceholder")}
           value={decisionRationale}
           onChange={(e) => onChangeRationale(e.target.value)}
         />
@@ -457,11 +456,11 @@ export function TodoDecisionCard({
       {!isClosed && (
         <div className="lv2-action-bar">
           <span style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
-            拍板后将自动解决关联冲突，并沉淀为权威决定。
+            {t("lt.panels.decisionFooterHint")}
           </span>
           <button type="button" className="lv2-btn primary" disabled={busy} onClick={onDecide}>
             <Check size={14} />
-            {busy ? "正在写入…" : "拍板采纳"}
+            {busy ? t("lt.panels.writing") : t("lt.panels.adoptDecision")}
           </button>
         </div>
       )}
@@ -508,22 +507,19 @@ export function TodoInlineActionPrompts({
   onConfirmDismiss,
   onConfirmReject,
 }: TodoInlineActionPromptsProps) {
+  const { t } = useT();
   if (!deleteConfirmOpen && !dismissOpen && !rejectOpen) return null;
   return (
     <div className="vl-todo-inline-prompts">
       {deleteConfirmOpen && (
         <div className="lv2-inline-confirm">
-          <span>
-            {isUserCreated
-              ? "确定删除这条待办吗？删除后将无法恢复。"
-              : "确定删除此条待办吗？删除待办不会修改你的脉络文档或规则。"}
-          </span>
+          <span>{isUserCreated ? t("lt.panels.deleteUserConfirm") : t("lt.panels.deleteAiConfirm")}</span>
           <div className="lv2-action-group">
             <button type="button" className="lv2-btn sm" onClick={onCloseDelete}>
-              取消
+              {t("lt.common.cancel")}
             </button>
             <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={onConfirmDelete}>
-              确认删除
+              {t("lt.panels.confirmDelete")}
             </button>
           </div>
         </div>
@@ -545,7 +541,7 @@ export function TodoInlineActionPrompts({
               checked={suppressCategory}
               onChange={(e) => onChangeSuppressCategory(e.target.checked)}
             />
-            <span>以后此类提醒都不要再推送（写入一条亲定压制规则）</span>
+            <span>{t("lt.panels.suppressCheckbox")}</span>
           </label>
           {suppressCategory && (
             <input
@@ -556,10 +552,10 @@ export function TodoInlineActionPrompts({
           )}
           <div className="lv2-action-group" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="lv2-btn sm" onClick={onCloseDismiss}>
-              取消
+              {t("lt.common.cancel")}
             </button>
             <button type="button" className="lv2-btn sm primary" disabled={busy} onClick={onConfirmDismiss}>
-              确认忽略
+              {t("lt.panels.confirmDismiss")}
             </button>
           </div>
         </div>
@@ -568,21 +564,21 @@ export function TodoInlineActionPrompts({
       {rejectOpen && !isUserCreated && (
         <div className="lv2-thought-block" style={{ gap: 8 }}>
           <label className="lv2-field">
-            <span>说明哪里推演错了（提交后可一键跳转根因脉络文档修订）</span>
+            <span>{t("lt.panels.rejectLabel")}</span>
             <input
               className="lv2-input"
-              placeholder="例如：该里程碑上周已经延期，原文档内容过时"
+              placeholder={t("lt.panels.rejectPlaceholder")}
               value={rejectReason}
               onChange={(e) => onChangeRejectReason(e.target.value)}
             />
           </label>
           <div className="lv2-action-group" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="lv2-btn sm" onClick={onCloseReject}>
-              取消
+              {t("lt.common.cancel")}
             </button>
             <button type="button" className="lv2-btn sm danger" disabled={busy} onClick={onConfirmReject}>
               <FilePenLine size={13} />
-              确认推演有误
+              {t("lt.panels.confirmReject")}
             </button>
           </div>
         </div>

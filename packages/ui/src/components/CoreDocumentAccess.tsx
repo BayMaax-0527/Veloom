@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { diffChars } from "diff";
 import type { CoreDocument } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import type { DocumentText } from "./CoreDocumentMerge.js";
 
 /** Keep just the existing editor mounted, never a cached copy of an unlisted document. */
@@ -82,6 +83,7 @@ export function HeldDocumentInput({
   discard: () => void;
   back?: () => void;
 }) {
+  const { t } = useT();
   const additions = useMemo(
     () => (dirty ? isolatedAdditions(base, input, seen) : []),
     [dirty, base, input.title, input.body, seen]
@@ -89,14 +91,14 @@ export function HeldDocumentInput({
   return (
     <article className="lc-detail is-compact">
       <p className="lc-alert" role="alert">
-        {resume ? "已重新核对原稿和依据，可以恢复编辑。" : "暂时无法确认读取权限，已隐藏正文和历史版本。"}
+        {resume ? t("cc.docAccess.canResume") : t("cc.docAccess.restricted")}
       </p>
       {dirty && (
         <>
-          <b>未保存的输入</b>
-          <p>已暂停保存。这里只显示可辨认的新增文字，无法与原文区分的部分已隐藏。恢复读取权限后可重试。</p>
+          <b>{t("cc.docAccess.unsavedHeading")}</b>
+          <p>{t("cc.docAccess.unsavedDesc")}</p>
           {!!additions.length && (
-            <div className="lc-draft" aria-label="可辨认的新增文字">
+            <div className="lc-draft" aria-label={t("cc.docAccess.additionsAria")}>
               {additions.join("\n…\n")}
             </div>
           )}
@@ -104,16 +106,16 @@ export function HeldDocumentInput({
       )}
       <div className="lc-row">
         <button className="vl-modal-pill-btn" type="button" disabled={busy} onClick={resume ?? retry}>
-          {resume ? "恢复编辑" : "重试读取"}
+          {resume ? t("cc.docAccess.resumeBtn") : t("cc.docAccess.retryBtn")}
         </button>
         {dirty ? (
           <button className="vl-modal-text-btn" type="button" disabled={busy} onClick={discard}>
-            放弃本次输入
+            {t("cc.docAccess.discardBtn")}
           </button>
         ) : (
           back && (
             <button className="vl-modal-text-btn" type="button" onClick={back}>
-              返回
+              {t("cc.common.back")}
             </button>
           )
         )}

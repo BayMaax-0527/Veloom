@@ -1,3 +1,4 @@
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useRef, useState } from "react";
 import { percentageResult } from "../../../shared/src/DeliveryComputation.js";
@@ -83,6 +84,7 @@ export function CoreDeliveryImpact({
   receipt: DeliveryReceipt;
   open?: (id: string) => void;
 }) {
+  const { t } = useT();
   const [inspection, setInspection] = useState<{ ref: string; owner: string; trigger: HTMLElement }>();
   const [others, setOthers] = useState<CoreDocument[]>();
   const pending = useRef(0);
@@ -128,55 +130,67 @@ export function CoreDeliveryImpact({
     <details onToggle={(e) => void toggle(e.currentTarget.open)}>
       <summary>
         <b className={outstanding.length ? "lc-warn" : undefined}>
-          {mail ? "发出后依据更新" : "修改后依据更新"}
+          {mail ? t("dr.impact.afterSend") : t("dr.impact.afterEdit")}
         </b>
         {" · "}
         {outstanding.length
           ? outstanding.every((i) => i.derivedOnly)
-            ? "终稿中的计算结果需更正"
-            : "终稿所用原值已更正"
+            ? t("dr.impact.derivedNeedsFix")
+            : t("dr.impact.valueFixed")
           : pendingRemedy
-            ? "更正结果待核实"
+            ? t("dr.impact.remedyPending")
             : related.length && !items.length
-              ? "关联判断有变化"
+              ? t("dr.impact.relatedChanged")
               : items.some((i) => i.relation === "uncertain")
-                ? "影响尚未核实"
+                ? t("dr.impact.uncertain")
                 : corrected
-                  ? "更正结果已核验"
-                  : "后续变化"}
+                  ? t("dr.impact.remedyVerified")
+                  : t("dr.impact.laterChange")}
       </summary>
       {related.length > items.filter((i) => i.target !== doc).length && (
-        <p>{others ? "关联判断或读取范围已变化，请刷新后核对。" : "正在核对关联判断…"}</p>
+        <p>{others ? t("dr.impact.relatedScopeChanged") : t("dr.impact.checkingRelated")}</p>
       )}
       {items.map(({ before, after, relation, rate, from, to, target, derivedOnly, remedy }) => (
         <div key={[target.id, before?.id, after.id, relation].join("/")}>
-          {target !== doc && <small>关联判断 · {target.title}</small>}
+          {target !== doc && <small>{t("dr.impact.relatedPrefix", { title: target.title })}</small>}
           <p>
             <bdi>{before?.attribute ?? after.attribute}</bdi>
             {relation === "correction" && (
               <>
-                从 <bdi>{before?.value}</bdi> 更正为 <bdi>{after.value}</bdi>。
+                {t("dr.impact.corrFrom")}
+                <bdi>{before?.value}</bdi>
+                {t("dr.impact.corrTo")}
+                <bdi>{after.value}</bdi>
+                {t("dr.impact.period")}
               </>
             )}
             {relation === "revision" && (
               <>
-                后来从 <bdi>{before?.value}</bdi> 变为 <bdi>{after.value}</bdi>。这项变化不能说明当时有误。
+                {t("dr.impact.revFrom")}
+                <bdi>{before?.value}</bdi>
+                {t("dr.impact.revTo")}
+                <bdi>{after.value}</bdi>
+                {t("dr.impact.revNotWrong")}
               </>
             )}
             {relation === "uncertain" &&
-              (before ? "的依据有变化，无法确定是否影响终稿。" : "的原件已换版，暂时无法核实对终稿的影响。")}
+              (before ? t("dr.impact.uncertainBasis") : t("dr.impact.uncertainOriginal"))}
           </p>
           {from && to && rate && relation !== "uncertain" && (
             <p>
-              {derivedOnly ? "终稿使用了原计算结果。" : ""}按原比例 {rate.value} 复算，{from.label}从{" "}
-              {from.value} 变为 {to.value}。
+              {t(derivedOnly ? "dr.impact.recalcDerived" : "dr.impact.recalc", {
+                rate: rate.value,
+                label: from.label,
+                from: from.value,
+                to: to.value,
+              })}
             </p>
           )}
           {remedy && (
             <p>
               {remedy.status === "verified"
-                ? "后续更正已核验。"
-                : "更正结果尚未核实，请先查对应回执，避免重复操作。"}
+                ? t("dr.impact.remedyVerifiedSentence")
+                : t("dr.impact.remedyUnverifiedSentence")}
             </p>
           )}
           <div className="lc-row">
@@ -186,7 +200,7 @@ export function CoreDeliveryImpact({
                 type="button"
                 onClick={(e) => inspect(before, doc, e.currentTarget)}
               >
-                签发时的依据
+                {t("dr.impact.basisAtIssue")}
               </button>
             )}
             <button
@@ -194,18 +208,13 @@ export function CoreDeliveryImpact({
               type="button"
               onClick={(e) => inspect(after, target, e.currentTarget)}
             >
-              查看新依据
+              {t("dr.impact.viewNewBasis")}
             </button>
           </div>
         </div>
       ))}
-      {impact.attachment === "unverified" && <p>正文提及附件，缺少签发时的附件版本，无法判断是否受影响。</p>}
-      {!!outstanding.length && (
-        <p>
-          请核对{mail ? "原邮件" : "签发时的修改"}的影响。
-          {mail ? "如需更正，请另行审阅并签发。" : "再次修改需要单独授权。"}
-        </p>
-      )}
+      {impact.attachment === "unverified" && <p>{t("dr.impact.attachmentUnverified")}</p>}
+      {!!outstanding.length && <p>{mail ? t("dr.impact.checkMailNote") : t("dr.impact.checkEditNote")}</p>}
       {selected && owner && (
         <CoreEvidenceDialog
           doc={owner}

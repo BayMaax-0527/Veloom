@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Panel, ViewportPortal, useReactFlow, useViewport } from "@xyflow/react";
 import { Map as MapIcon, Minus, Plus, Scan } from "lucide-react";
 import type { MindMapDocument, MindMapEdgeStyle } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
 import { branchColor, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";
 import type { CanvasApi } from "./MindMapTypes.js";
 
@@ -136,6 +137,7 @@ export function FramesAndTimelineOverlay({
 }
 
 export function CaptionFloatingInput({ api }: { api: CanvasApi }) {
+  const { t } = useT();
   const { relation, doc } = api;
   const { x, y, zoom } = useViewport();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -160,7 +162,9 @@ export function CaptionFloatingInput({ api }: { api: CanvasApi }) {
       ref={inputRef}
       className="mm-caption-input nodrag nopan"
       maxLength={60}
-      placeholder={relation.kind === "frame" ? "输入外框标题…" : "输入连线标注…"}
+      placeholder={
+        relation.kind === "frame" ? t("ms.mm.frameTitlePlaceholder") : t("ms.mm.edgeLabelPlaceholder")
+      }
       defaultValue={initialValue}
       style={{
         left: relation.point.x * zoom + x,
@@ -323,6 +327,7 @@ export function ZoomPanel({
   showMiniMap: boolean;
   onToggleMiniMap: () => void;
 }) {
+  const { t } = useT();
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return (
@@ -330,8 +335,8 @@ export function ZoomPanel({
       <button
         type="button"
         className="vl-capsule-view-btn"
-        title="缩小"
-        aria-label="缩小"
+        title={t("ms.mm.zoomOut")}
+        aria-label={t("ms.mm.zoomOut")}
         onClick={() => void flow.zoomOut({ duration: 120 })}
       >
         <Minus size={13} />
@@ -339,7 +344,7 @@ export function ZoomPanel({
       <button
         type="button"
         className="mm-zoom-pct"
-        title="恢复 100% 缩放"
+        title={t("ms.mm.zoomReset")}
         onClick={() => void flow.zoomTo(1, { duration: 120 })}
       >
         {Math.round(zoom * 100)}%
@@ -347,8 +352,8 @@ export function ZoomPanel({
       <button
         type="button"
         className="vl-capsule-view-btn"
-        title="放大"
-        aria-label="放大"
+        title={t("ms.mm.zoomIn")}
+        aria-label={t("ms.mm.zoomIn")}
         onClick={() => void flow.zoomIn({ duration: 120 })}
       >
         <Plus size={13} />
@@ -356,8 +361,8 @@ export function ZoomPanel({
       <button
         type="button"
         className="vl-capsule-view-btn"
-        title="适应画布"
-        aria-label="适应画布"
+        title={t("ms.mm.fitCanvas")}
+        aria-label={t("ms.mm.fitCanvas")}
         onClick={() => void flow.fitView({ padding: 0.2, minZoom: 0.2, maxZoom: 1.15, duration: 180 })}
       >
         <Scan size={13} />
@@ -365,8 +370,8 @@ export function ZoomPanel({
       <button
         type="button"
         className={`vl-capsule-view-btn ${showMiniMap ? "active" : ""}`}
-        title={showMiniMap ? "隐藏小地图" : "显示小地图"}
-        aria-label={showMiniMap ? "隐藏小地图" : "显示小地图"}
+        title={showMiniMap ? t("ms.mm.hideMiniMap") : t("ms.mm.showMiniMap")}
+        aria-label={showMiniMap ? t("ms.mm.hideMiniMap") : t("ms.mm.showMiniMap")}
         onClick={onToggleMiniMap}
       >
         <MapIcon size={13} />

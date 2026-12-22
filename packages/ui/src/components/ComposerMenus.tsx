@@ -19,6 +19,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
@@ -53,6 +54,7 @@ export function ComposerContextBar({
   onOpenChange,
   onBeforeOpen,
 }: ComposerContextBarProps) {
+  const { t } = useT();
   const [refQuery, setRefQuery] = useState("");
   const [refCategory, setRefCategory] = useState<"all" | "file" | "loom_note">("all");
   const refMenuRef = useRef<HTMLDivElement>(null);
@@ -87,10 +89,10 @@ export function ComposerContextBar({
   );
 
   const referenceSummary = useMemo(() => {
-    if (refAttachments.length === 0) return "引用来源";
+    if (refAttachments.length === 0) return t("cm.menu.refSource");
     if (refAttachments.length === 1) return refAttachments[0].name;
-    return `${refAttachments[0].name} 等 ${refAttachments.length} 项`;
-  }, [refAttachments]);
+    return t("cm.menu.refSummaryMulti", { name: refAttachments[0].name, count: refAttachments.length });
+  }, [refAttachments, t]);
 
   const filteredRefLoom = useMemo(() => {
     if (refCategory === "file") return [];
@@ -147,7 +149,7 @@ export function ComposerContextBar({
       {!projectRoot ? (
         <button type="button" className="vl-context-chip" onClick={onPickProject} disabled={!onPickProject}>
           <FolderOpen size={15} />
-          <span className="vl-context-chip-label">选择空间…</span>
+          <span className="vl-context-chip-label">{t("cm.menu.selectSpace")}</span>
           <ChevronDown size={12} className="vl-context-chevron" />
         </button>
       ) : (
@@ -157,13 +159,19 @@ export function ComposerContextBar({
             className={`vl-context-chip${refAttachments.length > 0 ? " has-selection" : ""}`}
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label={refAttachments.length > 0 ? `引用来源：${referenceSummary}` : "选择引用来源"}
+            aria-label={
+              refAttachments.length > 0
+                ? t("cm.menu.refSourceAria", { summary: referenceSummary })
+                : t("cm.menu.selectRefSource")
+            }
             title={
               refAttachments.length > 0
-                ? `已选引用来源：${refAttachments.map((a) => a.name).join("、")}`
+                ? t("cm.menu.selectedRefTitle", {
+                    names: refAttachments.map((a) => a.name).join(t("cm.common.listSep")),
+                  })
                 : projectName
-                  ? `从「${projectName}」选择要引用的文件或 Loomi 资料`
-                  : "选择引用来源"
+                  ? t("cm.menu.selectFromProject", { projectName })
+                  : t("cm.menu.selectRefSource")
             }
             disabled={isStreaming}
             onClick={() => {
@@ -184,12 +192,14 @@ export function ComposerContextBar({
             <div
               className={`vl-ref-menu ${variant === "hero" ? "is-below" : "is-above"}`}
               role="menu"
-              aria-label="选择引用来源"
+              aria-label={t("cm.menu.selectRefSource")}
             >
               <div className="vl-ref-menu-head">
-                <span>引用来源 · 可多选</span>
+                <span>{t("cm.menu.refMultiHeader")}</span>
                 {refAttachments.length > 0 && (
-                  <span className="vl-ref-menu-badge">已选 {refAttachments.length} 项</span>
+                  <span className="vl-ref-menu-badge">
+                    {t("cm.menu.selectedCount", { count: refAttachments.length })}
+                  </span>
                 )}
               </div>
 
@@ -201,15 +211,15 @@ export function ComposerContextBar({
                     type="text"
                     value={refQuery}
                     onChange={(e) => setRefQuery(e.target.value)}
-                    placeholder="筛选空间文件或 Loomi 资料…"
-                    aria-label="筛选引用来源"
+                    placeholder={t("cm.menu.filterRefPlaceholder")}
+                    aria-label={t("cm.menu.filterRefAria")}
                   />
                   {refQuery && (
                     <button
                       type="button"
                       className="vl-ref-menu-search-clear"
-                      title="清除筛选"
-                      aria-label="清除筛选"
+                      title={t("cm.menu.clearFilter")}
+                      aria-label={t("cm.menu.clearFilter")}
                       onClick={() => setRefQuery("")}
                     >
                       <X size={12} />
@@ -219,7 +229,7 @@ export function ComposerContextBar({
               )}
 
               {allLoomCandidates.length > 0 && allFileCandidates.length > 0 && (
-                <div className="vl-ref-menu-tabs" role="tablist" aria-label="来源分类">
+                <div className="vl-ref-menu-tabs" role="tablist" aria-label={t("cm.menu.sourceCategoryAria")}>
                   <button
                     type="button"
                     role="tab"
@@ -227,7 +237,7 @@ export function ComposerContextBar({
                     className={refCategory === "all" ? "is-active" : undefined}
                     onClick={() => setRefCategory("all")}
                   >
-                    全部
+                    {t("cm.common.all")}
                   </button>
                   <button
                     type="button"
@@ -236,7 +246,7 @@ export function ComposerContextBar({
                     className={refCategory === "file" ? "is-active" : undefined}
                     onClick={() => setRefCategory("file")}
                   >
-                    空间文件 ({allFileCandidates.length})
+                    {t("cm.menu.spaceFilesCount", { count: allFileCandidates.length })}
                   </button>
                   <button
                     type="button"
@@ -245,7 +255,7 @@ export function ComposerContextBar({
                     className={refCategory === "loom_note" ? "is-active" : undefined}
                     onClick={() => setRefCategory("loom_note")}
                   >
-                    Loomi 资料 ({allLoomCandidates.length})
+                    {t("cm.menu.loomNotesCount", { count: allLoomCandidates.length })}
                   </button>
                 </div>
               )}
@@ -253,16 +263,14 @@ export function ComposerContextBar({
               <div className="vl-ref-menu-list">
                 {filteredRefLoom.length === 0 && filteredRefFiles.length === 0 ? (
                   <div className="vl-ref-menu-empty">
-                    {refQuery.trim()
-                      ? "没有匹配的文件或 Loomi 资料"
-                      : "当前空间暂无可引用的文件或 Loomi 资料"}
+                    {refQuery.trim() ? t("cm.menu.noMatchingRefs") : t("cm.menu.noAvailableRefs")}
                   </div>
                 ) : (
                   <>
                     {filteredRefLoom.length > 0 && (
                       <>
                         {refCategory === "all" && filteredRefFiles.length > 0 && (
-                          <div className="vl-ref-menu-group">Loomi 资料</div>
+                          <div className="vl-ref-menu-group">{t("cm.menu.loomNotes")}</div>
                         )}
                         {filteredRefLoom.map((opt) => {
                           const checked = isReferenceSelected(opt);
@@ -293,7 +301,7 @@ export function ComposerContextBar({
                     {filteredRefFiles.length > 0 && (
                       <>
                         {refCategory === "all" && filteredRefLoom.length > 0 && (
-                          <div className="vl-ref-menu-group">空间文件</div>
+                          <div className="vl-ref-menu-group">{t("cm.menu.spaceFiles")}</div>
                         )}
                         {filteredRefFiles.map((opt) => {
                           const checked = isReferenceSelected(opt);
@@ -338,14 +346,16 @@ export function ComposerContextBar({
                   disabled={refAttachments.length === 0}
                   onClick={handleClearReferences}
                 >
-                  清除引用
+                  {t("cm.menu.clearRefs")}
                 </button>
                 <button
                   type="button"
                   className="vl-ref-footer-btn is-done"
                   onClick={() => onOpenChange(false)}
                 >
-                  {refAttachments.length > 0 ? `完成（${refAttachments.length} 项）` : "完成"}
+                  {refAttachments.length > 0
+                    ? t("cm.menu.doneCount", { count: refAttachments.length })
+                    : t("cm.common.done")}
                 </button>
               </div>
             </div>
@@ -375,6 +385,7 @@ export function ComposerAutocompletePopover({
   onSelectMention,
   onSelectSlash,
 }: ComposerAutocompletePopoverProps) {
+  const { t } = useT();
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -385,11 +396,11 @@ export function ComposerAutocompletePopover({
   const mentionSections = useMemo(() => {
     if (mode !== "at") return [];
     const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
-      { kind: "loom_note", label: "Loomi 资料" },
-      { kind: "rule", label: "规则" },
-      { kind: "plugin", label: "插件与 MCP" },
-      { kind: "conversation", label: "历史对话" },
-      { kind: "file", label: "工作区" },
+      { kind: "loom_note", label: t("cm.menu.loomNotes") },
+      { kind: "rule", label: t("cm.common.rule") },
+      { kind: "plugin", label: t("cm.menu.pluginsMcp") },
+      { kind: "conversation", label: t("cm.common.chatHistory") },
+      { kind: "file", label: t("cm.menu.workspace") },
     ];
     return order
       .map((sec) => ({
@@ -397,7 +408,7 @@ export function ComposerAutocompletePopover({
         entries: mentionOptions.map((opt, idx) => ({ opt, idx })).filter(({ opt }) => opt.kind === sec.kind),
       }))
       .filter((sec) => sec.entries.length > 0);
-  }, [mode, mentionOptions]);
+  }, [mode, mentionOptions, t]);
 
   const slashSections = useMemo(() => {
     if (mode !== "slash") return [];
@@ -412,12 +423,14 @@ export function ComposerAutocompletePopover({
       .filter(({ opt }) => opt.category === "template");
     const sections: Array<{ key: string; label: string; entries: Array<{ opt: SlashOption; idx: number }> }> =
       [];
-    if (commands.length > 0) sections.push({ key: "command", label: "引擎内置命令", entries: commands });
-    if (skillItems.length > 0) sections.push({ key: "skill", label: "技能", entries: skillItems });
+    if (commands.length > 0)
+      sections.push({ key: "command", label: t("cm.menu.engineCommands"), entries: commands });
+    if (skillItems.length > 0)
+      sections.push({ key: "skill", label: t("cm.menu.skills"), entries: skillItems });
     if (templateItems.length > 0)
-      sections.push({ key: "template", label: "常用提示词模板", entries: templateItems });
+      sections.push({ key: "template", label: t("cm.menu.promptTemplates"), entries: templateItems });
     return sections;
-  }, [mode, slashOptions]);
+  }, [mode, slashOptions, t]);
 
   const renderMentionIcon = (opt: MentionOption) => {
     if (opt.kind === "loom_note") return <LoomGraphIcon size={14} />;
@@ -455,7 +468,11 @@ export function ComposerAutocompletePopover({
   );
 
   return (
-    <div className="composer-popover" role="listbox" aria-label={mode === "at" ? "引用上下文" : "技能与命令"}>
+    <div
+      className="composer-popover"
+      role="listbox"
+      aria-label={mode === "at" ? t("cm.menu.refContextAria") : t("cm.menu.skillsCommands")}
+    >
       <div className="composer-popover-list" ref={listRef}>
         {mode === "at" ? (
           mentionSections.length > 0 ? (
@@ -466,7 +483,7 @@ export function ComposerAutocompletePopover({
               </React.Fragment>
             ))
           ) : (
-            <div className="composer-popover-empty">暂无匹配的 Loomi、规则、插件、对话或工作区文件</div>
+            <div className="composer-popover-empty">{t("cm.menu.emptyMention")}</div>
           )
         ) : slashSections.length > 0 ? (
           slashSections.map((section) => (
@@ -503,7 +520,7 @@ export function ComposerAutocompletePopover({
             </React.Fragment>
           ))
         ) : (
-          <div className="composer-popover-empty">当前引擎暂无匹配的技能、模板或命令</div>
+          <div className="composer-popover-empty">{t("cm.menu.emptySlash")}</div>
         )}
       </div>
     </div>
@@ -531,6 +548,7 @@ export function ComposerAddMenu({
   onPickLocalFiles,
   onTriggerShortcut,
 }: ComposerAddMenuProps) {
+  const { t } = useT();
   const addRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -557,8 +575,8 @@ export function ComposerAddMenu({
       <button
         type="button"
         className={buttonClassName}
-        title="添加上下文或调用技能"
-        aria-label="添加上下文或调用技能"
+        title={t("cm.menu.addOrSkill")}
+        aria-label={t("cm.menu.addOrSkill")}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
@@ -570,8 +588,8 @@ export function ComposerAddMenu({
         <Plus size={iconSize} />
       </button>
       {open && (
-        <div className="composer-add-menu" role="menu" aria-label="添加上下文">
-          <div className="composer-add-section">添加上下文</div>
+        <div className="composer-add-menu" role="menu" aria-label={t("cm.menu.addContext")}>
+          <div className="composer-add-section">{t("cm.menu.addContext")}</div>
           <button
             type="button"
             role="menuitem"
@@ -581,7 +599,7 @@ export function ComposerAddMenu({
             }}
           >
             <Paperclip size={15} />
-            <span>文件或文件夹</span>
+            <span>{t("cm.menu.filesOrFolders")}</span>
           </button>
           <button
             type="button"
@@ -592,7 +610,7 @@ export function ComposerAddMenu({
             }}
           >
             <AtSign size={15} />
-            <span>引用</span>
+            <span>{t("cm.menu.reference")}</span>
           </button>
           <button
             type="button"
@@ -603,7 +621,7 @@ export function ComposerAddMenu({
             }}
           >
             <SquareSlash size={15} />
-            <span>技能与命令</span>
+            <span>{t("cm.menu.skillsCommands")}</span>
           </button>
         </div>
       )}

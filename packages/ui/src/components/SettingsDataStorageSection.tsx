@@ -56,7 +56,7 @@ export function SettingsDataStorageSection({
   onPickProject,
   onNotice,
 }: SettingsDataStorageSectionProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const [dataTab, setDataTab] = useState<SettingsDataTab>(requestedDate ? "storage" : initialTab);
   const [storage, setStorage] = useState<(StorageBreakdownResult & { lastBackupPartial?: boolean }) | null>(
     null
@@ -99,12 +99,10 @@ export function SettingsDataStorageSection({
     try {
       const res = await window.veloom.settings.cleanupStorage();
       if (res.ok) {
-        onNotice?.(
-          `清理完成：释放 ${formatBytes(res.freedBytes)} 临时缓存，归档裁剪 ${res.prunedRuns} 条过期任务日志`
-        );
+        onNotice?.(t("sc.data.cleanupDone", { bytes: formatBytes(res.freedBytes), runs: res.prunedRuns }));
         await refreshStorage();
       } else {
-        onNotice?.(res.error || "清理缓存失败");
+        onNotice?.(res.error || t("sc.data.cleanupFailed"));
       }
     } finally {
       setCleaning(false);
@@ -118,11 +116,11 @@ export function SettingsDataStorageSection({
       if (res.ok) {
         onNotice?.(
           res.notice ??
-            `已生成本地脱敏备份（${res.fileCount ?? 0} 个文件，当前共保留 ${res.totalCopies ?? 1} 份）`
+            t("sc.data.backupCreated", { files: res.fileCount ?? 0, copies: res.totalCopies ?? 1 })
         );
         await refreshStorage();
       } else {
-        onNotice?.(res.error || "本地备份失败");
+        onNotice?.(res.error || t("sc.data.backupFailed"));
       }
     } finally {
       setBackingUp(false);
@@ -132,10 +130,20 @@ export function SettingsDataStorageSection({
   const totalBytes = Math.max(1, storage?.totalBytes ?? 0);
   const segments = storage
     ? [
-        { label: "对话与账本数据库", bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
-        { label: "Loomi 记忆与记录", bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
-        { label: "草稿与运行缓存", bytes: storage.cacheAndDraftsBytes, color: "var(--vl-cat-3)" },
-        { label: "本地自动备份", bytes: storage.backupsBytes, color: "var(--vl-cat-4)" },
+        { key: "db", label: t("sc.data.segDb"), bytes: storage.databaseBytes, color: "var(--vl-cat-1)" },
+        { key: "loom", label: t("sc.data.segLoom"), bytes: storage.loomBytes, color: "var(--vl-cat-2)" },
+        {
+          key: "cache",
+          label: t("sc.data.segCache"),
+          bytes: storage.cacheAndDraftsBytes,
+          color: "var(--vl-cat-3)",
+        },
+        {
+          key: "backups",
+          label: t("sc.data.segBackups"),
+          bytes: storage.backupsBytes,
+          color: "var(--vl-cat-4)",
+        },
       ]
     : [];
 
@@ -146,7 +154,7 @@ export function SettingsDataStorageSection({
       </header>
 
       <div className="vl-settings-subtab-bar">
-        <div className="vl-loom-cfg-tabs" role="tablist" aria-label="数据与环境视图">
+        <div className="vl-loom-cfg-tabs" role="tablist" aria-label={t("sc.data.tabsAria")}>
           <button
             type="button"
             role="tab"
@@ -176,7 +184,7 @@ export function SettingsDataStorageSection({
               onClick={() => void refreshStorage()}
             >
               <RefreshCw size={12} className={loadingStorage ? "spin" : ""} />
-              <span>刷新</span>
+              <span>{t("sc.common.refresh")}</span>
             </button>
             <button
               type="button"
@@ -185,7 +193,7 @@ export function SettingsDataStorageSection({
               onClick={() => void handleCleanup()}
             >
               {cleaning ? <Loader2 size={12} className="spin" /> : <Trash2 size={12} />}
-              <span>清理缓存</span>
+              <span>{t("sc.data.clearCacheBtn")}</span>
             </button>
           </div>
         )}
@@ -202,10 +210,13 @@ export function SettingsDataStorageSection({
         <>
           <section className="vl-settings-section">
             <header>
-              <h3>本地工作空间与存储占用</h3>
+              <h3>{t("sc.data.storageHeading")}</h3>
               {storage && (
                 <span className="vl-settings-header-meta">
-                  共占用 {formatBytes(storage.totalBytes)} · {storage.sessionCount} 个对话
+                  {t("sc.data.storageMeta", {
+                    bytes: formatBytes(storage.totalBytes),
+                    sessions: storage.sessionCount,
+                  })}
                 </span>
               )}
             </header>
@@ -216,7 +227,7 @@ export function SettingsDataStorageSection({
                     {segments.map((seg) =>
                       seg.bytes > 0 ? (
                         <span
-                          key={seg.label}
+                          key={seg.key}
                           style={{
                             width: `${Math.max(2, (seg.bytes / totalBytes) * 100)}%`,
                             backgroundColor: seg.color,
@@ -227,7 +238,7 @@ export function SettingsDataStorageSection({
                   </div>
                   <div className="vl-storage-legend">
                     {segments.map((seg) => (
-                      <div className="vl-storage-legend-item" key={seg.label}>
+                      <div className="vl-storage-legend-item" key={seg.key}>
                         <span className="vl-storage-dot" style={{ backgroundColor: seg.color }} />
                         <span>{seg.label}</span>
                         <strong>{formatBytes(seg.bytes)}</strong>
@@ -239,29 +250,29 @@ export function SettingsDataStorageSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">当前本地项目</div>
+                  <div className="vl-setting-label">{t("sc.data.currentProject")}</div>
                   <p>
                     {project ? (
                       <>
                         {project.name} · <span className="vl-settings-mono">{project.path}</span>
                       </>
                     ) : (
-                      "尚未选择项目文件夹"
+                      t("sc.data.noProject")
                     )}
                   </p>
                 </div>
                 {onPickProject && (
                   <button type="button" className="vl-modal-pill-btn" onClick={() => void onPickProject()}>
                     <FolderOpen size={13} />
-                    <span>{project ? "切换项目" : "选择项目"}</span>
+                    <span>{project ? t("sc.data.switchProject") : t("sc.data.chooseProject")}</span>
                   </button>
                 )}
               </div>
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">应用数据目录</div>
-                  <p className="vl-settings-mono">{storage?.dataDir || "本机用户数据目录"}</p>
+                  <div className="vl-setting-label">{t("sc.data.dataDirLabel")}</div>
+                  <p className="vl-settings-mono">{storage?.dataDir || t("sc.data.dataDirFallback")}</p>
                 </div>
                 <button
                   type="button"
@@ -269,7 +280,7 @@ export function SettingsDataStorageSection({
                   onClick={() => void window.veloom.settings.openDataDir()}
                 >
                   <ExternalLink size={13} />
-                  <span>在访达中打开</span>
+                  <span>{t("sc.data.openInFinder")}</span>
                 </button>
               </div>
             </div>
@@ -277,29 +288,29 @@ export function SettingsDataStorageSection({
 
           <section className="vl-settings-section">
             <header>
-              <h3>定时自动备份与脱敏导出</h3>
-              <p className="vl-settings-section-note">
-                备份会自动移除 API 密钥、邮箱密码与 OAuth 令牌；收集箱、Loomi
-                记忆及纳入范围的对话仍可能含敏感内容，请妥善保管。
-              </p>
+              <h3>{t("sc.data.backupHeading")}</h3>
+              <p className="vl-settings-section-note">{t("sc.data.backupNote")}</p>
             </header>
             <div className="vl-settings-list">
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">备份包纳入对话与附图范围</div>
+                  <div className="vl-setting-label">{t("sc.data.scopeLabel")}</div>
                   <p>
                     {conversationScope === "all"
-                      ? `导出全部对话历史与消息附图（当前共 ${storage?.sessionCount ?? 0} 个会话）`
+                      ? t("sc.data.scopeAllDesc", { total: storage?.sessionCount ?? 0 })
                       : conversationScope === "none"
-                        ? "仅备份配置、Loomi 数据、收集箱与定时规则，不含聊天会话"
-                        : `仅导出已开启「Loomi 引用」的会话及附图（当前 ${storage?.loomSessionCount ?? 0} / ${storage?.sessionCount ?? 0} 个会话）`}
+                        ? t("sc.data.scopeNoneDesc")
+                        : t("sc.data.scopeLoomDesc", {
+                            loom: storage?.loomSessionCount ?? 0,
+                            total: storage?.sessionCount ?? 0,
+                          })}
                   </p>
                 </div>
-                <div className="vl-segmented" role="tablist" aria-label="备份包含对话范围">
+                <div className="vl-segmented" role="tablist" aria-label={t("sc.data.scopeAria")}>
                   {[
-                    { label: "仅 Loomi 引用", value: "loom_only" as const },
-                    { label: "全部对话", value: "all" as const },
-                    { label: "不含对话", value: "none" as const },
+                    { label: t("sc.data.scopeLoomOnly"), value: "loom_only" as const },
+                    { label: t("sc.data.scopeAll"), value: "all" as const },
+                    { label: t("sc.data.scopeNone"), value: "none" as const },
                   ].map((opt) => (
                     <button
                       key={opt.value}
@@ -319,18 +330,22 @@ export function SettingsDataStorageSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">启用本地定时脱敏备份</div>
+                  <div className="vl-setting-label">{t("sc.data.autoBackupLabel")}</div>
                   <p>
                     {autoBackup.lastBackupAt
                       ? t("settings.data.lastBackup", {
-                          time: formatLocaleDateTime(new Date(autoBackup.lastBackupAt), {
-                            dateStyle: "short",
-                            timeStyle: "short",
-                          }),
+                          time: formatLocaleDateTime(
+                            new Date(autoBackup.lastBackupAt),
+                            {
+                              dateStyle: "short",
+                              timeStyle: "short",
+                            },
+                            locale
+                          ),
                           count: storage?.autoBackupCount ?? 0,
                         })
-                      : "自动在应用数据目录的 auto-backups/ 下定期保存脱敏快照"}
-                    {storage?.lastBackupPartial && <strong> 上次备份不完整，请保留此前的完整备份。</strong>}
+                      : t("sc.data.autoBackupDefaultDesc")}
+                    {storage?.lastBackupPartial && <strong>{t("sc.data.lastBackupPartial")}</strong>}
                   </p>
                 </div>
                 <div className="vl-settings-inline-actions">
@@ -341,11 +356,11 @@ export function SettingsDataStorageSection({
                     onClick={() => void handleRunAutoBackupNow()}
                   >
                     {backingUp ? <Loader2 size={13} className="spin" /> : <HardDrive size={13} />}
-                    <span>立即快照</span>
+                    <span>{t("sc.data.snapshotNow")}</span>
                   </button>
                   <Switch.Root
                     className="switch-root"
-                    aria-label="启用本地定时脱敏备份"
+                    aria-label={t("sc.data.autoBackupLabel")}
                     checked={autoBackup.enabled}
                     onCheckedChange={(checked) =>
                       void onUpdatePreferences({ autoBackup: { enabled: checked } })
@@ -359,11 +374,11 @@ export function SettingsDataStorageSection({
               {autoBackup.enabled && (
                 <>
                   <div className="vl-settings-row">
-                    <div className="vl-setting-label">自动备份频率</div>
-                    <div className="vl-segmented" role="tablist" aria-label="自动备份频率">
+                    <div className="vl-setting-label">{t("sc.data.freqLabel")}</div>
+                    <div className="vl-segmented" role="tablist" aria-label={t("sc.data.freqLabel")}>
                       {[
-                        { label: "每天一次", value: 1 as const },
-                        { label: "每周一次", value: 7 as const },
+                        { label: t("sc.data.freqDaily"), value: 1 as const },
+                        { label: t("sc.data.freqWeekly"), value: 7 as const },
                       ].map((opt) => (
                         <button
                           key={opt.value}
@@ -382,8 +397,8 @@ export function SettingsDataStorageSection({
                   </div>
 
                   <div className="vl-settings-row">
-                    <div className="vl-setting-label">最多保留份数</div>
-                    <div className="vl-segmented" role="tablist" aria-label="自动备份保留份数">
+                    <div className="vl-setting-label">{t("sc.data.maxCopiesLabel")}</div>
+                    <div className="vl-segmented" role="tablist" aria-label={t("sc.data.maxCopiesAria")}>
                       {[3, 5, 10].map((n) => (
                         <button
                           key={n}
@@ -393,7 +408,7 @@ export function SettingsDataStorageSection({
                           className="vl-segmented-tab"
                           onClick={() => void onUpdatePreferences({ autoBackup: { maxCopies: n } })}
                         >
-                          <span>保留 {n} 份</span>
+                          <span>{t("sc.data.keepCopies", { count: n })}</span>
                         </button>
                       ))}
                     </div>
@@ -403,8 +418,8 @@ export function SettingsDataStorageSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">手动导出 / 恢复脱敏备份包</div>
-                  <p>包含配置、项目映射、按上方范围纳入的对话、Loomi 记忆、收集箱、定时规则与技能</p>
+                  <div className="vl-setting-label">{t("sc.data.manualBackupLabel")}</div>
+                  <p>{t("sc.data.manualBackupDesc")}</p>
                 </div>
                 <div className="vl-settings-inline-actions">
                   <button
@@ -419,19 +434,20 @@ export function SettingsDataStorageSection({
                             "omittedCount" in res &&
                             typeof res.omittedCount === "number" &&
                             res.omittedCount > 0
-                              ? `，跳过 ${res.omittedCount} 个文件`
+                              ? t("sc.data.exportOmitted", { count: res.omittedCount })
                               : "";
                           onNotice?.(
                             res.ok
-                              ? (res.notice ?? `已导出备份（${res.fileCount ?? 0} 个文件${omitted}）`)
-                              : res.error || "导出失败"
+                              ? (res.notice ??
+                                  t("sc.data.exportDone", { files: res.fileCount ?? 0, omitted }))
+                              : res.error || t("sc.data.exportFailed")
                           );
                         })
-                        .catch(() => onNotice?.("导出备份失败，请重试"));
+                        .catch(() => onNotice?.(t("sc.data.exportRetry")));
                     }}
                   >
                     <Archive size={13} />
-                    <span>导出备份</span>
+                    <span>{t("sc.data.exportBtn")}</span>
                   </button>
                   <button
                     type="button"
@@ -444,15 +460,18 @@ export function SettingsDataStorageSection({
                           if (res.ok) void refreshStorage();
                           onNotice?.(
                             res.ok
-                              ? `已从备份恢复 ${res.restoredFiles ?? 0} 个文件。${res.notice ?? "界面状态已自动刷新；如使用直连 API 模型，请前往「模型与用量」补齐密钥。"}`
-                              : res.error || "恢复失败"
+                              ? t("sc.data.restoreDone", {
+                                  files: res.restoredFiles ?? 0,
+                                  notice: res.notice ?? t("sc.data.restoreDefaultNotice"),
+                                })
+                              : res.error || t("sc.data.restoreFailed")
                           );
                         })
-                        .catch(() => onNotice?.("恢复失败，请重新选择有效的备份文件"));
+                        .catch(() => onNotice?.(t("sc.data.restoreRetry")));
                     }}
                   >
                     <RotateCcw size={13} />
-                    <span>从备份恢复</span>
+                    <span>{t("sc.data.restoreBtn")}</span>
                   </button>
                 </div>
               </div>
@@ -461,16 +480,14 @@ export function SettingsDataStorageSection({
 
           <section className="vl-settings-section">
             <header>
-              <h3>本机记录与诊断</h3>
+              <h3>{t("sc.data.recordsHeading")}</h3>
             </header>
             <div className="vl-settings-list">
               <details className="vl-settings-disclosure" open={Boolean(requestedDate)}>
                 <summary>
                   <div className="vl-disclosure-summary-copy">
-                    <span className="vl-setting-label">Loomi 本机记录</span>
-                    <span className="vl-disclosure-summary-sub">
-                      按日期查看「记一条」留存的文字、截图与原件
-                    </span>
+                    <span className="vl-setting-label">{t("sc.data.localRecordsTitle")}</span>
+                    <span className="vl-disclosure-summary-sub">{t("sc.data.localRecordsDesc")}</span>
                   </div>
                   <ChevronRight size={14} />
                 </summary>
@@ -486,8 +503,8 @@ export function SettingsDataStorageSection({
 
               <div className="vl-settings-row">
                 <div>
-                  <div className="vl-setting-label">导出脱敏诊断报告</div>
-                  <p>排查引擎、MCP 或连接器故障时导出不含密钥的 Markdown 运行诊断报告</p>
+                  <div className="vl-setting-label">{t("sc.data.diagTitle")}</div>
+                  <p>{t("sc.data.diagDesc")}</p>
                 </div>
                 <button
                   type="button"
@@ -497,13 +514,13 @@ export function SettingsDataStorageSection({
                       .exportDiagnostics()
                       .then((res) => {
                         if (res.canceled) return;
-                        onNotice?.(res.ok ? "已导出脱敏诊断报告 (.md)" : res.error || "导出失败");
+                        onNotice?.(res.ok ? t("sc.data.diagDone") : res.error || t("sc.data.exportFailed"));
                       })
-                      .catch(() => onNotice?.("导出诊断报告失败，请重试"));
+                      .catch(() => onNotice?.(t("sc.data.diagRetry")));
                   }}
                 >
                   <FileWarning size={13} />
-                  <span>导出诊断报告</span>
+                  <span>{t("sc.data.diagBtn")}</span>
                 </button>
               </div>
             </div>

@@ -1,3 +1,4 @@
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { MAX_SCHEDULED_CALENDARS, scheduledCalendarOptions } from "@veloom/shared/ScheduledCalendars.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,84 +16,80 @@ import type {
 } from "../../../shared/src/Types.js";
 import { isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { ScheduleTiming } from "./ScheduleTiming.js";
 
 const PERMISSIONS = [
   {
     key: "projectWrites",
-    label: "写入项目内文件",
-    desc: "允许在当前工作区创建或修改文档、表格与代码文件",
-    summary: "写入项目文件",
+    labelKey: "sk.permProjectWritesLabel",
+    descKey: "sk.permProjectWritesDesc",
+    summaryKey: "sk.permProjectWritesSummary",
   },
   {
     key: "commands",
-    label: "运行本机 Shell 命令",
-    desc: "以本机账号执行终端命令，可访问本机文件与网络",
-    summary: "运行 Shell 命令",
+    labelKey: "sk.permCommandsLabel",
+    descKey: "sk.permCommandsDesc",
+    summaryKey: "sk.permCommandsSummary",
   },
   {
     key: "externalMcp",
-    label: "调用外部 MCP 工具",
-    desc: "首次请在前台点击「立即运行」确认只读工具信任，此后后台定时触发即可静默复用；写入操作每次仍需前台确认",
-    summary: "调用外部 MCP",
+    labelKey: "sk.permExternalMcpLabel",
+    descKey: "sk.permExternalMcpDesc",
+    summaryKey: "sk.permExternalMcpSummary",
   },
   {
     key: "webSearch",
-    label: "允许联网搜索公开资料",
-    desc: "默认关闭且不继承前台会话授权；若需使用搜索类 MCP 工具，请同时开启「调用外部 MCP 工具」",
-    summary: "允许联网搜索",
+    labelKey: "sk.permWebSearchLabel",
+    descKey: "sk.permWebSearchDesc",
+    summaryKey: "sk.permWebSearchSummary",
   },
 ] as const;
 
 const TEMPLATES: Array<{
   id: string;
-  label: string;
-  name: string;
+  labelKey: I18nKey;
+  nameKey: I18nKey;
   cron: string;
-  prompt: string;
+  promptKey: I18nKey;
   projectWrites?: boolean;
 }> = [
   {
     id: "morning_brief",
-    label: "晨间简报",
-    name: "工作日晨间简报",
+    labelKey: "sk.tplMorningLabel",
+    nameKey: "sk.tplMorningName",
     cron: "50 8 * * 1-5",
-    prompt:
-      "结合本空间可读取的资料、所附日历（如有）与最新邮件/文档变更，生成一份 1 分钟可读完的《晨间行动简报》：列出今日最重要 3 件事、即将召开的会议与待回复事项，并给出建议处理顺序。",
+    promptKey: "sk.tplMorningPrompt",
   },
   {
     id: "pre_meeting",
-    label: "会前背景简报",
-    name: "工作日会前背景简报",
+    labelKey: "sk.tplPreMeetingLabel",
+    nameKey: "sk.tplPreMeetingName",
     cron: "30 9 * * 1-5",
-    prompt:
-      "检查所附日历中的今日会议（未附日历时说明缺少资料），结合已授权的参考资料中的人物、历史决议与关联文档，为每场重要会议准备 3-5 条会前背景摘要、未决问题与建议确认口径。",
+    promptKey: "sk.tplPreMeetingPrompt",
   },
   {
     id: "evening_recap",
-    label: "晚间收口复盘",
-    name: "每日晚间收口复盘",
+    labelKey: "sk.tplEveningLabel",
+    nameKey: "sk.tplEveningName",
     cron: "0 18 * * 1-5",
-    prompt:
-      "梳理今日项目空间内变动的文档、邮件与对话进展，提炼已完成事项、新达成的决议、遗留卡点以及明日优先跟进清单。",
+    promptKey: "sk.tplEveningPrompt",
   },
   {
     id: "weekly_report_docx",
-    label: "周五周报成稿",
-    name: "周五周报自动成稿",
+    labelKey: "sk.tplWeeklyLabel",
+    nameKey: "sk.tplWeeklyName",
     cron: "0 16 * * 5",
-    prompt:
-      "汇总本周空间内的项目进展、关键成果、下周计划与待协调风险，整理出结构化周报，并调用 veloom_generate_docx 将正式周报 Word 文档保存到 reports/本周工作周报.docx。",
+    promptKey: "sk.tplWeeklyPrompt",
     projectWrites: true,
   },
   {
     id: "mindmap",
-    label: "按脑图执行",
-    name: "按脑图定时执行",
+    labelKey: "sk.tplMindmapLabel",
+    nameKey: "sk.tplMindmapName",
     cron: "0 9 * * 1-5",
-    prompt:
-      "严格按照所附思维导图的分支顺序逐步检查与执行任务；每步记录发现的问题、完成结果与需要人工确认的事项，最后汇总成清晰的行动报告。",
+    promptKey: "sk.tplMindmapPrompt",
   },
 ];
 
@@ -115,16 +112,17 @@ interface EditorProps {
 }
 
 export function ScheduleTaskEditor(props: EditorProps) {
+  const { t } = useT();
   const { task, hidden } = props;
   if (!task?.retiredReason) return <ActiveTaskEditor {...props} />;
   return (
     <div className="schedule-form" hidden={hidden}>
       <div className="schedule-form-scroll">
         <p className="schedule-feedback" role="status">
-          {task.retiredReason}。可查看历史记录或删除此任务。
+          {t("sk.retiredTaskNotice", { reason: task.retiredReason })}
         </p>
         <label className="vl-sched-stack-row">
-          <span className="vl-sched-stack-label">原任务指令（只读）</span>
+          <span className="vl-sched-stack-label">{t("sk.originalPromptReadOnly")}</span>
           <textarea className="vl-sched-flush-textarea" rows={6} value={task.prompt} readOnly />
         </label>
       </div>
@@ -145,6 +143,7 @@ function ActiveTaskEditor({
   onSaved,
   hidden,
 }: EditorProps) {
+  const { t } = useT();
   const preferredProviderId = backgroundProviderId || defaultProviderId;
   const defaultReady =
     providers.find((item) => item.id === preferredProviderId && item.ready) ??
@@ -206,17 +205,42 @@ function ActiveTaskEditor({
   const providerLabel = provider?.label ?? providerId;
   const needsNative = native && !permissions.nativeAgent && (task?.enabled ?? true);
 
-  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key]).map((item) => item.summary);
+  const extraGrants = PERMISSIONS.filter((item) => permissions[item.key]).map((item) => t(item.summaryKey));
   const grantLabels: string[] = [...extraGrants];
-  if (native && permissions.nativeAgent) grantLabels.unshift("本机引擎后台运行");
-  if (externalPaths.length) grantLabels.push(`读取 ${externalPaths.length} 项外部资料`);
+  if (native && permissions.nativeAgent) grantLabels.unshift(t("sk.grantNativeAgent"));
+  if (externalPaths.length) {
+    grantLabels.push(
+      externalPaths.length === 1
+        ? t("sk.grantExternalPathsOne", { count: externalPaths.length })
+        : t("sk.grantExternalPaths", { count: externalPaths.length })
+    );
+  }
 
-  if (availableCount) grantLabels.push(`读取 ${availableCount} 个工作日历`);
-  if (unavailableCount) grantLabels.push(`${unavailableCount} 个日历不可用`);
+  if (availableCount) {
+    grantLabels.push(
+      availableCount === 1
+        ? t("sk.grantCalendarsOne", { count: availableCount })
+        : t("sk.grantCalendars", { count: availableCount })
+    );
+  }
+  if (unavailableCount) {
+    grantLabels.push(
+      unavailableCount === 1
+        ? t("sk.grantCalendarsUnavailableOne", { count: unavailableCount })
+        : t("sk.grantCalendarsUnavailable", { count: unavailableCount })
+    );
+  }
 
   const contextSummaryParts: string[] = [];
-  if (attachments > 0) contextSummaryParts.push(`${attachments} 项资料`);
-  const contextSummary = contextSummaryParts.length > 0 ? contextSummaryParts.join(" · ") : "未配置";
+  if (attachments > 0) {
+    contextSummaryParts.push(
+      attachments === 1
+        ? t("sk.attachmentsCountOne", { count: attachments })
+        : t("sk.attachmentsCount", { count: attachments })
+    );
+  }
+  const contextSummary =
+    contextSummaryParts.length > 0 ? contextSummaryParts.join(" · ") : t("sk.notConfigured");
 
   useEffect(() => {
     mounted.current = true;
@@ -233,7 +257,7 @@ function ActiveTaskEditor({
         if (active) setFiles(items.filter((item) => !item.isDirectory));
       })
       .catch((reason) => {
-        if (active) setError(`无法加载项目资料 · ${String(reason)}`);
+        if (active) setError(translate("sk.loadFilesFailed", { reason: String(reason) }));
       });
     return () => {
       active = false;
@@ -278,8 +302,8 @@ function ActiveTaskEditor({
 
   function applyTemplate(template: (typeof TEMPLATES)[number]) {
     setActiveTemplateId(template.id);
-    setName(template.name);
-    setPrompt(template.prompt);
+    setName(t(template.nameKey));
+    setPrompt(t(template.promptKey));
     setCron(template.cron);
     setTimingVersion((previous) => previous + 1);
     if (template.id === "mindmap" && mindmaps[0]) setMindmapPath(mindmaps[0].relativePath);
@@ -330,11 +354,11 @@ function ActiveTaskEditor({
   );
 
   const blockReason = !name.trim()
-    ? "请先填写任务名称"
+    ? t("sk.blockNameRequired")
     : !prompt.trim()
-      ? "请先填写任务指令"
+      ? t("sk.blockPromptRequired")
       : validCron !== cron
-        ? "正在校验或请修正运行时间"
+        ? t("sk.blockTimingInvalid")
         : "";
 
   const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
@@ -402,9 +426,9 @@ function ActiveTaskEditor({
       <div className="schedule-form-scroll">
         {/* Quick Templates Strip (New Task Only) */}
         {!task && (
-          <section className="vl-sched-section" aria-label="常用模板">
+          <section className="vl-sched-section" aria-label={t("sk.templatesAria")}>
             <header className="vl-sched-section-head">
-              <h3>快速模板</h3>
+              <h3>{t("sk.quickTemplates")}</h3>
             </header>
             <div className="vl-sched-templates">
               {TEMPLATES.map((template) => (
@@ -414,7 +438,7 @@ function ActiveTaskEditor({
                   className={`vl-sched-tpl-pill${activeTemplateId === template.id ? " is-active" : ""}`}
                   onClick={() => applyTemplate(template)}
                 >
-                  {template.label}
+                  {t(template.labelKey)}
                 </button>
               ))}
             </div>
@@ -422,19 +446,19 @@ function ActiveTaskEditor({
         )}
 
         {/* Section 1: Task Content & Workspace */}
-        <section className="vl-sched-section" aria-label="任务内容">
+        <section className="vl-sched-section" aria-label={t("sk.taskContent")}>
           <header className="vl-sched-section-head">
-            <h3>任务内容</h3>
+            <h3>{t("sk.taskContent")}</h3>
           </header>
           <div className="vl-sched-group">
             <label className="vl-sched-stack-row">
-              <span className="vl-sched-stack-label">任务名称</span>
+              <span className="vl-sched-stack-label">{t("sk.taskName")}</span>
               <input
                 className="vl-sched-flush-input"
                 required
                 autoFocus={!hidden && !task}
                 value={name}
-                placeholder="例如：工作日晨间简报"
+                placeholder={t("sk.taskNamePlaceholder")}
                 onChange={(event) => {
                   setActiveTemplateId(null);
                   setName(event.target.value);
@@ -442,13 +466,13 @@ function ActiveTaskEditor({
               />
             </label>
             <label className="vl-sched-stack-row">
-              <span className="vl-sched-stack-label">任务指令</span>
+              <span className="vl-sched-stack-label">{t("sk.taskPrompt")}</span>
               <textarea
                 className="vl-sched-flush-textarea"
                 required
                 rows={4}
                 value={prompt}
-                placeholder="说明定时执行的具体内容、参考来源与期望输出形式…"
+                placeholder={t("sk.taskPromptPlaceholder")}
                 onChange={(event) => {
                   setActiveTemplateId(null);
                   setPrompt(event.target.value);
@@ -458,7 +482,7 @@ function ActiveTaskEditor({
             <div className="vl-sched-row">
               <span className="vl-sched-row-k">
                 <FolderOpen size={14} className="vl-sched-row-ico" />
-                <span>执行位置</span>
+                <span>{t("sk.executionLocation")}</span>
               </span>
               <span className="vl-sched-path" title={project.path}>
                 <strong>{project.name}</strong>
@@ -472,14 +496,14 @@ function ActiveTaskEditor({
         <ScheduleTiming key={timingVersion} cron={cron} onChange={setCron} onValidityChange={setValidCron} />
 
         {/* Section 3: Engine & Authorization (Always Visible) */}
-        <section className="vl-sched-section" aria-label="执行引擎与授权">
+        <section className="vl-sched-section" aria-label={t("sk.engineAndAuth")}>
           <header className="vl-sched-section-head">
-            <h3>执行引擎与授权</h3>
-            <span className="vl-sched-section-meta">{native ? "本机引擎" : "直连 API"}</span>
+            <h3>{t("sk.engineAndAuth")}</h3>
+            <span className="vl-sched-section-meta">{native ? t("sk.nativeEngine") : t("sk.directApi")}</span>
           </header>
           <div className="vl-sched-group">
             <label className="vl-sched-row">
-              <span className="vl-sched-row-k">执行引擎</span>
+              <span className="vl-sched-row-k">{t("sk.engine")}</span>
               <select
                 className="vl-sched-inline-select"
                 value={providerId}
@@ -493,7 +517,8 @@ function ActiveTaskEditor({
               >
                 {!provider && (
                   <option value={providerId} disabled>
-                    {providerId}（未就绪）
+                    {providerId}
+                    {t("sk.statusNotReadySuffix")}
                   </option>
                 )}
                 {providers
@@ -501,7 +526,11 @@ function ActiveTaskEditor({
                   .map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.ready}>
                       {item.label}
-                      {item.credentialsUnavailable ? "（待补密钥）" : item.ready ? "" : "（未就绪）"}
+                      {item.credentialsUnavailable
+                        ? t("sk.statusNeedsKeySuffix")
+                        : item.ready
+                          ? ""
+                          : t("sk.statusNotReadySuffix")}
                     </option>
                   ))}
               </select>
@@ -513,13 +542,13 @@ function ActiveTaskEditor({
               onToggle={(event) => setShowModelOptions(event.currentTarget.open)}
             >
               <summary className="vl-sched-disclosure-sum">
-                <span>模型与思考强度</span>
-                <small>{modelId ? modelId : "引擎默认"}</small>
+                <span>{t("sk.modelAndThinking")}</span>
+                <small>{modelId ? modelId : t("sk.engineDefault")}</small>
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
                 <label className="vl-sched-row">
-                  <span className="vl-sched-row-k">指定模型</span>
+                  <span className="vl-sched-row-k">{t("sk.specificModel")}</span>
                   <select
                     className="vl-sched-inline-select"
                     value={modelId}
@@ -536,7 +565,7 @@ function ActiveTaskEditor({
                       }
                     }}
                   >
-                    <option value="">使用引擎默认模型</option>
+                    <option value="">{t("sk.useEngineDefaultModel")}</option>
                     {modelId && !config?.models.some((item) => item.value === modelId) && (
                       <option value={modelId}>{modelId}</option>
                     )}
@@ -548,7 +577,7 @@ function ActiveTaskEditor({
                   </select>
                 </label>
                 <label className="vl-sched-row">
-                  <span className="vl-sched-row-k">思考强度</span>
+                  <span className="vl-sched-row-k">{t("sk.thoughtLevel")}</span>
                   <select
                     className="vl-sched-inline-select"
                     value={config?.thoughtLevelsByModel && !hasSelectedLevel ? "" : thoughtLevel}
@@ -558,7 +587,7 @@ function ActiveTaskEditor({
                       setThoughtLevel(event.target.value);
                     }}
                   >
-                    <option value="">默认思考强度</option>
+                    <option value="">{t("sk.defaultThoughtLevel")}</option>
                     {thoughtLevel && !config?.thoughtLevelsByModel && !hasSelectedLevel && (
                       <option value={thoughtLevel}>{thoughtLevel}</option>
                     )}
@@ -583,15 +612,15 @@ function ActiveTaskEditor({
                       className={`vl-dot ${permissions.nativeAgent ? "is-green" : "is-amber"}`}
                       aria-hidden="true"
                     />
-                    <span>允许后台运行本机引擎</span>
-                    {needsNative && <span className="vl-sched-req-tag">必选</span>}
+                    <span>{t("sk.allowNativeBackground")}</span>
+                    {needsNative && <span className="vl-sched-req-tag">{t("sk.requiredTag")}</span>}
                   </div>
-                  <p>允许「{providerLabel}」按定时计划在后台自动启动，并使用当前系统账号权限执行。</p>
+                  <p>{t("sk.allowNativeBackgroundDesc", { provider: providerLabel })}</p>
                 </div>
                 <Switch.Root
                   className="vl-switch"
                   checked={Boolean(permissions.nativeAgent)}
-                  aria-label="允许后台运行本机引擎"
+                  aria-label={t("sk.allowNativeBackground")}
                   onCheckedChange={(checked) => setPermissions({ ...permissions, nativeAgent: checked })}
                 >
                   <Switch.Thumb className="vl-switch-thumb" />
@@ -601,17 +630,22 @@ function ActiveTaskEditor({
 
             <details className="vl-sched-inner-disclosure" open={extraGrants.length > 0 || undefined}>
               <summary className="vl-sched-disclosure-sum">
-                <span>额外操作权限</span>
-                <small>{extraGrants.length > 0 ? `已开 ${extraGrants.length} 项` : "未开启"}</small>
+                <span>{t("sk.extraPermissions")}</span>
+                <small>
+                  {extraGrants.length > 0
+                    ? t("sk.extraPermissionsCount", { count: extraGrants.length })
+                    : t("sk.notEnabled")}
+                </small>
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
-                {PERMISSIONS.map(({ key, label, desc }) => {
+                {PERMISSIONS.map(({ key, labelKey, descKey }) => {
+                  const label = t(labelKey);
                   return (
                     <div key={key} className="vl-sched-switch-row">
                       <div className="vl-sched-switch-copy">
                         <div className="vl-sched-switch-title">{label}</div>
-                        <p>{desc}</p>
+                        <p>{t(descKey)}</p>
                       </div>
                       <Switch.Root
                         className="vl-switch"
@@ -633,17 +667,17 @@ function ActiveTaskEditor({
         </section>
 
         {/* Section 4: Attached References (Collapsible Optional) */}
-        <section className="vl-sched-section" aria-label="参考资料">
+        <section className="vl-sched-section" aria-label={t("sk.references")}>
           <div className="vl-sched-group">
             <details className="vl-sched-inner-disclosure" open={attachments > 0 || undefined}>
               <summary className="vl-sched-disclosure-sum is-top-level">
-                <span>参考资料（可选）</span>
+                <span>{t("sk.referencesOptional")}</span>
                 <small>{contextSummary}</small>
                 <ChevronDown size={14} className="vl-sched-chev" />
               </summary>
               <div className="vl-sched-disclosure-body">
                 <label className="vl-sched-row">
-                  <span className="vl-sched-row-k">工作日历</span>
+                  <span className="vl-sched-row-k">{t("sk.workCalendar")}</span>
                   <select
                     className="vl-sched-inline-select"
                     value=""
@@ -656,10 +690,10 @@ function ActiveTaskEditor({
                   >
                     <option value="">
                       {!calendars.length
-                        ? "暂无可用日历"
+                        ? t("sk.noAvailableCalendars")
                         : availableCount === calendars.length
-                          ? "已全部添加"
-                          : "添加日历…"}
+                          ? t("sk.allCalendarsAdded")
+                          : t("sk.addCalendar")}
                     </option>
                     {calendars
                       .filter((item) => !calendarSources.includes(item.source))
@@ -672,10 +706,7 @@ function ActiveTaskEditor({
                 </label>
                 <div className="vl-sched-switch-row">
                   <div className="vl-sched-switch-copy">
-                    <p>
-                      在「Loomi →
-                      视野」允许整理工作日历详情后可选。仅将所选日历的近期标题、时间和地点交给任务引擎。
-                    </p>
+                    <p>{t("sk.workCalendarHint")}</p>
                   </div>
                 </div>
                 {calendarSources.length > 0 && (
@@ -683,7 +714,7 @@ function ActiveTaskEditor({
                     <PathList
                       paths={calendarSources}
                       labelFor={(source) =>
-                        calendars.find((item) => item.source === source)?.label ?? "不可用的日历"
+                        calendars.find((item) => item.source === source)?.label ?? t("sk.unavailableCalendar")
                       }
                       onRemove={(source) =>
                         setPermissions({
@@ -696,13 +727,13 @@ function ActiveTaskEditor({
                 )}
 
                 <label className="vl-sched-row">
-                  <span className="vl-sched-row-k">思维导图</span>
+                  <span className="vl-sched-row-k">{t("sk.mindmap")}</span>
                   <select
                     className="vl-sched-inline-select"
                     value={mindmapPath}
                     onChange={(event) => setMindmapPath(event.target.value)}
                   >
-                    <option value="">不附带</option>
+                    <option value="">{t("sk.noneAttached")}</option>
                     {mindmapPath && !mindmaps.some((item) => item.relativePath === mindmapPath) && (
                       <option value={mindmapPath}>{mindmapPath}</option>
                     )}
@@ -715,7 +746,7 @@ function ActiveTaskEditor({
                 </label>
 
                 <label className="vl-sched-row">
-                  <span className="vl-sched-row-k">项目内文档</span>
+                  <span className="vl-sched-row-k">{t("sk.projectDocs")}</span>
                   <select
                     className="vl-sched-inline-select"
                     value=""
@@ -723,7 +754,7 @@ function ActiveTaskEditor({
                       if (event.target.value) setDocPaths([...docPaths, event.target.value]);
                     }}
                   >
-                    <option value="">{documents.length ? "添加文档…" : "暂无可选文档"}</option>
+                    <option value="">{documents.length ? t("sk.addDoc") : t("sk.noAvailableDocs")}</option>
                     {documents
                       .filter((item) => !docPaths.includes(item.relativePath))
                       .map((item) => (
@@ -744,10 +775,10 @@ function ActiveTaskEditor({
                 )}
 
                 <div className="vl-sched-row">
-                  <span className="vl-sched-row-k">外部参考资料</span>
+                  <span className="vl-sched-row-k">{t("sk.externalRefs")}</span>
                   <button type="button" className="vl-modal-text-btn" onClick={() => void pickExternal()}>
                     <FolderPlus size={13} />
-                    <span>选择文件或目录</span>
+                    <span>{t("sk.pickExternal")}</span>
                   </button>
                 </div>
 
@@ -770,14 +801,14 @@ function ActiveTaskEditor({
           <div className="vl-sched-auth-banner" role="status">
             <span className="vl-sched-auth-copy">
               <span className="vl-dot is-amber" aria-hidden="true" />
-              <span>使用本机引擎「{providerLabel}」前需授权后台运行</span>
+              <span>{t("sk.nativeAuthBanner", { provider: providerLabel })}</span>
             </span>
             <button
               type="button"
               className="vl-modal-pill-btn"
               onClick={() => setPermissions((previous) => ({ ...previous, nativeAgent: true }))}
             >
-              立即授权
+              {t("sk.authorizeNow")}
             </button>
           </div>
         )}
@@ -788,7 +819,7 @@ function ActiveTaskEditor({
           </p>
         )}
         {task?.lastRunStatus === "running" && (
-          <p className="schedule-feedback">本次运行结束后即可保存修改。</p>
+          <p className="schedule-feedback">{t("sk.waitRunFinishToSave")}</p>
         )}
 
         <div className="schedule-footer-actions">
@@ -797,16 +828,22 @@ function ActiveTaskEditor({
               <button
                 type="button"
                 className="vl-sched-perm-trigger"
-                title={grantLabels.join("、") || "仅可读取当前项目"}
+                title={grantLabels.join(t("sk.listSeparator")) || t("sk.readOnlyProject")}
                 onClick={() => nativeAuthRef.current?.scrollIntoView({ block: "center", behavior: "smooth" })}
               >
                 <ShieldCheck size={13} className="vl-sched-perm-ico" />
-                <span className="vl-sched-perm-text">{grantLabels.join("、") || "仅可读取当前项目"}</span>
+                <span className="vl-sched-perm-text">
+                  {grantLabels.join(t("sk.listSeparator")) || t("sk.readOnlyProject")}
+                </span>
               </button>
             )}
             {task ? (
               <span className="vl-sched-block-hint">
-                {autoSaving ? "保存中…" : existingDirty ? "待自动保存…" : "修改已自动保存"}
+                {autoSaving
+                  ? t("sk.saving")
+                  : existingDirty
+                    ? t("sk.pendingAutoSave")
+                    : t("sk.changesAutoSaved")}
               </span>
             ) : (
               !needsNative && blockReason && <span className="vl-sched-block-hint">{blockReason}</span>
@@ -823,22 +860,20 @@ function ActiveTaskEditor({
                   if (await flushExistingSave()) onCancel();
                 }}
               >
-                完成
+                {t("sk.done")}
               </button>
             ) : (
               <>
                 <button type="button" className="vl-modal-pill-btn" disabled={saving} onClick={onCancel}>
-                  取消
+                  {t("sk.cancel")}
                 </button>
                 <button
                   type="submit"
                   className="vl-modal-pill-btn is-primary"
                   disabled={saving || !canSave}
-                  title={
-                    needsNative ? "请先点击上方「立即授权」允许本机引擎后台运行" : blockReason || undefined
-                  }
+                  title={needsNative ? t("sk.createBlockedNativeTitle") : blockReason || undefined}
                 >
-                  {saving ? "保存中…" : "创建任务"}
+                  {saving ? t("sk.saving") : t("sk.createTask")}
                 </button>
               </>
             )}
@@ -858,21 +893,21 @@ function PathList({
   onRemove: (path: string) => void;
   labelFor?: (path: string) => string;
 }) {
+  const { t } = useT();
   return (
     <div className="sched-ext-list">
-      {paths.map((path) => (
-        <span className="sched-ext-tag" key={path}>
-          <span title={labelFor(path)}>{labelFor(path)}</span>
-          <button
-            type="button"
-            title={`移除 ${labelFor(path)}`}
-            aria-label={`移除 ${labelFor(path)}`}
-            onClick={() => onRemove(path)}
-          >
-            <X size={12} />
-          </button>
-        </span>
-      ))}
+      {paths.map((path) => {
+        const label = labelFor(path);
+        const removeLabel = t("sk.removeItem", { item: label });
+        return (
+          <span className="sched-ext-tag" key={path}>
+            <span title={label}>{label}</span>
+            <button type="button" title={removeLabel} aria-label={removeLabel} onClick={() => onRemove(path)}>
+              <X size={12} />
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }

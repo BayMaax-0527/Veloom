@@ -1,3 +1,4 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import type React from "react";
 import type {
   ConversationOrganization,
@@ -8,10 +9,11 @@ import type {
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 
 function reportSidebarError(action: string, error: unknown): void {
   const detail = error instanceof Error ? error.message : String(error);
-  pushFloatingToast(`${action}失败：${detail}`, { tone: "error" });
+  pushFloatingToast(translate("ah.sidebar.actionFailed", { action, detail }), { tone: "error" });
 }
 
 export interface AppUnifiedSidebarProps {
@@ -47,6 +49,7 @@ export interface AppUnifiedSidebarProps {
 }
 
 export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
+  const { t } = useT();
   const {
     navTab,
     pendingTodoCount,
@@ -110,7 +113,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const updated = await window.veloom.sessions.rename(id, title);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
-          reportSidebarError("重命名对话", error);
+          reportSidebarError(t("ah.sidebar.actRenameChat"), error);
         }
       }}
       onTogglePin={async (id, pinned) => {
@@ -118,7 +121,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const updated = await window.veloom.sessions.setPinned(id, pinned);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
-          reportSidebarError(pinned ? "置顶对话" : "取消置顶", error);
+          reportSidebarError(t(pinned ? "ah.sidebar.actPinChat" : "ah.sidebar.actUnpinChat"), error);
         }
       }}
       onToggleArchive={async (id, archived) => {
@@ -126,7 +129,10 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const updated = await window.veloom.sessions.setArchived(id, archived);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
-          reportSidebarError(archived ? "归档对话" : "取消归档", error);
+          reportSidebarError(
+            t(archived ? "ah.sidebar.actArchiveChat" : "ah.sidebar.actUnarchiveChat"),
+            error
+          );
         }
       }}
       onMoveToGroup={async (id, groupId) => {
@@ -134,7 +140,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const updated = await window.veloom.sessions.moveToGroup(id, groupId);
           setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         } catch (error) {
-          reportSidebarError("移动分组", error);
+          reportSidebarError(t("ah.sidebar.actMoveGroup"), error);
         }
       }}
       onDeleteSession={async (id) => {
@@ -144,7 +150,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           setSessions((prev) => prev.filter((s) => s.id !== id));
           if (activeSessionId === id) setActiveSessionId(fallbackId);
         } catch (error) {
-          reportSidebarError("删除对话", error);
+          reportSidebarError(t("ah.sidebar.actDeleteChat"), error);
         }
       }}
       onReorderSession={async (sourceId, targetId) => {
@@ -153,7 +159,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const list = await window.veloom.sessions.reorder(activeProjectId, sourceId, targetId);
           setSessions(list);
         } catch (error) {
-          reportSidebarError("调整对话顺序", error);
+          reportSidebarError(t("ah.sidebar.actReorderChat"), error);
         }
       }}
       onUpdateOrganization={async (patch) => {
@@ -162,7 +168,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const next = await window.veloom.sessions.updateOrganization(activeProjectId, patch);
           setOrganization(next);
         } catch (error) {
-          reportSidebarError("更新列表设置", error);
+          reportSidebarError(t("ah.sidebar.actUpdateOrg"), error);
         }
       }}
       onCreateGroup={async (name) => {
@@ -171,7 +177,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const next = await window.veloom.sessions.createGroup(activeProjectId, name);
           setOrganization(next);
         } catch (error) {
-          reportSidebarError("创建分组", error);
+          reportSidebarError(t("ah.sidebar.actCreateGroup"), error);
         }
       }}
       onRenameGroup={async (groupId, name) => {
@@ -180,7 +186,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           const next = await window.veloom.sessions.renameGroup(activeProjectId, groupId, name);
           setOrganization(next);
         } catch (error) {
-          reportSidebarError("重命名分组", error);
+          reportSidebarError(t("ah.sidebar.actRenameGroup"), error);
         }
       }}
       onRemoveGroup={async (groupId) => {
@@ -190,7 +196,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
           setOrganization(next);
           await refreshSessions();
         } catch (error) {
-          reportSidebarError("删除分组", error);
+          reportSidebarError(t("ah.sidebar.actDeleteGroup"), error);
         }
       }}
     />

@@ -1,4 +1,5 @@
 import { formatLocaleNumber } from "@veloom/shared/I18n.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
@@ -43,6 +44,7 @@ function formatShare(value: number | null) {
 }
 
 function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers: ProviderInfo[] }) {
+  const { t } = useT();
   const [metric, setMetric] = useState<"tokens" | "turns">("tokens");
   const rows = useMemo(() => {
     const names = providerNames(providers);
@@ -69,25 +71,29 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
           value,
           share,
           label: names[id] || id,
-          status: !available.has(id) ? "历史引擎" : id.startsWith("api:") ? "API 已配置" : "CLI 与适配器可用",
+          status: !available.has(id)
+            ? t("cc.usage.legacyEngine")
+            : id.startsWith("api:")
+              ? t("cc.usage.apiConfigured")
+              : t("cc.usage.cliAdapterReady"),
           color: ENGINE_COLORS[id] || API_COLORS[index % API_COLORS.length],
         };
       })
       .sort((a, b) => b.value - a.value || b.turns - a.turns || a.label.localeCompare(b.label));
-  }, [stats, providers, metric]);
+  }, [stats, providers, metric, t]);
 
   return (
-    <section className="vl-settings-section" aria-label="各引擎用量占比">
+    <section className="vl-settings-section" aria-label={t("cc.usage.engineShareTitle")}>
       <header className="vl-light-section-head">
-        <h3>各引擎用量占比</h3>
-        <div className="vl-segmented" role="group" aria-label="占比口径">
+        <h3>{t("cc.usage.engineShareTitle")}</h3>
+        <div className="vl-segmented" role="group" aria-label={t("cc.usage.shareBasisAria")}>
           <button
             type="button"
             className="vl-segmented-tab"
             aria-pressed={metric === "tokens"}
             onClick={() => setMetric("tokens")}
           >
-            已上报 Tokens
+            {t("cc.usage.reportedTokens")}
           </button>
           <button
             type="button"
@@ -95,7 +101,7 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
             aria-pressed={metric === "turns"}
             onClick={() => setMetric("turns")}
           >
-            执行轮次
+            {t("cc.usage.turns")}
           </button>
         </div>
       </header>
@@ -103,8 +109,11 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
         <div className="vl-light-card-summary">
           <p className="vl-light-source">
             {metric === "tokens"
-              ? `当前范围有 ${stats.totals.reportedTokenTurns}/${stats.totals.turns} 轮上报 Token，占比按已上报总量计算。`
-              : `当前范围共 ${stats.totals.turns} 轮对话与定时执行。`}
+              ? t("cc.usage.reportedSummary", {
+                  reported: stats.totals.reportedTokenTurns,
+                  turns: stats.totals.turns,
+                })
+              : t("cc.usage.turnsSummary", { turns: stats.totals.turns })}
           </p>
           {rows.some((row) => row.share !== null && row.share > 0) && (
             <div className="vl-light-share-bar" aria-hidden="true">
@@ -121,7 +130,7 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
           )}
         </div>
         {!rows.length ? (
-          <p className="vl-light-empty-row">本范围暂无执行记录，当前也没有可用引擎。</p>
+          <p className="vl-light-empty-row">{t("cc.usage.emptyNoEngine")}</p>
         ) : (
           <ul className="vl-light-engines">
             {rows.map((row) => (
@@ -137,14 +146,22 @@ function EngineUsage({ stats, providers }: { stats: UsageStatsSummary; providers
                       ? `${formatTokens(row.tokens)} Tokens`
                       : formatReportedTokens(row.tokens, row.data)}
                   </span>
-                  <small>{row.turns ? `${row.turns} 轮 · ${row.reported} 轮已上报` : "无执行记录"}</small>
+                  <small>
+                    {row.turns
+                      ? t("cc.usage.turnsReportedMeta", { turns: row.turns, reported: row.reported })
+                      : t("cc.usage.noRuns")}
+                  </small>
                   {row.data && Object.keys(row.data.costsByCurrency).length > 0 && (
                     <small>{formatCosts(row.data.costsByCurrency)}</small>
                   )}
                 </div>
                 <strong
                   className="vl-light-share-pct"
-                  aria-label={row.share === null ? "无可计算的占比" : `占比 ${formatShare(row.share)}`}
+                  aria-label={
+                    row.share === null
+                      ? t("cc.usage.shareUnavailableAria")
+                      : t("cc.usage.shareAria", { share: formatShare(row.share) })
+                  }
                 >
                   {formatShare(row.share)}
                 </strong>
@@ -170,6 +187,7 @@ export function LightUsageSection({
   preferences,
   onUpdatePreferences,
 }: LightUsageSectionProps) {
+  const { t } = useT();
   const [range, setRange] = useState<UsageRange>("7d");
   const [projectOnly, setProjectOnly] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
@@ -221,7 +239,7 @@ export function LightUsageSection({
     <div className="vl-settings-stack vl-light-usage">
       <div className="vl-light-usage-controls">
         <div className="vl-light-usage-filters">
-          <div className="vl-segmented" role="group" aria-label="统计时间范围">
+          <div className="vl-segmented" role="group" aria-label={t("cc.usage.rangeAria")}>
             {RANGE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -234,24 +252,24 @@ export function LightUsageSection({
               </button>
             ))}
           </div>
-          <div className="vl-segmented" role="group" aria-label="项目范围">
+          <div className="vl-segmented" role="group" aria-label={t("cc.usage.projectScopeAria")}>
             <button
               type="button"
               aria-pressed={!projectOnly}
               className="vl-segmented-tab"
               onClick={() => setProjectOnly(false)}
             >
-              全部项目
+              {t("cc.usage.allProjects")}
             </button>
             <button
               type="button"
               aria-pressed={projectOnly}
               className="vl-segmented-tab vl-light-project"
               disabled={!project}
-              title={project?.path || "未打开项目"}
+              title={project?.path || t("cc.usage.noProjectOpen")}
               onClick={() => setProjectOnly(true)}
             >
-              <span>{project?.name || "当前项目"}</span>
+              <span>{project?.name || t("cc.usage.currentProject")}</span>
             </button>
           </div>
         </div>
@@ -265,52 +283,61 @@ export function LightUsageSection({
           disabled={ledger.loading || projectMissing}
         >
           <RefreshCw size={12.5} className={ledger.loading ? "spin" : ""} />
-          <span>刷新账本</span>
+          <span>{t("cc.usage.refreshLedger")}</span>
         </button>
       </div>
 
       {projectMissing && (
         <p className="vl-light-notice" role="status">
-          请先选择项目，或切换到全部项目。
+          {t("cc.usage.selectProjectNotice")}
         </p>
       )}
       {ledger.loading && (
         <p className="vl-light-usage-empty" role="status">
           <Loader2 size={15} className="spin" />
-          正在读取本地账本…
+          {t("cc.usage.loadingLedger")}
         </p>
       )}
       {ledger.error && (
         <p className="error-banner" role="alert">
-          无法读取本地账本。{ledger.error}
+          {t("cc.usage.loadLedgerError", { error: ledger.error })}
         </p>
       )}
       {stats && (
         <>
           <dl className="vl-light-usage-kpis">
             <div className="vl-light-kpi">
-              <dt>已上报 Tokens</dt>
+              <dt>{t("cc.usage.reportedTokens")}</dt>
               <dd>{formatReportedTokens(stats.totals.totalTokens, stats.totals)}</dd>
               <small>
                 {stats.totals.reportedTokenTurns
-                  ? `输入 ${formatTokens(stats.totals.inputTokens)} · 输出 ${formatTokens(stats.totals.outputTokens)}`
+                  ? t("cc.usage.inOutTokens", {
+                      input: formatTokens(stats.totals.inputTokens),
+                      output: formatTokens(stats.totals.outputTokens),
+                    })
                   : stats.totals.turns
-                    ? "引擎未返回 Token 用量"
-                    : "本范围暂无执行记录"}
+                    ? t("cc.usage.noTokenUsage")
+                    : t("cc.usage.emptyRange")}
               </small>
             </div>
             <div className="vl-light-kpi">
-              <dt>执行轮次</dt>
+              <dt>{t("cc.usage.turns")}</dt>
               <dd>{stats.totals.turns.toLocaleString()}</dd>
               <small>
-                对话 {stats.totals.chatTurns} · 定时 {stats.totals.scheduleRuns} · 脉络{" "}
-                {stats.totals.loomTurns}
+                {t("cc.usage.turnBreakdown", {
+                  chat: stats.totals.chatTurns,
+                  schedule: stats.totals.scheduleRuns,
+                  loom: stats.totals.loomTurns,
+                })}
               </small>
             </div>
             <div className="vl-light-kpi">
-              <dt>已上报费用</dt>
-              <dd>{formatCosts(stats.totals.costsByCurrency) || (stats.totals.turns ? "未上报" : "—")}</dd>
-              <small>按协议返回的币种累计</small>
+              <dt>{t("cc.usage.reportedCost")}</dt>
+              <dd>
+                {formatCosts(stats.totals.costsByCurrency) ||
+                  (stats.totals.turns ? t("cc.usage.unreported") : "—")}
+              </dd>
+              <small>{t("cc.usage.costByCurrencyHint")}</small>
             </div>
           </dl>
           <EngineUsage stats={stats} providers={providers} />
@@ -320,10 +347,8 @@ export function LightUsageSection({
       {onUpdatePreferences && (
         <section className="vl-settings-section">
           <header>
-            <h3>费用预算预警与后台护栏（USD）</h3>
-            <p>
-              统计全部项目已上报的美元费用。未上报金额或其他币种不计入。留空表示不限额。已发出的请求仍可能产生费用。
-            </p>
+            <h3>{t("cc.usage.budgetTitle")}</h3>
+            <p>{t("cc.usage.budgetDesc")}</p>
           </header>
           <div className="vl-settings-list">
             <BudgetNotice
@@ -336,7 +361,7 @@ export function LightUsageSection({
             />
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">每日预算上限（USD）</div>
+                <div className="vl-setting-label">{t("cc.usage.dailyLimitLabel")}</div>
                 <p>{budgetSubtotal(budgetStatus, "daily")}</p>
               </div>
               <div className="vl-budget-field">
@@ -347,8 +372,8 @@ export function LightUsageSection({
                   type="text"
                   inputMode="decimal"
                   className="vl-budget-input"
-                  aria-label="每日预算上限（USD）"
-                  placeholder="不限"
+                  aria-label={t("cc.usage.dailyLimitLabel")}
+                  placeholder={t("cc.usage.unlimited")}
                   value={dailyDraft}
                   onChange={(e) => setDailyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
                   onBlur={(e) => void commitBudgetField("dailyLimitUsd", e.currentTarget.value)}
@@ -361,7 +386,7 @@ export function LightUsageSection({
 
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">月度（近 30 天）预算上限（USD）</div>
+                <div className="vl-setting-label">{t("cc.usage.monthlyLimitLabel")}</div>
                 <p>{budgetSubtotal(budgetStatus, "monthly")}</p>
               </div>
               <div className="vl-budget-field">
@@ -372,8 +397,8 @@ export function LightUsageSection({
                   type="text"
                   inputMode="decimal"
                   className="vl-budget-input"
-                  aria-label="月度预算上限（USD）"
-                  placeholder="不限"
+                  aria-label={t("cc.usage.monthlyLimitAria")}
+                  placeholder={t("cc.usage.unlimited")}
                   value={monthlyDraft}
                   onChange={(e) => setMonthlyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
                   onBlur={(e) => void commitBudgetField("monthlyLimitUsd", e.currentTarget.value)}
@@ -386,14 +411,12 @@ export function LightUsageSection({
 
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">超额时自动暂停后台任务</div>
-                <p>
-                  达限后暂停脉络模型调用与定时任务。设限期间有脉络费用未计入时，仅暂停脉络自动更新。手动对话不受影响。
-                </p>
+                <div className="vl-setting-label">{t("cc.usage.pauseBgLabel")}</div>
+                <p>{t("cc.usage.pauseBgDesc")}</p>
               </div>
               <Switch.Root
                 className="switch-root"
-                aria-label="超额时自动暂停后台任务"
+                aria-label={t("cc.usage.pauseBgLabel")}
                 checked={Boolean(preferences?.budget?.pauseBackgroundOnLimit)}
                 onCheckedChange={(checked) =>
                   void onUpdatePreferences({ budget: { pauseBackgroundOnLimit: checked } })
@@ -405,15 +428,12 @@ export function LightUsageSection({
 
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">允许无美元报价模型在后台自动更新脉络</div>
-                <p>
-                  适用于 CLI
-                  引擎、本地部署或按人民币计费的模型；开启后未上报美元费用的调用不会阻断自动更新，已上报的美元超额护栏仍正常生效。
-                </p>
+                <div className="vl-setting-label">{t("cc.usage.allowUnpricedLabel")}</div>
+                <p>{t("cc.usage.allowUnpricedDesc")}</p>
               </div>
               <Switch.Root
                 className="switch-root"
-                aria-label="允许无美元报价模型在后台自动更新脉络"
+                aria-label={t("cc.usage.allowUnpricedLabel")}
                 checked={Boolean(preferences?.budget?.allowUnpricedBackground)}
                 onCheckedChange={(checked) =>
                   void onUpdatePreferences({ budget: { allowUnpricedBackground: checked } })
@@ -426,9 +446,9 @@ export function LightUsageSection({
         </section>
       )}
 
-      <section className="vl-settings-section" aria-label="明细与诊断">
+      <section className="vl-settings-section" aria-label={t("cc.usage.detailsDiagAria")}>
         <header>
-          <h3>明细与本机诊断</h3>
+          <h3>{t("cc.usage.detailsDiagTitle")}</h3>
         </header>
         <div className="vl-light-disclosure-group">
           <details
@@ -437,7 +457,7 @@ export function LightUsageSection({
           >
             <summary>
               <ChevronRight size={14} className="vl-light-disclosure-chevron" />
-              <span>趋势与账本明细</span>
+              <span>{t("cc.usage.trendAndLedger")}</span>
             </summary>
             {showDetails && stats && (
               <div className="vl-light-detail-panels">
@@ -455,8 +475,8 @@ export function LightUsageSection({
           <details className="vl-light-disclosure">
             <summary>
               <ChevronRight size={14} className="vl-light-disclosure-chevron" />
-              <span>本机官方 CLI 状态</span>
-              <small>此设备</small>
+              <span>{t("cc.usage.localCliStatus")}</span>
+              <small>{t("cc.usage.thisDevice")}</small>
             </summary>
             <div className="vl-light-detail-panels">
               <OfficialCliDiagnostics />

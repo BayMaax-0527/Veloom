@@ -1,6 +1,12 @@
 import { GitFork, Pencil, Trash2 } from "lucide-react";
-import { MINDMAP_LAYOUTS, type MindMapDocument } from "../../../../shared/src/Mindmap.js";
-import { getNodeFileRefs, type InteractionMode, type RelationSelection } from "./MindMapTypes.js";
+import type { MindMapDocument } from "../../../../shared/src/Mindmap.js";
+import { useT } from "../../app/UseLocale.js";
+import {
+  getNodeFileRefs,
+  MINDMAP_LAYOUT_LABEL_KEYS,
+  type InteractionMode,
+  type RelationSelection,
+} from "./MindMapTypes.js";
 
 export function MindMapRecoveryAndModeBanners({
   hasRecoveryCandidate,
@@ -21,30 +27,31 @@ export function MindMapRecoveryAndModeBanners({
   onAddFrameForSelected: () => void;
   onCancelMode: () => void;
 }) {
+  const { t } = useT();
   return (
     <>
       {hasRecoveryCandidate && (
         <div className="vl-draft-recovery-banner">
-          <span>检测到上次未保存的脑图草稿</span>
+          <span>{t("ms.mm.recoveryDetected")}</span>
           <button type="button" className="btn-primary mm-tool-btn" onClick={onRestoreRecovery}>
-            恢复草稿
+            {t("ms.mm.restoreDraft")}
           </button>
           <button type="button" className="btn-ghost mm-tool-btn" onClick={onForgetRecovery}>
-            忽略
+            {t("ms.common.ignore")}
           </button>
         </div>
       )}
       {recoveryError && (
         <div role="alert" className="disk-conflict-banner">
-          本地草稿空间不足，请保存脑图以保留修改。
+          {t("ms.mm.recoveryQuotaError")}
         </div>
       )}
       {mode && (
         <div className="mm-mode-banner">
           <span>
             {mode.kind === "link"
-              ? "跨节点连线模式：请点选要连接的目标节点"
-              : `外框分组模式：点选要放入同一外框的节点（已选 ${selectedCount} 个）`}
+              ? t("ms.mm.linkModeBanner")
+              : t("ms.mm.frameModeBanner", { count: selectedCount })}
           </span>
           <div style={{ display: "flex", gap: 6 }}>
             {mode.kind === "frame" && (
@@ -54,11 +61,11 @@ export function MindMapRecoveryAndModeBanners({
                 disabled={selectedCount < 2}
                 onClick={onAddFrameForSelected}
               >
-                添加外框
+                {t("ms.mm.addFrame")}
               </button>
             )}
             <button type="button" className="btn-ghost mm-tool-btn" onClick={onCancelMode}>
-              取消
+              {t("ms.common.cancel")}
             </button>
           </div>
         </div>
@@ -78,25 +85,29 @@ export function MindMapRelationBanner({
   onRemoveRelation: () => void;
   onClose: () => void;
 }) {
+  const { t } = useT();
+  const kindLabel =
+    relation.kind === "frame"
+      ? t("ms.mm.frameGroup")
+      : relation.kind === "link"
+        ? t("ms.mm.crossLink")
+        : t("ms.mm.branchWire");
   return (
     <div className="mm-mode-banner mm-relation-tools">
-      <span>
-        已选中
-        {relation.kind === "frame" ? "外框分组" : relation.kind === "link" ? "跨节点连接线" : "分支连线"}
-      </span>
+      <span>{t("ms.mm.selectedRelation", { kind: kindLabel })}</span>
       <div style={{ display: "flex", gap: 6 }}>
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onEditCaption}>
           <Pencil size={11} />
-          <span>编辑标注</span>
+          <span>{t("ms.mm.editLabel")}</span>
         </button>
         {relation.kind !== "branch" && (
           <button type="button" className="btn-ghost mm-tool-btn" onClick={onRemoveRelation}>
             <Trash2 size={11} />
-            <span>删除</span>
+            <span>{t("ms.common.delete")}</span>
           </button>
         )}
         <button type="button" className="btn-ghost mm-tool-btn" onClick={onClose}>
-          关闭
+          {t("ms.common.close")}
         </button>
       </div>
     </div>
@@ -118,28 +129,31 @@ export function MindMapStatusBar({
   saving?: boolean;
   inlineDraft?: boolean;
 }) {
-  const currentLayoutName = MINDMAP_LAYOUTS.find(([k]) => k === doc.layout)?.[1] ?? "思维导图";
+  const { t } = useT();
+  const currentLayoutName = MINDMAP_LAYOUT_LABEL_KEYS[doc.layout]
+    ? t(MINDMAP_LAYOUT_LABEL_KEYS[doc.layout])
+    : t("ms.mm.layout.mind");
   const allNodesList = Object.values(doc.nodes);
   const nodeCount = allNodesList.length;
   const imageNodeCount = allNodesList.filter((n) => Boolean(n.image)).length;
   const attachedRefCount = allNodesList.reduce((acc, n) => acc + getNodeFileRefs(n).length, 0);
   const statusLabel = inlineDraft
-    ? "回车确认 · Esc 取消"
+    ? t("ms.mm.statusInlineDraft")
     : saving
-      ? "保存中…"
+      ? t("ms.mm.saving")
       : dirty
-        ? "待自动保存…"
+        ? t("ms.mm.statusPendingAutosave")
         : editing
-          ? "已自动保存"
-          : "只读预览";
+          ? t("ms.mm.statusAutosaved")
+          : t("ms.mm.statusReadOnly");
 
   const summaryParts = [
     currentLayoutName,
-    `${nodeCount} 个节点`,
-    ...(doc.links.length > 0 ? [`${doc.links.length} 条跨连线`] : []),
-    ...(doc.frames.length > 0 ? [`${doc.frames.length} 个外框`] : []),
-    ...(imageNodeCount > 0 ? [`${imageNodeCount} 张图片`] : []),
-    ...(attachedRefCount > 0 ? [`${attachedRefCount} 份参考`] : []),
+    t("ms.mm.nodeCount", { count: nodeCount }),
+    ...(doc.links.length > 0 ? [t("ms.mm.linkCount", { count: doc.links.length })] : []),
+    ...(doc.frames.length > 0 ? [t("ms.mm.frameCount", { count: doc.frames.length })] : []),
+    ...(imageNodeCount > 0 ? [t("ms.mm.imageCount", { count: imageNodeCount })] : []),
+    ...(attachedRefCount > 0 ? [t("ms.mm.refCount", { count: attachedRefCount })] : []),
   ];
 
   return (

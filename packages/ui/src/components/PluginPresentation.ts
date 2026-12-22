@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   BUILTIN_CALENDAR_PLUGIN_ID,
   BUILTIN_MAIL_PLUGIN_ID,
@@ -31,7 +32,7 @@ export function buildInstalledPluginGroups(
   const groups: InstalledPluginGroup[] = [
     {
       id: "common",
-      label: "通用插件",
+      label: t("pc.group.common"),
       kind: "common",
       entries: commonEntries,
       needsActionCount: countNeedsAction(commonEntries),
@@ -58,7 +59,7 @@ export function buildInstalledPluginGroups(
 }
 
 export function getInstalledGroupLabel(groupId: string, providers: readonly ProviderInfo[]): string {
-  if (groupId === "common") return "通用插件";
+  if (groupId === "common") return t("pc.group.common");
   const matched = providers.find((p) => p.id === groupId);
   if (matched) return matched.label;
   if (groupId === "antigravity") return "Antigravity";
@@ -109,43 +110,50 @@ export function readArgs(text: string): string[] {
   if (!text.trim()) return [];
   const args: unknown = JSON.parse(text);
   if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string"))
-    throw new Error('参数请填写 JSON 字符串数组，例如 ["--port", "8080"]');
+    throw new Error(t("pc.error.argsJsonArray"));
   return args;
 }
 
-const OPEN_CATEGORY_ORDER = [
-  "知识与文档",
-  "开发与代码",
-  "协作与办公",
-  "数据与数据库",
-  "搜索与联网",
-  "云服务与运维",
-  "设计与媒体",
-  "其他工具",
-];
+const OPEN_CATEGORY_KEYS = [
+  "pc.cat.knowledge",
+  "pc.cat.dev",
+  "pc.cat.collab",
+  "pc.cat.data",
+  "pc.cat.search",
+  "pc.cat.cloud",
+  "pc.cat.design",
+  "pc.cat.other",
+] as const;
 
 export function categorySortIndex(cat: string): number {
-  const idx = OPEN_CATEGORY_ORDER.indexOf(cat);
-  return idx >= 0 ? idx : OPEN_CATEGORY_ORDER.length;
+  const idx = OPEN_CATEGORY_KEYS.findIndex(
+    (key) => cat === t(key) || cat === t(key, undefined, "zh-CN") || cat === t(key, undefined, "en-US")
+  );
+  return idx >= 0 ? idx : OPEN_CATEGORY_KEYS.length;
 }
 
 export function normalizeUnifiedCategory(rawCat: string): string {
   const cat = (rawCat || "").trim();
-  if (OPEN_CATEGORY_ORDER.includes(cat)) return cat;
+  const matchedKey = OPEN_CATEGORY_KEYS.find(
+    (key) => cat === t(key) || cat === t(key, undefined, "zh-CN") || cat === t(key, undefined, "en-US")
+  );
+  if (matchedKey) return t(matchedKey);
   const low = cat.toLowerCase();
-  if (/cloud|infra|devops|security|monitor|运维|安全|云服务/.test(low)) return "云服务与运维";
-  if (/design|creativ|media|image|video|audio|visual|设计|影音|媒体|创意/.test(low)) return "设计与媒体";
-  if (/doc|wiki|knowledge|note|research|education|writing|文档|知识|笔记|研究/.test(low)) return "知识与文档";
-  if (/dev|code|coding|engineer|git|terminal|build|test|开发|代码|编程/.test(low)) return "开发与代码";
+  if (/cloud|infra|devops|security|monitor|运维|安全|云服务/.test(low)) return t("pc.cat.cloud");
+  if (/design|creativ|media|image|video|audio|visual|设计|影音|媒体|创意/.test(low))
+    return t("pc.cat.design");
+  if (/doc|wiki|knowledge|note|research|education|writing|文档|知识|笔记|研究/.test(low))
+    return t("pc.cat.knowledge");
+  if (/dev|code|coding|engineer|git|terminal|build|test|开发|代码|编程/.test(low)) return t("pc.cat.dev");
   if (
     /productiv|comm|collab|office|mail|calendar|crm|sales|support|business|market|办公|工作效率|协作/.test(
       low
     )
   )
-    return "协作与办公";
-  if (/data|analytic|sql|finance|payment|数据|分析|金融/.test(low)) return "数据与数据库";
-  if (/search|web|news|travel|map|搜索|联网|地理/.test(low)) return "搜索与联网";
-  return "其他工具";
+    return t("pc.cat.collab");
+  if (/data|analytic|sql|finance|payment|数据|分析|金融/.test(low)) return t("pc.cat.data");
+  if (/search|web|news|travel|map|搜索|联网|地理/.test(low)) return t("pc.cat.search");
+  return t("pc.cat.other");
 }
 
 export function buildInstalledPluginEntries(params: {
@@ -180,18 +188,23 @@ export function buildInstalledPluginEntries(params: {
       shortDescription: matchedMarket?.shortDescription ?? p.description,
       longDescription: matchedMarket?.longDescription ?? p.description,
       version: matchedMarket?.version ?? p.version,
-      developer: matchedMarket?.developer ?? (p.bundled ? "Veloom" : "本地导入"),
+      developer: matchedMarket?.developer ?? (p.bundled ? "Veloom" : t("pc.source.localImport")),
       category:
         matchedMarket?.category ??
-        (p.category === "memory" ? "脉络记忆" : p.category === "connector" ? "连接器" : "扩展插件"),
-      sourceName: matchedMarket?.sourceName ?? (p.bundled ? "Veloom 内置" : "本地插件"),
+        (p.category === "memory"
+          ? t("pc.cat.memory")
+          : p.category === "connector"
+            ? t("pc.cat.connector")
+            : t("pc.cat.extension")),
+      sourceName:
+        matchedMarket?.sourceName ?? (p.bundled ? t("pc.source.veloomBuiltin") : t("pc.source.localPlugin")),
       sourceKind: "veloom",
       engineScope: p.engineScope ?? "all",
       capabilities: p.capabilities?.length ? p.capabilities : ["skill"],
       capabilityLabels: matchedMarket?.capabilityLabels ?? [
         ...(p.skillsCount > 0 ? ["Skill"] : []),
         ...(p.mcpServersCount > 0 ? ["MCP"] : []),
-        ...(p.cli ? ["本机 CLI"] : []),
+        ...(p.cli ? [t("pc.cap.localCli")] : []),
       ],
       enabled: p.enabled,
       authState: defaultAuthState,
@@ -233,12 +246,15 @@ export function buildInstalledPluginEntries(params: {
       displayName: matchedMeta?.displayName ?? srv.name,
       shortDescription:
         matchedMeta?.shortDescription ??
-        (srv.transport === "http" ? `Remote MCP · ${srv.url}` : `本地 MCP · ${srv.command}`),
+        (srv.transport === "http"
+          ? t("pc.mcp.remoteDesc", { url: srv.url ?? "" })
+          : t("pc.mcp.localDesc", { command: srv.command ?? "" })),
       longDescription: matchedMeta?.longDescription,
       version: matchedMeta?.version,
       developer: matchedMeta?.developer ?? "MCP Server",
-      category: matchedMeta?.category ?? (srv.transport === "http" ? "Remote MCP" : "本地 MCP"),
-      sourceName: matchedMeta?.sourceName ?? "本机配置",
+      category:
+        matchedMeta?.category ?? (srv.transport === "http" ? "Remote MCP" : t("pc.mcp.localCategory")),
+      sourceName: matchedMeta?.sourceName ?? t("pc.source.localConfig"),
       sourceKind: "mcp",
       engineScope: "all",
       capabilities: ["mcp"],

@@ -1,6 +1,8 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
 import { Calendar, Check, Clock, Trash2, X } from "lucide-react";
 import type { LoomActionItem } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import {
   computeDuePresetDate,
   computeSnoozeUntilIso,
@@ -13,10 +15,18 @@ import {
 export type TodoSortMode = "default" | "due" | "updated" | "ai";
 
 export const TODO_SORT_LABELS: Record<TodoSortMode, string> = {
-  default: "默认排序",
-  due: "截止时间优先",
-  updated: "最近更新",
-  ai: "AI 建议优先",
+  get default() {
+    return translate("lt.controls.sortDefault");
+  },
+  get due() {
+    return translate("lt.controls.sortDue");
+  },
+  get updated() {
+    return translate("lt.common.recentlyUpdated");
+  },
+  get ai() {
+    return translate("lt.controls.sortAi");
+  },
 };
 
 export function sortTodoActions(actions: LoomActionItem[], sortMode: TodoSortMode): LoomActionItem[] {
@@ -54,22 +64,27 @@ export function todoScheduleItems(
     onSetDueDate(time ? resolveEditedTodoDueAt(item.dueAt, date, time) : date + "T23:59:59");
   };
   const items: FileMenuItem[] = [
-    { label: "今天截止", icon: <Calendar size={14} />, run: () => due("today") },
-    { label: "明天截止", icon: <Calendar size={14} />, run: () => due("tomorrow") },
+    { label: translate("lt.controls.dueToday"), icon: <Calendar size={14} />, run: () => due("today") },
+    { label: translate("lt.controls.dueTomorrow"), icon: <Calendar size={14} />, run: () => due("tomorrow") },
   ];
   const now = new Date(nowMs);
   const day = now.getDay();
   if (day !== 4 && day !== 5)
     items.push({
-      label: day === 0 || day === 6 ? "下周五截止" : "本周五截止",
+      label: translate(day === 0 || day === 6 ? "lt.controls.dueNextFriday" : "lt.controls.dueThisFriday"),
       icon: <Calendar size={14} />,
       run: () => due("friday"),
     });
-  if (item.dueAt) items.push({ label: "清除截止时间", icon: <X size={14} />, run: () => onSetDueDate(null) });
+  if (item.dueAt)
+    items.push({
+      label: translate("lt.controls.clearDue"),
+      icon: <X size={14} />,
+      run: () => onSetDueDate(null),
+    });
   items.push(null);
   if (isActionSnoozed(item, nowMs))
     items.push({
-      label: "恢复到待处理",
+      label: translate("lt.controls.restoreOpen"),
       icon: <Clock size={14} />,
       run: () => onSnooze(null),
     });
@@ -77,19 +92,19 @@ export function todoScheduleItems(
     const evening = new Date(nowMs);
     evening.setHours(18, 0, 0, 0);
     items.push({
-      label: "延后到今天 18:00",
+      label: translate("lt.controls.snoozeTodayEvening"),
       icon: <Clock size={14} />,
       run: () => onSnooze(evening.toISOString()),
     });
   }
   items.push({
-    label: "延后到明天 09:00",
+    label: translate("lt.controls.snoozeTomorrowMorning"),
     icon: <Clock size={14} />,
     run: () => onSnooze(computeSnoozeUntilIso("tomorrow_morning")),
   });
   if (day !== 0)
     items.push({
-      label: "延后到下周一 09:00",
+      label: translate("lt.controls.snoozeNextMonday"),
       icon: <Clock size={14} />,
       run: () => onSnooze(computeSnoozeUntilIso("next_week")),
     });
@@ -119,16 +134,21 @@ export function TodoBatchBar({
   onBatchDelete,
   onExit,
 }: TodoBatchBarProps) {
+  const { t } = useT();
   return (
-    <div className="vl-catalog-toolbar vl-todo-batch-actions" role="toolbar" aria-label="批量管理待办">
-      <span className="vl-capsule-count">已选 {selectedCount} 项</span>
+    <div
+      className="vl-catalog-toolbar vl-todo-batch-actions"
+      role="toolbar"
+      aria-label={t("lt.common.batchManage")}
+    >
+      <span className="vl-capsule-count">{t("lt.controls.selectedCount", { count: selectedCount })}</span>
       <button
         type="button"
         className="vl-capsule-pill vl-capsule-neutral"
         disabled={busy}
         onClick={onToggleSelectAll}
       >
-        {allSelected ? "取消全选" : "全选"}
+        {allSelected ? t("lt.controls.deselectAll") : t("lt.controls.selectAll")}
       </button>
       {canComplete && (
         <>
@@ -139,7 +159,7 @@ export function TodoBatchBar({
             onClick={onBatchComplete}
           >
             <Check size={14} />
-            <span>批量完成</span>
+            <span>{t("lt.controls.batchComplete")}</span>
           </button>
           <button
             type="button"
@@ -148,7 +168,7 @@ export function TodoBatchBar({
             onClick={onBatchSnoozeTomorrow}
           >
             <Clock size={14} />
-            <span>延后到明天</span>
+            <span>{t("lt.controls.snoozeTomorrow")}</span>
           </button>
         </>
       )}
@@ -159,10 +179,10 @@ export function TodoBatchBar({
         onClick={onBatchDelete}
       >
         <Trash2 size={14} />
-        <span>批量删除</span>
+        <span>{t("lt.controls.batchDelete")}</span>
       </button>
       <button type="button" className="vl-capsule-pill vl-capsule-neutral" disabled={busy} onClick={onExit}>
-        退出选择
+        {t("lt.controls.exitSelect")}
       </button>
     </div>
   );

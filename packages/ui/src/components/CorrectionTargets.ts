@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import type { CoreDocument, CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type { LoomActionItem, PromptAttachment } from "../../../shared/src/Types.js";
 import type { QuickSourceItem } from "../app/AppTypes.js";
@@ -129,7 +130,7 @@ export function correctionTargets(
       )
         return;
     }
-    const name = pin ? "第" + pin.position + "项 · " + doc.title : doc.title;
+    const name = pin ? t("ah.drafts.briefItemName", { position: pin.position, name: doc.title }) : doc.title;
     if (name === item.name) add("chat", referenceKey(item), doc, name);
   }
   files.forEach(include);

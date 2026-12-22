@@ -32,10 +32,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.notifications.chatBg", { name })}</div>
-              <p>
-                Veloom 在后台时，通知你查看已完成的回复。关闭后也会停止 {name}
-                的桌面提醒，包括已允许突破勿扰的提醒。
-              </p>
+              <p>{t("sc.notif.chatBgDesc", { name })}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -52,7 +49,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.notifications.schedule")}</div>
-              <p>后台 Cron 定时任务执行成功或出错时立即推送结果摘要</p>
+              <p>{t("sc.notif.scheduleDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -69,7 +66,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.notifications.permissionBg")}</div>
-              <p>窗口未聚焦期间若 AI 触发写入、外发或命令确认卡片，第一时间提醒审批</p>
+              <p>{t("sc.notif.permissionBgDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -86,7 +83,7 @@ export function SettingsNotificationsSection({
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.notifications.todoDue")}</div>
-              <p>仅提醒手动创建且将在 2 小时内到期的未完成待办，每项每天最多一次</p>
+              <p>{t("sc.notif.todoDueDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
@@ -105,27 +102,25 @@ export function SettingsNotificationsSection({
       <section className="vl-settings-section">
         <header>
           <h3>{t("settings.notifications.quietGroup")}</h3>
-          <p className="vl-settings-section-note">
-            勿扰时段内暂停普通桌面提醒。{name} 仍可在原预算内工作，重大风险提醒需在 {name} 设置中单独授权。
-          </p>
+          <p className="vl-settings-section-note">{t("sc.notif.quietNote", { name })}</p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
               <div className="vl-setting-label">{t("settings.notifications.quietEnable")}</div>
-              <p>支持跨午夜时段（如 22:00 至次日 08:30）</p>
+              <p>{t("sc.notif.quietEnableDesc")}</p>
             </div>
             <div className="vl-settings-inline-actions">
               {preferences.quietHours?.enabled && (
                 <div className="vl-time-range">
                   <TimePickerPopover
-                    ariaLabel="勿扰开始时间"
+                    ariaLabel={t("sc.notif.quietStartAria")}
                     value={preferences.quietHours?.start ?? "22:00"}
                     onChange={(next) => void onUpdatePreferences({ quietHours: { start: next } })}
                   />
                   <span>{t("settings.notifications.quietTo")}</span>
                   <TimePickerPopover
-                    ariaLabel="勿扰结束时间"
+                    ariaLabel={t("sc.notif.quietEndAria")}
                     value={preferences.quietHours?.end ?? "08:30"}
                     onChange={(next) => void onUpdatePreferences({ quietHours: { end: next } })}
                   />
@@ -146,9 +141,7 @@ export function SettingsNotificationsSection({
             <div className="vl-settings-row">
               <div>
                 <div className="vl-setting-label">{t("settings.notifications.loomiCadence", { name })}</div>
-                <p>
-                  及时提醒、每日汇总时间与 {name} 桌面提醒已在「{name}」页面集中管理
-                </p>
+                <p>{t("sc.notif.loomiCadenceDesc", { name })}</p>
               </div>
               <button type="button" className="vl-modal-text-btn" onClick={onOpenLoomi}>
                 <span>{t("settings.notifications.openLoomi", { name })}</span>

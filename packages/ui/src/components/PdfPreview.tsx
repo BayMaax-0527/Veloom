@@ -19,6 +19,8 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PdfRegionRect } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { PdfAnchorSelectionBar, PdfSearchBar } from "./PdfPreviewBars.js";
+import { t as translate } from "@veloom/shared/I18n.js";
+import { useT } from "../app/UseLocale.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -164,13 +166,15 @@ export function PdfPreview({
   location,
   compact = false,
   onBack,
-  backLabel = "返回文件列表",
+  backLabel,
   fileActions,
   extraMenuActions,
   onAnchorChange,
   onAskAi,
   onAskHere,
 }: Props) {
+  const { t } = useT();
+  const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
@@ -226,7 +230,7 @@ export function PdfPreview({
       const bytes = base64ToUint8Array(pdfBase64);
       loadingTask = pdfjsLib.getDocument({ data: bytes });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PDF 数据解码失败");
+      setError(err instanceof Error ? err.message : translate("sf.pdf.decodeFailed"));
       setLoading(false);
       return;
     }
@@ -243,7 +247,7 @@ export function PdfPreview({
       .catch((err) => {
         if (!cancelled) {
           setPdfDoc(null);
-          setError(err instanceof Error ? err.message : "PDF 加载失败");
+          setError(err instanceof Error ? err.message : translate("sf.pdf.loadFailed"));
         }
       })
       .finally(() => {
@@ -333,7 +337,7 @@ export function PdfPreview({
         if (renderTaskRef.current === task) renderTaskRef.current = null;
       } catch (err) {
         if (!cancelled && !(err instanceof Error && err.name === "RenderingCancelledException")) {
-          setError(err instanceof Error ? err.message : "渲染页面失败");
+          setError(err instanceof Error ? err.message : translate("sf.pdf.renderPageFailed"));
         }
       }
     })();
@@ -602,14 +606,18 @@ export function PdfPreview({
         }
       }}
     >
-      <header className="editor-header office-single-header" role="toolbar" aria-label="PDF 工具栏">
+      <header
+        className="editor-header office-single-header"
+        role="toolbar"
+        aria-label={t("sf.pdf.toolbarAria")}
+      >
         <div className="editor-header-start">
           {onBack && (
             <button
               type="button"
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={backLabel}
-              aria-label={backLabel}
+              title={resolvedBackLabel}
+              aria-label={resolvedBackLabel}
               onClick={onBack}
             >
               <ArrowLeft size={15} />
@@ -626,21 +634,26 @@ export function PdfPreview({
 
         <div className="editor-header-actions">
           {(() => {
+            const zoomPct = Math.round(zoom * 100);
             const pdfItems: ToolbarActionItem[] = [
               {
                 id: "pdf-pages",
-                label: `翻页 (${pageNumber} / ${numPages || "—"})`,
+                label: t("sf.pdf.pagingLabel", { page: pageNumber, total: numPages || "—" }),
                 icon: <ChevronRight size={14} />,
                 priority: 5,
                 control: (
-                  <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label="PDF 翻页">
+                  <div
+                    className="vl-capsule-view pdf-page-capsule"
+                    role="group"
+                    aria-label={t("sf.pdf.pagingAria")}
+                  >
                     <button
                       type="button"
                       className="vl-capsule-view-btn"
                       disabled={pageNumber <= 1}
                       onClick={() => goPage(pageNumber - 1)}
-                      title="上一页"
-                      aria-label="上一页"
+                      title={t("sf.pdf.prevPage")}
+                      aria-label={t("sf.pdf.prevPage")}
                     >
                       <ChevronLeft size={13} />
                     </button>
@@ -649,8 +662,8 @@ export function PdfPreview({
                         type="text"
                         inputMode="numeric"
                         className="pdf-page-input"
-                        aria-label="跳转到指定页码"
-                        title="输入页码按 Enter 跳转"
+                        aria-label={t("sf.pdf.jumpPageAria")}
+                        title={t("sf.pdf.jumpPageTitle")}
                         value={pageInput}
                         disabled={numPages <= 0}
                         onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
@@ -673,8 +686,8 @@ export function PdfPreview({
                       className="vl-capsule-view-btn"
                       disabled={pageNumber >= numPages}
                       onClick={() => goPage(pageNumber + 1)}
-                      title="下一页"
-                      aria-label="下一页"
+                      title={t("sf.pdf.nextPage")}
+                      aria-label={t("sf.pdf.nextPage")}
                     >
                       <ChevronRight size={13} />
                     </button>
@@ -683,14 +696,14 @@ export function PdfPreview({
                 submenu: [
                   {
                     id: "pdf-prev",
-                    label: "上一页",
+                    label: t("sf.pdf.prevPage"),
                     icon: <ChevronLeft size={14} />,
                     disabled: pageNumber <= 1,
                     onSelect: () => goPage(pageNumber - 1),
                   },
                   {
                     id: "pdf-next",
-                    label: "下一页",
+                    label: t("sf.pdf.nextPage"),
                     icon: <ChevronRight size={14} />,
                     disabled: pageNumber >= numPages,
                     onSelect: () => goPage(pageNumber + 1),
@@ -699,27 +712,31 @@ export function PdfPreview({
               },
               {
                 id: "pdf-zoom",
-                label: `缩放 (${Math.round(zoom * 100)}%)`,
+                label: t("sf.common.zoomPct", { pct: zoomPct }),
                 icon: <ZoomIn size={14} />,
                 priority: 30,
                 control: (
-                  <div className="vl-capsule-view pdf-zoom-capsule" role="group" aria-label="PDF 缩放">
+                  <div
+                    className="vl-capsule-view pdf-zoom-capsule"
+                    role="group"
+                    aria-label={t("sf.pdf.zoomAria")}
+                  >
                     <button
                       type="button"
                       className="vl-capsule-view-btn"
                       onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                      title="缩小"
-                      aria-label="缩小"
+                      title={t("sf.common.zoomOut")}
+                      aria-label={t("sf.common.zoomOut")}
                     >
                       <ZoomOut size={13} />
                     </button>
-                    <span className="dp-zoom-label">{Math.round(zoom * 100)}%</span>
+                    <span className="dp-zoom-label">{zoomPct}%</span>
                     <button
                       type="button"
                       className="vl-capsule-view-btn"
                       onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                      title="放大"
-                      aria-label="放大"
+                      title={t("sf.common.zoomIn")}
+                      aria-label={t("sf.common.zoomIn")}
                     >
                       <ZoomIn size={13} />
                     </button>
@@ -728,31 +745,31 @@ export function PdfPreview({
                 submenu: [
                   {
                     id: "pdf-zoom-in",
-                    label: `放大 (${Math.round(zoom * 100)}%)`,
+                    label: t("sf.common.zoomInPct", { pct: zoomPct }),
                     icon: <ZoomIn size={14} />,
                     onSelect: () => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2)))),
                   },
                   {
                     id: "pdf-zoom-out",
-                    label: "缩小",
+                    label: t("sf.common.zoomOut"),
                     icon: <ZoomOut size={14} />,
                     onSelect: () => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
                   },
                   {
                     id: "pdf-zoom-reset",
-                    label: "重置为 100%",
+                    label: t("sf.common.zoomReset"),
                     onSelect: () => setZoom(1),
                   },
                 ],
               },
               {
                 id: "pdf-search",
-                label: "页内全文搜索",
-                title: "页内全文搜索 (⌘F)",
+                label: t("sf.pdf.searchLabel"),
+                title: t("sf.pdf.searchTitle"),
                 icon: <Search size={13} />,
                 priority: 20,
                 active: searchOpen,
-                activeHint: "页内搜索已打开",
+                activeHint: t("sf.pdf.searchOpenHint"),
                 onSelect: () => {
                   if (searchOpen) setSearchOpen(false);
                   else openSearchBar();
@@ -763,7 +780,7 @@ export function PdfPreview({
                 ? [
                     {
                       id: "ask-here",
-                      label: "在此询问",
+                      label: t("sf.common.askHere"),
                       icon: <Sparkles size={14} />,
                       display: "pill" as const,
                       priority: 10,
@@ -773,7 +790,7 @@ export function PdfPreview({
                 : []),
               {
                 id: "anchor-full-page",
-                label: "锚定整页发给 AI",
+                label: t("sf.pdf.anchorFullPage"),
                 icon: <FileCheck2 size={14} />,
                 menuOnly: true,
                 onSelect: () => void handleAnchorFullPage(),
@@ -783,7 +800,7 @@ export function PdfPreview({
             return (
               <ResponsiveToolbarActions
                 items={pdfItems}
-                menuLabel="更多 PDF 操作"
+                menuLabel={t("sf.pdf.moreActions")}
                 extraMenuChildren={
                   extraMenuActions || fileActions ? (
                     <>
@@ -818,7 +835,7 @@ export function PdfPreview({
         {loading ? (
           <div className="tl-waiting" style={{ margin: "32px auto" }}>
             <Loader2 size={14} className="spin" />
-            <span>正在渲染 PDF…</span>
+            <span>{t("sf.pdf.rendering")}</span>
           </div>
         ) : error ? (
           <div className="error-banner" style={{ margin: 16 }}>
@@ -867,10 +884,15 @@ export function PdfPreview({
         <span className="vl-viewer-statusbar-left">
           <FileText size={12} />
           <span>
-            {docKindLabel} · 第 {pageNumber} / {numPages || "—"} 页 · {Math.round(zoom * 100)}%
+            {t("sf.pdf.statusBar", {
+              kind: docKindLabel,
+              page: pageNumber,
+              total: numPages || "—",
+              zoom: Math.round(zoom * 100),
+            })}
           </span>
         </span>
-        <span className="vl-viewer-statusbar-right">只读预览</span>
+        <span className="vl-viewer-statusbar-right">{t("sf.common.readOnlyPreview")}</span>
       </footer>
     </div>
   );

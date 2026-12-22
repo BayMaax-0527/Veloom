@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   SpeechInstallProgress,
@@ -542,9 +543,7 @@ export function useSpeechRecorder({
       ) {
         startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
-        reportError(
-          "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与引擎」配置有效密钥，或改用本地离线语音。"
-        );
+        reportError(t("cc.speech.noCloudProfile"));
         return;
       }
 
@@ -556,7 +555,7 @@ export function useSpeechRecorder({
       if (!perm.granted) {
         startingScopeKeyRef.current = undefined;
         setPhaseSafe("idle");
-        reportError("未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。");
+        reportError(t("cc.speech.noMicPermission"));
         return;
       }
 
@@ -573,7 +572,7 @@ export function useSpeechRecorder({
           void refreshStatus();
           return;
         }
-        reportError(res.error || "启动语音识别失败");
+        reportError(res.error || t("cc.speech.startRecognitionFailed"));
         return;
       }
 
@@ -596,11 +595,11 @@ export function useSpeechRecorder({
         setPhaseSafe("idle");
         const name = err instanceof DOMException ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-          reportError("未获得麦克风访问权限，请检查系统隐私设置。");
+          reportError(t("cc.speech.micAccessDenied"));
         } else if (name === "NotFoundError") {
-          reportError("未检测到可用的麦克风设备。");
+          reportError(t("cc.speech.micNotFound"));
         } else {
-          reportError(err instanceof Error ? err.message : "无法打开麦克风");
+          reportError(err instanceof Error ? err.message : t("cc.speech.micOpenFailed"));
         }
         return;
       }
@@ -686,7 +685,9 @@ export function useSpeechRecorder({
       lastVoiceActivityAtRef.current = startedAt;
       setNeedsInstallPrompt(false);
       setElapsedSec(0);
-      setStatusMessage(res.engine === "cloud_api" ? "云端录音中…" : "离线实时转写中…");
+      setStatusMessage(
+        res.engine === "cloud_api" ? t("cc.speech.cloudRecording") : t("cc.speech.localTranscribing")
+      );
       setPhaseSafe("recording");
       startWaveformLoop(analyser);
       requestAnimationFrame(() => textareaRef?.current?.focus());
@@ -712,7 +713,7 @@ export function useSpeechRecorder({
         if (mountedRef.current) {
           setPhaseSafe("idle");
           if (!wasStale) {
-            reportError(err instanceof Error ? err.message : "启动语音输入失败");
+            reportError(err instanceof Error ? err.message : t("cc.speech.startInputFailed"));
           }
         }
       }
@@ -736,7 +737,7 @@ export function useSpeechRecorder({
     if (!sessionId || phaseRef.current !== "recording") return;
     lastVoiceActivityAtRef.current = 0;
     setPhaseSafe("finalizing");
-    setStatusMessage("正在整理转写结果…");
+    setStatusMessage(t("cc.speech.finalizing"));
     flushPcmBuffer(sessionId, true);
     teardownAudio();
 
@@ -750,7 +751,7 @@ export function useSpeechRecorder({
       }
     } catch (err) {
       if (!mountedRef.current || sessionIdRef.current !== sessionId) return;
-      reportError(err instanceof Error ? err.message : "语音转写失败");
+      reportError(err instanceof Error ? err.message : t("cc.speech.transcribeFailed"));
     } finally {
       if (mountedRef.current && sessionIdRef.current === sessionId) {
         const stillInOwnerScope = !anchor?.ownerScopeKey || anchor.ownerScopeKey === scopeKeyRef.current;
@@ -821,7 +822,7 @@ export function useSpeechRecorder({
       scopeKey !== undefined &&
       scopeKey !== anchor.ownerScopeKey
     ) {
-      onNoticeRef.current?.("已切换对话，刚才的语音已收尾并保留在原对话草稿中");
+      onNoticeRef.current?.(t("cc.speech.switchedDraftNotice"));
       void stopRef.current();
     }
   }, [scopeKey, setPhaseSafe]);

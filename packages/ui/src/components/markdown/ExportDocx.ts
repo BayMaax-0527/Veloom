@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import {
   AlignmentType,
   BorderStyle,
@@ -161,22 +162,25 @@ function astInlineToDocx(
         const img = node as MdastImage;
         const decoded = decodeDataUrlImage(img.url);
         if (!decoded) {
-          return img.alt ? [new TextRun({ ...style, text: `[图片: ${img.alt}]` })] : [];
+          return img.alt
+            ? [new TextRun({ ...style, text: t("mr.export.imageAltFallback", { alt: img.alt }) })]
+            : [];
         }
         const sized = parseDocumentImageSize(img.title);
         const width = Math.min(sized?.width || 480, 580);
         const height = sized
           ? Math.max(1, Math.round((sized.height * width) / sized.width))
           : Math.round(width * 0.62);
+        const fallbackAlt = img.alt || t("mr.export.image");
         return [
           new ImageRun({
             type: decoded.type,
             data: decoded.bytes,
             transformation: { width, height },
             altText: {
-              title: img.alt || "图片",
-              description: img.alt || "图片",
-              name: img.alt || "图片",
+              title: fallbackAlt,
+              description: fallbackAlt,
+              name: fallbackAlt,
             },
           }),
         ];
@@ -388,8 +392,9 @@ function astBlocksToDocx(
 export async function renderMarkdownDocxBase64(title: string, markdown: string): Promise<string> {
   const root = parseRichMarkdownAst(markdown);
   const blocks = astBlocksToDocx(root.children as Nodes[]);
+  const docTitle = title || t("mr.doc.untitled");
   const doc = new Document({
-    title: title || "未命名文档",
+    title: docTitle,
     creator: "Veloom",
     styles: {
       default: {
@@ -408,7 +413,7 @@ export async function renderMarkdownDocxBase64(title: string, markdown: string):
         children: [
           new Paragraph({
             heading: HeadingLevel.TITLE,
-            children: [new TextRun({ font: DOCX_FONT, language: DOCX_LANG, text: title || "未命名文档" })],
+            children: [new TextRun({ font: DOCX_FONT, language: DOCX_LANG, text: docTitle })],
           }),
           ...blocks,
         ],

@@ -1,4 +1,6 @@
+import { t as translate } from "@veloom/shared/I18n.js";
 import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { useT } from "../app/UseLocale.js";
 import { spaceSelection } from "./SpaceSelection.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
@@ -99,6 +101,7 @@ export function SpaceView({
   onOpenInlineAiReply,
   onOpenFullChat,
 }: Props) {
+  const { t } = useT();
   const [currentDir, setCurrentDir] = useState<string | null>(project?.path ?? null);
   const [dirEntries, setDirEntries] = useState<FileEntry[]>([]);
   const [allProjectFiles, setAllProjectFiles] = useState<FileEntry[]>([]);
@@ -152,7 +155,15 @@ export function SpaceView({
         setModalError(null);
         return;
       }
-      if (msg.includes("失败") || msg.includes("冲突") || msg.includes("错误")) {
+      const lower = msg.toLowerCase();
+      const isError =
+        lower.includes("failed") ||
+        lower.includes("conflict") ||
+        lower.includes("error") ||
+        msg.includes(translate("sf.space.errWordFailed", undefined, "zh-CN")) ||
+        msg.includes(translate("sf.space.errWordConflict", undefined, "zh-CN")) ||
+        msg.includes(translate("sf.space.errWordError", undefined, "zh-CN"));
+      if (isError) {
         setModalError(msg);
         toast.error(msg);
       } else {
@@ -240,9 +251,9 @@ export function SpaceView({
     async (target?: string): Promise<boolean> => {
       if (openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         const discard = await confirmAction({
-          title: "当前文件自动保存失败",
-          description: "是否放弃未保存修改并返回文件列表？",
-          confirmLabel: "放弃并离开",
+          title: translate("sf.space.autoSaveFailedTitle"),
+          description: translate("sf.space.discardAndLeaveDesc"),
+          confirmLabel: translate("sf.space.discardAndLeave"),
           tone: "danger",
         });
         if (!discard) return false;
@@ -381,9 +392,9 @@ export function SpaceView({
       if (openFile?.path === entry.path && reason === "open") return true;
       if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         const discard = await confirmAction({
-          title: "当前文件自动保存失败",
-          description: "是否放弃未保存修改并打开所选文件？",
-          confirmLabel: "放弃并切换",
+          title: translate("sf.space.autoSaveFailedTitle"),
+          description: translate("sf.space.discardAndSwitchDesc"),
+          confirmLabel: translate("sf.space.discardAndSwitch"),
           tone: "danger",
         });
         if (!discard) return false;
@@ -399,7 +410,7 @@ export function SpaceView({
           .catch(() => null);
         const expected = visitedFiles.current.get(entry.path);
         if (!identity || (requireOriginal && expected && identity !== expected)) {
-          throw new Error(`「${entry.name}」已移动、被替换或无法读取，请在文件列表中重新选择。`);
+          throw new Error(translate("sf.space.fileUnavailable", { name: entry.name }));
         }
         const kind = classifyFileEntry(entry);
         const isChart = isChartFileName(entry.name);
@@ -451,7 +462,11 @@ export function SpaceView({
         return true;
       } catch (error) {
         if (sequence === readSequence.current) {
-          setStatusMessage(`读取失败：${error instanceof Error ? error.message : String(error)}`);
+          setStatusMessage(
+            translate("sf.space.readFailed", {
+              message: error instanceof Error ? error.message : String(error),
+            })
+          );
         }
         return false;
       }
@@ -529,7 +544,7 @@ export function SpaceView({
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;
     void openEntry(openFile, initialEditorMode, "watch", true).then((loaded) => {
-      if (loaded) toast.info("已同步外部文件更新");
+      if (loaded) toast.info(translate("sf.space.syncedExternal"));
     });
   }, [fileChangedSignal?.seq]);
 
@@ -684,15 +699,12 @@ export function SpaceView({
       <div className="ext-page">
         <div className="ext-container">
           <div className="empty-state" style={{ marginTop: 64 }}>
-            <span className="empty-badge">空间</span>
-            <h2>先打开一个本地项目文件夹</h2>
-            <p>
-              空间直接映射你的本地项目目录，可随时新建、预览、编辑与管理 Markdown
-              文档、思维导图、表格和各类文件。
-            </p>
+            <span className="empty-badge">{t("sf.space.badge")}</span>
+            <h2>{t("sf.space.emptyTitle")}</h2>
+            <p>{t("sf.space.emptyDesc")}</p>
             <button type="button" className="btn-primary" onClick={onPickProject}>
               <FolderOpen size={14} />
-              选择本地项目文件夹
+              {t("sf.space.pickFolder")}
             </button>
           </div>
         </div>

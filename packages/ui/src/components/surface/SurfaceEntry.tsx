@@ -1,5 +1,6 @@
 import { Code2, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense } from "react";
+import { useT } from "../../app/UseLocale.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import type { SurfaceBridge } from "./SurfaceSession.js";
 import styles from "./Surface.module.css";
@@ -25,17 +26,22 @@ export function SurfaceEntry({
   active?: boolean;
   embedded?: boolean;
 }) {
+  const { t } = useT();
   const isUi = kind === "veloom-ui";
   const lineCount = pending && code ? code.split("\n").length : 0;
   const progressText =
-    pending && code ? (lineCount > 1 ? `已接收 ${lineCount} 行` : `已接收 ${code.length} 字符`) : "";
+    pending && code
+      ? lineCount > 1
+        ? t("ms.surface.receivedLines", { count: lineCount })
+        : t("ms.surface.receivedChars", { count: code.length })
+      : "";
   const loadingLabel = pending
     ? isUi
-      ? "正在生成交互面板…"
-      : "正在准备离线应用…"
+      ? t("ms.surface.generatingPanel")
+      : t("ms.app.preparing")
     : isUi
-      ? "正在加载交互面板…"
-      : "正在加载离线应用…";
+      ? t("ms.surface.loadingPanel")
+      : t("ms.app.loading");
   const loading = (
     <div
       className={styles.panel}
@@ -49,7 +55,7 @@ export function SurfaceEntry({
           {isUi ? <SlidersHorizontal size={15} strokeWidth={1.75} /> : <Code2 size={15} strokeWidth={1.75} />}
         </span>
         <div className={styles.headMain}>
-          <span className={styles.headTitle}>{isUi ? "交互面板" : "离线应用"}</span>
+          <span className={styles.headTitle}>{isUi ? t("ms.surface.panelTitle") : t("ms.app.title")}</span>
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${isUi ? styles.tagAccent : styles.tagPurple}`}>
               <span className={`${styles.statusDot} ${styles.statusDotPulse}`} />
@@ -70,7 +76,7 @@ export function SurfaceEntry({
       loading
     );
   return (
-    <ErrorBoundary variant="inline" resetKey={code} title="无法打开交互内容">
+    <ErrorBoundary variant="inline" resetKey={code} title={t("ms.surface.cannotOpenContent")}>
       <Suspense fallback={loading}>
         {isUi ? (
           <SurfaceCard code={code} bridge={bridge} expand={expand} embedded={embedded} />

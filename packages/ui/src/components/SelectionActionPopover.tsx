@@ -1,6 +1,7 @@
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
 import { AlertCircle, BookmarkPlus, CheckSquare, MoreHorizontal, Quote } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import styles from "./SelectionActionPopover.module.css";
 import { inspectDomSelection, type SelectionInspectResult } from "./SelectionQuoteUtils.js";
 
@@ -23,6 +24,7 @@ export function SelectionActionPopover({
   onQuoteFollowUp,
   onSaveQuote,
 }: SelectionActionPopoverProps) {
+  const { t } = useT();
   const [state, setState] = useState<SelectionInspectResult>({ kind: "none" });
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingTarget, setPendingTarget] = useState<SelectionQuoteSaveTarget | null>(null);
@@ -146,7 +148,7 @@ export function SelectionActionPopover({
       className={styles.popover}
       style={{ top, left }}
       role="toolbar"
-      aria-label="选区操作"
+      aria-label={t("cm.quote.toolbarAria")}
       data-selection-popover="true"
     >
       {state.kind === "unreliable" ? (
@@ -167,7 +169,7 @@ export function SelectionActionPopover({
             }}
           >
             <Quote size={13} aria-hidden="true" />
-            <span>引用追问</span>
+            <span>{t("quote.ask")}</span>
           </button>
 
           {onSaveQuote && (
@@ -175,7 +177,7 @@ export function SelectionActionPopover({
               <button
                 type="button"
                 className={styles.menuTrigger}
-                aria-label="更多选区操作"
+                aria-label={t("cm.quote.moreActionsAria")}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 onMouseDown={(event) => event.preventDefault()}
@@ -188,15 +190,15 @@ export function SelectionActionPopover({
               </button>
 
               {menuOpen && (
-                <div className={styles.menu} role="menu" aria-label="转存选区">
+                <div className={styles.menu} role="menu" aria-label={t("cm.quote.saveMenuAria")}>
                   {state.quotes.length > 1 ? (
-                    <div className={styles.menuHint}>
-                      跨消息选区暂仅支持「引用追问」，转存请选中单条消息片段。
-                    </div>
+                    <div className={styles.menuHint}>{t("cm.quote.crossMsgSaveHint")}</div>
                   ) : pendingTarget ? (
                     <div className={styles.domainConfirm}>
                       <div className={styles.domainTitle}>
-                        {pendingTarget === "todo" ? "记为待办 · 确认归属范围" : "存入 Loomi · 确认归属范围"}
+                        {pendingTarget === "todo"
+                          ? t("cm.quote.confirmTodoDomain")
+                          : t("cm.quote.confirmLoomiDomain")}
                       </div>
                       <div className={styles.domainRow}>
                         <button
@@ -206,7 +208,7 @@ export function SelectionActionPopover({
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => void confirmSave("work")}
                         >
-                          工作
+                          {t("quote.workDomain")}
                         </button>
                         <button
                           type="button"
@@ -215,7 +217,7 @@ export function SelectionActionPopover({
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => void confirmSave("personal")}
                         >
-                          个人
+                          {t("quote.personalDomain")}
                         </button>
                       </div>
                       <button
@@ -225,7 +227,7 @@ export function SelectionActionPopover({
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => setPendingTarget(null)}
                       >
-                        取消
+                        {t("common.cancel")}
                       </button>
                     </div>
                   ) : (
@@ -239,7 +241,7 @@ export function SelectionActionPopover({
                       >
                         <span className={styles.menuItemLabel}>
                           <CheckSquare size={13} aria-hidden="true" />
-                          <span>记为待办</span>
+                          <span>{t("quote.saveTodo")}</span>
                         </span>
                       </button>
                       <button
@@ -251,7 +253,7 @@ export function SelectionActionPopover({
                       >
                         <span className={styles.menuItemLabel}>
                           <BookmarkPlus size={13} aria-hidden="true" />
-                          <span>存入 Loomi</span>
+                          <span>{t("quote.saveLoomi")}</span>
                         </span>
                       </button>
                     </>

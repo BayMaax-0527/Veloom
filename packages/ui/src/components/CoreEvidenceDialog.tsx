@@ -1,28 +1,55 @@
-import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
+import { formatLocaleDateTime, t as translate } from "@veloom/shared/I18n.js";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { CoreDocument, CoreLink, CoreProposal, EvidenceView } from "@veloom/shared/LoomCoreTypes";
 import { ArrowRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 
 export const relationLabel: Record<CoreLink["relation"], string> = {
-  support: "印证",
-  detail: "补充",
-  conflict: "口径不同",
-  revision: "后续变化",
-  correction: "原值纠正",
-  dependency: "依赖",
-  sequence: "不同节点",
+  get support() {
+    return translate("cc.evidence.rel.support");
+  },
+  get detail() {
+    return translate("cc.evidence.rel.detail");
+  },
+  get conflict() {
+    return translate("cc.evidence.rel.conflict");
+  },
+  get revision() {
+    return translate("cc.evidence.rel.revision");
+  },
+  get correction() {
+    return translate("cc.evidence.rel.correction");
+  },
+  get dependency() {
+    return translate("cc.evidence.rel.dependency");
+  },
+  get sequence() {
+    return translate("cc.evidence.rel.sequence");
+  },
 };
 
 export const kindLabel: Record<CoreProposal["kind"], string> = {
-  decision: "需要拍板",
-  draft: "回复草稿",
-  document: "文稿待审",
-  patch: "修改预览",
-  todo: "本人处理",
-  plan: "建议方案",
+  get decision() {
+    return translate("cc.evidence.kind.decision");
+  },
+  get draft() {
+    return translate("cc.evidence.kind.draft");
+  },
+  get document() {
+    return translate("cc.evidence.kind.document");
+  },
+  get patch() {
+    return translate("cc.evidence.kind.patch");
+  },
+  get todo() {
+    return translate("cc.evidence.kind.todo");
+  },
+  get plan() {
+    return translate("cc.evidence.kind.plan");
+  },
 };
 
 export function shortTime(iso: string) {
@@ -34,7 +61,7 @@ export function shortTime(iso: string) {
         minute: "2-digit",
         hour12: false,
       })
-    : "尚未读取";
+    : translate("cc.evidence.notReadYet");
 }
 
 export function CoreEvidenceDialog({
@@ -48,6 +75,7 @@ export function CoreEvidenceDialog({
   close(): void;
   returnFocus?: HTMLElement;
 }) {
+  const { t } = useT();
   const [result, setResult] = useState<{ content: string; start: number; end: number }>();
   const [error, setError] = useState("");
   const mark = useRef<HTMLElement>(null);
@@ -62,7 +90,7 @@ export function CoreEvidenceDialog({
           if (active) setResult(value);
         },
         (e) => {
-          if (active) setError(formatIpcError(e, "原件已变化"));
+          if (active) setError(formatIpcError(e, translate("cc.evidence.originalChanged")));
         }
       );
     return () => {
@@ -90,21 +118,22 @@ export function CoreEvidenceDialog({
           <div className="lc-bar lc-modal-head">
             <Dialog.Title className="vl-dialog-title">{evidence.title}</Dialog.Title>
             <Dialog.Close asChild>
-              <button type="button" aria-label="关闭原件" className="vl-settings-close">
+              <button type="button" aria-label={t("cc.evidence.closeAria")} className="vl-settings-close">
                 <X size={16} />
               </button>
             </Dialog.Close>
           </div>
           <div className="lc-secondary">
             {evidence.actor && evidence.actor + " · "}
-            {shortTime(evidence.when)} · 已读版本 {evidence.version.slice(0, 8)}
+            {shortTime(evidence.when)} ·{" "}
+            {t("cc.evidence.readVersion", { version: evidence.version.slice(0, 8) })}
           </div>
           <small>{evidence.positions.join(" · ")}</small>
           <div className="lc-scroll lc-source">
             {error ? (
               <p role="alert">{error}</p>
             ) : !result ? (
-              "正在定位…"
+              t("cc.evidence.locating")
             ) : (
               <>
                 {result.content.slice(0, result.start)}
@@ -162,6 +191,7 @@ export function EvidenceList({
   open(e: EvidenceView): void;
   library?: boolean;
 }) {
+  const { t } = useT();
   const passages = sharedPassages(doc.evidence);
   const lookup = new Map(doc.evidence.map((f, i) => [f.id, { e: f, i: i + 1 }]));
   const tag = (id: string) => {
@@ -177,10 +207,11 @@ export function EvidenceList({
   return (
     <section className="lc-proof" id="lc-proof">
       <h3>
-        {library ? "文档依据" : "判断依据"}{" "}
+        {library ? t("cc.evidence.headingLibrary") : t("cc.evidence.headingJudgment")}{" "}
         <small>
-          {doc.evidence.length} 条
-          {passages.length !== doc.evidence.length && " · " + passages.length + " 段原文"}
+          {t("cc.evidence.itemCount", { count: doc.evidence.length })}
+          {passages.length !== doc.evidence.length &&
+            t("cc.evidence.passageCountSuffix", { count: passages.length })}
         </small>
       </h3>
       {doc.links.map((l) => (
@@ -199,7 +230,7 @@ export function EvidenceList({
             <span className="lc-count">
               {ids.map((id, i) => (
                 <span key={id} id={i ? "lc-" + id : undefined}>
-                  {i ? "、" : ""}
+                  {i ? t("cc.common.listSep") : ""}
                   {lookup.get(id)?.i}
                 </span>
               ))}

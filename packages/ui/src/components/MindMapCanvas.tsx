@@ -9,6 +9,7 @@ import {
   serializeMindMapToPlaybook,
 } from "../../../shared/src/Mindmap.js";
 import { stripMindMapExt } from "../../../shared/src/AttachmentTypes.js";
+import { useT } from "../app/UseLocale.js";
 import { frameBounds, pathMidpoint } from "./mindmap/Layout.js";
 import { DocumentAiStatusCapsule } from "./DocumentAiStatusCapsule.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -57,7 +58,7 @@ function MindMapInner({
   searchLocation,
   fileActions,
   onBack,
-  backLabel = "返回文件列表",
+  backLabel,
   onSave,
   onDirtyChange,
   onAnchorChange,
@@ -71,6 +72,8 @@ function MindMapInner({
   onOpenInlineAiReply,
   onResolveAiDraft,
 }: MindMapCanvasProps & { parsed: MindMapDocument }) {
+  const { t } = useT();
+  const resolvedBackLabel = backLabel ?? t("cm.sheet.backToFiles");
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [dialog, setDialog] = useState<ModalDialog>(null);
   const [dialogValue, setDialogValue] = useState("");
@@ -81,7 +84,9 @@ function MindMapInner({
   const setNotice = useCallback(
     (msg: string | null) => {
       if (!msg) return;
-      if (msg.includes("失败") || msg.includes("错误") || msg.includes("请选择")) {
+      // i18n-allow-cjk: classify error notices from mindmap hooks
+      const cjkErr = ["失败", "错误", "请选择"].some((w) => msg.includes(w));
+      if (cjkErr || /\b(fail|failed|error|please select)\b/i.test(msg)) {
         toast.error(msg);
       } else {
         toast.show(msg);
@@ -353,7 +358,7 @@ function MindMapInner({
         exporting={exporting}
         fileActions={fileActions}
         onBack={onBack}
-        backLabel={backLabel}
+        backLabel={resolvedBackLabel}
         effectiveAiStatus={ai.effectiveAiStatus}
         onOpenInlineAiReply={onOpenInlineAiReply}
         onBrowseAiChanges={ai.browseAiChanges}
@@ -416,7 +421,7 @@ function MindMapInner({
             setSelected([restored.rootId]);
             setEditMode("edit");
           } catch {
-            setNotice("草稿读取失败，原导图已保留");
+            setNotice(t("cm.mindmap.draftRestoreFailed"));
           }
         }}
         onForgetRecovery={() => recovery.candidate && recovery.forget(recovery.candidate.content)}
@@ -627,13 +632,13 @@ function MindMapInner({
                 className="mm-rewrite-anchor"
               >
                 <InlineAiRewritePopover
-                  label="AI 改写所选节点"
-                  source={`${fileName} · 思维导图`}
-                  scope={`改写范围 · ${ai.inlineRewriteIds.length} 个节点`}
+                  label={t("cm.mindmap.rewriteSelectedNodes")}
+                  source={t("cm.mindmap.sourceLabel", { fileName })}
+                  scope={t("cm.mindmap.rewriteScope", { count: ai.inlineRewriteIds.length })}
                   excerpt={ai.inlineRewriteIds
                     .map((id) => doc.nodes[id]?.label)
                     .filter(Boolean)
-                    .join("、")}
+                    .join(t("cm.common.listSep"))}
                   onSubmit={(instruction) => ai.submitInlineNodeRewrite(ai.inlineRewriteIds!, instruction)}
                   onDismiss={() => ai.setInlineRewriteIds(null)}
                 />
@@ -713,6 +718,7 @@ function MindMapInner({
 }
 
 function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanvasProps) {
+  const { t } = useT();
   useLiveMindMap(filePath, null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -721,7 +727,7 @@ function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanva
     setBusy(true);
     try {
       const copy = await window.veloom.files.duplicateItem(filePath, projectRoot);
-      setMessage("已另存原件副本：" + copy.newPath.split("/").pop());
+      setMessage(t("cm.mindmap.savedCopyNotice", { name: copy.newPath.split("/").pop() ?? "" }));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -735,11 +741,11 @@ function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanva
       <div className="disk-conflict-actions">
         {onBack && (
           <button type="button" className="btn-ghost mm-tool-btn" onClick={onBack}>
-            返回文件列表
+            {t("cm.sheet.backToFiles")}
           </button>
         )}
         <button type="button" className="btn-primary mm-tool-btn" onClick={() => void onReload()}>
-          重新读取
+          {t("cm.doc.reloadFile")}
         </button>
         {projectRoot && (
           <button
@@ -748,7 +754,7 @@ function UnreadableMap({ filePath, projectRoot, onReload, onBack }: MindMapCanva
             disabled={busy}
             onClick={() => void copyOriginal()}
           >
-            另存副本
+            {t("cm.mindmap.saveCopy")}
           </button>
         )}
       </div>

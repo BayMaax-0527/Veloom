@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { findRedactions, redactionPreview, redactionSummary } from "../../../shared/src/LoomRedaction.js";
+import { useT } from "../app/UseLocale.js";
 
 interface Props {
   body: string;
@@ -10,6 +11,7 @@ interface Props {
 
 /** Only the existing editor may save a change. A new body always needs a fresh preview. */
 export function CoreRedaction({ body, disabled, onApply }: Props) {
+  const { t } = useT();
   const preview = useMemo(() => redactionPreview(body), [body]);
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => setOpen(false), [body, disabled]);
@@ -21,7 +23,7 @@ export function CoreRedaction({ body, disabled, onApply }: Props) {
     <>
       <div className="lc-bar lc-redaction-line">
         <span className="lc-warn">
-          <b>请核对外发范围</b> · {positions}
+          <b>{t("lt.common.checkOutboundScope")}</b> · {positions}
         </span>
         <button
           className="vl-modal-pill-btn"
@@ -30,16 +32,16 @@ export function CoreRedaction({ body, disabled, onApply }: Props) {
           aria-expanded={expanded}
           onClick={() => setOpen(!expanded)}
         >
-          {expanded ? "保留原稿" : "预览遮盖建议"}
+          {expanded ? t("lt.redaction.keepOriginal") : t("lt.common.previewRedaction")}
         </button>
       </div>
       {expanded && (
         <div>
-          <div className="lc-diff" aria-label="本地遮盖预览">
+          <div className="lc-diff" aria-label={t("lt.redaction.localPreviewAria")}>
             {masked}
           </div>
           <div className="lc-bar lc-redaction-line">
-            <small>仅遮盖标出的内容，仍需检查其他敏感信息。采用后原稿保留在历史中。</small>
+            <small>{t("lt.redaction.hint")}</small>
             <button
               className="vl-modal-pill-btn"
               type="button"
@@ -49,7 +51,7 @@ export function CoreRedaction({ body, disabled, onApply }: Props) {
                 onApply(masked);
               }}
             >
-              采用遮盖建议
+              {t("lt.common.applyRedaction")}
             </button>
           </div>
         </div>
@@ -71,14 +73,18 @@ export function DisclosureNotice({
   recipient?: string;
   file?: boolean;
 }) {
+  const { t } = useT();
   const positions = useMemo(() => redactionSummary(findRedactions(body)), [body]);
   if (!positions && !risk) return null;
   const note = positions && !risk?.includes(positions) ? positions : "";
+  const [recipientBefore, recipientAfter] = recipient
+    ? t("lt.redaction.confirmRecipient", { recipient: "\u0000" }).split("\u0000")
+    : ["", ""];
   return (
     <div className="lc-alert" role="alert">
       <AlertTriangle size={16} />
       <span>
-        <b>可能含敏感信息，请核对{file ? "文件共享范围" : "外发范围"}</b>
+        <b>{t(file ? "lt.redaction.checkFileShare" : "lt.common.maybeSensitiveCheck")}</b>
         {!!risk && (
           <>
             <br />
@@ -94,7 +100,9 @@ export function DisclosureNotice({
         {recipient && (
           <>
             <br />
-            请确认收件人 <bdi dir="ltr">{recipient}</bdi> 是否需要了解这些内容。
+            {recipientBefore}
+            <bdi dir="ltr">{recipient}</bdi>
+            {recipientAfter}
           </>
         )}
       </span>

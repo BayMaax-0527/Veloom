@@ -1,6 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
 import { ChevronRight } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreDocument, EvidenceView } from "../../../shared/src/LoomCoreTypes.js";
+import { useT } from "../app/UseLocale.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import type { projectLoomStars, StarNode } from "./LoomStarProjection.js";
 
@@ -16,31 +18,61 @@ interface Props {
   choose?(node: StarNode): void;
 }
 
-export const starLabels = {
-  document: "文档",
-  paragraph: "段落",
-  evidence: "原件",
-  matter: "事项",
-  task: "待办",
-  draft: "草稿",
-  plan: "方案",
-  observation: "推断",
-} satisfies Record<StarNode["kind"], string>;
+const STAR_LABEL_KEYS: Record<StarNode["kind"], I18nKey> = {
+  document: "lc.document",
+  paragraph: "lc.star.kind.paragraph",
+  evidence: "lc.original",
+  matter: "lc.matter",
+  task: "nav.todo",
+  draft: "lc.draft",
+  plan: "lc.plan",
+  observation: "lc.star.kind.observation",
+};
+
+export const starLabels: Record<StarNode["kind"], string> = {
+  get document() {
+    return translate(STAR_LABEL_KEYS.document);
+  },
+  get paragraph() {
+    return translate(STAR_LABEL_KEYS.paragraph);
+  },
+  get evidence() {
+    return translate(STAR_LABEL_KEYS.evidence);
+  },
+  get matter() {
+    return translate(STAR_LABEL_KEYS.matter);
+  },
+  get task() {
+    return translate(STAR_LABEL_KEYS.task);
+  },
+  get draft() {
+    return translate(STAR_LABEL_KEYS.draft);
+  },
+  get plan() {
+    return translate(STAR_LABEL_KEYS.plan);
+  },
+  get observation() {
+    return translate(STAR_LABEL_KEYS.observation);
+  },
+};
 
 const pageSize = 80;
 
 /** Search only the authorized projection, never raw titles, private text or ids.
  * Page the rendered rows independently from the (bounded) canvas layout. */
 export function LoomDocumentMap({ graph, active, choose, open, query = "" }: Props) {
+  const { t } = useT();
   const term = query.trim().toLowerCase();
   const matches = useMemo(
     () =>
       term
         ? graph.nodes.filter((n) =>
-            [starLabels[n.kind], n.label, n.summary, n.status].some((s) => s?.toLowerCase().includes(term))
+            [t(STAR_LABEL_KEYS[n.kind]), n.label, n.summary, n.status].some((s) =>
+              s?.toLowerCase().includes(term)
+            )
           )
         : graph.nodes,
-    [graph.nodes, term]
+    [graph.nodes, term, t]
   );
   const [limit, setLimit] = useState(pageSize);
   const list = useRef<HTMLDivElement>(null);
@@ -55,7 +87,7 @@ export function LoomDocumentMap({ graph, active, choose, open, query = "" }: Pro
     list.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
   return (
-    <div className="lc-star-list lc-list" ref={list} aria-label="星图节点">
+    <div className="lc-star-list lc-list" ref={list} aria-label={t("lc.star.nodesAria")}>
       {matches.slice(0, visibleCount).map((n) => (
         <button
           type="button"
@@ -65,15 +97,15 @@ export function LoomDocumentMap({ graph, active, choose, open, query = "" }: Pro
           onClick={() => (choose ? choose(n) : open(n.openId, n.anchor))}
         >
           <small>{starLabels[n.kind]}</small>
-          <span>{n.masked ? "查看" + starLabels[n.kind] : n.label}</span>
-          {n.masked && <small>可能含敏感信息</small>}
+          <span>{n.masked ? t("lc.star.viewKind", { kind: starLabels[n.kind] }) : n.label}</span>
+          {n.masked && <small>{t("lc.sensitiveHint")}</small>}
           <ChevronRight size={14} />
         </button>
       ))}
-      {!matches.length && <p role="status">{term ? "没有匹配的节点。" : "暂无可显示的节点。"}</p>}
+      {!matches.length && <p role="status">{term ? t("lc.star.noMatch") : t("lc.star.noNodes")}</p>}
       {visibleCount < matches.length && (
         <button type="button" onClick={() => setLimit(visibleCount + pageSize)}>
-          显示更多
+          {t("lc.star.showMore")}
         </button>
       )}
     </div>

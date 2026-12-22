@@ -2,6 +2,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { Check, Link2, Loader2, SendHorizontal } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import type { RightTabItem } from "./RightWorkbenchTypes.js";
 
@@ -20,6 +21,7 @@ export function RightWorkbenchSendToAiPill({
   onAskAiForSelection,
   onAttachFileToChat,
 }: RightWorkbenchSendToAiPillProps) {
+  const { t } = useT();
   const [sendingToAi, setSendingToAi] = useState(false);
   const [sendFeedback, setSendFeedback] = useState<string | null>(null);
   const sendFeedbackTimerRef = useRef<number | null>(null);
@@ -53,14 +55,14 @@ export function RightWorkbenchSendToAiPill({
 
   const sendLabel =
     activeTab.kind === "loom2_doc"
-      ? "将此脉络引用带入当前对话"
+      ? t("dr.sendAi.loomDoc")
       : activeTab.kind === "browser"
-        ? "提取网页发给 AI"
+        ? t("dr.sendAi.browser")
         : activeTab.kind === "terminal"
-          ? "发送终端选中或近期输出给 AI"
+          ? t("dr.sendAi.terminal")
           : activeTab.kind === "changes"
-            ? "发送当前变更 Diff 给 AI"
-            : "将当前内容发给 AI";
+            ? t("dr.sendAi.changes")
+            : t("dr.sendAi.default");
 
   const handleSendCurrentTab = async () => {
     if (sendingToAi) return;
@@ -80,17 +82,17 @@ export function RightWorkbenchSendToAiPill({
         sent = Boolean(await tabSendActionRef.current());
       }
       if (sent) {
-        setSendFeedback("已带入当前对话");
+        setSendFeedback(t("dr.sendAi.sentFeedback"));
         if (sendFeedbackTimerRef.current) window.clearTimeout(sendFeedbackTimerRef.current);
         sendFeedbackTimerRef.current = window.setTimeout(() => {
           setSendFeedback(null);
         }, 1800);
       }
     } catch {
-      pushFloatingToast(
-        activeTab.kind === "loom2_doc" ? "脉络引用未添加，请重新核对当前事项" : "未能带入对话，请重试",
-        { scope: "right", tone: "error" }
-      );
+      pushFloatingToast(activeTab.kind === "loom2_doc" ? t("dr.sendAi.loomFailed") : t("dr.sendAi.failed"), {
+        scope: "right",
+        tone: "error",
+      });
     } finally {
       setSendingToAi(false);
     }

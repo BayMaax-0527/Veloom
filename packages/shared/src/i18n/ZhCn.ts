@@ -3,9 +3,20 @@ import { ZH_ONBOARDING } from "./zh/Onboarding.js";
 import { ZH_CHAT } from "./zh/Chat.js";
 import { ZH_SETTINGS } from "./zh/Settings.js";
 import { ZH_LOOMI } from "./zh/Loomi.js";
-import { ZH_SPACE } from "./zh/Space.js";
-import { ZH_SCHEDULES } from "./zh/Schedules.js";
 import { ZH_PLUGINS } from "./zh/Plugins.js";
+import { ZH_APP_HOOKS } from "./zh/AppHooks.js";
+import { ZH_CHAT_MESSAGING } from "./zh/ChatMessaging.js";
+import { ZH_CHAT_CONTROLS } from "./zh/ChatControls.js";
+import { ZH_SETTINGS_CORE } from "./zh/SettingsCore.js";
+import { ZH_SETTINGS_PROVIDERS } from "./zh/SettingsProviders.js";
+import { ZH_PLUGINS_CONNECTORS } from "./zh/PluginsConnectors.js";
+import { ZH_LOOMI_CORE } from "./zh/LoomiCore.js";
+import { ZH_LOOMI_TODO } from "./zh/LoomiTodo.js";
+import { ZH_DELIVERY_RIGHT } from "./zh/DeliveryRight.js";
+import { ZH_SPACE } from "./zh/Space.js";
+import { ZH_MARKDOWN_RICH } from "./zh/MarkdownRich.js";
+import { ZH_MINDMAP_SURFACE_CHARTS } from "./zh/MindmapSurfaceCharts.js";
+import { ZH_SCHEDULES } from "./zh/Schedules.js";
 
 export const ZH_CN_MESSAGES = {
   ...ZH_COMMON,
@@ -13,7 +24,18 @@ export const ZH_CN_MESSAGES = {
   ...ZH_CHAT,
   ...ZH_SETTINGS,
   ...ZH_LOOMI,
-  ...ZH_SPACE,
-  ...ZH_SCHEDULES,
   ...ZH_PLUGINS,
+  ...ZH_APP_HOOKS,
+  ...ZH_CHAT_MESSAGING,
+  ...ZH_CHAT_CONTROLS,
+  ...ZH_SETTINGS_CORE,
+  ...ZH_SETTINGS_PROVIDERS,
+  ...ZH_PLUGINS_CONNECTORS,
+  ...ZH_LOOMI_CORE,
+  ...ZH_LOOMI_TODO,
+  ...ZH_DELIVERY_RIGHT,
+  ...ZH_SPACE,
+  ...ZH_MARKDOWN_RICH,
+  ...ZH_MINDMAP_SURFACE_CHARTS,
+  ...ZH_SCHEDULES,
 } as const;

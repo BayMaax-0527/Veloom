@@ -12,6 +12,7 @@ import { extractDroppedPayload } from "../components/ChatAttachments.js";
 import { QuickConversationOptions } from "../components/QuickConversationOptions.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
 import type { QuickSourceItem } from "./AppTypes.js";
+import { useT } from "./UseLocale.js";
 
 export interface AppQuickChatProps {
   quickRootRef: React.RefObject<HTMLDivElement | null>;
@@ -57,6 +58,7 @@ export interface AppQuickChatProps {
 }
 
 export function AppQuickChat(props: AppQuickChatProps) {
+  const { t } = useT();
   const {
     quickRootRef,
     quickLauncherRef,
@@ -103,7 +105,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
       <div
         className={`vl-quick-sources${compactBar ? " is-bar" : ""}`}
         role="group"
-        aria-label="本次询问的来源"
+        aria-label={t("ah.quick.sourcesAria")}
       >
         {quickSources.map((source) => {
           const isCreate = source.reference?.promptIntent === "create" && !source.text;
@@ -123,16 +125,18 @@ export function AppQuickChat(props: AppQuickChatProps) {
                     <span className="vl-quick-create-title">
                       {source.reference?.nodeIds ? source.reference.name : source.label}
                     </span>
-                    <span className="vl-quick-create-tag">创作素材</span>
+                    <span className="vl-quick-create-tag">{t("ah.quick.createMaterialTag")}</span>
                   </div>
                   <div className="vl-quick-create-hint">
                     {source.reference?.nodeIds ? (
                       <MindMapBranchLabel
                         reference={source.reference}
-                        label={`所选分支（${source.reference.nodeIds.length} 节点）· 含分支内图片与附件`}
+                        label={t("ah.quick.branchSelectedHint", {
+                          count: source.reference.nodeIds.length,
+                        })}
                       />
                     ) : (
-                      "自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可"
+                      t("ah.quick.createHint")
                     )}
                   </div>
                 </div>
@@ -141,7 +145,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
                   <summary title={source.label}>
                     {isTodo ? <CheckSquare size={13} /> : <FileText size={13} />}
                     <span>{source.label}</span>
-                    {isTodo && <span className="vl-quick-create-tag">待办上下文</span>}
+                    {isTodo && <span className="vl-quick-create-tag">{t("ah.quick.todoContextTag")}</span>}
                   </summary>
                   <p>{source.text}</p>
                 </details>
@@ -149,8 +153,8 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-quick-source-remove"
-                title={"移除引用 " + source.label}
-                aria-label={"移除引用 " + source.label}
+                title={t("ah.quick.removeSource", { label: source.label })}
+                aria-label={t("ah.quick.removeSource", { label: source.label })}
                 onClick={() => onRemoveQuickSource(source)}
               >
                 <X size={12} />
@@ -181,10 +185,10 @@ export function AppQuickChat(props: AppQuickChatProps) {
           ref={quickLauncherRef}
           type="button"
           className={`vl-quick-launcher${isStreaming || hasAnyInlineAiRunning ? " is-busy" : ""}${launcherDragOver ? " is-drop-active" : ""}`}
-          aria-label="展开快捷对话"
+          aria-label={t("ah.quick.expandAria")}
           aria-controls="vl-quick-conversation"
           aria-expanded={false}
-          title="快捷对话（支持拖入文件直接提问）"
+          title={t("ah.quick.launcherTitle")}
           onDragEnter={(e) => {
             if (!onDropFilesToQuick) return;
             e.preventDefault();
@@ -222,7 +226,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
           <VeloomBrandMark size={24} className="vl-quick-launcher-mark" />
         </button>
       ) : !quickTranscriptActive ? (
-        <section id="vl-quick-conversation" className="vl-quick-bar-shell" aria-label="快捷对话">
+        <section id="vl-quick-conversation" className="vl-quick-bar-shell" aria-label={t("ah.quick.title")}>
           {renderComposer(true, false, "bar", {
             sources: renderQuickSources(true),
             options: (
@@ -251,10 +255,10 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-quick-bar-icon-btn"
-                data-tooltip="收起快捷对话 (Esc)"
+                data-tooltip={t("ah.quick.collapseTooltip")}
                 data-tooltip-pos="top"
                 data-tooltip-align="end"
-                aria-label="收起快捷对话"
+                aria-label={t("ah.quick.collapseAria")}
                 onClick={onCollapseQuick}
               >
                 <ChevronRight size={15} />
@@ -266,16 +270,21 @@ export function AppQuickChat(props: AppQuickChatProps) {
         <aside
           id="vl-quick-conversation"
           className={quickDocked ? "vl-quick-panel is-pinned" : "vl-quick-panel"}
-          aria-label="快捷对话"
+          aria-label={t("ah.quick.title")}
         >
           <header className="vl-quick-header">
             <span className="vl-quick-title">
               <VeloomBrandMark size={15} />
-              <strong>快捷对话</strong>
+              <strong>{t("ah.quick.title")}</strong>
             </span>
             {(() => {
               const rawSubtitle = quickSources[0]?.label || activeSession?.title || "";
-              const headerSubtitle = rawSubtitle && rawSubtitle !== "新对话" ? rawSubtitle : "";
+              const isDefaultTitle =
+                !rawSubtitle ||
+                // i18n-allow-cjk: legacy-default-title
+                rawSubtitle === "新对话" ||
+                rawSubtitle === t("titlebar.newChat");
+              const headerSubtitle = isDefaultTitle ? "" : rawSubtitle;
               if (!headerSubtitle) return null;
               return (
                 <>
@@ -293,9 +302,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
                 <button
                   type="button"
                   className="vl-icon-button"
-                  data-tooltip="切回底部输入条"
+                  data-tooltip={t("ah.quick.backToBar")}
                   data-tooltip-align="end"
-                  aria-label="切回底部输入条"
+                  aria-label={t("ah.quick.backToBar")}
                   onClick={() => onShowTranscript(false)}
                 >
                   <Minimize2 size={14} />
@@ -305,9 +314,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
                 <button
                   type="button"
                   className={`vl-icon-button${quickDocked ? " is-active" : ""}`}
-                  data-tooltip={quickDocked ? "取消固定到右侧" : "固定到右侧栏"}
+                  data-tooltip={quickDocked ? t("ah.quick.unpinRight") : t("ah.quick.pinRight")}
                   data-tooltip-align="end"
-                  aria-label={quickDocked ? "取消固定到右侧" : "固定到右侧栏"}
+                  aria-label={quickDocked ? t("ah.quick.unpinRight") : t("ah.quick.pinRight")}
                   aria-pressed={quickDocked}
                   onClick={onTogglePinned}
                 >
@@ -317,9 +326,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                data-tooltip="在完整对话中打开"
+                data-tooltip={t("ah.quick.openFullChat")}
                 data-tooltip-align="end"
-                aria-label="在完整对话中打开"
+                aria-label={t("ah.quick.openFullChat")}
                 onClick={onExpandFullChat}
               >
                 <Expand size={14} />
@@ -328,9 +337,9 @@ export function AppQuickChat(props: AppQuickChatProps) {
               <button
                 type="button"
                 className="vl-icon-button"
-                data-tooltip="收起快捷对话 (Esc)"
+                data-tooltip={t("ah.quick.collapseTooltip")}
                 data-tooltip-align="end"
-                aria-label="收起快捷对话"
+                aria-label={t("ah.quick.collapseAria")}
                 onClick={onCollapseQuick}
               >
                 <X size={14} />

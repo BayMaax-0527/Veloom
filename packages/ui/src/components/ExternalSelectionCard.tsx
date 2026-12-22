@@ -1,4 +1,4 @@
-import { formatLocaleNumber, getActiveLocale } from "@veloom/shared/I18n.js";
+import { formatLocaleNumber, t as translate } from "@veloom/shared/I18n.js";
 import {
   EXTERNAL_SELECTION_MAX_CHARS,
   type ExternalSelectionSnapshot,
@@ -15,10 +15,9 @@ export interface ExternalSelectionCardProps {
 }
 
 export function buildExternalSelectionChatAttachment(snapshot: ExternalSelectionSnapshot): PromptAttachment {
-  const en = getActiveLocale() === "en-US";
   return {
     id: `extsel-${snapshot.epoch}`,
-    name: en ? `Selection from ${snapshot.appName}` : `来自 ${snapshot.appName} 的选区`,
+    name: translate("lc.extsel.attachmentName", { appName: snapshot.appName }),
     kind: "pasted_text",
     previewText: snapshot.text,
   };
@@ -28,10 +27,12 @@ export function buildExternalSelectionRecordText(
   userInput: string,
   snapshot: ExternalSelectionSnapshot
 ): string {
-  const en = getActiveLocale() === "en-US";
-  const header = en
-    ? `[Selection from ${snapshot.appName}${snapshot.truncated ? ` · truncated to ${EXTERNAL_SELECTION_MAX_CHARS} chars` : ""}]`
-    : `[来自 ${snapshot.appName} 的选区${snapshot.truncated ? ` · 已截断至 ${EXTERNAL_SELECTION_MAX_CHARS} 字` : ""}]`;
+  const header = snapshot.truncated
+    ? translate("lc.extsel.recordHeaderTruncated", {
+        appName: snapshot.appName,
+        max: EXTERNAL_SELECTION_MAX_CHARS,
+      })
+    : translate("lc.extsel.recordHeader", { appName: snapshot.appName });
   const trimmed = userInput.trim();
   return trimmed ? `${trimmed}\n\n${header}\n${snapshot.text}` : `${header}\n${snapshot.text}`;
 }
@@ -40,14 +41,11 @@ export function buildExternalSelectionTodoTitle(
   userInput: string,
   snapshot: ExternalSelectionSnapshot
 ): string {
-  const en = getActiveLocale() === "en-US";
   const firstLine = snapshot.text
     .split("\n")
     .map((line) => line.trim())
     .find(Boolean);
-  const fallback = en
-    ? `Follow up on selection from ${snapshot.appName}`
-    : `处理来自 ${snapshot.appName} 的选区`;
+  const fallback = translate("lc.extsel.todoFallback", { appName: snapshot.appName });
   const compact = (firstLine || fallback).replace(/\s+/g, " ");
   const trimmed = userInput.trim();
   if (trimmed) {

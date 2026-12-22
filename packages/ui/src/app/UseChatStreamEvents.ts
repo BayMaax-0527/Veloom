@@ -1,3 +1,4 @@
+import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import type {
@@ -215,7 +216,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
           stage: "connecting",
-          stageLabel: "正在连接引擎…",
+          stageLabel: t("ah.stream.connecting"),
           blocks: [],
         };
         liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: startedState };
@@ -504,7 +505,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const submitElicitation = useCallback(
     async (sessionId: string, requestId: string, decision: ElicitationDecisionPayload) => {
       const res = await window.veloom.chat.respondElicitation(requestId, decision, sessionId);
-      if (!res?.ok) throw new Error("提交响应失败，请重试");
+      if (!res?.ok) throw new Error(t("ah.stream.elicitationSubmitFailed"));
       setPendingElicitationsBySession((prev) => {
         const queue = prev[sessionId];
         if (!queue) return prev;
@@ -547,7 +548,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           (item) => item.sessionId === sessionId && item.requestId === requestId
         )
       )
-        throw new Error("这次请求已结束，请查看执行状态。");
+        throw new Error(t("ah.stream.requestEnded"));
       await submitElicitation(sessionId, requestId, decision);
     },
     [pendingElicitationsBySession, submitElicitation]
@@ -560,9 +561,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           (item) => item.sessionId === sessionId && item.requestId === requestId
         )
       )
-        throw new Error("这次确认请求已结束，请查看执行状态。");
+        throw new Error(t("ah.stream.confirmEnded"));
       const res = await window.veloom.chat.respondPermission(requestId, optionId);
-      if (!res?.ok) throw new Error("提交确认失败，请重试");
+      if (!res?.ok) throw new Error(t("ah.stream.permissionSubmitFailed"));
       setPendingPermissionsBySession((prev) => {
         const queue = prev[sessionId];
         if (!queue) return prev;

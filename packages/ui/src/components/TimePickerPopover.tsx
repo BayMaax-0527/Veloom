@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock } from "lucide-react";
+import { useT } from "../app/UseLocale.js";
 
 export interface TimePickerPopoverProps {
   value: string;
@@ -26,10 +27,12 @@ export function TimePickerPopover({
   value,
   onChange,
   disabled = false,
-  ariaLabel = "选择时间",
+  ariaLabel,
   optional = false,
   className = "",
 }: TimePickerPopoverProps) {
+  const { t } = useT();
+  const resolvedAriaLabel = ariaLabel ?? t("cc.timePicker.aria");
   const { hour, minute } = useMemo(() => parseTime(value), [value]);
   const empty = optional && !value;
   const [open, setOpen] = useState(false);
@@ -111,14 +114,20 @@ export function TimePickerPopover({
         ref={triggerRef}
         type="button"
         disabled={disabled}
-        aria-label={ariaLabel}
-        title={optional ? (empty ? "可选，仅在有明确时限时设置" : "截止时间 " + value) : undefined}
+        aria-label={resolvedAriaLabel}
+        title={
+          optional
+            ? empty
+              ? t("cc.timePicker.optionalTooltip")
+              : t("cc.timePicker.dueTimeTooltip", { time: value })
+            : undefined
+        }
         aria-haspopup="dialog"
         aria-expanded={open}
         className={`vl-picker-trigger vl-time-trigger${empty ? " is-placeholder" : ""}${className ? ` ${className}` : ""}`}
         onClick={() => !disabled && setOpen((v) => !v)}
       >
-        <span>{empty ? "时间" : `${hour}:${minute}`}</span>
+        <span>{empty ? t("cc.timePicker.placeholder") : `${hour}:${minute}`}</span>
         <Clock size={12.5} className="vl-picker-trigger-icon" aria-hidden="true" />
       </button>
 
@@ -128,13 +137,18 @@ export function TimePickerPopover({
             ref={popoverRef}
             className="vl-picker-popover vl-time-popover"
             role="dialog"
-            aria-label={ariaLabel}
+            aria-label={resolvedAriaLabel}
             style={{ left: pos.left, top: pos.top }}
           >
             <div className="vl-time-columns">
               <div className="vl-time-col">
-                <div className="vl-time-col-label">时</div>
-                <div ref={hourListRef} className="vl-time-list" role="listbox" aria-label="小时">
+                <div className="vl-time-col-label">{t("cc.timePicker.hourShort")}</div>
+                <div
+                  ref={hourListRef}
+                  className="vl-time-list"
+                  role="listbox"
+                  aria-label={t("cc.timePicker.hourAria")}
+                >
                   {HOURS.map((h) => (
                     <button
                       key={h}
@@ -150,8 +164,13 @@ export function TimePickerPopover({
                 </div>
               </div>
               <div className="vl-time-col">
-                <div className="vl-time-col-label">分</div>
-                <div ref={minListRef} className="vl-time-list" role="listbox" aria-label="分钟">
+                <div className="vl-time-col-label">{t("cc.timePicker.minuteShort")}</div>
+                <div
+                  ref={minListRef}
+                  className="vl-time-list"
+                  role="listbox"
+                  aria-label={t("cc.timePicker.minuteAria")}
+                >
                   {MINUTES.map((m) => (
                     <button
                       key={m}
@@ -181,7 +200,7 @@ export function TimePickerPopover({
                     triggerRef.current?.focus();
                   }}
                 >
-                  不限时间
+                  {t("cc.timePicker.noTimeLimit")}
                 </button>
               </div>
             )}
