@@ -71,6 +71,12 @@ type Runtime = {
   dataDir: string;
   bundledPluginsDir?: string;
   cachedPreferences?: { runtimeEnv?: { customVars?: Record<string, string> } };
+  mailOAuth?: {
+    ensureFreshAccount(
+      account: MailAccountConfig,
+      options?: { forceRefresh?: boolean; signal?: AbortSignal }
+    ): Promise<MailAccountConfig>;
+  };
   configStore: {
     listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
     listPlugins?(): Promise<PluginManifest[]>;
@@ -207,6 +213,26 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     return access;
   }
 
+  private async resolveMailAccount(
+    accounts: MailAccountConfig[],
+    access: DeliveryAccess,
+    binding: Binding,
+    signal: AbortSignal
+  ): Promise<MailAccountConfig> {
+    const base = remote(accounts, access, binding);
+    if (base.authType !== "xoauth2" || !this.rt.mailOAuth) return base;
+    const refreshed = await this.rt.mailOAuth.ensureFreshAccount(base, { signal });
+    const kind = binding.category === "sent" ? "sent" : "mail";
+    check(
+      refreshed.enabled &&
+        !refreshed.oauthNeedsReauth &&
+        refreshed.email.trim().toLowerCase() === base.email.trim().toLowerCase() &&
+        mailBinding(refreshed, kind).source === binding.source,
+      "邮箱令牌轮换后身份或权限校验未通过，已停止执行"
+    );
+    return refreshed;
+  }
+
   private async route(m: DeliveryMaterial, signal: AbortSignal, checkSources = false) {
     const access = await this.scope(signal, m.grant);
     const sources = [m.source, ...m.refs.map((r) => r.source)];
@@ -249,7 +275,13 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         switch (b.category) {
           case "mail":
           case "sent":
-            await verifyMailSource(remote(accounts, access, b), b, refs, m, signal);
+            await verifyMailSource(
+              await this.resolveMailAccount(accounts, access, b, signal),
+              b,
+              refs,
+              m,
+              signal
+            );
             break;
           case "workspace":
             for (const ref of refs) await verifyFileSource(deliveryFileContext(access, b), ref);
@@ -343,7 +375,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         target: m.target,
       };
     }
-    const account = remote(accounts, access, binding);
+    const account = await this.resolveMailAccount(accounts, access, binding, signal);
     if (m.standaloneMail) {
       if (m.item.id.startsWith("mandate:"))
         check(account.email.toLowerCase() === m.from.toLowerCase(), stale);
@@ -604,7 +636,12 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     let result: string;
     try {
       if (v.kind === "draft") {
-        const account = remote(await this.rt.configStore.listMailAccountsWithSecrets(), access, b);
+        const account = await this.resolveMailAccount(
+          await this.rt.configStore.listMailAccountsWithSecrets(),
+          access,
+          b,
+          signal
+        );
         result = await verifyMailResult(account, b, v, signal);
       } else {
         result = await verifyFileResult(deliveryFileContext(access, b), v);

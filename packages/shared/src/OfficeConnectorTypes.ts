@@ -4,6 +4,18 @@ export const BUILTIN_CALENDAR_PLUGIN_ID = "veloom.connector.calendar";
 export type MailProviderPreset =
   "gmail" | "outlook" | "aliyun_ent" | "tencent_ent" | "qq" | "netease_163" | "custom";
 
+export type MailOAuthProvider = "google" | "microsoft";
+
+export type ConnectorAccountHealth =
+  "logged_in" | "no_sources" | "no_new_records" | "incomplete" | "needs_reauth";
+
+export interface MailAccountCapabilities {
+  inbox: boolean;
+  sent: boolean;
+  smtp: boolean;
+  smtpRestrictedReason?: string | null;
+}
+
 export interface MailAccountConfig {
   id: string;
   name: string;
@@ -22,6 +34,15 @@ export interface MailAccountConfig {
   authType?: "password" | "xoauth2";
   /** Ephemeral OAuth2 access token hydrated in main process when authType === "xoauth2". */
   oauthAccessToken?: string;
+  /** Encrypted at rest; hydrated only in desktop main process, never sent to renderer. */
+  oauthRefreshToken?: string;
+  oauthProvider?: MailOAuthProvider;
+  oauthClientId?: string;
+  oauthScopes?: string[];
+  oauthExpiresAt?: string | null;
+  hasOauthRefreshToken?: boolean;
+  oauthNeedsReauth?: boolean;
+  capabilities?: MailAccountCapabilities;
   hasPassword: boolean;
   enabled: boolean;
   /** Work vs Personal isolation scope for messages & replies from this account. */
@@ -46,6 +67,13 @@ export interface MailAccountUpsertInput {
   password?: string;
   authType?: "password" | "xoauth2";
   oauthAccessToken?: string;
+  oauthRefreshToken?: string;
+  oauthProvider?: MailOAuthProvider;
+  oauthClientId?: string;
+  oauthScopes?: string[];
+  oauthExpiresAt?: string | null;
+  oauthNeedsReauth?: boolean;
+  capabilities?: MailAccountCapabilities;
   enabled: boolean;
   domainScope?: "work" | "personal";
 }
@@ -53,8 +81,29 @@ export interface MailAccountUpsertInput {
 export interface MailConnectionTestResult {
   ok: boolean;
   imapOk: boolean;
+  sentOk?: boolean;
   smtpOk: boolean;
+  smtpRestrictedReason?: string | null;
+  authMode?: "password" | "xoauth2";
+  capabilities?: MailAccountCapabilities;
   mailboxMessages?: number;
+  error?: string;
+}
+
+export interface MailOAuthLoginInput {
+  accountId?: string;
+  preset: "gmail" | "outlook";
+  emailHint?: string;
+  name?: string;
+  clientId?: string;
+  domainScope?: "work" | "personal";
+  includeSmtp?: boolean;
+}
+
+export interface MailOAuthLoginResult {
+  ok: boolean;
+  account?: MailAccountConfig;
+  testResult?: MailConnectionTestResult;
   error?: string;
 }
 
@@ -85,7 +134,10 @@ export function hasSameMailCredentialBinding(
 }
 
 export function canDispatchMail(account: MailAccountConfig): boolean {
-  return account.enabled && Boolean(account.smtpHost && account.hasPassword);
+  if (!account.enabled || !account.smtpHost || !account.hasPassword) return false;
+  if (account.oauthNeedsReauth) return false;
+  if (account.capabilities && account.capabilities.smtp === false) return false;
+  return true;
 }
 
 export function eligibleMailSenders(
@@ -113,12 +165,35 @@ export function isNativeMailPreview(preview?: { adapterKind: string; actionName:
 
 export type CalendarSourceKind = "ics_url" | "ics_file" | "macos_calendar";
 
+export interface MacCalendarOption {
+  calendarIdentifier: string;
+  title: string;
+  sourceTitle: string;
+  sourceIdentifier: string;
+  allowsContentModifications: boolean;
+  isSubscribed?: boolean;
+}
+
+export interface MacCalendarListResult {
+  ok: boolean;
+  permissionDenied?: boolean;
+  unsupportedPlatform?: boolean;
+  calendars: MacCalendarOption[];
+  error?: string;
+}
+
 export interface CalendarFeedConfig {
   id: string;
   name: string;
   sourceKind: CalendarSourceKind;
-  /** HTTP(S) URL for ics_url, local file path for ics_file, optional calendar name filter for macos_calendar. */
+  /** HTTP(S) URL for ics_url, local file path for ics_file, calendar title or identifier for macos_calendar. */
   location: string;
+  /** Immutable macOS EventKit calendarIdentifier when bound on macOS (B2-04). */
+  calendarIdentifier?: string;
+  /** Account/source group label on macOS EventKit (e.g. iCloud, Exchange, On My Mac). */
+  sourceTitle?: string;
+  /** Whether the selected macOS calendar supports writing events. */
+  allowsWrite?: boolean;
   enabled: boolean;
   /** Work vs Personal isolation scope for meetings & reminders from this calendar. */
   domainScope?: "work" | "personal";
@@ -131,6 +206,9 @@ export interface CalendarFeedUpsertInput {
   name: string;
   sourceKind: CalendarSourceKind;
   location: string;
+  calendarIdentifier?: string;
+  sourceTitle?: string;
+  allowsWrite?: boolean;
   enabled: boolean;
   domainScope?: "work" | "personal";
 }
@@ -139,6 +217,9 @@ export interface CalendarFeedTestResult {
   ok: boolean;
   eventCount?: number;
   sampleTitles?: string[];
+  migratedCalendarIdentifier?: string;
+  sourceTitle?: string;
+  allowsWrite?: boolean;
   error?: string;
 }
 
@@ -165,6 +246,7 @@ export interface MailPresetDefinition {
   smtpHost: string;
   smtpPort: number;
   smtpTls: boolean;
+  oauthProvider?: MailOAuthProvider;
   hint: string;
 }
 
@@ -178,18 +260,20 @@ export const MAIL_PROVIDER_PRESETS: MailPresetDefinition[] = [
     smtpHost: "smtp.gmail.com",
     smtpPort: 465,
     smtpTls: true,
-    hint: "请在 Google 账号安全设置中开启两步验证并生成 16 位「应用专用密码」。",
+    oauthProvider: "google",
+    hint: "首选「用浏览器登录」（OAuth 2.0 + PKCE，无需明文密码）；也支持在 Google 账号安全设置中生成 16 位应用专用密码。",
   },
   {
     preset: "outlook",
-    label: "Outlook / Office 365",
+    label: "Outlook / Microsoft 365",
     imapHost: "outlook.office365.com",
     imapPort: 993,
     imapTls: true,
     smtpHost: "smtp.office365.com",
     smtpPort: 587,
     smtpTls: false,
-    hint: "587 端口自动使用 STARTTLS 加密传输。",
+    oauthProvider: "microsoft",
+    hint: "首选「用浏览器登录」（Microsoft OAuth 2.0 + PKCE，587 端口自动 STARTTLS）；若企业租户禁用了 SMTP AUTH，仍可正常只读收发箱。",
   },
   {
     preset: "aliyun_ent",

@@ -12,9 +12,14 @@ import {
 } from "../../shared/src/OfficeConnectorTypes.js";
 import { decryptSecret, encryptSecret, readJson, type SecretCodec } from "./StoreHelpers.js";
 
-interface StoredMailAccount extends Omit<MailAccountConfig, "password" | "oauthAccessToken" | "hasPassword"> {
+interface StoredMailAccount
+  extends Omit<
+    MailAccountConfig,
+    "password" | "oauthAccessToken" | "oauthRefreshToken" | "hasPassword" | "hasOauthRefreshToken"
+  > {
   encryptedPassword?: string;
   encryptedOauthAccessToken?: string;
+  encryptedOauthRefreshToken?: string;
 }
 
 export interface StoreConnectorsContext {
@@ -26,8 +31,9 @@ export interface StoreConnectorsContext {
 
 function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
   const isXoauth2 = item.authType === "xoauth2";
+  const hasOauthCred = Boolean(item.encryptedOauthAccessToken || item.encryptedOauthRefreshToken);
   const hasCred = isXoauth2
-    ? Boolean(item.encryptedOauthAccessToken || item.encryptedPassword)
+    ? Boolean((hasOauthCred || item.encryptedPassword) && !item.oauthNeedsReauth)
     : Boolean(item.encryptedPassword);
   return {
     id: item.id,
@@ -43,6 +49,13 @@ function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
     username: item.username,
     password: "",
     ...(item.authType ? { authType: item.authType } : {}),
+    ...(item.oauthProvider ? { oauthProvider: item.oauthProvider } : {}),
+    ...(item.oauthClientId ? { oauthClientId: item.oauthClientId } : {}),
+    ...(item.oauthScopes?.length ? { oauthScopes: [...item.oauthScopes] } : {}),
+    ...(item.oauthExpiresAt !== undefined ? { oauthExpiresAt: item.oauthExpiresAt } : {}),
+    ...(item.encryptedOauthRefreshToken ? { hasOauthRefreshToken: true } : {}),
+    ...(item.oauthNeedsReauth ? { oauthNeedsReauth: true } : {}),
+    ...(item.capabilities ? { capabilities: { ...item.capabilities } } : {}),
     hasPassword: hasCred,
     enabled: item.enabled,
     domainScope: item.domainScope === "personal" ? "personal" : "work",
@@ -66,6 +79,9 @@ export async function listMailAccountsOp(
       ...(item.encryptedOauthAccessToken
         ? { oauthAccessToken: decryptSecret(ctx.secretCodec, item.encryptedOauthAccessToken) }
         : {}),
+      ...(item.encryptedOauthRefreshToken
+        ? { oauthRefreshToken: decryptSecret(ctx.secretCodec, item.encryptedOauthRefreshToken) }
+        : {}),
     };
   });
 }
@@ -80,6 +96,10 @@ export async function upsertMailAccountOp(
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
     const sameBinding = Boolean(prev && hasSameMailCredentialBinding(prev, input));
+    const sameOAuthBinding =
+      sameBinding &&
+      (input.oauthProvider ?? prev?.oauthProvider) === prev?.oauthProvider &&
+      (input.oauthClientId ?? prev?.oauthClientId ?? "") === (prev?.oauthClientId ?? "");
     const nextEncrypted =
       input.password && input.password.trim()
         ? encryptSecret(ctx.secretCodec, input.password.trim())
@@ -89,10 +109,40 @@ export async function upsertMailAccountOp(
     const nextEncryptedOauth =
       input.oauthAccessToken && input.oauthAccessToken.trim()
         ? encryptSecret(ctx.secretCodec, input.oauthAccessToken.trim())
-        : sameBinding
+        : sameOAuthBinding
           ? prev!.encryptedOauthAccessToken
           : undefined;
+    const nextEncryptedRefresh =
+      input.oauthRefreshToken && input.oauthRefreshToken.trim()
+        ? encryptSecret(ctx.secretCodec, input.oauthRefreshToken.trim())
+        : sameOAuthBinding
+          ? prev!.encryptedOauthRefreshToken
+          : undefined;
     const nextAuthType = input.authType ?? prev?.authType;
+    const nextOAuthProvider = input.oauthProvider ?? (sameOAuthBinding ? prev?.oauthProvider : undefined);
+    const nextOAuthClientId =
+      input.oauthClientId !== undefined
+        ? input.oauthClientId.trim() || undefined
+        : sameOAuthBinding
+          ? prev?.oauthClientId
+          : undefined;
+    const nextOAuthScopes = input.oauthScopes ?? (sameOAuthBinding ? prev?.oauthScopes : undefined);
+    const nextOAuthExpiresAt =
+      input.oauthExpiresAt !== undefined
+        ? input.oauthExpiresAt
+        : sameOAuthBinding
+          ? prev?.oauthExpiresAt
+          : undefined;
+    const freshOAuthCredSupplied = Boolean(input.oauthAccessToken?.trim() || input.oauthRefreshToken?.trim());
+    const nextNeedsReauth =
+      input.oauthNeedsReauth !== undefined
+        ? input.oauthNeedsReauth
+        : freshOAuthCredSupplied
+          ? false
+          : sameOAuthBinding
+            ? prev?.oauthNeedsReauth
+            : nextAuthType === "xoauth2" && !nextEncryptedOauth && !nextEncryptedRefresh;
+    const nextCapabilities = input.capabilities ?? (sameBinding ? prev?.capabilities : undefined);
 
     const record: StoredMailAccount = {
       id: prev?.id ?? input.id ?? `mail-${randomUUID().slice(0, 8)}`,
@@ -100,8 +150,15 @@ export async function upsertMailAccountOp(
       preset: input.preset,
       ...normalizeMailConnection(input),
       ...(nextAuthType ? { authType: nextAuthType } : {}),
+      ...(nextOAuthProvider ? { oauthProvider: nextOAuthProvider } : {}),
+      ...(nextOAuthClientId ? { oauthClientId: nextOAuthClientId } : {}),
+      ...(nextOAuthScopes?.length ? { oauthScopes: [...nextOAuthScopes] } : {}),
+      ...(nextOAuthExpiresAt !== undefined ? { oauthExpiresAt: nextOAuthExpiresAt } : {}),
+      ...(nextNeedsReauth ? { oauthNeedsReauth: true } : {}),
+      ...(nextCapabilities ? { capabilities: { ...nextCapabilities } } : {}),
       encryptedPassword: nextEncrypted,
       ...(nextEncryptedOauth ? { encryptedOauthAccessToken: nextEncryptedOauth } : {}),
+      ...(nextEncryptedRefresh ? { encryptedOauthRefreshToken: nextEncryptedRefresh } : {}),
       enabled: Boolean(input.enabled),
       domainScope:
         input.domainScope === "personal"
@@ -120,10 +177,64 @@ export async function upsertMailAccountOp(
   });
 }
 
+export async function updateMailOAuthTokensOp(
+  ctx: StoreConnectorsContext,
+  id: string,
+  patch: {
+    oauthAccessToken?: string | null;
+    oauthRefreshToken?: string | null;
+    oauthExpiresAt?: string | null;
+    oauthScopes?: string[];
+    oauthNeedsReauth?: boolean;
+    capabilities?: MailAccountConfig["capabilities"];
+    lastError?: string | null;
+  }
+): Promise<MailAccountConfig | null> {
+  return ctx.serialize(async () => {
+    const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
+    if (!Array.isArray(list)) return null;
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx < 0) return null;
+    const prev = list[idx];
+    const next: StoredMailAccount = { ...prev };
+    if (patch.oauthAccessToken !== undefined) {
+      if (patch.oauthAccessToken && patch.oauthAccessToken.trim()) {
+        next.encryptedOauthAccessToken = encryptSecret(ctx.secretCodec, patch.oauthAccessToken.trim());
+      } else {
+        delete next.encryptedOauthAccessToken;
+      }
+    }
+    if (patch.oauthRefreshToken !== undefined) {
+      if (patch.oauthRefreshToken && patch.oauthRefreshToken.trim()) {
+        next.encryptedOauthRefreshToken = encryptSecret(ctx.secretCodec, patch.oauthRefreshToken.trim());
+      } else {
+        delete next.encryptedOauthRefreshToken;
+      }
+    }
+    if (patch.oauthExpiresAt !== undefined) next.oauthExpiresAt = patch.oauthExpiresAt;
+    if (patch.oauthScopes !== undefined) next.oauthScopes = [...patch.oauthScopes];
+    if (patch.oauthNeedsReauth !== undefined) {
+      if (patch.oauthNeedsReauth) next.oauthNeedsReauth = true;
+      else delete next.oauthNeedsReauth;
+    }
+    if (patch.capabilities !== undefined) next.capabilities = patch.capabilities;
+    if (patch.lastError !== undefined) next.lastError = patch.lastError;
+    list[idx] = next;
+    await writeStateJson(ctx.mailAccountsPath, list);
+    return toPublicMailAccount(next);
+  });
+}
+
 export async function updateMailAccountStatusOp(
   ctx: StoreConnectorsContext,
   id: string,
-  patch: { lastSyncAt?: string | null; lastError?: string | null; enabled?: boolean }
+  patch: {
+    lastSyncAt?: string | null;
+    lastError?: string | null;
+    enabled?: boolean;
+    capabilities?: MailAccountConfig["capabilities"];
+    oauthNeedsReauth?: boolean;
+  }
 ): Promise<void> {
   await ctx.serialize(async () => {
     const list = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
@@ -135,6 +246,8 @@ export async function updateMailAccountStatusOp(
       ...(patch.lastSyncAt !== undefined ? { lastSyncAt: patch.lastSyncAt } : {}),
       ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.capabilities !== undefined ? { capabilities: patch.capabilities } : {}),
+      ...(patch.oauthNeedsReauth !== undefined ? { oauthNeedsReauth: patch.oauthNeedsReauth } : {}),
     };
     await writeStateJson(ctx.mailAccountsPath, list);
   });
@@ -166,11 +279,34 @@ export async function upsertCalendarFeedOp(
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
+    const sameKindAndLocation =
+      prev && prev.sourceKind === input.sourceKind && prev.location === input.location.trim();
+    const calendarIdentifier =
+      input.calendarIdentifier !== undefined
+        ? input.calendarIdentifier.trim() || undefined
+        : sameKindAndLocation
+          ? prev.calendarIdentifier
+          : undefined;
+    const sourceTitle =
+      input.sourceTitle !== undefined
+        ? input.sourceTitle.trim() || undefined
+        : sameKindAndLocation
+          ? prev.sourceTitle
+          : undefined;
+    const allowsWrite =
+      input.allowsWrite !== undefined
+        ? Boolean(input.allowsWrite)
+        : sameKindAndLocation
+          ? prev.allowsWrite
+          : undefined;
     const record: CalendarFeedConfig = {
       id: prev?.id ?? input.id ?? `cal-${randomUUID().slice(0, 8)}`,
       name: input.name.trim() || "工作日程",
       sourceKind: input.sourceKind,
       location: input.location.trim(),
+      ...(calendarIdentifier ? { calendarIdentifier } : {}),
+      ...(sourceTitle ? { sourceTitle } : {}),
+      ...(allowsWrite !== undefined ? { allowsWrite } : {}),
       enabled: Boolean(input.enabled),
       domainScope:
         input.domainScope === "personal"
@@ -191,7 +327,13 @@ export async function upsertCalendarFeedOp(
 export async function updateCalendarFeedStatusOp(
   ctx: StoreConnectorsContext,
   id: string,
-  patch: { lastSyncAt?: string | null; lastError?: string | null }
+  patch: {
+    lastSyncAt?: string | null;
+    lastError?: string | null;
+    calendarIdentifier?: string;
+    sourceTitle?: string;
+    allowsWrite?: boolean;
+  }
 ): Promise<void> {
   await ctx.serialize(async () => {
     const list = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
@@ -202,6 +344,9 @@ export async function updateCalendarFeedStatusOp(
       ...list[idx],
       ...(patch.lastSyncAt !== undefined ? { lastSyncAt: patch.lastSyncAt } : {}),
       ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
+      ...(patch.calendarIdentifier !== undefined ? { calendarIdentifier: patch.calendarIdentifier } : {}),
+      ...(patch.sourceTitle !== undefined ? { sourceTitle: patch.sourceTitle } : {}),
+      ...(patch.allowsWrite !== undefined ? { allowsWrite: patch.allowsWrite } : {}),
     };
     await writeStateJson(ctx.calendarFeedsPath, list);
   });

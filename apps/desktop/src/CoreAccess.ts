@@ -167,12 +167,21 @@ export async function findAccess(
     .map(({ id, name, path }) => ({ id, name, path }));
   const mail = accounts
     .filter((a) => mailEnabled && a.enabled)
-    .map(({ id, name, email, hasPassword, domainScope }) => ({
+    .map(({ id, name, email, hasPassword, authType, oauthNeedsReauth, domainScope }) => ({
       domain: domainScope ?? "work",
       id,
       name,
       email,
-      ...(!hasPassword ? { unavailable: "请在邮箱设置中补充密码或授权码" } : {}),
+      ...(oauthNeedsReauth
+        ? { unavailable: "邮箱浏览器授权已失效，请在邮箱设置中重新登录" }
+        : !hasPassword
+          ? {
+              unavailable:
+                authType === "xoauth2"
+                  ? "请在邮箱设置中完成浏览器登录授权"
+                  : "请在邮箱设置中补充密码或授权码",
+            }
+          : {}),
     }));
   const bindings: Binding[] = [];
   const missing: string[] = [];
@@ -623,10 +632,14 @@ export class ReadSession {
     }
     const category = b.category;
     const accounts = await rt.configStore.listMailAccountsWithSecrets();
-    const account = requireItem(
+    const rawAccount = requireItem(
       accounts.find((a: MailAccountConfig) => a.enabled && mailBinding(a, category).source === b.source),
       "邮箱已撤权"
     );
+    const account =
+      rawAccount.authType === "xoauth2" && rt.mailOAuth
+        ? await rt.mailOAuth.ensureFreshAccount(rawAccount, { signal })
+        : rawAccount;
     signal.throwIfAborted();
     return readMailbox(account, b, until, signal, known);
   }
@@ -666,9 +679,13 @@ export class ReadSession {
     live();
     await this.revalidate(signal);
     const accounts = await this.rt.configStore.listMailAccountsWithSecrets();
-    const account = requireItem(
+    const rawAccount = requireItem(
       accounts.find((a) => a.enabled && mailBinding(a, category).source === source)
     );
+    const account =
+      rawAccount.authType === "xoauth2" && this.rt.mailOAuth
+        ? await this.rt.mailOAuth.ensureFreshAccount(rawAccount, { signal })
+        : rawAccount;
     for await (const page of readMailbox(account, binding, until, signal, [], {
       kind: "thread",
       target,
