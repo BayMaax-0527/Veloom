@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { connectorReadGrantSchema } from "../../../shared/src/ConnectorReadTypes.js";
+import { isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
+import { connectorReadGrantSchema } from "@veloom/shared/ConnectorReadTypes.js";
 import { eventBatchLimits } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   CoreProgress,
@@ -335,27 +336,18 @@ const INVALID_REPORTED_MODEL_RE = /^(?:unknown|none|null|undefined|error|unavail
 function normalizeModelIdentifier(value: string): string {
   return value
     .replace(/^(?:[a-z0-9._-]+\/)+/i, "")
-    .replace(
-      /^(?:(?:us|eu|ap|global)\.)?(?:anthropic|amazon|meta|mistral|cohere|deepseek|google|openai)\./i,
-      ""
-    )
+    .replace(/^(?:(?:us|eu|ap|global)\.)?(?:amazon|meta|mistral|cohere|deepseek|google|openai)\./i, "")
     .replace(/(\d)\.(\d)/g, "$1-$2");
 }
 
 function canonicalizeModelIdentity(value: string): string {
-  const claudeReordered = value
-    .replace(/^claude-(opus|sonnet|haiku)-(\d{1,2}(?:-\d{1,2})?)(?=$|[-_.:@/])/i, "claude-$2-$1")
-    .replace(/^claude-(\d{1,2})-0-(opus|sonnet|haiku)(?=$|[-_.:@/])/i, "claude-$1-$2");
-  if (/^deepseek-v3(?:-\d+)*(?=$|[-_.:@/])/i.test(claudeReordered)) {
-    return claudeReordered.replace(/^deepseek-v3(?:-\d+)*/i, "deepseek-chat");
+  if (/^deepseek-v3(?:-\d+)*(?=$|[-_.:@/])/i.test(value)) {
+    return value.replace(/^deepseek-v3(?:-\d+)*/i, "deepseek-chat");
   }
-  if (
-    /^deepseek-r1(?:-\d+)*(?=$|[-_.:@/])/i.test(claudeReordered) &&
-    !MODEL_DOWNGRADE_TOKEN_RE.test(claudeReordered)
-  ) {
-    return claudeReordered.replace(/^deepseek-r1(?:-\d+)*/i, "deepseek-reasoner");
+  if (/^deepseek-r1(?:-\d+)*(?=$|[-_.:@/])/i.test(value) && !MODEL_DOWNGRADE_TOKEN_RE.test(value)) {
+    return value.replace(/^deepseek-r1(?:-\d+)*/i, "deepseek-reasoner");
   }
-  return claudeReordered;
+  return value;
 }
 
 function isUsableReportedModel(repRaw: string): boolean {
@@ -365,14 +357,15 @@ function isUsableReportedModel(repRaw: string): boolean {
 /**
  * Verifies that the model name reported by an inference gateway legitimately matches
  * the requested model (allowing ACP `"default"`, opaque gateway deployment IDs like `ep-*`,
- * canonical family aliases like `claude-sonnet-4-5` <-> `claude-4-5-sonnet-20250929` or
- * `deepseek-v3` <-> `deepseek-chat`, and arbitrary non-downgrade release/quantization suffixes,
- * while strictly rejecting silent model downgrade substitutions such as `gpt-4o-mini` for `gpt-4o`).
+ * canonical family aliases like `deepseek-v3` <-> `deepseek-chat`, and arbitrary non-downgrade
+ * release/quantization suffixes, while strictly rejecting blocked Claude/Anthropic models and
+ * silent model downgrade substitutions such as `gpt-4o-mini` for `gpt-4o`).
  */
 export function matchesReportedModel(requested: string, reported: string): boolean {
   const reqRaw = requested.trim().toLowerCase();
   const repRaw = reported.trim().toLowerCase();
   if (!reqRaw || !repRaw) return false;
+  if (isBlockedModelId(reqRaw) || isBlockedModelId(repRaw)) return false;
   if (reqRaw === "default" || reqRaw === "auto") {
     return isUsableReportedModel(repRaw);
   }

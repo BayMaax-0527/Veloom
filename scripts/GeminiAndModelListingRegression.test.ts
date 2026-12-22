@@ -111,40 +111,33 @@ test("Gemini candidate rejection fails the turn before tools run and retains fin
   assert.equal(billed, 9);
 });
 
-for (const protocol of ["anthropic", "gemini"] as const) {
-  const isAnthropic = protocol === "anthropic";
-  const profile = { ...gemini, protocol };
-  const param = isAnthropic ? "after_id" : "pageToken";
+{
+  const profile = { ...gemini, protocol: "gemini" as const };
+  const param = "pageToken";
   const cursor = "opaque/+ 1";
-  const first = isAnthropic
-    ? { data: [{ id: "first" }], has_more: true, last_id: cursor }
-    : { models: [{ name: "models/first" }], nextPageToken: cursor };
-  test(`${protocol} carries its cursor and credentials across model pages and deduplicates all results`, async () => {
+  const first = { models: [{ name: "models/first" }], nextPageToken: cursor };
+  test("gemini carries its cursor and credentials across model pages and deduplicates all results", async () => {
     const seen: Array<string | null> = [];
     const listed = await fetchApiModels(profile, async (input, init) => {
       const url = new URL(String(input));
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("x-profile"), "models");
-      assert.equal(isAnthropic ? headers.get("x-api-key") : url.searchParams.get("key"), "fixture");
+      assert.equal(url.searchParams.get("key"), "fixture");
       seen.push(url.searchParams.get(param));
       if (seen.length === 1) return Response.json(first);
-      return Response.json(
-        isAnthropic
-          ? { data: [{ id: "first" }, { id: "second" }], has_more: false }
-          : {
-              models: [
-                { name: "models/ignored", supportedGenerationMethods: ["embedContent"] },
-                { name: "models/first" },
-                { name: "models/second", supportedGenerationMethods: ["generateContent"] },
-              ],
-            }
-      );
+      return Response.json({
+        models: [
+          { name: "models/ignored", supportedGenerationMethods: ["embedContent"] },
+          { name: "models/first" },
+          { name: "models/second", supportedGenerationMethods: ["generateContent"] },
+        ],
+      });
     });
     assert.deepEqual(seen, [null, cursor]);
     assert.deepEqual(listed, { ok: true, models: ["first", "second"] });
   });
 
-  test(`${protocol} reports a failed or repeated continuation without returning a partial catalog`, async () => {
+  test("gemini reports a failed or repeated continuation without returning a partial catalog", async () => {
     let calls = 0;
     const repeated = await fetchApiModels(profile, async () => {
       calls++;
@@ -162,16 +155,30 @@ for (const protocol of ["anthropic", "gemini"] as const) {
     assert.match(failed.error ?? "", /second page failed/);
     assert.deepEqual(failed.models, []);
   });
+
+  test("fetchApiModels blocks legacy anthropic protocol and Anthropic domains with zero network calls", async () => {
+    let calls = 0;
+    const blocked = await fetchApiModels(
+      {
+        ...gemini,
+        protocol: "anthropic" as unknown as typeof gemini.protocol,
+        baseUrl: "https://api.anthropic.com",
+      },
+      async () => {
+        calls++;
+        return Response.json({ data: [{ id: "claude-sonnet-4" }] });
+      }
+    );
+    assert.equal(calls, 0);
+    assert.equal(blocked.ok, false);
+    assert.deepEqual(blocked.models, []);
+  });
 }
 
 test("fetchApiModels sanitizes pasted endpoint paths and retries /v1/models on OpenAI-compatible 404", async () => {
   assert.deepEqual(sanitizeApiBaseUrl("https://api.deepseek.com/v1/chat/completions/", "openai-compatible"), {
     url: "https://api.deepseek.com/v1",
     stripped: "/chat/completions",
-  });
-  assert.deepEqual(sanitizeApiBaseUrl("https://api.anthropic.com/v1/messages", "anthropic"), {
-    url: "https://api.anthropic.com/v1",
-    stripped: "/messages",
   });
   assert.deepEqual(
     sanitizeApiBaseUrl(

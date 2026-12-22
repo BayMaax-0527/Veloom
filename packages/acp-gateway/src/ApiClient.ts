@@ -1,3 +1,9 @@
+import {
+  assertAllowedApiRequest,
+  filterAllowedModelIds,
+  isBlockedApiProfile,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
 import type {
   ApiProtocol,
   ApiProviderProfile,
@@ -8,7 +14,6 @@ import type {
 } from "../../shared/src/Types.js";
 import {
   apiSessionProfile,
-  buildAnthropicUrl,
   buildGeminiUrl,
   buildOpenAiUrl,
   readErrorBody,
@@ -33,23 +38,27 @@ export function extractApiProfileId(providerId: ProviderId): string {
 }
 
 function protocolBadge(protocol: ApiProtocol): string {
-  if (protocol === "anthropic") return "Anthropic API";
   if (protocol === "gemini") return "Gemini API";
   return "OpenAI 兼容 API";
 }
 
 function providerProtocolEnum(protocol: ApiProtocol): ProviderInfo["protocol"] {
-  if (protocol === "anthropic") return "api-anthropic";
   if (protocol === "gemini") return "api-gemini";
   return "api-openai";
 }
 
 export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo {
+  const blocked = isBlockedApiProfile(profile);
+  const allowedModels = filterAllowedModelIds([
+    ...(profile.models ?? []),
+    ...(profile.defaultModel ? [profile.defaultModel] : []),
+  ]);
+  const primaryModel =
+    profile.defaultModel && !isBlockedModelId(profile.defaultModel)
+      ? profile.defaultModel
+      : (allowedModels[0] ?? null);
   const ready = Boolean(
-    profile.enabled &&
-      !profile.credentialsUnavailable &&
-      profile.baseUrl.trim() &&
-      (profile.defaultModel || profile.models.length > 0)
+    !blocked && profile.enabled && !profile.credentialsUnavailable && profile.baseUrl.trim() && primaryModel
   );
   return {
     id: `api:${profile.id}`,
@@ -61,7 +70,7 @@ export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo 
     ...(profile.credentialsUnavailable ? { credentialsUnavailable: true } : {}),
     cliInstalled: true,
     cliPath: profile.baseUrl || null,
-    cliVersion: profile.defaultModel || profile.models[0] || null,
+    cliVersion: primaryModel,
     adapterAvailable: true,
     launchCommand: null,
     launchArgs: [],
@@ -70,10 +79,17 @@ export function buildApiProviderInfo(profile: ApiProviderProfile): ProviderInfo 
 }
 
 export function buildApiProviderConfigState(profile: ApiProviderProfile): ProviderConfigState {
-  const models = Array.from(
-    new Set([...(profile.models ?? []), ...(profile.defaultModel ? [profile.defaultModel] : [])])
-  ).filter(Boolean);
-  const currentModelId = profile.defaultModel || models[0] || null;
+  const blocked = isBlockedApiProfile(profile);
+  const models = blocked
+    ? []
+    : filterAllowedModelIds([
+        ...(profile.models ?? []),
+        ...(profile.defaultModel ? [profile.defaultModel] : []),
+      ]);
+  const currentModelId =
+    !blocked && profile.defaultModel && !isBlockedModelId(profile.defaultModel)
+      ? profile.defaultModel
+      : (models[0] ?? null);
   const options = (profile.thoughtLevels ?? []).filter(Boolean).map((value) => ({ value, name: value }));
   const thoughtLevelsByModel: ProviderConfigState["thoughtLevelsByModel"] =
     profile.protocol === "gemini"
@@ -104,6 +120,15 @@ export async function fetchApiModels(
   profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">,
   fetchImpl: typeof fetch = fetch
 ): Promise<{ ok: boolean; models: string[]; error?: string; normalizedBaseUrl?: string }> {
+  try {
+    assertAllowedApiRequest({
+      protocol: profile.protocol,
+      baseUrl: profile.baseUrl,
+      headers: profile.headers,
+    });
+  } catch (err) {
+    return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   const rawTrimmed = profile.baseUrl.trim().replace(/\/+$/, "");
@@ -111,6 +136,11 @@ export async function fetchApiModels(
   const effectiveBase = sanitized.url || profile.baseUrl;
   let normalizedBaseUrl = sanitized.stripped ? sanitized.url : undefined;
   try {
+    assertAllowedApiRequest({
+      protocol: profile.protocol,
+      baseUrl: effectiveBase,
+      headers: profile.headers,
+    });
     if (profile.protocol === "openai-compatible") {
       const headers: Record<string, string> = { ...(profile.headers ?? {}) };
       if (profile.apiKey.trim()) headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
@@ -129,64 +159,40 @@ export async function fetchApiModels(
       }
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
-      const models = Array.from(
-        new Set((json.data ?? []).map((item) => String(item.id ?? "").trim()).filter(Boolean))
+      const models = filterAllowedModelIds(
+        (json.data ?? []).map((item) => String(item.id ?? "").trim())
       ).sort((a, b) => a.localeCompare(b));
       return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed
         ? { ok: true, models, normalizedBaseUrl }
         : { ok: true, models };
     }
 
-    const anthropic = profile.protocol === "anthropic";
     const key = profile.apiKey.trim();
-    const url = new URL(
-      anthropic
-        ? buildAnthropicUrl(effectiveBase, "/v1/models")
-        : buildGeminiUrl(effectiveBase, "/models", key)
-    );
-    const headers: Record<string, string> = {
-      ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
-      ...profile.headers,
-    };
-    if (anthropic && key) headers["x-api-key"] = key;
+    const url = new URL(buildGeminiUrl(effectiveBase, "/models", key));
+    const headers: Record<string, string> = { ...profile.headers };
     const models = new Set<string>();
     const cursors = new Set<string>();
     const MAX_MODEL_LIST_PAGES = 50;
     for (let pageCount = 0; pageCount < MAX_MODEL_LIST_PAGES; pageCount += 1) {
       const res = await fetchImpl(url.toString(), { method: "GET", headers, signal: controller.signal });
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
-      let next: string | undefined;
-      if (anthropic) {
-        const page = (await res.json()) as {
-          data?: Array<{ id?: string }>;
-          has_more?: boolean;
-          last_id?: string;
-        };
-        for (const item of page.data ?? []) {
-          const id = String(item.id ?? "").trim();
-          if (id) models.add(id);
-        }
-        if (!page.has_more) break;
-        next = page.last_id;
-      } else {
-        const page = (await res.json()) as {
-          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-          nextPageToken?: string;
-        };
-        for (const item of page.models ?? []) {
-          if (item.supportedGenerationMethods && !item.supportedGenerationMethods.includes("generateContent"))
-            continue;
-          const id = String(item.name ?? "")
-            .replace(/^models\//, "")
-            .trim();
-          if (id) models.add(id);
-        }
-        if (!page.nextPageToken) break;
-        next = page.nextPageToken;
+      const page = (await res.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        nextPageToken?: string;
+      };
+      for (const item of page.models ?? []) {
+        if (item.supportedGenerationMethods && !item.supportedGenerationMethods.includes("generateContent"))
+          continue;
+        const id = String(item.name ?? "")
+          .replace(/^models\//, "")
+          .trim();
+        if (id && !isBlockedModelId(id)) models.add(id);
       }
+      if (!page.nextPageToken) break;
+      const next = page.nextPageToken;
       if (!next || cursors.has(next)) throw new Error("模型列表分页失败，服务未提供新的续页标识");
       cursors.add(next);
-      url.searchParams.set(anthropic ? "after_id" : "pageToken", next);
+      url.searchParams.set("pageToken", next);
     }
     return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed
       ? { ok: true, models: [...models], normalizedBaseUrl }
@@ -213,6 +219,20 @@ export async function testApiProfile(
   }
   if (!model) {
     return { ok: false, latencyMs: 0, error: "请至少填写一个模型 ID" };
+  }
+  try {
+    assertAllowedApiRequest({
+      protocol: profile.protocol,
+      baseUrl: profile.baseUrl,
+      modelId: model,
+      headers: profile.headers,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 
   const controller = new AbortController();
@@ -253,6 +273,13 @@ export async function testApiProfile(
 }
 
 export async function runApiTurn(options: RunApiTurnOptions): Promise<{ stopReason: string }> {
+  const effectiveModel = options.modelId || options.profile.defaultModel || options.profile.models[0] || "";
+  assertAllowedApiRequest({
+    protocol: options.profile.protocol,
+    baseUrl: options.profile.baseUrl,
+    modelId: effectiveModel,
+    headers: options.profile.headers,
+  });
   if (options.profile.credentialsUnavailable) {
     throw new Error(
       `模型服务「${options.profile.name}」凭据不可用，请在「设置 → 模型与用量 → 直连 API」补齐密钥和请求头。`

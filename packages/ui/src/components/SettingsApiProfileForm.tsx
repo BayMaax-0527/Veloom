@@ -17,8 +17,14 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { apiCredentialIssue } from "../../../shared/src/CoreTypes.js";
-import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "../../../shared/src/Types.js";
+import {
+  assertAllowedApiProfile,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  isBlockedApiBaseUrl,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
+import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
+import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/shared/Types.js";
 import {
   API_VENDOR_CATALOG,
   API_VENDOR_GROUPS,
@@ -55,7 +61,6 @@ function uniqueNonEmpty(items: string[]): string[] {
 }
 
 function protocolLabel(protocol: ApiProtocol): string {
-  if (protocol === "anthropic") return "Anthropic Messages";
   if (protocol === "gemini") return "Google Gemini";
   return "OpenAI 兼容";
 }
@@ -185,6 +190,10 @@ export function SettingsApiProfileForm({
   function handleBaseUrlChange(nextRaw: string) {
     setApiBaseUrl(nextRaw);
     setUrlHint(null);
+    if (isBlockedApiBaseUrl(nextRaw)) {
+      setUrlHint(BLOCKED_CLAUDE_POLICY_REASON);
+      return;
+    }
     const detected = detectProtocolFromUrl(nextRaw);
     if (detected && activePreset?.isCustom && detected !== apiProtocol) {
       setApiProtocol(detected);
@@ -218,8 +227,14 @@ export function SettingsApiProfileForm({
   function handleAddManualModels() {
     const incoming = uniqueNonEmpty(manualModelInput.split(/[\n,]+/));
     if (incoming.length === 0) return;
+    const blocked = incoming.filter((id) => isBlockedModelId(id));
+    const allowed = incoming.filter((id) => !isBlockedModelId(id));
+    if (blocked.length > 0) {
+      onNotice(BLOCKED_CLAUDE_POLICY_REASON);
+    }
+    if (allowed.length === 0) return;
     setSelectedModels((prev) => {
-      const next = uniqueNonEmpty([...prev, ...incoming]);
+      const next = uniqueNonEmpty([...prev, ...allowed]);
       if (!defaultModel && next[0]) setDefaultModel(next[0]);
       return next;
     });
@@ -262,6 +277,11 @@ export function SettingsApiProfileForm({
       onNotice("请先在高级连接设置中填写 API Base URL。");
       return;
     }
+    if (isBlockedApiBaseUrl(targetUrl)) {
+      setAdvancedOpen(true);
+      onNotice(BLOCKED_CLAUDE_POLICY_REASON);
+      return;
+    }
     if (sanitized.stripped && targetUrl !== apiBaseUrl.trim()) {
       setApiBaseUrl(targetUrl);
       setUrlHint(`已自动移除多余接口后缀「${sanitized.stripped}」`);
@@ -300,6 +320,12 @@ export function SettingsApiProfileForm({
 
   async function handleTestDraftApi() {
     const draft = buildDraftApiProfile();
+    try {
+      assertAllowedApiProfile(draft);
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : String(error));
+      return;
+    }
     setTestingDraft(true);
     setDraftApiTestResult(null);
     try {
@@ -321,6 +347,13 @@ export function SettingsApiProfileForm({
     }
     if (draft.models.length === 0) {
       onNotice("请至少勾选或添加一个模型 ID。");
+      return;
+    }
+    try {
+      assertAllowedApiProfile(draft);
+    } catch (error) {
+      setAdvancedOpen(true);
+      onNotice(error instanceof Error ? error.message : String(error));
       return;
     }
     setSaving(true);
@@ -653,7 +686,6 @@ export function SettingsApiProfileForm({
                 <option value="openai-compatible">
                   OpenAI 兼容（DeepSeek / Qwen / OpenRouter / Ollama）
                 </option>
-                <option value="anthropic">Anthropic Messages API（Claude）</option>
                 <option value="gemini">Google Gemini API</option>
               </select>
             </label>

@@ -37,7 +37,6 @@ export function formatCosts(costs: Record<string, number>) {
 
 const cliNames: Record<string, string> = {
   antigravity: "Antigravity",
-  claude: "Claude Code",
   codex: "Codex",
   gemini: "Gemini CLI",
 };

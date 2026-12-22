@@ -23,7 +23,6 @@ import styles from "./LoomiScope.module.css";
 
 const ENGINE_SHORT_NAMES: Record<Exclude<PluginEngineScope, "all">, string> = {
   codex: "Codex",
-  claude: "Claude",
   gemini: "Gemini",
   antigravity: "Antigravity",
 };

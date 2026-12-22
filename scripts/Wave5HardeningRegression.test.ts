@@ -29,7 +29,7 @@ import {
 import { pruneMigrationBackups } from "../apps/desktop/src/DatabaseMigrations.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "../apps/desktop/src/VeloomLogger.js";
-import { anthropicUsage, openAiUsage } from "../packages/acp-gateway/src/ApiClientStream.js";
+import { openAiUsage } from "../packages/acp-gateway/src/ApiClientStream.js";
 import { geminiThinkingConfig } from "../packages/acp-gateway/src/GeminiThinking.js";
 import {
   buildHostWindowCsp,
@@ -283,8 +283,8 @@ test("ModelRegistry drives ApiClientStream context windows and stays aligned wit
   const gpt5Usage = openAiUsage({ prompt_tokens: 500, completion_tokens: 100 }, "gpt-5");
   assert.equal(gpt5Usage?.size, 400_000);
 
-  const claudeUsage = anthropicUsage({ input_tokens: 500, output_tokens: 100 }, "claude-sonnet-4-5");
-  assert.equal(claudeUsage?.size, 200_000);
+  const deepseekUsage = openAiUsage({ prompt_tokens: 500, completion_tokens: 100 }, "deepseek-reasoner");
+  assert.equal(deepseekUsage?.size, 128_000);
 
   assert.deepEqual(resolveModelThoughtLevels("gemini-3-pro"), ["low", "high"]);
   assert.deepEqual(geminiThinkingConfig("gemini-3-pro", "high"), { thinkingLevel: "HIGH" });

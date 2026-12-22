@@ -17,14 +17,14 @@ import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 
 test("ACP extractProviderConfigState reads official modes from both configOptions and session_mode", () => {
   // 1. Via configOptions (category="mode")
-  const fromConfig = extractProviderConfigState("claude", [
+  const fromConfig = extractProviderConfigState("antigravity", [
     {
       id: "model",
       name: "Model",
       type: "select",
       category: "model",
-      currentValue: "claude-sonnet-4",
-      options: [{ value: "claude-sonnet-4", name: "Sonnet 4" }],
+      currentValue: "gemini-2.5-pro",
+      options: [{ value: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }],
     },
     {
       id: "mode",
@@ -98,7 +98,7 @@ test("VeloomDatabase persists session modeId and copies it on fork", () => {
   try {
     const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
     const proj = db.upsertProject("ModeTest", dir);
-    const sess = db.createSession(proj.id, "claude", "Mode Session");
+    const sess = db.createSession(proj.id, "antigravity", "Mode Session");
     const updated = db.updateSessionConfig(sess.id, { modeId: "acceptEdits" });
     assert.equal(updated.modeId, "acceptEdits");
     assert.equal(db.getSession(sess.id)?.modeId, "acceptEdits");
@@ -178,10 +178,10 @@ test("TodoReviewHubHelpers classifies user manual todos vs AI suggestions cleanl
   assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
 });
 
-test("sanitizePreferences preserves default modes, default Loom toggle, background engine, and proxy", () => {
+test("sanitizePreferences preserves allowed default modes, strips blocked claude mode, and keeps Loom/proxy settings", () => {
   const prefs = sanitizePreferences({
     defaultLoomReferenceEnabled: true,
-    defaultModesByProvider: { claude: "acceptEdits", codex: "auto" },
+    defaultModesByProvider: { claude: "acceptEdits", antigravity: "acceptEdits", codex: "auto" },
     loomBackgroundProviderId: "gemini",
     loomBackgroundModelId: "gemini-2.5-flash",
     networkProxy: {
@@ -191,7 +191,7 @@ test("sanitizePreferences preserves default modes, default Loom toggle, backgrou
     },
   });
   assert.equal(prefs.defaultLoomReferenceEnabled, true);
-  assert.deepEqual(prefs.defaultModesByProvider, { claude: "acceptEdits", codex: "auto" });
+  assert.deepEqual(prefs.defaultModesByProvider, { antigravity: "acceptEdits", codex: "auto" });
   assert.equal(prefs.loomBackgroundProviderId, "gemini");
   assert.equal(prefs.loomBackgroundModelId, "gemini-2.5-flash");
   assert.equal(prefs.networkProxy?.enabled, true);
@@ -205,13 +205,13 @@ test("VeloomDatabase enforces a single empty '新对话' per project and prunes 
     const proj = db.upsertProject("SingleEmptyTest", dir);
 
     // 1. First createOrReuseEmptySession creates one empty "新对话"
-    const s1 = db.createOrReuseEmptySession(proj.id, "claude");
+    const s1 = db.createOrReuseEmptySession(proj.id, "antigravity");
     assert.equal(s1.title, "新对话");
 
     // 2. Calling again while empty reuses the exact same session and keeps count at 1
     const s1Again = db.createOrReuseEmptySession(proj.id, "codex");
     assert.equal(s1Again.id, s1.id);
-    assert.equal(s1Again.providerId, "claude");
+    assert.equal(s1Again.providerId, "antigravity");
     assert.equal(db.listSessions(proj.id).length, 1);
 
     // 3. Active turn exclusion prevents hijacking an empty session that just started executing
@@ -220,18 +220,18 @@ test("VeloomDatabase enforces a single empty '新对话' per project and prunes 
     db.deleteSession(sDuringActiveTurn.id);
 
     // 4. Once a message exists in s1 (even if title stays "新对话"), a fresh empty "新对话" is created
-    db.addMessage({ sessionId: s1.id, role: "user", content: "新对话", providerId: "claude" });
-    const s2 = db.createOrReuseEmptySession(proj.id, "claude");
+    db.addMessage({ sessionId: s1.id, role: "user", content: "新对话", providerId: "antigravity" });
+    const s2 = db.createOrReuseEmptySession(proj.id, "antigravity");
     assert.notEqual(s2.id, s1.id);
     assert.equal(db.listSessions(proj.id).length, 2);
 
     // 5. Legacy duplicate empty "新对话" rows are pruned to 1 while renamed/archived/pinned/real sessions survive
-    const dup1 = db.createSession(proj.id, "claude", "新对话");
-    const dup2 = db.createSession(proj.id, "claude", "新对话");
-    const renamedEmpty = db.createSession(proj.id, "claude", "自定义空对话");
-    const archivedEmpty = db.createSession(proj.id, "claude", "新对话");
+    const dup1 = db.createSession(proj.id, "antigravity", "新对话");
+    const dup2 = db.createSession(proj.id, "antigravity", "新对话");
+    const renamedEmpty = db.createSession(proj.id, "antigravity", "自定义空对话");
+    const archivedEmpty = db.createSession(proj.id, "antigravity", "新对话");
     db.setSessionArchived(archivedEmpty.id, true);
-    const pinnedEmpty = db.createSession(proj.id, "claude", "新对话");
+    const pinnedEmpty = db.createSession(proj.id, "antigravity", "新对话");
     db.setSessionPinned(pinnedEmpty.id, true);
 
     const pruned = db.pruneDuplicateEmptySessions(proj.id);
@@ -245,7 +245,7 @@ test("VeloomDatabase enforces a single empty '新对话' per project and prunes 
     assert.equal(remainingIds.has(dup2.id), false);
 
     // 6. Clicking "新对话" when only pinnedEmpty exists still reuses it instead of creating a 2nd empty one
-    const reusedPinned = db.createOrReuseEmptySession(proj.id, "claude");
+    const reusedPinned = db.createOrReuseEmptySession(proj.id, "antigravity");
     assert.equal(reusedPinned.id, pinnedEmpty.id);
 
     db.close();

@@ -1,4 +1,4 @@
-import { type AnthropicUsage, mergeAnthropicUsage, parseSseChunk } from "@veloom/acp-gateway/ApiClientStream";
+import { parseSseChunk } from "@veloom/acp-gateway/ApiClientStream";
 import { isContextOverflowError, normalizeEndpointKey } from "@veloom/shared/LlmResilience.js";
 import type { ApiProviderProfile } from "@veloom/shared/Types.js";
 
@@ -133,65 +133,6 @@ export function assembleSyntheticJsonFromSseEvents(
   fallbackModel: string,
   events: ReadonlyArray<{ event?: string; data: string }>
 ): Record<string, unknown> {
-  if (protocol === "anthropic") {
-    let reportedModel = "";
-    let role = "assistant";
-    let stopReason = "";
-    let usage: AnthropicUsage = {};
-    const blocks = new Map<number, Record<string, unknown>>();
-    for (const ev of events) {
-      if (!ev.data || ev.data === "[DONE]") continue;
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(ev.data) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      const type = String(parsed.type ?? ev.event ?? "");
-      if (type === "error") {
-        const errObj = parsed.error as { message?: string } | undefined;
-        if (isContextOverflowError(errObj?.message ?? "")) {
-          throw new Error("本次输入超出所选模型上下文上限");
-        }
-        throw new Error("模型流式响应中断");
-      }
-      if (type === "message_start") {
-        const msg = (parsed.message ?? {}) as Record<string, unknown>;
-        if (typeof msg.model === "string") reportedModel = msg.model;
-        if (typeof msg.role === "string") role = msg.role;
-        usage = mergeAnthropicUsage(usage, msg.usage as AnthropicUsage | undefined);
-      } else if (type === "content_block_start") {
-        const idx = Number(parsed.index ?? 0);
-        const cb = (parsed.content_block ?? {}) as Record<string, unknown>;
-        const cbType = String(cb.type ?? "text");
-        blocks.set(idx, {
-          type: cbType,
-          ...(typeof cb.text === "string" ? { text: cb.text } : cbType === "text" ? { text: "" } : {}),
-        });
-      } else if (type === "content_block_delta") {
-        const idx = Number(parsed.index ?? 0);
-        const delta = (parsed.delta ?? {}) as Record<string, unknown>;
-        const prev = blocks.get(idx) ?? { type: "text", text: "" };
-        if (delta.type === "text_delta" && typeof delta.text === "string") {
-          prev.text = String(prev.text ?? "") + delta.text;
-          blocks.set(idx, prev);
-        }
-      } else if (type === "message_delta") {
-        const delta = (parsed.delta ?? {}) as Record<string, unknown>;
-        if (typeof delta.stop_reason === "string") stopReason = delta.stop_reason;
-        usage = mergeAnthropicUsage(usage, parsed.usage as AnthropicUsage | undefined);
-      }
-    }
-    const orderedBlocks = [...blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
-    return {
-      model: reportedModel,
-      role,
-      stop_reason: stopReason,
-      content: orderedBlocks,
-      usage,
-    };
-  }
-
   if (protocol === "gemini") {
     let modelVersion = fallbackModel;
     let finishReason = "";

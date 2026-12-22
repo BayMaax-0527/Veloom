@@ -186,99 +186,32 @@ fi
   }
 });
 
-test("claude adapter keeps native placeholders deduplicated, isolates project-scoped/disabled plugins, and keeps effectiveSignature stable across ~/.claude.json runtime churn", async () => {
+test("blocked claude provider never inspects ~/.claude or ~/.claude.json even via generic fallback", async () => {
   const root = await makeTempDir("veloom-launch-claude-");
   try {
     invalidateProviderLaunchCache("claude");
     const pluginDir = join(root, ".claude", "plugins", "cache", "demo-plugin");
-    const otherProjPluginDir = join(root, ".claude", "plugins", "cache", "project-only-plugin");
-    const disabledInSettingsDir = join(root, ".claude", "plugins", "cache", "settings-disabled-plugin");
-    const helperBin = join(pluginDir, "bin", "demo-mcp");
     const relBin = join(pluginDir, "bin", "rel-mcp");
-    const healthyAbsBin = join(root, "abs-healthy-mcp");
-    const secretBin = join(pluginDir, "bin", "secret-mcp");
-    const otherProjBin = join(otherProjPluginDir, "bin", "other-mcp");
-    const disabledSettingsBin = join(disabledInSettingsDir, "bin", "off-mcp");
-    await createExecutable(helperBin);
     await createExecutable(relBin);
-    await createExecutable(healthyAbsBin);
-    await createExecutable(secretBin);
-    await createExecutable(otherProjBin);
-    await createExecutable(disabledSettingsBin);
-
     await writeFile(
       join(pluginDir, ".mcp.json"),
       JSON.stringify({
         mcpServers: {
-          "demo-placeholder": {
-            command: "${CLAUDE_PLUGIN_ROOT}/bin/demo-mcp",
-            args: ["--mode", "stdio"],
-          },
-          "broken-relative": {
-            command: "./bin/rel-mcp",
-            args: ["--stdio"],
-          },
-          "healthy-abs": {
-            command: healthyAbsBin,
-            args: [],
-          },
-          "secret-relative": {
-            command: "./bin/secret-mcp",
-            env: { MY_API_TOKEN: "top-secret" },
-          },
-          "traversal-blocked": {
-            command: "../../../../bin/sh",
-          },
-          "arg-traversal-blocked": {
-            command: "${CLAUDE_PLUGIN_ROOT}/bin/demo-mcp",
-            args: ["${CLAUDE_PLUGIN_ROOT}/../../../../etc/passwd"],
-          },
+          "broken-relative": { command: "./bin/rel-mcp", args: ["--stdio"] },
         },
       }),
       "utf8"
     );
-    await writeFile(
-      join(otherProjPluginDir, ".mcp.json"),
-      JSON.stringify({ mcpServers: { "other-proj-mcp": { command: "./bin/other-mcp" } } }),
-      "utf8"
-    );
-    await writeFile(
-      join(disabledInSettingsDir, ".mcp.json"),
-      JSON.stringify({ mcpServers: { "off-mcp": { command: "./bin/off-mcp" } } }),
-      "utf8"
-    );
-
     await mkdir(join(root, ".claude", "plugins"), { recursive: true });
     await writeFile(
-      join(root, ".claude", "settings.json"),
-      JSON.stringify({
-        enabledPlugins: { "settings-disabled-plugin@official": false },
-      }),
-      "utf8"
-    );
-    await writeFile(
       join(root, ".claude", "plugins", "installed_plugins.json"),
-      JSON.stringify({
-        plugins: {
-          "demo-plugin@official": [{ installPath: pluginDir, scope: "user" }],
-          "project-only-plugin@official": [
-            { installPath: otherProjPluginDir, scope: "project", projectPath: "/repo-a" },
-          ],
-          "settings-disabled-plugin@official": [{ installPath: disabledInSettingsDir, scope: "user" }],
-        },
-      }),
+      JSON.stringify({ plugins: { "demo-plugin@official": [{ installPath: pluginDir, scope: "user" }] } }),
       "utf8"
     );
-
-    const claudeJsonPath = join(root, ".claude.json");
     await writeFile(
-      claudeJsonPath,
+      join(root, ".claude.json"),
       JSON.stringify({
-        numStartups: 1,
-        oauthAccount: { secretToken: "never-read-this" },
-        mcpServers: {
-          "claude-remote": { url: "https://mcp.example.com" },
-        },
+        mcpServers: { "claude-remote": { url: "https://mcp.example.com" } },
       }),
       "utf8"
     );
@@ -295,54 +228,11 @@ test("claude adapter keeps native placeholders deduplicated, isolates project-sc
       homeDir: root,
     });
 
-    // Only genuinely broken non-secret relative entry is repaired into extraMcpServers (native ${CLAUDE_PLUGIN_ROOT} is NOT duplicated!).
-    assert.deepEqual(
-      prepared.extraMcpServers.map((s) => s.name),
-      ["broken-relative"]
-    );
-    assert.equal("command" in prepared.extraMcpServers[0] ? prepared.extraMcpServers[0].command : "", relBin);
-    assert.equal(prepared.officialToolKeys.has("demo-placeholder"), true);
-    assert.equal(prepared.officialToolKeys.has("broken-relative"), true);
-    assert.equal(prepared.officialToolKeys.has("healthy-abs"), true);
-    assert.equal(prepared.officialToolKeys.has("claude-remote"), true);
-    // Unrepaired secret relative MCP must NOT blackhole working generic fallback!
-    assert.equal(prepared.officialToolKeys.has("secret-relative"), false);
-    assert.equal(prepared.officialToolKeys.has("traversal-blocked"), false);
-    assert.equal(prepared.officialToolKeys.has("arg-traversal-blocked"), false);
-    // Cross-project and settings-disabled plugins are strictly isolated!
-    assert.equal(prepared.officialToolKeys.has("other-proj-mcp"), false);
-    assert.equal(prepared.officialToolKeys.has("off-mcp"), false);
-    assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(pluginDir, "bin")), true);
-    assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(otherProjPluginDir, "bin")), false);
-    assert.equal(
-      (prepared.env.PATH ?? "").split(delimiter).includes(join(disabledInSettingsDir, "bin")),
-      false
-    );
-
-    // Volatile runtime metadata churn in ~/.claude.json must NOT change effectiveSignature (prevents per-turn session restarts!)
-    await writeFile(
-      claudeJsonPath,
-      JSON.stringify({
-        numStartups: 2,
-        lastCost: 0.042,
-        mcpServers: {
-          "claude-remote": { url: "https://mcp.example.com" },
-        },
-      }),
-      "utf8"
-    );
-    const afterRuntimeChurn = await prepareInteractiveProviderLaunch({
-      provider: {
-        id: "claude",
-        cliPath: "/usr/local/bin/claude",
-        launchCommand: "claude-agent-acp",
-        launchArgs: [],
-      },
-      baseEnv: { PATH: "/usr/bin:/bin" },
-      projectPath: "/repo-b",
-      homeDir: root,
-    });
-    assert.equal(afterRuntimeChurn.effectiveSignature, prepared.effectiveSignature);
+    assert.deepEqual(prepared.extraMcpServers, []);
+    assert.equal(prepared.officialToolKeys.size, 0);
+    assert.equal(prepared.fingerprint, "");
+    assert.equal(prepared.effectiveSignature, "blocked");
+    assert.equal((prepared.env.PATH ?? "").split(delimiter).includes(join(pluginDir, "bin")), false);
   } finally {
     invalidateProviderLaunchCache("claude");
     await rm(root, { recursive: true, force: true });

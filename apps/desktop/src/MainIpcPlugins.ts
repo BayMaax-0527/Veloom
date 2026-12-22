@@ -239,7 +239,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
           resolve(rt.bundledPluginsDir),
           resolve(rt.dataDir),
           resolve(join(home, ".agents", "skills")),
-          resolve(join(home, ".claude", "skills")),
           resolve(join(home, ".codex", "skills")),
           resolve(join(home, ".gemini", "skills")),
           resolve(join(home, ".codex", "plugins")),
@@ -383,7 +382,7 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     if (!query) {
       rt.pluginIconCache.warm([...catalog.items, ...catalog.discoveredInstalled], 32, 4);
       const hostBuckets = new Map<string, string[]>();
-      for (const providerKey of ["codex", "antigravity", "claude"]) {
+      for (const providerKey of ["codex", "antigravity"]) {
         const failed = catalog.sources.some(
           (source) => source.kind === providerKey && (!source.available || Boolean(source.error))
         );

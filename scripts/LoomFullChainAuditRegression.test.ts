@@ -107,10 +107,9 @@ test("1. Zero-whitelist model verification accepts custom endpoint IDs, aliases 
   assert.equal(matchesReportedModel("ep-20260315120000-abcde", "unknown"), false);
   assert.equal(matchesReportedModel("ep-20260315120000-abcde", "claude:unreported"), false);
 
-  assert.equal(matchesReportedModel("claude-sonnet-4-5", "claude-4-5-sonnet-20250929"), true);
-  assert.equal(matchesReportedModel("claude-sonnet-4", "claude-sonnet-4-20250514"), true);
-  assert.equal(matchesReportedModel("claude-sonnet-4", "claude-4.0-sonnet-20250514"), true);
-  assert.equal(matchesReportedModel("claude-4.5-sonnet-20250929", "claude-sonnet-4-5"), true);
+  assert.equal(matchesReportedModel("claude-sonnet-4-5", "claude-4-5-sonnet-20250929"), false);
+  assert.equal(matchesReportedModel("claude-sonnet-4", "claude-sonnet-4-20250514"), false);
+  assert.equal(matchesReportedModel("default", "claude-sonnet-4-20250514"), false);
   assert.equal(matchesReportedModel("deepseek-v3", "deepseek-chat"), true);
   assert.equal(matchesReportedModel("deepseek-r1", "deepseek-reasoner"), true);
 

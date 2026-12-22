@@ -31,7 +31,7 @@ export interface InstalledPluginEntry {
   developer?: string;
   category: string;
   sourceName: string;
-  sourceKind: "veloom" | "mcp" | "codex" | "antigravity" | "claude" | "gemini" | "dingtalk" | "custom_json";
+  sourceKind: "veloom" | "mcp" | "codex" | "antigravity" | "gemini" | "dingtalk" | "custom_json";
   engineScope: PluginEngineScope;
   capabilities: PluginCapability[];
   capabilityLabels?: string[];
@@ -78,8 +78,6 @@ export function engineScopeLabel(scope: PluginEngineScope): string {
       return "仅 Codex";
     case "antigravity":
       return "仅 Antigravity";
-    case "claude":
-      return "仅 Claude";
     case "gemini":
       return "仅 Gemini";
   }

@@ -48,7 +48,7 @@ export function marketplaceRoot(sourcePath: string): string {
   if (!path.toLowerCase().endsWith(".json")) return path;
   let dir = dirname(path);
   if (basename(dir) === "plugins" && basename(dirname(dir)) === ".agents") dir = dirname(dirname(dir));
-  else if (basename(dir) === ".claude-plugin" || basename(dir) === ".codex-plugin") dir = dirname(dir);
+  else if (basename(dir) === ".codex-plugin") dir = dirname(dir);
   return dir;
 }
 

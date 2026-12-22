@@ -32,9 +32,9 @@ flowchart LR
 | **Loomi（主动助理）** | 持续对话与受控交付 | 一个入口承接主动汇报、手动记录、静默工作和跟进（含自定义云灵形象与快捷小窗）。支持 `⌘F` / `⌘K` 全文检索与历史定位、划词引用追问、零 LLM 离线多格式成果导出，右栏核对建议、依据、文件修订与草稿，每一项交付独立核验和签发。 |
 | **Veloom Surface（LoomSurface）** | 内嵌交互面板与离线沙箱 | 常规对话与 Loomi 共用声明式交互面板（`veloom-ui`，基于 `@json-render/core` 薄适配层 + Zod 4 目录，含 7 类 Loomi 建议卡与参数联动图表）及严格离线 CSP 沙箱应用（`veloom-app://sandbox/`）；状态落盘 SQLite（`surface_states`）、右栏双向同步，所有参数引用与离线应用追问均在发送/填入前 fail-closed 复核 `canShare` 与草稿域边界。 |
 | **脉络内核** | 原件、记忆与工作 | [Lite v2](LoomProactiveArchitecture.md) 按授权来源增量读取，六表和两份全文索引保存历史。项目对话和定时任务共用检索权限。定时任务不能登记关注。 |
-| **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Claude Code / OpenCode 等）与直连 API（OpenAI 兼容 / Anthropic / Gemini）；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
+| **对话（Chat & Quick Chat）** | 多引擎深度协作入口 | 平等支持原生官方 CLI（ACP：Antigravity / Codex / Qwen Code / Kimi Code / OpenCode 等）与直连 API（OpenAI 兼容 / Gemini）；代码层全面封禁 Claude CLI 与 Anthropic/Claude 模型；支持快捷输入条、内联语音转文字、按需引用脉络（实例钉扎与原地重发）、历史分支 Fork 与会话自动命名。 |
 | **空间（Space & Canvas）** | 本地资产与编辑落地点 | 项目文件树、高保真预览（Markdown 双态编辑 / 思维导图 / PDF / Word / Excel / PPT / 代码 / 媒体）、定点 Diff 修订、Office 成品生成与原地编辑（防 Zip Bomb 限额）、全格式正文检索。 |
-| **插件工作台（Skill + MCP + CLI）** | 感官与手脚 | 统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.claude`、`~/.codex`、`~/.gemini`、项目级及软链接目录）、远程/本地 MCP（含 PKCE OAuth 授权窗口）与本机 CLI 连接器（内置邮箱/日历，模板支持钉钉/飞书/企微/火山，并自动发现本机 `dws` + 技能）。 |
+| **插件工作台（Skill + MCP + CLI）** | 感官与手脚 | 统一管理标准 Agent Skills（兼容 `~/.agents`、`~/.codex`、`~/.gemini`、项目级及软链接目录，不读取 `~/.claude`）、远程/本地 MCP（含 PKCE OAuth 授权窗口）与本机 CLI 连接器（内置邮箱/日历，模板支持钉钉/飞书/企微/火山，并自动发现本机 `dws` + 技能）。 |
 | **定时任务（Schedules）** | 无人值守自动化 | 基于严格 Cron 的项目级定时任务（支持 ACP 与直连 API 双通道），具备全局并发槽位限流（默认 2）、完整 `PermissionPolicy` 与美元预算计费接入、非侵入桌面通知引导与崩溃恢复。 |
 | **Loomi 对话与记录** | 连续对话和本机记录 | 全局快捷键唤出轻量对话小窗，主窗口保留原页面。通过「记一条」保存文字、图片与文件，按授权范围整理，复制到项目需要明确选择。 |
 | **媒体入口 / 语音输入 / 设置与预算** | 轻量基础设施 | 原生挂载官方图片/视频入口并自动归档；按需从官方源下载且经哈希校验的离线/云端语音转文字；纯本地明暗双主题设置、代理配置、安全权限策略与多币种用量预算熔断。 |
@@ -45,8 +45,9 @@ flowchart LR
    - 所有外部写/发/改动作必须经用户核对、原生确认窗审批与一次性 `permit()` 签发，严禁后台静默外发。
    - 任何本地文件清理均须移入系统废纸篓（`SafeTrash` / `shell.trashItem` / `/usr/bin/trash`），严禁永久删除用户数据。
    - 本地读写严格限制在已授权项目内（`resolveProjectPath` + `O_NOFOLLOW` + `protectedFilePatterns`），拒绝软链接逃逸、命令注入与未经确认的盲覆写。
-2. **官方合规红线**：
+2. **官方合规与引擎排除红线**：
    - 仅调用官方未修改 CLI（标准 ACP 与公开子命令）或用户自有官方 API Key；严禁反代、抓包、偷读 CLI 认证凭证或访问非官方配额接口。
+   - 全链路禁用 Claude CLI、Anthropic 协议、Anthropic 域名与任何 `claude` / `anthropic/` 模型调用（含中转/聚合平台），并停止读取 `~/.claude` 目录与 `claude-plugins-official` 市场（单一策略真源见 `packages/shared/src/BlockedProviders.ts`）。
 3. **明确不做（保持克制）**：
    - 不做云端账号托管、闭源商店或社交体系；
    - 不做 Obsidian Vault 文件格式或语法生态兼容（`.obsidian/` / `[[wikilinks]]`），脉络记忆只保存在数据库内；
@@ -78,7 +79,7 @@ flowchart TB
   DESKTOP <--> LITE
   DESKTOP <--> STATE
   DESKTOP <-->|"结构化短消息（零密钥穿透）"| OFFICE
-  ACP["统一引擎网关 (packages/acp-gateway)<br/>进程组隔离 ACP (agy/codex/claude/opencode) + 直连 API (OpenAI/Anthropic/Gemini)"]
+  ACP["统一引擎网关 (packages/acp-gateway)<br/>进程组隔离 ACP (agy/codex/opencode 等) + 直连 API (OpenAI 兼容/Gemini)"]
   MCP["内置工作区 MCP (packages/workspace-mcp)<br/>画布选区 · 版本草稿 · 受保护规则拦截的 Office 工具"]
   STORE["配置与插件层 (packages/config-store + plugins/)<br/>原子串行落盘 · 钥匙串加密 · Skills/MCP/CLI 注册表 · PKCE OAuth"]
 

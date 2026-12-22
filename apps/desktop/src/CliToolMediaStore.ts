@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
-import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
-import type { ImageStorageScope, ToolCallImagePreview } from "../../../packages/shared/src/Types.js";
+import { isBlockedCliProviderId } from "@veloom/shared/BlockedProviders.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type { ImageStorageScope, ToolCallImagePreview } from "@veloom/shared/Types.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import {
   isContainedInside,
@@ -77,13 +78,10 @@ export function resolveCliScreenshotBaseDir(providerId: string, opts: CliScreens
   if (cleanId === "codex") {
     return join(resolveCodexHomeForMedia(opts), "tmp", "veloom-screenshots");
   }
-  if (cleanId === "claude") {
-    return join(home, ".claude", "tmp", "veloom-screenshots");
-  }
   if (cleanId === "antigravity") {
     return join(home, ".gemini", "antigravity-cli", "tmp", "veloom-screenshots");
   }
-  if (!cleanId.startsWith("api:") && isSafeProviderDotDirId(cleanId)) {
+  if (!cleanId.startsWith("api:") && !isBlockedCliProviderId(cleanId) && isSafeProviderDotDirId(cleanId)) {
     return join(home, `.${cleanId}`, "tmp", "veloom-screenshots");
   }
   return join(resolve(opts.dataDir), "cli-media", sanitizePathToken(cleanId, "default"));
@@ -112,7 +110,6 @@ export async function isPathInsideCliScreenshotRoots(
   const explicitRoots = [
     join(resolve(opts.dataDir), "cli-media"),
     join(resolveCodexHomeForMedia(opts), "tmp", "veloom-screenshots"),
-    join(resolve(opts.homeDir ?? homedir()), ".claude", "tmp", "veloom-screenshots"),
     join(resolve(opts.homeDir ?? homedir()), ".gemini", "antigravity-cli", "tmp", "veloom-screenshots"),
   ];
   for (const root of explicitRoots) {
@@ -129,6 +126,7 @@ export async function isPathInsideCliScreenshotRoots(
     if (
       parts.length >= 4 &&
       parts[0]?.startsWith(".") &&
+      !isBlockedCliProviderId(parts[0].slice(1)) &&
       isSafeProviderDotDirId(parts[0].slice(1)) &&
       parts[1] === "tmp" &&
       parts[2] === "veloom-screenshots"
@@ -396,8 +394,9 @@ export async function cleanupSessionCliScreenshots(
 ): Promise<void> {
   const safeSession = sanitizePathToken(sessionId, "session");
   const candidates = new Set<string>();
-  const providerIds = providerId ? [providerId] : ["codex", "claude", "antigravity"];
+  const providerIds = providerId ? [providerId] : ["codex", "antigravity"];
   for (const pid of providerIds) {
+    if (isBlockedCliProviderId(pid)) continue;
     candidates.add(join(resolveCliScreenshotBaseDir(pid, envOptions), safeSession));
     candidates.add(join(resolveFallbackCliMediaBaseDir(pid, envOptions), safeSession));
   }
@@ -422,7 +421,6 @@ export async function pruneExpiredCliScreenshots(
   const cutoff = Date.now() - maxAgeMs;
   const sessionRoots = [
     join(resolveCodexHomeForMedia(envOptions), "tmp", "veloom-screenshots"),
-    join(resolve(envOptions.homeDir ?? homedir()), ".claude", "tmp", "veloom-screenshots"),
     join(resolve(envOptions.homeDir ?? homedir()), ".gemini", "antigravity-cli", "tmp", "veloom-screenshots"),
   ];
 

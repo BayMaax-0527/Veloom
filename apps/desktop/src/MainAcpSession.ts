@@ -2,6 +2,7 @@ import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -103,11 +104,20 @@ export async function ensureLiveSession(
     return existing!;
   }
 
+  assertAllowedCliProvider({ providerId: sess.providerId });
+
   const providers = await detectDesktopAcpProviders(rt, {
     onlyInstalledOrAdded: false,
     includeAuthStatus: true,
   });
   const provider = providers.find((p) => p.id === sess.providerId);
+  if (provider) {
+    assertAllowedCliProvider({
+      providerId: provider.id,
+      command: provider.launchCommand ?? provider.cliPath,
+      args: provider.launchArgs,
+    });
+  }
   if (!provider || !provider.ready || !provider.launchCommand) {
     if (existing) await closeLiveSession(rt, sessionId);
     if (provider?.authStatus === "needs_login") {
@@ -126,8 +136,8 @@ export async function ensureLiveSession(
     extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
   });
 
-  // Decouple volatile runtime metadata writes (e.g. ~/.claude.json lastCost/numStartups)
-  // from live-session teardown: only restart when the effective launch payload actually changed.
+  // Decouple volatile runtime metadata writes from live-session teardown:
+  // only restart when the effective launch payload actually changed.
   if (baseMatch && existing!.effectiveLaunchSignature === preparedLaunch.effectiveSignature) {
     existing!.launchFingerprint = preparedLaunch.fingerprint || currentLaunchFingerprint;
     if (foreground) {

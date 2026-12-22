@@ -98,7 +98,6 @@ export const SPACE_LABEL: Record<SpaceCategory, string> = SPACE_CATEGORY_TITLES;
 export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   antigravity: "Antigravity",
   codex: "Codex",
-  claude: "Claude Code",
   qwen: "Qwen Code",
   kimi: "Kimi Code",
   copilot: "GitHub Copilot CLI",

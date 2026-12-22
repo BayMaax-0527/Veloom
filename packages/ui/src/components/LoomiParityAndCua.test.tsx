@@ -428,7 +428,7 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
   it("LoomiModelChoice 多引擎与多模型使用与常规对话一致的二级联选浮层，支持搜索与去重前缀", async () => {
     const manyModels = [
       { providerId: "antigravity", modelId: "gemini-4-neon", label: "Antigravity · gemini-4-neon" },
-      { providerId: "antigravity", modelId: "claude-opus-5-5", label: "Antigravity · claude-opus-5-5" },
+      { providerId: "antigravity", modelId: "gemini-2.5-pro", label: "Antigravity · gemini-2.5-pro" },
       {
         providerId: "opencode",
         modelId: "opencode/deepseek-v4.1-flash",
@@ -436,8 +436,8 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       },
       {
         providerId: "opencode",
-        modelId: "opencode/claude-sonnet-5",
-        label: "OpenCode · opencode/claude-sonnet-5",
+        modelId: "opencode/qwen-coder-3",
+        label: "OpenCode · opencode/qwen-coder-3",
       },
       {
         providerId: "opencode",
@@ -476,11 +476,11 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
 
     // Opening 模型 flyout under OpenCode strips redundant "opencode/" prefix and lets user pick another model
     fireEvent.click(screen.getByRole("menuitem", { name: /^模型/ }));
-    const optionText = await screen.findByText("claude-sonnet-5");
+    const optionText = await screen.findByText("qwen-coder-3");
     const optionBtn = optionText.closest('[role="menuitemradio"]');
     expect(optionBtn).toBeTruthy();
     fireEvent.click(optionBtn!);
-    expect(trigger.getAttribute("aria-label")).toContain("OpenCode · opencode/claude-sonnet-5");
+    expect(trigger.getAttribute("aria-label")).toContain("OpenCode · opencode/qwen-coder-3");
   });
 
   it("ComputerUseLiveOverlay 支持多窗口切换、步骤抽屉展开、一键唤到前台、收起胶囊、真正关闭与急停", async () => {

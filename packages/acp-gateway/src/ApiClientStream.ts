@@ -113,28 +113,6 @@ export interface OpenAiUsage {
   prompt_tokens_details?: { cached_tokens?: number };
 }
 
-export interface AnthropicUsage {
-  input_tokens?: number;
-  output_tokens?: number;
-  cache_read_input_tokens?: number;
-  cache_creation_input_tokens?: number;
-}
-
-export function anthropicUsage(raw: AnthropicUsage, modelId?: string | null): UsageInfo | undefined {
-  if (typeof raw.input_tokens !== "number" && typeof raw.output_tokens !== "number") return undefined;
-  const cached = raw.cache_read_input_tokens ?? 0;
-  const input = (raw.input_tokens ?? 0) + cached + (raw.cache_creation_input_tokens ?? 0);
-  const output = raw.output_tokens ?? 0;
-  return {
-    used: input + output,
-    size: resolveModelContextWindow(modelId, 200_000),
-    totalTokens: input + output,
-    inputTokens: input,
-    outputTokens: output,
-    cachedTokens: cached,
-  };
-}
-
 export function openAiUsage(raw?: OpenAiUsage | null, modelId?: string | null): UsageInfo | undefined {
   if (!raw) return undefined;
   const { prompt_tokens: inputTokens, completion_tokens: outputTokens } = raw;
@@ -163,17 +141,15 @@ export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: s
   if (!clean) return { url: "" };
 
   const patterns =
-    protocol === "anthropic"
-      ? [/\/messages$/i, /\/models$/i]
-      : protocol === "gemini"
-        ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
-        : [
-            /\/chat\/completions$/i,
-            /\/responses$/i,
-            /\/completions$/i,
-            /\/audio\/transcriptions$/i,
-            /\/models$/i,
-          ];
+    protocol === "gemini"
+      ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
+      : [
+          /\/chat\/completions$/i,
+          /\/responses$/i,
+          /\/completions$/i,
+          /\/audio\/transcriptions$/i,
+          /\/models$/i,
+        ];
 
   for (const pattern of patterns) {
     const match = clean.match(pattern);
@@ -210,33 +186,12 @@ export function buildOpenAiUrl(baseUrl: string, path: string): string {
   return `${base}${path}`;
 }
 
-export function buildAnthropicUrl(baseUrl: string, path: string): string {
-  const sanitized = sanitizeApiBaseUrl(baseUrl, "anthropic").url;
-  const base = normalizeBaseUrl(sanitized, "https://api.anthropic.com");
-  if (base.endsWith("/v1")) return `${base}${path.replace(/^\/v1/, "")}`;
-  return `${base}${path}`;
-}
-
 export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): string {
   const sanitized = sanitizeApiBaseUrl(baseUrl, "gemini").url;
   const base = normalizeBaseUrl(sanitized, "https://generativelanguage.googleapis.com/v1beta");
   const sep = path.includes("?") ? "&" : "?";
   const keyParam = apiKey ? `${sep}key=${encodeURIComponent(apiKey)}` : "";
   return `${base}${path}${keyParam}`;
-}
-
-export function mergeAnthropicUsage(prev: AnthropicUsage, incoming?: AnthropicUsage | null): AnthropicUsage {
-  if (!incoming || typeof incoming !== "object") return prev;
-  const next: AnthropicUsage = { ...prev };
-  if (typeof incoming.input_tokens === "number") next.input_tokens = incoming.input_tokens;
-  if (typeof incoming.output_tokens === "number") next.output_tokens = incoming.output_tokens;
-  if (typeof incoming.cache_read_input_tokens === "number") {
-    next.cache_read_input_tokens = incoming.cache_read_input_tokens;
-  }
-  if (typeof incoming.cache_creation_input_tokens === "number") {
-    next.cache_creation_input_tokens = incoming.cache_creation_input_tokens;
-  }
-  return next;
 }
 
 export function parseToolArgsStrict(
@@ -345,15 +300,6 @@ export function safeJsonParse(raw: string): Record<string, unknown> {
 export function truncatePreview(text: string, maxChars = 1800): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, maxChars)}\n…（已截断，共 ${text.length} 字符）`;
-}
-
-export function mapAnthropicBudget(thoughtLevel: string | null): number | null {
-  if (!thoughtLevel) return null;
-  const lvl = thoughtLevel.toLowerCase();
-  if (lvl === "off" || lvl === "none" || lvl === "disabled") return null;
-  if (lvl === "low" || lvl === "minimal") return 2048;
-  if (lvl === "high" || lvl === "max" || lvl === "xhigh") return 16384;
-  return 8192;
 }
 
 export function parseSseChunk(chunk: string): { event?: string; data: string } | null {

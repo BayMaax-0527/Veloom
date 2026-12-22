@@ -36,7 +36,6 @@ export {
   type ApiMaterialImage,
   type ApiMaterialText,
   iterateSseEvents,
-  mergeAnthropicUsage,
   normalizeStrictAlternationMessages,
   parseToolArgsStrict,
   sanitizeSchemaForGemini,

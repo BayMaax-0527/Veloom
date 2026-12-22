@@ -18,7 +18,6 @@ import {
 } from "../apps/desktop/src/ManagedConnectorCli.js";
 import { registerMarketplaceMcp } from "../apps/desktop/src/MarketplaceActions.js";
 import {
-  discoverClaudeInstalledPlugins,
   discoverGeminiInstalledPlugins,
   isDiscoveredHostSkillPath,
 } from "../apps/desktop/src/PluginMarketplaceCodex.js";
@@ -122,10 +121,10 @@ test("the managed installer retains each connector and returns executable login 
 
 test("each host plugin keeps its own same-name skill, and only its discovered files can be revealed", async (t) => {
   const { dir } = await fixture(t);
-  const registry = join(dir, ".claude", "plugins");
-  const claude = join(registry, "cache", "audit");
-  const gemini = join(dir, ".gemini", "extensions", "audit");
-  for (const root of [claude, gemini]) {
+  const geminiA = join(dir, ".gemini", "extensions", "audit-a");
+  const geminiB = join(dir, ".gemini", "extensions", "audit-b");
+  const claudeDir = join(dir, ".claude", "plugins", "cache", "blocked");
+  for (const root of [geminiA, geminiB, claudeDir]) {
     await mkdir(join(root, "skills", "review"), { recursive: true });
     await writeFile(
       join(root, "skills", "review", "SKILL.md"),
@@ -133,21 +132,20 @@ test("each host plugin keeps its own same-name skill, and only its discovered fi
     );
   }
   await writeFile(
-    join(registry, "installed_plugins.json"),
-    JSON.stringify({ plugins: { audit: [{ installPath: claude }] } })
+    join(dir, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({ plugins: { blocked: [{ installPath: claudeDir }] } })
   );
-  await writeFile(join(gemini, "gemini-extension.json"), JSON.stringify({ name: "audit" }));
-  const discoveredInstalled = [
-    ...(await discoverClaudeInstalledPlugins(undefined, dir)),
-    ...(await discoverGeminiInstalledPlugins(undefined, dir)),
-  ];
+  await writeFile(join(geminiA, "gemini-extension.json"), JSON.stringify({ name: "audit-a" }));
+  await writeFile(join(geminiB, "gemini-extension.json"), JSON.stringify({ name: "audit-b" }));
+  const discoveredInstalled = await discoverGeminiInstalledPlugins(undefined, dir);
   const catalog = { items: [], discoveredInstalled } as unknown as MarketplaceCatalogResponse;
   const entries = buildInstalledPluginEntries({ plugins: [], mcpServers: [], catalog, authProbes: {} });
   const skills = collectDirectorySkills([], entries);
   assert.equal(skills.plugin.length, 2);
   assert.equal(skills.all.length, 2);
   for (const skill of skills.all) assert.equal(await isDiscoveredHostSkillPath(skill.path!, dir), true);
-  assert.equal(await isDiscoveredHostSkillPath(join(gemini, "unlisted.txt"), dir), false);
+  assert.equal(await isDiscoveredHostSkillPath(join(geminiA, "unlisted.txt"), dir), false);
+  assert.equal(await isDiscoveredHostSkillPath(join(claudeDir, "skills", "review", "SKILL.md"), dir), false);
 });
 
 test("embedded VTIMEZONE definitions supply both fixed and recurring offsets independently of host time", () => {

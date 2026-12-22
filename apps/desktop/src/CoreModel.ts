@@ -1,9 +1,4 @@
-import {
-  apiSessionProfile,
-  anthropicUsage,
-  mapAnthropicBudget,
-  openAiUsage,
-} from "../../../packages/acp-gateway/src/ApiClientStream.js";
+import { apiSessionProfile, openAiUsage } from "../../../packages/acp-gateway/src/ApiClientStream.js";
 import { geminiThinkingConfig } from "../../../packages/acp-gateway/src/GeminiThinking.js";
 import {
   check,
@@ -46,8 +41,6 @@ import { veloomLogger } from "./VeloomLogger.js";
 
 const maxReplyBytes = 4 * 1024 * 1024;
 const maxErrorSnippetBytes = 4096;
-const ANTHROPIC_DEFAULT_MAX_TOKENS = 16384;
-const ANTHROPIC_VISION_MAX_TOKENS = 8192;
 
 /** Read a small bounded prefix of an HTTP error body for classification only. Never persist raw bodies. */
 async function readBoundedErrorText(response: Response): Promise<string> {
@@ -259,24 +252,6 @@ function buildApiPayload(
   jpeg?: string,
   imageMime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg"
 ): Record<string, unknown> {
-  if (protocol === "anthropic") {
-    const content: Array<Record<string, unknown>> = jpeg
-      ? [
-          { type: "image", source: { type: "base64", media_type: imageMime, data: jpeg } },
-          { type: "text", text: request.input },
-        ]
-      : [{ type: "text", text: request.input }];
-    const baseMaxTokens = jpeg ? ANTHROPIC_VISION_MAX_TOKENS : ANTHROPIC_DEFAULT_MAX_TOKENS;
-    const budgetTokens = mapAnthropicBudget(thoughtLevel ?? null);
-    const effectiveMax = budgetTokens ? Math.max(baseMaxTokens, budgetTokens + 8192) : baseMaxTokens;
-    return {
-      model,
-      max_tokens: effectiveMax,
-      system: request.system,
-      messages: [{ role: "user", content }],
-      ...(budgetTokens ? { thinking: { type: "enabled", budget_tokens: budgetTokens } } : {}),
-    };
-  }
   if (protocol === "gemini") {
     const parts: Array<Record<string, unknown>> = jpeg
       ? [{ inline_data: { mime_type: imageMime, data: jpeg } }, { text: request.input }]
@@ -314,47 +289,6 @@ function parseApiReply(
   model: string,
   data: any
 ): { result: ModelResponse; charge: CoreCharge | null } {
-  if (protocol === "anthropic") {
-    const usage = data?.usage
-      ? anthropicUsage({
-          input_tokens: count(data.usage.input_tokens),
-          output_tokens: count(data.usage.output_tokens),
-          cache_read_input_tokens: count(data.usage.cache_read_input_tokens),
-          cache_creation_input_tokens: count(data.usage.cache_creation_input_tokens),
-        })
-      : undefined;
-    const blocks = Array.isArray(data?.content) ? data.content : [];
-    const hasToolUse = blocks.some((b: any) => b?.type === "tool_use" || b?.type === "server_tool_use");
-    const text = blocks
-      .filter((b: any) => b?.type === "text" && typeof b.text === "string")
-      .map((b: any) => b.text)
-      .join("");
-    const result: ModelResponse = {
-      text: normalizeStructuredReplyText(text),
-      reported: typeof data?.model === "string" && data.model.length <= 256 ? data.model : "",
-      tokens: count(usage?.totalTokens),
-      inputTokens: count(usage?.inputTokens),
-      outputTokens: count(usage?.outputTokens),
-    };
-    const stopReason = data?.stop_reason;
-    if (!matchesReportedModel(model, result.reported)) {
-      result.text = "";
-      result.rejected = "无法核实响应模型，已保留断点";
-    } else if (
-      hasToolUse ||
-      !result.text.trim() ||
-      (data?.role && data.role !== "assistant") ||
-      (stopReason !== "end_turn" && stopReason !== "stop_sequence")
-    ) {
-      result.text = "";
-      result.rejected =
-        stopReason === "max_tokens"
-          ? "模型输出截断，请限制关系数量和摘要篇幅"
-          : "模型输出不完整或附带工具调用，保留当前断点";
-    }
-    return { result, charge: reportedCharge(data?.usage) };
-  }
-
   if (protocol === "gemini") {
     const meta = data?.usageMetadata;
     const inputTokens = count(meta?.promptTokenCount);
@@ -469,21 +403,8 @@ export async function coreCompletion(
   const capKey = endpointModelCacheKey(profile.baseUrl, protocol, model);
   const payload = buildApiPayload(protocol, model, request, thoughtLevel, jpeg, imageMime);
   const learnedCap = resilience ? getLearnedMaxOutputTokens(capKey) : undefined;
-  if (learnedCap !== undefined) {
-    if (
-      protocol === "anthropic" &&
-      typeof payload.max_tokens === "number" &&
-      learnedCap < payload.max_tokens
-    ) {
-      payload.max_tokens = learnedCap;
-      const thinking = payload.thinking as { budget_tokens?: number } | undefined;
-      if (thinking && typeof thinking.budget_tokens === "number" && thinking.budget_tokens >= learnedCap) {
-        if (learnedCap > 2048) payload.thinking = { type: "enabled", budget_tokens: learnedCap - 1024 };
-        else delete payload.thinking;
-      }
-    } else if (protocol === "openai-compatible" && payload.max_tokens === undefined) {
-      payload.max_tokens = learnedCap;
-    }
+  if (learnedCap !== undefined && protocol === "openai-compatible" && payload.max_tokens === undefined) {
+    payload.max_tokens = learnedCap;
   }
   const allowStreamFallback = Boolean(resilience?.allowStreamFallback);
   const applyStreamingFields = (
@@ -640,34 +561,6 @@ export async function coreCompletion(
       activePayload = fallbackPayload;
       consumedErrorText = null;
       response = await dispatchRequest(activePayload, useStream);
-    } else if (protocol === "anthropic") {
-      const loweredMax =
-        typeof activePayload.max_tokens === "number"
-          ? parseMaxTokensLimitFromError(consumedErrorText, activePayload.max_tokens)
-          : null;
-      if (loweredMax !== null) {
-        if (resilience) setLearnedMaxOutputTokens(capKey, loweredMax);
-        const fallbackPayload: Record<string, unknown> = { ...activePayload, max_tokens: loweredMax };
-        const thinking = fallbackPayload.thinking as { budget_tokens?: number } | undefined;
-        if (thinking && typeof thinking.budget_tokens === "number" && thinking.budget_tokens >= loweredMax) {
-          if (loweredMax > 2048) {
-            fallbackPayload.thinking = { type: "enabled", budget_tokens: loweredMax - 1024 };
-          } else {
-            delete fallbackPayload.thinking;
-          }
-        }
-        activePayload = fallbackPayload;
-        consumedErrorText = null;
-        response = await dispatchRequest(activePayload, useStream);
-      } else if ("thinking" in activePayload && !isContextOverflowError(consumedErrorText)) {
-        const fallbackPayload: Record<string, unknown> = { ...activePayload };
-        delete fallbackPayload.thinking;
-        activePayload = fallbackPayload;
-        consumedErrorText = null;
-        response = await dispatchRequest(activePayload, useStream);
-      } else {
-        break;
-      }
     } else if (protocol === "gemini" && activePayload.generationConfig) {
       const genCfg = activePayload.generationConfig as Record<string, unknown>;
       if ("thinkingConfig" in genCfg && !isContextOverflowError(consumedErrorText)) {

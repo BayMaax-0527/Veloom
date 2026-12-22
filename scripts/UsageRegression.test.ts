@@ -170,29 +170,25 @@ test("Gemini bills the final snapshot once per model request across a tool round
   );
 });
 
-test("Anthropic usage snapshots include cached input and count cumulative output once", async () => {
+test("Blocked Anthropic protocol is rejected before issuing any HTTP request or recording usage", async () => {
   const receipts: UsageInfo[] = [];
-  await runApiTurn(
-    turn(
-      "anthropic",
-      async () =>
-        sse(
-          {
-            type: "message_start",
-            message: {
-              usage: { input_tokens: 10, cache_read_input_tokens: 12, cache_creation_input_tokens: 8 },
-            },
+  let calls = 0;
+  await assert.rejects(
+    () =>
+      runApiTurn(
+        turn(
+          "anthropic" as unknown as ApiProtocol,
+          async () => {
+            calls += 1;
+            return sse();
           },
-          { type: "message_delta", usage: { output_tokens: 3 } },
-          { type: "message_delta", usage: { output_tokens: 5 }, delta: { stop_reason: "end_turn" } }
-        ),
-      receipts
-    )
+          receipts
+        )
+      ),
+    /已禁用/
   );
-  assert.deepEqual(
-    receipts.map((u) => [u.inputTokens, u.outputTokens, u.cachedTokens, u.totalTokens]),
-    [[30, 5, 12, 35]]
-  );
+  assert.equal(calls, 0);
+  assert.deepEqual(receipts, []);
 });
 
 test("ACP cumulative cost deltas survive restart and are scoped to the native session and currency", async (t) => {

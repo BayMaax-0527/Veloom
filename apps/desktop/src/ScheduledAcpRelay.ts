@@ -23,7 +23,7 @@ function registeredTool(
 /**
  * Guards scheduled ACP MCP relay approvals across all ACP providers:
  * - Codex correlates a pending `tool_call` (`_meta.is_mcp_tool_call`) with a bare `request_permission`.
- * - Antigravity / Claude / OpenCode send inline MCP metadata (`ServerName`/`ToolName`, `server_name`/`tool_name`, or `mcp__<server>__<tool>`).
+ * - Antigravity / OpenCode send inline MCP metadata (`ServerName`/`ToolName`, `server_name`/`tool_name`, or `mcp__<server>__<tool>`).
  * All paths fail-closed on shell commands, file locations, foreign servers, or unlisted tools.
  */
 export function createScheduledAcpRelayGuard(providerId: string) {
@@ -83,7 +83,7 @@ export function createScheduledAcpRelayGuard(providerId: string) {
     const previous = request.sessionId === boundSession ? calls.get(call.toolCallId) : undefined;
     const marked = request._meta?.is_mcp_tool_approval === true;
 
-    // 1. Inline MCP permission check across bound scheduled servers (supports Antigravity / Claude / OpenCode / etc.)
+    // 1. Inline MCP permission check across bound scheduled servers (supports Antigravity / OpenCode / etc.)
     if (request.sessionId === boundSession && servers.size > 0 && !marked) {
       const hasInlineServer = Boolean(
         call.rawInput &&

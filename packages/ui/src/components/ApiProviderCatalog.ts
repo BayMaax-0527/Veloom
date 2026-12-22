@@ -163,20 +163,6 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     keywords: "gpt chatgpt o1 o3 o4",
   },
   {
-    id: "anthropic",
-    label: "Anthropic Claude",
-    name: "Anthropic Claude",
-    group: "global",
-    description: "Claude Messages 原生接口",
-    protocol: "anthropic",
-    baseUrl: "https://api.anthropic.com",
-    models: ["claude-sonnet-4-5", "claude-opus-4-1", "claude-3-7-sonnet-latest"],
-    thoughtLevels: ["off", "low", "medium", "high"],
-    brandId: "anthropic",
-    apiKeyHint: "sk-ant-…",
-    keywords: "claude sonnet opus haiku",
-  },
-  {
     id: "gemini",
     label: "Google Gemini",
     name: "Google Gemini",
@@ -198,7 +184,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     description: "统一网关调用全球主流模型",
     protocol: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
-    models: ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "deepseek/deepseek-r1"],
+    models: ["openai/gpt-4.1", "google/gemini-2.5-pro", "deepseek/deepseek-r1"],
     brandId: "openrouter",
     apiKeyHint: "sk-or-v1-…",
     keywords: "router aggregator 聚合 中转",
@@ -237,7 +223,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     description: "OpenCode 官方聚合接口",
     protocol: "openai-compatible",
     baseUrl: "https://opencode.ai/zen/v1",
-    models: ["claude-sonnet-4-5", "gpt-5"],
+    models: ["gpt-5", "gemini-2.5-pro"],
     brandId: "opencode",
     apiKeyHint: "OpenCode API Key",
     keywords: "opencode zen go",
@@ -287,20 +273,6 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     keywords: "custom relay proxy oneapi newapi 中转 自定义 网关",
   },
   {
-    id: "custom-anthropic",
-    label: "自定义 Anthropic",
-    name: "",
-    group: "custom",
-    description: "兼容 Anthropic Messages 协议的自定义地址",
-    protocol: "anthropic",
-    baseUrl: "",
-    models: [],
-    thoughtLevels: ["off", "low", "medium", "high"],
-    isCustom: true,
-    apiKeyHint: "填写 Anthropic 协议密钥",
-    keywords: "custom claude anthropic 中转 自定义",
-  },
-  {
     id: "custom-gemini",
     label: "自定义 Gemini",
     name: "",
@@ -330,9 +302,6 @@ export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
     const parsed = new URL(trimmed);
     const host = parsed.hostname;
     const path = parsed.pathname;
-    if (host === "api.anthropic.com" || host.endsWith(".anthropic.com") || /\/messages\/?$/.test(path)) {
-      return "anthropic";
-    }
     if (
       host === "generativelanguage.googleapis.com" ||
       host.endsWith(".googleapis.com") ||
@@ -356,17 +325,15 @@ export function sanitizeDraftBaseUrl(
   const clean = rawUrl.trim().replace(/\/+$/, "");
   if (!clean) return { url: "" };
   const patterns =
-    protocol === "anthropic"
-      ? [/\/messages$/i, /\/models$/i]
-      : protocol === "gemini"
-        ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
-        : [
-            /\/chat\/completions$/i,
-            /\/responses$/i,
-            /\/completions$/i,
-            /\/audio\/transcriptions$/i,
-            /\/models$/i,
-          ];
+    protocol === "gemini"
+      ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
+      : [
+          /\/chat\/completions$/i,
+          /\/responses$/i,
+          /\/completions$/i,
+          /\/audio\/transcriptions$/i,
+          /\/models$/i,
+        ];
   for (const pattern of patterns) {
     const match = clean.match(pattern);
     if (match) {

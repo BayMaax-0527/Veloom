@@ -5,7 +5,6 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   iterateSseEvents,
-  mergeAnthropicUsage,
   normalizeStrictAlternationMessages,
   parseToolArgsStrict,
   runApiTurn,
@@ -20,12 +19,7 @@ function profile(protocol: ApiProviderProfile["protocol"]): ApiProviderProfile {
     id: `batch1-${protocol}`,
     name: `Batch1 ${protocol}`,
     protocol,
-    baseUrl:
-      protocol === "anthropic"
-        ? "https://anthropic.test"
-        : protocol === "gemini"
-          ? "https://gemini.test/v1beta"
-          : "https://openai.test/v1",
+    baseUrl: protocol === "gemini" ? "https://gemini.test/v1beta" : "https://openai.test/v1",
     apiKey: "k",
     models: ["m"],
     defaultModel: "m",
@@ -33,97 +27,47 @@ function profile(protocol: ApiProviderProfile["protocol"]): ApiProviderProfile {
   };
 }
 
-test("Anthropic Direct API preserves thinking + signature + redacted_thinking on multi-turn tool calls and handles stream errors", async () => {
-  const sentBodies: Array<Record<string, unknown>> = [];
-  let round = 0;
-  let finalReply = "";
+test("Direct API blocks Anthropic protocol, Anthropic domains, and proxied Claude models before fetch", async () => {
+  let calls = 0;
+  const neverFetch = (async () => {
+    calls += 1;
+    return new Response("unexpected", { status: 200 });
+  }) as typeof fetch;
 
-  await runApiTurn({
-    profile: profile("anthropic"),
-    modelId: "claude-sonnet",
-    thoughtLevel: "medium",
-    systemPrompt: "sys",
-    messages: [{ role: "user", content: "check file" }],
-    tools: [
-      {
-        name: "read_file",
-        description: "read",
-        inputSchema: { type: "object", properties: { p: { type: "string" } } },
-      },
-    ],
-    executeTool: async () => ({ outputText: "file-body" }),
-    retrySleep: async () => {},
-    callbacks: {
-      onTextDelta: (d) => {
-        finalReply += d;
-      },
-    },
-    fetchImpl: (async (_url, init) => {
-      round += 1;
-      sentBodies.push(JSON.parse(String(init?.body ?? "{}")));
-      if (round === 1) {
-        const sse =
-          'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":120}}}\n\n' +
-          'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n' +
-          'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step 1"}}\n\n' +
-          'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig_abc"}}\n\n' +
-          'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque_blob"}}\n\n' +
-          'event: content_block_start\ndata: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tu_1","name":"read_file"}}\n\n' +
-          'event: content_block_delta\ndata: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"p\\":\\"a.md\\"}"}}\n\n' +
-          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":null,"output_tokens":30}}\n\n';
-        return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
-      }
-      const sse2 =
-        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
-        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done!"}}\n\n' +
-        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n';
-      return new Response(sse2, { status: 200, headers: { "content-type": "text/event-stream" } });
-    }) as typeof fetch,
-  });
-
-  assert.equal(finalReply, "Done!");
-  assert.equal(sentBodies.length, 2);
-  const round2Msgs = sentBodies[1].messages as Array<{
-    role: string;
-    content: Array<Record<string, unknown>>;
-  }>;
-  const assistantTurn = round2Msgs.find((m) => m.role === "assistant")!;
-  assert.equal(assistantTurn.content[0].type, "thinking");
-  assert.equal(assistantTurn.content[0].signature, "sig_abc");
-  assert.equal(assistantTurn.content[1].type, "redacted_thinking");
-  assert.equal(assistantTurn.content[1].data, "opaque_blob");
-  assert.equal(assistantTurn.content[2].type, "tool_use");
-
-  // Null fields in message_delta must NOT wipe message_start input_tokens
-  const merged = mergeAnthropicUsage(
-    { input_tokens: 500, cache_read_input_tokens: 40 },
-    {
-      input_tokens: null as unknown as number,
-      output_tokens: 80,
-    }
-  );
-  assert.equal(merged.input_tokens, 500);
-  assert.equal(merged.output_tokens, 80);
-
-  // Mid-stream Anthropic error event must throw instead of succeeding silently
   await assert.rejects(
     () =>
       runApiTurn({
-        profile: profile("anthropic"),
-        modelId: "claude-sonnet",
+        profile: {
+          ...profile("openai-compatible"),
+          protocol: "anthropic" as unknown as ApiProviderProfile["protocol"],
+        },
+        modelId: "m",
         thoughtLevel: null,
         systemPrompt: "",
         messages: [{ role: "user", content: "hi" }],
         maxToolRounds: 0,
         retrySleep: async () => {},
-        fetchImpl: (async () =>
-          new Response('event: error\ndata: {"type":"error","error":{"message":"overloaded_error"}}\n\n', {
-            status: 200,
-            headers: { "content-type": "text/event-stream" },
-          })) as typeof fetch,
+        fetchImpl: neverFetch,
       }),
-    /overloaded_error/
+    /已禁用/
   );
+
+  await assert.rejects(
+    () =>
+      runApiTurn({
+        profile: profile("openai-compatible"),
+        modelId: "anthropic/claude-sonnet-4",
+        thoughtLevel: null,
+        systemPrompt: "",
+        messages: [{ role: "user", content: "hi" }],
+        maxToolRounds: 0,
+        retrySleep: async () => {},
+        fetchImpl: neverFetch,
+      }),
+    /已禁用/
+  );
+
+  assert.equal(calls, 0);
 });
 
 test("Gemini Direct API sanitizes JSON Schemas, preserves thoughtSignature across tool rounds, and throws on stream error", async () => {
@@ -372,15 +316,6 @@ test("模型流的每一轮都必须收到本协议的结束事件", async () =>
       partial: [{ choices: [{ delta: { content: "半句" }, finish_reason: null }] }],
       terminal: { choices: [{ delta: {}, finish_reason: "stop" }] },
       reason: "stop",
-    },
-    {
-      protocol: "anthropic" as const,
-      partial: [
-        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "半句" } },
-      ],
-      terminal: { type: "message_stop" },
-      reason: "end_turn",
     },
     {
       protocol: "gemini" as const,

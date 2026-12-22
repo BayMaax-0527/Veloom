@@ -1,22 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { assertAllowedApiRequest } from "@veloom/shared/BlockedProviders.js";
 import { modelSupportsVision, resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type { UsageInfo } from "../../shared/src/Types.js";
-import { isContextOverflowError } from "./ApiClientRetry.js";
 import { fetchWithResilience } from "./LlmResilience.js";
 import { geminiThinkingConfig } from "./GeminiThinking.js";
 import {
-  anthropicUsage,
-  buildAnthropicUrl,
   buildGeminiUrl,
   buildOpenAiUrl,
   iterateSseEvents,
-  mapAnthropicBudget,
-  mergeAnthropicUsage,
   openAiUsage,
   parseToolArgsStrict,
   readErrorBody,
   sanitizeSchemaForGemini,
-  type AnthropicUsage,
   type OpenAiUsage,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
@@ -36,7 +31,7 @@ export function prepareMessagesForModelVision(
   const latestUserImages = lastUserIdx >= 0 ? (messages[lastUserIdx]?.images ?? []) : [];
   if (latestUserImages.some((img) => img.source !== "document")) {
     throw new Error(
-      `当前所选模型「${model}」为纯文本模型，不支持图片视觉输入。请切换到支持视觉的模型（如 GPT-4o、Claude、Gemini、Qwen-VL 等），或移除图片附件后重试。`
+      `当前所选模型「${model}」为纯文本模型，不支持图片视觉输入。请切换到支持视觉的模型（如 GPT-4o、Gemini、Qwen-VL 等），或移除图片附件后重试。`
     );
   }
   return messages.map((m, idx) => {
@@ -73,7 +68,13 @@ interface ProviderRequest extends RunApiTurnOptions {
 }
 
 export function requestCompletion(options: ProviderRequest): Promise<ApiCompletion> {
-  if (options.profile.protocol === "anthropic") return requestAnthropic(options);
+  const effectiveModel = options.modelId || options.profile.defaultModel || options.profile.models[0] || "";
+  assertAllowedApiRequest({
+    protocol: options.profile.protocol,
+    baseUrl: options.profile.baseUrl,
+    modelId: effectiveModel,
+    headers: options.profile.headers,
+  });
   if (options.profile.protocol === "gemini") return requestGemini(options);
   return requestOpenAi(options);
 }
@@ -331,207 +332,6 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       rawJson: tc.argumentsText,
     })),
   };
-}
-
-async function requestAnthropic(options: ProviderRequest): Promise<ApiCompletion> {
-  const { profile, systemPrompt, callbacks, signal } = options;
-  const model = options.modelId || profile.defaultModel || profile.models[0];
-  if (!model) throw new Error(`Anthropic API「${profile.name}」未配置可用模型`);
-
-  const url = buildAnthropicUrl(profile.baseUrl, "/v1/messages");
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "anthropic-version": "2023-06-01",
-    ...(profile.headers ?? {}),
-  };
-  if (profile.apiKey.trim()) headers["x-api-key"] = profile.apiKey.trim();
-
-  const toolDefs = (options.tools ?? []).map((t) => ({
-    name: t.name,
-    description: t.description,
-    input_schema: t.inputSchema,
-  }));
-  const thinkingBudget = mapAnthropicBudget(options.thoughtLevel);
-  let stopReason = "end_turn";
-  const initialMaxTokens = thinkingBudget ? Math.max(16384, thinkingBudget + 16384) : 16384;
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: initialMaxTokens,
-    messages: options.wireMessages,
-    stream: true,
-  };
-  if (systemPrompt.trim()) body.system = systemPrompt;
-  if (toolDefs.length > 0) body.tools = toolDefs;
-  if (thinkingBudget) {
-    body.thinking = { type: "enabled", budget_tokens: thinkingBudget };
-  }
-
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const sendAnthropic = () =>
-    fetchWithResilience({
-      fetchImpl,
-      url,
-      init: {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal,
-      },
-      providerName: profile.name,
-      signal,
-      maxRetries: options.maxRetries,
-      sleep: options.retrySleep,
-      breaker: options.breaker,
-      onRetry: (info) => {
-        const sec = (info.delayMs / 1000).toFixed(1);
-        callbacks?.onStage?.(
-          "waiting_response",
-          `${profile.name} ${info.reason}，${sec}s 后第 ${info.attempt}/${info.maxRetries} 次重试…`
-        );
-      },
-    });
-  let res = await sendAnthropic();
-  if (res.status === 400 && typeof body.max_tokens === "number") {
-    const errDetail = await readErrorBody(res);
-    if (!isContextOverflowError(errDetail) && /max_tokens/i.test(errDetail)) {
-      const matched =
-        errDetail.match(
-          /(?:<=|at most|maximum(?:\s+allowed)?(?:\s+is)?|limit(?:\s+of)?)\s*:?\s*(\d{4,6})/i
-        ) ?? errDetail.match(/max_tokens\s*[:=]\s*\d+\s*>\s*(\d{4,6})/i);
-      const lowered = matched?.[1] ? Number(matched[1]) : body.max_tokens > 8192 ? 8192 : 4096;
-      if (Number.isSafeInteger(lowered) && lowered >= 1024 && lowered < body.max_tokens) {
-        body.max_tokens = lowered;
-        const th = body.thinking as { budget_tokens?: number } | undefined;
-        if (th && typeof th.budget_tokens === "number" && th.budget_tokens >= lowered) {
-          if (lowered > 2048) body.thinking = { type: "enabled", budget_tokens: lowered - 1024 };
-          else delete body.thinking;
-        }
-        res = await sendAnthropic();
-      } else {
-        throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
-      }
-    } else {
-      throw new Error(`${profile.name} 请求失败 (${res.status})：${errDetail}`);
-    }
-  }
-  if (!res.ok) {
-    throw new Error(`${profile.name} 请求失败 (${res.status})：${await readErrorBody(res)}`);
-  }
-
-  const contentBlocks: Array<Record<string, unknown>> = [];
-  const blockState = new Map<
-    number,
-    {
-      type: string;
-      id?: string;
-      name?: string;
-      text: string;
-      signature: string;
-      data?: string;
-      inputJson: string;
-    }
-  >();
-  let snapshot: AnthropicUsage = {};
-  let finished = false;
-  stopReason = "end_turn";
-
-  if (!res.body) throw new Error(`${profile.name} 未返回响应流`);
-  for await (const ev of iterateSseEvents(res.body, signal)) {
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(ev.data) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    const type = String(parsed.type ?? ev.event ?? "");
-    if (type === "error") {
-      const errObj = parsed.error as { message?: string; type?: string } | undefined;
-      throw new Error(`${profile.name} 流式响应错误：${errObj?.message || errObj?.type || ev.data}`);
-    }
-    if (type === "message_start") {
-      const msg = parsed.message as { usage?: AnthropicUsage } | undefined;
-      snapshot = mergeAnthropicUsage(snapshot, msg?.usage);
-    } else if (type === "content_block_start") {
-      const index = Number(parsed.index ?? 0);
-      const cb = (parsed.content_block ?? {}) as Record<string, unknown>;
-      blockState.set(index, {
-        type: String(cb.type ?? "text"),
-        id: typeof cb.id === "string" ? cb.id : undefined,
-        name: typeof cb.name === "string" ? cb.name : undefined,
-        text: typeof cb.thinking === "string" ? cb.thinking : typeof cb.text === "string" ? cb.text : "",
-        signature: typeof cb.signature === "string" ? cb.signature : "",
-        data: typeof cb.data === "string" ? cb.data : undefined,
-        inputJson:
-          cb.input && typeof cb.input === "object" && Object.keys(cb.input).length
-            ? JSON.stringify(cb.input)
-            : "",
-      });
-    } else if (type === "content_block_delta") {
-      const index = Number(parsed.index ?? 0);
-      const delta = (parsed.delta ?? {}) as Record<string, unknown>;
-      const state = blockState.get(index);
-      if (!state) continue;
-      if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
-        callbacks?.onStage?.("thinking", "思考中…");
-        state.text += delta.thinking;
-        callbacks?.onThoughtDelta?.(delta.thinking);
-      } else if (delta.type === "signature_delta" && typeof delta.signature === "string") {
-        state.signature += delta.signature;
-      } else if (delta.type === "text_delta" && typeof delta.text === "string") {
-        callbacks?.onStage?.("responding", "正在生成回复…");
-        state.text += delta.text;
-        callbacks?.onTextDelta?.(delta.text);
-      } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
-        state.inputJson += delta.partial_json;
-      }
-    } else if (type === "message_delta") {
-      const delta = parsed.delta as { stop_reason?: string } | undefined;
-      if (delta?.stop_reason) {
-        finished = true;
-        stopReason = delta.stop_reason;
-      }
-      snapshot = mergeAnthropicUsage(snapshot, parsed.usage as AnthropicUsage | undefined);
-      const sample = anthropicUsage(snapshot, model);
-      if (sample) callbacks?.onUsageProgress?.(sample);
-    } else if (type === "message_stop") {
-      finished = true;
-      break;
-    }
-  }
-
-  const roundUsage = anthropicUsage(snapshot, model);
-  if (roundUsage) callbacks?.onUsage?.(roundUsage);
-  if (signal?.aborted) return { stopReason: "cancelled" };
-  if (!finished) throw new Error(`${profile.name} 流式响应提前结束，未收到完成事件`);
-  const toolUses: Array<{
-    id: string;
-    name: string;
-    parsed: ReturnType<typeof parseToolArgsStrict>;
-    rawJson: string;
-  }> = [];
-  for (const [, st] of Array.from(blockState.entries()).sort((a, b) => a[0] - b[0])) {
-    if (st.type === "thinking") {
-      // Anthropic strictly requires unmodified thinking + signature blocks on tool-use turns
-      if (st.signature) {
-        contentBlocks.push({
-          type: "thinking",
-          thinking: st.text,
-          signature: st.signature,
-        });
-      }
-    } else if (st.type === "redacted_thinking" && st.data) {
-      contentBlocks.push({ type: "redacted_thinking", data: st.data });
-    } else if (st.type === "text" && st.text) {
-      contentBlocks.push({ type: "text", text: st.text });
-    } else if (st.type === "tool_use" && st.name) {
-      const parsed = parseToolArgsStrict(st.inputJson);
-      const id = st.id || `tool_${randomUUID().slice(0, 8)}`;
-      contentBlocks.push({ type: "tool_use", id, name: st.name, input: parsed.ok ? parsed.args : {} });
-      toolUses.push({ id, name: st.name, parsed, rawJson: st.inputJson });
-    }
-  }
-
-  return { stopReason, assistant: { role: "assistant", content: contentBlocks }, calls: toolUses };
 }
 
 async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {

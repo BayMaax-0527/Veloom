@@ -126,7 +126,7 @@ export interface SkillInfo {
 }
 
 export type PluginCapability = "skill" | "mcp" | "cli";
-export const PLUGIN_ENGINE_SCOPES = ["all", "antigravity", "codex", "claude", "gemini"] as const;
+export const PLUGIN_ENGINE_SCOPES = ["all", "antigravity", "codex", "gemini"] as const;
 export type PluginEngineScope = (typeof PLUGIN_ENGINE_SCOPES)[number];
 export function isPluginEngineScope(value: unknown): value is PluginEngineScope {
   return PLUGIN_ENGINE_SCOPES.some((scope) => scope === value);
@@ -140,7 +140,7 @@ export function isPluginCompatibleWithEngine(
 }
 export type PluginAuthState = "ready" | "needs_login" | "needs_config" | "disabled" | "checking" | "error";
 export type MarketplaceSourceKind =
-  "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "claude" | "gemini" | "custom_json";
+  "mcp_registry" | "codex" | "dingtalk" | "antigravity" | "gemini" | "custom_json";
 
 export interface MarketplaceSourceConfig {
   id: string;

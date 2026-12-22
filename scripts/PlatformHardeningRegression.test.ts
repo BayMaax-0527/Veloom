@@ -48,12 +48,7 @@ function makeDummyProfile(protocol: ApiProviderProfile["protocol"]): ApiProvider
     id: `test-${protocol}`,
     name: `Test ${protocol}`,
     protocol,
-    baseUrl:
-      protocol === "anthropic"
-        ? "https://api.anthropic.test"
-        : protocol === "gemini"
-          ? "https://generativelanguage.test/v1beta"
-          : "https://api.openai.test/v1",
+    baseUrl: protocol === "gemini" ? "https://generativelanguage.test/v1beta" : "https://api.openai.test/v1",
     apiKey: "test-key",
     models: ["test-model"],
     defaultModel: "test-model",
@@ -138,7 +133,7 @@ test("CrashGuard enforces host URL confinement, transient classification, and re
   assert.match(ebCss, /border:\s*(?:0\.5px|var\(--vl-border-width\)) solid/);
 });
 
-test("Direct API retry handles 429 Retry-After, 529 overload, and network drops across all 3 protocols", async () => {
+test("Direct API retry handles 429 Retry-After, 529 overload, and network drops across supported protocols", async () => {
   assert.equal(parseRetryAfterMs("2"), 2000);
   assert.equal(parseRetryAfterMs("999"), 20_000);
   assert.ok(computeBackoffDelayMs(1, null, 0, 0) >= 1000);
@@ -205,11 +200,11 @@ test("Direct API retry handles 429 Retry-After, 529 overload, and network drops 
   assert.equal(openAiText, "RetryOK");
   assert.ok(stages.some((s) => s.includes("429") && s.includes("重试")));
 
-  // Anthropic: 529 overloaded -> 200 SSE
-  let anthAttempts = 0;
-  let anthText = "";
+  // OpenAI-compatible: 529 overloaded -> 200 SSE
+  let overloadAttempts = 0;
+  let overloadText = "";
   await runApiTurn({
-    profile: makeDummyProfile("anthropic"),
+    profile: makeDummyProfile("openai-compatible"),
     modelId: "test-model",
     thoughtLevel: null,
     systemPrompt: "sys",
@@ -218,22 +213,45 @@ test("Direct API retry handles 429 Retry-After, 529 overload, and network drops 
     retrySleep: async () => {},
     callbacks: {
       onTextDelta: (d) => {
-        anthText += d;
+        overloadText += d;
       },
     },
     fetchImpl: (async () => {
-      anthAttempts += 1;
-      if (anthAttempts === 1) return new Response("overloaded", { status: 529 });
+      overloadAttempts += 1;
+      if (overloadAttempts === 1) return new Response("overloaded", { status: 529 });
       return new Response(
-        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
-          'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"AnthOK"}}\n\n' +
-          'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+        'data: {"choices":[{"delta":{"content":"OverloadOK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
         { status: 200, headers: { "content-type": "text/event-stream" } }
       );
     }) as typeof fetch,
   });
-  assert.equal(anthAttempts, 2);
-  assert.equal(anthText, "AnthOK");
+  assert.equal(overloadAttempts, 2);
+  assert.equal(overloadText, "OverloadOK");
+
+  // Legacy Anthropic protocol must be rejected without issuing any fetch call
+  let blockedCalls = 0;
+  await assert.rejects(
+    () =>
+      runApiTurn({
+        profile: {
+          ...makeDummyProfile("openai-compatible"),
+          protocol: "anthropic" as unknown as ApiProviderProfile["protocol"],
+          baseUrl: "https://api.anthropic.com",
+        },
+        modelId: "test-model",
+        thoughtLevel: null,
+        systemPrompt: "sys",
+        messages: [{ role: "user", content: "hi" }],
+        maxToolRounds: 0,
+        retrySleep: async () => {},
+        fetchImpl: (async () => {
+          blockedCalls += 1;
+          return new Response("unexpected", { status: 200 });
+        }) as typeof fetch,
+      }),
+    /已禁用/
+  );
+  assert.equal(blockedCalls, 0);
 
   // Gemini: 503 -> 200 SSE
   let gemAttempts = 0;

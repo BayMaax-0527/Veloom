@@ -646,19 +646,19 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.looseObject({
       id: z.string().optional(),
       name: z.string().optional(),
-      protocol: nonEmptyStr,
+      protocol: z.enum(["openai-compatible", "gemini"]),
       baseUrl: z.string(),
     }),
   ]),
   "veloom:providers:testApiProfile": z.tuple([
     z.looseObject({
-      protocol: nonEmptyStr,
+      protocol: z.enum(["openai-compatible", "gemini"]),
       baseUrl: z.string(),
     }),
   ]),
   "veloom:providers:fetchApiModels": z.tuple([
     z.looseObject({
-      protocol: nonEmptyStr,
+      protocol: z.enum(["openai-compatible", "gemini"]),
       baseUrl: z.string(),
     }),
   ]),

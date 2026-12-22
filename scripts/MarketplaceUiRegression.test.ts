@@ -134,9 +134,9 @@ test("buildInstalledPluginGroups groups universal plugins and only configured re
       ready: true,
     },
     {
-      id: "claude",
-      label: "Claude Code",
-      vendor: "Anthropic",
+      id: "gemini",
+      label: "Gemini CLI",
+      vendor: "Google",
       protocol: "acp-adapter",
       kind: "acp",
       cliInstalled: false,

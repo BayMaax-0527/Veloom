@@ -174,7 +174,7 @@ function summarizeNonImageAttachments(attachments: PromptAttachment[], pastedLim
  * - Ensures image-only turns have non-empty placeholder text.
  * - Drops orphan leading assistant turns (strict providers require starting with user).
  * Note: Consecutive same-role merging is enforced at wire serialization time inside
- * Anthropic/Gemini providers across the full `[...history, currentUserTurn]` list.
+ * OpenAI-compatible/Gemini providers across the full `[...history, currentUserTurn]` list.
  */
 function cleanHistoryEntries(entries: ApiChatTurnMessage[]): ApiChatTurnMessage[] {
   const cleaned: ApiChatTurnMessage[] = [];

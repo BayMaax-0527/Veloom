@@ -7,7 +7,7 @@
 
 在实际桌面协作场景中，用户不会机械区分「常规对话能做什么」与「Loomi 能做什么」——用户期望在主界面或 `⌥Space` 快捷小窗唤起 Loomi 时，能够直接调用常规对话拥有的全部工作台能力（多格式文档与图片直读、右栏活跃画布协同、代码与 Office/脑图生成修订、Skills、MCP/CLI 连接器以及桌面应用自动操控），同时依然获得 Loomi 标志性的**低打扰微状态、精炼简报结论、结构化交互卡片与脉络记忆沉淀**。
 
-与此同时，随着多模态模型（如 `DeepSeek-V4.1-Flash-1214` / `deepseek-flash`、Claude Sonnet 4.5、GPT-5 / 4.1、Gemini 2.5 / 3 / 4、Qwen-VL 等）与本地无障碍树桌面驱动成熟，引入 **Computer Use（桌面自动操控）** 成为打通无 API 本地软件协同的关键能力；但该能力涉及高敏系统级权限（macOS 辅助功能与屏幕录制、Windows UIA）、高风险操作安全边界、AGPL-3.0 开源分发合规，以及不同 ACP CLI 引擎（Codex、Claude Code、Antigravity `agy` 等）原生支持进度不一的动态适配问题。
+与此同时，随着多模态模型（如 `DeepSeek-V4.1-Flash-1214` / `deepseek-flash`、GPT-5 / 4.1、Gemini 2.5 / 3 / 4、Qwen-VL 等）与本地无障碍树桌面驱动成熟，引入 **Computer Use（桌面自动操控）** 成为打通无 API 本地软件协同的关键能力；但该能力涉及高敏系统级权限（macOS 辅助功能与屏幕录制、Windows UIA）、高风险操作安全边界、AGPL-3.0 开源分发合规，以及不同 ACP CLI 引擎（Codex、OpenCode、Antigravity `agy` 等）原生支持进度不一的动态适配问题。
 
 本方案确立三条核心架构原则：
 
@@ -142,7 +142,7 @@
    扩展 [StdioMcpPathResolver.ts](../apps/desktop/src/StdioMcpPathResolver.ts) 中的 `normalizeMcpCanonicalKey`，仅对**精确匹配**规范词集的已启用（`enabled !== false`）宿主插件/MCP 服务映射到 `cap:computer-use`：
    - 精确集合：`computer-use`、`unified-computer-use`、`computer_use`、`cua`、`cua-driver`、`dsh-cua`、`desktop-automation`、`gui-agent`；
    - **显式排除表**：排除 `desktop-commander` / `remote-desktop-commander` 等纯文件/终端 MCP，防止误触发退让。
-   一旦 `agy plugin list --json`、`~/.gemini/config/mcp_config.json`、Codex 或 Claude `/mcp` 配置命中 `cap:computer-use`，即自动退让。
+   一旦 `agy plugin list --json`、`~/.gemini/config/mcp_config.json` 或 Codex 配置命中 `cap:computer-use`，即自动退让。
 2. **第 2 重 · 预热期 ACP 协议握手与斜杠命令嗅探（协议态，不二次重启首条消息）**
    - 在 [MainAcpConfig.ts](../apps/desktop/src/MainAcpConfig.ts) `probeProviderConfig` 预热阶段与 [MainAcpSession.ts](../apps/desktop/src/MainAcpSession.ts) 握手阶段监听三类信号：`agentCapabilities._meta` 原生声明、`configOptions`/`modes` 中的 `computer-use`/`computer_use`、`available_commands_update` 中的 `/computer` / `/computer-use` / `/cua`。
    - 命中后将「具备原生 CUA」写入与二进制指纹绑定的本地缓存，**不在用户已发出首条消息时二次杀进程重建会话**（避免首响延迟翻倍至 6~10s）；预热期命中即从首轮生效，偶发在会话内首次发现则记入缓存并于下次会话生效。
@@ -167,7 +167,7 @@
 
 #### 1. 为什么需要这一层
 - 原版 `@deepseek-ai/dsh-cua-macos` 默认以无障碍树 + SkyLight 进程级后台事件静默操控目标应用，且 `dsh --profile cua-mcp` 剥离了桌面端的可视化插件（`dsh-app-cast`、`dsh-cua-animations`），导致用户在 Veloom 中测试时体感接近“无头模式”，且 `cua_run_code` 执行 5–20 秒期间对话流看不到单步进展。
-- 本阶段在不修改任何上游 `dsh` 代码、不向用户二次索要 macOS 屏幕录制权限的前提下，同时打通 **Direct API 与外部 ACP CLI（Codex / OpenCode / Claude Code 等）**，以及 **常规对话与 Loomi** 双模式。
+- 本阶段在不修改任何上游 `dsh` 代码、不向用户二次索要 macOS 屏幕录制权限的前提下，同时打通 **Direct API 与外部 ACP CLI（Codex / OpenCode / Antigravity 等）**，以及 **常规对话与 Loomi** 双模式。
 
 #### 2. 底层数据与帧采集链路（零上游修改 · 零新增权限）
 

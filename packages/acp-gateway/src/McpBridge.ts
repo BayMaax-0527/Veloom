@@ -465,7 +465,7 @@ function formatMcpContentResult(
 
 /**
  * Bridges user-configured external MCP servers (stdio & Streamable HTTP)
- * into Direct LLM API turns (OpenAI / Anthropic / Gemini), with automatic
+ * into Direct LLM API turns (OpenAI-compatible / Gemini), with automatic
  * tool-name sanitization, timeout protection, and clean teardown.
  */
 export class ExternalMcpBridge {

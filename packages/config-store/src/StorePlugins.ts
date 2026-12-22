@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { isPluginCompatibleWithEngine, isPluginEngineScope } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
   isExistingFile,
@@ -358,14 +359,12 @@ export async function listSkillsOp(
   if (projectPath) {
     dirs.push(
       { dir: join(projectPath, ".agents", "skills"), scope: "project" },
-      { dir: join(projectPath, ".claude", "skills"), scope: "project" },
       { dir: join(projectPath, ".codex", "skills"), scope: "project" }
     );
   }
   dirs.push(
     { dir: join(ctx.configDir, "skills"), scope: "global" },
     { dir: join(home, ".agents", "skills"), scope: "global" },
-    { dir: join(home, ".claude", "skills"), scope: "global" },
     { dir: join(home, ".codex", "skills"), scope: "global" },
     { dir: join(home, ".gemini", "skills"), scope: "global" }
   );
@@ -602,6 +601,12 @@ export function createOrUpdateCliPluginOp(
     const cleanCmd = input.command.trim();
     if (!cleanName) throw new Error("插件名称不能为空");
     if (!cleanCmd || /[\r\n\0]/.test(cleanCmd)) throw new Error("请输入有效的本机 CLI 命令名称或路径");
+    const resolvedCmd = await realpath(cleanCmd).catch(() => cleanCmd);
+    assertAllowedCliProvider({
+      command: cleanCmd,
+      args: input.versionArgs,
+      resolvedPath: resolvedCmd,
+    });
     const nameKey = cleanName.normalize("NFKC").toLowerCase();
     const asciiSlug = nameKey.replace(/[^a-z0-9._-]+/g, "-").replace(/^[._-]+|[._-]+$/g, "");
     const needsHash = !asciiSlug || /[^\x00-\x7f]/.test(nameKey);

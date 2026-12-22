@@ -1,12 +1,13 @@
 import { registryDefaults } from "../../../packages/config-store/src/McpPackageDefaults.js";
 import { join, resolve } from "node:path";
+import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedMarketplaceSource } from "@veloom/shared/BlockedProviders.js";
 import type {
   MarketplaceInstallSpec,
   MarketplacePluginItem,
   MarketplaceSourceConfig,
   McpServerConfig,
   PluginManifest,
-} from "../../../packages/shared/src/Types.js";
+} from "@veloom/shared/Types.js";
 import {
   classifyMcpServerCategory,
   computePluginPopularityScore,
@@ -544,6 +545,9 @@ export async function fetchCustomMarketplaceSource(
 ): Promise<{ items: MarketplacePluginItem[]; error?: string }> {
   const url = (source.url ?? "").trim();
   if (!url) return { items: [], error: "缺少市场源地址" };
+  if (isBlockedMarketplaceSource(source)) {
+    return { items: [], error: BLOCKED_CLAUDE_POLICY_REASON };
+  }
   try {
     if (/^https?:\/\//i.test(url)) {
       const res = await fetchImpl(url, {
@@ -559,7 +563,6 @@ export async function fetchCustomMarketplaceSource(
       url,
       join(url, "marketplace.json"),
       join(url, ".agents", "plugins", "marketplace.json"),
-      join(url, ".claude-plugin", "marketplace.json"),
     ];
     for (const candidate of candidates) {
       const json = await readJsonSafe<unknown>(candidate, marketplaceRoot(url));

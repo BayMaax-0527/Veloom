@@ -542,75 +542,6 @@ export async function discoverAntigravityPlugins(params: {
   return { available: true, items, installedItems: items };
 }
 
-export async function discoverClaudeInstalledPlugins(
-  resizeIconPng?: IconResizer,
-  userDir = homedir()
-): Promise<MarketplacePluginItem[]> {
-  const pluginsRoot = join(userDir, ".claude", "plugins");
-  const raw = await readJsonSafe<Record<string, unknown>>(
-    join(pluginsRoot, "installed_plugins.json"),
-    pluginsRoot
-  );
-  if (!raw || typeof raw !== "object") return [];
-  const pluginMap = (raw.plugins && typeof raw.plugins === "object" ? raw.plugins : raw) as Record<
-    string,
-    unknown
-  >;
-  const items: MarketplacePluginItem[] = [];
-  for (const [pluginKey, val] of Object.entries(pluginMap)) {
-    const records = Array.isArray(val) ? val : val && typeof val === "object" ? [val] : [];
-    const latest = records.find((r): r is Record<string, unknown> =>
-      Boolean(r && typeof r === "object" && cleanText((r as Record<string, unknown>).installPath))
-    );
-    if (!latest) continue;
-    const installPath = cleanText(latest.installPath);
-    if (!installPath || !(await pathExists(installPath))) continue;
-    const manifest =
-      (await readJsonSafe<Record<string, unknown>>(
-        join(installPath, ".claude-plugin", "plugin.json"),
-        installPath
-      )) ??
-      (await readJsonSafe<Record<string, unknown>>(join(installPath, "plugin.json"), installPath)) ??
-      {};
-    const baseName = cleanText(manifest.name) || pluginKey.split("@")[0] || pluginKey;
-    const displayName = cleanText(manifest.displayName) || baseName;
-    const skills = await scanSkillsInsideDir(installPath);
-    const hasMcpJson =
-      (await pathExists(join(installPath, ".mcp.json"))) || (await pathExists(join(installPath, "mcp.json")));
-    const logoUrl = await resolvePluginLogoUrl(
-      installPath,
-      [cleanText(manifest.logo), cleanText(manifest.icon), "./assets/logo.png", "./assets/logo.svg"],
-      resizeIconPng
-    );
-    items.push({
-      id: `claude:${pluginKey}`,
-      name: baseName,
-      displayName,
-      shortDescription: cleanText(manifest.description) || `${displayName}（Claude Code 已装插件）`,
-      version: cleanText(latest.version) || cleanText(manifest.version) || undefined,
-      developer: cleanText((manifest.author as { name?: string } | undefined)?.name) || "Claude Code",
-      category: "Claude Code 插件",
-      sourceId: "claude",
-      sourceName: "Claude Code 本机已装",
-      sourceKind: "claude",
-      engineScope: "claude",
-      capabilities: [
-        ...(skills.length ? (["skill"] as const) : []),
-        ...(hasMcpJson ? (["mcp"] as const) : []),
-      ],
-      capabilityLabels: ["Claude Code 插件"],
-      installed: true,
-      enabled: latest.enabled !== false,
-      authState: latest.enabled === false ? "disabled" : "ready",
-      logoUrl,
-      installPath,
-      skills: skills.length > 0 ? skills : undefined,
-      installSpec: { kind: "manual", reason: "该插件由 Claude Code CLI 管理" },
-    });
-  }
-  return items;
-}
-
 export async function discoverGeminiInstalledPlugins(
   resizeIconPng?: IconResizer,
   userDir = homedir()
@@ -667,15 +598,10 @@ export async function discoverGeminiInstalledPlugins(
 
 export async function isDiscoveredHostSkillPath(target: string, userDir = homedir()): Promise<boolean> {
   const normalizedTarget = resolve(target);
-  const catalogs = await Promise.all([
-    discoverClaudeInstalledPlugins(undefined, userDir),
-    discoverGeminiInstalledPlugins(undefined, userDir),
-  ]);
-  return catalogs
-    .flat()
-    .some(
-      (item) =>
-        (item.installPath ? resolve(item.installPath) === normalizedTarget : false) ||
-        Boolean(item.skills?.some((skill) => skill.path && resolve(skill.path) === normalizedTarget))
-    );
+  const catalogs = await discoverGeminiInstalledPlugins(undefined, userDir);
+  return catalogs.some(
+    (item) =>
+      (item.installPath ? resolve(item.installPath) === normalizedTarget : false) ||
+      Boolean(item.skills?.some((skill) => skill.path && resolve(skill.path) === normalizedTarget))
+  );
 }

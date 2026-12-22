@@ -459,10 +459,10 @@ test("transcribeWithCloudApi supports OpenAI multipart WAV, Gemini inlineData WA
     () =>
       transcribeWithCloudApi({
         profile: {
-          protocol: "anthropic",
-          baseUrl: "https://api.anthropic.com",
-          apiKey: "ant-key",
-          defaultModel: "claude-sonnet-4",
+          protocol: "unsupported" as unknown as "openai-compatible",
+          baseUrl: "https://example.invalid",
+          apiKey: "test-key",
+          defaultModel: "custom-model",
         },
         wavBuffer: wav,
         language: "auto",

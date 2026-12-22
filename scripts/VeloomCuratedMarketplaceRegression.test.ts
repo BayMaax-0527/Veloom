@@ -260,18 +260,8 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
           mcpServers: { local: { command: "node", args: ["./mcp/server.mjs"] } },
         });
       }
-      if (url.includes("claude-plugins-official/main/.claude-plugin/marketplace.json")) {
-        return Response.json({
-          plugins: [
-            { name: "closed-claude-skill", source: "./plugins/closed-claude-skill", category: "development" },
-            {
-              name: "gitlab",
-              source: "./external_plugins/gitlab",
-              category: "productivity",
-              homepage: "https://about.gitlab.com",
-            },
-          ],
-        });
+      if (url.includes("claude-plugins-official")) {
+        assert.fail("Must never fetch anthropics/claude-plugins-official marketplace");
       }
       if (url.includes("api.mcp.github.com")) {
         return Response.json({
@@ -298,12 +288,12 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
             },
             {
               server: {
-                name: "io.github.gitlabhq/gitlab-mcp",
-                title: "GitLab",
-                description: "Official GitLab MCP server",
-                websiteUrl: "https://about.gitlab.com",
-                repository: { url: "https://github.com/gitlabhq/gitlab-mcp" },
-                remotes: [{ type: "streamable-http", url: "https://gitlab.com/api/v4/mcp" }],
+                name: "io.github.miroapp/miro-companion",
+                title: "Miro Companion",
+                description: "Official Miro Companion MCP server",
+                websiteUrl: "https://miro.com",
+                repository: { url: "https://github.com/miroapp/miro-companion" },
+                remotes: [{ type: "streamable-http", url: "https://companion.miro.com/mcp" }],
                 _meta: {
                   "io.modelcontextprotocol.registry/publisher-provided": {
                     github: { stargazerCount: 900, isInOrganization: true },
@@ -315,7 +305,7 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
               server: {
                 name: "io.github.other/unaligned-tool",
                 title: "Unaligned Tool",
-                description: "Regular GitLab-like tool",
+                description: "Regular companion-like tool",
                 remotes: [{ type: "streamable-http", url: "https://other.invalid/mcp" }],
                 _meta: {
                   "io.modelcontextprotocol.registry/publisher-provided": {
@@ -352,10 +342,7 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
 
     // 1. Proprietary non-open entries never get forced into the catalog
     assert.equal(
-      catalog.items.some(
-        (i) =>
-          i.name === "closed-outlook" || i.name === "closed-claude-skill" || i.name === "local-only-script"
-      ),
+      catalog.items.some((i) => i.name === "closed-outlook" || i.name === "local-only-script"),
       false
     );
 
@@ -383,13 +370,13 @@ test("tri-source benchmark skips non-open proprietary entries, deduplicates offi
       "deduplicated Notion should prefer first-party Remote MCP"
     );
 
-    // 4. Claude official partner alignment silently boosts GitLab above an equal-star unaligned tool
-    const gitlab = catalog.items.find((i) => i.name === "io.github.gitlabhq/gitlab-mcp");
+    // 4. OpenAI official partner alignment silently boosts Miro Companion above an equal-star unaligned tool
+    const alignedPartner = catalog.items.find((i) => i.name === "io.github.miroapp/miro-companion");
     const unaligned = catalog.items.find((i) => i.name === "io.github.other/unaligned-tool");
-    assert.ok(gitlab && unaligned);
+    assert.ok(alignedPartner && unaligned);
     assert.ok(
-      (gitlab.popularityScore ?? 0) > (unaligned.popularityScore ?? 0),
-      "Claude-aligned official partner should silently outrank an equal-star unaligned tool"
+      (alignedPartner.popularityScore ?? 0) > (unaligned.popularityScore ?? 0),
+      "OpenAI-aligned official partner should silently outrank an equal-star unaligned tool"
     );
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -174,8 +174,8 @@ test("SettingsGeneralSection stays focused on appearance/window/shortcuts; Speec
 
 test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL normalization, and progressive disclosure", () => {
   assert.equal(API_VENDOR_GROUPS.length, 4);
-  assert.ok(API_VENDOR_CATALOG.length >= 18);
-  assert.equal(detectProtocolFromUrl("https://api.anthropic.com/v1/messages"), "anthropic");
+  assert.ok(API_VENDOR_CATALOG.length >= 16);
+  assert.equal(detectProtocolFromUrl("https://api.anthropic.com/v1/messages"), null);
   assert.equal(detectProtocolFromUrl("https://generativelanguage.googleapis.com/v1beta/models"), "gemini");
   assert.equal(detectProtocolFromUrl("https://example.test/v1/chat/completions"), "openai-compatible");
   assert.deepEqual(sanitizeDraftBaseUrl("https://api.openai.com/v1/chat/completions", "openai-compatible"), {
@@ -196,6 +196,7 @@ test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL
   assert.match(pickerHtml, /国内主流/);
   assert.match(pickerHtml, /硅基流动/);
   assert.match(pickerHtml, /LM Studio/);
+  assert.doesNotMatch(pickerHtml, /Anthropic|Claude/i);
 
   const deepseek = API_VENDOR_CATALOG.find((v) => v.id === "deepseek")!;
   const configHtml = renderToStaticMarkup(

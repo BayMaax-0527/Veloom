@@ -73,9 +73,9 @@ test("Stage 1: StoreMcp preserves display name and Codex plugin parser reads obj
   assert.equal(parsed?.has("linear"), false);
 
   // ScheduledAcpRelay supports non-Codex ACP providers when bound, fail-closed otherwise
-  const guard = createScheduledAcpRelayGuard("claude");
+  const guard = createScheduledAcpRelayGuard("opencode");
   guard.bind("sess-1", "veloom-external", ["search_docs"]);
-  const meta = { claude: { mcpServer: "veloom-external", mcpTool: "search_docs" } };
+  const meta = { opencode: { mcpServer: "veloom-external", mcpTool: "search_docs" } };
   guard.observe({
     sessionId: "sess-1",
     update: {
@@ -99,9 +99,9 @@ test("Stage 1: StoreMcp preserves display name and Codex plugin parser reads obj
   assert.deepEqual(verdict, { outcome: { outcome: "selected", optionId: "allow_once" } });
 });
 
-test("Stage 2: matchesReportedModel handles snapshots/prefixes while blocking downgrades, runLanes drains contended items", async () => {
+test("Stage 2: matchesReportedModel handles snapshots/prefixes while blocking downgrades and Claude, runLanes drains contended items", async () => {
   assert.equal(matchesReportedModel("gpt-4o", "openai/gpt-4o-2024-08-06"), true);
-  assert.equal(matchesReportedModel("claude-sonnet-4", "claude-sonnet-4-20250514"), true);
+  assert.equal(matchesReportedModel("claude-sonnet-4", "claude-sonnet-4-20250514"), false);
   assert.equal(matchesReportedModel("gemini-2.5-pro", "models/gemini-2.5-pro-001"), true);
   assert.equal(matchesReportedModel("gpt-4o", "gpt-4o-mini"), false);
   assert.equal(matchesReportedModel("gpt-4o", "gpt-3.5-turbo"), false);
@@ -144,17 +144,17 @@ test("Stage 2: matchesReportedModel handles snapshots/prefixes while blocking do
   );
 });
 
-test("Stage 3A: Anthropic, Gemini, OpenAI-compatible and ready ACP CLI engines work equally and get independent parallel lanes", async () => {
+test("Stage 3A: OpenAI-compatible, Gemini, and ready ACP CLI engines work equally with parallel lanes while Anthropic/Claude is blocked", async () => {
   const signal = new AbortController().signal;
-  const anthropicProfile: ApiProviderProfile = {
-    id: "ant",
-    name: "Anthropic",
+  const deepseekProfile: ApiProviderProfile = {
+    id: "ds",
+    name: "DeepSeek",
     enabled: true,
-    protocol: "anthropic",
-    baseUrl: "https://api.anthropic.example",
-    defaultModel: "claude-sonnet-4",
-    models: ["claude-sonnet-4"],
-    apiKey: "sk-ant-test",
+    protocol: "openai-compatible",
+    baseUrl: "https://api.deepseek.example/v1",
+    defaultModel: "deepseek-chat",
+    models: ["deepseek-chat"],
+    apiKey: "sk-ds-test",
   };
   const geminiProfile: ApiProviderProfile = {
     id: "gem",
@@ -167,29 +167,42 @@ test("Stage 3A: Anthropic, Gemini, OpenAI-compatible and ready ACP CLI engines w
     apiKey: "AIza-test",
   };
 
-  // Anthropic direct completion
-  const antRes = await coreCompletion(
-    anthropicProfile,
-    "claude-sonnet-4",
+  // OpenAI-compatible direct completion
+  const dsRes = await coreCompletion(
+    deepseekProfile,
+    "deepseek-chat",
     makeRequest("S2"),
     signal,
     async (url, init) => {
-      assert.equal(String(url), "https://api.anthropic.example/v1/messages");
+      assert.equal(String(url), "https://api.deepseek.example/v1/chat/completions");
       const h = new Headers(init?.headers);
-      assert.equal(h.get("x-api-key"), "sk-ant-test");
-      assert.equal(h.get("anthropic-version"), "2023-06-01");
+      assert.equal(h.get("authorization"), "Bearer sk-ds-test");
       return Response.json({
-        model: "claude-sonnet-4-20250514",
-        role: "assistant",
-        stop_reason: "end_turn",
-        content: [{ type: "text", text: '{"summary":"ok"}' }],
-        usage: { input_tokens: 100, output_tokens: 40 },
+        model: "deepseek-chat",
+        choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"summary":"ok"}' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 },
       });
     }
   );
-  assert.equal(antRes.text, '{"summary":"ok"}');
-  assert.equal(antRes.tokens, 140);
-  assert.equal(antRes.rejected, undefined);
+  assert.equal(dsRes.text, '{"summary":"ok"}');
+  assert.equal(dsRes.tokens, 140);
+  assert.equal(dsRes.rejected, undefined);
+
+  // Blocked Anthropic protocol / Claude model rejected before fetch
+  await assert.rejects(
+    coreCompletion(
+      {
+        ...deepseekProfile,
+        protocol: "anthropic" as unknown as ApiProviderProfile["protocol"],
+        baseUrl: "https://api.anthropic.com",
+      },
+      "claude-sonnet-4",
+      makeRequest("S2"),
+      signal,
+      async () => assert.fail("blocked Anthropic profile must not invoke fetch")
+    ),
+    /已禁用/
+  );
 
   // Gemini direct completion
   const gemRes = await coreCompletion(
@@ -215,7 +228,7 @@ test("Stage 3A: Anthropic, Gemini, OpenAI-compatible and ready ACP CLI engines w
   assert.equal(gemRes.tokens, 100);
   assert.equal(gemRes.rejected, undefined);
 
-  // 3-way concurrent collection lanes: Antigravity (ACP) + Codex (ACP) + Anthropic (Direct API) -> Gemini (Primary Reasoning)
+  // 3-way concurrent collection lanes: Antigravity (ACP) + Codex (ACP) + DeepSeek (Direct API) -> Gemini (Primary Reasoning)
   const acpProviders: ProviderInfo[] = [
     {
       id: "antigravity",
@@ -285,10 +298,10 @@ test("Stage 3A: Anthropic, Gemini, OpenAI-compatible and ready ACP CLI engines w
     readers: [
       { source: "workspace:w1", provider: "antigravity", model: "default" },
       { source: "cli:c1", provider: "codex", model: "default" },
-      { source: "mail:m1", provider: "api:ant", model: "claude-sonnet-4" },
+      { source: "mail:m1", provider: "api:ds", model: "deepseek-chat" },
     ],
   };
-  const plan = planReaders(prefs, [anthropicProfile, geminiProfile], selection, bindings, acpProviders);
+  const plan = planReaders(prefs, [deepseekProfile, geminiProfile], selection, bindings, acpProviders);
   assert.equal(plan.primary.unavailable, undefined);
   const receipt = routeReceipt(plan, bindings);
   const laneIds = new Set(Object.values(receipt.readers!).map((r) => r.lane));

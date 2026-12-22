@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isBlockedMarketplaceSource } from "@veloom/shared/BlockedProviders.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type {
   MarketplaceCatalogResponse,
@@ -21,7 +22,6 @@ import {
 } from "./PluginMarketplaceCatalog.js";
 import {
   discoverAntigravityPlugins,
-  discoverClaudeInstalledPlugins,
   discoverCodexMarketplace,
   discoverGeminiInstalledPlugins,
 } from "./PluginMarketplaceCodex.js";
@@ -490,7 +490,7 @@ export async function aggregateMarketplaceCatalog(params: {
 
   await Promise.all([
     ...params.sources
-      .filter((src) => src.kind !== "dingtalk" && src.id !== "dingtalk")
+      .filter((src) => src.kind !== "dingtalk" && src.id !== "dingtalk" && !isBlockedMarketplaceSource(src))
       .map(async (src) => {
         try {
           await loadSource(src);
@@ -540,11 +540,6 @@ export async function aggregateMarketplaceCatalog(params: {
       : []),
     ...(params.discoverHostClis
       ? [
-          discoverClaudeInstalledPlugins(params.resizeIconPng)
-            .then((items) => {
-              discoveredInstalled.push(...items);
-            })
-            .catch(() => {}),
           discoverGeminiInstalledPlugins(params.resizeIconPng)
             .then((items) => {
               discoveredInstalled.push(...items);

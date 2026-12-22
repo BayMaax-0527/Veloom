@@ -3,6 +3,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { apiCredentialIssue } from "../../shared/src/CoreTypes.js";
 import { normalizeLoomiAppearance } from "@veloom/shared";
+import {
+  assertAllowedApiProfile,
+  assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
+  filterAllowedModelIds,
+  isBlockedApiProfile,
+  isBlockedMarketplaceSource,
+  isBlockedModelId,
+} from "@veloom/shared/BlockedProviders.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
   ApiProviderProfile,
@@ -130,6 +139,11 @@ export function setAppPreferencesOp(
           delete nextCliOverrides[k];
           continue;
         }
+        assertAllowedCliProvider({
+          providerId: k,
+          command: v.cliPath || v.launchCommand || v.binaryCmd || null,
+          args: v.launchArgs ?? [],
+        });
         const mergedEntry: CliOverrideConfig = { ...(nextCliOverrides[k] ?? {}), ...v };
         if (v.cliPath !== undefined && !v.cliPath.trim()) {
           delete mergedEntry.cliPath;
@@ -144,6 +158,11 @@ export function setAppPreferencesOp(
         if (!cleaned) {
           delete nextCliOverrides[k];
         } else {
+          assertAllowedCliProvider({
+            providerId: k,
+            command: cleaned.cliPath || cleaned.launchCommand || cleaned.binaryCmd || null,
+            args: cleaned.launchArgs ?? [],
+          });
           nextCliOverrides[k] = cleaned;
         }
       }
@@ -286,12 +305,22 @@ export async function readApiProfilesOp(
   const parsed = await readJson<{ profiles?: ApiProviderProfile[] }>(apiProvidersPath);
   if (!Array.isArray(parsed?.profiles)) return [];
   const list = parsed.profiles
-    .filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
-    .map(
-      (p): ApiProviderProfile => ({
+    .filter((p) => {
+      if (!p || typeof p.id !== "string" || typeof p.name !== "string") return false;
+      return !isBlockedApiProfile({
+        protocol: p.protocol as string | undefined,
+        baseUrl: p.baseUrl,
+        headers: p.headers,
+      });
+    })
+    .map((p): ApiProviderProfile => {
+      const cleanModels = filterAllowedModelIds(Array.isArray(p.models) ? p.models : []);
+      const rawDefault = String(p.defaultModel ?? "").trim();
+      const defaultModel = rawDefault && !isBlockedModelId(rawDefault) ? rawDefault : (cleanModels[0] ?? "");
+      return {
         id: p.id,
         name: p.name,
-        protocol: p.protocol === "anthropic" || p.protocol === "gemini" ? p.protocol : "openai-compatible",
+        protocol: p.protocol === "gemini" ? "gemini" : "openai-compatible",
         baseUrl: String(p.baseUrl ?? "").trim(),
         apiKey: String(p.apiKey ?? ""),
         ...(p.credentialsUnavailable === true ? { credentialsUnavailable: true } : {}),
@@ -299,15 +328,15 @@ export async function readApiProfilesOp(
         ...(Array.isArray(p.requiredHeaders)
           ? { requiredHeaders: p.requiredHeaders.filter((key) => typeof key === "string") }
           : {}),
-        defaultModel: String(p.defaultModel ?? "").trim(),
-        models: Array.isArray(p.models) ? p.models.map((m) => String(m).trim()).filter(Boolean) : [],
+        defaultModel,
+        models: cleanModels,
         thoughtLevels: Array.isArray(p.thoughtLevels)
           ? p.thoughtLevels.map((t) => String(t).trim()).filter(Boolean)
           : undefined,
         enabled: p.enabled !== false,
         headers: p.headers && typeof p.headers === "object" ? p.headers : undefined,
-      })
-    );
+      };
+    });
   if (preserveSecrets) return list;
   const decoded = list.map((profile) => decodeApiProfile(profile, secretCodec));
   const hasPlaintext = list.some((profile) =>
@@ -327,6 +356,13 @@ export function upsertApiProfileOp(
   input: ApiProviderProfile
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
+    assertAllowedApiProfile({
+      protocol: input.protocol as string | undefined,
+      baseUrl: input.baseUrl,
+      defaultModel: input.defaultModel,
+      models: input.models,
+      headers: input.headers,
+    });
     const cleanId =
       input.id
         .trim()
@@ -345,8 +381,7 @@ export function upsertApiProfileOp(
     const normalized: ApiProviderProfile = {
       id: cleanId,
       name: cleanName,
-      protocol:
-        input.protocol === "anthropic" || input.protocol === "gemini" ? input.protocol : "openai-compatible",
+      protocol: input.protocol === "gemini" ? "gemini" : "openai-compatible",
       baseUrl: input.baseUrl.trim().replace(/\/+$/, ""),
       apiKey: input.apiKey.trim(),
       defaultModel,
@@ -396,7 +431,10 @@ export function toggleApiProfileOp(
   return serialize(async () => {
     const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
     const target = list.find((p) => p.id === id);
-    if (target) target.enabled = enabled;
+    if (target) {
+      if (enabled) assertAllowedApiProfile(target);
+      target.enabled = enabled;
+    }
     await saveApiProfiles(apiProvidersPath, secretCodec, list);
     return readApiProfilesOp(apiProvidersPath, secretCodec);
   });
@@ -416,7 +454,15 @@ export async function readMarketplaceSourcesOp(
     byId.set(base.id, { ...base });
   }
   for (const item of saved) {
-    if (!item || typeof item.id !== "string" || item.id === "dingtalk" || item.kind === "dingtalk") continue;
+    if (
+      !item ||
+      typeof item.id !== "string" ||
+      item.id === "dingtalk" ||
+      item.kind === "dingtalk" ||
+      isBlockedMarketplaceSource({ id: item.id, kind: item.kind as string | undefined, url: item.url })
+    ) {
+      continue;
+    }
     const existing = byId.get(item.id);
     if (existing) {
       existing.enabled = item.enabled !== false;
@@ -445,6 +491,9 @@ export function addMarketplaceSourceOp(
   return serialize(async () => {
     const cleanUrl = input.url.trim();
     if (!cleanUrl) throw new Error("市场源地址不能为空");
+    if (isBlockedMarketplaceSource({ url: cleanUrl })) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
     const list = await readMarketplaceSourcesOp(configDir, marketplacesPath);
     const [identity, ...existing] = await Promise.all(
       [cleanUrl, ...list.flatMap((source) => (source.url ? [source.url] : []))].map(marketplaceSourceIdentity)
