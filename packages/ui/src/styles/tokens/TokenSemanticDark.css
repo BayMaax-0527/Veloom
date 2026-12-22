@@ -83,6 +83,7 @@
   --vl-warn-border: color-mix(in srgb, var(--vl-warn-label) 32%, transparent);
 
   --vl-danger: var(--vl-palette-red-400);
+  --vl-danger-ink: var(--vl-palette-red-300);
   --vl-danger-soft: color-mix(in srgb, var(--vl-danger) 16%, var(--vl-bg));
   --vl-danger-border: color-mix(in srgb, var(--vl-danger) 36%, transparent);
   --vl-on-danger: var(--vl-palette-gray-950);

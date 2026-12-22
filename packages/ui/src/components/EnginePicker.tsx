@@ -59,6 +59,7 @@ export function EnginePicker({
   const [modelQuery, setModelQuery] = useState("");
   const submenu = useHoverSubmenuController<SubmenuKey>(140);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const rootMenuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<SubmenuKey, HTMLButtonElement | null>>({
     provider: null,
@@ -92,6 +93,7 @@ export function EnginePicker({
           setModelQuery("");
         } else {
           closeMenu();
+          triggerRef.current?.focus();
         }
       }
     };
@@ -189,19 +191,30 @@ export function EnginePicker({
   }
 
   function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey, rowDisabled = false) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const items = Array.from(
+        rootMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ??
+          []
+      );
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(e.currentTarget as HTMLButtonElement);
+      const step = e.key === "ArrowUp" ? -1 : 1;
+      items[(idx + step + items.length) % items.length]?.focus();
+      return;
+    }
     if (rowDisabled) return;
     if (e.key === "ArrowRight") {
-      if (key === "mode")
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLButtonElement>(
-              `[data-vl-submenu-group="${menuGroupId}"] button[role="menuitemradio"]`
-            )
-            ?.focus()
-        );
       e.preventDefault();
       if (key === "model") setModelQuery("");
       submenu.openSubmenu(key);
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            `[data-vl-submenu-group="${menuGroupId}"] input[role="searchbox"], [data-vl-submenu-group="${menuGroupId}"] button[role^="menuitem"]:not(:disabled)`
+          )
+          ?.focus()
+      );
     } else if (e.key === "ArrowLeft" && submenu.activeKey === key) {
       e.preventDefault();
       submenu.closeSubmenuImmediate();
@@ -621,6 +634,7 @@ export function EnginePicker({
       </CascadingSubmenuPortal>
 
       <button
+        ref={triggerRef}
         type="button"
         className={`engine-trigger${open ? " open" : ""}${compact ? " is-compact" : ""}`}
         disabled={disabled}

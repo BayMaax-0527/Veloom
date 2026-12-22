@@ -84,8 +84,7 @@
 .vl-settings-nav-cell {
   min-height: var(--vl-control-lg);
   height: auto;
-  padding-block: 6px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-radius: var(--vl-radius-sm);
   gap: 10px;
   font-size: var(--vl-text-sm);
@@ -325,8 +324,8 @@
 .vl-settings-panel .vl-settings-select {
   height: var(--vl-control-lg);
   min-width: 220px;
-  width: 220px;
-  max-width: 220px;
+  width: auto;
+  max-width: min(320px, 52%);
   padding: 0 32px 0 12px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
@@ -346,9 +345,17 @@
 
 .lc .vl-settings-select:focus,
 .vl-loom-cfg-panel .vl-settings-select:focus,
-.vl-settings-panel .vl-settings-select:focus,
-.vl-settings-panel .vl-settings-select:focus-visible {
+.vl-settings-panel .vl-settings-select:focus {
   outline: none;
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow-hover);
+}
+
+.lc .vl-settings-select:focus-visible,
+.vl-loom-cfg-panel .vl-settings-select:focus-visible,
+.vl-settings-panel .vl-settings-select:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
   border-color: var(--vl-border-l4);
   box-shadow: var(--vl-capsule-shadow-hover);
 }
@@ -622,6 +629,14 @@
   box-shadow: var(--vl-capsule-shadow);
 }
 
+.vl-settings-panel .text-input:not(.vl-settings-select):focus-visible,
+.vl-settings-panel textarea.vl-settings-textarea:focus-visible,
+.vl-settings-panel textarea.sched-textarea:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--vl-border-l4);
+}
+
 .vl-settings-panel .pill-tag {
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
@@ -755,7 +770,7 @@
 
 .vl-settings-panel .vl-cli-state-pill.is-warn {
   background: transparent;
-  color: var(--vl-warn-label);
+  color: var(--vl-warning-ink);
 }
 
 .vl-settings-panel .vl-settings-disclosure {
@@ -823,6 +838,12 @@
   outline: none;
   border-color: var(--vl-border-l4);
   box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-dialog-content .text-input:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--vl-border-l4);
 }
 
 .vl-dialog-content .space-move-dir-list {

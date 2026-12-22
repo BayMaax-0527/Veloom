@@ -187,7 +187,15 @@ export function CascadingSubmenuPortal({
     const navigate = (event: KeyboardEvent) => {
       if (!(event.target instanceof Node) || (event.target !== anchorEl && !menu.contains(event.target)))
         return;
-      if (event.target instanceof HTMLInputElement) return;
+      if (event.target instanceof HTMLInputElement) {
+        if (event.key !== "ArrowDown") return;
+        const firstBtn = menu.querySelector<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)');
+        if (firstBtn) {
+          event.preventDefault();
+          firstBtn.focus();
+        }
+        return;
+      }
       if (event.key === "ArrowLeft" && event.target !== anchorEl) {
         event.preventDefault();
         anchorEl.focus();

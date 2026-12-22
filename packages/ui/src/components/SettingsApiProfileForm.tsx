@@ -153,20 +153,18 @@ export function SettingsApiProfileForm({
   );
   const [draftApiTestResult, setDraftApiTestResult] = useState<ApiTestResult | null>(null);
 
-  const filteredGroups = useMemo(() => {
-    const q = vendorSearch.trim().toLowerCase();
-    return API_VENDOR_GROUPS.map((group) => ({
-      ...group,
-      items: API_VENDOR_CATALOG.filter((item) => {
-        if (item.group !== group.id) return false;
-        if (!q) return true;
-        return [item.label, item.name, item.description, item.baseUrl, item.keywords ?? ""]
-          .join(" ")
-          .toLowerCase()
-          .includes(q);
-      }),
-    })).filter((g) => g.items.length > 0);
-  }, [vendorSearch]);
+  const vendorQuery = vendorSearch.trim().toLowerCase();
+  const filteredGroups = API_VENDOR_GROUPS.map((group) => ({
+    ...group,
+    items: API_VENDOR_CATALOG.filter((item) => {
+      if (item.group !== group.id) return false;
+      if (!vendorQuery) return true;
+      return [item.label, item.name, item.description, item.baseUrl, item.keywords ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(vendorQuery);
+    }),
+  })).filter((g) => g.items.length > 0);
 
   const filteredFetchedModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();

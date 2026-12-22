@@ -75,7 +75,7 @@
   box-shadow: inset 0 0 0 1.5px var(--vl-focus-ring);
 }
 
-.ec-engine-flyout {
+.vl-cascading-flyout.ec-engine-flyout {
   min-width: 220px;
   max-width: min(320px, calc(100vw - 16px));
 }
@@ -183,6 +183,11 @@
   background: var(--vl-surface);
 }
 
+.ec-engine-search-input:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+}
+
 .ec-engine-search-clear {
   position: absolute;
   right: 4px;
@@ -256,17 +261,8 @@
   padding-top: 2px;
 }
 
-.ec-engine-option.is-warning-confirm {
-  background: var(--vl-warn-soft);
-  color: var(--vl-warning-ink);
-}
-
-.ec-engine-option.is-warning-confirm .ec-engine-option-name {
-  font-weight: var(--vl-weight-medium);
-}
-
 .ec-engine-option.is-danger {
-  color: var(--vl-danger);
+  color: var(--vl-danger-ink);
 }
 
 .ec-engine-chevron-rot {
@@ -284,6 +280,17 @@
 .ec-engine-option:focus-visible:not(:disabled) {
   background: var(--vl-hover);
   box-shadow: inset 0 0 0 1.5px var(--vl-focus-ring);
+}
+
+.ec-engine-option.is-warning-confirm,
+.ec-engine-option.is-warning-confirm:hover:not(:disabled),
+.ec-engine-option.is-warning-confirm:focus-visible:not(:disabled) {
+  background: var(--vl-warn-soft);
+  color: var(--vl-warning-ink);
+}
+
+.ec-engine-option.is-warning-confirm .ec-engine-option-name {
+  font-weight: var(--vl-weight-medium);
 }
 
 .ec-engine-option:disabled {
