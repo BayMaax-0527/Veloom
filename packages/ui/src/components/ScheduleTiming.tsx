@@ -188,7 +188,7 @@ export function ScheduleTiming({
           </div>
         )}
 
-        <div className="vl-sched-row vl-sched-next-row">
+        <div className="vl-sched-row">
           <span className="vl-sched-row-k">下次触发</span>
           <span
             className="vl-sched-next-val"

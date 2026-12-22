@@ -136,8 +136,8 @@
 
   .btnPrimary {
     border: 0;
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
   }
 
   .btnPrimary:hover {
@@ -162,6 +162,6 @@
 
   .btnDanger:hover {
     background: var(--vl-danger);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-danger);
   }
 }

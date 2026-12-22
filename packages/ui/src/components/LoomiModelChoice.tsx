@@ -464,23 +464,31 @@ function LoomiModelPopover({
               {api ? (
                 <TaskAccessMenu menu={access} close={submenu.closeSubmenuImmediate} />
               ) : official?.modes?.length ? (
-                official.modes.map((m) => (
-                  <button
-                    key={m.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={(access.modeId ?? official.currentModeId) === m.value}
-                    className="ec-engine-option"
-                    title={m.description || m.name}
-                    onClick={() => {
-                      access.setMode(m.value);
-                      submenu.closeSubmenuImmediate();
-                    }}
-                  >
-                    <span className="ec-engine-option-copy">{m.name}</span>
-                    {(access.modeId ?? official.currentModeId) === m.value && <Check size={14} />}
-                  </button>
-                ))
+                official.modes.map((m) => {
+                  const isSelected = (access.modeId ?? official.currentModeId) === m.value;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="ec-engine-option"
+                      title={m.description || m.name}
+                      onClick={() => {
+                        access.setMode(m.value);
+                        submenu.closeSubmenuImmediate();
+                      }}
+                    >
+                      <span className="ec-engine-option-copy">
+                        <span className="ec-engine-option-name">{m.name}</span>
+                        {m.description ? (
+                          <span className="ec-engine-option-desc">{m.description}</span>
+                        ) : null}
+                      </span>
+                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
+                    </button>
+                  );
+                })
               ) : (
                 <div className="ec-engine-empty">
                   {en ? "The CLI manages permissions and network access." : "跟随引擎，内部联网由 CLI 管理"}

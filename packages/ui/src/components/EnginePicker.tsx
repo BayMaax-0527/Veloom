@@ -587,31 +587,37 @@ export function EnginePicker({
                 })
               )}
               {!isApiActive && menu?.defaults && (activeMode || menu.defaults.mode) && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="ec-engine-option"
-                  onClick={() => {
-                    const defaults = menu.defaults!;
-                    const next = defaults.mode || !activeMode ? null : activeMode.value;
-                    void defaults
-                      .save(next)
-                      .then(submenu.closeSubmenuImmediate)
-                      .catch(() => setDefaultError(true));
-                  }}
-                >
-                  {defaultError
-                    ? en
-                      ? "Save failed · Retry"
-                      : "保存失败 · 重试"
-                    : menu.defaults.mode
-                      ? en
-                        ? "New chats follow the CLI default"
-                        : "新对话恢复跟随引擎"
-                      : en
-                        ? "Use this mode for new chats"
-                        : "设为此连接的新对话默认"}
-                </button>
+                <div className="ec-engine-footer">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`ec-engine-option${defaultError ? " is-danger" : ""}`}
+                    onClick={() => {
+                      const defaults = menu.defaults!;
+                      const next = defaults.mode || !activeMode ? null : activeMode.value;
+                      void defaults
+                        .save(next)
+                        .then(submenu.closeSubmenuImmediate)
+                        .catch(() => setDefaultError(true));
+                    }}
+                  >
+                    <span className="ec-engine-option-copy">
+                      <span className="ec-engine-option-name">
+                        {defaultError
+                          ? en
+                            ? "Save failed · Retry"
+                            : "保存失败 · 重试"
+                          : menu.defaults.mode
+                            ? en
+                              ? "New chats follow the CLI default"
+                              : "新对话恢复跟随引擎"
+                            : en
+                              ? "Use this mode for new chats"
+                              : "设为此连接的新对话默认"}
+                      </span>
+                    </span>
+                  </button>
+                </div>
               )}
             </div>
           </div>

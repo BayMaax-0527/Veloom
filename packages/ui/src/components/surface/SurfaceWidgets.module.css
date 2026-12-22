@@ -119,7 +119,7 @@
   .checkWrap:hover .checkInput:checked + .checkCircle {
     border-color: var(--vl-loomi-green-ink);
     background: var(--vl-loomi-green-ink);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-accent);
   }
   .checkInput:focus-visible + .checkCircle {
     outline: 2px solid var(--vl-focus-ring);

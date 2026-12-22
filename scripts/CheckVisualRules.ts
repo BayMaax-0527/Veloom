@@ -48,9 +48,9 @@ export interface VisualRulesReport {
 }
 
 export const MAX_JSX_INLINE_COLOR_LITERALS = 0;
-export const MAX_JSX_INLINE_FONT_SIZES = 17;
-export const MAX_LEGACY_NON_VL_TOKENS = 120;
-export const MAX_GHOST_VL_CLASSES = 26;
+export const MAX_JSX_INLINE_FONT_SIZES = 0;
+export const MAX_LEGACY_NON_VL_TOKENS = 0;
+export const MAX_GHOST_VL_CLASSES = 0;
 
 const LEGACY_NON_VL_TOKENS = new Set([
   "--primary-bg",
@@ -298,7 +298,7 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "light", fg: "--vl-ink-2", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "light", fg: "--vl-ink-2", bg: "--vl-side", minRatio: 4.5 },
     { theme: "light", fg: "--vl-ink-2", bg: "--vl-subtle", minRatio: 4.5 },
-    { theme: "light", fg: "--primary-fg", bg: "--primary-bg", minRatio: 4.5 },
+    { theme: "light", fg: "--vl-primary-fg", bg: "--vl-primary-bg", minRatio: 4.5 },
     { theme: "light", fg: "--vl-on-danger", bg: "--vl-danger", minRatio: 4.5 },
     { theme: "light", fg: "--vl-success-ink", bg: "--vl-success-soft", minRatio: 4.5 },
     { theme: "light", fg: "--vl-warning-ink", bg: "--vl-warn-soft", minRatio: 4.5 },
@@ -322,7 +322,7 @@ export function checkThemeContrast(repoRoot: string): ContrastCheckResult[] {
     { theme: "dark", fg: "--vl-ink-2", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-ink-2", bg: "--vl-layer-2", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-muted", bg: "--vl-layer-2", minRatio: 4.5 },
-    { theme: "dark", fg: "--primary-fg", bg: "--primary-bg", minRatio: 4.5 },
+    { theme: "dark", fg: "--vl-primary-fg", bg: "--vl-primary-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-on-accent", bg: "--vl-accent", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-accent", bg: "--vl-bg", minRatio: 4.5 },
     { theme: "dark", fg: "--vl-accent", bg: "--vl-accent-soft", minRatio: 4.5 },

@@ -440,7 +440,7 @@
 
   .stepIconActive {
     background: var(--vl-accent);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-accent);
   }
 
   .stepApp {
@@ -547,7 +547,7 @@
 
   .stopBtn:hover {
     background: var(--vl-danger);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-danger);
     border-color: var(--vl-danger);
   }
 

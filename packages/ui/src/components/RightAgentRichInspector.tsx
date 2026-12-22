@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
+import { Select } from "../primitives/Select.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { Receipt, useDeliveryHistory } from "./AgentDelivery.js";
 import {
@@ -474,9 +475,11 @@ export function EventInspector({
                 </label>
               )}
               {canBindCalendar && writableCalendars.length > 0 && (
-                <label className={common.meta}>
+                <label className={common.meta} htmlFor={`target-cal-${event.id}`}>
                   <span>写入目标 macOS 日历：</span>
-                  <select
+                  <Select
+                    id={`target-cal-${event.id}`}
+                    size="sm"
                     aria-label="选择写入目标 macOS 日历"
                     value={event.targetCalendarId ?? ""}
                     disabled={bindingCal || calBusy || hasBlockingReceipt}
@@ -491,7 +494,7 @@ export function EventInspector({
                         {feed.sourceTitle ? `（${feed.sourceTitle}）` : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {shownReceipts.map((r) => (

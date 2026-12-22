@@ -299,7 +299,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       {entry.hasApiKey && (
                         <button
                           type="button"
-                          className="icon-btn-sm"
+                          className="vl-modal-pill-btn is-icon"
                           aria-label={`清除 ${meta.label} 密钥`}
                           title="清除已保存密钥"
                           onClick={() =>

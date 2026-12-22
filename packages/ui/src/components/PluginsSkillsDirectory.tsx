@@ -450,7 +450,7 @@ export function PluginsSkillsDirectory({
         </div>
       </div>
 
-      <div className="vl-plugins-container vl-skills-container">
+      <div className="vl-plugins-container">
         {query ? (
           searchResults.length === 0 ? (
             <div className="vl-mp-empty">

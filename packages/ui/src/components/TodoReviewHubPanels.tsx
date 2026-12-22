@@ -341,7 +341,7 @@ export function TodoActionBriefAndAlerts({
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
               <input
                 className="lv2-input"
-                style={{ maxWidth: 240, height: 28, fontSize: 12 }}
+                style={{ maxWidth: 240, height: "var(--vl-control-md)", fontSize: "var(--vl-text-xs)" }}
                 placeholder="可选：填写核实后的回执编号/说明"
                 value={reconcileReceiptId}
                 onChange={(e) => onChangeReconcileReceiptId(e.target.value)}
@@ -417,12 +417,12 @@ export function TodoDecisionCard({
                 <div
                   style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}
                 >
-                  <strong style={{ fontSize: 13.5 }}>{opt.label}</strong>
-                  {selected && <Check size={14} style={{ color: "var(--vl-accent-blue)" }} />}
+                  <strong style={{ fontSize: "var(--vl-text-sm)" }}>{opt.label}</strong>
+                  {selected && <Check size={14} style={{ color: "var(--vl-accent)" }} />}
                 </div>
                 <div className="lv2-option-quote">{opt.quote}</div>
                 {opt.sourceLabel?.trim() && (
-                  <span style={{ fontSize: 11.5, color: "var(--vl-muted)" }}>
+                  <span style={{ fontSize: "var(--vl-text-2xs)", color: "var(--vl-muted)" }}>
                     依据：{opt.sourceLabel.trim()}
                   </span>
                 )}
@@ -456,7 +456,7 @@ export function TodoDecisionCard({
 
       {!isClosed && (
         <div className="lv2-action-bar">
-          <span style={{ fontSize: 12, color: "var(--vl-muted)" }}>
+          <span style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
             拍板后将自动解决关联冲突，并沉淀为权威决定。
           </span>
           <button type="button" className="lv2-btn primary" disabled={busy} onClick={onDecide}>
@@ -531,7 +531,15 @@ export function TodoInlineActionPrompts({
 
       {dismissOpen && !isUserCreated && (
         <div className="lv2-thought-block" style={{ gap: 8 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: "var(--vl-text-xs)",
+              cursor: "pointer",
+            }}
+          >
             <input
               type="checkbox"
               checked={suppressCategory}

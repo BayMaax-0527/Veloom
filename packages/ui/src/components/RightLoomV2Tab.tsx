@@ -307,13 +307,13 @@ export function RightLoomV2ActionTab({
                 </p>
               ))}
               {action.origin === "ai" && action.draftText && (
-                <div className="vl-loom2-draft-preview">
+                <div>
                   <div className="vl-loom2-section-label">预制草稿内容</div>
                   <pre className="vl-loom2-draft-pre">{action.draftText}</pre>
                 </div>
               )}
               {action.executionPlan && action.executionPlan.steps.length > 0 && (
-                <div className="vl-loom2-draft-preview">
+                <div>
                   <div className="vl-loom2-section-label">执行方案步骤</div>
                   <ol className="vl-loom2-plan-steps">
                     {action.executionPlan.steps.map((step, idx) => (
@@ -323,7 +323,7 @@ export function RightLoomV2ActionTab({
                 </div>
               )}
               {action.compiledAnchorIds.length > 0 && onOpenInTodoMain && (
-                <div className="vl-loom2-draft-preview">
+                <div>
                   <div className="vl-loom2-section-label">
                     关联依据锚点（{action.compiledAnchorIds.length} 处）
                   </div>

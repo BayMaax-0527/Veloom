@@ -455,7 +455,7 @@ function ActiveTaskEditor({
                 }}
               />
             </label>
-            <div className="vl-sched-row vl-sched-location-row">
+            <div className="vl-sched-row">
               <span className="vl-sched-row-k">
                 <FolderOpen size={14} className="vl-sched-row-ico" />
                 <span>执行位置</span>

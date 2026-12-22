@@ -56,8 +56,8 @@
 }
 
 .mm-ico-btn.active {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
 }
 
 .mm-ico-btn:disabled {
@@ -266,9 +266,9 @@
 
 .mm-topic.depth-0 {
   border-radius: var(--vl-radius-lg);
-  border: 1.5px solid var(--primary-bg);
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  border: 1.5px solid var(--vl-primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   padding: 8px 18px;
   font-size: var(--vl-text-xl);
   font-weight: 600;
@@ -364,9 +364,9 @@
 }
 
 .mm-topic.depth-0 .mm-topic-badge {
-  background: color-mix(in srgb, var(--primary-fg) 14%, transparent);
-  border-color: color-mix(in srgb, var(--primary-fg) 28%, transparent);
-  color: var(--primary-fg);
+  background: color-mix(in srgb, var(--vl-primary-fg) 14%, transparent);
+  border-color: color-mix(in srgb, var(--vl-primary-fg) 28%, transparent);
+  color: var(--vl-primary-fg);
 }
 
 .mm-topic-badge:hover {
@@ -432,9 +432,9 @@
 }
 
 .mm-fold-btn:hover {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
 }
 
 .mm-note-trigger {
@@ -466,9 +466,9 @@
 }
 
 .mm-note-trigger.has-note {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
-  border-color: var(--primary-bg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+  border-color: var(--vl-primary-bg);
 }
 
 .mm-note-popover {

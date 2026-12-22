@@ -136,7 +136,7 @@ export function MarketplaceResults({
   ]);
 
   return (
-    <section className="vl-mp-section" aria-label={category || "搜索结果"} aria-busy={!ready || busy}>
+    <section aria-label={category || "搜索结果"} aria-busy={!ready || busy}>
       {!category && (
         <h2 className="vl-mp-section-title">
           搜索结果<span className="vl-mp-section-count">{items.length}</span>

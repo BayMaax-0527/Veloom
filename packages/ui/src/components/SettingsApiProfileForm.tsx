@@ -471,7 +471,7 @@ export function SettingsApiProfileForm({
         )}
       </div>
 
-      <div className="vl-settings-list vl-api-form-surface">
+      <div className="vl-settings-list">
         {/* Core Row 1: API Key + Fetch Models */}
         <div className="vl-settings-row vl-api-form-col">
           <div className="vl-api-field-head">

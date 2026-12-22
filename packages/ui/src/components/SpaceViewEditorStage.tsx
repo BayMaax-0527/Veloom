@@ -243,7 +243,7 @@ export function SpaceViewEditorStage({
   return (
     <div className="space-page space-editor-page">
       {!hasDocumentToolbar && (
-        <div className="vl-catalog-toolbar vl-asset-toolbar file-view-toolbar" key={String(active)}>
+        <div className="vl-catalog-toolbar file-view-toolbar" key={String(active)}>
           <div className="vl-catalog-start">
             <button
               type="button"

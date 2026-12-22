@@ -408,7 +408,6 @@ export function LoomLibraryStars({ graph: canvasGraph, catalog, open, focus, ins
               <Search className="vl-capsule-search-icon" size={14} />
               <input
                 type="search"
-                className="vl-matter-search"
                 placeholder="搜索节点"
                 aria-label="搜索节点"
                 value={query}

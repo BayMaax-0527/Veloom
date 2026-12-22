@@ -326,7 +326,7 @@ export function PluginsInstalledGroupView({
         ) : sections ? (
           <div className="vl-mp-sections">
             {sections.map((sec) => (
-              <section className="vl-mp-section" key={sec.title}>
+              <section key={sec.title}>
                 <h2 className="vl-mp-section-heading vl-installed-section-heading">
                   <span>{sec.title}</span>
                   <span className="vl-installed-section-count">{sec.items.length}</span>

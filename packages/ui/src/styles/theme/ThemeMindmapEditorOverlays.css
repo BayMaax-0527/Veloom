@@ -298,12 +298,12 @@
 }
 
 .mm-status-link.primary {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
 }
 
 .mm-status-link.primary:hover {
-  background: var(--primary-bg-hover);
+  background: var(--vl-primary-bg-hover);
 }
 
 /* MindMap Modals (URL / File / Shortcuts / Analyze) */

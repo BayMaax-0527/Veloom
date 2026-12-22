@@ -9,7 +9,7 @@
     padding: var(--vl-space-4);
     margin-block: var(--vl-space-3);
     background: var(--vl-chart-card-bg);
-    border: 1px solid var(--vl-chart-card-border);
+    border: var(--vl-border-width) solid var(--vl-chart-card-border);
     border-radius: var(--vl-radius-lg);
     box-shadow: var(--vl-chart-card-shadow);
     color: var(--vl-ink);
@@ -59,7 +59,7 @@
     line-height: var(--vl-leading-tight);
     color: var(--vl-ink-2);
     background: var(--vl-subtle);
-    border: 1px solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-pill);
     white-space: nowrap;
   }
@@ -95,7 +95,7 @@
     font-weight: var(--vl-weight-medium);
     color: var(--vl-ink-2);
     background: transparent;
-    border: 1px solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-sm);
     cursor: pointer;
     transition:
@@ -164,7 +164,7 @@
     padding: var(--vl-space-2) var(--vl-space-3);
     background: var(--vl-tooltip-bg);
     color: var(--vl-tooltip-fg);
-    border: 1px solid var(--vl-tooltip-border);
+    border: var(--vl-border-width) solid var(--vl-tooltip-border);
     border-radius: var(--vl-radius-sm);
     box-shadow: var(--vl-tooltip-shadow);
     pointer-events: none;
@@ -221,7 +221,7 @@
     gap: var(--vl-space-2);
     padding: var(--vl-space-1-5) var(--vl-space-3);
     background: var(--vl-accent-soft);
-    border: 1px solid var(--vl-accent-border);
+    border: var(--vl-border-width) solid var(--vl-accent-border);
     border-radius: var(--vl-radius-sm);
     font-size: var(--vl-text-xs);
     color: var(--vl-ink);
@@ -240,7 +240,7 @@
   .tableWrap {
     max-height: 224px;
     overflow: auto;
-    border: 1px solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-sm);
     background: var(--vl-chart-stage-bg);
   }
@@ -255,7 +255,7 @@
   .dataTable td {
     padding: var(--vl-space-1-5) var(--vl-space-2);
     text-align: left;
-    border-bottom: 1px solid var(--vl-border-l1);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
     white-space: nowrap;
   }
 
@@ -335,7 +335,7 @@
     gap: var(--vl-space-2);
     padding: var(--vl-space-3);
     background: var(--vl-danger-soft);
-    border: 1px solid var(--vl-danger-border);
+    border: var(--vl-border-width) solid var(--vl-danger-border);
     border-radius: var(--vl-radius-md);
     font-size: var(--vl-text-xs);
     color: var(--vl-ink);
@@ -356,7 +356,7 @@
     max-height: 180px;
     overflow: auto;
     background: var(--vl-code-bg);
-    border: 1px solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-xs);
     font-family: var(--mono);
     font-size: var(--vl-text-2xs);

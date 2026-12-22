@@ -84,7 +84,7 @@ export function JsonTreeNode({
   const summary = isArr ? `Array(${entries.length})` : `{ ${entries.length} }`;
 
   return (
-    <div className="vl-json-branch">
+    <div>
       <div className="vl-json-row" style={{ paddingInlineStart: depth * 16 + 8 }}>
         <button
           type="button"

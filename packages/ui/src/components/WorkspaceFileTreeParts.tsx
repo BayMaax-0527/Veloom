@@ -138,7 +138,7 @@ export function FileTreeCreateBox({
       <div className="create-map-bar" style={{ padding: 0, borderBottom: "none" }}>
         <input
           className="text-input"
-          style={{ height: 28, fontSize: 12 }}
+          style={{ height: "var(--vl-control-md)", fontSize: "var(--vl-text-xs)" }}
           placeholder={
             creatingState.kind === "markdown"
               ? "输入 Markdown 文档名称…"

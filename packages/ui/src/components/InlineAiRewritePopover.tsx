@@ -148,7 +148,7 @@ export function InlineAiRewritePopover({
 
         <button
           type="button"
-          className="vl-inline-rewrite-btn vl-inline-rewrite-collapse"
+          className="vl-inline-rewrite-btn"
           title="收起改写框 (Esc)"
           aria-label="收起改写框"
           onClick={onDismiss}

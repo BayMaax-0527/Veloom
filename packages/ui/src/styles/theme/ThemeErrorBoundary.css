@@ -112,13 +112,13 @@
 }
 
 .vl-error-boundary-btn.primary {
-  background: var(--primary-bg);
+  background: var(--vl-primary-bg);
   border-color: transparent;
   box-shadow: var(--vl-capsule-primary-shadow);
-  color: var(--primary-fg);
+  color: var(--vl-primary-fg);
 }
 
 .vl-error-boundary-btn.primary:hover {
-  background: var(--primary-bg-hover);
+  background: var(--vl-primary-bg-hover);
   box-shadow: var(--vl-capsule-primary-shadow);
 }

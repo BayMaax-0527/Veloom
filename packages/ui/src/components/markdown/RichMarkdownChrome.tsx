@@ -212,7 +212,7 @@ export function RichEditorChrome() {
       const target = e.target as HTMLElement | null;
       if (
         target?.closest(".vl-rich-menu-wrap") ||
-        target?.closest(".vl-slash-menu") ||
+        target?.closest("[data-vl-slash-menu]") ||
         target?.closest(".vl-empty-plus-btn")
       ) {
         return;

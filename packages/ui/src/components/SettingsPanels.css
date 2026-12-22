@@ -747,55 +747,6 @@
     border-bottom: 0;
   }
 
-  /* ── Security 3-Tier Preset Cards ── */
-  .vl-security-preset-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    padding: 12px 14px;
-  }
-
-  .vl-security-preset-card {
-    padding: 10px 12px;
-    border-radius: var(--vl-radius-md);
-    border: 1px solid var(--vl-modal-hair);
-    background: var(--vl-modal-control);
-    text-align: left;
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-
-  .vl-security-preset-card:hover:not(:disabled) {
-    border-color: var(--vl-border-l3);
-  }
-
-  .vl-security-preset-card.is-active {
-    border-color: var(--vl-accent-border);
-    background: var(--vl-accent-soft);
-  }
-
-  .vl-security-preset-card:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-  }
-
-  .vl-security-preset-title {
-    font-size: var(--vl-text-sm);
-    font-weight: 500;
-    color: var(--vl-ink);
-  }
-
-  .vl-security-preset-desc {
-    font-size: var(--vl-text-xs);
-    line-height: 1.45;
-    color: var(--vl-muted);
-  }
-
   /* ── Semantic Layout Helpers (zero inline styles in JSX) ── */
   .vl-settings-flex-fill {
     flex: 1;

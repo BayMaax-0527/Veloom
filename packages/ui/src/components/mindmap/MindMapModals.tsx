@@ -212,7 +212,7 @@ export function MindMapModals(props: MindMapModalsProps) {
 
           {dialog.kind === "aiRewrite" && (
             <>
-              <div style={{ fontSize: 12, color: "var(--vl-muted)" }}>
+              <div style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
                 所选节点（{dialog.nodeIds.length} 个）：{dialog.excerpt.slice(0, 120)}
               </div>
               <textarea

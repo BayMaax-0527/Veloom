@@ -35,7 +35,7 @@ export const veloomEditorTheme = EditorView.theme({
   },
   ".cm-content": {
     padding: "12px 16px 28px 0",
-    caretColor: "var(--vl-accent-blue)",
+    caretColor: "var(--vl-accent)",
   },
   ".cm-gutters": {
     backgroundColor: "var(--vl-bg)",
@@ -49,13 +49,13 @@ export const veloomEditorTheme = EditorView.theme({
     color: "var(--vl-ink)",
   },
   ".cm-activeLine": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 6%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--vl-accent) 6%, transparent)",
   },
   ".cm-selectionBackground, ::selection": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 22%, transparent) !important",
+    backgroundColor: "color-mix(in srgb, var(--vl-accent) 22%, transparent) !important",
   },
   ".cm-cursor": {
-    borderLeftColor: "var(--vl-accent-blue)",
+    borderLeftColor: "var(--vl-accent)",
   },
   ".cm-panels": {
     backgroundColor: "var(--vl-side)",
@@ -67,10 +67,10 @@ export const veloomEditorTheme = EditorView.theme({
     borderRadius: "2px",
   },
   ".cm-searchMatch.cm-searchMatch-selected": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 34%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--vl-accent) 34%, transparent)",
   },
   ".cm-line.vl-cm-jump-line": {
-    backgroundColor: "color-mix(in srgb, var(--vl-accent-blue) 18%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--vl-accent) 18%, transparent)",
     transition: "background-color 300ms ease",
   },
 });

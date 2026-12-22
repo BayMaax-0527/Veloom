@@ -58,7 +58,7 @@ function TodoChecklistMark() {
         />
         <path
           d="M23 26.5L26 29.5L31.5 23.5"
-          stroke="var(--vl-accent-blue)"
+          stroke="var(--vl-accent)"
           strokeWidth="2.1"
           strokeLinecap="round"
           strokeLinejoin="round"

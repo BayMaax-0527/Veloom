@@ -78,9 +78,7 @@ export function DocumentAiStatusCapsule({
           <MessageSquare size={12} />
         )}
       </span>
-      <span role="status" className="vl-doc-ai-label">
-        {text}
-      </span>
+      <span role="status">{text}</span>
       <ChevronRight size={12} className="vl-doc-ai-arrow" aria-hidden="true" />
     </button>
   );

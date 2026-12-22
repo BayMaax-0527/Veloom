@@ -652,7 +652,8 @@ export function RichMarkdownSelectionOverlay({
       {slashPoint &&
         createPortal(
           <div
-            className="vl-rich-popover vl-slash-menu"
+            className="vl-rich-popover"
+            data-vl-slash-menu="true"
             style={{ position: "fixed", left: slashPoint.x, top: slashPoint.y, zIndex: 1210 }}
           >
             <div className="vl-rich-menu-head">快速插入块</div>

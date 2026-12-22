@@ -207,7 +207,7 @@ function MenuActionEntry({
   if (item.submenu && item.submenu.length > 0) {
     const expanded = activeKey === submenuKey;
     return (
-      <div className="vl-menu-submenu">
+      <div>
         {!isFirst && item.dividerBefore && <div className="vl-menu-divider" role="separator" />}
         <button
           ref={triggerRef}

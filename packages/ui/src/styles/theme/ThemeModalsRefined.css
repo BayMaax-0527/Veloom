@@ -508,8 +508,8 @@
 }
 
 .vl-modal-pill-btn.is-primary {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
   border-color: transparent;
   font-weight: 500;
   box-shadow: var(--vl-capsule-primary-shadow);
@@ -549,7 +549,7 @@
 }
 
 .vl-settings-panel .vl-settings-row .vl-modal-pill-btn.is-icon {
-  width: 33px;
+  width: var(--vl-control-lg);
   height: var(--vl-control-lg);
   padding: 0;
 }

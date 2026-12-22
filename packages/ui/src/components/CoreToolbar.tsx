@@ -72,7 +72,6 @@ export function CoreToolbar(props: Props) {
             <div className="vl-capsule-search">
               <Search size={15} className="vl-capsule-search-icon" />
               <input
-                className="vl-matter-search"
                 type="text"
                 aria-label={searchLabel}
                 placeholder={searchLabel}

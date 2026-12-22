@@ -250,7 +250,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
             collapse: (
               <button
                 type="button"
-                className="vl-quick-bar-icon-btn vl-quick-bar-collapse"
+                className="vl-quick-bar-icon-btn"
                 data-tooltip="收起快捷对话 (Esc)"
                 data-tooltip-pos="top"
                 data-tooltip-align="end"

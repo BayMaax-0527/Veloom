@@ -591,8 +591,8 @@
 }
 
 .composer-send-circle.is-stop {
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
 }
 
 .engine-trigger {

@@ -377,7 +377,7 @@ export function SettingsCliAuthPanel({
         <form className="vl-cli-auth-input-row" onSubmit={(e) => void handleSendInput(e)}>
           <input
             className="text-input"
-            style={{ flex: 1, fontSize: 12 }}
+            style={{ flex: 1, fontSize: "var(--vl-text-xs)" }}
             placeholder="如 CLI 等待终端交互（例如按回车或输入选项编号），可在此发送…"
             value={replyInput}
             onChange={(e) => setReplyInput(e.target.value)}
@@ -390,8 +390,8 @@ export function SettingsCliAuthPanel({
       )}
 
       {logs && (!ptyMode || phase === "error") && (
-        <details open={phase === "error"}>
-          <summary style={{ fontSize: 11.5, color: "var(--vl-ink-2)", cursor: "pointer" }}>
+        <details className="vl-settings-disclosure" open={phase === "error"}>
+          <summary style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-ink-2)", cursor: "pointer" }}>
             查看官方 CLI 输出日志
           </summary>
           <pre ref={logRef} className="vl-cli-log-box" style={{ marginTop: 6 }}>

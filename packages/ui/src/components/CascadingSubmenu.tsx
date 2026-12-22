@@ -129,7 +129,7 @@ export function CascadingSubmenuPortal({
   ariaLabel,
   className = "",
   preferSide = "right",
-  zIndex = 1320,
+  zIndex,
   onMouseEnter,
   onMouseLeave,
   children,
@@ -194,7 +194,11 @@ export function CascadingSubmenuPortal({
         anchorEl.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
         return;
       }
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "ArrowRight") return;
+      if (event.target === anchorEl) {
+        if (event.key !== "ArrowRight") return;
+      } else if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+        return;
+      }
       const items = Array.from(
         menu.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)')
       );
@@ -224,7 +228,7 @@ export function CascadingSubmenuPortal({
         position: "fixed",
         left: pos ? pos.left : -9999,
         top: pos ? pos.top : -9999,
-        zIndex,
+        ...(zIndex !== undefined ? { zIndex } : {}),
         visibility: pos ? "visible" : "hidden",
       }}
       onMouseEnter={onMouseEnter}

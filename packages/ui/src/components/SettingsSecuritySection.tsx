@@ -204,10 +204,12 @@ export function SettingsSecuritySection({
         <h2>{t("settings.section.security")}</h2>
       </header>
 
-      <p>在对话输入框的模型菜单中选择授权模式。下方安全限制适用于所有任务，切换档位不会解除禁令。</p>
       <section className="vl-settings-section">
         <header>
           <h3>{t("settings.security.coreGroup")}</h3>
+          <p className="vl-settings-section-note">
+            在对话输入框的模型菜单中选择授权模式。下方安全限制适用于所有任务，切换档位不会解除禁令。
+          </p>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">

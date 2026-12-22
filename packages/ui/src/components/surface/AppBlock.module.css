@@ -283,12 +283,12 @@
     border-color: var(--vl-border-strong);
   }
   .btnPrimary {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
   }
   .btnPrimary:hover:not(:disabled) {
-    background: var(--primary-bg-hover);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg-hover);
+    color: var(--vl-primary-fg);
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -85,7 +85,7 @@
 .vl-floating-seg-btn {
   height: 26px;
   padding: 0 10px;
-  border-radius: var(--vl-radius-md);
+  border-radius: var(--vl-radius-pill);
   corner-shape: round;
   font-size: var(--vl-text-sm);
   font-weight: 400;

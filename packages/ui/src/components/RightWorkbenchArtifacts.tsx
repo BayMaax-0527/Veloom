@@ -145,7 +145,7 @@ export function ArtifactPreviewTab({
             srcDoc={injectSrcDocCsp(code)}
           />
         ) : (
-          <div className="dp-image-view vl-svg-preview-stage">
+          <div className="dp-image-view">
             <div className="dp-image-stage">
               <img src={svgSrc} alt={title} />
             </div>
@@ -173,9 +173,9 @@ interface LoomNoteRightTabProps {
 export function LoomNoteRightTab({ onOpenCatalog, active }: LoomNoteRightTabProps) {
   if (!active) return null;
   return (
-    <div className="vl-empty">
+    <div className="empty-state">
       <p>此旧版引用已停止使用。</p>
-      <button className="vl-btn" type="button" onClick={onOpenCatalog}>
+      <button className="vl-modal-pill-btn" type="button" onClick={onOpenCatalog}>
         选择当前事项
       </button>
     </div>

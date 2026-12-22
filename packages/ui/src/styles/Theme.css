@@ -30,6 +30,7 @@
 @import "./theme/ThemeRightDevWorkbench.css" layer(components);
 @import "./theme/ThemeRightDevWorkbenchPart2.css" layer(components);
 @import "./theme/ThemeCliAgents.css" layer(components);
+@import "./theme/ThemeEnginePicker.css" layer(components);
 @import "./theme/ThemeOfficeEnhancements.css" layer(components);
 @import "./theme/ThemeTodoAndSettings.css" layer(components);
 @import "./theme/ThemeFloatingToast.css" layer(components);

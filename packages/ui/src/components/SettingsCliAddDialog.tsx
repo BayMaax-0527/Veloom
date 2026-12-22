@@ -471,7 +471,7 @@ export function SettingsCliAddDialog({
 
                 <div>
                   <div className="vl-cli-catalog-name-row">
-                    <strong style={{ fontSize: 15 }}>{selectedItem.label}</strong>
+                    <strong style={{ fontSize: "var(--vl-text-md)" }}>{selectedItem.label}</strong>
                     <span className="vl-cli-catalog-vendor">{selectedItem.vendor}</span>
                     {selectedItem.version && (
                       <span className="vl-cli-state-pill">{selectedItem.version}</span>

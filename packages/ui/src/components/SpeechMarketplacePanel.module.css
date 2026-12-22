@@ -163,7 +163,7 @@
   .primaryBtn {
     border: var(--vl-border-width) solid var(--vl-accent);
     background: var(--vl-accent);
-    color: var(--vl-on-vivid);
+    color: var(--vl-on-accent);
   }
 
   .ghostBtn {

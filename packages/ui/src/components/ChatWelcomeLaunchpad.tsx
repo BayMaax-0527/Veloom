@@ -125,7 +125,7 @@ export function ChatWelcomeLaunchpad({
             <span className="vl-welcome-card-icon" aria-hidden="true">
               <CardIcon id={card.id} />
             </span>
-            <span className="vl-welcome-compact-label">{card.title}</span>
+            <span>{card.title}</span>
             {card.headerMeta && <span className="vl-welcome-compact-meta">{card.headerMeta}</span>}
           </button>
         ))}

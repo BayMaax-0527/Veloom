@@ -240,20 +240,20 @@
   }
 
   .vl-date-day.is-selected {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
     font-weight: 500;
     opacity: 1;
     box-shadow: var(--vl-capsule-primary-shadow);
   }
 
   .vl-date-day.is-selected:hover {
-    background: var(--primary-bg);
+    background: var(--vl-primary-bg);
     opacity: 0.92;
   }
 
   .vl-date-day.is-selected.is-today::after {
-    background: var(--primary-fg);
+    background: var(--vl-primary-fg);
     opacity: 0.85;
   }
 
@@ -289,8 +289,8 @@
   }
 
   .vl-date-month-cell.is-selected {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
     font-weight: 500;
   }
 
@@ -384,8 +384,8 @@
   }
 
   .vl-time-cell.is-selected {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
     font-weight: 500;
   }
 }

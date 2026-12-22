@@ -547,7 +547,7 @@ export function PluginsWorkbenchCatalog({
                 {allMarketSections.map((sec) => {
                   const topSix = sec.items.slice(0, HOME_SECTION_TOP_LIMIT);
                   return (
-                    <section className="vl-mp-section" key={sec.id}>
+                    <section key={sec.id}>
                       <h2 className="vl-mp-section-heading">
                         <button
                           type="button"

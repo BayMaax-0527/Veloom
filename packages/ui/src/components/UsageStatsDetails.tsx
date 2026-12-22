@@ -459,7 +459,7 @@ export function OfficialCliDiagnostics() {
         {probe.healthSummary && <div className="vl-usage-cli-summary">{probe.healthSummary}</div>}
 
         {probe.availableModels.length > 0 && (
-          <div className="vl-usage-cli-models">
+          <div>
             <button
               type="button"
               className="vl-usage-models-toggle"

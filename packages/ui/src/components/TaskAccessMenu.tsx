@@ -115,65 +115,70 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
   }, [key]);
   return (
     <>
-      {choices.map(([id, label, description, english, detail]) => (
-        <button
-          type="button"
-          key={id}
-          className="ec-engine-option"
-          role="menuitemradio"
-          aria-checked={value.preset === id}
-          onClick={() => {
-            if (id === "full" && !confirm) {
-              setConfirm(true);
-              return;
-            }
-            set({ providerId: value.providerId, modelId: value.modelId, preset: id });
-            setConfirm(false);
-            close();
-          }}
-        >
-          <span className="ec-engine-option-copy">
-            <span className="ec-engine-option-name">
-              {confirm && id === "full"
-                ? en
-                  ? "Confirm for this task"
-                  : "确认仅本任务使用"
-                : en
-                  ? english
-                  : label}
-            </span>
-            <span className="ec-engine-option-desc ec-access-description">{en ? detail : description}</span>
-          </span>
-          <span className="ec-engine-check">{value.preset === id && <Check size={14} />}</span>
-        </button>
-      ))}
-      <button
-        type="button"
-        role="menuitem"
-        className="ec-engine-option"
-        aria-expanded={expanded}
-        onClick={() => {
-          expand(!expanded);
-          setConfirm(false);
-        }}
-      >
-        {en ? "Adjust scope" : "调整范围"}
-        <ChevronDown size={14} />
-      </button>
-      {expanded &&
-        restrictions.map(([id, label, english]) => (
+      {choices.map(([id, label, description, english, detail]) => {
+        const isWarnConfirm = confirm && id === "full";
+        return (
           <button
             type="button"
             key={id}
-            role="menuitemcheckbox"
-            aria-checked={!!value[id]}
-            className="ec-engine-option"
-            onClick={() => set({ ...value, [id]: !value[id] })}
+            className={`ec-engine-option is-multiline${isWarnConfirm ? " is-warning-confirm" : ""}`}
+            role="menuitemradio"
+            aria-checked={value.preset === id}
+            onClick={() => {
+              if (id === "full" && !confirm) {
+                setConfirm(true);
+                return;
+              }
+              set({ providerId: value.providerId, modelId: value.modelId, preset: id });
+              setConfirm(false);
+              close();
+            }}
           >
-            <span className="ec-engine-option-copy">{en ? english : label}</span>
-            {value[id] && <Check size={14} />}
+            <span className="ec-engine-option-copy">
+              <span className="ec-engine-option-name">
+                {isWarnConfirm ? (en ? "Confirm for this task" : "确认仅本任务使用") : en ? english : label}
+              </span>
+              <span className="ec-engine-option-desc ec-access-description">{en ? detail : description}</span>
+            </span>
+            <span className="ec-engine-check">{value.preset === id ? <Check size={14} /> : null}</span>
           </button>
-        ))}
+        );
+      })}
+      <div className="ec-engine-footer">
+        <button
+          type="button"
+          role="menuitem"
+          className="ec-engine-option"
+          aria-expanded={expanded}
+          onClick={() => {
+            expand(!expanded);
+            setConfirm(false);
+          }}
+        >
+          <span className="ec-engine-option-copy">
+            <span className="ec-engine-option-name">{en ? "Adjust scope" : "调整范围"}</span>
+          </span>
+          <span className="ec-engine-check">
+            <ChevronDown size={14} className={`ec-engine-chevron-rot${expanded ? " is-open" : ""}`} />
+          </span>
+        </button>
+        {expanded &&
+          restrictions.map(([id, label, english]) => (
+            <button
+              type="button"
+              key={id}
+              role="menuitemcheckbox"
+              aria-checked={!!value[id]}
+              className="ec-engine-option"
+              onClick={() => set({ ...value, [id]: !value[id] })}
+            >
+              <span className="ec-engine-option-copy">
+                <span className="ec-engine-option-name">{en ? english : label}</span>
+              </span>
+              <span className="ec-engine-check">{value[id] ? <Check size={14} /> : null}</span>
+            </button>
+          ))}
+      </div>
     </>
   );
 }

@@ -739,7 +739,7 @@ export function CodeFileEditor({
             srcDoc={injectSrcDocCsp(draft)}
           />
         ) : viewKind === "preview" && isSvg && svgDataUrl ? (
-          <div className="dp-image-view vl-svg-preview-stage">
+          <div className="dp-image-view">
             <div className="dp-image-stage">
               <img src={svgDataUrl} alt={fileName} style={{ zoom: svgZoom }} />
             </div>
@@ -776,8 +776,8 @@ export function CodeFileEditor({
           </span>
           <input
             type="text"
-            className="vl-input"
-            style={{ flex: 1, minWidth: 140, height: 28, padding: "0 8px" }}
+            className="text-input"
+            style={{ flex: 1, minWidth: 140, height: "var(--vl-control-md)", padding: "0 var(--vl-space-2)" }}
             value={selectionInstruction}
             onChange={(e) => setSelectionInstruction(e.target.value)}
             placeholder="输入修改要求（回车直接生成修订草稿）…"

@@ -84,15 +84,15 @@
 
   /* Faithful to Veloom monochrome high-contrast capsule (.vl-capsule-primary / .vl-modal-pill-btn.is-primary) */
   .variantPrimary {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
     border-color: transparent;
     font-weight: var(--vl-weight-medium);
     box-shadow: var(--vl-capsule-primary-shadow);
   }
 
   .variantPrimary:hover:not(:disabled) {
-    background: var(--primary-bg-hover);
+    background: var(--vl-primary-bg-hover);
     border-color: transparent;
     box-shadow: var(--vl-capsule-primary-shadow);
   }
