@@ -458,6 +458,7 @@ export class ConfigStore {
       lastError?: string | null;
       calendarIdentifier?: string;
       sourceTitle?: string;
+      sourceIdentifier?: string;
       allowsWrite?: boolean;
     }
   ): Promise<void> {

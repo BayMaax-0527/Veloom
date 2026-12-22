@@ -284,11 +284,15 @@ export async function collectLiteSources(
       signal.throwIfAborted();
       // Transport errors may include credentials or message text. Keep only the coverage gap.
       addGap(gaps, "未能核实完整读取范围，可稍后重试该来源");
-      const live = sourceCursor(store, b);
-      if (live.at === now)
-        store.db
-          .prepare("UPDATE sources_cursor SET last_gap_note=? WHERE source_id=?")
-          .run([...gaps].join("\n"), source);
+      try {
+        const live = sourceCursor(store, b);
+        if (live.at === now)
+          store.db
+            .prepare("UPDATE sources_cursor SET last_gap_note=? WHERE source_id=?")
+            .run([...gaps].join("\n"), source);
+      } catch {
+        // Store may already be closing after cancellation
+      }
     } finally {
       if (!signal.aborted) await request(session, { kind: "release", source });
     }

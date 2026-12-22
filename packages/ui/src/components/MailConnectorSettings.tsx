@@ -140,7 +140,9 @@ export function MailConnectorSettings({
         name: (overrideAccount?.name ?? mailForm.name).trim() || undefined,
         clientId: (overrideAccount?.oauthClientId ?? oauthClientId).trim() || undefined,
         domainScope: overrideAccount?.domainScope ?? mailForm.domainScope ?? "work",
-        includeSmtp: overrideAccount ? overrideAccount.capabilities?.smtp !== false : oauthIncludeSmtp,
+        includeSmtp: overrideAccount
+          ? overrideAccount.capabilities?.smtp !== false || Boolean(overrideAccount.oauthNeedsReauth)
+          : oauthIncludeSmtp,
       });
       if (!res.ok) {
         setOauthError(res.error || "浏览器 OAuth 登录未完成");
@@ -186,8 +188,14 @@ export function MailConnectorSettings({
     setOauthError(null);
     try {
       const client = getVeloomClient();
-      const res = await client.extensions.testMailAccount(mailForm);
+      const res = await client.extensions.testMailAccount({
+        ...mailForm,
+        ...(supportsBrowserOAuth ? { oauthClientId: oauthClientId.trim() || undefined } : {}),
+      });
       setTestResult(res);
+      if (mailForm.id) {
+        await onReload();
+      }
     } catch (err) {
       setTestResult({
         ok: false,
@@ -209,6 +217,7 @@ export function MailConnectorSettings({
       const client = getVeloomClient();
       await client.extensions.upsertMailAccount({
         ...mailForm,
+        ...(supportsBrowserOAuth ? { oauthClientId: oauthClientId.trim() || undefined } : {}),
         username: mailForm.username.trim() || mailForm.email.trim(),
         name: mailForm.name.trim() || mailForm.email.trim(),
       });

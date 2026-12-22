@@ -748,7 +748,7 @@ export interface VeloomApi {
       error?: string;
     }>;
     openPermissionSettings: (
-      kind: "accessibility" | "screen"
+      kind: "accessibility" | "screen" | "calendars"
     ) => Promise<{ ok: boolean; copiedPath?: string }>;
     revealHelper: () => Promise<{ ok: boolean; path?: string }>;
     setRoutePolicy: (

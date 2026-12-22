@@ -531,6 +531,25 @@ function conversation(socket: net.Socket, signal: AbortSignal) {
       }
       return lines.join("\n");
     },
+    async authXoauth2(token: string) {
+      signal.throwIfAborted();
+      check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
+      let lines = await new Promise<string[]>((done, fail) => {
+        awaiting = { done, fail };
+        socket.write("AUTH XOAUTH2 " + token + "\r\n");
+      });
+      if (Number(lines[0].slice(0, 3)) === 334) {
+        lines = await new Promise<string[]>((done, fail) => {
+          awaiting = { done, fail };
+          socket.write("\r\n");
+        });
+      }
+      if (Number(lines[0].slice(0, 3)) !== 235) {
+        if (/^[45]/.test(lines[0])) throw new Refused();
+        throw new Error("未收到完整的发信回执");
+      }
+      return lines.join("\n");
+    },
   };
 }
 class Refused extends Error {}
@@ -610,7 +629,7 @@ export async function submitReply(
     const cred = mailSecret(a);
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
-      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+      await smtp.authXoauth2(buildXoauth2Token(a.username, cred.secret));
     } else if (auth.includes("PLAIN")) {
       await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
     } else {
@@ -745,7 +764,7 @@ export async function submitStandaloneMail(
     const encode = (value: string) => Buffer.from(value).toString("base64");
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");
-      await smtp.expect("AUTH XOAUTH2 " + buildXoauth2Token(a.username, cred.secret), 235);
+      await smtp.authXoauth2(buildXoauth2Token(a.username, cred.secret));
     } else if (auth.includes("PLAIN")) {
       await smtp.expect("AUTH PLAIN " + encode("\0" + a.username + "\0" + cred.secret), 235);
     } else {

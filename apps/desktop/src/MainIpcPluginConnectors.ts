@@ -142,12 +142,22 @@ export function registerPluginConnectorAuthIpc(
   );
 
   handle("veloom:ext:listMailAccounts", () => rt.configStore.listMailAccounts());
-  handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) =>
-    rt.configStore.upsertMailAccount(input).then(async (result) => {
+  handle("veloom:ext:upsertMailAccount", (_e, input: MailAccountUpsertInput) => {
+    // Strip main-process-owned OAuth token & capability fields from renderer requests.
+    const {
+      oauthAccessToken: _at,
+      oauthRefreshToken: _rt,
+      oauthExpiresAt: _exp,
+      oauthScopes: _sc,
+      oauthNeedsReauth: _re,
+      capabilities: _cap,
+      ...safeInput
+    } = input;
+    return rt.configStore.upsertMailAccount(safeInput).then(async (result) => {
       await rt.loomCore.mailAccountChanged(result.id);
       return result;
-    })
-  );
+    });
+  });
   handle(
     "veloom:ext:deleteMailAccount",
     async (_e, id: string) => {
@@ -252,8 +262,17 @@ export function registerPluginConnectorAuthIpc(
         openExternal: (url) => shell.openExternal(url),
         fetchImpl: electronFetch,
       });
+      const existingAccounts = await rt.configStore.listMailAccounts();
+      const matchedExistingId =
+        input.accountId?.trim() ||
+        existingAccounts.find(
+          (a) =>
+            a.preset === flow.spec.preset &&
+            a.email.trim().toLowerCase() === flow.tokens.email.trim().toLowerCase()
+        )?.id;
+      const readOnlyRequested = input.includeSmtp === false;
       const candidate = {
-        id: input.accountId || "oauth-probe",
+        id: matchedExistingId || "oauth-probe",
         name: input.name?.trim() || flow.tokens.email,
         preset: flow.spec.preset,
         email: flow.tokens.email,
@@ -261,7 +280,7 @@ export function registerPluginConnectorAuthIpc(
         imapHost: flow.spec.imapHost,
         imapPort: flow.spec.imapPort,
         imapTls: flow.spec.imapTls,
-        smtpHost: flow.spec.smtpHost,
+        smtpHost: readOnlyRequested ? "" : flow.spec.smtpHost,
         smtpPort: flow.spec.smtpPort,
         smtpTls: flow.spec.smtpTls,
         authType: "xoauth2" as const,
@@ -276,7 +295,20 @@ export function registerPluginConnectorAuthIpc(
         enabled: true,
         domainScope: input.domainScope === "personal" ? ("personal" as const) : ("work" as const),
       };
-      const testResult = await testMailConnection(candidate);
+      const rawTestResult = await testMailConnection(candidate);
+      const testResult = readOnlyRequested
+        ? {
+            ...rawTestResult,
+            smtpOk: false,
+            smtpRestrictedReason: "已按设置仅申请收发箱只读权限",
+            capabilities: {
+              inbox: rawTestResult.imapOk,
+              sent: Boolean(rawTestResult.sentOk),
+              smtp: false,
+              smtpRestrictedReason: "已按设置仅申请收发箱只读权限",
+            },
+          }
+        : rawTestResult;
       if (!testResult.imapOk) {
         return {
           ok: false,
@@ -287,7 +319,7 @@ export function registerPluginConnectorAuthIpc(
         };
       }
       const saved = await rt.configStore.upsertMailAccount({
-        id: input.accountId,
+        id: matchedExistingId,
         name: candidate.name,
         preset: candidate.preset,
         email: candidate.email,
@@ -295,7 +327,7 @@ export function registerPluginConnectorAuthIpc(
         imapHost: candidate.imapHost,
         imapPort: candidate.imapPort,
         imapTls: candidate.imapTls,
-        smtpHost: candidate.smtpHost,
+        smtpHost: flow.spec.smtpHost,
         smtpPort: candidate.smtpPort,
         smtpTls: candidate.smtpTls,
         authType: "xoauth2",
@@ -374,6 +406,7 @@ export function registerPluginConnectorAuthIpc(
         location: input.location.trim(),
         ...(input.calendarIdentifier?.trim() ? { calendarIdentifier: input.calendarIdentifier.trim() } : {}),
         ...(input.sourceTitle?.trim() ? { sourceTitle: input.sourceTitle.trim() } : {}),
+        ...(input.sourceIdentifier?.trim() ? { sourceIdentifier: input.sourceIdentifier.trim() } : {}),
         ...(input.allowsWrite !== undefined ? { allowsWrite: input.allowsWrite } : {}),
         enabled: true,
         domainScope: input.domainScope === "personal" ? ("personal" as const) : ("work" as const),
@@ -393,15 +426,33 @@ export function registerPluginConnectorAuthIpc(
       }
       let migratedCalendarIdentifier: string | undefined;
       let sourceTitle: string | undefined = feed.sourceTitle;
+      let sourceIdentifier: string | undefined = feed.sourceIdentifier;
       let allowsWrite: boolean | undefined = feed.allowsWrite;
       if (feed.sourceKind === "macos_calendar" && !feed.calendarIdentifier && process.platform === "darwin") {
         const listed = await listMacCalendars(AbortSignal.timeout(8_000));
         if (listed.ok) {
-          const matches = listed.calendars.filter((c) => c.title === feed.location);
+          const matches = listed.calendars.filter(
+            (c) =>
+              c.title === feed.location &&
+              (!feed.sourceIdentifier || c.sourceIdentifier === feed.sourceIdentifier) &&
+              (!feed.sourceTitle || c.sourceTitle === feed.sourceTitle)
+          );
           if (matches.length === 1) {
             migratedCalendarIdentifier = matches[0].calendarIdentifier;
             sourceTitle = matches[0].sourceTitle;
+            sourceIdentifier = matches[0].sourceIdentifier;
             allowsWrite = matches[0].allowsContentModifications;
+            if (input.id?.trim()) {
+              await rt.configStore
+                .updateCalendarFeedStatus(input.id.trim(), {
+                  calendarIdentifier: migratedCalendarIdentifier,
+                  sourceTitle,
+                  sourceIdentifier,
+                  allowsWrite,
+                  lastError: null,
+                })
+                .catch(() => {});
+            }
           }
         }
       }
@@ -411,6 +462,7 @@ export function registerPluginConnectorAuthIpc(
         sampleTitles,
         ...(migratedCalendarIdentifier ? { migratedCalendarIdentifier } : {}),
         ...(sourceTitle ? { sourceTitle } : {}),
+        ...(sourceIdentifier ? { sourceIdentifier } : {}),
         ...(allowsWrite !== undefined ? { allowsWrite } : {}),
       };
     } catch (err) {

@@ -27,6 +27,7 @@ export const calendarIcsExportInputSchema = z.strictObject({
   startIso: z.string().trim().min(4).max(64),
   endIso: z.string().trim().max(64).optional(),
   allDay: z.boolean().optional(),
+  endIsExclusive: z.boolean().optional(),
   timezone: z.string().trim().max(64).optional(),
   location: z.string().max(1024).optional(),
   description: z.string().max(16_384).optional(),

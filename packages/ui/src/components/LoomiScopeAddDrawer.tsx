@@ -178,12 +178,20 @@ export function summarizeAddableSources(
     addableCount += 1;
   }
 
+  const grantedSet = new Set((form.connectors ?? []).map(grantIdentity));
   for (const rows of groups.values()) {
     const base = rows[0]!;
     const entry = matchInstalledEntry(base, installedPlugins);
     if (entry) matchedKeys.add(entry.key);
     const alreadyAuthorized = Boolean(form.connectors?.some((g) => g.instance === base.instance));
-    if (alreadyAuthorized) continue;
+    const hasKnownUngranted = rows.some(
+      (r) => r.grant && !r.unavailable && !grantedSet.has(grantIdentity(r.grant))
+    );
+    const supportsMultiSelect = Boolean(
+      entry?.manifest?.settingsSchema?.some((f) => f.kind === "multi_select") ||
+        form.connectors?.some((g) => g.instance === base.instance && g.tool.includes("::"))
+    );
+    if (alreadyAuthorized && !hasKnownUngranted && !supportsMultiSelect) continue;
     if (writeOnlyInstances?.has(base.instance)) {
       restrictedCount += 1;
       continue;
@@ -231,7 +239,7 @@ export function LoomiScopeAddDrawer({
   const [probing, setProbing] = useState<string | null>(null);
   const [probeIssues, setProbeIssues] = useState<Record<string, string>>({});
   const [multiAccounts, setMultiAccounts] = useState<
-    Record<string, Array<{ account: string; grants: ConnectorReadGrant[] }>>
+    Record<string, Array<{ key: string; label: string; grants: ConnectorReadGrant[] }>>
   >({});
   const [showRestricted, setShowRestricted] = useState(false);
 
@@ -263,30 +271,63 @@ export function LoomiScopeAddDrawer({
         await getVeloomClient().loom2.core.inspectConnector(base.instance)
       );
       const grantedSet = new Set((form.connectors ?? []).map(grantIdentity));
-      const byAccount = new Map<string, ConnectorReadGrant[]>();
+      const byAccount = new Map<string, Array<{ grant: ConnectorReadGrant; label: string }>>();
       for (const row of checked) {
         if (row.grant && !row.unavailable && !grantedSet.has(grantIdentity(row.grant))) {
           const list = byAccount.get(row.grant.account) ?? [];
-          list.push(row.grant);
+          const stripped =
+            row.label && row.label.startsWith(base.label + " · ")
+              ? row.label.slice(base.label.length + 3).trim()
+              : `${row.grant.account} · ${row.grant.tool}`;
+          list.push({ grant: row.grant, label: stripped || row.grant.tool });
           byAccount.set(row.grant.account, list);
         }
       }
-      const accounts = [...byAccount.entries()].map(([account, grants]) => ({ account, grants }));
+      const accounts = [...byAccount.entries()].map(([account, items]) => ({
+        account,
+        items,
+        grants: items.map((i) => i.grant),
+      }));
       if (accounts.length === 1) {
+        const only = accounts[0]!;
+        const hasMultipleDistinctGroups =
+          only.items.length > 1 && only.items.some((i) => i.grant.tool.includes("::"));
+        if (hasMultipleDistinctGroups) {
+          setMultiAccounts((prev) => ({
+            ...prev,
+            [base.instance]: only.items.map((item) => ({
+              key: grantIdentity(item.grant),
+              label: item.label,
+              grants: [item.grant],
+            })),
+          }));
+          return;
+        }
         setMultiAccounts((prev) => {
           const next = { ...prev };
           delete next[base.instance];
           return next;
         });
-        onPatch(chooseAccountGrants(form, accounts[0]!.grants, true));
+        onPatch(chooseAccountGrants(form, only.grants, true));
         return;
       }
       if (accounts.length > 1) {
-        setMultiAccounts((prev) => ({ ...prev, [base.instance]: accounts }));
+        setMultiAccounts((prev) => ({
+          ...prev,
+          [base.instance]: accounts.map((acc) => ({
+            key: acc.account,
+            label: acc.account,
+            grants: acc.grants,
+          })),
+        }));
         return;
       }
+      const hadExisting = Boolean(form.connectors?.some((g) => g.instance === base.instance));
       const firstIssue =
-        checked.find((r) => r.unavailable)?.unavailable || "未发现可新增的只读能力，请核对插件登录或配置";
+        checked.find((r) => r.unavailable)?.unavailable ||
+        (hadExisting
+          ? "当前已配置的只读能力均已授权；如需添加更多群聊，请先到插件详情勾选群聊"
+          : "未发现可新增的只读能力，请核对插件登录或配置");
       if (isWriteOnlyToolIssue(firstIssue)) {
         onMarkWriteOnly(base.instance);
         setShowRestricted(true);
@@ -359,7 +400,9 @@ export function LoomiScopeAddDrawer({
     });
   }
 
+  const drawerGrantedSet = new Set((form.connectors ?? []).map(grantIdentity));
   for (const base of connectorBases) {
+    const rows = groups.get(base.instance) ?? [];
     const entry = matchInstalledEntry(base, installedPlugins);
     if (entry) matchedKeys.add(entry.key);
     const cleanName = cleanConnectorLabel(base.label);
@@ -368,7 +411,21 @@ export function LoomiScopeAddDrawer({
     );
     const title = cleanName + (ambiguous ? " · " + base.instance.slice(-4) : "");
     const alreadyAuthorized = Boolean(form.connectors?.some((g) => g.instance === base.instance));
-    if (alreadyAuthorized && !multiAccounts[base.instance]?.length) continue;
+    const hasKnownUngranted = rows.some(
+      (r) => r.grant && !r.unavailable && !drawerGrantedSet.has(grantIdentity(r.grant))
+    );
+    const supportsMultiSelect = Boolean(
+      entry?.manifest?.settingsSchema?.some((f) => f.kind === "multi_select") ||
+        form.connectors?.some((g) => g.instance === base.instance && g.tool.includes("::"))
+    );
+    if (
+      alreadyAuthorized &&
+      !multiAccounts[base.instance]?.length &&
+      !hasKnownUngranted &&
+      !supportsMultiSelect
+    ) {
+      continue;
+    }
 
     if (writeOnlyInstances.has(base.instance)) {
       restrictedRows.push({
@@ -520,20 +577,20 @@ export function LoomiScopeAddDrawer({
                   </div>
                 )}
 
-                {accounts && accounts.length > 1 && (
+                {accounts && accounts.length > 0 && (
                   <div className={styles.subAccounts}>
                     {accounts.map((acc) => (
-                      <div key={acc.account} className={styles.subAccountRow}>
-                        <span>{acc.account}</span>
+                      <div key={acc.key} className={styles.subAccountRow}>
+                        <span>{acc.label}</span>
                         <button
                           type="button"
                           className={styles.plusBtn}
                           disabled={locked}
-                          aria-label={`添加 ${item.title} · ${acc.account}`}
+                          aria-label={`添加 ${item.title} · ${acc.label}`}
                           onClick={() => {
                             onPatch(chooseAccountGrants(form, acc.grants, true));
                             setMultiAccounts((prev) => {
-                              const rem = (prev[item.id] ?? []).filter((a) => a.account !== acc.account);
+                              const rem = (prev[item.id] ?? []).filter((a) => a.key !== acc.key);
                               const next = { ...prev };
                               if (rem.length) next[item.id] = rem;
                               else delete next[item.id];

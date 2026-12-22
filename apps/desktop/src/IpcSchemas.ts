@@ -410,7 +410,7 @@ const pluginAuthWindowOpenSchema = z.looseObject({
   openExternal: z.boolean().optional(),
 });
 
-const mailAccountUpsertSchema = z.looseObject({
+const mailAccountUpsertSchema = z.strictObject({
   id: z.string().max(256).optional(),
   name: z.string().max(256),
   preset: z.string().min(1).max(64),
@@ -424,16 +424,21 @@ const mailAccountUpsertSchema = z.looseObject({
   username: z.string().max(320),
   password: z.string().max(4096).optional(),
   authType: z.enum(["password", "xoauth2"]).optional(),
-  oauthAccessToken: z.string().max(16_384).optional(),
+  oauthProvider: z.enum(["google", "microsoft"]).optional(),
+  oauthClientId: z.string().max(512).optional(),
   enabled: z.boolean(),
   domainScope: domainScopeEnum.optional(),
 });
 
-const calendarFeedUpsertSchema = z.looseObject({
+const calendarFeedUpsertSchema = z.strictObject({
   id: z.string().max(256).optional(),
   name: z.string().min(1).max(256),
-  sourceKind: z.string().min(1).max(64),
+  sourceKind: z.enum(["ics_url", "ics_file", "macos_calendar"]),
   location: z.string().min(1).max(4096),
+  calendarIdentifier: z.string().max(1024).optional(),
+  sourceTitle: z.string().max(512).optional(),
+  sourceIdentifier: z.string().max(1024).optional(),
+  allowsWrite: z.boolean().optional(),
   enabled: z.boolean(),
   domainScope: domainScopeEnum.optional(),
 });
@@ -851,7 +856,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:loomi:listProjectFiles": emptyTuple,
   "veloom:cua:getStatus": emptyTuple,
   "veloom:cua:installRuntime": emptyTuple,
-  "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen"])]),
+  "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen", "calendars"])]),
   "veloom:cua:revealHelper": emptyTuple,
   "veloom:cua:setRoutePolicy": z.tuple([z.enum(["auto", "direct_only", "force_inject"])]),
   "veloom:cua:setAppRule": z.tuple([

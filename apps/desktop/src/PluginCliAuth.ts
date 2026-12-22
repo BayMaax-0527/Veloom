@@ -105,6 +105,7 @@ export function buildDeclarativeSenseArgv(
     page?: number;
     itemId?: string;
     profile?: string;
+    query?: string;
     settings?: Record<string, string>;
   }
 ): string[] {
@@ -119,6 +120,7 @@ export function buildDeclarativeSenseArgv(
       if (key === "page") return vars.page != null ? String(vars.page) : "";
       if (key === "itemId") return sanitizeUntrustedOptionValue(vars.itemId ?? "", "itemId");
       if (key === "profile") return sanitizeUntrustedOptionValue(vars.profile ?? "", "profile");
+      if (key === "query") return sanitizeUntrustedOptionValue(vars.query ?? "", "query");
       if (key.startsWith("setting.")) {
         const sk = key.slice("setting.".length);
         return sanitizeArgValue(settings[sk] ?? "");

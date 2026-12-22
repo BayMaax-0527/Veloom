@@ -33,6 +33,7 @@ export function CalendarConnectorSettings({
   const [calLocation, setCalLocation] = useState("");
   const [calIdentifier, setCalIdentifier] = useState<string | undefined>(undefined);
   const [calSourceTitle, setCalSourceTitle] = useState<string | undefined>(undefined);
+  const [calSourceIdentifier, setCalSourceIdentifier] = useState<string | undefined>(undefined);
   const [calAllowsWrite, setCalAllowsWrite] = useState<boolean | undefined>(undefined);
   const [calDomain, setCalDomain] = useState<"work" | "personal">("work");
   const [testingCal, setTestingCal] = useState(false);
@@ -65,12 +66,16 @@ export function CalendarConnectorSettings({
   }, [showCalForm, calKind, loadMacCalendars]);
 
   const groupedMacCalendars = useMemo(() => {
-    const groups = new Map<string, MacCalendarOption[]>();
+    const groups = new Map<string, { label: string; items: MacCalendarOption[] }>();
     for (const cal of macCalList?.calendars ?? []) {
-      const group = cal.sourceTitle || "本机日历";
-      const list = groups.get(group) ?? [];
-      list.push(cal);
-      groups.set(group, list);
+      const key = cal.sourceIdentifier || cal.sourceTitle || "local";
+      const label = cal.sourceTitle || "本机日历";
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(cal);
+      } else {
+        groups.set(key, { label, items: [cal] });
+      }
     }
     return Array.from(groups.entries());
   }, [macCalList]);
@@ -83,6 +88,7 @@ export function CalendarConnectorSettings({
     setCalLocation("");
     setCalIdentifier(undefined);
     setCalSourceTitle(undefined);
+    setCalSourceIdentifier(undefined);
     setCalAllowsWrite(undefined);
     setCalDomain("work");
     setCalTestResult(null);
@@ -96,6 +102,7 @@ export function CalendarConnectorSettings({
     setCalLocation(feed.location);
     setCalIdentifier(feed.calendarIdentifier);
     setCalSourceTitle(feed.sourceTitle);
+    setCalSourceIdentifier(feed.sourceIdentifier);
     setCalAllowsWrite(feed.allowsWrite);
     setCalDomain(feed.domainScope === "personal" ? "personal" : "work");
     setCalTestResult(null);
@@ -107,12 +114,14 @@ export function CalendarConnectorSettings({
     if (!picked) {
       setCalIdentifier(undefined);
       setCalSourceTitle(undefined);
+      setCalSourceIdentifier(undefined);
       setCalAllowsWrite(undefined);
       return;
     }
     setCalIdentifier(picked.calendarIdentifier);
     setCalLocation(picked.title);
     setCalSourceTitle(picked.sourceTitle);
+    setCalSourceIdentifier(picked.sourceIdentifier);
     setCalAllowsWrite(picked.allowsContentModifications);
     if (!calName.trim()) {
       setCalName(picked.title);
@@ -157,6 +166,7 @@ export function CalendarConnectorSettings({
         location: calLocation.trim(),
         calendarIdentifier: calKind === "macos_calendar" ? calIdentifier : undefined,
         sourceTitle: calKind === "macos_calendar" ? calSourceTitle : undefined,
+        sourceIdentifier: calKind === "macos_calendar" ? calSourceIdentifier : undefined,
         allowsWrite: calKind === "macos_calendar" ? calAllowsWrite : undefined,
         enabled: true,
         domainScope: calDomain,
@@ -165,7 +175,12 @@ export function CalendarConnectorSettings({
       if (res.ok && res.migratedCalendarIdentifier) {
         setCalIdentifier(res.migratedCalendarIdentifier);
         if (res.sourceTitle) setCalSourceTitle(res.sourceTitle);
+        if (res.sourceIdentifier) setCalSourceIdentifier(res.sourceIdentifier);
         if (typeof res.allowsWrite === "boolean") setCalAllowsWrite(res.allowsWrite);
+        if (editingCalId) {
+          await onReload();
+          onChanged?.();
+        }
       }
     } catch (err) {
       setCalTestResult({
@@ -191,6 +206,7 @@ export function CalendarConnectorSettings({
         location: calLocation.trim() || calName.trim(),
         calendarIdentifier: calKind === "macos_calendar" ? calIdentifier : undefined,
         sourceTitle: calKind === "macos_calendar" ? calSourceTitle : undefined,
+        sourceIdentifier: calKind === "macos_calendar" ? calSourceIdentifier : undefined,
         allowsWrite: calKind === "macos_calendar" ? calAllowsWrite : undefined,
         enabled: editingCalId ? calEnabled : true,
         domainScope: calDomain,
@@ -214,6 +230,7 @@ export function CalendarConnectorSettings({
       location: feed.location,
       calendarIdentifier: feed.calendarIdentifier,
       sourceTitle: feed.sourceTitle,
+      sourceIdentifier: feed.sourceIdentifier,
       allowsWrite: feed.allowsWrite,
       enabled: !feed.enabled,
       domainScope: feed.domainScope === "personal" ? "personal" : "work",
@@ -278,6 +295,7 @@ export function CalendarConnectorSettings({
                   setCalLocation("");
                   setCalIdentifier(undefined);
                   setCalSourceTitle(undefined);
+                  setCalSourceIdentifier(undefined);
                   setCalAllowsWrite(undefined);
                   setCalTestResult(null);
                 }}
@@ -318,9 +336,9 @@ export function CalendarConnectorSettings({
                             ? "请选择一个系统日历"
                             : "暂未读取到可选日历"}
                       </option>
-                      {groupedMacCalendars.map(([sourceTitle, items]) => (
-                        <optgroup key={sourceTitle} label={sourceTitle}>
-                          {items.map((item) => (
+                      {groupedMacCalendars.map(([sourceKey, group]) => (
+                        <optgroup key={sourceKey} label={group.label}>
+                          {group.items.map((item) => (
                             <option key={item.calendarIdentifier} value={item.calendarIdentifier}>
                               {item.title}（{item.allowsContentModifications ? "可写" : "只读"}）
                             </option>
@@ -342,8 +360,17 @@ export function CalendarConnectorSettings({
 
                 {macCalList?.permissionDenied && (
                   <div className="lv2-callout danger" role="status">
-                    尚未获得 macOS「日历」读取权限。请前往「系统设置 → 隐私与安全性 → 日历」允许 Veloom
-                    访问，然后点击「刷新列表」。
+                    <span>
+                      尚未获得 macOS「日历」读取权限。请前往「系统设置 → 隐私与安全性 → 日历」允许 Veloom
+                      访问，然后点击「刷新列表」。
+                    </span>
+                    <button
+                      type="button"
+                      className="lv2-btn sm"
+                      onClick={() => void getVeloomClient().computerUse.openPermissionSettings("calendars")}
+                    >
+                      打开系统日历隐私设置
+                    </button>
                   </div>
                 )}
                 {macCalList?.unsupportedPlatform && (
@@ -368,6 +395,9 @@ export function CalendarConnectorSettings({
                     onChange={(e) => {
                       setCalLocation(e.target.value);
                       setCalIdentifier(undefined);
+                      setCalSourceTitle(undefined);
+                      setCalSourceIdentifier(undefined);
+                      setCalAllowsWrite(undefined);
                       setCalTestResult(null);
                     }}
                   />

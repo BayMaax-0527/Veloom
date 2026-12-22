@@ -10,6 +10,7 @@ import type { LiteDomain, LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteD
 import type { Access } from "./CoreAccess.js";
 import { grantForBinding, temporaryConnector } from "./CoreConnectors.js";
 import { mailBinding, readMailbox, validMailRestriction } from "./CoreMail.js";
+import { ensureFreshMailAccount } from "./MailOAuth.js";
 import { lastLiteClear } from "./LiteSourcesScope.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
@@ -163,10 +164,12 @@ export async function sampleRemote(
   const binding = mailBinding(selected[0], "mail");
   check(binding.domain === domain && binding.account === account.toLowerCase(), "授权账户已改变");
   allowedMailbox(access, binding, selected[0].id);
+  const freshAccount = await ensureFreshMailAccount(rt, selected[0], signal);
+  guard();
   const known = remote.known ?? [];
   const since = Math.max(start, lastLiteClear(store, binding) + 1);
   let gaps = 0;
-  for await (const page of readMailbox(selected[0], binding, until, signal, known, {
+  for await (const page of readMailbox(freshAccount, binding, until, signal, known, {
     kind,
     target,
     start: since,

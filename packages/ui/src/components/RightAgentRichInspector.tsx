@@ -7,7 +7,7 @@ import type {
 } from "@veloom/shared/LoomLite";
 import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -228,6 +228,17 @@ export function EventInspector({
   const [calReview, setCalReview] = useState<ReviewMaterial | null>(null);
   const [calReceipt, setCalReceipt] = useState<DeliveryReceipt | null>(null);
   const [calError, setCalError] = useState("");
+  const eventResetKey = `${event.id}:${event.revision ?? 0}:${event.targetCalendarId ?? ""}`;
+  const lastEventResetKeyRef = useRef(eventResetKey);
+  useEffect(() => {
+    if (lastEventResetKeyRef.current === eventResetKey) return;
+    lastEventResetKeyRef.current = eventResetKey;
+    setPreferSuggested(false);
+    setIncludeAttendeeEmails(false);
+    setCalReview(null);
+    setCalReceipt(null);
+    setCalError("");
+  }, [eventResetKey]);
   const canWriteMacCalendar = Boolean(
     event.targetCalendarId && card && !stale && (card.state === "open" || card.state === "prepared")
   );
@@ -330,14 +341,16 @@ export function EventInspector({
               <div className={insp.calTimeline} role="group" aria-label="日程时段对照">
                 <div className={`${insp.calSlot}${event.conflict ? ` ${insp.calSlotConflict}` : ""}`}>
                   <span className={insp.calSlotTime}>
-                    {clockFmt.format(event.startAt)}–{clockFmt.format(event.endAt)}
+                    {event.allDay
+                      ? "全天"
+                      : `${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}`}
                   </span>
                   <div className={insp.calSlotMain}>
                     <strong>{event.title}</strong>
                     <small>
                       {[event.location, event.organizer ? `${event.organizer} 发起` : ""]
                         .filter(Boolean)
-                        .join(" · ") || formatEventSpan(event.startAt, event.endAt)}
+                        .join(" · ") || formatEventSpan(event.startAt, event.endAt, event.allDay)}
                     </small>
                   </div>
                   {!preferSuggested && (

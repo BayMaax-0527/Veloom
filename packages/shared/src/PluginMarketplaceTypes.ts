@@ -370,6 +370,7 @@ export interface SelectedPluginOptionEntry {
   subtitle?: string;
   org?: string;
   account?: string;
+  identityKind?: "user" | "bot" | "unknown";
 }
 
 export const MAX_CONNECTOR_GROUPS_PER_ACCOUNT = 10;
@@ -397,14 +398,20 @@ export function parseMultiSelectSetting(
     const id = entry.id.trim();
     if (!id || id.length > 256 || /[\r\n\0]/.test(id) || /^[-@]/.test(id)) return;
     if (options?.account && entry.account && entry.account !== options.account) return;
-    if (seen.has(id)) return;
-    seen.add(id);
+    const dedupeKey = options?.account ? id : `${entry.account?.trim() ?? ""}|${id}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    const identityKind =
+      entry.identityKind === "user" || entry.identityKind === "bot" || entry.identityKind === "unknown"
+        ? entry.identityKind
+        : undefined;
     out.push({
       id,
       ...(entry.label?.trim() ? { label: entry.label.trim().slice(0, 120) } : {}),
       ...(entry.subtitle?.trim() ? { subtitle: entry.subtitle.trim().slice(0, 160) } : {}),
       ...(entry.org?.trim() ? { org: entry.org.trim().slice(0, 120) } : {}),
       ...(entry.account?.trim() ? { account: entry.account.trim().slice(0, 120) } : {}),
+      ...(identityKind ? { identityKind } : {}),
     });
   };
   if (text.startsWith("[")) {
@@ -418,12 +425,17 @@ export function parseMultiSelectSetting(
           } else if (item && typeof item === "object") {
             const rec = item as Record<string, unknown>;
             if (typeof rec.id === "string") {
+              const rawIdentity =
+                rec.identityKind === "user" || rec.identityKind === "bot" || rec.identityKind === "unknown"
+                  ? rec.identityKind
+                  : undefined;
               push({
                 id: rec.id,
                 label: typeof rec.label === "string" ? rec.label : undefined,
                 subtitle: typeof rec.subtitle === "string" ? rec.subtitle : undefined,
                 org: typeof rec.org === "string" ? rec.org : undefined,
                 account: typeof rec.account === "string" ? rec.account : undefined,
+                identityKind: rawIdentity,
               });
             }
           }

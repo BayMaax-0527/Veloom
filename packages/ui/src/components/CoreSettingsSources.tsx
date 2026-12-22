@@ -387,9 +387,14 @@ function Connector({
   };
 
   const granted = form.connectors?.filter((g) => g.instance === base.instance) ?? [];
-  const catalog = new Map<string, { grant: ConnectorReadGrant; issue?: string }>();
+  const catalog = new Map<string, { grant: ConnectorReadGrant; issue?: string; rowLabel?: string }>();
   for (const row of results ?? []) {
-    if (row.grant) catalog.set(grantIdentity(row.grant), { grant: row.grant, issue: row.unavailable });
+    if (row.grant)
+      catalog.set(grantIdentity(row.grant), {
+        grant: row.grant,
+        issue: row.unavailable,
+        rowLabel: row.label,
+      });
   }
   for (const old of granted)
     if (!catalog.has(grantIdentity(old))) {
@@ -397,6 +402,7 @@ function Connector({
       catalog.set(grantIdentity(old), {
         grant: old,
         issue: pending || error ? undefined : results ? "本次未能核实，仍可移除" : prior?.unavailable,
+        rowLabel: prior?.label,
       });
     }
   const cleanBase = cleanConnectorLabel(base.label);
@@ -434,20 +440,27 @@ function Connector({
         </small>
       )}
       {(() => {
-        const byAccount = new Map<string, Array<[string, { grant: ConnectorReadGrant; issue?: string }]>>();
+        const byAccount = new Map<
+          string,
+          Array<[string, { grant: ConnectorReadGrant; issue?: string; rowLabel?: string }]>
+        >();
         for (const entry of catalog) {
           const acc = entry[1].grant.account;
           const list = byAccount.get(acc) ?? [];
           list.push(entry);
           byAccount.set(acc, list);
         }
-        const renderToolRow = ([id, { grant, issue }]: [
+        const renderToolRow = ([id, { grant, issue, rowLabel }]: [
           string,
-          { grant: ConnectorReadGrant; issue?: string },
+          { grant: ConnectorReadGrant; issue?: string; rowLabel?: string },
         ]) => {
           const chosen = granted.find((g) => grantIdentity(g) === id);
           const changed = chosen && chosen.revision !== grant.revision;
-          const label = grant.account + " · " + grant.tool;
+          const strippedRowLabel =
+            rowLabel && rowLabel.startsWith(base.label + " · ")
+              ? rowLabel.slice(base.label.length + 3).trim()
+              : undefined;
+          const label = strippedRowLabel || grant.account + " · " + grant.tool;
           return (
             <div key={id} className="lc-source-choice">
               <div className="lc-check lc-child-choice">

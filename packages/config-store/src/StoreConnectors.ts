@@ -100,12 +100,15 @@ export async function upsertMailAccountOp(
       sameBinding &&
       (input.oauthProvider ?? prev?.oauthProvider) === prev?.oauthProvider &&
       (input.oauthClientId ?? prev?.oauthClientId ?? "") === (prev?.oauthClientId ?? "");
+    const nextAuthType = input.authType ?? prev?.authType;
     const nextEncrypted =
-      input.password && input.password.trim()
-        ? encryptSecret(ctx.secretCodec, input.password.trim())
-        : sameBinding
-          ? prev!.encryptedPassword
-          : undefined;
+      nextAuthType === "xoauth2"
+        ? undefined
+        : input.password && input.password.trim()
+          ? encryptSecret(ctx.secretCodec, input.password.trim())
+          : sameBinding
+            ? prev!.encryptedPassword
+            : undefined;
     const nextEncryptedOauth =
       input.oauthAccessToken && input.oauthAccessToken.trim()
         ? encryptSecret(ctx.secretCodec, input.oauthAccessToken.trim())
@@ -118,7 +121,6 @@ export async function upsertMailAccountOp(
         : sameOAuthBinding
           ? prev!.encryptedOauthRefreshToken
           : undefined;
-    const nextAuthType = input.authType ?? prev?.authType;
     const nextOAuthProvider = input.oauthProvider ?? (sameOAuthBinding ? prev?.oauthProvider : undefined);
     const nextOAuthClientId =
       input.oauthClientId !== undefined
@@ -293,6 +295,12 @@ export async function upsertCalendarFeedOp(
         : sameKindAndLocation
           ? prev.sourceTitle
           : undefined;
+    const sourceIdentifier =
+      input.sourceIdentifier !== undefined
+        ? input.sourceIdentifier.trim() || undefined
+        : sameKindAndLocation
+          ? prev.sourceIdentifier
+          : undefined;
     const allowsWrite =
       input.allowsWrite !== undefined
         ? Boolean(input.allowsWrite)
@@ -306,6 +314,7 @@ export async function upsertCalendarFeedOp(
       location: input.location.trim(),
       ...(calendarIdentifier ? { calendarIdentifier } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
+      ...(sourceIdentifier ? { sourceIdentifier } : {}),
       ...(allowsWrite !== undefined ? { allowsWrite } : {}),
       enabled: Boolean(input.enabled),
       domainScope:
@@ -332,6 +341,7 @@ export async function updateCalendarFeedStatusOp(
     lastError?: string | null;
     calendarIdentifier?: string;
     sourceTitle?: string;
+    sourceIdentifier?: string;
     allowsWrite?: boolean;
   }
 ): Promise<void> {
@@ -346,6 +356,7 @@ export async function updateCalendarFeedStatusOp(
       ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
       ...(patch.calendarIdentifier !== undefined ? { calendarIdentifier: patch.calendarIdentifier } : {}),
       ...(patch.sourceTitle !== undefined ? { sourceTitle: patch.sourceTitle } : {}),
+      ...(patch.sourceIdentifier !== undefined ? { sourceIdentifier: patch.sourceIdentifier } : {}),
       ...(patch.allowsWrite !== undefined ? { allowsWrite: patch.allowsWrite } : {}),
     };
     await writeStateJson(ctx.calendarFeedsPath, list);

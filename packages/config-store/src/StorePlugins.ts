@@ -236,17 +236,15 @@ export async function listPluginsOp(
               authProbe: validAuthProbe,
             }
           : undefined;
-      const templateBackfilled = Boolean(
-        tpl?.version &&
-          raw.cli?.command?.trim() &&
-          raw.cli.command.trim() === tpl.cli?.command?.trim() &&
-          (!raw.cli.authProbe || !raw.senseSources?.length)
+      const matchesTemplateCli = Boolean(
+        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
       );
+      const templateVersionSync = Boolean(matchesTemplateCli && tpl?.version);
       const baseManifest: PluginManifest = {
         engineScope: raw.engineScope ?? tpl?.engineScope,
         id: raw.id,
         name: raw.name,
-        version: templateBackfilled ? tpl!.version! : (raw.version ?? "0.1.0"),
+        version: templateVersionSync ? tpl!.version! : (raw.version ?? "0.1.0"),
         description: raw.description ?? "",
         bundled,
         enabled,
@@ -261,10 +259,10 @@ export async function listPluginsOp(
       if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
       if (parsedMcp.length > 0) capabilities.push("mcp");
       if (cliConfig) capabilities.push("cli");
-      const matchesTemplateCli = Boolean(
-        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
-      );
-      const rawDispatch = raw.dispatchActions ?? tpl?.dispatchActions;
+      const rawDispatch =
+        matchesTemplateCli && tpl?.dispatchActions?.length
+          ? tpl.dispatchActions
+          : (raw.dispatchActions ?? tpl?.dispatchActions);
       const parsedDispatch: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)
         ? rawDispatch.filter((a): a is PluginDispatchActionSpec =>
             Boolean(
@@ -275,57 +273,31 @@ export async function listPluginsOp(
             )
           )
         : undefined;
-      let dispatchActions = parsedDispatch;
-      if (matchesTemplateCli && tpl?.dispatchActions?.length) {
-        const existing = parsedDispatch ?? [];
-        const existingNames = new Set(existing.map((a) => a.actionName));
-        const missingActions = tpl.dispatchActions.filter((a) => !existingNames.has(a.actionName));
-        if (missingActions.length > 0) {
-          dispatchActions = [...existing, ...missingActions];
-        }
-      }
-      const rawSense = raw.senseSources ?? tpl?.senseSources;
-      const tplSenseById = new Map((tpl?.senseSources ?? []).map((s) => [s.senseId, s]));
+      const dispatchActions = parsedDispatch;
+      const rawSense =
+        matchesTemplateCli && tpl?.senseSources?.length
+          ? tpl.senseSources
+          : (raw.senseSources ?? tpl?.senseSources);
       const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(rawSense)
-        ? rawSense
-            .filter((s): s is PluginSenseSourceSpec =>
-              Boolean(
-                s &&
-                  typeof s.senseId === "string" &&
-                  typeof s.label === "string" &&
-                  Array.isArray(s.argsTemplate) &&
-                  s.argsTemplate.length > 0
-              )
+        ? rawSense.filter((s): s is PluginSenseSourceSpec =>
+            Boolean(
+              s &&
+                typeof s.senseId === "string" &&
+                typeof s.label === "string" &&
+                Array.isArray(s.argsTemplate) &&
+                s.argsTemplate.length > 0
             )
-            .map((s) => {
-              if (!matchesTemplateCli) return s;
-              const tplMatch = tplSenseById.get(s.senseId);
-              if (!tplMatch) return s;
-              return {
-                ...s,
-                ...(tplMatch.multiSettingKey && !s.multiSettingKey
-                  ? { multiSettingKey: tplMatch.multiSettingKey }
-                  : {}),
-                ...(tplMatch.multiTargetSettingKey && !s.multiTargetSettingKey
-                  ? { multiTargetSettingKey: tplMatch.multiTargetSettingKey }
-                  : {}),
-              };
-            })
+          )
         : undefined;
-      const rawSchema = raw.settingsSchema ?? tpl?.settingsSchema;
-      const parsedSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
+      const rawSchema =
+        matchesTemplateCli && tpl?.settingsSchema?.length
+          ? tpl.settingsSchema
+          : (raw.settingsSchema ?? tpl?.settingsSchema);
+      const settingsSchema: PluginSettingFieldSpec[] | undefined = Array.isArray(rawSchema)
         ? rawSchema.filter((f): f is PluginSettingFieldSpec =>
             Boolean(f && typeof f.key === "string" && typeof f.label === "string")
           )
         : undefined;
-      let settingsSchema = parsedSchema;
-      if (matchesTemplateCli && tpl?.settingsSchema?.length && parsedSchema) {
-        const existingKeys = new Set(parsedSchema.map((f) => f.key));
-        const missingFields = tpl.settingsSchema.filter((f) => !existingKeys.has(f.key));
-        if (missingFields.length > 0) {
-          settingsSchema = [...missingFields, ...parsedSchema];
-        }
-      }
       return {
         ...baseManifest,
         settingsSchema,

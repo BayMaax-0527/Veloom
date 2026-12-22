@@ -271,6 +271,7 @@ export function restoreConfig(
           "smtpHost",
           "smtpPort",
           "smtpTls",
+          "authType",
           "oauthProvider",
           "oauthClientId",
         ],

@@ -1,9 +1,5 @@
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
 import type { CalendarFeedConfig } from "../../../packages/shared/src/OfficeConnectorTypes.js";
-
-const execFileAsync = promisify(execFile);
 
 export interface ParsedCalendarEvent {
   uid: string;
@@ -391,55 +387,13 @@ export function parseIcsEvents(
   return events.sort((a, b) => a.startIso.localeCompare(b.startIso) || a.uid.localeCompare(b.uid));
 }
 
-async function readMacOsCalendarEvents(calendarFilter: string): Promise<ParsedCalendarEvent[]> {
-  if (process.platform !== "darwin") throw new Error("当前系统无法读取 macOS 日历");
-  const safeFilter = calendarFilter
-    .trim()
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/[\r\n]+/g, " ");
-  const script = [
-    "set nowDate to current date",
-    "set startDate to nowDate - (1 * days)",
-    "set endDate to nowDate + (3 * days)",
-    "set outLines to {}",
-    'tell application "Calendar"',
-    "  repeat with cal in calendars",
-    safeFilter ? `    if (name of cal) contains "${safeFilter}" then` : "    if true then",
-    "      set evs to (every event of cal whose start date >= startDate and start date <= endDate)",
-    "      repeat with ev in evs",
-    "        set s to summary of ev",
-    '        if s is missing value then set s to ""',
-    "        set st to (start date of ev) as «class isot» as string",
-    "        set uidVal to uid of ev",
-    '        if uidVal is missing value then set uidVal to ""',
-    '        set end of outLines to (uidVal & "\t" & st & "\t" & s)',
-    "      end repeat",
-    "    end if",
-    "  end repeat",
-    "end tell",
-    "set AppleScript's text item delimiters to linefeed",
-    "return outLines as string",
-  ].join("\n");
-  const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 8_000 });
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [uid, startRaw, summary] = line.split("\t");
-      const startIso = parseIcsDate(startRaw || "") || new Date().toISOString();
-      return { uid: uid || startIso, summary: summary || "(未命名日程)", startIso, attendees: [] };
-    });
-}
-
 export async function collectCalendarFeedEvents(
   feed: CalendarFeedConfig,
   fetchImpl: typeof fetch,
   signal?: AbortSignal
 ): Promise<ParsedCalendarEvent[]> {
   if (feed.sourceKind === "macos_calendar") {
-    return readMacOsCalendarEvents(feed.location);
+    throw new Error("请通过 EventKit 宿主通道（CoreCalendarMac）只读访问 macOS 系统日历");
   }
   if (feed.sourceKind === "ics_file") {
     const raw = await readFile(feed.location, "utf8");

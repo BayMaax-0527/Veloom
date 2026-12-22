@@ -45,12 +45,16 @@ type ReadSpec = PluginSenseSourceSpec & {
   metadataArgsTemplate?: string[];
   settingsOverride?: Record<string, string>;
   targetGroupId?: string;
+  targetAccount?: string;
+  targetIdentityKind?: "user" | "bot" | "unknown";
+  targetGroupLabel?: string;
 };
 export interface CliTarget extends Instance {
   kind: "cli";
   pluginId: string;
   process: Program;
   commandBase: string;
+  activeProfile?: string;
   specs: ReadSpec[];
   chatDispatchAction?: { actionName: string; chatIdPattern?: string };
   skillGuides: SkillGuideEntry[];
@@ -196,34 +200,60 @@ export async function prepareCli(
     if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
 
     const required = [...(spec.requiredSettings ?? []), ...operations.flatMap(settingNames)];
-    const multiEntries =
+    const multiEntriesAll =
       spec.multiSettingKey && spec.multiTargetSettingKey
         ? parseMultiSelectSetting(settings[spec.multiSettingKey], {
-            account: activeProfile,
-            maxItems: MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
+            maxItems: 100,
           })
         : [];
+    // Enforce per-account cap while keeping entries for every configured account isolated
+    const multiEntriesByAccount = new Map<string, typeof multiEntriesAll>();
+    for (const entry of multiEntriesAll) {
+      const bucket = entry.account?.trim() || "";
+      const list = multiEntriesByAccount.get(bucket) ?? [];
+      if (list.length < MAX_CONNECTOR_GROUPS_PER_ACCOUNT) {
+        list.push(entry);
+        multiEntriesByAccount.set(bucket, list);
+      }
+    }
+    const multiEntries = Array.from(multiEntriesByAccount.values()).flat();
     if (multiEntries.length > 0 && spec.multiTargetSettingKey) {
       const targetKey = spec.multiTargetSettingKey;
       const otherRequired = required.filter((k) => k !== targetKey);
-      if (!otherRequired.every((k) => safeArg(settings[k]))) continue;
-      for (const key of otherRequired) keys.add(key);
-      for (const entry of multiEntries) {
-        if (!safeArg(entry.id)) continue;
-        const expandedSenseId = formatMultiGroupSenseId(spec.senseId, entry.id);
-        const labelParts = [entry.label || entry.id, entry.org].filter(Boolean);
-        const expandedSpec: ReadSpec = {
-          ...spec,
-          senseId: expandedSenseId,
-          label: `${spec.label} · ${labelParts.join(" / ")}`,
-          settingsOverride: { [targetKey]: entry.id },
-          targetGroupId: entry.id,
-        };
-        inputs.set(expandedSenseId, {
-          ...selectedSettings(otherRequired),
-          [targetKey]: entry.id,
-        });
-        specs.push(expandedSpec);
+      if (otherRequired.every((k) => safeArg(settings[k]))) {
+        for (const key of otherRequired) keys.add(key);
+        const coveredDefaultIds = new Set<string>();
+        for (const entry of multiEntries) {
+          if (!safeArg(entry.id)) continue;
+          const entryAccount = entry.account?.trim() || undefined;
+          if (!entryAccount || (activeProfile && entryAccount === activeProfile)) {
+            coveredDefaultIds.add(entry.id);
+          }
+          const expandedSenseId = formatMultiGroupSenseId(spec.senseId, entry.id);
+          const labelParts = [entry.label || entry.id, entry.org].filter(Boolean);
+          const expandedSpec: ReadSpec = {
+            ...spec,
+            senseId: expandedSenseId,
+            label: `${spec.label} · ${labelParts.join(" / ")}`,
+            settingsOverride: { [targetKey]: entry.id },
+            targetGroupId: entry.id,
+            targetAccount: entryAccount,
+            targetIdentityKind: entry.identityKind,
+            targetGroupLabel: entry.label || entry.id,
+          };
+          inputs.set(entryAccount ? `${expandedSenseId}@${entryAccount}` : expandedSenseId, {
+            ...selectedSettings(otherRequired),
+            [targetKey]: entry.id,
+          });
+          specs.push(expandedSpec);
+        }
+        // Preserve legacy single-group defaultGroupId/defaultChatId if not yet duplicated in selectedGroups
+        const legacyVal = settings[targetKey]?.trim();
+        if (legacyVal && safeArg(legacyVal) && !coveredDefaultIds.has(legacyVal)) {
+          keys.add(targetKey);
+          inputs.set(spec.senseId, selectedSettings(required));
+          specs.push({ ...spec, targetAccount: activeProfile });
+        }
       }
       continue;
     }
@@ -272,7 +302,11 @@ export async function prepareCli(
     versionArgs,
     auth
   );
-  const scopes = new Map(specs.map((spec) => [spec.senseId, hash(shared, spec, inputs.get(spec.senseId))]));
+  const specScopeKey = (spec: ReadSpec) =>
+    spec.targetAccount ? `${spec.senseId}@${spec.targetAccount}` : spec.senseId;
+  const scopes = new Map(
+    specs.map((spec) => [specScopeKey(spec), hash(shared, spec, inputs.get(specScopeKey(spec)))])
+  );
   // Bind the independent skill grant to verified local declarations, not just an untrusted guide.
   // A configured group belongs to its own scoped grant and cannot become an autonomous target.
   const skillSpecs = specs.filter(
@@ -290,6 +324,7 @@ export async function prepareCli(
     pluginId: plugin.id,
     process: proc,
     commandBase: basename(plugin.cli.command),
+    ...(activeProfile ? { activeProfile } : {}),
     ...(chatAction
       ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } }
       : {}),
@@ -422,14 +457,27 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
       return json(raw);
     };
     for (const spec of source.specs) {
+      const currentActorAccount = profile || actor.account;
+      if (spec.targetAccount && spec.targetAccount !== currentActorAccount) {
+        continue;
+      }
+      if (
+        !spec.targetAccount &&
+        spec.targetGroupId &&
+        source.activeProfile &&
+        currentActorAccount !== source.activeProfile
+      ) {
+        continue;
+      }
       const settings = settingNames(spec.argsTemplate);
       const metadata = spec.metadataArgsTemplate ?? [];
       const events =
         supports(metadata, "fromIso") &&
         supports(metadata, "untilIso") &&
         settings.every((key) => settingNames(metadata).includes(key));
+      const scopeLookupKey = spec.targetAccount ? `${spec.senseId}@${spec.targetAccount}` : spec.senseId;
       const seen = option(
-        { ...source, local: source.scopes.get(spec.senseId)! },
+        { ...source, local: source.scopes.get(scopeLookupKey)! },
         spec.senseId,
         actor.account,
         [version, actor.fingerprint, spec],

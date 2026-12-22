@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type {
   MailAccountConfig,
@@ -29,6 +29,7 @@ export interface MailOAuthProviderEndpoints {
   defaultScopes: string[];
   readOnlyScopes: string[];
   envClientIdKey: string;
+  envClientSecretKey?: string;
   extraAuthParams?: Record<string, string>;
 }
 
@@ -49,6 +50,7 @@ export const MAIL_OAUTH_PROVIDERS: Record<MailOAuthProvider, MailOAuthProviderEn
     defaultScopes: ["https://mail.google.com/", "openid", "email"],
     readOnlyScopes: ["https://mail.google.com/", "openid", "email"],
     envClientIdKey: "VELOOM_GMAIL_OAUTH_CLIENT_ID",
+    envClientSecretKey: "VELOOM_GMAIL_OAUTH_CLIENT_SECRET",
     extraAuthParams: {
       access_type: "offline",
       prompt: "consent select_account",
@@ -138,6 +140,23 @@ export function resolveMailOAuthClientId(
     `尚未配置 ${spec.label} 桌面 OAuth Client ID。请展开「高级 OAuth 选项」填入自有桌面应用 Client ID，或改用应用专用密码。`,
     false
   );
+}
+
+export function resolveMailOAuthClientSecret(
+  provider: MailOAuthProvider,
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  const key = MAIL_OAUTH_PROVIDERS[provider].envClientSecretKey;
+  if (!key) return undefined;
+  const val = env[key]?.trim();
+  return val || undefined;
+}
+
+function safeStateEquals(expected: string, actual: string | null): boolean {
+  if (!actual) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -305,7 +324,7 @@ export async function listenMailOAuthCallback(options: {
       res.writeHead(404).end("Not Found");
       return;
     }
-    if (consumed || url.searchParams.get("state") !== options.state) {
+    if (consumed || !safeStateEquals(options.state, url.searchParams.get("state"))) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }).end("授权状态不匹配或回调已失效。");
       return;
     }
@@ -425,19 +444,25 @@ export async function runMailBrowserOAuthFlow(params: {
     signal: combinedSignal,
   });
 
-  const authUrl = new URL(spec.authorizationEndpoint);
-  authUrl.searchParams.set("client_id", clientId);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("redirect_uri", listener.redirectUri);
-  authUrl.searchParams.set("scope", scopes.join(" "));
-  authUrl.searchParams.set("state", state);
-  authUrl.searchParams.set("code_challenge", pkce.challenge);
-  authUrl.searchParams.set("code_challenge_method", pkce.method);
-  if (params.input.emailHint?.trim()) {
-    authUrl.searchParams.set("login_hint", params.input.emailHint.trim());
-  }
-  for (const [k, v] of Object.entries(spec.extraAuthParams ?? {})) {
-    authUrl.searchParams.set(k, v);
+  let authUrl: URL;
+  try {
+    authUrl = new URL(spec.authorizationEndpoint);
+    authUrl.searchParams.set("client_id", clientId);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("redirect_uri", listener.redirectUri);
+    authUrl.searchParams.set("scope", scopes.join(" "));
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("code_challenge", pkce.challenge);
+    authUrl.searchParams.set("code_challenge_method", pkce.method);
+    if (params.input.emailHint?.trim()) {
+      authUrl.searchParams.set("login_hint", params.input.emailHint.trim());
+    }
+    for (const [k, v] of Object.entries(spec.extraAuthParams ?? {})) {
+      authUrl.searchParams.set(k, v);
+    }
+  } catch (err) {
+    listener.close();
+    throw err;
   }
 
   try {
@@ -458,6 +483,8 @@ export async function runMailBrowserOAuthFlow(params: {
     redirect_uri: listener.redirectUri,
     code_verifier: pkce.verifier,
   });
+  const clientSecret = resolveMailOAuthClientSecret(provider, params.env);
+  if (clientSecret) form.set("client_secret", clientSecret);
   const tokenJson = await oauthPostForm(fetchImpl, spec.tokenEndpoint, form, combinedSignal);
   const accessToken = typeof tokenJson.access_token === "string" ? tokenJson.access_token.trim() : "";
   if (!accessToken) {
@@ -556,19 +583,42 @@ export class MailOAuthCredentialManager {
     if (!options?.forceRefresh && !this.needsRefresh(account)) {
       return account;
     }
-    const existing = this.inFlightRefreshes.get(account.id);
-    if (existing) return existing;
-
-    const promise = this.performRefresh(account, options?.signal).finally(() => {
-      if (this.inFlightRefreshes.get(account.id) === promise) {
-        this.inFlightRefreshes.delete(account.id);
+    const callerSignal = options?.signal;
+    callerSignal?.throwIfAborted();
+    let promise = this.inFlightRefreshes.get(account.id);
+    if (!promise) {
+      // Decouple the shared single-flight HTTP refresh from any single caller's AbortSignal
+      // so one cancelled poll never aborts another coalesced caller's token rotation.
+      const created = this.performRefresh(account).finally(() => {
+        if (this.inFlightRefreshes.get(account.id) === created) {
+          this.inFlightRefreshes.delete(account.id);
+        }
+      });
+      this.inFlightRefreshes.set(account.id, created);
+      promise = created;
+    }
+    if (!callerSignal) return promise;
+    return await new Promise<MailAccountConfig>((resolve, reject) => {
+      if (callerSignal.aborted) {
+        reject(callerSignal.reason ?? new Error("操作已取消"));
+        return;
       }
+      const onAbort = () => reject(callerSignal.reason ?? new Error("操作已取消"));
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      void promise!.then(
+        (val) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        (err) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
     });
-    this.inFlightRefreshes.set(account.id, promise);
-    return promise;
   }
 
-  private async performRefresh(account: MailAccountConfig, signal?: AbortSignal): Promise<MailAccountConfig> {
+  private async performRefresh(account: MailAccountConfig): Promise<MailAccountConfig> {
     const accounts = await this.store.listMailAccountsWithSecrets();
     const latest = accounts.find((a) => a.id === account.id);
     if (!latest || !hasSameMailCredentialBinding(latest, account)) {
@@ -598,12 +648,14 @@ export class MailOAuthCredentialManager {
       refresh_token: latest.oauthRefreshToken.trim(),
       client_id: clientId,
     });
+    const clientSecret = resolveMailOAuthClientSecret(provider);
+    if (clientSecret) form.set("client_secret", clientSecret);
     if (latest.oauthScopes?.length) {
       form.set("scope", latest.oauthScopes.join(" "));
     }
 
     try {
-      const tokenJson = await oauthPostForm(this.fetchImpl, tokenEndpoint, form, signal);
+      const tokenJson = await oauthPostForm(this.fetchImpl, tokenEndpoint, form);
       const nextAccess = typeof tokenJson.access_token === "string" ? tokenJson.access_token.trim() : "";
       if (!nextAccess) {
         throw new MailOAuthError("刷新令牌成功响应中缺少新的访问令牌", false);
@@ -676,4 +728,13 @@ export class MailOAuthCredentialManager {
       throw err;
     }
   }
+}
+
+export async function ensureFreshMailAccount(
+  host: { mailOAuth?: Pick<MailOAuthCredentialManager, "ensureFreshAccount"> },
+  account: MailAccountConfig,
+  signal?: AbortSignal
+): Promise<MailAccountConfig> {
+  if (account.authType !== "xoauth2" || !host.mailOAuth) return account;
+  return host.mailOAuth.ensureFreshAccount(account, { signal });
 }

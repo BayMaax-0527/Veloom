@@ -11,6 +11,8 @@ export interface CalendarIcsEventInput {
   description?: string;
   /** Explicitly user-selected valid attendee email addresses ONLY; names are never guessed into emails. */
   attendeeEmails?: string[];
+  /** When true, allDay endIso is already an exclusive midnight boundary (RFC 5545 DTEND) and will not be incremented by +1 day. */
+  endIsExclusive?: boolean;
   createdAtIso?: string;
   sequence?: number;
 }
@@ -170,6 +172,40 @@ export function buildCalendarIcsUid(input: CalendarIcsEventInput): string {
  * Generates an RFC 5545 compliant iCalendar (.ics) payload with stable UID, CRLF line endings,
  * UTF-8 octet-safe line folding, UTC/TZID/all-day exclusive-DTEND semantics, and opt-in attendee emails only.
  */
+function isUtcTimezoneName(tz: string): boolean {
+  const upper = tz.trim().toUpperCase();
+  return upper === "UTC" || upper === "ETC/UTC" || upper === "GMT" || upper === "ETC/GMT" || upper === "Z";
+}
+
+function formatUtcOffsetForIcs(date: Date, timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    }).formatToParts(date);
+    const tzName = parts.find((p) => p.type === "timeZoneName")?.value ?? "GMT+00:00";
+    const m = /GMT([+-])(\d{2}):?(\d{2})/.exec(tzName);
+    if (m) return `${m[1]}${m[2]}${m[3]}`;
+  } catch {
+    // fall through to +0000
+  }
+  return "+0000";
+}
+
+function buildMinimalVtimezoneLines(timeZone: string, referenceDate: Date): string[] {
+  const offset = formatUtcOffsetForIcs(referenceDate, timeZone);
+  return [
+    "BEGIN:VTIMEZONE",
+    `TZID:${timeZone}`,
+    "BEGIN:STANDARD",
+    "DTSTART:19700101T000000",
+    `TZOFFSETFROM:${offset}`,
+    `TZOFFSETTO:${offset}`,
+    "END:STANDARD",
+    "END:VTIMEZONE",
+  ];
+}
+
 export function buildCalendarIcs(input: CalendarIcsEventInput): {
   uid: string;
   ics: string;
@@ -181,24 +217,27 @@ export function buildCalendarIcs(input: CalendarIcsEventInput): {
     input.createdAtIso && Number.isFinite(Date.parse(input.createdAtIso))
       ? new Date(input.createdAtIso)
       : new Date();
-  const tz = input.timezone && isValidIanaTimezone(input.timezone) ? input.timezone.trim() : undefined;
+  const rawTz = input.timezone && isValidIanaTimezone(input.timezone) ? input.timezone.trim() : undefined;
+  const tz = rawTz && !isUtcTimezoneName(rawTz) ? rawTz : undefined;
 
   let dtStartLine: string;
   let dtEndLine: string;
+  let vtimezoneLines: string[] = [];
 
   if (input.allDay) {
-    const startYmd = parseCalendarDateOnly(input.startIso, tz);
-    let endInclusiveYmd = startYmd;
+    const startYmd = parseCalendarDateOnly(input.startIso, rawTz);
+    let exclusiveEndYmd = addCalendarDays(startYmd, 1);
     if (input.endIso?.trim()) {
-      const parsedEnd = parseCalendarDateOnly(input.endIso, tz);
+      const parsedEnd = parseCalendarDateOnly(input.endIso, rawTz);
       const startMs = Date.UTC(startYmd.y, startYmd.m - 1, startYmd.d);
       const endMs = Date.UTC(parsedEnd.y, parsedEnd.m - 1, parsedEnd.d);
-      if (endMs >= startMs) {
-        endInclusiveYmd = parsedEnd;
+      if (input.endIsExclusive) {
+        if (endMs > startMs) exclusiveEndYmd = parsedEnd;
+      } else if (endMs >= startMs) {
+        // RFC 5545 §3.6.1: All-day DTEND is non-inclusive (the next calendar day after the final day).
+        exclusiveEndYmd = addCalendarDays(parsedEnd, 1);
       }
     }
-    // RFC 5545 §3.6.1: All-day DTEND is non-inclusive (the next calendar day after the final day).
-    const exclusiveEndYmd = addCalendarDays(endInclusiveYmd, 1);
     dtStartLine = `DTSTART;VALUE=DATE:${formatDateValue(startYmd)}`;
     dtEndLine = `DTEND;VALUE=DATE:${formatDateValue(exclusiveEndYmd)}`;
   } else {
@@ -214,6 +253,7 @@ export function buildCalendarIcs(input: CalendarIcsEventInput): {
     if (tz) {
       dtStartLine = `DTSTART;TZID=${tz}:${formatZonedLocalTimestamp(startDate, tz)}`;
       dtEndLine = `DTEND;TZID=${tz}:${formatZonedLocalTimestamp(endDate, tz)}`;
+      vtimezoneLines = buildMinimalVtimezoneLines(tz, startDate);
     } else {
       dtStartLine = `DTSTART:${formatUtcTimestamp(startDate)}`;
       dtEndLine = `DTEND:${formatUtcTimestamp(endDate)}`;
@@ -225,6 +265,7 @@ export function buildCalendarIcs(input: CalendarIcsEventInput): {
     "VERSION:2.0",
     "PRODID:-//Veloom//Calendar Export 1.0//EN",
     "CALSCALE:GREGORIAN",
+    ...vtimezoneLines,
     "BEGIN:VEVENT",
     `UID:${uid}`,
     `DTSTAMP:${formatUtcTimestamp(stampDate)}`,

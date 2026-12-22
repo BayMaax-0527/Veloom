@@ -17,9 +17,12 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { verifiedWorkspaceFile } from "./CoreSources.js";
 import { historicalMail } from "./CoreDeliveryMail.js";
 import { mailBinding } from "./CoreMail.js";
+import { ensureFreshMailAccount } from "./MailOAuth.js";
 import { grantForBinding, historicalConnector } from "./CoreConnectors.js";
 
-type Host = Pick<MainRuntime, "configStore" | "dataDir" | "bundledPluginsDir" | "extensionConnections">;
+type Host = Pick<MainRuntime, "configStore" | "dataDir" | "bundledPluginsDir" | "extensionConnections"> & {
+  mailOAuth?: MainRuntime["mailOAuth"];
+};
 type Scope = Pick<Access, "auth" | "excludedRoot" | "exportOrigins"> & {
   options: Pick<Access["options"], "projects">;
 };
@@ -71,7 +74,7 @@ export async function reviewOriginal(
   } else if (b.category === "mail" || b.category === "sent") {
     const kind = b.category;
     const accounts = await rt.configStore.listMailAccountsWithSecrets();
-    const account = requireItem(
+    const rawAccount = requireItem(
       accounts.find(
         (a) =>
           a.enabled &&
@@ -80,6 +83,8 @@ export async function reviewOriginal(
       ),
       "原邮箱不可用"
     );
+    await verify();
+    const account = await ensureFreshMailAccount(rt, rawAccount, signal);
     await verify();
     item = await historicalMail(account, b, t.object, t.version, signal);
   } else {

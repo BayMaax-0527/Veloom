@@ -91,8 +91,9 @@ function renderOptionProbeArgv(
   const args = buildDeclarativeSenseArgv(template, {
     profile: params.profile,
     cursor: params.cursor,
+    query: query || undefined,
     settings: params.settings,
-  }).map((arg) => arg.replaceAll("{{query}}", query));
+  });
 
   // Strip optional flag + empty query/cursor/profile pairs if any placeholder stayed empty
   const cleaned: string[] = [];
@@ -158,9 +159,12 @@ export function extractOptionProbeItems(
     const org = spec.orgPath ? field(row, spec.orgPath).trim() || undefined : undefined;
     const rawIdentity = spec.identityKindPath ? field(row, spec.identityKindPath).trim().toLowerCase() : "";
     const identityKind: "user" | "bot" | "unknown" | undefined =
-      rawIdentity === "user" || rawIdentity === "member"
+      rawIdentity === "user" ||
+      rawIdentity === "member" ||
+      rawIdentity === "open_id" ||
+      rawIdentity === "user_id"
         ? "user"
-        : rawIdentity === "bot" || rawIdentity === "app"
+        : rawIdentity === "bot" || rawIdentity === "app" || rawIdentity === "app_id"
           ? "bot"
           : rawIdentity
             ? "unknown"
@@ -204,9 +208,17 @@ export function extractOptionProbeItems(
 
   const truncated = disambiguated.length > maxItems;
   const items = truncated ? disambiguated.slice(0, maxItems) : disambiguated;
+  const hasMoreRaw = firstPathValue(data, "hasMore|has_more") ?? firstPathValue(parsed, "hasMore|has_more");
   const cursorExpr = spec.cursorPath || "nextCursor|next_cursor|pageToken|page_token|nextPageToken";
   const nextCursorRaw = firstPathValue(data, cursorExpr) ?? firstPathValue(parsed, cursorExpr);
-  const nextCursor = typeof nextCursorRaw === "string" && nextCursorRaw.trim() ? nextCursorRaw.trim() : null;
+  const nextCursor =
+    hasMoreRaw === false
+      ? null
+      : typeof nextCursorRaw === "string" && nextCursorRaw.trim()
+        ? nextCursorRaw.trim()
+        : typeof nextCursorRaw === "number" && Number.isInteger(nextCursorRaw) && nextCursorRaw > 0
+          ? String(nextCursorRaw)
+          : null;
 
   return { items, nextCursor, truncated };
 }
