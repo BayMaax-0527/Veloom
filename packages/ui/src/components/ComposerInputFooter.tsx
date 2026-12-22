@@ -6,6 +6,7 @@ import type {
   ProviderId,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
@@ -96,6 +97,7 @@ export function ComposerQuickBarRow(
     quickOptionsSlot,
     quickCollapseSlot,
   } = props;
+  const { t } = useT();
 
   return (
     <div className={`vl-quick-bar-row${quickBarExpanded ? " is-expanded" : ""}`}>
@@ -116,10 +118,9 @@ export function ComposerQuickBarRow(
         ref={textareaRef}
         rows={1}
         className="composer-textarea vl-quick-bar-input"
-        aria-label="快捷对话输入"
+        aria-label={t("composer.quickInputAria")}
         placeholder={
-          placeholder ??
-          (projectRoot ? "继续提问，或描述你想完成的任务…" : "输入你的问题，或直接拖入文件开始对话…")
+          placeholder ?? (projectRoot ? t("composer.placeholderProject") : t("composer.placeholderEmpty"))
         }
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}

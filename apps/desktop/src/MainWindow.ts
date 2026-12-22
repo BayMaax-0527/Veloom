@@ -20,6 +20,7 @@ import {
   stopActiveFileWatcher,
 } from "./MainRuntime.js";
 import { platformAdapter } from "./PlatformAdapter.js";
+import { buildTrayCopy, formatTrayScanTime } from "./TrayMenuLabels.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
@@ -221,19 +222,6 @@ function sendTrayNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
   sendAppNavigate(rt, payload);
 }
 
-function formatTrayScanTime(lastScan?: string): string | null {
-  if (!lastScan) return null;
-  const ms = Date.parse(lastScan);
-  if (!Number.isFinite(ms)) return null;
-  const mins = Math.floor(Math.max(0, Date.now() - ms) / 60_000);
-  if (mins < 2) return "刚刚已整理";
-  if (mins < 60) return `${mins} 分钟前已整理`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} 小时前已整理`;
-  const d = new Date(ms);
-  return `${d.getMonth() + 1}/${d.getDate()} 已整理`;
-}
-
 export function refreshTrayMenu(rt: MainRuntime): void {
   if (!rt.tray || rt.tray.isDestroyed()) return;
   let enabledCount = 0;
@@ -246,6 +234,20 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   let workCount = 0;
   let personalCount = 0;
   let topTodos: Array<{ actionId: string; title: string; domainScope: "work" | "personal" }> = [];
+  const bg = rt.loomCore?.background;
+  const scanNote = formatTrayScanTime(bg?.lastScan);
+  const loomiName = getLoomiDisplayName(rt.cachedPreferences?.loomiAppearance);
+  const initialCopy = buildTrayCopy({
+    loomiName,
+    workCount: 0,
+    personalCount: 0,
+    enabledSchedulesCount: enabledCount,
+    scanNote,
+    independent: Boolean(bg?.independent),
+    running: Boolean(bg?.running),
+    issue: bg?.issue,
+    openInteractive: Boolean(rt.openInteractive),
+  });
   try {
     if (rt.loomCore) {
       const nowMs = Date.now();
@@ -271,9 +273,9 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         actionId: item.actionId,
         title:
           item.domainScope === "personal"
-            ? "个人事项"
+            ? initialCopy.personalItem
             : item.reasoningView.risks.length
-              ? "含敏感信息的事项"
+              ? initialCopy.sensitiveItem
               : item.title,
         domainScope: item.domainScope === "personal" ? "personal" : "work",
       }));
@@ -290,11 +292,18 @@ export function refreshTrayMenu(rt: MainRuntime): void {
   } catch {
     // ignore dock badge error
   }
-  const todoHeader =
-    totalTodos > 0 ? `待跟进事项：工作 ${workCount} · 个人 ${personalCount}` : "待跟进事项：暂无待处理工作";
+  const copy = buildTrayCopy({
+    loomiName,
+    workCount,
+    personalCount,
+    enabledSchedulesCount: enabledCount,
+    scanNote,
+    independent: Boolean(bg?.independent),
+    running: Boolean(bg?.running),
+    issue: bg?.issue,
+    openInteractive: Boolean(rt.openInteractive),
+  });
 
-  const bg = rt.loomCore?.background;
-  const scanNote = formatTrayScanTime(bg?.lastScan);
   const control = (op: "pause" | "resume" | "stop") => {
     void rt.loomCore
       .controlBackground(op)
@@ -303,29 +312,23 @@ export function refreshTrayMenu(rt: MainRuntime): void {
       })
       .catch(() => showMainWindow(rt));
   };
-  const loomiName = getLoomiDisplayName(rt.cachedPreferences?.loomiAppearance);
-  const statusLabel =
-    bg?.issue ||
-    [bg?.independent ? `${loomiName} 独立运行中` : `${loomiName} 随应用运行`, scanNote]
-      .filter(Boolean)
-      .join(" · ");
   const tools: Electron.MenuItemConstructorOptions[] =
     bg && (bg.independent || bg.running || bg.issue || scanNote)
       ? [
-          { label: statusLabel, enabled: false },
+          { label: copy.statusLabel, enabled: false },
           {
-            label: bg.running ? "暂停自动整理一小时" : "恢复自动整理",
+            label: copy.pauseOrResume,
             enabled: bg.running || !!bg.pausedUntil,
             click: () => control(bg.running ? "pause" : "resume"),
           },
-          { label: `停止 ${loomiName} 后台运行`, click: () => control("stop") },
+          { label: copy.stopBackground, click: () => control("stop") },
           { type: "separator" },
         ]
       : [];
   const popupItem: Electron.MenuItemConstructorOptions[] = rt.toggleLoomiPopup
     ? [
         {
-          label: `唤起 ${loomiName} 快捷小窗`,
+          label: copy.openPopup,
           accelerator: rt.cachedPreferences?.globalShortcut || "Alt+Space",
           click: () => rt.toggleLoomiPopup?.(),
         },
@@ -334,40 +337,40 @@ export function refreshTrayMenu(rt: MainRuntime): void {
     : [];
   const template: Electron.MenuItemConstructorOptions[] = rt.openInteractive
     ? [
-        { label: "打开 Veloom", click: () => showMainWindow(rt) },
+        { label: copy.openVeloom, click: () => showMainWindow(rt) },
         {
-          label: `查看 ${loomiName} 动态`,
+          label: copy.viewActivity,
           click: () => sendAppNavigate(rt, { tab: "loom", openBrief: true }),
         },
         { type: "separator" },
         ...tools,
-        { label: "退出后台进程", click: () => app.quit() },
+        { label: copy.quitService, click: () => app.quit() },
       ]
     : [
         ...popupItem,
         ...tools,
-        { label: todoHeader, click: () => sendTrayNavigate(rt, { tab: "loom" }) },
-        ...topTodos.map((t) => ({
-          label: `  [${t.domainScope === "personal" ? "个人" : "工作"}] ${t.title.length > 26 ? `${t.title.slice(0, 25)}…` : t.title}`,
-          click: () => sendTrayNavigate(rt, { tab: "loom", actionId: t.actionId }),
+        { label: copy.todoHeader, click: () => sendTrayNavigate(rt, { tab: "loom" }) },
+        ...topTodos.map((item) => ({
+          label: `  [${item.domainScope === "personal" ? copy.personalBadge : copy.workBadge}] ${item.title.length > 26 ? `${item.title.slice(0, 25)}…` : item.title}`,
+          click: () => sendTrayNavigate(rt, { tab: "loom", actionId: item.actionId }),
         })),
         { type: "separator" },
         {
-          label: `让 ${loomiName} 立即整理`,
+          label: copy.runNow,
           click: () => sendTrayNavigate(rt, { tab: "loom", runCycle: true }),
         },
-        { label: `后台定时任务（${enabledCount} 个已启用）`, enabled: false },
+        { label: copy.schedulesEnabled, enabled: false },
         { type: "separator" },
-        { label: "打开 Veloom 主窗口", click: () => showMainWindow(rt) },
+        { label: copy.openMainWindow, click: () => showMainWindow(rt) },
         {
-          label: "隐藏窗口到菜单栏",
+          label: copy.hideToTray,
           click: () => {
             if (rt.mainWindow && !rt.mainWindow.isDestroyed()) rt.mainWindow.hide();
           },
         },
         { type: "separator" },
         {
-          label: bg?.independent ? `退出 Veloom，保留 ${loomiName} 后台运行` : "退出 Veloom",
+          label: copy.quitLabel,
           click: () => {
             rt.isQuitting = true;
             app.quit();
@@ -375,13 +378,7 @@ export function refreshTrayMenu(rt: MainRuntime): void {
         },
       ];
   const menu = Menu.buildFromTemplate(template);
-  rt.tray.setToolTip(
-    rt.openInteractive
-      ? `Veloom · ${loomiName} 后台服务${scanNote ? `（${scanNote}）` : ""}`
-      : totalTodos > 0
-        ? `Veloom · ${loomiName} 待跟进 ${totalTodos} 项（工作 ${workCount} / 个人 ${personalCount}）`
-        : `Veloom${scanNote ? ` · ${loomiName} ${scanNote}` : `（${enabledCount} 个定时任务已启用）`}`
-  );
+  rt.tray.setToolTip(copy.tooltip);
   rt.tray.setContextMenu(menu);
 }
 

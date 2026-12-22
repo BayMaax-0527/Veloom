@@ -493,6 +493,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         getBudgetStatus: async () => DEFAULT_BUDGET_STATUS,
         pickDirectory: async () => null,
         pickCliExecutable: async () => null,
+        onLocaleChanged: () => () => {},
       },
       overrides.settings
     ),
@@ -525,6 +526,8 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         respondElicitation: async () => ({ ok: true }),
         listProjectFiles: async () => [],
         onEvent: () => () => {},
+        onExternalSelection: () => () => {},
+        onLocaleChanged: () => () => {},
       },
       overrides.loomiPopup
     ),

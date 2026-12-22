@@ -1,6 +1,7 @@
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../app/UseLocale.js";
 import {
   extractCuaTargetAppName,
   formatCuaPermissionOptionLabel,
@@ -14,15 +15,6 @@ export interface LoomiPermissionCardProps {
   onRespond: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
 }
 
-function optionLabel(opt: PermissionRequestPayload["options"][number], isCuaRequest: boolean): string {
-  if (isCuaRequest) return formatCuaPermissionOptionLabel(opt);
-  if (opt.name?.trim()) return opt.name;
-  if (opt.kind === "allow_once") return "仅允许本次";
-  if (opt.kind === "allow_always") return "本会话记住";
-  if (opt.kind === "reject_always") return "始终拒绝";
-  return "拒绝";
-}
-
 function optionButtonClass(kind: string): string {
   if (kind === "allow_once") return `${styles.btn} ${styles.btnPrimary}`;
   if (kind === "allow_always") return `${styles.btn} ${styles.btnSoft}`;
@@ -30,8 +22,9 @@ function optionButtonClass(kind: string): string {
 }
 
 export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
+  const { t } = useT();
   const [submitting, setSubmitting] = useState(false);
-  const isHighRisk = request.title.startsWith("高危确认");
+  const isHighRisk = request.title.startsWith("高危确认") || /^high[-\s]?risk/i.test(request.title);
   const isCuaRequest = isHighRisk || isComputerUsePermissionRequest(request);
   const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title) : null;
   const displaySummary = request.summary
@@ -41,6 +34,15 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
         .filter(Boolean)
         .join(" ")
     : "";
+
+  function optionLabel(opt: PermissionRequestPayload["options"][number]): string {
+    if (isCuaRequest) return formatCuaPermissionOptionLabel(opt);
+    if (opt.name?.trim()) return opt.name;
+    if (opt.kind === "allow_once") return t("permission.allowOnce");
+    if (opt.kind === "allow_always") return t("permission.allowAlways");
+    if (opt.kind === "reject_always") return t("permission.rejectAlways");
+    return t("permission.reject");
+  }
 
   async function decide(optionId: string | null) {
     if (submitting) return;
@@ -55,7 +57,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
   return (
     <section
       className={`${styles.card} ${isHighRisk ? styles.cardHighRisk : ""}`}
-      aria-label={`需要确认：${request.title}`}
+      aria-label={t("permission.aria", { title: request.title })}
       data-loomi-permission-card="true"
       data-loomi-permission-high-risk={isHighRisk ? "true" : undefined}
     >
@@ -68,16 +70,18 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${isHighRisk ? styles.tagWarn : styles.tagAccent}`}>
               <span className={styles.statusDot} />
-              {isHighRisk ? "高危单次确认" : "需要确认"}
+              {isHighRisk ? t("permission.highRiskBadge") : t("permission.confirmBadge")}
             </span>
             {isCuaRequest && (
               <span className={styles.tag}>
                 {isHighRisk
-                  ? `${targetApp || "桌面高敏"} · 不可记住`
-                  : `${targetApp || "桌面应用"} · 桌面操控`}
+                  ? t("permission.highRiskAppTag", { app: targetApp || t("permission.desktopSensitive") })
+                  : t("permission.cuaAppTag", { app: targetApp || t("permission.desktopApp") })}
               </span>
             )}
-            {queueCount > 1 && <span className={styles.tag}>待确认 1/{queueCount}</span>}
+            {queueCount > 1 && (
+              <span className={styles.tag}>{t("permission.queueTag", { count: queueCount })}</span>
+            )}
           </div>
         </div>
       </div>
@@ -87,7 +91,9 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
         </div>
       )}
       <div className={styles.foot}>
-        <div className={styles.footLeft}>{isHighRisk ? "单次授权后立即失效" : "确认前不会执行该操作"}</div>
+        <div className={styles.footLeft}>
+          {isHighRisk ? t("permission.highRiskFoot") : t("permission.confirmFoot")}
+        </div>
         <div className={styles.footRight}>
           {request.options.map((opt) => {
             const isReject = opt.kind === "reject_once" || opt.kind === "reject_always";
@@ -99,7 +105,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
                 className={optionButtonClass(opt.kind)}
                 onClick={() => void decide(isReject ? null : opt.optionId)}
               >
-                {optionLabel(opt, isCuaRequest)}
+                {optionLabel(opt)}
               </button>
             );
           })}

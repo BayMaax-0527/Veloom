@@ -2,6 +2,7 @@ import { getLoomiDisplayName } from "@veloom/shared/LoomiTypes";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight } from "lucide-react";
 import type { AppPreferences, AppPreferencesPatch } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { TimePickerPopover } from "./TimePickerPopover.js";
 
 interface SettingsNotificationsSectionProps {
@@ -15,11 +16,12 @@ export function SettingsNotificationsSection({
   onUpdatePreferences,
   onOpenLoomi,
 }: SettingsNotificationsSectionProps) {
+  const { t } = useT();
   const name = getLoomiDisplayName(preferences.loomiAppearance);
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>通知与勿扰</h2>
+        <h2>{t("settings.section.notifications")}</h2>
       </header>
 
       <section className="vl-settings-section">

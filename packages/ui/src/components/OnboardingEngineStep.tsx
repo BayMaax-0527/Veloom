@@ -10,6 +10,7 @@ import type {
   ProviderInfo,
 } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { API_VENDOR_CATALOG } from "./ApiProviderCatalog.js";
 import { DEFER_ORGANIZING, modelChoice, useProviderOptions } from "./CoreSettingsModels.js";
@@ -42,6 +43,7 @@ export function OnboardingEngineStep({
   onSavingChange,
   onClose,
 }: OnboardingEngineStepProps) {
+  const { t } = useT();
   const veloom = useVeloomClient();
   const [showInlineApi, setShowInlineApi] = useState(false);
   const [selectedVendorId, setSelectedVendorId] = useState<string>("deepseek");
@@ -180,17 +182,15 @@ export function OnboardingEngineStep({
         <div className="vl-onboarding-head">
           {active ? (
             <>
-              <Dialog.Title className="vl-onboarding-title">欢迎来到 Veloom</Dialog.Title>
+              <Dialog.Title className="vl-onboarding-title">{t("onboarding.welcomeTitle")}</Dialog.Title>
               <Dialog.Description className="vl-onboarding-desc">
-                本地优先的 AI 工作台，配一位随时在线的伙伴。先接通一个引擎即可出发。
+                {t("onboarding.welcomeDesc")}
               </Dialog.Description>
             </>
           ) : (
             <>
-              <h2 className="vl-onboarding-title">欢迎来到 Veloom</h2>
-              <p className="vl-onboarding-desc">
-                本地优先的 AI 工作台，配一位随时在线的伙伴。先接通一个引擎即可出发。
-              </p>
+              <h2 className="vl-onboarding-title">{t("onboarding.welcomeTitle")}</h2>
+              <p className="vl-onboarding-desc">{t("onboarding.welcomeDesc")}</p>
             </>
           )}
         </div>
@@ -200,7 +200,7 @@ export function OnboardingEngineStep({
         <>
           <div className="vl-onboarding-group">
             <div className="vl-onboarding-subhead">
-              <span>已就绪引擎 · {readyProviders.length} 个可用</span>
+              <span>{t("onboarding.readyEnginesCount", { count: readyProviders.length })}</span>
               <div className="vl-onboarding-subhead-actions">
                 <button
                   type="button"
@@ -210,7 +210,7 @@ export function OnboardingEngineStep({
                     setShowInlineApi(true);
                   }}
                 >
-                  <span>添加直连 API</span>
+                  <span>{t("onboarding.addDirectApi")}</span>
                   <ArrowRight size={12} />
                 </button>
                 <button
@@ -221,7 +221,7 @@ export function OnboardingEngineStep({
                     onOpenSettingsProviders();
                   }}
                 >
-                  <span>全部通道</span>
+                  <span>{t("onboarding.allChannels")}</span>
                   <ArrowUpRight size={12} />
                 </button>
               </div>
@@ -247,12 +247,12 @@ export function OnboardingEngineStep({
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title vl-onboarding-title-inline">
                       <span>{p.label}</span>
-                      <span className="vl-onboarding-badge-ok">已就绪</span>
+                      <span className="vl-onboarding-badge-ok">{t("common.ready")}</span>
                     </div>
                     <p className="vl-onboarding-row-sub">
                       {p.kind === "api"
-                        ? "直连 API · 密钥已加密存本机钥匙串"
-                        : `${p.vendor} 官方 CLI · ACP 已就绪`}
+                        ? t("onboarding.apiStoredInKeychain")
+                        : t("onboarding.cliReady", { vendor: p.vendor })}
                     </p>
                   </div>
                   <span className={`vl-onboarding-radio${isSelected ? " is-checked" : ""}`} />

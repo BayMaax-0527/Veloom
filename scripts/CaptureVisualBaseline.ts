@@ -87,10 +87,12 @@ const scenes = [
   "timeline_right",
   "surface",
   "settings_general",
+  "settings_general_en",
   "settings_usage",
   "loom_plugins",
   "primitives_showcase",
   "onboarding_step1",
+  "onboarding_step1_en",
   "onboarding_step2",
   "onboarding_step3",
 ];

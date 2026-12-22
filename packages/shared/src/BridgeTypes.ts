@@ -532,6 +532,12 @@ export interface VeloomApi {
       error?: string;
     }>;
     getBudgetStatus: () => Promise<import("./CoreTypes.js").BudgetStatusSnapshot>;
+    onLocaleChanged?: (
+      listener: (payload: {
+        preference: import("./I18n.js").LocalePreference;
+        resolved: import("./I18n.js").VeloomLocale;
+      }) => void
+    ) => () => void;
   };
   usage: {
     getStats: (range: UsageRange, projectId?: string | null) => Promise<UsageStatsSummary>;
@@ -621,9 +627,21 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean }>;
     listProjectFiles?: () => Promise<Array<{ name: string; relativePath: string }>>;
     onEvent?: (listener: (event: StreamEvent) => void) => () => void;
+    onExternalSelection?: (
+      listener: (event: import("./ExternalSelectionTypes.js").ExternalSelectionEvent) => void
+    ) => () => void;
+    onLocaleChanged?: (
+      listener: (payload: {
+        preference: import("./I18n.js").LocalePreference;
+        resolved: import("./I18n.js").VeloomLocale;
+      }) => void
+    ) => () => void;
     context: () => Promise<{
       theme: "dark" | "light";
+      locale?: import("./I18n.js").VeloomLocale;
       enabled: boolean;
+      platform?: string;
+      importExternalSelection?: boolean;
       executions?: import("./LoomLite.js").LiteView["executions"];
       models?: import("./LoomLite.js").LiteView["models"];
       pendingPermissions?: PermissionRequestPayload[];

@@ -171,6 +171,7 @@ export interface MainRuntime {
   tray: Tray | null;
   refreshTray?: () => void;
   toggleLoomiPopup?: () => void;
+  clearLoomiExternalSelection?: () => void;
   openLoomiTarget?: (target?: {
     cardId?: string;
     workId?: string;

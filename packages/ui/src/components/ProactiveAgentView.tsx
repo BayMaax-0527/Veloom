@@ -15,6 +15,7 @@ import { computeQuoteVersionDigest, quoteAttachmentTitle } from "@veloom/shared/
 import { FileDown, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
@@ -41,11 +42,11 @@ function formatLocalYmd(ts: number): string {
   return `${y}-${m}-${day}`;
 }
 
-const EMPTY_STARTERS = [
-  "整理今天工作区的重点进展",
-  "每天早上 9:00 给我简报",
-  "帮我盯着待回复的事项",
-  "盘点目前未完成的待办",
+const EMPTY_STARTER_KEYS = [
+  "loomi.empty.starter1",
+  "loomi.empty.starter2",
+  "loomi.empty.starter3",
+  "loomi.empty.starter4",
 ] as const;
 
 export interface LoomiProps {
@@ -482,6 +483,7 @@ function FirstHint() {
 }
 
 export function ProactiveAgentView(props: LoomiProps) {
+  const { locale, t: translate } = useT();
   const { agent, snapshot, running, onRun, onRefresh, onSettings, loomiAppearance, loadError } = props;
   const client = useVeloomClient();
   const { view } = agent;
@@ -711,35 +713,48 @@ export function ProactiveAgentView(props: LoomiProps) {
               disabled={changing || busy}
               onClick={() => (enabled ? onSettings("sources") : void update())}
             >
-              {enabled ? "选择读取范围" : `启用 ${loomiName}`}
+              {enabled
+                ? locale === "en-US"
+                  ? "Choose authorized sources"
+                  : "选择读取范围"
+                : locale === "en-US"
+                  ? `Enable ${loomiName}`
+                  : `启用 ${loomiName}`}
             </Button>
           )}
           {snapshot && enabled && ready && !busy && (
             <Button variant="secondary" size="sm" disabled={changing} onClick={() => void update()}>
               <RefreshCw size={13} />
-              立即整理现有来源
+              {locale === "en-US" ? "Organize authorized sources now" : "立即整理现有来源"}
             </Button>
           )}
           {snapshot && enabled && !busy && (
-            <div className={styles.starters} role="group" aria-label="快捷指令示例">
-              {EMPTY_STARTERS.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className={styles.starter}
-                  onClick={() => {
-                    agent.setMode("chat");
-                    agent.edit(agent.chatKey, {
-                      text: prompt,
-                      domain: agent.read(agent.chatKey).domain ?? props.defaultDomain,
-                    });
-                    requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
-                  }}
-                >
-                  <Sparkles size={12} />
-                  <span>{prompt}</span>
-                </button>
-              ))}
+            <div
+              className={styles.starters}
+              role="group"
+              aria-label={locale === "en-US" ? "Quick prompt examples" : "快捷指令示例"}
+            >
+              {EMPTY_STARTER_KEYS.map((starterKey) => {
+                const prompt = translate(starterKey);
+                return (
+                  <button
+                    key={starterKey}
+                    type="button"
+                    className={styles.starter}
+                    onClick={() => {
+                      agent.setMode("chat");
+                      agent.edit(agent.chatKey, {
+                        text: prompt,
+                        domain: agent.read(agent.chatKey).domain ?? props.defaultDomain,
+                      });
+                      requestAnimationFrame(() => document.getElementById("agent-input")?.focus());
+                    }}
+                  >
+                    <Sparkles size={12} />
+                    <span>{prompt}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

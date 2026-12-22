@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
 import {
   normalizeLoomiAppearance,
   type AppPreferences,
@@ -7,6 +8,7 @@ import {
 } from "../../../shared/src/Types.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { DEFAULT_PREFERENCES } from "./AppTypes.js";
+import { syncDocumentLocale } from "./UseLocale.js";
 
 export function useAppPreferences(params: { onTogglePalette: () => void; onToggleSettings: () => void }) {
   const { onTogglePalette, onToggleSettings } = params;
@@ -57,6 +59,26 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
       // ignore storage errors
     }
   }, [theme, themePreference, veloom]);
+
+  useEffect(() => {
+    const resolved = resolveLocalePreference(
+      preferences.locale,
+      typeof navigator !== "undefined" ? navigator.language : "zh-CN"
+    );
+    setActiveLocale(resolved);
+    syncDocumentLocale(resolved);
+  }, [preferences.locale]);
+
+  useEffect(() => {
+    return veloom.settings.onLocaleChanged?.((payload) => {
+      if (!payload) return;
+      setActiveLocale(payload.resolved);
+      syncDocumentLocale(payload.resolved);
+      setPreferences((prev) =>
+        prev.locale === payload.preference ? prev : { ...prev, locale: payload.preference }
+      );
+    });
+  }, [veloom]);
 
   useEffect(() => {
     document.documentElement.style.setProperty(

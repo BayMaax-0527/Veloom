@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { LiteView } from "@veloom/shared/LoomLite";
 import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
@@ -40,9 +41,15 @@ import {
   type LoomiComposerMenuItem,
 } from "./LoomiComposerMenu.js";
 import { useLoomiModel } from "./LoomiModelChoice.js";
+import {
+  buildExternalSelectionChatAttachment,
+  buildExternalSelectionRecordText,
+  buildExternalSelectionTodoTitle,
+} from "./ExternalSelectionCard.js";
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { WebSearchControl } from "./WebSearchControl.js";
 import { useWebSearchState } from "../app/UseWebSearchState.js";
+import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
 
 type Drafts = ReturnType<typeof useLoomiDrafts> &
   Pick<AgentController, "setError" | "pending"> &
@@ -68,6 +75,8 @@ type ComposerProps = Pick<
   onSpeechActiveChange?: (active: boolean) => void;
   cancelSpeechRef?: MutableRefObject<(() => void) | null>;
   onPickingFilesChange?: (picking: boolean) => void;
+  externalSelection?: ExternalSelectionSnapshot | null;
+  onConsumeExternalSelection?: () => void;
 };
 
 export function attachFiles(
@@ -140,7 +149,10 @@ export function LoomiComposer({
   onSpeechActiveChange,
   cancelSpeechRef,
   onPickingFilesChange,
+  externalSelection = null,
+  onConsumeExternalSelection,
 }: ComposerProps) {
+  const { t } = useT();
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const { brief, card, work } = agent;
   const client = useVeloomClient();
@@ -313,7 +325,8 @@ export function LoomiComposer({
     const expanded = expandPromptTemplate(template, {
       trailingText,
       projectName: project?.name ?? null,
-      explicitSelection: extractExplicitSelectionFromAttachments(attachments),
+      explicitSelection:
+        extractExplicitSelectionFromAttachments(attachments) ?? externalSelection?.text ?? null,
     });
     templateUndoRef.current = {
       scopeKey: key,
@@ -358,7 +371,7 @@ export function LoomiComposer({
       }
     });
   }
-  const blocked = busy || !(input.trim() || attachments.length);
+  const blocked = busy || !(input.trim() || attachments.length || externalSelection);
   const hasLeading = enabled || (!chat && Boolean(agent.create));
   const lastSignal = useRef(0);
   useLayoutEffect(() => {
@@ -489,10 +502,13 @@ export function LoomiComposer({
     try {
       agent.setError("");
       if (record) {
+        const recordText = externalSelection
+          ? buildExternalSelectionRecordText(input, externalSelection)
+          : input.trim();
         const result = await quickInbox.submit({
           projectId: project?.id,
           domainScope: domain,
-          text: input.trim(),
+          text: recordText,
           images: images.map(({ name, mimeType, dataBase64 }) => ({ fileName: name, mimeType, dataBase64 })),
           files: paths.map((path) => ({ path, copyToProject: !!project && copies[path] === project.id })),
         });
@@ -505,11 +521,12 @@ export function LoomiComposer({
         );
       } else if (todo) {
         if (input.trim().length > 500) return agent.setError("一条待办最多 500 字。");
-        const title =
-          input.trim() ||
-          (paths.length === 1
-            ? "处理文件 " + paths[0].split(/[\\/]/).at(-1)
-            : "处理 " + paths.length + " 份文件");
+        const title = externalSelection
+          ? buildExternalSelectionTodoTitle(input, externalSelection)
+          : input.trim() ||
+            (paths.length === 1
+              ? "处理文件 " + paths[0].split(/[\\/]/).at(-1)
+              : "处理 " + paths.length + " 份文件");
         if (!(await agent.create?.(title, domain, paths))) return;
         agent.setFilter?.("owner_todo");
       } else {
@@ -521,14 +538,19 @@ export function LoomiComposer({
         setSubmittingChatKey(key);
         const scope = loomiScope(key, domain);
         const items = references(scope);
-        const prompt = input.trim() || "请查看这些材料，概括主要内容。";
+        const prompt =
+          input.trim() ||
+          (externalSelection ? "请查看带入的选区内容，概括主要信息。" : "请查看这些材料，概括主要内容。");
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
         const webSearchPayload = webSearch.consumeWebSearchForTurn();
+        const sendAttachments = externalSelection
+          ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
+          : attachments;
         const ok = await agent.run({
           op: "chat",
           requestId: crypto.randomUUID(),
           text,
-          ...(attachments.length ? { attachments } : {}),
+          ...(sendAttachments.length ? { attachments: sendAttachments } : {}),
           ...(project ? { projectId: project.id } : {}),
           ...(agent.product ? { productId: agent.product.id, productRevision: agent.product.revision } : {}),
           ...model.choice,
@@ -547,6 +569,7 @@ export function LoomiComposer({
         model.reset();
         if (brief) agent.setBrief?.((old) => (old === brief ? undefined : old));
       }
+      if (externalSelection) onConsumeExternalSelection?.();
       agent.finish(key, draft);
       setSubmittingChatKey(null);
       if (!chat && enabled) agent.setMode("chat");
@@ -560,19 +583,19 @@ export function LoomiComposer({
     }
   }
   const placeholder = record
-    ? "记在本机，可粘贴截图或拖入文件…"
+    ? t("loomi.composer.recordPlaceholder")
     : todo
-      ? "记下要做的事，或拖入文件…"
+      ? t("loomi.composer.todoPlaceholder")
       : chat && attachments.length > 0
-        ? "想让我怎样处理这些材料？"
+        ? t("loomi.composer.attachPlaceholder")
         : brief
-          ? "按编号一起安排…"
+          ? t("loomi.composer.briefPlaceholder")
           : focused
-            ? "继续问这件事…"
+            ? t("loomi.composer.focusPlaceholder")
             : unavailable && !models?.length
-              ? "搜索本机记忆…"
-              : `给 ${loomiName} 发消息或直接语音吩咐…`;
-  const scope = domain === "personal" ? "个人" : "工作";
+              ? t("loomi.composer.searchPlaceholder")
+              : t("loomi.composer.defaultPlaceholder", { loomiName });
+  const scope = domain === "personal" ? t("common.personal") : t("common.work");
   return (
     <footer className={styles.wrap}>
       <SpeechInlineOverlays speech={speech} compact />

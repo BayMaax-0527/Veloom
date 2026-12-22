@@ -1,11 +1,18 @@
 import * as Switch from "@radix-ui/react-switch";
-import { ChevronRight, Monitor, Moon, Sparkles, Sun } from "lucide-react";
+import {
+  resolveLocalePreference,
+  setActiveLocale,
+  type LocalePreference,
+  type VeloomLocale,
+} from "@veloom/shared/I18n.js";
+import { ChevronRight, Globe, Monitor, Moon, Sparkles, Sun } from "lucide-react";
 import {
   getLoomiDisplayName,
   type AppPreferences,
   type AppPreferencesPatch,
   type ThemePreference,
 } from "../../../shared/src/Types.js";
+import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel } from "./LoomiShortcut.js";
 
 interface SettingsGeneralSectionProps {
@@ -16,7 +23,19 @@ interface SettingsGeneralSectionProps {
   onReopenOnboarding?: () => void;
 }
 
-function buildShortcutCheatsheet(loomiName: string, loomiShortcutLabel: string) {
+function buildShortcutCheatsheet(loomiName: string, loomiShortcutLabel: string, locale: VeloomLocale) {
+  if (locale === "en-US") {
+    return [
+      { label: "Global search & commands", keys: "⌘K" },
+      { label: "Full-text project file search", keys: "⌘⇧F" },
+      { label: "New chat", keys: "⌘N" },
+      { label: "Toggle right workbench", keys: "⌘\\" },
+      { label: `${loomiName} quick popup`, keys: loomiShortcutLabel },
+      { label: "Find in chat / timeline", keys: "⌘F" },
+      { label: "Open Settings", keys: "⌘," },
+      { label: "Switch primary navigation", keys: "⌘1~5" },
+    ];
+  }
   return [
     { label: "全局搜索与命令", keys: "⌘K" },
     { label: "项目文件全文搜索", keys: "⌘⇧F" },
@@ -36,29 +55,83 @@ export function SettingsGeneralSection({
   onUpdatePreferences,
   onReopenOnboarding,
 }: SettingsGeneralSectionProps) {
+  const { locale, t } = useT();
   const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
-  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel);
-  const shortcutSummary = preferences.globalShortcut
-    ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 ${loomiName}`
-    : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
+  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, locale);
+  const shortcutSummary =
+    locale === "en-US"
+      ? preferences.globalShortcut
+        ? `⌘K Search · ⌘N New Chat · ${loomiShortcutLabel} ${loomiName}`
+        : "⌘K Search · ⌘N New Chat · ⌘, Settings"
+      : preferences.globalShortcut
+        ? `⌘K 搜索 · ⌘N 新对话 · ${loomiShortcutLabel} 呼出 ${loomiName}`
+        : "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置";
+  const localePreference: LocalePreference = preferences.locale ?? "system";
+
+  function handleChangeLocale(next: LocalePreference) {
+    const resolved = resolveLocalePreference(
+      next,
+      typeof navigator !== "undefined" ? navigator.language : "zh-CN"
+    );
+    setActiveLocale(resolved);
+    syncDocumentLocale(resolved);
+    void onUpdatePreferences({ locale: next });
+  }
 
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>常规</h2>
+        <h2>{t("settings.section.general")}</h2>
       </header>
 
       <section className="vl-settings-section">
         <header>
-          <h3>外观与排版</h3>
+          <h3>{t("settings.general.appearanceGroup")}</h3>
         </header>
         <div className="vl-settings-list">
+          <div className="vl-settings-row" data-setting-id="general-locale">
+            <div>
+              <div className="vl-setting-label">{t("locale.label")}</div>
+              <p>{t("locale.description")}</p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label={t("locale.label")}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localePreference === "system"}
+                className="vl-segmented-tab"
+                onClick={() => handleChangeLocale("system")}
+              >
+                <Globe size={13} />
+                <span>{t("locale.system")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localePreference === "zh-CN"}
+                className="vl-segmented-tab"
+                onClick={() => handleChangeLocale("zh-CN")}
+              >
+                <span>{t("locale.zhCN")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={localePreference === "en-US"}
+                className="vl-segmented-tab"
+                onClick={() => handleChangeLocale("en-US")}
+              >
+                <span>{t("locale.enUS")}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">界面外观</div>
+              <div className="vl-setting-label">{t("settings.general.themeLabel")}</div>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="界面外观">
+            <div className="vl-segmented" role="tablist" aria-label={t("settings.general.themeLabel")}>
               <button
                 type="button"
                 role="tab"
@@ -67,7 +140,7 @@ export function SettingsGeneralSection({
                 onClick={() => onChangeThemePreference("light")}
               >
                 <Sun size={13} />
-                <span>浅色</span>
+                <span>{t("common.light")}</span>
               </button>
               <button
                 type="button"
@@ -77,7 +150,7 @@ export function SettingsGeneralSection({
                 onClick={() => onChangeThemePreference("dark")}
               >
                 <Moon size={13} />
-                <span>深色</span>
+                <span>{t("common.dark")}</span>
               </button>
               <button
                 type="button"
@@ -87,17 +160,17 @@ export function SettingsGeneralSection({
                 onClick={() => onChangeThemePreference("system")}
               >
                 <Monitor size={13} />
-                <span>跟随系统</span>
+                <span>{t("common.system")}</span>
               </button>
             </div>
           </div>
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">正文字号</div>
-              <p>对话正文、输入框与 Markdown 阅读</p>
+              <div className="vl-setting-label">{t("settings.general.contentFont")}</div>
+              <p>{t("settings.general.contentFontDesc")}</p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="正文字号">
+            <div className="vl-segmented" role="tablist" aria-label={t("settings.general.contentFont")}>
               {[13, 14, 15, 16].map((sz) => (
                 <button
                   key={sz}
@@ -115,10 +188,10 @@ export function SettingsGeneralSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">代码字号</div>
-              <p>代码块、终端与源码编辑器</p>
+              <div className="vl-setting-label">{t("settings.general.codeFont")}</div>
+              <p>{t("settings.general.codeFontDesc")}</p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="代码字号">
+            <div className="vl-segmented" role="tablist" aria-label={t("settings.general.codeFont")}>
               {[11, 12, 13, 14].map((sz) => (
                 <button
                   key={sz}
@@ -138,19 +211,19 @@ export function SettingsGeneralSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>窗口与交互</h3>
+          <h3>{t("settings.general.windowGroup")}</h3>
         </header>
         <div className="vl-settings-list">
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">关闭主窗口时</div>
+              <div className="vl-setting-label">{t("settings.general.closeBehavior")}</div>
               <p>
                 {preferences.closeBehavior === "tray"
-                  ? "最小化到菜单栏后，定时任务和进行中的更新可继续运行"
-                  : `关闭主窗口时直接退出 Veloom（${loomiName} 独立后台可在「${loomiName}」页单独控制）`}
+                  ? t("settings.general.closeTrayDesc")
+                  : t("settings.general.closeQuitDesc", { loomiName })}
               </p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="窗口关闭行为">
+            <div className="vl-segmented" role="tablist" aria-label={t("settings.general.closeBehavior")}>
               <button
                 type="button"
                 role="tab"
@@ -158,7 +231,7 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ closeBehavior: "tray" })}
               >
-                <span>托盘常驻</span>
+                <span>{t("settings.general.closeTray")}</span>
               </button>
               <button
                 type="button"
@@ -167,19 +240,19 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ closeBehavior: "quit" })}
               >
-                <span>直接退出</span>
+                <span>{t("settings.general.closeQuit")}</span>
               </button>
             </div>
           </div>
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">开机自动启动</div>
-              <p>登录系统后在后台静默就绪，确保定时任务与提醒按时触发</p>
+              <div className="vl-setting-label">{t("settings.general.openAtLogin")}</div>
+              <p>{t("settings.general.openAtLoginDesc")}</p>
             </div>
             <Switch.Root
               className="switch-root"
-              aria-label="开机自动启动"
+              aria-label={t("settings.general.openAtLogin")}
               checked={preferences.openAtLogin}
               onCheckedChange={(checked) => void onUpdatePreferences({ openAtLogin: checked })}
             >
@@ -189,10 +262,14 @@ export function SettingsGeneralSection({
 
           <div className="vl-settings-row">
             <div>
-              <div className="vl-setting-label">发送消息快捷键</div>
-              <p>{preferences.enterKeyMode === "cmd_enter" ? "Enter 换行" : "Shift + Enter 换行"}</p>
+              <div className="vl-setting-label">{t("settings.general.enterKey")}</div>
+              <p>
+                {preferences.enterKeyMode === "cmd_enter"
+                  ? t("settings.general.enterModeCmd")
+                  : t("settings.general.enterModeEnter")}
+              </p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label="发送快捷键">
+            <div className="vl-segmented" role="tablist" aria-label={t("settings.general.enterKey")}>
               <button
                 type="button"
                 role="tab"
@@ -218,16 +295,18 @@ export function SettingsGeneralSection({
 
       <section className="vl-settings-section">
         <header>
-          <h3>快捷键与上手</h3>
+          <h3>{t("settings.general.shortcutsGroup")}</h3>
         </header>
         <div className="vl-settings-list">
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">
-                <span className="vl-setting-label">全部键盘快捷键</span>
+                <span className="vl-setting-label">{t("settings.general.allShortcuts")}</span>
                 <span className="vl-disclosure-summary-sub">{shortcutSummary}</span>
               </div>
-              <span className="pill-tag">{shortcutCheatsheet.length} 项</span>
+              <span className="pill-tag">
+                {t("settings.general.shortcutsCount", { count: shortcutCheatsheet.length })}
+              </span>
               <ChevronRight size={14} />
             </summary>
             <div className="vl-shortcut-grid">
@@ -243,12 +322,12 @@ export function SettingsGeneralSection({
           {onReopenOnboarding && (
             <div className="vl-settings-row">
               <div>
-                <div className="vl-setting-label">欢迎引导向导</div>
-                <p>重新体验引擎接入、工作区偏好与 {loomiName} 形象挑选</p>
+                <div className="vl-setting-label">{t("settings.general.onboardingTitle")}</div>
+                <p>{t("settings.general.onboardingDesc", { loomiName })}</p>
               </div>
               <button type="button" className="vl-modal-pill-btn" onClick={onReopenOnboarding}>
                 <Sparkles size={13} />
-                <span>打开引导</span>
+                <span>{t("settings.general.reopenOnboarding")}</span>
               </button>
             </div>
           )}
