@@ -48,6 +48,7 @@ export class ActionDelivery extends DesktopDelivery {
       confirm?: ConfirmDelivery;
       confirmBatch?: ConfirmDeliveryBatch;
       trash?: (path: string) => Promise<void>;
+      calendarRunner?: import("./CoreCalendarWriteMac.js").MacJxaRunner;
     } = {}
   ) {
     const now = options.now ?? Date.now;
@@ -68,17 +69,22 @@ export class ActionDelivery extends DesktopDelivery {
         return actionMaterial(db, scope.auth, item, now());
       };
       let digest: string | undefined;
+      let attachmentSizes: number[] | undefined;
       if (command.op === "authorize" || command.op === "review") {
         const m = material(command.item);
         if (m.attachments?.length) {
           check(scope && (command.op === "review" || m.seal === command.seal), "附件清单或版本已变化");
           const files = await reviewedFiles(scope, m);
           digest = attachmentOutput(m.output, files);
+          attachmentSizes = files.map((f) => f.bytes.byteLength);
           scope = await access();
           check(material(command.item).seal === m.seal, "审阅期间材料或权限已变化");
         }
       }
       const result = journal.handle(command, material, digest);
+      if (command.op === "review" && result.material && attachmentSizes) {
+        result.material = { ...result.material, attachmentSizes };
+      }
       if (result.applied && result.receipt) {
         const { id, proposal, revision } = result.receipt.item;
         try {
@@ -99,6 +105,7 @@ export class ActionDelivery extends DesktopDelivery {
       {
         now,
         trash: options.trash,
+        calendarRunner: options.calendarRunner,
         parseItem: (item) => selection.safeParse(item),
         confirmBatch:
           options.confirmBatch ??

@@ -378,7 +378,6 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
   check(
     h.get("message-id") === expectedId &&
       validThread &&
-      (Boolean(!thread && allowStandalone) || !h.has("cc")) &&
       !h.has("bcc") &&
       !h.has("reply-to") &&
       !h.has("sender") &&
@@ -393,13 +392,16 @@ function readOutput(source: string, expectedId: string, allowStandalone = false)
     "已发送邮件的正文不完整"
   );
   const fromAddr = singleAddress(h.get("from"), !thread);
+  const ccAddrs = h.has("cc") ? addressList(h.get("cc"), true) : [];
   if (thread) {
     const toAddr = singleAddress(h.get("to"), false);
-    return attachmentOutput(mailOutput(fromAddr, toAddr, parsed.subject, thread, text), files);
+    return attachmentOutput(
+      mailOutput(fromAddr, toAddr, parsed.subject, thread, text, ccAddrs.length ? ccAddrs : undefined),
+      files
+    );
   }
   const toAddrs = addressList(h.get("to"), true);
   check(toAddrs.length > 0, "已发送邮件缺少有效收件人");
-  const ccAddrs = h.has("cc") ? addressList(h.get("cc"), true) : [];
   return attachmentOutput(hash("mail-standalone", fromAddr, toAddrs, ccAddrs, parsed.subject, text), files);
 }
 
@@ -545,10 +547,20 @@ export async function submitReply(
   files: MailAttachment[] = []
 ): Promise<Outcome> {
   check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
+  const ccList = [...new Set((m.mail.cc ?? m.cc ?? []).map((s) => s.trim()).filter(Boolean))];
+  check(
+    ccList.length <= 10 &&
+      ccList.every(mailbox) &&
+      ccList.every(
+        (addr) => addr.toLowerCase() !== m.from.toLowerCase() && addr.toLowerCase() !== m.target.toLowerCase()
+      ),
+    "抄送邮箱地址无效或重复"
+  );
   const id = msgId(ticket, m.from);
   const generated = buildRfc822Mail({
     from: m.from,
     to: m.target,
+    cc: ccList.length ? ccList.join(", ") : undefined,
     subject: m.subject,
     body: m.body,
     inReplyTo: m.mail.message,
@@ -608,7 +620,9 @@ export async function submitReply(
       await smtp.expect(encode(cred.secret), 235);
     }
     await smtp.expect("MAIL FROM:<" + m.from + ">", 250);
-    await smtp.expect("RCPT TO:<" + m.target + ">", 250);
+    for (const rcpt of [m.target, ...ccList]) {
+      await smtp.expect("RCPT TO:<" + rcpt + ">", 250);
+    }
     await smtp.expect("DATA", 354);
     await permit();
     signal.throwIfAborted();

@@ -20,6 +20,7 @@ import {
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
 import { MarkdownEditor } from "./LazyMarkdownEditor.js";
+import { MailAttachmentPicker, MailCcEditor } from "./MailDraftExtras.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
 
@@ -152,11 +153,18 @@ export function ProductEditDialog({
           ? edit.product.intent.after
           : "";
   const initialSubject = draft?.subject ?? "";
+  const initialCc = draft?.cc ?? [];
+  const initialAttachmentRefs = draft?.attachmentRefs ?? [];
+  const isEmailDraft = draft?.channel === "email";
   const [text, setText] = useState(initial);
   const [subject, setSubject] = useState(initialSubject);
+  const [cc, setCc] = useState<string[]>(initialCc);
+  const [attachmentRefs, setAttachmentRefs] = useState<string[]>(initialAttachmentRefs);
   const [saving, setSaving] = useState(false);
   const title = draft ? "编辑回信" : "content" in edit.product ? "编辑文档" : "编辑修订内容";
-  const dirty = text !== initial || (!!draft && subject !== initialSubject);
+  const ccDirty = isEmailDraft && JSON.stringify(cc) !== JSON.stringify(initialCc);
+  const attDirty = isEmailDraft && JSON.stringify(attachmentRefs) !== JSON.stringify(initialAttachmentRefs);
+  const dirty = text !== initial || (!!draft && subject !== initialSubject) || ccDirty || attDirty;
   const canSave =
     dirty &&
     (draft
@@ -164,6 +172,7 @@ export function ProductEditDialog({
       : "content" in edit.product
         ? Boolean(text.trim())
         : true);
+  const draftDomain = agent.card?.domain ?? agent.focusedDomain ?? "work";
   async function save() {
     if (saving || !canSave) return false;
     setSaving(true);
@@ -174,6 +183,8 @@ export function ProductEditDialog({
       revision: edit.product.revision,
       bodyText: text,
       subject: draft ? subject : undefined,
+      ...(ccDirty ? { cc } : {}),
+      ...(attDirty ? { attachmentRefs } : {}),
     });
     setSaving(false);
     if (saved) close();
@@ -198,6 +209,22 @@ export function ProductEditDialog({
                 主题
                 <Input id="agent-subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
               </label>
+            )}
+            {isEmailDraft && (
+              <>
+                <MailCcEditor
+                  value={cc}
+                  primaryRecipient={draft.recipient}
+                  disabled={saving}
+                  onChange={setCc}
+                />
+                <MailAttachmentPicker
+                  domain={draftDomain}
+                  selectedIds={attachmentRefs}
+                  disabled={saving}
+                  onChange={setAttachmentRefs}
+                />
+              </>
             )}
             <div className={styles.editor}>
               <MarkdownEditor

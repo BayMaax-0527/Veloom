@@ -33,6 +33,8 @@ export interface LiteReplyDraft {
   subject: string;
   channel: "email" | "plugin";
   recipient?: string;
+  /** Explicitly user-added Cc email addresses only (legacy drafts omit / empty; Bcc forbidden). */
+  cc?: string[];
   attachmentRefs?: string[];
   edited?: boolean;
   dependencies?: LiteCitation[];
@@ -86,6 +88,8 @@ export interface LiteEventProposal {
   attendees?: string[];
   /** Explicitly user-selected valid attendee emails only (never inferred from names). */
   attendeeEmails?: string[];
+  /** Authorized writable macOS calendar feed ID when prepared for direct EventKit write (B2-04). */
+  targetCalendarId?: string;
   sourceLabel?: string;
   conflict?: {
     title: string;
@@ -308,4 +312,13 @@ export type LiteRequest =
   | { op: "dismiss"; cardId: string }
   | { op: "correct"; factId: string; text: string; validFrom?: number }
   | { op: "undo"; factId: string }
-  | { op: "edit"; cardId: string; productId: string; revision: number; bodyText: string; subject?: string };
+  | {
+      op: "edit";
+      cardId: string;
+      productId: string;
+      revision: number;
+      bodyText: string;
+      subject?: string;
+      cc?: string[];
+      attachmentRefs?: string[];
+    };

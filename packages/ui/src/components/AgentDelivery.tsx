@@ -285,6 +285,7 @@ export function AgentDelivery({
               ? view.kind !== "draft" ||
                 view.body !== p.bodyText ||
                 view.subject !== p.subject ||
+                (p.cc?.length ?? 0) !== (view.cc?.length ?? 0) ||
                 (p.attachmentRefs?.length ?? 0) !== (view.attachmentNames?.length ?? 0) ||
                 (!p.sourceRef &&
                   (view.attachmentNames?.length ?? 0) !== (view.attachmentVersions?.length ?? 0)) ||

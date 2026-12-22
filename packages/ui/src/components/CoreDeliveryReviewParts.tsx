@@ -1,4 +1,14 @@
-import { AlertTriangle, CircleCheck, Clock3, FilePenLine, Mail, Search, Send, Undo2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Calendar,
+  CircleCheck,
+  Clock3,
+  FilePenLine,
+  Mail,
+  Search,
+  Send,
+  Undo2,
+} from "lucide-react";
 import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   DeliveryIssue,
@@ -11,6 +21,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { previewIdentity } from "./CorePreviewAccess.js";
 import { DisclosureNotice } from "./CoreRedaction.js";
 import { CoreDeliveryImpact } from "./CoreDeliveryImpact.js";
+import { formatAttachmentSize } from "./MailDraftExtras.js";
 
 export const deliveryLimit = 8;
 export type Timing = Omit<DeliveryIssue, "reviewId">;
@@ -196,7 +207,10 @@ export async function recheckReviews(
       view.title !== old.title ||
       view.kind !== old.kind ||
       view.risk !== old.risk ||
-      view.pendingSubject !== old.pendingSubject
+      view.pendingSubject !== old.pendingSubject ||
+      JSON.stringify(view.cc ?? []) !== JSON.stringify(old.cc ?? []) ||
+      JSON.stringify(view.attachmentNames ?? []) !== JSON.stringify(old.attachmentNames ?? []) ||
+      JSON.stringify(view.attachmentVersions ?? []) !== JSON.stringify(old.attachmentVersions ?? [])
     )
       continue;
     const expiresAt = new Date(Math.min(Date.parse(view.expiresAt), Date.parse(old.expiresAt))).toISOString();
@@ -278,64 +292,176 @@ export async function requestDelivery(
 
 export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; fallbackRisk?: string }) {
   const { view, proposal } = entry;
-  const outbound = view.kind === "draft";
+  const isCalendarWrite = view.channel === "calendar_write" && Boolean(view.calendarMeta);
+  const outbound = view.kind === "draft" && !isCalendarWrite;
   const pluginChannel = isPluginChannelView(view);
   const risk = view.risk || proposal.risk || fallbackRisk;
-  const split = outbound ? -1 : view.body.indexOf("\n+ ");
+  const split = outbound || isCalendarWrite ? -1 : view.body.indexOf("\n+ ");
   return (
     <article className="lc-delivery-content">
       <div className="lc-delivery-title">
-        {pluginChannel ? <Send size={16} /> : outbound ? <Mail size={16} /> : <FilePenLine size={16} />}
+        {isCalendarWrite ? (
+          <Calendar size={16} />
+        ) : pluginChannel ? (
+          <Send size={16} />
+        ) : outbound ? (
+          <Mail size={16} />
+        ) : (
+          <FilePenLine size={16} />
+        )}
         <b>{view.title}</b>
-        <small>{proposal.edited ? "本人已修改" : "AI 起草"}</small>
+        <small>
+          {isCalendarWrite
+            ? "写入 macOS 日历"
+            : view.pluginActionLabel
+              ? `${view.pluginActionLabel} · ${proposal.edited ? "本人已修改" : "AI 起草"}`
+              : proposal.edited
+                ? "本人已修改"
+                : "AI 起草"}
+        </small>
       </div>
       <DisclosureNotice
         body={view.body}
         risk={risk}
-        file={!outbound}
+        file={!outbound && !isCalendarWrite}
         recipient={outbound ? view.target : undefined}
       />
       <dl className="lc-delivery-addresses">
-        <dt>{pluginChannel ? "接收对象" : outbound ? "收件人" : "原文件"}</dt>
-        <dd>
-          <bdi dir="ltr">
-            <strong>{view.target}</strong>
-          </bdi>
-        </dd>
-        <dt>{pluginChannel ? "发送通道" : outbound ? "发件人" : "工作区"}</dt>
-        <dd>
-          <bdi dir="ltr">{view.from}</bdi>
-        </dd>
-        {!!view.attachmentNames?.length && (
+        {isCalendarWrite && view.calendarMeta ? (
           <>
-            <dt>附件</dt>
+            <dt>日历账号</dt>
             <dd>
-              {view.attachmentNames.map((name, index) => (
-                <div key={index}>
-                  <bdi>{name}</bdi>
-                  {view.attachmentVersions?.[index] && (
-                    <small title={view.attachmentVersions[index]}>
-                      {" "}
-                      · SHA-256 {view.attachmentVersions[index].slice(0, 12)}
-                    </small>
-                  )}
-                </div>
-              ))}
+              <bdi>{view.calendarMeta.account}</bdi>
             </dd>
-          </>
-        )}
-        {outbound && (
-          <>
-            <dt>{pluginChannel ? "关联事项" : "主题"}</dt>
+            <dt>目标日历</dt>
+            <dd>
+              <strong>
+                <bdi>{view.calendarMeta.calendarTitle}</bdi>
+              </strong>
+            </dd>
+            <dt>日程标题</dt>
             <dd>
               <bdi>{view.subject}</bdi>
             </dd>
-            {view.thread && (
+            <dt>起止时间</dt>
+            <dd>
+              <bdi dir="ltr">
+                {time(view.calendarMeta.startIso)} – {time(view.calendarMeta.endIso)}
+                {view.calendarMeta.timezone ? ` (${view.calendarMeta.timezone})` : ""}
+                {view.calendarMeta.allDay ? " · 全天" : ""}
+              </bdi>
+            </dd>
+            {view.calendarMeta.location && (
               <>
-                <dt>原线程</dt>
-                <dd className="lc-delivery-thread">
-                  <bdi dir="ltr">{view.thread}</bdi>
+                <dt>地点</dt>
+                <dd>
+                  <bdi>{view.calendarMeta.location}</bdi>
                 </dd>
+              </>
+            )}
+            {view.calendarMeta.duplicateRisk && (
+              <>
+                <dt>冲突提示</dt>
+                <dd>{view.calendarMeta.duplicateRisk}</dd>
+              </>
+            )}
+            {view.calendarMeta.syncNote && (
+              <>
+                <dt>写入说明</dt>
+                <dd>{view.calendarMeta.syncNote}</dd>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <dt>{pluginChannel ? "接收对象" : outbound ? "收件人" : "原文件"}</dt>
+            <dd>
+              <bdi dir="ltr">
+                <strong>{view.target}</strong>
+              </bdi>
+            </dd>
+            <dt>{pluginChannel ? "发送通道" : outbound ? "发件人" : "工作区"}</dt>
+            <dd>
+              <bdi dir="ltr">{view.from}</bdi>
+            </dd>
+            {!!view.cc?.length && (
+              <>
+                <dt>抄送 (Cc)</dt>
+                <dd>
+                  <bdi dir="ltr">{view.cc.join(", ")}</bdi>
+                </dd>
+              </>
+            )}
+            {!!view.attachmentNames?.length && (
+              <>
+                <dt>附件</dt>
+                <dd>
+                  {view.attachmentNames.map((name, index) => (
+                    <div key={index}>
+                      <bdi>{name}</bdi>
+                      {typeof view.attachmentSizes?.[index] === "number" && (
+                        <small> · {formatAttachmentSize(view.attachmentSizes[index])}</small>
+                      )}
+                      {view.attachmentVersions?.[index] && (
+                        <small title={view.attachmentVersions[index]}>
+                          {" "}
+                          · SHA-256 {view.attachmentVersions[index].slice(0, 12)}
+                        </small>
+                      )}
+                    </div>
+                  ))}
+                  {typeof view.attachmentLimitBytes === "number" && (
+                    <small>单封核验上限 {formatAttachmentSize(view.attachmentLimitBytes)}</small>
+                  )}
+                </dd>
+              </>
+            )}
+            {view.pluginTaskMeta && (
+              <>
+                <dt>任务标题</dt>
+                <dd>
+                  <bdi>{view.pluginTaskMeta.title}</bdi>
+                </dd>
+                {view.pluginTaskMeta.assignee && (
+                  <>
+                    <dt>负责人</dt>
+                    <dd>
+                      <bdi>{view.pluginTaskMeta.assignee}</bdi>
+                    </dd>
+                  </>
+                )}
+                {view.pluginTaskMeta.dueAt && (
+                  <>
+                    <dt>截止时间</dt>
+                    <dd>
+                      <bdi dir="ltr">{view.pluginTaskMeta.dueAt}</bdi>
+                    </dd>
+                  </>
+                )}
+                {view.pluginTaskMeta.listName && (
+                  <>
+                    <dt>任务清单</dt>
+                    <dd>
+                      <bdi>{view.pluginTaskMeta.listName}</bdi>
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
+            {outbound && (
+              <>
+                <dt>{pluginChannel ? "关联事项" : "主题"}</dt>
+                <dd>
+                  <bdi>{view.subject}</bdi>
+                </dd>
+                {view.thread && (
+                  <>
+                    <dt>原线程</dt>
+                    <dd className="lc-delivery-thread">
+                      <bdi dir="ltr">{view.thread}</bdi>
+                    </dd>
+                  </>
+                )}
               </>
             )}
           </>
@@ -344,7 +470,15 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
       <div
         className="lc-delivery-copy"
         role="group"
-        aria-label={pluginChannel ? "通道发送内容" : outbound ? "回复正文" : "文件修改对比"}
+        aria-label={
+          isCalendarWrite
+            ? "日程详情"
+            : pluginChannel
+              ? view.pluginActionLabel || "通道发送内容"
+              : outbound
+                ? "回复正文"
+                : "文件修改对比"
+        }
       >
         {split < 0 ? (
           view.body

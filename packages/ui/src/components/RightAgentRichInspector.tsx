@@ -5,12 +5,30 @@ import type {
   LiteEventProposal,
   LiteTableView,
 } from "@veloom/shared/LoomLite";
+import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import { Button } from "../primitives/Button.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
+import { useVeloomClient } from "../services/VeloomClient.js";
+import {
+  requestDelivery,
+  ReviewContent,
+  statuses as deliveryStatuses,
+  type ReviewMaterial,
+} from "./CoreDeliveryReviewParts.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { LoomiFilePreview } from "./LoomiFilePreview.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -202,10 +220,69 @@ export function EventInspector({
   originals: LiteCitation[];
   stale: boolean;
 }) {
+  const core = useVeloomClient().loom2.core;
   const [preferSuggested, setPreferSuggested] = useState(false);
   const [exportingIcs, setExportingIcs] = useState(false);
   const [includeAttendeeEmails, setIncludeAttendeeEmails] = useState(false);
+  const [calBusy, setCalBusy] = useState(false);
+  const [calReview, setCalReview] = useState<ReviewMaterial | null>(null);
+  const [calReceipt, setCalReceipt] = useState<DeliveryReceipt | null>(null);
+  const [calError, setCalError] = useState("");
+  const canWriteMacCalendar = Boolean(
+    event.targetCalendarId && card && !stale && (card.state === "open" || card.state === "prepared")
+  );
   const suggested = event.conflict?.suggestedSlot;
+
+  async function reviewCalendarWrite() {
+    if (!card || !event.targetCalendarId || calBusy) return;
+    setCalBusy(true);
+    setCalError("");
+    try {
+      const view = await core.deliveryReview({
+        id: card.id,
+        proposal: event.id,
+        revision: event.revision ?? 1,
+      });
+      setCalReview({
+        view,
+        proposal: {
+          id: event.id,
+          kind: "draft",
+          state: "preview",
+          targetRef: event.targetCalendarId,
+          refs: [event.targetCalendarId],
+          title: view.title,
+          target: view.target,
+          risk: view.risk,
+          body: view.body,
+          edited: false,
+        },
+      });
+    } catch (e) {
+      setCalError(formatIpcError(e, "暂无法审阅系统日历写入，请先在「视野」核实日历权限或改用 .ics 导出。"));
+    } finally {
+      setCalBusy(false);
+    }
+  }
+
+  async function issueCalendarWrite() {
+    if (!calReview || calBusy) return;
+    setCalBusy(true);
+    setCalError("");
+    try {
+      const result = await requestDelivery(core, [calReview], null, Date.now());
+      if (result.errors.length) {
+        setCalError(result.errors.join("\n"));
+      } else if (result.receipts[0]) {
+        setCalReceipt(result.receipts[0]);
+        setCalReview(null);
+      }
+    } catch (e) {
+      setCalError(formatIpcError(e, "写入系统日历失败，请检查回执，切勿重复写入。"));
+    } finally {
+      setCalBusy(false);
+    }
+  }
   const rescheduleDraftText = suggested
     ? `关于「${event.title}」：原时段（${clockFmt.format(event.startAt)}–${clockFmt.format(event.endAt)}）与「${event.conflict?.title ?? "已有日程"}」重叠，建议改期至 ${formatEventSpan(suggested.startAt, suggested.endAt)}，方便确认吗？`
     : "";
@@ -240,6 +317,9 @@ export function EventInspector({
                     </span>
                   ) : (
                     <span className={cardStyles.tag}>忙闲待核实</span>
+                  )}
+                  {canWriteMacCalendar && (
+                    <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>支持写入 macOS 日历</span>
                   )}
                   {event.sourceLabel && <span className={cardStyles.tag}>{event.sourceLabel}</span>}
                 </div>
@@ -311,6 +391,17 @@ export function EventInspector({
                   导出 .ics 时附带已核实参会邮箱（{event.attendeeEmails.length} 个）
                 </label>
               )}
+              {calReceipt && (
+                <div className={common.receipt} role="status">
+                  <strong>{deliveryStatuses[calReceipt.status]}</strong>
+                  {calReceipt.detail && <div>{calReceipt.detail}</div>}
+                </div>
+              )}
+              {calError && !calReview && (
+                <p role="alert" className={common.warning}>
+                  {calError}
+                </p>
+              )}
             </div>
 
             <div className={cardStyles.foot}>
@@ -330,6 +421,18 @@ export function EventInspector({
                     <Download size={13} />
                     {exportingIcs ? "导出中…" : "导出 .ics"}
                   </Button>
+                  {canWriteMacCalendar && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={calBusy}
+                      disabled={calBusy || calReceipt?.status === "verified"}
+                      onClick={() => void reviewCalendarWrite()}
+                    >
+                      <Calendar size={13} />
+                      写入系统日历
+                    </Button>
+                  )}
                 </div>
                 {suggested && (
                   <div className={insp.footGroup}>
@@ -345,6 +448,37 @@ export function EventInspector({
               </div>
             </div>
           </article>
+          {calReview && (
+            <Dialog
+              open
+              onOpenChange={(open) => {
+                if (!open && !calBusy) setCalReview(null);
+              }}
+            >
+              <DialogContent className="lc" size="lg">
+                <DialogHeader showClose={!calBusy}>
+                  <DialogTitle>审阅写入 macOS 日历</DialogTitle>
+                  <DialogDescription>仅写入已绑定的个人日历，不向他人发送参会邀请。</DialogDescription>
+                </DialogHeader>
+                <DialogBody>
+                  <ReviewContent entry={calReview} />
+                  {calError && (
+                    <p role="alert" className={common.warning}>
+                      {calError}
+                    </p>
+                  )}
+                </DialogBody>
+                <DialogFooter>
+                  <Button disabled={calBusy} onClick={() => setCalReview(null)}>
+                    取消
+                  </Button>
+                  <Button variant="primary" loading={calBusy} onClick={() => void issueCalendarWrite()}>
+                    确认写入…
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
 
           {preferSuggested && suggested && (
             <article

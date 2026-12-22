@@ -143,6 +143,7 @@ export interface VeloomInvokeContractMap {
   "veloom:core:saveQuote": FnContract<VeloomApi["loom2"]["core"]["saveQuote"]>;
   "veloom:core:previewBriefExport": FnContract<VeloomApi["loom2"]["core"]["previewBriefExport"]>;
   "veloom:core:exportBrief": FnContract<VeloomApi["loom2"]["core"]["exportBrief"]>;
+  "veloom:core:listAttachableFiles": FnContract<NonNullable<VeloomApi["loom2"]["listAttachableFiles"]>>;
 }
 
 export type VeloomTypedInvokeChannel = keyof VeloomInvokeContractMap;

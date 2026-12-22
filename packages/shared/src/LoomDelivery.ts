@@ -21,12 +21,57 @@ export interface DeliveryBatchResult {
 }
 
 export type DeliveryChannelKind =
-  "mail_reply" | "mail_standalone" | "plugin_cli" | "plugin_mcp" | "file_patch";
+  "mail_reply" | "mail_standalone" | "plugin_cli" | "plugin_mcp" | "file_patch" | "calendar_write";
+
+export interface DeliveryPluginTaskMeta {
+  title: string;
+  assignee?: string;
+  dueAt?: string;
+  listName?: string;
+}
+
+export interface DeliveryCalendarMeta {
+  account: string;
+  calendarTitle: string;
+  startIso: string;
+  endIso: string;
+  allDay?: boolean;
+  timezone?: string;
+  location?: string;
+  duplicateRisk?: string;
+  syncNote?: string;
+}
+
+export const MAIL_ATTACHMENT_MAX_FILES = 4;
+export const MAIL_ATTACHMENT_MAX_BYTES = 512 * 1024;
+export const MAIL_CC_MAX_COUNT = 10;
+
+export interface AttachableWorkspaceFile {
+  originalId: string;
+  name: string;
+  locator: string;
+  bytes: number;
+  version: string;
+  projectName: string;
+  domain: "work" | "personal";
+}
 
 export interface DeliveryReview {
   attachmentNames?: string[];
   /** Host-verified source revisions in the same order as attachmentNames. */
   attachmentVersions?: string[];
+  /** Host-verified byte lengths in the same order as attachmentNames. */
+  attachmentSizes?: number[];
+  /** Effective verified attachment limit in bytes for this transport (e.g. 524288 = 512 KiB). */
+  attachmentLimitBytes?: number;
+  /** Explicitly user-added Cc recipients (never Bcc). */
+  cc?: string[];
+  /** Human-readable plugin action label (e.g. "发送群消息" / "创建飞书任务"). */
+  pluginActionLabel?: string;
+  /** Structured metadata for task creation confirmations. */
+  pluginTaskMeta?: DeliveryPluginTaskMeta;
+  /** Structured metadata for macOS EventKit calendar write confirmations. */
+  calendarMeta?: DeliveryCalendarMeta;
   pendingSubject?: string;
   channel?: DeliveryChannelKind;
   reviewId: string;

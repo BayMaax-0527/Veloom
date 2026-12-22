@@ -23,7 +23,9 @@ const nativeBinding = "node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm
 const CANVAS_NATIVE_BINDING_RE = /^node_modules\/@napi-rs\/canvas-[a-z0-9-]+\/skia\.[a-z0-9-]+\.node$/;
 
 export const MACOS_CALENDAR_USAGE_DESCRIPTION =
-  "在你选择并授权系统日历后，脉络只读查询所选日历，用于整理日程和提示时间冲突。";
+  "在你选择并授权系统日历后，脉络用于读取所选日历忙闲与日程，并仅在你逐项确认签发后将本人日程写入指定可写日历（不发送邀请）。";
+export const MACOS_CALENDAR_WRITE_USAGE_DESCRIPTION =
+  "仅在你逐项确认并签发后，将本人日程写入你指定的 macOS 可写日历，不会自动发送参会邀请。";
 export const MACOS_MICROPHONE_USAGE_DESCRIPTION =
   "在你主动点击语音输入按钮后，Veloom 使用麦克风录制当前语音并转写为输入框草稿。";
 
@@ -47,6 +49,7 @@ export function macosBundlePlistProps(input: MacosBundlePlistInput): Record<stri
     CFBundleShortVersionString: shortVersion,
     CFBundleVersion: shortVersion,
     NSCalendarsFullAccessUsageDescription: MACOS_CALENDAR_USAGE_DESCRIPTION,
+    NSCalendarsWriteOnlyAccessUsageDescription: MACOS_CALENDAR_WRITE_USAGE_DESCRIPTION,
     NSCalendarsUsageDescription: MACOS_CALENDAR_USAGE_DESCRIPTION,
     NSMicrophoneUsageDescription: MACOS_MICROPHONE_USAGE_DESCRIPTION,
   };

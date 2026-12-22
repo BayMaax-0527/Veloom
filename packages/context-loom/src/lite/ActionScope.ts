@@ -74,9 +74,8 @@ export function standaloneSnapshot(
 }
 
 function targetOf(p: Product) {
-  return "fileRef" in p
-    ? hash("patch", p.fileRef, p.optionId, p.dependencies)
-    : hash("draft", p.sourceRef, p.channel, p.recipient, p.attachmentRefs, p.dependencies);
+  if ("fileRef" in p) return hash("patch", p.fileRef, p.optionId, p.dependencies);
+  return hash("draft", p.sourceRef, p.channel, p.recipient);
 }
 
 export function turnAuthority(db: DatabaseSync, auth: Authorization, card: Row, product: Product) {
@@ -109,29 +108,54 @@ export function turnAuthority(db: DatabaseSync, auth: Authorization, card: Row, 
   const initial = [...(snapshot.filePlans ?? []), ...(snapshot.replyDrafts ?? [])].filter(
     (p) => p.id === product.id
   );
+  const uneditedDraftMismatch =
+    !("fileRef" in product) &&
+    !product.edited &&
+    "channel" in initial[0] &&
+    hash(initial[0].attachmentRefs, initial[0].dependencies, initial[0].cc) !==
+      hash(product.attachmentRefs, product.dependencies, product.cc);
   check(
     initial.length === 1 &&
       initial[0].revision <= product.revision &&
       targetOf(initial[0]) === targetOf(product) &&
+      !uneditedDraftMismatch &&
       (initial[0].revision !== product.revision || hash(initial[0]) === hash(product)),
     unavailable
   );
   // The reviewed version binds both ends of the conversation. Editing another
   // product on this card does not consume or invalidate this product's review.
-  const proof = hash(scope, turns, targetOf(product));
+  const proof = hash(
+    scope,
+    turns,
+    targetOf(product),
+    "fileRef" in product ? undefined : { cc: product.cc ?? [], attachmentRefs: product.attachmentRefs ?? [] }
+  );
   const citations: LiteCitation[] = [turns.inputs, turns.sources, card.citations_json].flatMap((s) =>
     JSON.parse(String(s))
   );
   const known = new Set(citations.map((c) => c.originalId).filter(Boolean));
-  const selected =
-    "fileRef" in product
-      ? [product.fileRef]
-      : [...(product.sourceRef ? [product.sourceRef] : []), ...(product.attachmentRefs ?? [])];
-  check(
-    selected.every((id) => known.has(id)),
-    "本轮未引用该原件或附件，请重新核对。"
-  );
-  if ("fileRef" in product || product.sourceRef !== "") return { proof, citations };
+  if ("fileRef" in product) {
+    check(known.has(product.fileRef), "本轮未引用该原件或附件，请重新核对。");
+    return { proof, citations };
+  }
+  if (product.sourceRef) {
+    check(known.has(product.sourceRef), "本轮未引用该原件或附件，请重新核对。");
+  }
+  for (const attId of product.attachmentRefs ?? []) {
+    if (known.has(attId)) continue;
+    // User-edited drafts may attach host-verified active workspace files from authorized projects.
+    const verifiedWorkspace =
+      product.edited &&
+      Boolean(
+        db
+          .prepare(
+            "SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.original_id=? AND o.domain=? AND o.active=1 AND o.domain=s.domain AND s.category='workspace' AND s.collection_state='active' AND s.access_tier='full'"
+          )
+          .get(attId, domain)
+      );
+    check(verifiedWorkspace, "本轮未引用该原件或附件，请重新核对。");
+  }
+  if (product.sourceRef !== "") return { proof, citations };
 
   const sender = requireItem(standaloneSender(auth, domain), senderChanged);
   check(scope.mailbox === mailboxIdentity(sender), senderChanged);

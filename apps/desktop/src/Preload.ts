@@ -509,6 +509,8 @@ const api: VeloomApi = {
       }),
       createdRule: null,
     }),
+    listAttachableFiles: (domain?: "work" | "personal") =>
+      ipcRenderer.invoke("veloom:core:listAttachableFiles", domain),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {
       const wrapped = (_event: Electron.IpcRendererEvent, payload: { projectId: string; reason: string }) =>
         listener(payload);

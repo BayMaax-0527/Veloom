@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { check, key, requireItem } from "../core/Contracts.js";
+import { mailbox, safeLine } from "../core/DeliveryPrimitives.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
 import {
   computeQuoteVersionDigest,
@@ -273,6 +274,41 @@ export async function actOnCard(
       check(draft.revision === r.revision && r.bodyText.trim(), "回信已变化或内容为空");
       draft.bodyText = r.bodyText;
       draft.subject = r.subject ?? draft.subject;
+      if (r.cc !== undefined) {
+        check(draft.channel === "email", "仅邮件草稿支持抄送（Cc）");
+        const seenCc = new Set<string>();
+        const cleanCc: string[] = [];
+        for (const rawAddr of r.cc) {
+          const addr = rawAddr.trim();
+          check(safeLine(addr) && mailbox(addr), `抄送邮箱格式无效：${addr}`);
+          const lower = addr.toLowerCase();
+          if (seenCc.has(lower)) continue;
+          seenCc.add(lower);
+          cleanCc.push(addr);
+        }
+        check(cleanCc.length <= 10, "抄送人数最多 10 人");
+        draft.cc = cleanCc.length ? cleanCc : undefined;
+      }
+      if (r.attachmentRefs !== undefined) {
+        check(draft.channel === "email", "仅邮件草稿支持附带空间文件");
+        const uniqueRefs = [...new Set(r.attachmentRefs)];
+        check(uniqueRefs.length <= 4, "最多附带 4 个空间文件");
+        for (const refId of uniqueRefs) {
+          const ok = db
+            .prepare(
+              "SELECT 1 FROM originals o JOIN sources_cursor s USING(source_id) WHERE o.original_id=? AND o.domain=? AND o.active=1 AND o.domain=s.domain AND s.category='workspace' AND s.collection_state='active' AND s.access_tier='full'"
+            )
+            .get(refId, c.domain);
+          check(ok, "所选附件不属于当前已授权空间文件或版本已失效");
+        }
+        const prevAtt = new Set(draft.attachmentRefs ?? []);
+        draft.attachmentRefs = uniqueRefs;
+        const keptDeps = (draft.dependencies ?? []).filter((d) => !prevAtt.has(d.originalId));
+        for (const refId of uniqueRefs) {
+          if (!keptDeps.some((d) => d.originalId === refId)) keptDeps.push({ originalId: refId });
+        }
+        draft.dependencies = keptDeps;
+      }
       draft.edited = true;
       draft.revision++;
     } else {

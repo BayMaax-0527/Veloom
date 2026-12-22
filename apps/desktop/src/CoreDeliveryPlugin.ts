@@ -207,10 +207,16 @@ export async function submitCliPluginDispatch(
     const data = payload(parsed);
     let receiptId: string;
     if (spec.receiptPath?.trim()) {
-      const receiptVal =
-        pathValue(data, spec.receiptPath) ??
-        pathValue(parsed, spec.receiptPath) ??
-        field(data, spec.receiptPath);
+      let receiptVal: unknown;
+      for (const candidate of spec.receiptPath.split("|")) {
+        const trimmed = candidate.trim();
+        if (!trimmed) continue;
+        receiptVal = pathValue(data, trimmed) ?? pathValue(parsed, trimmed);
+        if (receiptVal !== undefined && receiptVal !== null && String(receiptVal).trim()) break;
+      }
+      if (receiptVal === undefined || receiptVal === null || !String(receiptVal).trim()) {
+        receiptVal = field(data, spec.receiptPath) || field(parsed, spec.receiptPath);
+      }
       receiptId = receiptVal !== undefined && receiptVal !== null ? String(receiptVal).trim() : "";
       ensure(receiptId.length > 0 && !SHELL_CONTROL_CHARS.test(receiptId), "插件未返回声明的外发回执字段");
     } else {

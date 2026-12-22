@@ -512,6 +512,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     loom2: makeNamespaceProxy<VeloomApi["loom2"]>(
       {
         core: coreBridge,
+        listAttachableFiles: async () => [],
         onUpdated: () => () => {},
         onProgress: () => () => {},
         onTrayNavigate: () => () => {},

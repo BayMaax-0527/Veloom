@@ -2,7 +2,7 @@
   "id": "veloom.connector.calendar",
   "name": "日历",
   "version": "1.0.0",
-  "description": "只读接入 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历。脉络默认不采集。核实并勾选日历后，可只在本机比对忙闲，或将详情交给所选模型整理。",
+  "description": "接入 HTTPS 订阅、本地 .ics 文件或已授权的 macOS 日历，全平台支持导出 .ics。脉络默认不采集。核实并勾选日历后，可选择只在本机比对忙闲，或将详情交给所选模型整理。仅在 macOS 可写日历上经单独原生确认签发后，才创建本人日程（不自动发送参会邀请）。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {

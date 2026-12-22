@@ -12,7 +12,7 @@ import type {
   LoomDeliveryBridge,
 } from "@veloom/shared/LoomDelivery.js";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
-import type { MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
+import type { CalendarFeedConfig, MailAccountConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { McpReadServer } from "../../../packages/config-store/src/StoreMcp.js";
 import type { PluginManifest } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
@@ -37,6 +37,12 @@ import {
   type DeliveryMaterial,
   type WindowSpec,
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
+import {
+  calendarWriteRoute,
+  submitMacCalendarWrite,
+  verifyMacCalendarResult,
+  type MacJxaRunner,
+} from "./CoreCalendarWriteMac.js";
 import { mailBinding } from "./CoreMail.js";
 import {
   fileRoute,
@@ -79,6 +85,7 @@ type Runtime = {
   };
   configStore: {
     listMailAccountsWithSecrets(): Promise<MailAccountConfig[]>;
+    listCalendarFeeds?(): Promise<CalendarFeedConfig[]>;
     listPlugins?(): Promise<PluginManifest[]>;
     listMcpServers?(): Promise<import("@veloom/shared/PluginMarketplaceTypes.js").McpServerConfig[]>;
     listSkills?(projectPath?: string): Promise<SkillInfo[]>;
@@ -101,6 +108,7 @@ type Options = {
   trash?: Trash;
   written?: (path: string) => void;
   confirmBatch?: ConfirmDeliveryBatch;
+  calendarRunner?: MacJxaRunner;
   parseItem?: (item: DeliverySelection) => ReturnType<typeof deliverySelection.safeParse>;
 };
 
@@ -375,6 +383,25 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         target: m.target,
       };
     }
+    if (m.calendarWrite) {
+      const feeds = (await this.rt.configStore.listCalendarFeeds?.()) ?? [];
+      const feed = requireItem(
+        feeds.find(
+          (f) =>
+            f.id === m.calendarWrite!.feedId &&
+            f.enabled &&
+            Boolean(access.options.selection.calendarIds?.includes(f.id))
+        ),
+        "目标系统日历未启用或未授权"
+      );
+      return {
+        kind: "calendar-write" as const,
+        route: calendarWriteRoute(feed, binding, Boolean(this.options.calendarRunner)),
+        feed,
+        binding,
+        target: feed.name || m.target,
+      };
+    }
     const account = await this.resolveMailAccount(accounts, access, binding, signal);
     if (m.standaloneMail) {
       if (m.item.id.startsWith("mandate:"))
@@ -434,22 +461,30 @@ export class DesktopDelivery implements LoomDeliveryBridge {
 
   private display(m: ActionMaterial, target: string, reviewId: string, expiresAt: string): DeliveryReview {
     const { item, kind, title, from, subject, thread, body, risk } = m;
-    const specialChannel = m.pluginDispatch
-      ? m.pluginDispatch.kind === "cli"
-        ? ("plugin_cli" as const)
-        : ("plugin_mcp" as const)
-      : m.standaloneMail
-        ? ("mail_standalone" as const)
-        : m.kind === "patch"
-          ? ("file_patch" as const)
-          : ("mail_reply" as const);
+    const specialChannel = m.calendarWrite
+      ? ("calendar_write" as const)
+      : m.pluginDispatch
+        ? m.pluginDispatch.kind === "cli"
+          ? ("plugin_cli" as const)
+          : ("plugin_mcp" as const)
+        : m.standaloneMail
+          ? ("mail_standalone" as const)
+          : m.kind === "patch"
+            ? ("file_patch" as const)
+            : ("mail_reply" as const);
     return {
       ...(m.attachments?.length
         ? {
             attachmentNames: m.attachments.map((a) => a.locator),
             attachmentVersions: m.attachments.map((a) => a.version),
+            ...(m.attachmentSizes?.length ? { attachmentSizes: [...m.attachmentSizes] } : {}),
+            attachmentLimitBytes: 512 * 1024,
           }
         : {}),
+      ...(m.cc?.length ? { cc: [...m.cc] } : {}),
+      ...(m.pluginActionLabel ? { pluginActionLabel: m.pluginActionLabel } : {}),
+      ...(m.pluginTaskMeta ? { pluginTaskMeta: { ...m.pluginTaskMeta } } : {}),
+      ...(m.calendarMeta ? { calendarMeta: { ...m.calendarMeta } } : {}),
       ...(m.pendingSubject ? { pendingSubject: m.pendingSubject } : {}),
       channel: specialChannel,
       item: { ...item },
@@ -635,7 +670,20 @@ export class DesktopDelivery implements LoomDeliveryBridge {
     const b = selected(access, v.source);
     let result: string;
     try {
-      if (v.kind === "draft") {
+      if (v.calendar) {
+        const feeds = (await this.rt.configStore.listCalendarFeeds?.()) ?? [];
+        const feed = requireItem(
+          feeds.find((f) => f.id === b.account && f.enabled),
+          "目标系统日历未启用"
+        );
+        result = await verifyMacCalendarResult({
+          feed,
+          binding: b,
+          verification: v,
+          signal,
+          runner: this.options.calendarRunner,
+        });
+      } else if (v.kind === "draft") {
         const account = await this.resolveMailAccount(
           await this.rt.configStore.listMailAccountsWithSecrets(),
           access,
@@ -717,7 +765,7 @@ export class DesktopDelivery implements LoomDeliveryBridge {
       check(grant.nonce === nonce && !submitted, noGrant);
       submitted = true;
     };
-    let out: Outcome;
+    let out: Outcome & { calendarEventId?: string };
     try {
       const files = m.attachments?.length ? await reviewedFiles(await this.scope(signal, m.grant), m) : [];
       if (target.kind === "draft" || target.kind === "standalone-mail") {
@@ -731,7 +779,18 @@ export class DesktopDelivery implements LoomDeliveryBridge {
         );
       }
       signal.throwIfAborted();
-      if (target.kind === "draft") {
+      if (target.kind === "calendar-write") {
+        out = await submitMacCalendarWrite({
+          feed: target.feed,
+          binding: target.binding,
+          target: m.calendarWrite!,
+          ticket,
+          expectedOutput: m.output,
+          permit,
+          signal,
+          runner: this.options.calendarRunner,
+        });
+      } else if (target.kind === "draft") {
         out = await submitReply(target.account, target.binding, m, ticket, permit, signal, files);
       } else if (target.kind === "standalone-mail") {
         out = await submitStandaloneMail(

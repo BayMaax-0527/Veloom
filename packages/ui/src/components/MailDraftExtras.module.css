@@ -1,0 +1,145 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--vl-radius-md);
+    border: 1px solid var(--vl-border);
+    background: var(--vl-subtle);
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--vl-text-xs);
+    font-weight: 600;
+    color: var(--vl-text);
+  }
+
+  .meter {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  .meterOver {
+    color: var(--vl-danger);
+    font-weight: 600;
+  }
+
+  .inputRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .chipList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: var(--vl-radius-sm);
+    border: 1px solid var(--vl-border);
+    background: var(--vl-surface);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-text);
+  }
+
+  .chipRemove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--vl-muted);
+    cursor: pointer;
+  }
+
+  .chipRemove:hover:not(:disabled) {
+    color: var(--vl-danger);
+  }
+
+  .hint {
+    margin: 0;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    line-height: 1.45;
+  }
+
+  .error {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-danger);
+    line-height: 1.45;
+  }
+
+  .fileList {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 168px;
+    overflow-y: auto;
+  }
+
+  .fileRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--vl-radius-sm);
+    border: 1px solid var(--vl-border);
+    background: var(--vl-surface);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-text);
+    cursor: pointer;
+  }
+
+  .fileRowMain {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .fileText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .fileName {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fileMeta {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
