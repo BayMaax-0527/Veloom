@@ -28,9 +28,13 @@ export function useWebSearchState(
     [scopeKey]
   );
 
-  const consumeForTurn = useCallback((): WebSearchTurnRequest | undefined => {
+  const peekForTurn = useCallback((): WebSearchTurnRequest | undefined => {
     if (!request.enabled) return undefined;
-    const payload: WebSearchTurnRequest = { ...request };
+    return { ...request };
+  }, [request]);
+
+  const commitTurn = useCallback(() => {
+    if (!request.enabled) return;
     if (request.approvalMode !== "session") {
       setRequest((prev) => ({
         ...prev,
@@ -38,12 +42,20 @@ export function useWebSearchState(
         confirmedLocalOnlyPublicQuery: false,
       }));
     }
+  }, [request.enabled, request.approvalMode, setRequest]);
+
+  const consumeForTurn = useCallback((): WebSearchTurnRequest | undefined => {
+    const payload = peekForTurn();
+    if (!payload) return undefined;
+    commitTurn();
     return payload;
-  }, [request, setRequest]);
+  }, [peekForTurn, commitTurn]);
 
   return {
     webSearchRequest: request,
     setWebSearchRequest: setRequest,
+    peekWebSearchForTurn: peekForTurn,
+    commitWebSearchTurn: commitTurn,
     consumeWebSearchForTurn: consumeForTurn,
   };
 }

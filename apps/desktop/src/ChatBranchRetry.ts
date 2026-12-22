@@ -21,8 +21,10 @@ import { ownsLoomFrame } from "./CoreLoomIpc.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { type MainRuntime, sendEvent } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { hasLocalOnlyTurnMaterial } from "./WebSearchTurnRuntime.js";
 
 const inFlightModelRetries = new Map<string, Promise<ModelRetryExecuteResult>>();
+const inFlightInPlaceSessions = new Set<string>();
 
 function isLocalApiEndpoint(baseUrl?: string | null): boolean {
   const raw = baseUrl?.trim();
@@ -238,17 +240,8 @@ export async function previewModelSwitchRetry(
     imageAttachmentCount += atts.filter((a) => a.kind === "image").length;
   }
 
-  let hasLocalOnlyMaterial = false;
-  try {
-    const overview = await rt.loomCore?.overview?.();
-    hasLocalOnlyMaterial = Boolean(
-      overview?.options?.sources?.some(
-        (s) => s.category === "workspace" && s.account === session.projectId && s.localOnly
-      )
-    );
-  } catch {
-    hasLocalOnlyMaterial = false;
-  }
+  const prefixAttachments = prefix.flatMap((msg) => msg.attachments ?? []);
+  const hasLocalOnlyMaterial = await hasLocalOnlyTurnMaterial(rt, session.projectId, prefixAttachments);
 
   const apiProfiles = await rt.configStore.listApiProfiles().catch(() => []);
   const targetMeta = await resolveProviderMeta(rt, req.target.providerId, req.target.modelId, apiProfiles);
@@ -344,6 +337,12 @@ export async function executeModelSwitchRetry(
   ].join("|");
   if (inFlightModelRetries.has(dedupeKey)) {
     return { ok: true, deduplicated: true };
+  }
+  if (req.mode === "in_place") {
+    if (inFlightInPlaceSessions.has(req.sessionId)) {
+      return { ok: false, error: "当前会话已有正在进行的重答请求，请等待完成后再试。" };
+    }
+    inFlightInPlaceSessions.add(req.sessionId);
   }
 
   const runPromise = (async (): Promise<ModelRetryExecuteResult> => {
@@ -474,6 +473,9 @@ export async function executeModelSwitchRetry(
     };
   })().finally(() => {
     inFlightModelRetries.delete(dedupeKey);
+    if (req.mode === "in_place") {
+      inFlightInPlaceSessions.delete(req.sessionId);
+    }
   });
 
   inFlightModelRetries.set(dedupeKey, runPromise);

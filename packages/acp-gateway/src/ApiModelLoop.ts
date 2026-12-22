@@ -220,6 +220,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (
         activeNativeSearch?.enabled &&
         !activeNativeSearch.forceDisable &&
+        round === 0 &&
         dispatched === 0 &&
         !nativeSearchFallbackAttempted &&
         isNativeSearchCapabilityIncompatibilityError(error)
@@ -231,7 +232,13 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           modelId: model,
           toolNames: (roundTools ?? []).map((t) => t.name),
         });
+        const wildcardKey = buildNativeSearchCapabilityKey({
+          protocol,
+          baseUrl: profile.baseUrl,
+          modelId: model,
+        });
         recordNativeSearchIncompatibility(capKey, reason);
+        recordNativeSearchIncompatibility(wildcardKey, reason);
         nativeSearchFallbackAttempted = true;
         activeNativeSearch = { ...activeNativeSearch, enabled: false };
         if (activeNativeSearch.allowFallback && activeNativeSearch.onCapabilityFallback) {
@@ -245,9 +252,9 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
               `原生搜索参数不兼容，已切换至「${rebuilt.fallbackLabel}」并重试一次…`
             );
             callbacks?.onWebGrounding?.({
-              provider: protocol === "gemini" ? "gemini" : "openai",
+              provider: rebuilt.fallbackProvider ?? (protocol === "gemini" ? "gemini" : "openai"),
               serviceLabel: rebuilt.fallbackLabel,
-              channelKind: "host",
+              channelKind: rebuilt.fallbackChannelKind ?? "host",
               citations: [],
               persistAllowed: true,
               searchCount: 0,

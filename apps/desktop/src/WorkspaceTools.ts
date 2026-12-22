@@ -35,7 +35,8 @@ import {
   executeWorkspaceRunCommand,
   walkProjectFiles,
 } from "./WorkspaceToolsCommand.js";
-import { EXTRA_WORKSPACE_TOOLS, executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
+import { executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
+import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
   isRecognizedSearchMcpServer,
   isSearchEngineSerpUrl,
@@ -43,6 +44,7 @@ import {
   type ResolvedWebSearchPlan,
 } from "./WebSearchPolicy.js";
 import {
+  buildMcpSearchGroundingPayload,
   checkSearchOffBypass,
   executeWorkspaceWebSearchTool,
   WEB_SEARCH_TOOL_DEFINITION,
@@ -155,292 +157,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
   }
-  const tools: ApiToolDefinition[] = [
-    {
-      name: "list_project_files",
-      kind: "search",
-      description: "List files in the current local Veloom project workspace (or a subdirectory).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          subdir: { type: "string", description: "Optional relative subdirectory path" },
-        },
-      },
-    },
-    {
-      name: "read_project_file",
-      kind: "read",
-      description:
-        "Read UTF-8 text content of a file inside the current project directory or a user-attached local file (supports optional character offset pagination).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          path: {
-            type: "string",
-            description: "Relative project path or absolute path of a user-attached local file",
-          },
-          offset: {
-            type: "number",
-            description: "Optional 0-based character offset for reading subsequent sections of long files",
-          },
-          maxChars: {
-            type: "number",
-            description: "Choose the range length in characters or omit to read the remainder",
-          },
-        },
-        required: ["path"],
-      },
-    },
-    {
-      name: "write_project_file",
-      kind: "edit",
-      description:
-        "Create or overwrite a UTF-8 text file inside the current project directory (requires user confirmation).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Relative or absolute path inside the project" },
-          content: { type: "string", description: "Full UTF-8 file content to write" },
-        },
-        required: ["path", "content"],
-      },
-    },
-    ...EXTRA_WORKSPACE_TOOLS,
-    {
-      name: "veloom_generate_docx",
-      kind: "edit",
-      description:
-        "Generate a formatted Word (.docx) deliverable inside the current project with cover page, optional table of contents, headings, tables, and callout boxes. Pass either structured `sections` or rich `markdown`.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          path: {
-            type: "string",
-            description: "Output relative path inside the project (e.g. reports/Q2-方案.docx)",
-          },
-          title: { type: "string", description: "Document title" },
-          subtitle: { type: "string", description: "Optional subtitle" },
-          author: { type: "string", description: "Optional author or team name" },
-          includeCover: { type: "boolean", description: "Include a cover header block (default true)" },
-          includeToc: { type: "boolean", description: "Include a table of contents (default false)" },
-          markdown: {
-            type: "string",
-            description: "Markdown body (including ```veloom-chart blocks) to convert into Word sections",
-          },
-          sections: {
-            type: "array",
-            description: "Optional structured sections array (overrides markdown when provided)",
-            items: {
-              type: "object",
-              properties: {
-                heading: { type: "string" },
-                level: { type: "number" },
-                paragraphs: { type: "array", items: { type: "string" } },
-                bullets: { type: "array", items: { type: "string" } },
-                callout: { type: "string" },
-                chart: { type: "object", description: "Optional Airy Modern chart block (2x PNG)" },
-                table: {
-                  type: "object",
-                  properties: {
-                    headers: { type: "array", items: { type: "string" } },
-                    rows: { type: "array", items: { type: "array", items: { type: "string" } } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        required: ["path", "title"],
-      },
-    },
-    {
-      name: "veloom_generate_xlsx",
-      kind: "edit",
-      description:
-        "Generate a multi-sheet Excel (.xlsx) workbook inside the current project with styled headers, freeze panes, auto-filters, and real Excel formulas (cells starting with '=' or { formula }).",
-      inputSchema: {
-        type: "object",
-        properties: {
-          path: {
-            type: "string",
-            description: "Output relative path inside the project (e.g. reports/预算对比.xlsx)",
-          },
-          creator: { type: "string", description: "Optional author name" },
-          sheets: {
-            type: "array",
-            description: "Workbook sheets (at least one)",
-            items: {
-              type: "object",
-              properties: {
-                name: { type: "string", description: "Sheet tab name" },
-                headers: { type: "array", items: { type: "string" } },
-                rows: {
-                  type: "array",
-                  description:
-                    "Use JSON numbers for amounts and quantities, strings for text and exact identifiers such as 001. Never stringify numbers used for calculations.",
-                  items: {
-                    type: "array",
-                    items: {
-                      anyOf: [
-                        { type: "number" },
-                        { type: "string" },
-                        { type: "boolean" },
-                        { type: "null" },
-                        {
-                          type: "object",
-                          properties: {
-                            formula: { type: "string" },
-                            result: { anyOf: [{ type: "number" }, { type: "string" }] },
-                          },
-                          required: ["formula"],
-                        },
-                      ],
-                    },
-                  },
-                },
-                freezeHeader: { type: "boolean" },
-                autoFilter: { type: "boolean" },
-              },
-              required: ["name", "rows"],
-            },
-          },
-        },
-        required: ["path", "sheets"],
-      },
-    },
-    {
-      name: "veloom_generate_pptx",
-      kind: "edit",
-      description:
-        "Generate a 16:9 widescreen PowerPoint (.pptx) presentation deck inside the current project with title, bullets, two_column, table, chart, or summary layouts, 2x Retina charts, and optional speaker notes.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          path: {
-            type: "string",
-            description: "Output relative path inside the project (e.g. slides/周汇报.pptx)",
-          },
-          title: { type: "string", description: "Deck title" },
-          subtitle: { type: "string", description: "Optional deck subtitle" },
-          author: { type: "string", description: "Optional author name" },
-          markdown: {
-            type: "string",
-            description:
-              "Optional Markdown outline (including ```veloom-chart blocks) converted automatically into slides if slides array is omitted",
-          },
-          slides: {
-            type: "array",
-            description: "Structured slides array",
-            items: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                subtitle: { type: "string" },
-                layout: {
-                  type: "string",
-                  enum: ["title", "bullets", "two_column", "table", "chart", "summary"],
-                },
-                bullets: { type: "array", items: { type: "string" } },
-                leftBullets: { type: "array", items: { type: "string" } },
-                rightBullets: { type: "array", items: { type: "string" } },
-                chart: { type: "object", description: "Optional Airy Modern chart block (2x PNG)" },
-                table: {
-                  type: "object",
-                  properties: {
-                    headers: { type: "array", items: { type: "string" } },
-                    rows: { type: "array", items: { type: "array", items: { type: "string" } } },
-                  },
-                },
-                notes: { type: "string" },
-              },
-              required: ["title"],
-            },
-          },
-        },
-        required: ["path", "title"],
-      },
-    },
-    {
-      name: "veloom_run_command",
-      kind: "execute",
-      description:
-        "Run a shell command inside the current project workspace directory (e.g. git, npm, ls, grep, python3). Requires explicit user permission in interactive chats.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          command: {
-            type: "string",
-            description: "Shell command line to execute inside the project directory",
-          },
-          cwd: { type: "string", description: "Optional relative subdirectory inside the project" },
-        },
-        required: ["command"],
-      },
-    },
-    {
-      name: "veloom_get_canvas_selection",
-      kind: "read",
-      description:
-        "Inspect the file, mindmap node, spreadsheet range, or document anchor currently opened by the user in Veloom's right workbench.",
-      inputSchema: { type: "object", properties: {} },
-    },
-    {
-      name: "veloom_propose_edit",
-      kind: "edit",
-      description:
-        "Submit a non-destructive edit draft for the user's open document so the user can review the inline diff and accept or reject.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          targetId: { type: "string", description: "Relative file path or target ID" },
-          filePath: { type: "string", description: "Absolute or relative file path" },
-          originalText: { type: "string", description: "Original text snippet to replace" },
-          replacement: { type: "string", description: "Proposed replacement text" },
-          rationale: { type: "string", description: "Brief explanation of the change" },
-        },
-        required: ["targetId", "replacement"],
-      },
-    },
-    {
-      name: "veloom_propose_mindmap_edit",
-      kind: "edit",
-      description:
-        "Submit structured node/note/link/frame edit operations for the user's open MindMap (.vmap) so the user can selectively review and apply each change.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          filePath: { type: "string", description: "Optional .vmap path (defaults to active canvas)" },
-          rationale: { type: "string", description: "Short summary of the MindMap update" },
-          ops: {
-            type: "array",
-            description: "List of MindMap ops: add_node, update_node, delete_node, add_link, add_frame",
-            items: {
-              type: "object",
-              properties: {
-                op: {
-                  type: "string",
-                  enum: ["add_node", "update_node", "delete_node", "add_link", "add_frame"],
-                },
-                parentId: { type: "string" },
-                nodeId: { type: "string" },
-                id: { type: "string" },
-                label: { type: "string" },
-                note: { type: "string" },
-                url: { type: "string" },
-                filePath: { type: "string" },
-                from: { type: "string" },
-                to: { type: "string" },
-                name: { type: "string" },
-                ids: { type: "array", items: { type: "string" } },
-              },
-              required: ["op"],
-            },
-          },
-        },
-        required: ["ops"],
-      },
-    },
-  ];
+  const tools: ApiToolDefinition[] = [...BASE_WORKSPACE_TOOLS];
 
   tools.push(...mcpTools);
   if (input.skills?.length)
@@ -560,15 +277,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           permit,
           denied,
           proxyActive,
-          fetchImpl: input.mcpFetch,
+          fetchImpl: proxyActive ? input.mcpFetch : undefined,
           lookupImpl: input.webSearch.lookupImpl,
           signal,
           onGrounding: input.webSearch.onGrounding,
         });
       }
       if (mcpBridge.hasTool(name)) {
-        if (activeWebSearchPlan && isSearchMcpToolDeclaration(tool)) {
-          const route = mcpBridge.describeTool(name);
+        const isSearchMcp = Boolean(activeWebSearchPlan && isSearchMcpToolDeclaration(tool));
+        const route = isSearchMcp ? mcpBridge.describeTool(name) : undefined;
+        if (isSearchMcp && activeWebSearchPlan) {
           const allowedMcp = Boolean(
             activeWebSearchPlan.allowed &&
               route &&
@@ -577,14 +295,41 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           if (!allowedMcp || (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid())) {
             return { outputText: "搜索 MCP 未获本轮授权或许可已撤回，已拒绝执行", isError: true };
           }
+          if (!task && activeWebSearchPlan.approvalMode === "per_call") {
+            const label = activeWebSearchPlan.selectedService?.label ?? route!.serverId;
+            const approved = await permit({
+              kind: "search",
+              title: `网页搜索（MCP）· ${label}`,
+              summary: `搜索服务：${label}\n工具：${name}\n参数：${JSON.stringify(args, null, 2)}\n说明：仅发送上述公开查询参数；不会继承项目自动读权限。`,
+              permKey: JSON.stringify(["web_search_mcp", route!.serverId, name, args]),
+              isReadOnly: false,
+              onceOnly: true,
+            });
+            if (!approved) return denied();
+            signal?.throwIfAborted();
+            if (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid()) {
+              return { outputText: "本会话的网页搜索许可已撤回或失效，已停止执行查询", isError: true };
+            }
+          }
         }
-        return await callExternalTool(mcpBridge, name, args, {
+        const mcpResult = await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),
           managedComputerUse,
           workspace,
           authorize: task ? input.confirmExternal : input.authorize,
           signal: connectorSignal,
         });
+        if (isSearchMcp && route && !mcpResult.isError) {
+          input.webSearch?.onGrounding?.(
+            buildMcpSearchGroundingPayload({
+              serverId: route.serverId,
+              serviceLabel: activeWebSearchPlan?.selectedService?.label ?? route.serverId,
+              args,
+              outputText: mcpResult.outputText,
+            })
+          );
+        }
+        return mcpResult;
       }
       const canvasRead = name === "veloom_get_canvas_selection";
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
@@ -842,6 +587,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     tools: ApiToolDefinition[];
     executeTool: typeof executeTool;
     fallbackLabel: string;
+    fallbackProvider: string;
+    fallbackChannelKind: "host" | "mcp";
   } | null> => {
     if (!input.webSearch || !activeWebSearchPlan?.allowed) return null;
     if (fallbackService.kind === "host") {
@@ -856,7 +603,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         exposedTools.push(WEB_SEARCH_TOOL_DEFINITION);
         allowedTools.set(WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_DEFINITION);
       }
-      return { tools: [...exposedTools], executeTool, fallbackLabel: fallbackService.label };
+      return {
+        tools: [...exposedTools],
+        executeTool,
+        fallbackLabel: fallbackService.label,
+        fallbackProvider: fallbackService.providerKey,
+        fallbackChannelKind: "host",
+      };
     }
     if (fallbackService.kind === "mcp" && fallbackService.mcpServerId) {
       const targetServer = allConfiguredMcpServers.find((s) => s.id === fallbackService.mcpServerId);
@@ -873,13 +626,24 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         10_000,
         connectorSignal
       );
+      let addedSearchTool = false;
       for (const tool of conn.tools) {
+        if (!isSearchMcpToolDeclaration(tool)) continue;
+        if (task && !allowsScheduledTool(task, tool.name, true)) continue;
+        addedSearchTool = true;
         if (!allowedTools.has(tool.name)) {
           exposedTools.push(tool);
           allowedTools.set(tool.name, tool);
         }
       }
-      return { tools: [...exposedTools], executeTool, fallbackLabel: fallbackService.label };
+      if (!addedSearchTool) return null;
+      return {
+        tools: [...exposedTools],
+        executeTool,
+        fallbackLabel: fallbackService.label,
+        fallbackProvider: fallbackService.mcpServerId,
+        fallbackChannelKind: "mcp",
+      };
     }
     return null;
   };

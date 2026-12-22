@@ -156,4 +156,21 @@ describe("WebSearchControl & WebCitationsView (B1 UI)", () => {
     expect(onOpenWebUrl).toHaveBeenCalledWith("https://www.google.com/search?q=RFC+9110");
     expect(screen.getByText(/不写入本地数据库/)).toBeTruthy();
   });
+
+  it("renders retentionNotice even when persisted ephemeral grounding has zero citations", () => {
+    render(
+      <WebCitationsView
+        grounding={{
+          provider: "gemini",
+          serviceLabel: "Gemini 原生搜索（Google Search）",
+          channelKind: "native",
+          searchCount: 1,
+          persistAllowed: false,
+          retentionNotice: "遵循 Gemini 服务条款：仅限当前会话展示。",
+          citations: [],
+        }}
+      />
+    );
+    expect(screen.getByText(/仅限当前会话展示/)).toBeTruthy();
+  });
 });

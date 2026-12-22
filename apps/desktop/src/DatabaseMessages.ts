@@ -294,6 +294,7 @@ export function replaceTurnFromRows(
       const backupSession = helpers.cloneBackupSession(sourceSession, backupTitle, current);
       onBackupSessionCreated?.(backupSession);
     }
+    const replacedUserId = current[fromIndex]?.id;
     const discarded = current.slice(fromIndex).map((message) => message.id);
     const remove = db.prepare("DELETE FROM messages WHERE id = ?");
     for (const id of discarded) remove.run(id);
@@ -307,7 +308,15 @@ export function replaceTurnFromRows(
         resetAcp: true,
       });
     }
-    addMessageRow(db, fts, user);
+    const insertedUser = addMessageRow(db, fts, user);
+    if (replacedUserId) {
+      db.prepare(
+        "UPDATE sessions SET branch_origin_message_id = ? WHERE id = ? AND branch_origin_message_id = ?"
+      ).run(insertedUser.id, user.sessionId, replacedUserId);
+      db.prepare(
+        "UPDATE sessions SET parent_message_id = ? WHERE parent_session_id = ? AND parent_message_id = ?"
+      ).run(insertedUser.id, user.sessionId, replacedUserId);
+    }
     const saved = addMessageRow(db, fts, assistant);
     if (acpSessionId) helpers.updateSessionAcpId(user.sessionId, acpSessionId);
     return saved;

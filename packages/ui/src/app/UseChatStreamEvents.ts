@@ -69,7 +69,38 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   } = params;
 
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
+  const liveTurnsRef = useRef<Record<string, LiveTurnState>>({});
   const ephemeralGroundingRef = useRef<Map<string, TimelineBlock[]>>(new Map());
+  const hydrateEphemeralGrounding = useCallback((list: MessageRecord[]): MessageRecord[] => {
+    const overlay = ephemeralGroundingRef.current;
+    if (overlay.size === 0) return list;
+    return list.map((msg) => {
+      const extra = overlay.get(msg.id);
+      if (!extra?.length) return msg;
+      const existing = msg.blocks ?? [];
+      const extraByProvider = new Map<string, TimelineBlock>();
+      for (const blk of extra) {
+        if (blk.type === "web_grounding") extraByProvider.set(blk.grounding.provider, blk);
+      }
+      const replaced = new Set<string>();
+      const merged = existing.map((blk) => {
+        if (blk.type === "web_grounding" && !blk.grounding.persistAllowed) {
+          const replacement = extraByProvider.get(blk.grounding.provider);
+          if (replacement) {
+            replaced.add(blk.grounding.provider);
+            return replacement;
+          }
+        }
+        return blk;
+      });
+      for (const blk of extra) {
+        if (blk.type !== "web_grounding" || !replaced.has(blk.grounding.provider)) {
+          merged.push(blk);
+        }
+      }
+      return { ...msg, blocks: merged };
+    });
+  }, []);
   const [sessionUsages, setSessionUsages] = useState<Record<string, UsageInfo>>({});
   const [pendingPermissionsBySession, setPendingPermissionsBySession] = useState<
     Record<string, PermissionRequestPayload[]>
@@ -180,22 +211,24 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_started") {
+        const startedState: LiveTurnState = {
+          providerId: ev.providerId,
+          startedAt: ev.startedAt,
+          stage: "connecting",
+          stageLabel: "正在连接引擎…",
+          blocks: [],
+        };
+        liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: startedState };
         setLiveTurns((prev) => ({
           ...prev,
-          [ev.sessionId]: {
-            providerId: ev.providerId,
-            startedAt: ev.startedAt,
-            stage: "connecting",
-            stageLabel: "正在连接引擎…",
-            blocks: [],
-          },
+          [ev.sessionId]: startedState,
         }));
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(null);
           const seq = ++messagesFetchSeqRef.current;
           void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
             if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(msgs);
+              setMessages(hydrateEphemeralGrounding(msgs));
             }
           });
         }
@@ -203,6 +236,13 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_stage") {
+        const curRef = liveTurnsRef.current[ev.sessionId];
+        if (curRef) {
+          liveTurnsRef.current = {
+            ...liveTurnsRef.current,
+            [ev.sessionId]: { ...curRef, stage: ev.stage, stageLabel: ev.label },
+          };
+        }
         setLiveTurns((prev) => {
           const cur = prev[ev.sessionId];
           if (!cur) return prev;
@@ -227,6 +267,16 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         ev.type === "compaction_update" ||
         ev.type === "web_grounding"
       ) {
+        const curRef = liveTurnsRef.current[ev.sessionId];
+        if (curRef) {
+          liveTurnsRef.current = {
+            ...liveTurnsRef.current,
+            [ev.sessionId]: {
+              ...curRef,
+              blocks: applyStreamEventToBlocks(curRef.blocks, ev),
+            },
+          };
+        }
         setLiveTurns((prev) => {
           const cur = prev[ev.sessionId];
           if (!cur) return prev;
@@ -300,14 +350,28 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_completed") {
-        setLiveTurns((prev) => {
-          const live = prev[ev.sessionId];
-          if (!live) return prev;
-          const ephemeral = live.blocks.filter(
+        const liveRef = liveTurnsRef.current[ev.sessionId];
+        if (liveRef) {
+          const ephemeral = liveRef.blocks.filter(
             (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
           );
           if (ephemeral.length > 0 && ev.message?.id) {
             ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
+          }
+          const nextRef = { ...liveTurnsRef.current };
+          delete nextRef[ev.sessionId];
+          liveTurnsRef.current = nextRef;
+        }
+        setLiveTurns((prev) => {
+          const live = prev[ev.sessionId];
+          if (!live) return prev;
+          if (!liveRef && ev.message?.id) {
+            const ephemeral = live.blocks.filter(
+              (b) => b.type === "web_grounding" && !b.grounding.persistAllowed
+            );
+            if (ephemeral.length > 0) {
+              ephemeralGroundingRef.current.set(ev.message.id, ephemeral);
+            }
           }
           const next = { ...prev };
           delete next[ev.sessionId];
@@ -343,17 +407,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           const seq = ++messagesFetchSeqRef.current;
           void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
             if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              const overlay = ephemeralGroundingRef.current;
-              const hydrated =
-                overlay.size > 0
-                  ? messages.map((msg) => {
-                      const extra = overlay.get(msg.id);
-                      if (!extra?.length) return msg;
-                      const existing = msg.blocks ?? [];
-                      return { ...msg, blocks: [...existing, ...extra] };
-                    })
-                  : messages;
-              setMessages(hydrated);
+              setMessages(hydrateEphemeralGrounding(messages));
             }
           });
         }
@@ -369,6 +423,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "app_state_restored") {
+        liveTurnsRef.current = {};
+        ephemeralGroundingRef.current.clear();
         setLiveTurns({});
         setPendingPermissionsBySession({});
         setPendingElicitationsBySession({});
@@ -378,6 +434,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "turn_error") {
+        if (ev.sessionId in liveTurnsRef.current) {
+          const nextRef = { ...liveTurnsRef.current };
+          delete nextRef[ev.sessionId];
+          liveTurnsRef.current = nextRef;
+        }
         setLiveTurns((prev) => {
           if (!(ev.sessionId in prev)) return prev;
           const next = { ...prev };
@@ -525,6 +586,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   return {
     liveTurns,
+    hydrateEphemeralGrounding,
     loomiElicitations,
     loomiPermissions,
     respondToLoomi,

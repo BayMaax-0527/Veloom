@@ -8,9 +8,13 @@ import type {
   WebSearchProviderId,
 } from "@veloom/shared/Types.js";
 import { executeModelSwitchRetry, previewModelSwitchRetry } from "./ChatBranchRetry.js";
-import type { MainRuntime } from "./MainRuntime.js";
+import { electronFetch, type MainRuntime } from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { buildTurnWebSearchScope, resolveRuntimeWebSearchStatus } from "./WebSearchTurnRuntime.js";
+import {
+  buildTurnWebSearchScope,
+  canonicalLoomiWebSearchScope,
+  resolveRuntimeWebSearchStatus,
+} from "./WebSearchTurnRuntime.js";
 import { testHostWebSearch } from "./WorkspaceWebSearch.js";
 
 function isProxyConfigured(rt: MainRuntime): boolean {
@@ -68,6 +72,7 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl || undefined } : {}),
         ...(input.searchEngineId !== undefined ? { searchEngineId: input.searchEngineId || undefined } : {}),
       };
+      const proxyActive = isProxyConfigured(rt);
       return testHostWebSearch({
         provider: input.providerId,
         config: {
@@ -77,7 +82,8 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
             [input.providerId]: mergedProvider,
           },
         },
-        proxyActive: isProxyConfigured(rt),
+        proxyActive,
+        fetchImpl: proxyActive ? electronFetch : undefined,
       });
     }
   );
@@ -94,15 +100,17 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         localOnlyMaterial?: boolean;
       }
     ) => {
+      const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId);
       const localOnlyMaterial =
-        input.localOnlyMaterial === true || (await isProjectLocalOnly(rt, input.projectId));
+        input.localOnlyMaterial === true || (await isProjectLocalOnly(rt, canon.projectId));
       return resolveRuntimeWebSearchStatus({
         rt,
-        sessionId: input.sessionId,
-        projectId: input.projectId,
+        sessionId: canon.sessionId,
+        projectId: canon.projectId,
         providerId: input.providerId,
         modelId: input.modelId ?? null,
         localOnlyMaterial,
+        displayCompliant: !canon.isLoomi,
       });
     }
   );
@@ -120,7 +128,8 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         approvalMode?: WebSearchApprovalMode;
       }
     ) => {
-      const localOnly = await isProjectLocalOnly(rt, input.projectId);
+      const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId);
+      const localOnly = await isProjectLocalOnly(rt, canon.projectId);
       if (localOnly) {
         return {
           ok: false,
@@ -129,11 +138,12 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
       }
       const status = await resolveRuntimeWebSearchStatus({
         rt,
-        sessionId: input.sessionId,
-        projectId: input.projectId,
+        sessionId: canon.sessionId,
+        projectId: canon.projectId,
         providerId: input.providerId,
         modelId: input.modelId ?? null,
         localOnlyMaterial: false,
+        displayCompliant: !canon.isLoomi,
       });
       const service = status.services.find((s) => s.id === input.serviceId && s.available);
       if (!service) {
@@ -146,8 +156,8 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
       const profile = profileId ? (profiles.find((p) => p.id === profileId && p.enabled) ?? null) : null;
       const scope = buildTurnWebSearchScope({
         rt,
-        sessionId: input.sessionId,
-        projectId: input.projectId,
+        sessionId: canon.sessionId,
+        projectId: canon.projectId,
         providerId: input.providerId,
         modelId: input.modelId ?? profile?.defaultModel ?? null,
         profile,
@@ -173,8 +183,11 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         serviceId?: string;
       }
     ) => {
-      const revoked = rt.webSearchGrants.revokeSession(input.sessionId);
-      return { ok: true, revokedCount: revoked ? 1 : 0 };
+      const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId ?? "");
+      const revokedCanonical = rt.webSearchGrants.revokeSession(canon.sessionId);
+      const revokedRaw =
+        canon.sessionId !== input.sessionId ? rt.webSearchGrants.revokeSession(input.sessionId) : false;
+      return { ok: true, revokedCount: (revokedCanonical ? 1 : 0) + (revokedRaw ? 1 : 0) };
     }
   );
 

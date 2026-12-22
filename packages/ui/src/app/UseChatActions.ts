@@ -140,6 +140,8 @@ export interface UseChatActionsParams {
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
+  peekWebSearchForTurn?: () => import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest | undefined;
+  commitWebSearchTurn?: () => void;
   consumeWebSearchForTurn?: () => import("@veloom/shared/WebSearchTypes.js").WebSearchTurnRequest | undefined;
 }
 
@@ -634,7 +636,10 @@ export function useChatActions(params: UseChatActionsParams) {
         }
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
-      const webSearchPayload = !brief ? params.consumeWebSearchForTurn?.() : undefined;
+      const webSearchPayload =
+        !brief && !inline
+          ? (params.peekWebSearchForTurn?.() ?? params.consumeWebSearchForTurn?.())
+          : undefined;
       const result =
         webSearchPayload !== undefined
           ? await window.veloom.chat.send(
@@ -652,6 +657,7 @@ export function useChatActions(params: UseChatActionsParams) {
                 sentAttachments.length ? sentAttachments : undefined
               );
       if (!result.ok) throw new Error(result.error || "发送失败");
+      if (webSearchPayload !== undefined) params.commitWebSearchTurn?.();
       removeReferences(scope, selected);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

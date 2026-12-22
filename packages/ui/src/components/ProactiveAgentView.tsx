@@ -72,7 +72,7 @@ export interface LoomiProps {
   scopeRequest?: number;
   installedPlugins?: readonly InstalledPluginEntry[];
   onOpenPluginDetail?: (itemKey: string) => void;
-  onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins"): void;
+  onSettings(tab?: "models" | "sources" | "manage" | "updates" | "records" | "plugins" | "webSearch"): void;
   onRun(): Promise<void>;
   onRefresh(): Promise<unknown>;
 }
@@ -765,6 +765,7 @@ export function ProactiveAgentView(props: LoomiProps) {
         readsRecords={snapshot?.options.selection.captures}
         models={view?.models}
         unavailable={!!snapshot?.options.unavailable}
+        onOpenWebSearchSettings={() => onSettings("webSearch")}
       />
       <LoomiExportDialog
         scope={exportTarget?.scope ?? null}

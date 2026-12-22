@@ -45,7 +45,8 @@ import {
 } from "./LoomiFiles.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
-import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
+import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
+import { canonicalLoomiWebSearchScope, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 
 export function foregroundModels(access: Access): LiteView["models"] {
   return (access.options.engines ?? []).flatMap((e) =>
@@ -244,11 +245,38 @@ export async function executeLoomi(
       const profile = selectedProfile;
       assertApiProfileCredentialsAvailable(profile, "chat");
       const modelId = model.modelId || profile.defaultModel || profile.models[0];
-      let loomiSearchCount = 0;
+      const loomiWebScope = canonicalLoomiWebSearchScope(
+        "loomi:chat",
+        managed ? "loomi-managed" : project.id
+      );
+      let pendingToolSearchCount = 0;
+      let pendingNativeSearchCount = 0;
+      const webCitations: Array<{ title: string; url: string }> = [];
+      const seenWebCitationUrls = new Set<string>();
+      const recordGrounding = (g: import("@veloom/shared/WebSearchTypes.js").WebSearchGroundingPayload) => {
+        if (g.channelKind === "native") {
+          pendingNativeSearchCount = Math.max(pendingNativeSearchCount, Math.max(0, g.searchCount));
+        } else {
+          pendingToolSearchCount += Math.max(0, g.searchCount);
+        }
+        if (g.fallbackUsed && g.fallbackNote && !notices.includes(g.fallbackNote)) {
+          notices.push(g.fallbackNote);
+        }
+        if (g.unverifiedNotice && !notices.includes(g.unverifiedNotice)) {
+          notices.push(g.unverifiedNotice);
+        }
+        if (g.persistAllowed !== false) {
+          for (const cite of g.citations) {
+            if (!isSafeCitationHttpUrl(cite.url) || seenWebCitationUrls.has(cite.url)) continue;
+            seenWebCitationUrls.add(cite.url);
+            webCitations.push({ title: cite.title || cite.url, url: cite.url });
+          }
+        }
+      };
       const preparedWebSearch = await prepareTurnWebSearch({
         rt,
-        sessionId: loomSessionKey,
-        projectId: project.id,
+        sessionId: loomiWebScope.sessionId,
+        projectId: loomiWebScope.projectId,
         providerId: model.providerId,
         modelId,
         profile,
@@ -257,10 +285,7 @@ export async function executeLoomi(
         // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
         // unless display-only ephemeral surface is active (ToS compliance).
         displayCompliant: false,
-        onGrounding: (g) => {
-          loomiSearchCount += Math.max(0, g.searchCount);
-          if (g.unverifiedNotice) notices.push(g.unverifiedNotice);
-        },
+        onGrounding: recordGrounding,
       });
       if (r.webSearch?.enabled && !preparedWebSearch.plan.allowed && preparedWebSearch.plan.blockedReason) {
         throw new Error(preparedWebSearch.plan.blockedReason);
@@ -291,18 +316,10 @@ export async function executeLoomi(
       try {
         if (toolset.mcpWarnings.length) notices.push("部分外部工具未连接");
         const panel = surfaceProgress();
-        const result = await executeDirect(rt, model, profile, {
-          chatSessionKey: run.sessionId,
-          systemPrompt: [...systemParts, instructions].join("\n\n"),
-          messages: [apiPrompt(blocks)],
-          tools: [...toolset.tools, presentTool],
-          nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
-          signal,
-          fetchImpl: async (url, init) => {
-            await verify();
-            return electronFetch(url, init);
-          },
-          executeTool: async (name, args) => {
+        const wrapLoomiExecuteTool = (
+          innerExecuteTool: typeof toolset.executeTool
+        ): typeof toolset.executeTool => {
+          return async (name, args) => {
             await verify();
             run.update(status[name] ?? "正在调用已授权工具");
             if (name === presentTool.name) {
@@ -317,13 +334,35 @@ export async function executeLoomi(
             }
             operated = true;
             const before = written.length;
-            const output = await toolset.executeTool(name, args);
+            const output = await innerExecuteTool(name, args);
             const saved = written.slice(before);
             for (const path of saved) run.receipt("已写入 " + basename(path));
             if (saved.length && managed && !context.focus?.execution)
               run.saved(await writtenProducts(rt, project, saved));
             return { ...output, outputText: attachUpdate(output.outputText) };
+          };
+        };
+        const loomiExecuteTool = wrapLoomiExecuteTool(toolset.executeTool);
+        const result = await executeDirect(rt, model, profile, {
+          chatSessionKey: run.sessionId,
+          systemPrompt: [...systemParts, instructions].join("\n\n"),
+          messages: [apiPrompt(blocks)],
+          tools: [...toolset.tools, presentTool],
+          nativeSearch: preparedWebSearch.nativeSearchOptions(async (svc) => {
+            const rebuilt = await toolset.activateFallbackSearch(svc);
+            if (!rebuilt) return null;
+            return {
+              ...rebuilt,
+              tools: [...rebuilt.tools, presentTool],
+              executeTool: wrapLoomiExecuteTool(rebuilt.executeTool),
+            };
+          }),
+          signal,
+          fetchImpl: async (url, init) => {
+            await verify();
+            return electronFetch(url, init);
           },
+          executeTool: loomiExecuteTool,
           callbacks: {
             onTextDelta: (t) => {
               text += t;
@@ -340,14 +379,15 @@ export async function executeLoomi(
               run.checkpoint(p);
               if (!p.complete) run.update("正在核对剩余材料");
             },
-            onWebGrounding: (g) => {
-              loomiSearchCount = Math.max(loomiSearchCount, g.searchCount);
-              if (g.unverifiedNotice) notices.push(g.unverifiedNotice);
-            },
+            onWebGrounding: recordGrounding,
             onUsage: (u) => {
               const nowMs = Date.now();
               const durationMs = Math.max(0, nowMs - roundStart);
               roundStart = nowMs;
+              const roundSearchCount =
+                pendingToolSearchCount + Math.max(u.searchCount ?? 0, pendingNativeSearchCount);
+              pendingToolSearchCount = 0;
+              pendingNativeSearchCount = 0;
               try {
                 rt.db.recordUsageEvent({
                   ...usage,
@@ -362,7 +402,7 @@ export async function executeLoomi(
                   contextSize: u.size,
                   costAmount: u.cost?.amount,
                   costCurrency: u.cost?.currency,
-                  searchCount: u.searchCount ?? loomiSearchCount,
+                  searchCount: roundSearchCount,
                   durationMs,
                 });
               } catch {
@@ -371,6 +411,15 @@ export async function executeLoomi(
             },
           },
         });
+        if (webCitations.length > 0) {
+          const refsLine =
+            "参考网页来源：" +
+            webCitations
+              .slice(0, 6)
+              .map((c, idx) => `[${idx + 1}] [${c.title.replace(/[\[\]]/g, "")}](${c.url})`)
+              .join(" · ");
+          notices.push(refsLine);
+        }
         check(result.stopReason !== "cancelled", "已停止");
       } catch (e) {
         if ((!written.length && !submitted) || signal.aborted) throw e;

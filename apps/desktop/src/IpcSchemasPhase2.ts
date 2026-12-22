@@ -59,7 +59,7 @@ export const webSearchTestProviderSchema = z.strictObject({
 
 export const webSearchGetStatusSchema = z.strictObject({
   sessionId: boundedId,
-  projectId: boundedId,
+  projectId: z.string().max(256),
   providerId: boundedId,
   modelId: nullableStr,
   localOnlyMaterial: z.boolean().optional(),
@@ -67,7 +67,7 @@ export const webSearchGetStatusSchema = z.strictObject({
 
 export const webSearchGrantSessionSchema = z.strictObject({
   sessionId: boundedId,
-  projectId: boundedId,
+  projectId: z.string().max(256),
   providerId: boundedId,
   modelId: nullableStr,
   serviceId: boundedId,

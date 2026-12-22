@@ -80,11 +80,21 @@ export async function bindMatterDestination(
   rt: MainRuntime,
   id: string,
   retry: boolean,
-  expected?: MatterTurnTarget
+  expected?: MatterTurnTarget,
+  targetOverride?: {
+    providerId: import("../../../packages/shared/src/Types.js").ProviderId;
+    modelId: string | null;
+    thoughtLevel?: string | null;
+    modeId?: string | null;
+  }
 ): Promise<MatterDestination> {
   const session = rt.db.getSession(id);
   if (!session) throw new Error("会话不存在");
-  const { providerId, projectId, modelId } = session;
+  const dbProviderId = session.providerId;
+  const dbModelId = session.modelId;
+  const projectId = session.projectId;
+  const providerId = targetOverride?.providerId ?? dbProviderId;
+  const modelId = targetOverride ? targetOverride.modelId : dbModelId;
   if (
     expected !== undefined &&
     (!expected ||
@@ -128,12 +138,20 @@ export async function bindMatterDestination(
     if (
       !current ||
       current.projectId !== projectId ||
-      current.providerId !== providerId ||
-      current.modelId !== modelId ||
+      current.providerId !== dbProviderId ||
+      current.modelId !== dbModelId ||
       (updating && updating !== pending)
     )
       throw new Error(targetChanged);
-    return current;
+    return targetOverride
+      ? {
+          ...current,
+          providerId: targetOverride.providerId,
+          modelId: targetOverride.modelId,
+          thoughtLevel: targetOverride.thoughtLevel ?? null,
+          modeId: targetOverride.modeId ?? null,
+        }
+      : current;
   }
   assertSession();
   return {

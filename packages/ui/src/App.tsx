@@ -348,7 +348,7 @@ export function App() {
                 onSettings={(tab) => {
                   if (tab === "plugins") void nav.openPluginHome();
                   else if (tab === "models") app.openSettings("loomi");
-                  else if (tab === "records") app.openSettings("data");
+                  else if (tab === "records" || tab === "webSearch") app.openSettings("data");
                   else app.requestScope((value) => value + 1);
                 }}
                 project={activeProject ?? projects[0] ?? null}

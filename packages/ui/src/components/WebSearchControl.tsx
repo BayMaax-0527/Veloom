@@ -43,12 +43,18 @@ export function WebSearchControl({
   const [confirmedOnceSessionKey, setConfirmedOnceSessionKey] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const manualOffScopeRef = useRef<string | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const valueRef = useRef(value);
+  valueRef.current = value;
 
   const scopeKey = `${sessionId}|${projectId ?? ""}|${providerId}|${modelId ?? ""}`;
+  const isLoomiScope = sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-web:");
 
   const refreshStatus = useCallback(async () => {
     const client = tryGetVeloomClient();
-    if (!client?.webSearch?.getStatus || !projectId) {
+    if (!client?.webSearch?.getStatus || (!projectId && !isLoomiScope)) {
       setStatus(null);
       return;
     }
@@ -56,23 +62,40 @@ export function WebSearchControl({
     try {
       const next = await client.webSearch.getStatus({
         sessionId: sessionId || "draft",
-        projectId,
+        projectId: projectId || "",
         providerId,
         modelId: modelId ?? null,
       });
       setStatus(next);
+      if (
+        next.sessionGrant &&
+        !next.localOnlyMaterial &&
+        !valueRef.current.enabled &&
+        manualOffScopeRef.current !== scopeKey
+      ) {
+        onChangeRef.current({
+          ...valueRef.current,
+          enabled: true,
+          approvalMode: "session",
+          preferredServiceId: next.sessionGrant.serviceId,
+        });
+      }
     } catch {
       // ignore transient status probe failure
     } finally {
       setLoading(false);
     }
-  }, [sessionId, projectId, providerId, modelId]);
+  }, [sessionId, projectId, isLoomiScope, providerId, modelId, scopeKey]);
 
   useEffect(() => {
-    if (open || value.enabled) {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (open) {
       void refreshStatus();
     }
-  }, [open, value.enabled, refreshStatus]);
+  }, [open, refreshStatus]);
 
   const prevScopeKeyRef = useRef(scopeKey);
   useEffect(() => {
@@ -118,8 +141,17 @@ export function WebSearchControl({
   const isForced = Boolean(status?.forcedSearchModelWarning);
   const isLocalOnly = Boolean(status?.localOnlyMaterial);
 
+  function resolveDefaultApprovalMode(svc: typeof selectedService): WebSearchApprovalMode | undefined {
+    if (isLocalOnly) return "per_call";
+    if (svc && !svc.queryPreviewable) {
+      return value.approvalMode === "session" ? "session" : undefined;
+    }
+    return value.approvalMode ?? "per_call";
+  }
+
   function requestToggleEnable() {
     if (value.enabled) {
+      manualOffScopeRef.current = scopeKey;
       setPendingConfirm(false);
       onChange({
         ...value,
@@ -133,22 +165,24 @@ export function WebSearchControl({
       setPendingConfirm(true);
       return;
     }
+    manualOffScopeRef.current = null;
     onChange({
       ...value,
       enabled: true,
-      approvalMode: isLocalOnly ? "per_call" : (value.approvalMode ?? "per_call"),
+      approvalMode: resolveDefaultApprovalMode(selectedService),
       preferredServiceId: value.preferredServiceId ?? selectedService?.id,
     });
   }
 
   function confirmEnableSearch() {
     if (isLocalOnly && !localOnlyChecked) return;
+    manualOffScopeRef.current = null;
     setConfirmedOnceSessionKey(scopeKey);
     setPendingConfirm(false);
     onChange({
       ...value,
       enabled: true,
-      approvalMode: isLocalOnly ? "per_call" : (value.approvalMode ?? "per_call"),
+      approvalMode: resolveDefaultApprovalMode(selectedService),
       preferredServiceId: value.preferredServiceId ?? selectedService?.id,
       confirmedLocalOnlyPublicQuery: isLocalOnly ? true : undefined,
     });
@@ -159,16 +193,23 @@ export function WebSearchControl({
     if (!client?.webSearch?.revokeSession) return;
     setRevoking(true);
     try {
-      await client.webSearch.revokeSession({ sessionId });
-      onChange({ ...value, approvalMode: "per_call" });
+      await client.webSearch.revokeSession({ sessionId, projectId: projectId ?? undefined });
+      manualOffScopeRef.current = scopeKey;
+      onChange({
+        ...value,
+        enabled: false,
+        approvalMode: undefined,
+        confirmedLocalOnlyPublicQuery: false,
+      });
       await refreshStatus();
     } finally {
       setRevoking(false);
     }
   }
 
-  function handleSelectApprovalMode(mode: WebSearchApprovalMode) {
+  function handleSelectApprovalMode(mode: WebSearchApprovalMode | undefined) {
     if (isLocalOnly && mode === "session") return;
+    if (mode === "per_call" && selectedService && !selectedService.queryPreviewable) return;
     onChange({ ...value, approvalMode: mode });
   }
 
@@ -357,13 +398,23 @@ export function WebSearchControl({
                 <>
                   <div className={styles.sectionLabel}>确认方式</div>
                   <div className={styles.modeRow}>
-                    <button
-                      type="button"
-                      className={`${styles.modeBtn}${(value.approvalMode ?? "per_call") === "per_call" ? ` ${styles.modeBtnActive}` : ""}`}
-                      onClick={() => handleSelectApprovalMode("per_call")}
-                    >
-                      每次搜索确认
-                    </button>
+                    {selectedService?.queryPreviewable !== false ? (
+                      <button
+                        type="button"
+                        className={`${styles.modeBtn}${(value.approvalMode ?? "per_call") === "per_call" ? ` ${styles.modeBtnActive}` : ""}`}
+                        onClick={() => handleSelectApprovalMode("per_call")}
+                      >
+                        每次搜索确认
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={`${styles.modeBtn}${value.approvalMode !== "session" ? ` ${styles.modeBtnActive}` : ""}`}
+                        onClick={() => handleSelectApprovalMode(undefined)}
+                      >
+                        仅本轮允许
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`${styles.modeBtn}${value.approvalMode === "session" ? ` ${styles.modeBtnActive}` : ""}`}
@@ -390,6 +441,9 @@ export function WebSearchControl({
                           onChange({
                             ...value,
                             preferredServiceId: svc.id,
+                            ...(value.approvalMode === "per_call" && !svc.queryPreviewable
+                              ? { approvalMode: undefined }
+                              : {}),
                           })
                         }
                       >
@@ -413,7 +467,7 @@ export function WebSearchControl({
                 </div>
               )}
 
-              {value.enabled && (
+              {value.enabled && !isLocalOnly && selectedService?.kind === "native" && (
                 <label className={styles.checkRow}>
                   <input
                     type="checkbox"

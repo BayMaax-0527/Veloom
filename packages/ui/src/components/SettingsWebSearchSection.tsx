@@ -120,11 +120,16 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
     if (!client?.webSearch?.testProvider) return;
     setTestingId(providerId);
     try {
+      const meta = PROVIDER_META[providerId];
       const res = await client.webSearch.testProvider({
         providerId,
         ...(apiKeyDrafts[providerId]?.trim() ? { apiKey: apiKeyDrafts[providerId]?.trim() } : {}),
-        ...(baseUrlDrafts[providerId]?.trim() ? { baseUrl: baseUrlDrafts[providerId]?.trim() } : {}),
-        ...(engineIdDrafts[providerId]?.trim() ? { searchEngineId: engineIdDrafts[providerId]?.trim() } : {}),
+        ...(meta.needsBaseUrl && baseUrlDrafts[providerId] !== undefined
+          ? { baseUrl: baseUrlDrafts[providerId]!.trim() }
+          : {}),
+        ...(meta.needsSearchEngineId && engineIdDrafts[providerId] !== undefined
+          ? { searchEngineId: engineIdDrafts[providerId]!.trim() }
+          : {}),
       });
       setTestResults((prev) => ({ ...prev, [providerId]: res }));
     } catch (err) {
@@ -318,12 +323,17 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       <button
                         type="button"
                         className="vl-modal-pill-btn"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextUrl = (baseUrlDrafts[id] ?? "").trim();
                           void applyPatch(
-                            { providers: { [id]: { baseUrl: (baseUrlDrafts[id] ?? "").trim() } } },
-                            "已保存 SearXNG 地址"
-                          )
-                        }
+                            {
+                              providers: {
+                                [id]: { baseUrl: nextUrl, ...(nextUrl ? { enabled: true } : {}) },
+                              },
+                            },
+                            nextUrl ? "已保存并启用 SearXNG 地址" : "已清除 SearXNG 地址"
+                          );
+                        }}
                       >
                         保存地址
                       </button>
@@ -343,16 +353,20 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       <button
                         type="button"
                         className="vl-modal-pill-btn"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextEngineId = (engineIdDrafts[id] ?? "").trim();
                           void applyPatch(
                             {
                               providers: {
-                                [id]: { searchEngineId: (engineIdDrafts[id] ?? "").trim() },
+                                [id]: {
+                                  searchEngineId: nextEngineId,
+                                  ...(nextEngineId && entry.hasApiKey ? { enabled: true } : {}),
+                                },
                               },
                             },
                             "已保存 Google CSE Engine ID"
-                          )
-                        }
+                          );
+                        }}
                       >
                         保存 ID
                       </button>

@@ -82,6 +82,7 @@ export interface UsageStatsSummary {
     thoughtTokens: number;
     cachedTokens: number;
     totalTokens: number;
+    searchCount?: number;
     maxContextUsed: number;
     maxContextSize: number;
     avgDurationMs: number;
@@ -114,6 +115,7 @@ export interface UsageStatsSummary {
     contextSize: number;
     costAmount: number | null;
     costCurrency: string | null;
+    searchCount?: number;
     durationMs: number;
     createdAt: string;
   }>;
