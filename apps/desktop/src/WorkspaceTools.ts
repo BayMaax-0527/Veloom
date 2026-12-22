@@ -69,7 +69,7 @@ const SEARCH_MCP_SCALAR_META_KEYS = new Set([
   "region",
 ]);
 
-function extractUnambiguousSearchMcpQuery(args: Record<string, unknown>): string | undefined {
+export function extractUnambiguousSearchMcpQuery(args: Record<string, unknown>): string | undefined {
   let query: string | undefined;
   for (const [key, value] of Object.entries(args)) {
     if (value === undefined || value === null) continue;
