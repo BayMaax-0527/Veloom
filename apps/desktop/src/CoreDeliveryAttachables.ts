@@ -154,7 +154,7 @@ export async function listAttachableWorkspaceFiles(
   const selection = overview?.options?.selection;
   if (!selection) return [];
   const projects = rt.db.listProjects();
-  const permissionPolicy = await rt.configStore.getPermissionPolicy().catch(() => undefined);
+  const permissionPolicy = await rt.configStore.getPermissionPolicy?.().catch(() => undefined);
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     return await listAttachableWorkspaceFilesFromDb({

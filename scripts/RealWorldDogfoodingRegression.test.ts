@@ -296,6 +296,7 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
     pluginId: "veloom.connector.dingtalk",
     actionName: "send_group_message",
     targetLabel: cliBinding.label,
+    originSnippet: "@陈澈 请确认容灾演练压测并发并在群里回复。评审委员会已批准，本批压测并发按120组上报。",
     params: {
       chatId: "cid_drill_group",
       profile: "work_org",
@@ -489,7 +490,10 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
   });
   const receipt = await desktopDelivery.deliveryIssue({ reviewId: review.reviewId });
   assert.equal(approvedViews, 1);
-  assert.equal(receipt.status, "verified");
+  assert.equal(receipt.status, "accepted");
+  assert.equal(receipt.readback, "manual");
+  assert.ok(receipt.proof, "Accepted plugin receipt must carry acceptance proof");
+  assert.match(receipt.detail, /未核实最终送达/);
 
   const sentCall = JSON.parse(readFileSync(sentLogPath, "utf8")) as { args: string[] };
   assert.deepEqual(sentCall.args, [
@@ -509,8 +513,16 @@ test("Barrier 1 & 3: DingTalk group chat S0 auto-binds Original.dispatch -> S1..
     "json",
   ]);
 
-  // Verified plugin dispatch preview must retire cleanly from active UI projection
+  // Plugin dispatch without remote readback must never fabricate verifiedActions, and replay guard blocks duplicate review
   const projected = projectActivePreviews(db, docs);
-  assert.equal(projected[0].proposals.length, 0);
-  assert.deepEqual(projected[0].verifiedActions, ["draft"]);
+  assert.equal(projected[0].verifiedActions, undefined);
+  await assert.rejects(
+    desktopDelivery.deliveryReview({
+      id: docs[0].id,
+      revision: docs[0].revision,
+      proposal: draftProp.id,
+    }),
+    /重复/
+  );
+  await assert.rejects(desktopDelivery.deliveryVerify(receipt.ticket), /不需要复查/);
 });

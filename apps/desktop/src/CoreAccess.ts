@@ -151,7 +151,7 @@ export async function findAccess(
     calendarEnabled ? rt.configStore.listCalendarFeeds() : [],
     enabled ? listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
     enabled && !requested.name.trim() ? cachedSuggestedIdentity(rt, accounts) : Promise.resolve(null),
-    rt.configStore.getPermissionPolicy().catch(() => undefined),
+    rt.configStore.getPermissionPolicy?.().catch(() => undefined),
   ]);
   const calendars = feeds
     .filter((f) => f.enabled)

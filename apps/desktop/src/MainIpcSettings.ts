@@ -68,7 +68,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       for (const entry of rt.liveSessions.values()) {
         entry.approvedPermissionKeys.clear();
       }
-      rt.webSearchGrants.invalidateAll();
+      rt.webSearchGrants?.invalidateAll();
       rt.liveSessionRevision += 1;
     }
     if (policy.trustedExternalReadDirs !== undefined || policy.protectedFilePatterns !== undefined) {
@@ -93,7 +93,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     }
     cleared += rt.apiSessionApprovedPermissions.size;
     rt.apiSessionApprovedPermissions.clear();
-    rt.webSearchGrants.invalidateAll();
+    rt.webSearchGrants?.invalidateAll();
     rt.liveSessionRevision += 1;
     return { ok: true, clearedSessions: cleared };
   });

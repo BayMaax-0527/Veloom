@@ -306,7 +306,7 @@ export class DeliveryJournal {
   }
 
   private verification(e: Entry): Verification {
-    check(outputStates.has(e.status) && e.nonce, "当前状态不需要复查");
+    check(outputStates.has(e.status) && e.nonce && !e.pluginDispatch, "当前状态不需要复查");
     const binding = this.db.auth.bindings.find((b) => b.source === e.source);
     const version = this.db.get<StoredRevision>(
       "SELECT data FROM revisions WHERE matter=? AND revision=?",

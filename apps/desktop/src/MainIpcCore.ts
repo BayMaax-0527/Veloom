@@ -130,7 +130,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     const previous = await rt.configStore.listApiProfiles().catch(() => null);
     const updated = await save();
     rt.providerConfigCache.delete(`api:${id}`);
-    rt.webSearchGrants.invalidateAll();
+    rt.webSearchGrants?.invalidateAll();
     rt.liveSessionRevision += 1;
     const before = previous && coreProvider(rt.cachedPreferences, previous);
     const after = coreProvider(rt.cachedPreferences, updated);
@@ -192,7 +192,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
         clearTurnPermissions(rt, sess.id);
         rt.apiSessionApprovedPermissions.delete(sess.id);
-        rt.webSearchGrants.revokeSession(sess.id);
+        rt.webSearchGrants?.revokeSession(sess.id);
         rt.autoTitleEligibleSessions.delete(sess.id);
         bumpSessionRevision(rt, sess.id);
         await disposeSessionMcpPool(sess.id).catch(() => {});
@@ -240,7 +240,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       clearTurnPermissions(rt, sessionId);
       bumpSessionRevision(rt, sessionId);
       rt.apiSessionApprovedPermissions.delete(sessionId);
-      rt.webSearchGrants.revokeSession(sessionId);
+      rt.webSearchGrants?.revokeSession(sessionId);
       rt.autoTitleEligibleSessions.delete(sessionId);
       await closeLiveSession(rt, sessionId);
       await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
@@ -275,7 +275,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       if (archived) {
         rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
         clearTurnPermissions(rt, sessionId);
-        rt.webSearchGrants.revokeSession(sessionId);
+        rt.webSearchGrants?.revokeSession(sessionId);
         bumpSessionRevision(rt, sessionId);
         await closeLiveSession(rt, sessionId);
       }
