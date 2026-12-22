@@ -291,19 +291,6 @@ async function executeReservedChatTurn(
       ? null
       : (destination?.profile ??
         (await rt.configStore.listApiProfiles()).find((item) => item.id === profileId && item.enabled));
-  let isLocalOnlyProject = false;
-  if (!brief) {
-    try {
-      const overview = await rt.loomCore?.overview?.();
-      isLocalOnlyProject = Boolean(
-        overview?.options?.sources?.some(
-          (s) => s.category === "workspace" && s.account === project.id && s.localOnly
-        )
-      );
-    } catch {
-      isLocalOnlyProject = false;
-    }
-  }
   let blocks: TimelineBlock[] = [];
   let accSearchCount = 0;
   const emitTurnEvent = (event: StreamEvent) => {
@@ -320,7 +307,14 @@ async function executeReservedChatTurn(
           modelId: sess.modelId,
           profile,
           request: webSearchRequest,
-          localOnlyMaterial: isLocalOnlyProject,
+          resolveLocalOnlyMaterial: async () => {
+            const overview = await rt.loomCore?.overview?.();
+            return Boolean(
+              overview?.options?.sources?.some(
+                (s) => s.category === "workspace" && s.account === project.id && s.localOnly
+              )
+            );
+          },
           displayCompliant: true,
           onGrounding: (grounding) => {
             accSearchCount += Math.max(0, grounding.searchCount);

@@ -66,8 +66,8 @@ export function buildNativeSearchCapabilityKey(params: {
   modelId: string;
   toolNames?: readonly string[];
 }): string {
-  const endpoint = params.baseUrl.trim().toLowerCase().replace(/\/+$/, "");
-  const model = params.modelId.trim().toLowerCase();
+  const endpoint = (params.baseUrl ?? "").trim().toLowerCase().replace(/\/+$/, "");
+  const model = (params.modelId ?? "").trim().toLowerCase();
   const toolSig = params.toolNames?.length ? Array.from(new Set(params.toolNames)).sort().join(",") : "none";
   return `${params.protocol}|${endpoint}|${model}|${toolSig}`;
 }
@@ -96,7 +96,7 @@ export function clearNativeSearchCapabilityCache(): void {
 
 function parseHostname(baseUrl: string): { host: string; pathname: string } {
   try {
-    const u = new URL(baseUrl.trim());
+    const u = new URL((baseUrl ?? "").trim());
     return { host: u.hostname.toLowerCase(), pathname: u.pathname.toLowerCase() };
   } catch {
     return { host: "", pathname: "" };
@@ -109,7 +109,7 @@ export function inspectNativeSearchCapability(params: {
   toolNames?: readonly string[];
   displayCompliant?: boolean;
 }): NativeSearchCapabilityInfo {
-  const model = params.modelId.trim();
+  const model = (params.modelId ?? "").trim();
   const lowerModel = model.toLowerCase();
   if (
     !model ||

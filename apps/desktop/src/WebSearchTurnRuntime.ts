@@ -1,4 +1,5 @@
 import { isApiProviderId, type ApiNativeSearchTurnOptions } from "@veloom/acp-gateway";
+import { createDefaultWebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type {
   ApiProviderProfile,
   ProviderId,
@@ -69,6 +70,19 @@ export async function inspectSearchMcpServers(
   }
 }
 
+async function readRuntimeWebSearchConfig(rt: MainRuntime) {
+  const fn = (
+    rt.configStore as
+      | {
+          getWebSearchConfigWithSecrets?: () => Promise<
+            ReturnType<typeof createDefaultWebSearchStoredConfig>
+          >;
+        }
+      | undefined
+  )?.getWebSearchConfigWithSecrets;
+  return typeof fn === "function" ? await fn.call(rt.configStore) : createDefaultWebSearchStoredConfig();
+}
+
 export async function resolveRuntimeWebSearchStatus(params: {
   rt: MainRuntime;
   sessionId: string;
@@ -78,7 +92,7 @@ export async function resolveRuntimeWebSearchStatus(params: {
   localOnlyMaterial: boolean;
 }): Promise<WebSearchStatusSnapshot> {
   const [config, profiles, mcpServers] = await Promise.all([
-    params.rt.configStore.getWebSearchConfigWithSecrets(),
+    readRuntimeWebSearchConfig(params.rt),
     isApiProviderId(params.providerId) ? params.rt.configStore.listApiProfiles() : Promise.resolve([]),
     inspectSearchMcpServers(params.rt, params.providerId),
   ]);
@@ -93,9 +107,9 @@ export async function resolveRuntimeWebSearchStatus(params: {
     modelId: effectiveModel,
     profile,
   });
-  const sessionGrant = params.rt.webSearchGrants.getValidGrant(scope);
+  const sessionGrant = params.rt.webSearchGrants?.getValidGrant(scope) ?? null;
   const proxyActive = Boolean(
-    params.rt.cachedPreferences.networkProxy?.enabled ||
+    params.rt.cachedPreferences?.networkProxy?.enabled ||
       process.env.HTTPS_PROXY ||
       process.env.HTTP_PROXY ||
       process.env.ALL_PROXY
@@ -121,6 +135,7 @@ export async function prepareTurnWebSearch(params: {
   profile?: ApiProviderProfile | null;
   request?: WebSearchTurnRequest | null;
   localOnlyMaterial?: boolean;
+  resolveLocalOnlyMaterial?: () => Promise<boolean>;
   scheduledTask?: ScheduledTaskRecord | null;
   budgetPaused?: boolean;
   displayCompliant?: boolean;
@@ -139,10 +154,6 @@ export async function prepareTurnWebSearch(params: {
     } | null>
   ) => ApiNativeSearchTurnOptions;
 }> {
-  const [config, mcpServers] = await Promise.all([
-    params.rt.configStore.getWebSearchConfigWithSecrets(),
-    inspectSearchMcpServers(params.rt, params.providerId),
-  ]);
   const effectiveModel =
     params.modelId || params.profile?.defaultModel || params.profile?.models?.[0] || null;
   const scope = buildTurnWebSearchScope({
@@ -155,9 +166,22 @@ export async function prepareTurnWebSearch(params: {
   });
   const sessionGrant = params.scheduledTask
     ? null
-    : params.rt.webSearchGrants.getValidGrant(scope, params.request?.preferredServiceId);
+    : (params.rt.webSearchGrants?.getValidGrant(scope, params.request?.preferredServiceId) ?? null);
+  const searchRequested =
+    params.request?.enabled === true ||
+    Boolean(sessionGrant) ||
+    Boolean(params.scheduledTask?.permissions?.webSearch);
+  const [config, mcpServers, resolvedLocalOnly] = await Promise.all([
+    readRuntimeWebSearchConfig(params.rt),
+    inspectSearchMcpServers(params.rt, params.providerId),
+    params.localOnlyMaterial !== undefined
+      ? Promise.resolve(params.localOnlyMaterial)
+      : searchRequested && params.resolveLocalOnlyMaterial
+        ? params.resolveLocalOnlyMaterial().catch(() => false)
+        : Promise.resolve(false),
+  ]);
   const proxyActive = Boolean(
-    params.rt.cachedPreferences.networkProxy?.enabled ||
+    params.rt.cachedPreferences?.networkProxy?.enabled ||
       process.env.HTTPS_PROXY ||
       process.env.HTTP_PROXY ||
       process.env.ALL_PROXY
@@ -170,7 +194,7 @@ export async function prepareTurnWebSearch(params: {
     mcpServers,
     request: params.request,
     sessionGrant,
-    localOnlyMaterial: params.localOnlyMaterial,
+    localOnlyMaterial: resolvedLocalOnly,
     scheduledTask: params.scheduledTask,
     budgetPaused: params.budgetPaused,
     displayCompliant: params.displayCompliant ?? !params.scheduledTask,
@@ -182,14 +206,14 @@ export async function prepareTurnWebSearch(params: {
   // record the scoped session grant immediately under the current account/project/session/model/revision tuple.
   if (
     !params.scheduledTask &&
-    !params.localOnlyMaterial &&
+    !resolvedLocalOnly &&
     plan.allowed &&
     plan.selectedService &&
     params.request?.enabled === true &&
     params.request.approvalMode === "session" &&
     !sessionGrant
   ) {
-    params.rt.webSearchGrants.grant({
+    params.rt.webSearchGrants?.grant({
       scope,
       service: plan.selectedService,
       approvalMode: "session",
@@ -201,7 +225,7 @@ export async function prepareTurnWebSearch(params: {
     if (params.scheduledTask) return params.scheduledTask.permissions.webSearch === true;
     if (params.rt.liveSessionRevision !== scope.permissionRevision) return false;
     if (plan.approvalMode === "session" && expectedServiceId) {
-      return Boolean(params.rt.webSearchGrants.getValidGrant(scope, expectedServiceId));
+      return Boolean(params.rt.webSearchGrants?.getValidGrant(scope, expectedServiceId));
     }
     return true;
   };

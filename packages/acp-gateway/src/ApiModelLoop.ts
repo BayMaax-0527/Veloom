@@ -239,10 +239,21 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           if (rebuilt) {
             activeTools = rebuilt.tools;
             activeExecuteTool = rebuilt.executeTool;
+            const fallbackNote = `原生搜索参数不兼容（${reason}），已受控降级至「${rebuilt.fallbackLabel}」并重试一次。`;
             callbacks?.onStage?.(
               "waiting_response",
               `原生搜索参数不兼容，已切换至「${rebuilt.fallbackLabel}」并重试一次…`
             );
+            callbacks?.onWebGrounding?.({
+              provider: protocol === "gemini" ? "gemini" : "openai",
+              serviceLabel: rebuilt.fallbackLabel,
+              channelKind: "host",
+              citations: [],
+              persistAllowed: true,
+              searchCount: 0,
+              fallbackUsed: true,
+              fallbackNote,
+            });
             continue;
           }
         }

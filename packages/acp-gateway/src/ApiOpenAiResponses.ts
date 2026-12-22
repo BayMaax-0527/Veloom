@@ -212,8 +212,8 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   const seenCitations = new Set<string>();
   const searchQueries: string[] = [];
   const seenSearchIds = new Set<string>();
-  let failedSearchCalls = 0;
-  let completedSearchCalls = 0;
+  const failedSearchIds = new Set<string>();
+  const completedSearchIds = new Set<string>();
   const fnCalls = new Map<string, { callId: string; name: string; argumentsText: string }>();
 
   const pushUrlCitation = (raw: Record<string, unknown>) => {
@@ -250,9 +250,9 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
           searchQueries.push(action.query.trim());
         }
         if (item.status === "failed" || item.status === "incomplete") {
-          failedSearchCalls += 1;
+          failedSearchIds.add(callId);
         } else if (item.status === "completed") {
-          completedSearchCalls += 1;
+          completedSearchIds.add(callId);
         }
       } else if (item.type === "function_call") {
         const callId = String(item.call_id ?? item.id ?? `call_${randomUUID().slice(0, 8)}`);
@@ -296,7 +296,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       assistantText = json.output_text;
       callbacks?.onTextDelta?.(assistantText);
     }
-    const searchCount = Math.max(seenSearchIds.size, completedSearchCalls);
+    const searchCount = Math.max(seenSearchIds.size, completedSearchIds.size);
     roundUsage = responsesUsage(json.usage as Record<string, unknown> | undefined, model, searchCount);
     stopReason = typeof json.status === "string" && json.status === "incomplete" ? "length" : "end_turn";
     finished = true;
@@ -331,11 +331,11 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       } else if (evType === "response.web_search_call.completed") {
         const id = typeof parsed.item_id === "string" ? parsed.item_id : `ws_${seenSearchIds.size + 1}`;
         seenSearchIds.add(id);
-        completedSearchCalls += 1;
+        completedSearchIds.add(id);
       } else if (evType === "response.web_search_call.failed") {
         const id = typeof parsed.item_id === "string" ? parsed.item_id : `ws_${seenSearchIds.size + 1}`;
         seenSearchIds.add(id);
-        failedSearchCalls += 1;
+        failedSearchIds.add(id);
       } else if (evType === "response.reasoning_summary_text.delta" && typeof parsed.delta === "string") {
         assistantReasoning += parsed.delta;
         callbacks?.onStage?.("thinking", "思考中…");
@@ -375,16 +375,17 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
         if (resp && Array.isArray(resp.output)) {
           inspectOutputItems(resp.output);
         }
-        const searchCount = Math.max(seenSearchIds.size, completedSearchCalls);
+        const searchCount = Math.max(seenSearchIds.size, completedSearchIds.size);
         roundUsage = responsesUsage(resp?.usage as Record<string, unknown> | undefined, model, searchCount);
         if (roundUsage) callbacks?.onUsageProgress?.(roundUsage);
       }
     }
   }
 
-  const searchCount = Math.max(seenSearchIds.size, completedSearchCalls);
-  if (searchCount > 0 || citations.length > 0 || failedSearchCalls > 0) {
-    const allSearchesFailed = failedSearchCalls > 0 && completedSearchCalls === 0 && citations.length === 0;
+  const searchCount = Math.max(seenSearchIds.size, completedSearchIds.size);
+  if (searchCount > 0 || citations.length > 0 || failedSearchIds.size > 0) {
+    const allSearchesFailed =
+      failedSearchIds.size > 0 && completedSearchIds.size === 0 && citations.length === 0;
     const grounding: WebSearchGroundingPayload = {
       provider: "openai",
       serviceLabel: "OpenAI 原生搜索（Responses API）",

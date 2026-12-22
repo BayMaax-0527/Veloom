@@ -116,7 +116,7 @@ export function buildAccountFingerprint(
   providerId?: string
 ): string {
   const payload = profile
-    ? `${profile.id}|${profile.protocol}|${profile.baseUrl.trim().toLowerCase()}|${profile.apiKey ? "keyed" : "keyless"}`
+    ? `${profile.id}|${profile.protocol ?? ""}|${(profile.baseUrl ?? "").trim().toLowerCase()}|${profile.apiKey ? "keyed" : "keyless"}`
     : `acp|${providerId ?? "unknown"}`;
   return createHash("sha256").update(payload).digest("hex").slice(0, 16);
 }
@@ -515,7 +515,9 @@ export function resolveWebSearchTurnPlan(input: ResolveWebSearchPlanInput): Reso
   const requestedMode: WebSearchApprovalMode = localOnly
     ? "per_call"
     : (input.request?.approvalMode ?? input.sessionGrant?.approvalMode ?? "per_call");
-  const requirePreviewable = localOnly || requestedMode === "per_call";
+  // Local-only material strictly requires query-previewable services (host or MCP) so vendor-initiated
+  // native search can never emit unreviewed queries; non-local-only per_call means single-turn only.
+  const requirePreviewable = localOnly;
 
   const preferredServiceId = input.request?.preferredServiceId;
   if (preferredServiceId) {

@@ -316,9 +316,10 @@ export function restoreConfig(
       const restoredKey = sameTarget && typeof old?.apiKey === "string" ? old.apiKey : "";
       const missing =
         (old?.credentialsUnavailable === true && !restoredKey) || (item.requiresKey === true && !restoredKey);
+      const { requiresKey: _rk, credentialsUnavailable: _cu, ...cleanItem } = item;
       restoredProviders[id] = {
-        ...item,
-        ...(restoredKey ? { apiKey: restoredKey } : {}),
+        ...cleanItem,
+        apiKey: restoredKey,
         ...(missing ? { credentialsUnavailable: true, requiresKey: true } : {}),
       };
     }

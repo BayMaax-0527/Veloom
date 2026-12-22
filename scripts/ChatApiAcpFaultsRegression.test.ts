@@ -385,3 +385,282 @@ test("truncated second tool round preserves reported usage and cannot execute th
   assert.equal(executed, 1);
   assert.deepEqual(usage, [5, 10]);
 });
+
+test("B3-03: transactional branch fork copies up to anchor user prompt once, excludes original reply & links bidirectionally", async () => {
+  const { moveToSystemTrash } = await import("@veloom/shared/SafeTrash.js");
+  const { VeloomDatabase } = await import("../apps/desktop/src/Database.js");
+  const dir = mkdtempSync(join(tmpdir(), "veloom-b303-db-"));
+  try {
+    const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
+    const proj = db.upsertProject("B303Proj", dir);
+    const parent = db.createSession(proj.id, "api:deepseek", "合同条款比对");
+    db.updateSessionConfig(parent.id, { modelId: "deepseek-chat" });
+
+    const u1 = db.addMessage({
+      sessionId: parent.id,
+      role: "user",
+      content: "请分析违约金上限条款",
+      providerId: "api:deepseek",
+    });
+    const a1 = db.addMessage({
+      sessionId: parent.id,
+      role: "assistant",
+      content: "DeepSeek 的原始回答（不应带入新分支）",
+      providerId: "api:deepseek",
+    });
+    db.addMessage({
+      sessionId: parent.id,
+      role: "user",
+      content: "后续追问第二轮（不应带入新分支）",
+      providerId: "api:deepseek",
+    });
+
+    // Anchor on assistant message a1 -> resolves back to user question u1
+    const forked = db.forkSessionForModelRetry({
+      sessionId: parent.id,
+      messageId: a1.id,
+      target: { providerId: "api:openai", modelId: "gpt-4.1" },
+      targetLabel: "OpenAI · gpt-4.1",
+    });
+
+    assert.equal(forked.originalUserMessageId, u1.id);
+    assert.equal(forked.copiedCount, 1);
+    assert.equal(forked.session.parentSessionId, parent.id);
+    assert.equal(forked.session.parentMessageId, u1.id);
+    assert.equal(forked.session.branchOriginMessageId, forked.anchorUserMessageId);
+    assert.equal(forked.session.providerId, "api:openai");
+    assert.equal(forked.session.modelId, "gpt-4.1");
+
+    const branchMsgs = db.listMessages(forked.session.id);
+    assert.equal(branchMsgs.length, 1);
+    assert.equal(branchMsgs[0]?.id, forked.anchorUserMessageId);
+    assert.equal(branchMsgs[0]?.role, "user");
+    assert.equal(branchMsgs[0]?.content, "请分析违约金上限条款");
+
+    // Bidirectional jump query from original session finds the child branch
+    const children = db.listChildBranches(parent.id);
+    assert.equal(children.length, 1);
+    assert.equal(children[0]?.sessionId, forked.session.id);
+    assert.equal(children[0]?.parentMessageId, u1.id);
+    assert.equal(children[0]?.branchOriginMessageId, forked.anchorUserMessageId);
+
+    // Original session remains completely intact
+    assert.equal(db.listMessages(parent.id).length, 3);
+    assert.equal(db.getSession(parent.id)?.providerId, "api:deepseek");
+
+    // Atomic in-place replacement creates backup for subsequent turns and updates model config atomically
+    let backupCreated = false;
+    const parentMsgs = db.listMessages(parent.id);
+    db.replaceTurnFrom({
+      expectedIds: parentMsgs.map((m) => m.id),
+      fromIndex: 0,
+      expectedProviderId: "api:deepseek",
+      nextSessionConfig: { providerId: "api:openai", modelId: "gpt-4.1" },
+      user: { sessionId: parent.id, role: "user", content: u1.content, providerId: "api:openai" },
+      assistant: {
+        sessionId: parent.id,
+        role: "assistant",
+        content: "OpenAI 原位重答结果",
+        providerId: "api:openai",
+      },
+      onBackupSessionCreated: () => {
+        backupCreated = true;
+      },
+    });
+    assert.equal(backupCreated, true);
+    assert.equal(db.getSession(parent.id)?.providerId, "api:openai");
+    assert.equal(db.getSession(parent.id)?.modelId, "gpt-4.1");
+    assert.equal(db.listMessages(parent.id).length, 2);
+    assert.equal(db.listMessages(parent.id)[1]?.content, "OpenAI 原位重答结果");
+    db.close();
+  } finally {
+    await moveToSystemTrash(dir).catch(() => {});
+  }
+});
+
+test("B3-03: previewModelSwitchRetry checks vision/local-only/API<->ACP disclosure and executeModelSwitchRetry deduplicates double-clicks", async () => {
+  const { registerHooks } = await import("node:module");
+  const { moveToSystemTrash } = await import("@veloom/shared/SafeTrash.js");
+  const { VeloomDatabase } = await import("../apps/desktop/src/Database.js");
+  const { ConfigStore } = await import("@veloom/config-store");
+
+  const mockElectron =
+    "data:text/javascript," +
+    encodeURIComponent(
+      "export const net={},app={isReady:()=>false,getVersion:()=>'0.1.0'},BrowserWindow={},Menu={},Tray={},ipcMain={},shell={},dialog={},globalShortcut={}," +
+        "nativeTheme={},Notification={},session={},safeStorage={},screen={},nativeImage={},protocol={};"
+    );
+  const hook = registerHooks({
+    resolve(name, context, next) {
+      return name === "electron" ? { shortCircuit: true, url: mockElectron } : next(name, context);
+    },
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), "veloom-b303-host-"));
+  try {
+    const { previewModelSwitchRetry, executeModelSwitchRetry } = await import(
+      "../apps/desktop/src/ChatBranchRetry.js"
+    );
+    const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
+    const configStore = new ConfigStore(dir, dir);
+    await configStore.upsertApiProfile({
+      id: "local-ollama",
+      name: "Ollama Local",
+      protocol: "openai-compatible",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      apiKey: "local",
+      models: ["qwen2.5:7b"],
+      defaultModel: "qwen2.5:7b",
+      enabled: true,
+    });
+    await configStore.upsertApiProfile({
+      id: "cloud-deepseek",
+      name: "DeepSeek Cloud",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.deepseek.com/v1",
+      apiKey: "sk-deepseek-test",
+      models: ["deepseek-chat"],
+      defaultModel: "deepseek-chat",
+      enabled: true,
+    });
+    await configStore.upsertApiProfile({
+      id: "cloud-openai",
+      name: "OpenAI Cloud",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-openai-test",
+      models: ["gpt-4.1"],
+      defaultModel: "gpt-4.1",
+      enabled: true,
+    });
+
+    const proj = db.upsertProject("LocalOnlyProj", dir);
+    const sess = db.createSession(proj.id, "api:local-ollama", "本地机密审查");
+    db.updateSessionConfig(sess.id, { modelId: "qwen2.5:7b" });
+    const userMsg = db.addMessage({
+      sessionId: sess.id,
+      role: "user",
+      content: "请看这张截图中的金额",
+      attachments: [
+        {
+          id: "img-1",
+          kind: "image",
+          name: "invoice.png",
+          mimeType: "image/png",
+          dataBase64: "iVBORw0KGgo=",
+        },
+      ],
+      providerId: "api:local-ollama",
+    });
+    const asstMsg = db.addMessage({
+      sessionId: sess.id,
+      role: "assistant",
+      content: "本地回答",
+      providerId: "api:local-ollama",
+    });
+
+    const fakeRt = {
+      db,
+      configStore,
+      loomCore: {
+        overview: async () => ({
+          options: {
+            revision: 1,
+            sources: [{ category: "workspace", account: proj.id, localOnly: true }],
+          },
+        }),
+      },
+      activeTurns: new Map(),
+      liveSessions: new Map(),
+      sessionConfigUpdates: new Map(),
+      authorizedChatLocalPaths: new Set(),
+      cachedPreferences: {},
+      extensionConnections: new AbortController(),
+      autoTitleEligibleSessions: new Set(),
+      pendingPermissions: new Map(),
+      pendingElicitations: new Map(),
+      mainWindow: null,
+      loomiPopup: null,
+    } as unknown as import("../apps/desktop/src/MainRuntime.js").MainRuntime;
+
+    // 1) Non-vision target model (deepseek-chat) blocked when history contains images
+    const nonVisionPreview = await previewModelSwitchRetry(fakeRt, {
+      sessionId: sess.id,
+      messageId: asstMsg.id,
+      target: { providerId: "api:cloud-deepseek", modelId: "deepseek-chat" },
+      mode: "new_branch",
+    });
+    assert.equal(nonVisionPreview.ok, false);
+    assert.ok(nonVisionPreview.capabilityError?.includes("不支持识图"));
+
+    // 2) Vision cloud model succeeds preview with local->cloud + localOnly disclosure warnings
+    const visionPreview = await previewModelSwitchRetry(fakeRt, {
+      sessionId: sess.id,
+      messageId: asstMsg.id,
+      target: { providerId: "api:cloud-openai", modelId: "gpt-4.1" },
+      mode: "new_branch",
+    });
+    assert.equal(visionPreview.ok, true);
+    assert.equal(visionPreview.hasLocalOnlyMaterial, true);
+    assert.equal(visionPreview.imageAttachmentCount, 1);
+    assert.ok(visionPreview.disclosureWarnings.some((w) => w.includes("本机模型切换到云端")));
+    assert.ok(visionPreview.disclosureWarnings.some((w) => w.includes("仅本机资料")));
+
+    // 3) Blocked Claude/Anthropic model rejected outright
+    const blockedPreview = await previewModelSwitchRetry(fakeRt, {
+      sessionId: sess.id,
+      messageId: asstMsg.id,
+      target: { providerId: "api:cloud-openai", modelId: "claude-sonnet-4" },
+      mode: "new_branch",
+    });
+    assert.equal(blockedPreview.ok, false);
+    assert.ok(blockedPreview.error?.includes("已禁用"));
+
+    // 4) Unconfirmed local-only disclosure rejected before creating any branch
+    const unconfirmedRes = await executeModelSwitchRetry(fakeRt, null, {
+      sessionId: sess.id,
+      messageId: asstMsg.id,
+      target: { providerId: "api:cloud-openai", modelId: "gpt-4.1" },
+      mode: "new_branch",
+      confirmedDisclosure: false,
+    });
+    assert.equal(unconfirmedRes.ok, false);
+    assert.equal(db.listChildBranches(sess.id).length, 0);
+
+    // 5) Concurrent double-click deduplication: second call returns { ok: true, deduplicated: true }
+    // and never spawns a second branch (simulated via slow overview)
+    let releaseOverview!: () => void;
+    const overviewGate = new Promise<void>((resolve) => {
+      releaseOverview = resolve;
+    });
+    (fakeRt as unknown as { loomCore: { overview: () => Promise<unknown> } }).loomCore = {
+      overview: async () => {
+        await overviewGate;
+        return { options: { revision: 1, sources: [] } };
+      },
+    };
+    const p1 = executeModelSwitchRetry(fakeRt, null, {
+      sessionId: sess.id,
+      messageId: userMsg.id,
+      target: { providerId: "api:cloud-deepseek", modelId: "deepseek-chat" },
+      mode: "new_branch",
+    });
+    const p2 = executeModelSwitchRetry(fakeRt, null, {
+      sessionId: sess.id,
+      messageId: userMsg.id,
+      target: { providerId: "api:cloud-deepseek", modelId: "deepseek-chat" },
+      mode: "new_branch",
+    });
+    const secondResult = await p2;
+    assert.equal(secondResult.ok, true);
+    assert.equal(secondResult.deduplicated, true);
+    releaseOverview();
+    const firstResult = await p1;
+    assert.equal(firstResult.ok, false, "non-vision target rejected cleanly after preview");
+    assert.equal(db.listChildBranches(sess.id).length, 0, "no branch leaked on failed preview");
+    db.close();
+  } finally {
+    hook.deregister();
+    await moveToSystemTrash(dir).catch(() => {});
+  }
+});
