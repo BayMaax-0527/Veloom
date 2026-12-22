@@ -177,7 +177,7 @@ app.once("browser-window-created", (_, win) => {
       await button("转为 Loomi 待办");
       await button("个人");
       await until('document.body.innerText.includes("已添加到 Loomi 待办")');
-      await click('button[title^="Loomi（"]');
+      await click('button[title^="Loomi"]');
       await until('document.querySelector("[role=log] [data-veloom-surface] input[type=checkbox]")!==null');
       await until('document.querySelector("[role=log] [data-chart-type]")!==null');
       assert.equal(await read('!!document.querySelector("[role=log] [data-veloom-surface=app]")'), true);

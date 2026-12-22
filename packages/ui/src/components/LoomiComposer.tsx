@@ -17,7 +17,7 @@ import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
 import type { LiteView } from "@veloom/shared/LoomLite";
-import type { LoomiAttachment, useLoomiDrafts } from "../app/UseLoomiDrafts.js";
+import type { LoomiAttachment } from "../app/UseLoomiDrafts.js";
 import { expandPromptTemplate, type PromptTemplateItem } from "@veloom/shared/PromptTemplates.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import {
@@ -49,12 +49,16 @@ import {
 import { SelectionQuoteBar } from "./SelectionQuoteBar.js";
 import { WebSearchControl } from "./WebSearchControl.js";
 import { useWebSearchState } from "../app/UseWebSearchState.js";
+import {
+  attachFiles,
+  type LoomiComposerDrafts,
+  readLoomiPastedImage as readImage,
+} from "./LoomiComposerAttachments.js";
 import type { ExternalSelectionSnapshot } from "@veloom/shared/Types.js";
 
-type Drafts = ReturnType<typeof useLoomiDrafts> &
-  Pick<AgentController, "setError" | "pending"> &
-  Partial<Pick<AgentController, "focusedDomain" | "selection" | "brief">>;
-type Conversation = Drafts &
+export { attachFiles };
+
+type Conversation = LoomiComposerDrafts &
   Partial<
     Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter" | "product" | "focus">
   > &
@@ -79,58 +83,6 @@ type ComposerProps = Pick<
   onConsumeExternalSelection?: () => void;
 };
 
-export function attachFiles(
-  agent: Drafts,
-  paths: string[],
-  enabled: boolean,
-  defaultDomain: LoomiProps["defaultDomain"]
-) {
-  if (!paths.length || agent.locked.current) return;
-  const { mode: effectiveMode, key, draft } = agent.current(enabled);
-  const todo = effectiveMode === "todo";
-  const chat = effectiveMode === "chat";
-  if (chat && (agent.selection || agent.brief) && !agent.focusedDomain)
-    return agent.setError("尚未确认当前事项的范围，请稍后重试。");
-  const present = new Set(draft.attachments.flatMap((a) => (a.kind === "file" ? [a.path] : [])));
-  const additions = [...new Set(paths)].filter((path) => !present.has(path));
-  if (!additions.length) return;
-  if (!chat && additions.length + present.size > (todo ? 40 : 8))
-    return agent.setError(todo ? "一条待办最多关联 40 个文件。" : "一条记录最多附带 8 个文件。");
-  const files = additions.map(
-    (path): LoomiAttachment => ({
-      id: crypto.randomUUID(),
-      kind: "file",
-      path,
-      isExternal: true,
-      name: path.split(/[\\/]/).at(-1) || path,
-    })
-  );
-  agent.edit(key, (prev) => ({
-    attachments: [...prev.attachments, ...files],
-    domain: prev.domain ?? ((chat && agent.focusedDomain) || defaultDomain),
-  }));
-  if (!chat && !todo) agent.openRecord();
-}
-
-function readImage(file: File): Promise<LoomiAttachment> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const dataBase64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
-      if (!dataBase64) return reject(Error("无法读取图片，请重新粘贴。"));
-      resolve({
-        id: crypto.randomUUID(),
-        kind: "image",
-        name: file.name || "截图.png",
-        mimeType: file.type,
-        dataBase64,
-        size: file.size,
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export function LoomiComposer({
   agent,
   enabled,
@@ -152,7 +104,7 @@ export function LoomiComposer({
   externalSelection = null,
   onConsumeExternalSelection,
 }: ComposerProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const loomiName = getLoomiDisplayName(loomiAppearance);
   const { brief, card, work } = agent;
   const client = useVeloomClient();
@@ -322,12 +274,15 @@ export function LoomiComposer({
   }, [menuKind, atTrigger?.query, slashTrigger?.query]);
 
   function expandTemplateIntoDraft(template: PromptTemplateItem, trailingText: string) {
+    const attachmentSelection = extractExplicitSelectionFromAttachments(attachments);
+    const usedExternalSelection =
+      !attachmentSelection && Boolean(externalSelection?.text) && template.body.includes("{{selection}}");
     const expanded = expandPromptTemplate(template, {
       trailingText,
       projectName: project?.name ?? null,
-      explicitSelection:
-        extractExplicitSelectionFromAttachments(attachments) ?? externalSelection?.text ?? null,
+      explicitSelection: attachmentSelection ?? externalSelection?.text ?? null,
     });
+    if (usedExternalSelection) onConsumeExternalSelection?.();
     templateUndoRef.current = {
       scopeKey: key,
       expandedText: expanded.text,
@@ -540,7 +495,13 @@ export function LoomiComposer({
         const items = references(scope);
         const prompt =
           input.trim() ||
-          (externalSelection ? "请查看带入的选区内容，概括主要信息。" : "请查看这些材料，概括主要内容。");
+          (externalSelection
+            ? locale === "en-US"
+              ? "Please review the attached selection and summarize the key points."
+              : "请查看带入的选区内容，概括主要信息。"
+            : locale === "en-US"
+              ? "Please review these materials and summarize the key points."
+              : "请查看这些材料，概括主要内容。");
         const text = items.length ? await withReferences(prompt, items, scope) : prompt;
         const webSearchPayload = webSearch.consumeWebSearchForTurn();
         const sendAttachments = externalSelection
@@ -830,6 +791,7 @@ export function LoomiComposer({
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
+                  e.stopPropagation();
                   setMenuDismissed(true);
                   return;
                 }

@@ -160,6 +160,16 @@ export function LoomiDialog() {
           );
         }
         setContext(ctx);
+        if (ctx.externalSelection && typeof ctx.externalSelection.epoch === "number") {
+          const ev = ctx.externalSelection;
+          if (
+            ev.epoch >= lastMainEpochRef.current &&
+            !(ev.epoch === lastMainEpochRef.current && ev.epoch === dismissedMainEpochRef.current)
+          ) {
+            lastMainEpochRef.current = ev.epoch;
+            setExternalSelection(ev.snapshot ?? null);
+          }
+        }
         if (ctx.pendingPermissions) setPendingPermissions(ctx.pendingPermissions);
         if (ctx.pendingElicitations) setPendingElicitations(ctx.pendingElicitations);
         const running = ctx.executions?.find((item) => item.origin === "popup");
@@ -205,7 +215,8 @@ export function LoomiDialog() {
         event.key === "Escape" &&
         !event.isComposing &&
         !speechActiveRef.current &&
-        !document.querySelector('[role="menu"]')
+        !document.querySelector('[role="menu"]') &&
+        !document.querySelector('[role="listbox"]')
       ) {
         cancelSpeechRef.current?.();
         dismissedMainEpochRef.current = lastMainEpochRef.current;
@@ -247,7 +258,7 @@ export function LoomiDialog() {
       if (ev.epoch < lastMainEpochRef.current) return;
       if (ev.epoch === lastMainEpochRef.current && ev.epoch === dismissedMainEpochRef.current) return;
       lastMainEpochRef.current = ev.epoch;
-      if (!ev.snapshot || document.hidden) {
+      if (!ev.snapshot) {
         setExternalSelection(null);
         return;
       }

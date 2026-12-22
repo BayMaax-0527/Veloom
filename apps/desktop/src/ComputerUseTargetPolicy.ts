@@ -111,10 +111,14 @@ export function evaluateComputerUseTargetPolicy(params: {
   const hay = `${appName} ${params.rawMessage ?? ""}`.toLowerCase();
 
   // 1. Hard self-approval immunity: NEVER allow controlling Veloom itself (unoverridable).
+  const selfPidMatched =
+    typeof params.selfPid === "number" &&
+    params.selfPid > 0 &&
+    new RegExp(`(?:^|[^\\d])pid:${params.selfPid}(?:$|[^\\d])`).test(hay);
   if (
     SELF_PROTECTED_TOKENS.some((tok) => hay.includes(tok)) ||
     (params.selfBundleId && hay.includes(params.selfBundleId.toLowerCase())) ||
-    (params.selfPid && hay.includes(`pid:${params.selfPid}`))
+    selfPidMatched
   ) {
     return {
       decision: "hard_block",
