@@ -22,7 +22,7 @@ import type {
 } from "../../../packages/shared/src/Types.js";
 import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
-import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
+import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
@@ -80,7 +80,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         ? customPath
         : (rt.cachedPreferences.cliOverrides[providerId]?.cliPath ?? null);
     const dynamicRecipes = await rt.cliAgentInstaller.loadCachedDynamicRecipes();
-    return testSingleCliProvider(
+    const res = await testSingleCliProvider(
       providerId,
       rt.appRoot,
       effectivePath,
@@ -91,6 +91,20 @@ export function registerCoreIpc(rt: MainRuntime): void {
         dynamicRecipes,
       }
     );
+    if (
+      res.ok &&
+      providerId === "codex" &&
+      rt.cachedPreferences.codexSessionIsolation !== false &&
+      !CODEX_ISOLATED_CLI_VERSION_RE.test(res.version ?? "")
+    ) {
+      return {
+        ...res,
+        ok: false,
+        launchCommand: null,
+        error: "已开启 Codex 临时会话隔离，当前仅验证了 CLI 0.172.0，暂不可用于会话连接。",
+      };
+    }
+    return res;
   });
 
   handle(
@@ -306,7 +320,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
           providerChanged ||
           (patch.modelId !== undefined &&
             patch.modelId !== current.modelId &&
-            rt.db.historyScope?.(sessionId))
+            rt.db.historyScope?.(sessionId)) ||
+          (patch.modeId === null &&
+            (current.modeId !== null || rt.liveSessions.get(sessionId)?.client.isConnected))
         )
           await closeLiveSession(rt, sessionId);
 
@@ -578,6 +594,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
       const hasLoomNote = Boolean(nextAttachments?.some((a) => a.kind === "loom_note"));
+      const hasLibraryNote = Boolean(nextAttachments?.some((a) => a.kind === "loom_note" && a.library));
       if (hasLoomNote && !ownsLoomFrame(rt, _e)) {
         return { ok: false, error: "请从主窗口操作脉络资料" };
       }
@@ -585,7 +602,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         return { ok: false, error: "消息内容不能为空" };
       }
       let retryTarget = expected;
-      if (!retryTarget && hasLoomNote) {
+      if (!retryTarget && hasLoomNote && !hasLibraryNote) {
         const sess = rt.db.getSession(sessionId);
         const state = await rt.loomCore?.overview?.().catch(() => undefined);
         if (sess && state) {

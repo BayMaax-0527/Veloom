@@ -120,6 +120,7 @@ function LoomiModelPopover({
   const [modelQuery, setModelQuery] = useState("");
   const submenu = useHoverSubmenuController<SubmenuKey>(140);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const rootMenuRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<SubmenuKey, HTMLButtonElement | null>>({
     provider: null,
@@ -189,6 +190,7 @@ function LoomiModelPopover({
           setModelQuery("");
         } else {
           closeMenu();
+          triggerRef.current?.focus();
         }
       }
     };
@@ -228,18 +230,29 @@ function LoomiModelPopover({
   }
 
   function handleRowKeyDown(e: React.KeyboardEvent, key: SubmenuKey) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const items = Array.from(
+        rootMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role^="menuitem"]:not(:disabled)') ??
+          []
+      );
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(e.currentTarget as HTMLButtonElement);
+      const step = e.key === "ArrowUp" ? -1 : 1;
+      items[(idx + step + items.length) % items.length]?.focus();
+      return;
+    }
     if (e.key === "ArrowRight") {
-      if (key === "mode")
-        requestAnimationFrame(() =>
-          document
-            .querySelector<HTMLButtonElement>(
-              `[data-vl-submenu-group="${menuGroupId}"] button[role="menuitemradio"]`
-            )
-            ?.focus()
-        );
       e.preventDefault();
       if (key === "model") setModelQuery("");
       submenu.openSubmenu(key);
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            `[data-vl-submenu-group="${menuGroupId}"] input[role="searchbox"], [data-vl-submenu-group="${menuGroupId}"] button[role^="menuitem"]:not(:disabled)`
+          )
+          ?.focus()
+      );
     } else if (e.key === "ArrowLeft" && submenu.activeKey === key) {
       e.preventDefault();
       submenu.closeSubmenuImmediate();
@@ -475,31 +488,50 @@ function LoomiModelPopover({
               {api ? (
                 <TaskAccessMenu menu={access} close={submenu.closeSubmenuImmediate} />
               ) : official?.modes?.length ? (
-                official.modes.map((m) => {
-                  const isSelected = (access.modeId ?? official.currentModeId) === m.value;
-                  return (
-                    <button
-                      key={m.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isSelected}
-                      className="ec-engine-option"
-                      title={m.description || m.name}
-                      onClick={() => {
-                        access.setMode(m.value);
-                        submenu.closeSubmenuImmediate();
-                      }}
-                    >
-                      <span className="ec-engine-option-copy">
-                        <span className="ec-engine-option-name">{m.name}</span>
-                        {m.description ? (
-                          <span className="ec-engine-option-desc">{m.description}</span>
-                        ) : null}
-                      </span>
-                      <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
-                    </button>
-                  );
-                })
+                <>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={access.modeId === undefined}
+                    className="ec-engine-option"
+                    onClick={() => {
+                      access.setMode(undefined);
+                      submenu.closeSubmenuImmediate();
+                    }}
+                  >
+                    <span className="ec-engine-option-copy">
+                      <span className="ec-engine-option-name">{t("lc.mdl.cliDefault")}</span>
+                    </span>
+                    <span className="ec-engine-check">
+                      {access.modeId === undefined ? <Check size={14} /> : null}
+                    </span>
+                  </button>
+                  {official.modes.map((m) => {
+                    const isSelected = access.modeId === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className="ec-engine-option"
+                        title={m.description || m.name}
+                        onClick={() => {
+                          access.setMode(m.value);
+                          submenu.closeSubmenuImmediate();
+                        }}
+                      >
+                        <span className="ec-engine-option-copy">
+                          <span className="ec-engine-option-name">{m.name}</span>
+                          {m.description ? (
+                            <span className="ec-engine-option-desc">{m.description}</span>
+                          ) : null}
+                        </span>
+                        <span className="ec-engine-check">{isSelected ? <Check size={14} /> : null}</span>
+                      </button>
+                    );
+                  })}
+                </>
               ) : (
                 <div className="ec-engine-empty">{t("lc.mdl.cliManagesAccess")}</div>
               )}
@@ -580,6 +612,7 @@ function LoomiModelPopover({
       </CascadingSubmenuPortal>
 
       <button
+        ref={triggerRef}
         type="button"
         className={styles.mode}
         aria-label={t("lc.mdl.chooseWithHint", { hint })}
@@ -614,7 +647,9 @@ export function useLoomiModel(
   loomiName = "Loomi",
   defaultProvider?: string | null,
   defaultModel?: string | null,
-  projectId?: string | null
+  projectId?: string | null,
+  taskContextKey = "loomi",
+  workspaceLabel?: string | null
 ) {
   const { t } = useT();
   const [saved, setSaved] = useState(savedChoice);
@@ -623,13 +658,27 @@ export function useLoomiModel(
   const matches = (model: Model) =>
     model.providerId === choice?.providerId && model.modelId === choice.modelId;
   const current = models?.find(matches);
-  const provider = choice?.providerId || defaultProvider || "";
-  const access = useTaskAccess("loomi", provider, choice?.modelId ?? defaultModel ?? null, projectId);
+  const fallbackModel = !choice && !defaultProvider ? models?.[0] : undefined;
+  const provider = choice?.providerId || defaultProvider || fallbackModel?.providerId || "";
+  const effectiveModel = choice
+    ? (choice.modelId ?? null)
+    : defaultProvider
+      ? (defaultModel ?? null)
+      : (fallbackModel?.modelId ?? defaultModel ?? null);
+  const access = useTaskAccess(
+    taskContextKey,
+    provider,
+    effectiveModel,
+    projectId,
+    undefined,
+    undefined,
+    workspaceLabel
+  );
   const official = current ?? models?.find((m) => m.providerId === provider);
   const permission = provider.startsWith("api:")
     ? { access: access.value }
     : access.modeId
-      ? { providerId: provider, modelId: choice?.modelId ?? defaultModel ?? undefined, modeId: access.modeId }
+      ? { providerId: provider, modelId: effectiveModel ?? undefined, modeId: access.modeId }
       : {};
   const missing = Boolean(choice && models && !current);
   useEffect(() => {

@@ -244,7 +244,8 @@ export const ZH_SETTINGS_CORE = {
   "sc.sec.legacyAutoSummary": "项目读取 {reads} · 新建成果 {writes} · 可信外部读取 {mcp}",
   "sc.sec.revokedLegacyNotice": "已撤销原设置的自动批准",
   "sc.sec.revokeLegacyBtn": "撤销自动批准",
-  "sc.sec.confirmShellDesc": "未命中白名单的命令弹窗核对；命中黑名单将直接拒绝",
+  "sc.sec.confirmShellDesc":
+    "前台对话执行命令始终逐次确认；此开关与白名单仅作用于受控后台/定时策略，命中黑名单将直接拒绝",
   "sc.sec.rememberSessionDesc": "同一对话中批准过的同类操作不再重复弹窗",
   "sc.sec.confirmMcpWritesDesc":
     "开启后，通过 MCP 发送消息或修改外部数据时需逐次确认。除已明确授权的持续委托外，Loomi 的外发草稿仍需你审阅并签发。",

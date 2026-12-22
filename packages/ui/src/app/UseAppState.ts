@@ -358,8 +358,7 @@ export function useAppState() {
   });
 
   const route = { session: activeSessionId ?? "draft", provider: currentProviderId, model: visibleModelId };
-  const account = access.instances?.[route.provider];
-  const taskMenu = useComposerAccess(route, activeProjectId, account, prefs);
+  const taskMenu = useComposerAccess(route, activeProject, access.instances?.[route.provider], prefs);
   const chatMemory = useChatSessionMemory({
     task: taskMenu.value,
     visibleModelId,

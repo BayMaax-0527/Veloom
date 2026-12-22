@@ -47,7 +47,11 @@ import {
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
 import { isSafeCitationHttpUrl } from "@veloom/shared/WebSearchTypes.js";
-import { canonicalLoomiWebSearchScope, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
+import {
+  canonicalLoomiWebSearchScope,
+  hasLocalOnlyTurnMaterial,
+  prepareTurnWebSearch,
+} from "./WebSearchTurnRuntime.js";
 
 export function foregroundModels(access: Access): LiteView["models"] {
   return (access.options.engines ?? []).flatMap((e) =>
@@ -284,6 +288,17 @@ export async function executeLoomi(
           }
         }
       };
+      const hasLocalOnlyBinding = access.auth.bindings.some((b) => b.localOnly);
+      const localOnlySelected =
+        hasLocalOnlyBinding &&
+        (input.selected.some((c) => {
+          const src = String((c as { source?: string }).source ?? "");
+          return Boolean(
+            src &&
+              access.auth.bindings.some((b) => b.localOnly && (src === b.account || src.includes(b.account)))
+          );
+        }) ||
+          (await hasLocalOnlyTurnMaterial(rt, project.id, safeAttachments)));
       const preparedWebSearch = await prepareTurnWebSearch({
         rt,
         sessionId: loomiWebScope.sessionId,
@@ -294,7 +309,7 @@ export async function executeLoomi(
         foreground: true,
         access: r.access,
         request: r.webSearch,
-        localOnlyMaterial: isLocalOnlyProject,
+        localOnlyMaterial: isLocalOnlyProject || localOnlySelected,
         // Loomi turns are persisted into Loom SQLite & FTS; Gemini non-persistable grounding is disabled here
         // unless display-only ephemeral surface is active (ToS compliance).
         displayCompliant: false,
@@ -493,7 +508,12 @@ export async function executeLoomi(
           }
           throw err;
         } finally {
-          if (entry) entry.activeEventSessionId = undefined;
+          if (entry) {
+            entry.activeEventSessionId = undefined;
+            entry.approvedPermissionKeys.clear();
+          }
+          rt.apiSessionApprovedPermissions.delete(loomSessionKey);
+          rt.onComputerUseTurnEnded?.(loomSessionKey);
           unbind();
         }
       });

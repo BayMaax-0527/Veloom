@@ -30,6 +30,7 @@ export function checkTaskAccess(access: TaskAccess | undefined, providerId: stri
   if (
     !providerId.startsWith("api:") ||
     providerId !== access.providerId ||
+    (access.preset === "full" && !access.modelId && Boolean(modelId)) ||
     (access.modelId && modelId && access.modelId !== modelId)
   )
     throw new Error("连接或模型已变更，请重新选择授权范围。");

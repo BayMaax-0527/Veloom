@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { dialog } from "electron";
 import { z } from "zod";
@@ -6,6 +7,8 @@ import type { CliInstallRequest, ProviderInfo } from "../../../packages/shared/s
 import type { MainRuntime } from "./MainRuntime.js";
 import { buildCliSpawnEnv } from "./MainRuntimeEnv.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+
+export const CODEX_ISOLATED_CLI_VERSION_RE = /(?:^|\s)v?0\.172\.0(?:\s|$)/;
 
 export async function detectDesktopAcpProviders(
   rt: MainRuntime,
@@ -19,12 +22,17 @@ export async function detectDesktopAcpProviders(
     dynamicRecipes,
     extraEnv: options.extraEnv ?? buildCliSpawnEnv(null, rt.cliAgentInstaller.getSearchDirs()),
   });
-  return providers.map((p) => isolateCodex(p, rt.appRoot, rt.cachedPreferences.codexSessionIsolation));
+  return providers.map((p) => isolateCodex(p, rt.appRoot, rt.cachedPreferences.codexSessionIsolation, true));
 }
 
-export function isolateCodex(p: ProviderInfo, root: string, enabled = true): ProviderInfo {
+export function isolateCodex(
+  p: ProviderInfo,
+  root: string,
+  enabled = true,
+  requireAdapterExists = false
+): ProviderInfo {
   if (!enabled || p.id !== "codex" || !p.cliPath) return p;
-  if (!/(?:^|\s)v?0\.172\.0(?:\s|$)/.test(p.cliVersion ?? ""))
+  if (!CODEX_ISOLATED_CLI_VERSION_RE.test(p.cliVersion ?? ""))
     return {
       ...p,
       ready: false,
@@ -32,12 +40,22 @@ export function isolateCodex(p: ProviderInfo, root: string, enabled = true): Pro
       launchArgs: [],
       label: p.label + "（临时会话仅验证了 CLI 0.172.0）",
     };
+  const ephemeralPath = join(root, "dist/desktop/CodexEphemeral.mjs");
+  if (requireAdapterExists && !existsSync(ephemeralPath)) {
+    return {
+      ...p,
+      ready: false,
+      adapterAvailable: false,
+      launchCommand: null,
+      launchArgs: [],
+    };
+  }
   return {
     ...p,
-    ready: true,
+    ready: p.authStatus !== "needs_login",
     adapterAvailable: true,
     launchCommand: process.execPath,
-    launchArgs: [join(root, "dist/desktop/CodexEphemeral.mjs")],
+    launchArgs: [ephemeralPath],
   };
 }
 

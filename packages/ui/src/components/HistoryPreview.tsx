@@ -14,6 +14,7 @@ export function HistoryPreview() {
       if (event.type === "history_preview") setQueue((q) => [...q, event]);
       if (event.type === "permission_resolved")
         setQueue((q) => q.filter((item) => item.requestId !== event.requestId));
+      if (event.type === "app_state_restored") setQueue([]);
     });
   }, []);
   const item = queue[0];
@@ -37,16 +38,24 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
           : "independent"
   );
   const [selected, setSelected] = useState<string[]>([]);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const pending = useRef(false);
   const answer = async (allow: boolean) => {
     if (pending.current) return;
     pending.current = true;
+    setSubmitFailed(false);
     try {
-      await tryGetVeloomClient()?.chat?.respondPermission(
+      const res = await tryGetVeloomClient()?.chat?.respondPermission(
         item.requestId,
         allow ? JSON.stringify({ mode, selected }) : null
       );
+      if (res && res.ok === false) {
+        setSubmitFailed(true);
+        return;
+      }
       dismiss();
+    } catch {
+      setSubmitFailed(true);
     } finally {
       pending.current = false;
     }
@@ -70,6 +79,12 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
             {item.retryText !== undefined ? t("cm.handoff.titleResend") : t("cm.handoff.titleShare")}
           </Dialog.Title>
           <Dialog.Description className="vl-dialog-desc">
+            {item.projectName || item.sessionTitle ? (
+              <>
+                <strong>{[item.projectName, item.sessionTitle].filter(Boolean).join(" · ")}</strong>
+                {" — "}
+              </>
+            ) : null}
             {item.source} → <strong>{item.target}</strong>
           </Dialog.Description>
           <div className={styles.scroll}>
@@ -133,6 +148,7 @@ function Handoff({ item, dismiss }: { item: HistoryPreviewEvent; dismiss: () => 
                 </div>
               </fieldset>
             )}
+            {submitFailed && <p className={styles.note}>{t("ah.sendFailed")}</p>}
             <p className={styles.note}>{t("cm.handoff.footerNote")}</p>
           </div>
           <div className="vl-dialog-footer">

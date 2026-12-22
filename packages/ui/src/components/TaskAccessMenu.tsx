@@ -1,8 +1,9 @@
 import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
-import { createContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { useT } from "../app/UseLocale.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
 
 const choices: ReadonlyArray<readonly [TaskAccess["preset"], I18nKey, I18nKey]> = [
   ["ask", "cc.access.ask.label", "cc.access.ask.desc"],
@@ -23,7 +24,8 @@ export function useTaskAccess(
   modelId: string | null,
   project?: string | null,
   instance?: string,
-  defaults?: { mode?: string; save: (mode: string | null) => Promise<unknown> }
+  defaults?: { mode?: string; save: (mode: string | null) => Promise<unknown> },
+  workspaceLabel?: string | null
 ) {
   const keyFor = (id: string) => JSON.stringify([project, id, providerId, modelId, instance]);
   const key = keyFor(session);
@@ -35,6 +37,28 @@ export function useTaskAccess(
     modelId,
     preset: "ask",
   };
+  const resetAll = useCallback(() => {
+    setValues({});
+    setTemporary(undefined);
+    setNative(undefined);
+  }, []);
+  useEffect(() => {
+    const client = tryGetVeloomClient();
+    const unsubs: Array<() => void> = [];
+    const onChatEvent = client?.chat?.onEvent;
+    if (typeof onChatEvent === "function") {
+      unsubs.push(
+        onChatEvent((event) => {
+          if (event.type === "approvals_cleared" || event.type === "app_state_restored") {
+            resetAll();
+          }
+        })
+      );
+    }
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [resetAll]);
   useEffect(() => {
     setTemporary((old) => (old?.key === key ? old : undefined));
     setNative((old) => (old?.key === key ? old : undefined));
@@ -58,23 +82,33 @@ export function useTaskAccess(
   }
   return {
     defaults,
+    workspaceLabel: workspaceLabel ?? null,
     value,
     set,
     consume,
+    resetAll,
     modeId: native?.key === key ? native.mode : undefined,
-    setMode: (mode: string) => setNative({ key, mode }),
+    setMode: (mode: string | undefined) => setNative(mode ? { key, mode } : undefined),
   };
 }
 export function useComposerAccess(
   { session, provider, model }: { session: string; provider: string; model: string | null },
-  project: string | null,
+  project: { id: string; path?: string; name?: string } | null,
   account: string | undefined,
   prefs: ReturnType<typeof import("../app/UseAppPreferences.js").useAppPreferences>
 ) {
-  return useTaskAccess(session, provider, model, project, account, {
-    mode: prefs.preferences.defaultModesByProvider?.[provider],
-    save: (mode) => prefs.handleUpdatePreferences({ defaultModesByProvider: { [provider]: mode } }),
-  });
+  return useTaskAccess(
+    session,
+    provider,
+    model,
+    project?.id ?? null,
+    account,
+    {
+      mode: prefs.preferences.defaultModesByProvider?.[provider],
+      save: (mode) => prefs.handleUpdatePreferences({ defaultModesByProvider: { [provider]: mode } }),
+    },
+    project?.path ?? project?.name ?? null
+  );
 }
 export type TaskMenu = ReturnType<typeof useTaskAccess>;
 export const TaskMenuContext = createContext<TaskMenu | null>(null);
@@ -125,7 +159,13 @@ export function TaskAccessMenu({ menu, close }: { menu: TaskMenu; close: () => v
               <span className="ec-engine-option-name">
                 {isWarnConfirm ? t("cc.access.confirmFull") : t(labelKey)}
               </span>
-              <span className="ec-engine-option-desc ec-access-description">{t(descKey)}</span>
+              <span className="ec-engine-option-desc ec-access-description">
+                {isWarnConfirm
+                  ? t("cc.access.confirmFullScope", {
+                      workspace: menu.workspaceLabel || t("nav.space"),
+                    })
+                  : t(descKey)}
+              </span>
             </span>
             <span className="ec-engine-check">{value.preset === id ? <Check size={14} /> : null}</span>
           </button>

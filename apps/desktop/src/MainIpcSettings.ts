@@ -14,6 +14,7 @@ import {
   closeLiveSession,
   type MainRuntime,
   prepareGlobalShortcut,
+  sendEvent,
   testNetworkProxy,
 } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
@@ -47,6 +48,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     }
     cleared += rt.apiSessionApprovedPermissions.size;
     invalidateTaskApprovals(rt);
+    sendEvent(rt, { type: "approvals_cleared" });
     return { ok: true, clearedSessions: cleared };
   });
   handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());

@@ -78,7 +78,13 @@ test("P0: Codex correlated MCP approval bypasses empty shell deny and correlates
   assert.equal(mcpApproval.title, "MCP 工具：computer-use / click");
   assert.match(mcpApproval.summary, /computer-use \/ click/);
   assert.match(mcpApproval.summary, /320/);
-  assert.equal(mcpApproval.permKey, JSON.stringify(["acp_mcp", "computer-use", "click"]));
+  assert.equal(
+    mcpApproval.permKey,
+    JSON.stringify(["acp_mcp", "computer-use", "click", JSON.stringify({ x: 320, y: 180 }, null, 2)])
+  );
+  tracker.observe(makeMcpStart("call-1b", "computer-use", "click", { x: 10, y: 20 }));
+  const mcpApprovalOther = tracker.resolveMcpApproval(makeCodexCorrelatedApproval("call-1b"));
+  assert.notEqual(mcpApprovalOther?.permKey, mcpApproval.permKey);
 
   const verdict = evaluateInteractiveAcpPermission({
     params: req,

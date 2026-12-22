@@ -141,10 +141,13 @@ export function ModelRetryMenu({
     };
   }, [menuOpen, loadReadyModels]);
 
+  const previewSeqRef = useRef(0);
+
   const fetchPreview = useCallback(
     async (option: ReadyModelOption, nextMode: ModelRetryMode) => {
       const client = tryGetVeloomClient();
       if (!client?.chat?.previewModelRetry) return;
+      const seq = ++previewSeqRef.current;
       setLoadingPreview(true);
       try {
         const res = await client.chat.previewModelRetry({
@@ -153,8 +156,9 @@ export function ModelRetryMenu({
           target: option.target,
           mode: nextMode,
         });
-        setPreview(res);
+        if (seq === previewSeqRef.current) setPreview(res);
       } catch (error) {
+        if (seq !== previewSeqRef.current) return;
         setPreview({
           ok: false,
           error: error instanceof Error ? error.message : String(error),
@@ -171,7 +175,7 @@ export function ModelRetryMenu({
           disclosureWarnings: [],
         });
       } finally {
-        setLoadingPreview(false);
+        if (seq === previewSeqRef.current) setLoadingPreview(false);
       }
     },
     [sessionId, messageId]
@@ -201,17 +205,18 @@ export function ModelRetryMenu({
     }
     submittingRef.current = true;
     setSubmitting(true);
+    const targetReq: ModelRetryExecuteRequest = {
+      sessionId,
+      messageId,
+      target: selectedOption.target,
+      mode,
+      confirmedDisclosure:
+        preview.hasLocalOnlyMaterial && preview.disclosureWarnings.length > 0 ? confirmedDisclosure : true,
+    };
+    // Close before invoking so HistoryPreview never stacks behind this modal dialog.
+    setSelectedOption(null);
     try {
-      const targetReq: ModelRetryExecuteRequest = {
-        sessionId,
-        messageId,
-        target: selectedOption.target,
-        mode,
-        confirmedDisclosure:
-          preview.hasLocalOnlyMaterial && preview.disclosureWarnings.length > 0 ? confirmedDisclosure : true,
-      };
-      const ok = await onRetryWithModel(targetReq);
-      if (ok) setSelectedOption(null);
+      await onRetryWithModel(targetReq);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);

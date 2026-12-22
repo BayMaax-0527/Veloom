@@ -1,9 +1,12 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { app, dialog } from "electron";
+import { resolveLocalePreference, setActiveLocale } from "@veloom/shared/I18n.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { appendRuntimeDiagnostic, buildSanitizedDiagnosticsMarkdown } from "./BackupDiagnostics.js";
 import { restoreSanitizedBackupBuffer } from "./BackupArchive.js";
 import { pausedRestore, runtimeArchive, saveUserArchive } from "./BackupRuntime.js";
+import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
+import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
@@ -20,8 +23,11 @@ import { lacksNativeAuthorization } from "./TaskPermissions.js";
 
 export async function syncRuntimeAfterBackupRestore(rt: MainRuntime): Promise<string | undefined> {
   rt.cachedPreferences = await rt.configStore.getAppPreferences();
+  setActiveLocale(resolveLocalePreference(rt.cachedPreferences.locale, app.getLocale()));
   await applyPreferencesSideEffects(rt.cachedPreferences);
   rt.providerConfigCache.clear();
+  invalidateCoreAcpProviderCache(rt);
+  await closeCoreAcpPool(rt).catch(() => {});
   await revokeExtensionConnections(rt);
   rt.db.recoverInterruptedTaskRuns();
   let notice: string | undefined;

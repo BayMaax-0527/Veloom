@@ -78,6 +78,13 @@ async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: Abort
   return choice as { mode: "full" | "summary" | "independent"; selected: string[] };
 }
 
+function safeOrigin(baseUrl: string): string | null {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  const parsed = URL.parse(trimmed) ?? URL.parse(`https://${trimmed}`);
+  return parsed?.origin ?? null;
+}
+
 export async function prepareHandoff(
   rt: MainRuntime,
   session: SessionRecord,
@@ -87,10 +94,12 @@ export async function prepareHandoff(
   text: string,
   signal: AbortSignal,
   brief: boolean,
-  retry?: MessageRecord
+  retry?: MessageRecord,
+  skipForNativeCommand = false
 ) {
   const id = session.id;
-  const previous = rt.db.historyScope?.(id);
+  const hasScopeSupport = typeof rt.db.historyScope === "function";
+  const previous = hasScopeSupport ? rt.db.historyScope(id) : undefined;
   const model = session.modelId || profile?.defaultModel || profile?.models[0] || null;
   const old = previous?.stream ?? randomUUID();
   const salt = previous?.salt ?? old;
@@ -102,6 +111,7 @@ export async function prepareHandoff(
     retryId && (previous?.exclude.includes(retryId) || (removed && removed.length !== handles.length));
   const changed =
     !brief &&
+    !skipForNativeCommand &&
     (outside ||
       ((visible.length > 0 || retry) &&
         ((source && source !== session.providerId) ||
@@ -150,15 +160,18 @@ export async function prepareHandoff(
     const target = [
       profile?.name ? profile.name + " (" + session.providerId + ")" : session.providerId,
       model,
-      profile ? new URL(profile.baseUrl).origin : null,
+      profile ? safeOrigin(profile.baseUrl) : null,
     ]
       .filter(Boolean)
       .join(" · ");
+    const projectName = rt.db.getProject?.(session.projectId)?.name;
     const choice = await decide(
       rt,
       {
         type: "history_preview",
         sessionId: id,
+        sessionTitle: session.title,
+        ...(projectName ? { projectName } : {}),
         requestId: randomUUID(),
         source: source || "旧对话",
         target,
@@ -233,17 +246,28 @@ export async function prepareHandoff(
     attachments,
     notice,
     restrictsHistory,
-    commit() {
+    needFreshAcpSession: Boolean(
+      !brief && !skipForNativeCommand && (restrictsHistory || (previous && previous.stream !== stream))
+    ),
+    commit(opts?: { unverified?: boolean; model?: string | null }) {
+      if (brief || skipForNativeCommand) return;
+      const nextModel = opts?.model !== undefined ? opts.model : scope.model;
+      const nextScope: HistoryScope = {
+        ...scope,
+        model: nextModel,
+        ...(opts?.unverified ? { recipient: "unverified" } : {}),
+      };
       if (
-        !brief &&
-        (notice ||
-          !previous ||
-          previous.stream !== stream ||
-          previous.recipient !== scope.recipient ||
-          previous.provider !== scope.provider ||
-          previous.model !== model)
-      )
-        rt.db.saveHistoryScope?.(id, scope);
+        opts?.unverified ||
+        notice ||
+        !previous ||
+        previous.stream !== nextScope.stream ||
+        previous.recipient !== nextScope.recipient ||
+        previous.provider !== nextScope.provider ||
+        previous.model !== nextScope.model
+      ) {
+        rt.db.saveHistoryScope?.(id, nextScope);
+      }
     },
   };
 }

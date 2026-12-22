@@ -317,6 +317,8 @@ export const EN_CHAT_CONTROLS = {
   "cc.access.full.desc":
     "This task only. Create documents and run public searches. Originals, commands and external actions still need approval.",
   "cc.access.confirmFull": "Confirm for this task",
+  "cc.access.confirmFullScope":
+    "Applies to this single task only (workspace: {workspace}). Allows creating new workspace files and policy-approved public search; editing existing files, shell commands, and external writes still require confirmation.",
   "cc.access.adjustScope": "Adjust scope",
   "cc.access.readOnly": "Read only",
   "cc.access.noCommands": "Block commands",

@@ -262,7 +262,7 @@ export const EN_SETTINGS_CORE = {
   "sc.sec.revokedLegacyNotice": "Revoked legacy auto-approvals",
   "sc.sec.revokeLegacyBtn": "Revoke Auto-Approvals",
   "sc.sec.confirmShellDesc":
-    "Prompts for commands not on the allowlist; denylisted commands are always blocked",
+    "Foreground chats always confirm shell commands per invocation; this toggle and allowlist apply only to background/scheduled policies, and denylist rules always block",
   "sc.sec.rememberSessionDesc": "Avoids re-prompting for identical approved actions within the same chat",
   "sc.sec.confirmMcpWritesDesc":
     "Requires confirmation before sending messages or modifying external data via MCP. Except for explicitly authorized standing delegations, Loomi's outbound drafts still require your review and approval.",

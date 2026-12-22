@@ -622,16 +622,15 @@ export function useChatActions(params: UseChatActionsParams) {
         setQuickShowTranscript(true);
       }
       setErrorText(null);
+      const choice = !brief && currentProviderId?.startsWith("api:") ? params.taskMenu?.value : undefined;
       stopWatching = window.veloom.chat.onEvent((event) => {
         if (event.type === "turn_started" && event.sessionId === sessionId) {
           started = true;
+          if (choice) params.taskMenu?.consume(sessionId);
           removeReferences(scope, selected);
         }
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();
       });
-      const choice = !brief && currentProviderId?.startsWith("api:") ? params.taskMenu?.value : undefined;
-      // The grant belongs to this attempt, even if the tool or transport later fails.
-      if (choice) params.taskMenu?.consume(sessionId);
       const outgoing = sentAttachments.length ? sentAttachments : undefined;
       const result = choice
         ? await window.veloom.chat.send(sessionId, text, outgoing, expected, undefined, choice)
@@ -676,6 +675,7 @@ export function useChatActions(params: UseChatActionsParams) {
   const handleRunInlineAiRewrite = (inputPayload: { filePath: string; label: string; prompt: string }) =>
     runInlineAiRewriteAction(
       {
+        taskMenu: params.taskMenu,
         activeProjectId,
         activeProject,
         activeSessionId,

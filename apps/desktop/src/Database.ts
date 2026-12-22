@@ -1,4 +1,4 @@
-import { parseHistoryScope } from "./ConversationHistory.js";
+import { deriveInheritedHistoryScope, parseHistoryScope } from "./ConversationHistory.js";
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
@@ -557,7 +557,7 @@ export class VeloomDatabase {
         insertStmt.run(newMsgId, forked.id, msg.id);
         indexMessageFts(this.db, this.fts, newMsgId, forked.id, msg.content);
       }
-      this.inheritScope(source.id, forked.id);
+      this.inheritScope(source.id, forked.id, prefix);
       return this.getSession(forked.id)!;
     });
   }
@@ -676,12 +676,11 @@ export class VeloomDatabase {
         const msg = prefix[i]!;
         const isAnchor = i === prefix.length - 1;
         const newMsgId = isAnchor ? anchorUserMessageId : randomUUID();
-        const providerForRow = isAnchor ? params.target.providerId : msg.providerId;
-        insertStmt.run(newMsgId, forkedId, providerForRow, msg.id);
+        insertStmt.run(newMsgId, forkedId, msg.providerId, msg.id);
         indexMessageFts(this.db, this.fts, newMsgId, forkedId, msg.content);
       }
 
-      this.inheritScope(source.id, forkedId);
+      this.inheritScope(source.id, forkedId, prefix, source);
       return {
         session: this.getSession(forkedId)!,
         anchorUserMessageId,
@@ -712,9 +711,14 @@ export class VeloomDatabase {
     this.db.prepare("UPDATE sessions SET history_scope_json=? WHERE id=?").run(JSON.stringify(scope), id);
   }
 
-  private inheritScope(id: string, child: string) {
-    const scope = this.historyScope(id);
-    if (scope) this.saveHistoryScope(child, { ...scope, stream: randomUUID() });
+  private inheritScope(id: string, child: string, prefix?: MessageRecord[], source?: SessionRecord) {
+    const next = deriveInheritedHistoryScope({
+      scope: this.historyScope(id),
+      prefix,
+      source,
+      nextStream: randomUUID(),
+    });
+    if (next) this.saveHistoryScope(child, next);
   }
 
   listMessages(sessionId: string): MessageRecord[] {

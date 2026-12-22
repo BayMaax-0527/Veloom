@@ -387,6 +387,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         requestedAt: Date.now(),
       });
 
+      const approvalCacheKey = eventSessionId.startsWith("loomi:") ? eventSessionId : poolSessionId;
       const granted = await requestDirectPermission(
         rt,
         eventSessionId,
@@ -398,7 +399,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
           onceOnly: forceOnceOnly,
         },
         turnSignal,
-        poolSessionId
+        approvalCacheKey
       );
 
       if (!granted) {
@@ -408,7 +409,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       }
 
       // A host session decision must never create a permanent application rule.
-      const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(poolSessionId)?.has(permKey);
+      const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(approvalCacheKey)?.has(permKey);
       monitorHub.onAuthResolved(
         eventSessionId,
         verdict.appKey,

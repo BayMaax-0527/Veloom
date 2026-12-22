@@ -8,7 +8,12 @@ import type {
   WebSearchProviderId,
 } from "@veloom/shared/Types.js";
 import { executeModelSwitchRetry, previewModelSwitchRetry } from "./ChatBranchRetry.js";
-import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import {
+  bumpSessionRevision,
+  electronFetch,
+  invalidateTaskApprovals,
+  type MainRuntime,
+} from "./MainRuntime.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   buildTurnWebSearchScope,
@@ -48,7 +53,7 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
   handleMain("veloom:webSearch:setConfig", async (_event, patch: WebSearchConfigPatch) => {
     const updated = await rt.configStore.setWebSearchConfig(patch);
     rt.webSearchGrants.invalidateAll();
-    rt.liveSessionRevision += 1;
+    invalidateTaskApprovals(rt, true);
     return updated;
   });
 
@@ -184,7 +189,10 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
       }
     ) => {
       const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId ?? "");
-      rt.liveSessionRevision += 1;
+      bumpSessionRevision(rt, input.sessionId);
+      if (canon.sessionId !== input.sessionId) {
+        bumpSessionRevision(rt, canon.sessionId);
+      }
       const revokedCanonical = rt.webSearchGrants.revokeSession(canon.sessionId);
       const revokedRaw =
         canon.sessionId !== input.sessionId ? rt.webSearchGrants.revokeSession(input.sessionId) : false;

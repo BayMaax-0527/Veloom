@@ -313,6 +313,8 @@ export const ZH_CHAT_CONTROLS = {
   "cc.access.full.label": "完全访问权限",
   "cc.access.full.desc": "本任务可在当前项目新建成果、检索公开资料。修改原件、执行命令、外发仍须确认。",
   "cc.access.confirmFull": "确认仅本任务使用",
+  "cc.access.confirmFullScope":
+    "仅本次任务生效（工作区：{workspace}），可在当前项目新建文件与按策略公开搜索；修改原件、执行命令与外发仍须逐次确认。",
   "cc.access.adjustScope": "调整范围",
   "cc.access.readOnly": "只读",
   "cc.access.noCommands": "禁止命令",

@@ -171,6 +171,7 @@ export function LoomiComposer({
     };
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
+  const loomiTaskKey = `loomi:${card?.id || work?.id || brief?.id || "general"}`;
   const model = useLoomiModel(
     models,
     busy,
@@ -178,7 +179,9 @@ export function LoomiComposer({
     loomiName,
     defaultProviderId,
     defaultModelId,
-    project?.id
+    project?.id,
+    loomiTaskKey,
+    project?.path ?? project?.name ?? null
   );
   const effectiveModelId = model.choice?.modelId || defaultModelId || null;
   const atTrigger = useMemo(

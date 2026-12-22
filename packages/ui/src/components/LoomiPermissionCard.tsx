@@ -96,20 +96,17 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
           {isHighRisk ? t("permission.highRiskFoot") : t("permission.confirmFoot")}
         </div>
         <div className={styles.footRight}>
-          {request.options.map((opt) => {
-            const isReject = opt.kind === "reject_once" || opt.kind === "reject_always";
-            return (
-              <button
-                key={opt.optionId}
-                type="button"
-                disabled={submitting}
-                className={optionButtonClass(opt.kind)}
-                onClick={() => void decide(isReject ? null : opt.optionId)}
-              >
-                {optionLabel(opt)}
-              </button>
-            );
-          })}
+          {request.options.map((opt) => (
+            <button
+              key={opt.optionId}
+              type="button"
+              disabled={submitting}
+              className={optionButtonClass(opt.kind)}
+              onClick={() => void decide(opt.optionId)}
+            >
+              {optionLabel(opt)}
+            </button>
+          ))}
         </div>
       </div>
     </section>

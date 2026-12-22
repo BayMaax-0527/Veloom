@@ -43,7 +43,8 @@ export async function attachInteractiveMcp(
           signal,
           authorize: async (request, callSignal) => {
             await entry.foregroundHooks?.verify();
-            if (!(await requestDirectPermission(rt, id, request, callSignal, sessionId))) return false;
+            const approvalCacheKey = id.startsWith("loomi:") ? id : sessionId;
+            if (!(await requestDirectPermission(rt, id, request, callSignal, approvalCacheKey))) return false;
             await entry.foregroundHooks?.verify();
             return (
               entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry

@@ -1,4 +1,5 @@
 import type * as acp from "@agentclientprotocol/sdk";
+import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
 import { runApiTurn } from "../../../packages/acp-gateway/src/Index.js";
 import type {
   ApiProviderProfile,
@@ -212,6 +213,10 @@ export async function generateApiAutoSessionTitle(
   if (!modelId || (onlyMatter && !stripVeloomWrapperTags(params.userText).trim())) {
     return { title: null, usage: null, durationMs: 0 };
   }
+  const searchCap = inspectNativeSearchCapability({ profile: params.profile, modelId });
+  if (searchCap.forcedByModel && !searchCap.canDisableSearch) {
+    return { title: null, usage: null, durationMs: 0 };
+  }
   const userPrompt = buildAutoTitleUserPrompt({
     userText: params.userText,
     assistantText: params.assistantText,
@@ -248,6 +253,7 @@ export async function generateApiAutoSessionTitle(
         },
       },
       signal: controller.signal,
+      nativeSearch: { enabled: false, forceDisable: true },
       maxToolRounds: 0,
       maxRetries: 0,
       fetchImpl: params.fetchImpl,

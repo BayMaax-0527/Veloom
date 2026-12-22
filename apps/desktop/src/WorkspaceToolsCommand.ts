@@ -42,10 +42,21 @@ export async function executeWorkspaceOfficeGenerate(
       isError: true,
     };
   }
-  const resolvedOfficeTarget = await resolveProjectTarget(
+  let resolvedOfficeTarget = await resolveProjectTarget(
     relPath.toLowerCase().endsWith("." + format) ? relPath : relPath + "." + format,
     true
   );
+  if (existsSync(resolvedOfficeTarget)) {
+    const ext = extname(resolvedOfficeTarget);
+    const stem = resolvedOfficeTarget.slice(0, resolvedOfficeTarget.length - ext.length);
+    for (let n = 2; n < 10_000; n += 1) {
+      const candidate = `${stem}-${n}${ext}`;
+      if (!existsSync(candidate)) {
+        resolvedOfficeTarget = candidate;
+        break;
+      }
+    }
+  }
   const resolvedProt = isProtectedSensitiveFile(
     resolvedOfficeTarget,
     permissionPolicy?.protectedFilePatterns

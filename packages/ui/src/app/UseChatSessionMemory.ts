@@ -196,10 +196,10 @@ export function useChatSessionMemory({
   });
 
   const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
-  const current = useRef({ key, activeSession });
+  const current = useRef({ key, activeSession, task });
   useLayoutEffect(() => {
-    current.current = { key, activeSession };
-  }, [key, activeSession]);
+    current.current = { key, activeSession, task };
+  }, [key, activeSession, task]);
 
   // A removed grant is final for this selection. A future release, even after reauthorization
   // with the same document ID, must not send either the old request or a stripped-down version.
@@ -281,9 +281,28 @@ export function useChatSessionMemory({
           attempt.started = false;
           attempt.outcome = undefined;
           try {
-            const outbound = item.panels?.length
-              ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
-              : item;
+            const liveTask = current.current.task;
+            const effectiveTask =
+              item.task && liveTask && liveTask.providerId === item.task.providerId
+                ? {
+                    ...liveTask,
+                    preset:
+                      liveTask.preset === "ask" || item.task.preset === "ask"
+                        ? ("ask" as const)
+                        : ("assist" as const),
+                    readOnly: Boolean(item.task.readOnly || liveTask.readOnly),
+                    noCommands: Boolean(item.task.noCommands || liveTask.noCommands),
+                    noExtensions: Boolean(item.task.noExtensions || liveTask.noExtensions),
+                    noDesktop: Boolean(item.task.noDesktop || liveTask.noDesktop),
+                    noNetwork: Boolean(item.task.noNetwork || liveTask.noNetwork),
+                  }
+                : item.task;
+            const outbound = {
+              ...(item.panels?.length
+                ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
+                : item),
+              ...(effectiveTask ? { task: effectiveTask } : {}),
+            };
             if (!mounted) break;
             const result = await sendQueued(sessionId, outbound);
             if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
@@ -295,11 +314,7 @@ export function useChatSessionMemory({
             if (mounted) {
               // A started turn owns its message in history. A refused selection becomes edit-only.
               if (!attempt.started) {
-                const failed = item.expected
-                  ? pause(item)
-                  : item.panels?.length
-                    ? { ...item, review: "draft" as const }
-                    : item;
+                const failed = item.expected ? pause(item) : { ...item, review: "draft" as const };
                 replaceQueue(sessionId, [failed, ...(queuedRef.current[sessionId] ?? [])]);
               }
               pushFloatingToast(

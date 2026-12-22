@@ -126,6 +126,58 @@ export function parseHistoryScope(raw: unknown): HistoryScope | null {
   }
 }
 export const historyId = (m: MessageRecord) => m.originMessageId || m.id;
+export function deriveInheritedHistoryScope(params: {
+  scope: HistoryScope | null;
+  prefix?: MessageRecord[];
+  source?: { providerId: string; modelId?: string | null };
+  nextStream: string;
+}): HistoryScope | null {
+  const { scope, prefix, source, nextStream } = params;
+  if (!scope) {
+    if (source && prefix?.length) {
+      return {
+        provider: source.providerId,
+        model: source.modelId ?? null,
+        recipient: "unverified",
+        stream: nextStream,
+        exclude: [],
+        materials: {},
+      };
+    }
+    return null;
+  }
+  if (!prefix) {
+    return { ...scope, stream: nextStream };
+  }
+  const present = new Set(prefix.map(historyId));
+  const tip = prefix.at(-1);
+  const crossedBoundary = Boolean(tip && scope.exclude.includes(historyId(tip)));
+  const materials: Record<string, number[]> = {};
+  for (const [key, val] of Object.entries(scope.materials)) {
+    if (present.has(key)) materials[key] = val;
+  }
+  if (crossedBoundary) {
+    return {
+      ...scope,
+      recipient: "unverified",
+      stream: nextStream,
+      exclude: [],
+      summary: undefined,
+      materials,
+    };
+  }
+  const exclude = scope.exclude.filter((key) => present.has(key));
+  const summaryMissing = Boolean(scope.summary && !present.has(scope.summary.through));
+  return {
+    ...scope,
+    stream: nextStream,
+    exclude,
+    materials,
+    summary: summaryMissing ? undefined : scope.summary,
+    ...(summaryMissing ? { recipient: "unverified" } : {}),
+  };
+}
+
 export function scopedHistory(messages: MessageRecord[], scope?: HistoryScope | null) {
   const visible = effectiveHistory(messages);
   if (!scope) return visible;

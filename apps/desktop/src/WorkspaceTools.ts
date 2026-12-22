@@ -43,6 +43,48 @@ import {
   isSearchMcpToolDeclaration,
   type ResolvedWebSearchPlan,
 } from "./WebSearchPolicy.js";
+
+const SEARCH_MCP_QUERY_KEYS = new Set(["query", "q", "search_query", "keywords"]);
+const SEARCH_MCP_SCALAR_META_KEYS = new Set([
+  "limit",
+  "max_results",
+  "maxResults",
+  "count",
+  "num",
+  "page",
+  "offset",
+  "safe_search",
+  "safeSearch",
+  "freshness",
+  "time_range",
+  "timeRange",
+  "days",
+  "topic",
+  "search_depth",
+  "searchDepth",
+  "language",
+  "lang",
+  "country",
+  "region",
+]);
+
+function extractUnambiguousSearchMcpQuery(args: Record<string, unknown>): string | undefined {
+  let query: string | undefined;
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined || value === null) continue;
+    if (SEARCH_MCP_QUERY_KEYS.has(key)) {
+      if (typeof value !== "string" || !value.trim() || query !== undefined) return undefined;
+      query = value.trim();
+      continue;
+    }
+    if (SEARCH_MCP_SCALAR_META_KEYS.has(key)) {
+      if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") continue;
+      return undefined;
+    }
+    return undefined;
+  }
+  return query;
+}
 import {
   buildMcpSearchGroundingPayload,
   checkSearchOffBypass,
@@ -321,11 +363,13 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }
           if (!task && activeWebSearchPlan.approvalMode === "per_call") {
             const label = activeWebSearchPlan.selectedService?.label ?? route!.serverId;
+            const searchQuery = extractUnambiguousSearchMcpQuery(args);
             const approved = await permit({
               kind: "search",
               title: `网页搜索（MCP）· ${label}`,
               summary: `搜索服务：${label}\n工具：${name}\n参数：${JSON.stringify(args, null, 2)}\n说明：仅发送上述公开查询参数；不会继承项目自动读权限。`,
               permKey: JSON.stringify(["web_search_mcp", route!.serverId, name, args]),
+              ...(searchQuery ? { searchQuery } : {}),
               isReadOnly: false,
               onceOnly: true,
             });
