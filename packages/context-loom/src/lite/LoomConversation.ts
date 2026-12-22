@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { check, key, requireItem } from "../core/Contracts.js";
-import { mailbox, safeLine } from "../core/DeliveryPrimitives.js";
+import { normalizeAndValidateCc, safeLine } from "../core/DeliveryPrimitives.js";
 import type { LiteDomain, LiteFacets, LiteRequest, LiteState } from "@veloom/shared/LoomLite.js";
 import {
   computeQuoteVersionDigest,
@@ -233,9 +233,24 @@ export async function actOnCard(
     for (const plan of f.filePlans ?? []) plan.revision++;
   } else {
     const draft = f.replyDrafts?.find((p) => p.id === r.productId);
+    const calEvent = f.events?.find((p) => p.id === r.productId);
     const document = f.artifacts?.find((p) => p.id === r.productId);
     const table = f.tables?.find((p) => p.id === r.productId);
-    if (document) {
+    if (calEvent) {
+      check((calEvent.revision ?? 1) === r.revision, "日程提议已更新，请重新打开");
+      if (r.targetCalendarId !== undefined) {
+        check(safeLine(r.targetCalendarId), "目标日历标识无效");
+        calEvent.targetCalendarId = r.targetCalendarId;
+      }
+      if (r.subject !== undefined && r.subject.trim()) {
+        check(safeLine(r.subject.trim()), "日程标题无效");
+        calEvent.title = r.subject.trim();
+      }
+      if (r.bodyText !== undefined) {
+        calEvent.notes = r.bodyText.trim() || undefined;
+      }
+      calEvent.revision = (calEvent.revision ?? 1) + 1;
+    } else if (document) {
       check(
         !document.filePath && document.revision === r.revision && r.bodyText.trim(),
         "内容已更新或需在文件编辑器修改"
@@ -276,18 +291,19 @@ export async function actOnCard(
       draft.subject = r.subject ?? draft.subject;
       if (r.cc !== undefined) {
         check(draft.channel === "email", "仅邮件草稿支持抄送（Cc）");
-        const seenCc = new Set<string>();
-        const cleanCc: string[] = [];
-        for (const rawAddr of r.cc) {
-          const addr = rawAddr.trim();
-          check(safeLine(addr) && mailbox(addr), `抄送邮箱格式无效：${addr}`);
-          const lower = addr.toLowerCase();
-          if (seenCc.has(lower)) continue;
-          seenCc.add(lower);
-          cleanCc.push(addr);
-        }
-        check(cleanCc.length <= 10, "抄送人数最多 10 人");
+        const cleanCc = normalizeAndValidateCc(r.cc, {
+          to: draft.recipient ? [draft.recipient] : undefined,
+        });
         draft.cc = cleanCc.length ? cleanCc : undefined;
+      }
+      if (r.taskMeta !== undefined) {
+        check(draft.channel === "plugin", "仅插件任务草稿支持任务字段编辑");
+        const nextTaskMeta = {
+          ...(r.taskMeta.assignee?.trim() ? { assignee: r.taskMeta.assignee.trim() } : {}),
+          ...(r.taskMeta.dueAt?.trim() ? { dueAt: r.taskMeta.dueAt.trim() } : {}),
+          ...(r.taskMeta.tasklist?.trim() ? { tasklist: r.taskMeta.tasklist.trim() } : {}),
+        };
+        draft.taskMeta = Object.keys(nextTaskMeta).length ? nextTaskMeta : undefined;
       }
       if (r.attachmentRefs !== undefined) {
         check(draft.channel === "email", "仅邮件草稿支持附带空间文件");

@@ -15,9 +15,11 @@ import {
   type Original,
 } from "../core/Contracts.js";
 import {
+  calendarEventOutputHash,
   checkDeliveryAccess,
   mailbox,
   mailOutput,
+  normalizeAndValidateCc,
   safeLine,
   type DeliveryMaterial,
   type SourceCheck,
@@ -218,8 +220,7 @@ export function actionMaterial(
       subject: calendarWrite.title,
       body,
       action: hash("calendar-write", calBinding.source, matchedEvent.targetCalendarId, matchedEvent.id),
-      output: hash(
-        "calendar-event",
+      output: calendarEventOutputHash(
         calBinding.source,
         calendarWrite.title,
         startIso,
@@ -400,7 +401,13 @@ export function actionMaterial(
           safeLine(dispatch.actionName),
         "未找到原件所属的可用插件动作。"
       );
-      const params = dispatch.params ?? {};
+      const baseParams = dispatch.params ?? {};
+      const params: Record<string, string | number | boolean> = {
+        ...baseParams,
+        ...(product.taskMeta?.assignee?.trim() ? { assignee: product.taskMeta.assignee.trim() } : {}),
+        ...(product.taskMeta?.dueAt?.trim() ? { dueAt: product.taskMeta.dueAt.trim() } : {}),
+        ...(product.taskMeta?.tasklist?.trim() ? { tasklist: product.taskMeta.tasklist.trim() } : {}),
+      };
       const label = dispatch.targetLabel || ref.locator;
       check(!product.recipient || product.recipient === label, "请核对插件接收对象");
       const isTaskAction = dispatch.actionName === "create_task" || dispatch.actionName === "create_todo";
@@ -428,6 +435,17 @@ export function actionMaterial(
               : {}),
           }
         : undefined;
+      const chatIdVal =
+        typeof params.chatId === "string" && params.chatId.trim() ? params.chatId.trim() : undefined;
+      const pluginTargetMeta =
+        !isTaskAction && (chatIdVal || dispatch.groupName || dispatch.identityKind || dispatch.originSnippet)
+          ? {
+              ...(chatIdVal ? { chatId: chatIdVal } : {}),
+              ...(dispatch.groupName ? { groupName: dispatch.groupName } : {}),
+              ...(dispatch.identityKind ? { identityKind: dispatch.identityKind } : {}),
+              ...(dispatch.originSnippet ? { originSnippet: dispatch.originSnippet } : {}),
+            }
+          : undefined;
       const action = hash(
         "plugin-dispatch",
         ref.source,
@@ -446,6 +464,7 @@ export function actionMaterial(
         body,
         ...(pluginActionLabel ? { pluginActionLabel } : {}),
         ...(pluginTaskMeta ? { pluginTaskMeta } : {}),
+        ...(pluginTargetMeta ? { pluginTargetMeta } : {}),
         pluginDispatch: {
           kind: binding.category,
           pluginId: dispatch.pluginId,
@@ -453,6 +472,7 @@ export function actionMaterial(
           params,
           ...(pluginActionLabel ? { actionLabel: pluginActionLabel } : {}),
           ...(pluginTaskMeta ? { taskMeta: pluginTaskMeta } : {}),
+          ...(pluginTargetMeta ? { targetMeta: pluginTargetMeta } : {}),
         },
         output: hash("plugin-output", action, body),
       };
@@ -470,22 +490,11 @@ export function actionMaterial(
         changed
       );
       // Validate, deduplicate, and verify explicit user-added Cc recipients (Bcc strictly unsupported).
-      const rawCc = product.cc ?? [];
-      check(rawCc.length <= 10, "抄送人数最多 10 人。");
-      const seenCc = new Set<string>();
-      const cc: string[] = [];
-      for (const itemCc of rawCc) {
-        const clean = itemCc.trim();
-        check(safeLine(clean) && mailbox(clean), `抄送邮箱格式无效：${clean}`);
-        const normalized = mailAddress(clean);
-        const lower = normalized.toLowerCase();
-        check(lower !== from.toLowerCase(), "抄送地址不能与发件账号相同。");
-        check(lower !== to.toLowerCase(), "抄送地址不能与主收件人重复。");
-        if (!seenCc.has(lower)) {
-          seenCc.add(lower);
-          cc.push(normalized);
-        }
-      }
+      const cc = normalizeAndValidateCc(product.cc ?? [], {
+        from,
+        to: [to],
+        normalize: mailAddress,
+      });
       const matches = sentBindings(auth, binding);
       check(matches.length === 1, "无法确定原邮箱的已发送范围");
       const sentSource = matches[0].source;

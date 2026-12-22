@@ -210,7 +210,12 @@ export async function recheckReviews(
       view.pendingSubject !== old.pendingSubject ||
       JSON.stringify(view.cc ?? []) !== JSON.stringify(old.cc ?? []) ||
       JSON.stringify(view.attachmentNames ?? []) !== JSON.stringify(old.attachmentNames ?? []) ||
-      JSON.stringify(view.attachmentVersions ?? []) !== JSON.stringify(old.attachmentVersions ?? [])
+      JSON.stringify(view.attachmentVersions ?? []) !== JSON.stringify(old.attachmentVersions ?? []) ||
+      JSON.stringify(view.attachmentSizes ?? []) !== JSON.stringify(old.attachmentSizes ?? []) ||
+      view.pluginActionLabel !== old.pluginActionLabel ||
+      JSON.stringify(view.pluginTaskMeta ?? null) !== JSON.stringify(old.pluginTaskMeta ?? null) ||
+      JSON.stringify(view.pluginTargetMeta ?? null) !== JSON.stringify(old.pluginTargetMeta ?? null) ||
+      JSON.stringify(view.calendarMeta ?? null) !== JSON.stringify(old.calendarMeta ?? null)
     )
       continue;
     const expiresAt = new Date(Math.min(Date.parse(view.expiresAt), Date.parse(old.expiresAt))).toISOString();
@@ -416,6 +421,32 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
                 </dd>
               </>
             )}
+            {view.pluginTargetMeta && !view.pluginTaskMeta && (
+              <>
+                {view.pluginTargetMeta.chatId && (
+                  <>
+                    <dt>目标群 ID</dt>
+                    <dd>
+                      <bdi dir="ltr">{view.pluginTargetMeta.chatId}</bdi>
+                    </dd>
+                  </>
+                )}
+                {view.pluginTargetMeta.identityKind && view.pluginTargetMeta.identityKind !== "unknown" && (
+                  <>
+                    <dt>发送身份</dt>
+                    <dd>{view.pluginTargetMeta.identityKind === "bot" ? "机器人身份" : "个人身份"}</dd>
+                  </>
+                )}
+                {view.pluginTargetMeta.originSnippet && (
+                  <>
+                    <dt>来源消息</dt>
+                    <dd>
+                      <bdi>{view.pluginTargetMeta.originSnippet}</bdi>
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
             {view.pluginTaskMeta && (
               <>
                 <dt>任务标题</dt>
@@ -496,7 +527,7 @@ export function ReviewContent({ entry, fallbackRisk }: { entry: ReviewMaterial; 
 export const statuses: Record<DeliveryStatus, string> = {
   authorized: "已授权，等待执行",
   attempting: "正在执行",
-  accepted: "发信服务器已接受",
+  accepted: "已受理",
   verified: "已核验",
   unknown: "结果未知",
   rejected: "未获接受",

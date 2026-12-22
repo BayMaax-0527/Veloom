@@ -37,6 +37,7 @@ import {
   type Instance,
   type Query,
   type Session,
+  type TaskDispatchBindingSpec,
 } from "./CoreConnectorSession.js";
 
 export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
@@ -57,6 +58,7 @@ export interface CliTarget extends Instance {
   activeProfile?: string;
   specs: ReadSpec[];
   chatDispatchAction?: { actionName: string; chatIdPattern?: string };
+  taskDispatchAction?: { actionName: string };
   skillGuides: SkillGuideEntry[];
   skillSpecs: ReadSpec[];
   scopes: ReadonlyMap<string, string>;
@@ -70,7 +72,7 @@ function inside(root: string, path: string) {
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 /** Local skills provide guidance only. A read needs a matching host-shipped declaration. */
-async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<PluginManifest> {
+export async function trustedSource(host: ConnectorHost, plugin: PluginManifest): Promise<PluginManifest> {
   const matches: PluginManifest[] = [];
   try {
     const bundled = await realpath(host.bundledPluginsDir);
@@ -290,6 +292,9 @@ export async function prepareCli(
     );
   });
   const chatIdParam = chatAction?.params.find((p) => p.name === "chatId");
+  const taskAction = dispatchSpecs.find(
+    (d) => d.actionName === "create_task" || d.actionName === "create_todo"
+  );
   // Credentials and executable are shared. A parameter for a group is not part
   // of an unrelated task grant, even when both use the same installed CLI.
   const shared = hash(
@@ -328,6 +333,7 @@ export async function prepareCli(
     ...(chatAction
       ? { chatDispatchAction: { actionName: chatAction.actionName, chatIdPattern: chatIdParam?.pattern } }
       : {}),
+    ...(taskAction ? { taskDispatchAction: { actionName: taskAction.actionName } } : {}),
     settings: selectedSettings(keys),
     probe,
     specs,
@@ -413,6 +419,40 @@ async function status(source: CliTarget, session: Session, profile: string) {
   ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
   return { account, fingerprint: hash(account, user, tenant) };
 }
+export async function verifyCliDispatchIdentity(params: {
+  commandBase: string;
+  proc: Program;
+  probe?: PluginCliAuthProbeSpec;
+  settings: Record<string, string>;
+  profile?: string;
+  session: Session;
+}): Promise<{ account: string; fingerprint: string }> {
+  const { probe, settings, proc, session, commandBase } = params;
+  const profile = params.profile?.trim() || settings.defaultProfile?.trim() || "";
+  if (!probe?.authenticatedPath || !probe.statusArgs?.length) {
+    const account = profile || "default";
+    return { account, fingerprint: hash(account, commandBase) };
+  }
+  const statusArgv = buildDeclarativeSenseArgv(probe.statusArgs, {
+    profile,
+    settings,
+  });
+  const raw = json(await cliOutput(session, proc, statusArgv));
+  const data = payload(raw);
+  const ok = pathValue(data, probe.authenticatedPath) ?? pathValue(raw, probe.authenticatedPath);
+  const canAutoRefresh = record(data) && data.refresh_token_valid === true;
+  ensure(
+    record(data) && ok === true && ((data.token_valid !== false && data.expired !== true) || canAutoRefresh),
+    "账号未授权或授权过期，请先在前台登录"
+  );
+  const profileId = field(data, "profile|profileId|profile_id");
+  const user = field(data, "accountId|account_id|userId|user_id|openId|open_id|user.id|account");
+  const tenant = field(data, "tenantId|tenant_id|tenant_key|corpId|corp_id");
+  const account = profile || profileId || user;
+  ensure(safeArg(account) && (!profile || !profileId || profile === profileId), "无法核实插件当前账号");
+  return { account, fingerprint: hash(account, user, tenant) };
+}
+
 function inferProfileFlag(probe?: PluginCliAuthProbeSpec): string | undefined {
   const args = probe?.statusArgs ?? [];
   for (let i = 0; i < args.length; i += 1) {
@@ -497,14 +537,24 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
               ...(source.chatDispatchAction.chatIdPattern
                 ? { chatIdPattern: source.chatDispatchAction.chatIdPattern }
                 : {}),
+              ...(spec.targetGroupLabel ? { groupName: spec.targetGroupLabel } : {}),
+              ...(spec.targetIdentityKind ? { identityKind: spec.targetIdentityKind } : {}),
             }
           : undefined;
+      const taskDispatch: TaskDispatchBindingSpec | undefined = source.taskDispatchAction
+        ? {
+            pluginId: source.pluginId,
+            actionName: source.taskDispatchAction.actionName,
+            ...(profile ? { profile } : {}),
+          }
+        : undefined;
       capabilities.push({
         option: seen,
         paths: spec,
         description: spec.description,
         scope,
         ...(chatDispatch ? { chatDispatch } : {}),
+        ...(taskDispatch ? { taskDispatch } : {}),
         cost: 3,
         maxPages: Math.min(10, Math.max(1, spec.maxPages ?? 5)),
         cursor: supports(spec.argsTemplate, "cursor"),

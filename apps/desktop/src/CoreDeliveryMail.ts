@@ -12,6 +12,7 @@ import { check, hash, key, type Binding } from "../../../packages/context-loom/s
 import {
   mailbox,
   mailOutput,
+  normalizeAndValidateCc,
   type DeliveryMaterial,
   type SourceCheck,
 } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
@@ -566,15 +567,11 @@ export async function submitReply(
   files: MailAttachment[] = []
 ): Promise<Outcome> {
   check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
-  const ccList = [...new Set((m.mail.cc ?? m.cc ?? []).map((s) => s.trim()).filter(Boolean))];
-  check(
-    ccList.length <= 10 &&
-      ccList.every(mailbox) &&
-      ccList.every(
-        (addr) => addr.toLowerCase() !== m.from.toLowerCase() && addr.toLowerCase() !== m.target.toLowerCase()
-      ),
-    "抄送邮箱地址无效或重复"
-  );
+  const ccList = normalizeAndValidateCc(m.mail.cc ?? m.cc ?? [], {
+    from: m.from,
+    to: [m.target],
+    normalize: mailAddress,
+  });
   const id = msgId(ticket, m.from);
   const generated = buildRfc822Mail({
     from: m.from,
@@ -696,8 +693,12 @@ export async function submitStandaloneMail(
     "发件人地址与授权邮箱不符"
   );
   const toList = [...new Set(input.to.map((s) => s.trim()).filter(Boolean))];
-  const ccList = [...new Set((input.cc ?? []).map((s) => s.trim()).filter(Boolean))];
-  check(toList.length > 0 && toList.every(mailbox) && ccList.every(mailbox), "收件人或抄送邮箱地址无效");
+  check(toList.length > 0 && toList.every(mailbox), "收件人邮箱地址无效");
+  const ccList = normalizeAndValidateCc(input.cc ?? [], {
+    from: input.from,
+    to: toList,
+    normalize: mailAddress,
+  });
   check(input.subject.trim() && !/[\r\n\0]/.test(input.subject) && input.body.trim(), "邮件主题或正文无效");
   const id = msgId(ticket, input.from);
   const generated = buildRfc822Mail({

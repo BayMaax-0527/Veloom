@@ -20,7 +20,7 @@ import {
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
 import { MarkdownEditor } from "./LazyMarkdownEditor.js";
-import { MailAttachmentPicker, MailCcEditor } from "./MailDraftExtras.js";
+import { isValidMailAddress, MailAttachmentPicker, MailCcEditor } from "./MailDraftExtras.js";
 import { MarkdownView } from "./MarkdownView.js";
 import styles from "./ProactiveAgentView.module.css";
 
@@ -155,16 +155,34 @@ export function ProductEditDialog({
   const initialSubject = draft?.subject ?? "";
   const initialCc = draft?.cc ?? [];
   const initialAttachmentRefs = draft?.attachmentRefs ?? [];
+  const initialTaskAssignee = draft?.taskMeta?.assignee ?? "";
+  const initialTaskDueAt = draft?.taskMeta?.dueAt ?? "";
+  const initialTaskList = draft?.taskMeta?.tasklist ?? "";
   const isEmailDraft = draft?.channel === "email";
+  const isPluginTaskDraft =
+    draft?.channel === "plugin" &&
+    (draft.pluginActionName === "create_task" || draft.pluginActionName === "create_todo");
   const [text, setText] = useState(initial);
   const [subject, setSubject] = useState(initialSubject);
   const [cc, setCc] = useState<string[]>(initialCc);
+  const [pendingCcText, setPendingCcText] = useState("");
+  const [ccSaveError, setCcSaveError] = useState("");
   const [attachmentRefs, setAttachmentRefs] = useState<string[]>(initialAttachmentRefs);
+  const [taskAssignee, setTaskAssignee] = useState(initialTaskAssignee);
+  const [taskDueAt, setTaskDueAt] = useState(initialTaskDueAt);
+  const [taskListName, setTaskListName] = useState(initialTaskList);
   const [saving, setSaving] = useState(false);
   const title = draft ? "编辑回信" : "content" in edit.product ? "编辑文档" : "编辑修订内容";
-  const ccDirty = isEmailDraft && JSON.stringify(cc) !== JSON.stringify(initialCc);
+  const ccDirty =
+    isEmailDraft && (JSON.stringify(cc) !== JSON.stringify(initialCc) || Boolean(pendingCcText.trim()));
   const attDirty = isEmailDraft && JSON.stringify(attachmentRefs) !== JSON.stringify(initialAttachmentRefs);
-  const dirty = text !== initial || (!!draft && subject !== initialSubject) || ccDirty || attDirty;
+  const taskMetaDirty =
+    isPluginTaskDraft &&
+    (taskAssignee.trim() !== initialTaskAssignee ||
+      taskDueAt.trim() !== initialTaskDueAt ||
+      taskListName.trim() !== initialTaskList);
+  const dirty =
+    text !== initial || (!!draft && subject !== initialSubject) || ccDirty || attDirty || taskMetaDirty;
   const canSave =
     dirty &&
     (draft
@@ -175,6 +193,39 @@ export function ProductEditDialog({
   const draftDomain = agent.card?.domain ?? agent.focusedDomain ?? "work";
   async function save() {
     if (saving || !canSave) return false;
+    let finalCc = cc;
+    if (isEmailDraft && pendingCcText.trim()) {
+      const parts = pendingCcText
+        .split(/[,，;\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const primaryLower = draft?.recipient?.trim().toLowerCase() ?? "";
+      const seen = new Set(cc.map((s) => s.toLowerCase()));
+      const merged = [...cc];
+      for (const addr of parts) {
+        if (!isValidMailAddress(addr)) {
+          setCcSaveError(`抄送邮箱格式无效：${addr}`);
+          return false;
+        }
+        const lower = addr.toLowerCase();
+        if (primaryLower && lower === primaryLower) {
+          setCcSaveError("抄送地址不能与主收件人重复");
+          return false;
+        }
+        if (!seen.has(lower)) {
+          seen.add(lower);
+          merged.push(addr);
+        }
+      }
+      if (merged.length > 10) {
+        setCcSaveError("抄送人数最多 10 人");
+        return false;
+      }
+      finalCc = merged;
+      setCc(merged);
+      setPendingCcText("");
+    }
+    setCcSaveError("");
     setSaving(true);
     const saved = await agent.run({
       op: "edit",
@@ -183,8 +234,17 @@ export function ProductEditDialog({
       revision: edit.product.revision,
       bodyText: text,
       subject: draft ? subject : undefined,
-      ...(ccDirty ? { cc } : {}),
+      ...(ccDirty ? { cc: finalCc } : {}),
       ...(attDirty ? { attachmentRefs } : {}),
+      ...(taskMetaDirty
+        ? {
+            taskMeta: {
+              ...(taskAssignee.trim() ? { assignee: taskAssignee.trim() } : {}),
+              ...(taskDueAt.trim() ? { dueAt: taskDueAt.trim() } : {}),
+              ...(taskListName.trim() ? { tasklist: taskListName.trim() } : {}),
+            },
+          }
+        : {}),
     });
     setSaving(false);
     if (saved) close();
@@ -217,7 +277,16 @@ export function ProductEditDialog({
                   primaryRecipient={draft.recipient}
                   disabled={saving}
                   onChange={setCc}
+                  onPendingChange={(pending) => {
+                    setPendingCcText(pending);
+                    if (ccSaveError) setCcSaveError("");
+                  }}
                 />
+                {ccSaveError && (
+                  <div role="alert" className={styles.warning}>
+                    {ccSaveError}
+                  </div>
+                )}
                 <MailAttachmentPicker
                   domain={draftDomain}
                   selectedIds={attachmentRefs}
@@ -225,6 +294,40 @@ export function ProductEditDialog({
                   onChange={setAttachmentRefs}
                 />
               </>
+            )}
+            {isPluginTaskDraft && (
+              <div className={styles.stack}>
+                <label className={styles.fieldLabel} htmlFor="agent-task-assignee">
+                  负责人 ID（可选）
+                  <Input
+                    id="agent-task-assignee"
+                    placeholder="例如：ou_xxx"
+                    value={taskAssignee}
+                    disabled={saving}
+                    onChange={(e) => setTaskAssignee(e.target.value)}
+                  />
+                </label>
+                <label className={styles.fieldLabel} htmlFor="agent-task-due">
+                  截止时间（可选）
+                  <Input
+                    id="agent-task-due"
+                    placeholder="例如：2026-12-30T18:00:00+08:00"
+                    value={taskDueAt}
+                    disabled={saving}
+                    onChange={(e) => setTaskDueAt(e.target.value)}
+                  />
+                </label>
+                <label className={styles.fieldLabel} htmlFor="agent-task-list">
+                  目标任务清单（可选）
+                  <Input
+                    id="agent-task-list"
+                    placeholder="任务清单 ID 或名称"
+                    value={taskListName}
+                    disabled={saving}
+                    onChange={(e) => setTaskListName(e.target.value)}
+                  />
+                </label>
+              </div>
             )}
             <div className={styles.editor}>
               <MarkdownEditor

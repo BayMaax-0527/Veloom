@@ -21,6 +21,14 @@ export interface ChatDispatchBindingSpec {
   actionName: string;
   profile?: string;
   chatIdPattern?: string;
+  groupName?: string;
+  identityKind?: "user" | "bot" | "unknown";
+}
+
+export interface TaskDispatchBindingSpec {
+  pluginId: string;
+  actionName: string;
+  profile?: string;
 }
 
 const DEFAULT_CHAT_ID_RE = /^[A-Za-z0-9._:+/=-]{2,128}$/;
@@ -93,6 +101,7 @@ export interface Capability {
   cursor: boolean;
   scope?: string;
   chatDispatch?: ChatDispatchBindingSpec;
+  taskDispatch?: TaskDispatchBindingSpec;
   /** Include any independent auth probes required by the next command. */
   cost?: number;
   /** Present for Skill-guided autonomous read-only CLI collection capabilities. */

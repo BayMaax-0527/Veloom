@@ -5,7 +5,7 @@ import type {
   LiteEventProposal,
   LiteTableView,
 } from "@veloom/shared/LoomLite";
-import type { DeliveryReceipt } from "@veloom/shared/LoomDelivery";
+import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
@@ -23,10 +23,11 @@ import {
 } from "../primitives/Dialog.js";
 import { Input } from "../primitives/Input.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
+import { Receipt, useDeliveryHistory } from "./AgentDelivery.js";
 import {
+  needsAttention,
   requestDelivery,
   ReviewContent,
-  statuses as deliveryStatuses,
   type ReviewMaterial,
 } from "./CoreDeliveryReviewParts.js";
 import { pushFloatingToast } from "./FloatingToast.js";
@@ -220,14 +221,25 @@ export function EventInspector({
   originals: LiteCitation[];
   stale: boolean;
 }) {
-  const core = useVeloomClient().loom2.core;
+  const client = useVeloomClient();
+  const core = client.loom2.core;
   const [preferSuggested, setPreferSuggested] = useState(false);
   const [exportingIcs, setExportingIcs] = useState(false);
   const [includeAttendeeEmails, setIncludeAttendeeEmails] = useState(false);
   const [calBusy, setCalBusy] = useState(false);
   const [calReview, setCalReview] = useState<ReviewMaterial | null>(null);
-  const [calReceipt, setCalReceipt] = useState<DeliveryReceipt | null>(null);
   const [calError, setCalError] = useState("");
+  const [writableCalendars, setWritableCalendars] = useState<CalendarFeedConfig[]>([]);
+  const [bindingCal, setBindingCal] = useState(false);
+  const history = useDeliveryHistory(0, () => agent.refresh(), card?.id);
+  const eventReceipts = history.records?.filter((r) => r.item.proposal === event.id) ?? [];
+  const activeReceipts = eventReceipts.filter(
+    (r) => needsAttention(r) || r.item.revision === (event.revision ?? 1)
+  );
+  const shownReceipts = activeReceipts.length ? activeReceipts : eventReceipts.slice(0, 1);
+  const hasBlockingReceipt = eventReceipts.some(
+    (r) => needsAttention(r) || (r.item.revision === (event.revision ?? 1) && r.status === "verified")
+  );
   const eventResetKey = `${event.id}:${event.revision ?? 0}:${event.targetCalendarId ?? ""}`;
   const lastEventResetKeyRef = useRef(eventResetKey);
   useEffect(() => {
@@ -236,13 +248,58 @@ export function EventInspector({
     setPreferSuggested(false);
     setIncludeAttendeeEmails(false);
     setCalReview(null);
-    setCalReceipt(null);
     setCalError("");
   }, [eventResetKey]);
-  const canWriteMacCalendar = Boolean(
-    event.targetCalendarId && card && !stale && (card.state === "open" || card.state === "prepared")
-  );
+  useEffect(() => {
+    if (!card || stale || (card.state !== "open" && card.state !== "prepared")) return;
+    let alive = true;
+    const listFeeds = client.extensions?.listCalendarFeeds;
+    const overviewFn = core.overview;
+    if (!listFeeds || !overviewFn) return;
+    void Promise.all([listFeeds().catch(() => []), overviewFn().catch(() => null)]).then(([feeds, state]) => {
+      if (!alive) return;
+      const authorizedIds = new Set(state?.options?.selection?.calendarIds ?? []);
+      const busyOnlyIds = new Set(state?.options?.selection?.busyCalendarIds ?? []);
+      const cardDomain = card.domain ?? "work";
+      const eligible = feeds.filter(
+        (f) =>
+          f.enabled &&
+          f.sourceKind === "macos_calendar" &&
+          f.allowsWrite === true &&
+          Boolean(f.calendarIdentifier?.trim()) &&
+          (f.domainScope === "personal" ? "personal" : "work") === cardDomain &&
+          authorizedIds.has(f.id) &&
+          !busyOnlyIds.has(f.id)
+      );
+      setWritableCalendars(eligible);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [card, client, core, stale]);
+  const canBindCalendar = Boolean(card && !stale && (card.state === "open" || card.state === "prepared"));
+  const canWriteMacCalendar = Boolean(event.targetCalendarId && canBindCalendar);
   const suggested = event.conflict?.suggestedSlot;
+
+  async function handleBindTargetCalendar(nextCalId: string) {
+    if (!card || !nextCalId || bindingCal) return;
+    setBindingCal(true);
+    setCalError("");
+    try {
+      await agent.run({
+        op: "edit",
+        cardId: card.id,
+        productId: event.id,
+        revision: event.revision ?? 1,
+        bodyText: event.notes ?? "",
+        targetCalendarId: nextCalId,
+      });
+    } catch (e) {
+      setCalError(formatIpcError(e, "绑定目标系统日历失败，请重试。"));
+    } finally {
+      setBindingCal(false);
+    }
+  }
 
   async function reviewCalendarWrite() {
     if (!card || !event.targetCalendarId || calBusy) return;
@@ -254,6 +311,9 @@ export function EventInspector({
         proposal: event.id,
         revision: event.revision ?? 1,
       });
+      if (!(Date.parse(view.expiresAt) > Date.now())) {
+        throw new Error("审阅已过期，请重新核对。");
+      }
       setCalReview({
         view,
         proposal: {
@@ -278,18 +338,24 @@ export function EventInspector({
 
   async function issueCalendarWrite() {
     if (!calReview || calBusy) return;
+    if (!(Date.parse(calReview.view.expiresAt) > Date.now())) {
+      setCalReview(null);
+      setCalError("审阅已过期，请重新点击「写入系统日历」核对。");
+      return;
+    }
     setCalBusy(true);
     setCalError("");
     try {
       const result = await requestDelivery(core, [calReview], null, Date.now());
       if (result.errors.length) {
         setCalError(result.errors.join("\n"));
-      } else if (result.receipts[0]) {
-        setCalReceipt(result.receipts[0]);
+      } else {
         setCalReview(null);
       }
+      history.reload();
     } catch (e) {
       setCalError(formatIpcError(e, "写入系统日历失败，请检查回执，切勿重复写入。"));
+      history.reload();
     } finally {
       setCalBusy(false);
     }
@@ -404,12 +470,30 @@ export function EventInspector({
                   导出 .ics 时附带已核实参会邮箱（{event.attendeeEmails.length} 个）
                 </label>
               )}
-              {calReceipt && (
-                <div className={common.receipt} role="status">
-                  <strong>{deliveryStatuses[calReceipt.status]}</strong>
-                  {calReceipt.detail && <div>{calReceipt.detail}</div>}
-                </div>
+              {canBindCalendar && writableCalendars.length > 0 && (
+                <label className={common.meta}>
+                  <span>写入目标 macOS 日历：</span>
+                  <select
+                    aria-label="选择写入目标 macOS 日历"
+                    value={event.targetCalendarId ?? ""}
+                    disabled={bindingCal || calBusy || hasBlockingReceipt}
+                    onChange={(e) => {
+                      if (e.target.value) void handleBindTargetCalendar(e.target.value);
+                    }}
+                  >
+                    <option value="">暂不绑定（仅导出 .ics）</option>
+                    {writableCalendars.map((feed) => (
+                      <option key={feed.id} value={feed.id}>
+                        {feed.name}
+                        {feed.sourceTitle ? `（${feed.sourceTitle}）` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
+              {shownReceipts.map((r) => (
+                <Receipt key={r.ticket} r={r} reload={history.reload} />
+              ))}
               {calError && !calReview && (
                 <p role="alert" className={common.warning}>
                   {calError}
@@ -439,7 +523,7 @@ export function EventInspector({
                       size="sm"
                       variant="primary"
                       loading={calBusy}
-                      disabled={calBusy || calReceipt?.status === "verified"}
+                      disabled={calBusy || hasBlockingReceipt}
                       onClick={() => void reviewCalendarWrite()}
                     >
                       <Calendar size={13} />

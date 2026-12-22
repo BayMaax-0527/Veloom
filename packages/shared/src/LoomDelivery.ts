@@ -30,6 +30,13 @@ export interface DeliveryPluginTaskMeta {
   listName?: string;
 }
 
+export interface DeliveryPluginTargetMeta {
+  chatId?: string;
+  groupName?: string;
+  identityKind?: "user" | "bot" | "unknown";
+  originSnippet?: string;
+}
+
 export interface DeliveryCalendarMeta {
   account: string;
   calendarTitle: string;
@@ -70,6 +77,8 @@ export interface DeliveryReview {
   pluginActionLabel?: string;
   /** Structured metadata for task creation confirmations. */
   pluginTaskMeta?: DeliveryPluginTaskMeta;
+  /** Structured metadata for plugin group/message confirmations (chatId, identity, origin). */
+  pluginTargetMeta?: DeliveryPluginTargetMeta;
   /** Structured metadata for macOS EventKit calendar write confirmations. */
   calendarMeta?: DeliveryCalendarMeta;
   pendingSubject?: string;

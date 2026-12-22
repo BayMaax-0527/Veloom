@@ -628,6 +628,20 @@ function SingleTurnCard({
                       {productName(card, singleDraft)}
                     </button>
                   </dd>
+                  {singleDraft.cc && singleDraft.cc.length > 0 && (
+                    <>
+                      <dt>抄送</dt>
+                      <dd>
+                        <bdi dir="ltr">{singleDraft.cc.join("、")}</bdi>
+                      </dd>
+                    </>
+                  )}
+                  {singleDraft.attachmentRefs && singleDraft.attachmentRefs.length > 0 && (
+                    <>
+                      <dt>附件</dt>
+                      <dd>{singleDraft.attachmentRefs.length} 个空间文件</dd>
+                    </>
+                  )}
                 </dl>
                 {singleDraft.bodyText && (
                   <div className={`${styles.mailExcerpt} ${styles.summary2L}`}>{singleDraft.bodyText}</div>

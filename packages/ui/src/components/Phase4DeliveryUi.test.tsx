@@ -251,5 +251,48 @@ describe("Phase 4 Delivery UI (B2-02 / B2-03 Exec / B2-04 Write)", () => {
     expect(screen.getByText("工作个人日历")).toBeTruthy();
     expect(screen.getByText(/不发送参会邀请/)).toBeTruthy();
     expect(screen.getByText(/周例会/)).toBeTruthy();
+
+    const pluginMsgView: DeliveryReview = {
+      ...mailView,
+      reviewId: "rev-group",
+      channel: "plugin_cli",
+      pluginActionLabel: "发送飞书群消息",
+      pluginTargetMeta: {
+        chatId: "oc_group_88",
+        groupName: "项目同步群",
+        identityKind: "user",
+        originSnippet: "请确认今天上线窗口",
+      },
+      cc: undefined,
+      attachmentNames: undefined,
+      target: "项目同步群",
+      from: "飞书 · alice",
+    };
+    rerender(<ReviewContent entry={{ view: pluginMsgView, proposal: baseProposal }} />);
+    expect(screen.getByText("oc_group_88")).toBeTruthy();
+    expect(screen.getByText("个人身份")).toBeTruthy();
+    expect(screen.getByText("请确认今天上线窗口")).toBeTruthy();
+  });
+
+  it("MailAttachmentPicker blocks duplicate basenames across folders and MailCcEditor commits on blur", () => {
+    const onChange = vi.fn();
+    const dupFiles: AttachableWorkspaceFile[] = [
+      SAMPLE_FILES[0]!,
+      { ...SAMPLE_FILES[0]!, originalId: "orig-dup", locator: "archive/报价单.xlsx" },
+    ];
+    render(
+      <MailAttachmentPicker domain="work" selectedIds={["orig-1"]} files={dupFiles} onChange={onChange} />
+    );
+    fireEvent.click(screen.getByLabelText(/archive\/报价单\.xlsx/));
+    expect(screen.getByRole("alert").textContent).toContain("同名文件");
+    expect(onChange).not.toHaveBeenCalled();
+
+    cleanup();
+    const onCcChange = vi.fn();
+    render(<MailCcEditor value={[]} primaryRecipient="lead@example.com" onChange={onCcChange} />);
+    const input = screen.getByLabelText("添加抄送邮箱");
+    fireEvent.change(input, { target: { value: "ops@example.com" } });
+    fireEvent.blur(input);
+    expect(onCcChange).toHaveBeenCalledWith(["ops@example.com"]);
   });
 });

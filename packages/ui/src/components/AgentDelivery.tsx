@@ -92,7 +92,7 @@ export function useDeliveryHistory(signal: number, refresh: () => Promise<void>,
   return { records: snapshot?.key === key ? snapshot.records : undefined, reload, failed };
 }
 
-function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () => void; label?: string }) {
+export function Receipt({ r, reload, label }: { r: DeliveryReceipt; reload: () => void; label?: string }) {
   const core = useVeloomClient().loom2.core;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -195,12 +195,18 @@ export function AgentHistory({
                 [...(card.facets.filePlans ?? []), ...(card.facets.replyDrafts ?? [])].find(
                   (p) => p.id === r.item.proposal && p.revision === r.item.revision
                 );
+              const ev =
+                !p &&
+                card &&
+                (card.facets.events ?? []).find(
+                  (item) => item.id === r.item.proposal && (item.revision ?? 1) === r.item.revision
+                );
               return (
                 <Receipt
                   key={r.ticket}
                   r={r}
                   reload={reload}
-                  label={p ? title(p) : r.kind === "draft" ? "发送回信" : "应用文件修改"}
+                  label={p ? title(p) : ev ? ev.title : r.kind === "draft" ? "发送回信" : "应用文件修改"}
                 />
               );
             })}
@@ -285,10 +291,10 @@ export function AgentDelivery({
               ? view.kind !== "draft" ||
                 view.body !== p.bodyText ||
                 view.subject !== p.subject ||
-                (p.cc?.length ?? 0) !== (view.cc?.length ?? 0) ||
+                JSON.stringify((p.cc ?? []).map((addr) => addr.trim().toLowerCase())) !==
+                  JSON.stringify((view.cc ?? []).map((addr) => addr.trim().toLowerCase())) ||
                 (p.attachmentRefs?.length ?? 0) !== (view.attachmentNames?.length ?? 0) ||
-                (!p.sourceRef &&
-                  (view.attachmentNames?.length ?? 0) !== (view.attachmentVersions?.length ?? 0)) ||
+                (view.attachmentNames?.length ?? 0) !== (view.attachmentVersions?.length ?? 0) ||
                 (p.recipient && p.recipient !== view.target)
               : view.kind !== "patch" || view.body !== p.preview)
           )

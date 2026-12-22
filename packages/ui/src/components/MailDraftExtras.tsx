@@ -11,8 +11,6 @@ import { Input } from "../primitives/Input.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import styles from "./MailDraftExtras.module.css";
 
-const EMAIL_PATTERN = /^[^\s<>@]+@[^\s<>@.]+\.[^\s<>@]+$/;
-
 export function formatAttachmentSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes < 1024) return `${bytes} B`;
@@ -22,7 +20,17 @@ export function formatAttachmentSize(bytes: number): string {
 
 export function isValidMailAddress(raw: string): boolean {
   const value = raw.trim();
-  return value.length > 0 && value.length <= 254 && EMAIL_PATTERN.test(value);
+  if (!value || value.length > 254) return false;
+  const [local, domain, extra] = value.split("@");
+  return (
+    extra === undefined &&
+    Boolean(local) &&
+    local.length <= 64 &&
+    /^[a-z0-9!#$%&'*+/=?^_{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_{|}~-]+)*$/i.test(local) &&
+    Boolean(domain) &&
+    domain.includes(".") &&
+    domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  );
 }
 
 export function MailCcEditor({
@@ -30,48 +38,56 @@ export function MailCcEditor({
   primaryRecipient,
   disabled,
   onChange,
+  onPendingChange,
 }: {
   value: string[];
   primaryRecipient?: string;
   disabled?: boolean;
   onChange: (next: string[]) => void;
+  onPendingChange?: (pendingText: string) => void;
 }) {
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
 
-  function commitRaw(raw: string) {
+  function updateInput(nextText: string) {
+    setInput(nextText);
+    onPendingChange?.(nextText);
+  }
+
+  function commitRaw(raw: string): boolean {
     const parts = raw
       .split(/[,，;\s]+/)
       .map((item) => item.trim())
       .filter(Boolean);
-    if (!parts.length) return;
+    if (!parts.length) return true;
     const primaryLower = primaryRecipient?.trim().toLowerCase() ?? "";
     const existing = new Set(value.map((item) => item.toLowerCase()));
     const next = [...value];
     for (const addr of parts) {
       if (!isValidMailAddress(addr)) {
         setError(`抄送邮箱格式无效：${addr}`);
-        return;
+        return false;
       }
       const lower = addr.toLowerCase();
       if (primaryLower && lower === primaryLower) {
         setError("抄送地址不能与主收件人重复");
-        return;
+        return false;
       }
       if (existing.has(lower)) {
         setError(`抄送地址已添加：${addr}`);
-        return;
+        return false;
       }
       if (next.length >= MAIL_CC_MAX_COUNT) {
         setError(`抄送人数最多 ${MAIL_CC_MAX_COUNT} 人`);
-        return;
+        return false;
       }
       existing.add(lower);
       next.push(addr);
     }
     setError("");
-    setInput("");
+    updateInput("");
     onChange(next);
+    return true;
   }
 
   return (
@@ -92,11 +108,14 @@ export function MailCcEditor({
           value={input}
           disabled={disabled || value.length >= MAIL_CC_MAX_COUNT}
           onChange={(e) => {
-            setInput(e.target.value);
+            updateInput(e.target.value);
             if (error) setError("");
           }}
+          onBlur={() => {
+            if (input.trim()) commitRaw(input);
+          }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") {
+            if ((e.key === "Enter" || e.key === ",") && !e.nativeEvent.isComposing) {
               e.preventDefault();
               commitRaw(input);
             }
@@ -201,6 +220,11 @@ export function MailAttachmentPicker({
     }
     if (selectedIds.length >= MAIL_ATTACHMENT_MAX_FILES) {
       setError(`最多附带 ${MAIL_ATTACHMENT_MAX_FILES} 个空间文件，请先移除已有附件。`);
+      return;
+    }
+    const lowerName = file.name.trim().toLowerCase();
+    if (selectedIds.some((id) => byId.get(id)?.name.trim().toLowerCase() === lowerName)) {
+      setError(`已选附件中存在同名文件「${file.name}」，请勿重复附带同名文件。`);
       return;
     }
     if (selectedBytes + file.bytes > MAIL_ATTACHMENT_MAX_BYTES) {

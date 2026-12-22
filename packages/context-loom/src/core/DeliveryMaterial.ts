@@ -25,6 +25,8 @@ import { readableRevision } from "./RevisionAccess.js";
 import { dayMs, windowState } from "./WindowAging.js";
 import {
   applyPatch,
+  calendarEventOutputHash,
+  canonicalCalendarTimezone,
   checkDeliveryAccess,
   checkWindow,
   deliveryBatch,
@@ -35,6 +37,7 @@ import {
   mailbox,
   mailOutput,
   maxWindow,
+  normalizeAndValidateCc,
   safeLine,
   ticketId,
   timeWindow,
@@ -48,6 +51,8 @@ import {
 } from "./DeliveryPrimitives.js";
 export {
   applyPatch,
+  calendarEventOutputHash,
+  canonicalCalendarTimezone,
   checkDeliveryAccess,
   checkWindow,
   deliveryBatch,
@@ -57,6 +62,7 @@ export {
   mailbox,
   mailOutput,
   maxWindow,
+  normalizeAndValidateCc,
   safeLine,
   ticketId,
   timeWindow,

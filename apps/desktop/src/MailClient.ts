@@ -677,6 +677,24 @@ function encodeMimeHeaderUtf8(value: string): string {
   return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
 }
 
+function foldAddressHeader(name: string, value: string): string {
+  const parts = value.split(/,\s*/).filter(Boolean);
+  if (parts.length <= 1) return `${name}: ${value}`;
+  const lines: string[] = [];
+  let cur = `${name}: ${parts[0]}`;
+  for (let i = 1; i < parts.length; i += 1) {
+    const next = `, ${parts[i]}`;
+    if (Buffer.byteLength(cur + next, "utf8") > 78) {
+      lines.push(`${cur},`);
+      cur = ` ${parts[i]}`;
+    } else {
+      cur += next;
+    }
+  }
+  lines.push(cur);
+  return lines.join("\r\n");
+}
+
 export function buildRfc822Mail(params: {
   from: string;
   to: string;
@@ -695,8 +713,8 @@ export function buildRfc822Mail(params: {
   const messageId = `<${randomUUID()}@${domain}>`;
   const headers = [
     `From: ${cleanFrom}`,
-    `To: ${cleanTo}`,
-    ...(cleanCc ? [`Cc: ${cleanCc}`] : []),
+    foldAddressHeader("To", cleanTo),
+    ...(cleanCc ? [foldAddressHeader("Cc", cleanCc)] : []),
     `Subject: ${encodeMimeHeaderUtf8(params.subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: ${messageId}`,

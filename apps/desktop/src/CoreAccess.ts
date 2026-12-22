@@ -147,10 +147,11 @@ export async function findAccess(
       rt.configStore.loomSwitches(),
       cachedAcpProviders(rt),
     ]);
-  const [feeds, discovery, suggestedIdentity] = await Promise.all([
+  const [feeds, discovery, suggestedIdentity, permissionPolicy] = await Promise.all([
     calendarEnabled ? rt.configStore.listCalendarFeeds() : [],
     enabled ? listConnectorReads(rt, requested.connectors) : { options: [], bindings: [] },
     enabled && !requested.name.trim() ? cachedSuggestedIdentity(rt, accounts) : Promise.resolve(null),
+    rt.configStore.getPermissionPolicy().catch(() => undefined),
   ]);
   const calendars = feeds
     .filter((f) => f.enabled)
@@ -443,7 +444,18 @@ export async function findAccess(
       : {}),
     ...(suggestedIdentity ? { suggestedIdentity } : {}),
   };
-  return { options, auth, enabled, missing, profile, provider, thoughtLevel, routes, excludedRoot };
+  return {
+    options,
+    auth,
+    enabled,
+    missing,
+    profile,
+    provider,
+    thoughtLevel,
+    routes,
+    excludedRoot,
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  };
 }
 export type Access = Awaited<ReturnType<typeof findAccess>> & { exportOrigins?: ReadonlySet<string> };
 
