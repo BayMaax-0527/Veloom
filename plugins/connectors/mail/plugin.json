@@ -2,7 +2,7 @@
   "id": "veloom.connector.mail",
   "name": "邮箱",
   "version": "1.0.0",
-  "description": "脉络默认不采集。核实并勾选账号后，更新时通过 IMAP 只读访问收件箱和已发送邮件，将正文交给所选模型整理。单独签发后，才可通过 SMTP 在原线程回复原发件人，不支持群发。",
+  "description": "脉络默认不采集。核实并勾选账号后，更新时通过 IMAP 只读访问收件箱和已发送邮件，将正文交给所选模型整理。单独签发后，才可通过 SMTP 原线程回复原发件人或发送经核实的独立邮件，支持本人显式添加抄送与获准空间附件（最多 4 个、合计 512 KiB），不支持群发或密送。",
   "category": "connector",
   "defaultEnabled": true,
   "settings": {

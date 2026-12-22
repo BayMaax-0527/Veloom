@@ -70,13 +70,29 @@ export type SourceCheck = {
   stamp?: string;
   when: string;
 };
-export type MailTarget = { message: string; sentSource: string; knownReplies: string[] };
+export type MailTarget = { message: string; sentSource: string; knownReplies: string[]; cc?: string[] };
 export type StandaloneMailTarget = { to: string[]; cc?: string[]; sentSource: string };
 export type PluginDispatchTarget = {
   kind: "cli" | "mcp";
   pluginId: string;
   actionName: string;
   params: Record<string, string | number | boolean>;
+  actionLabel?: string;
+  taskMeta?: { title: string; assignee?: string; dueAt?: string; listName?: string };
+};
+export type CalendarWriteTarget = {
+  feedId: string;
+  calendarIdentifier: string;
+  calendarTitle: string;
+  sourceTitle: string;
+  title: string;
+  startIso: string;
+  endIso: string;
+  allDay?: boolean;
+  timezone?: string;
+  location?: string;
+  notes?: string;
+  duplicateRisk?: string;
 };
 export type FileTarget = { before: string; after: string };
 export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & {
@@ -91,6 +107,7 @@ export type DeliveryMaterial = Omit<DeliveryReview, "reviewId" | "expiresAt"> & 
   mail?: MailTarget;
   standaloneMail?: StandaloneMailTarget;
   pluginDispatch?: PluginDispatchTarget;
+  calendarWrite?: CalendarWriteTarget;
   patch?: FileTarget;
 };
 
@@ -183,6 +200,16 @@ export function applyPatch(text: string, patch: FileTarget) {
   return next;
 }
 
-export function mailOutput(from: string, to: string, subject: string, thread: string, body: string) {
+export function mailOutput(
+  from: string,
+  to: string,
+  subject: string,
+  thread: string,
+  body: string,
+  cc?: readonly string[]
+) {
+  if (cc?.length) {
+    return hash("mail-result-cc", from, to, [...cc], subject, thread, body);
+  }
   return hash("mail-result", from, to, subject, thread, body);
 }

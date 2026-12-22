@@ -1,6 +1,7 @@
 import type { IpcMainInvokeEvent } from "electron";
 import type { LoomCoreBridge } from "@veloom/shared/LoomCoreTypes.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
+import { listAttachableWorkspaceFiles } from "./CoreDeliveryAttachables.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { isTrustedIpcEvent, registerSecureIpc } from "./SecureIpc.js";
 
@@ -54,4 +55,10 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
     scope: "main-only",
     denyMessage: "该窗口不能访问脉络",
   });
+  registerSecureIpc(
+    rt,
+    "veloom:core:listAttachableFiles",
+    (_event, domain?: "work" | "personal") => listAttachableWorkspaceFiles(rt, domain),
+    { scope: "main-only", denyMessage: "该窗口不能访问脉络" }
+  );
 }

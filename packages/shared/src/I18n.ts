@@ -106,6 +106,17 @@ export const VELOOM_MESSAGES = {
     "connector.groups.loadMore": "加载更多",
     "connector.groups.manualAdd": "添加群 ID",
     "connector.groups.save": "保存群列表",
+    "delivery.mail.ccLabel": "抄送（Cc）",
+    "delivery.mail.ccPlaceholder": "输入抄送邮箱（不支持密送），按回车添加",
+    "delivery.mail.ccAdd": "添加抄送",
+    "delivery.mail.ccHint": "抄送人仅由本人手动添加，不支持密送（Bcc），发送前须逐一核对。",
+    "delivery.mail.attachLabel": "附带空间文件（仅限已授权空间原件）",
+    "delivery.mail.attachLimitHint": "最多 4 个文件且合计不超过 512 KiB，发送前由主进程复核 SHA-256 版本。",
+    "delivery.calendar.writeButton": "写入系统日历",
+    "delivery.calendar.writeTitle": "审阅写入 macOS 日历",
+    "delivery.calendar.writeBadge": "支持写入 macOS 日历",
+    "delivery.plugin.createTask": "创建飞书任务",
+    "delivery.plugin.sendGroup": "发送群消息",
   },
   "en-US": {
     "common.confirm": "Confirm",
@@ -216,6 +227,19 @@ export const VELOOM_MESSAGES = {
     "connector.groups.loadMore": "Load more",
     "connector.groups.manualAdd": "Add group ID",
     "connector.groups.save": "Save groups",
+    "delivery.mail.ccLabel": "Cc",
+    "delivery.mail.ccPlaceholder": "Enter Cc email (Bcc unsupported), press Enter",
+    "delivery.mail.ccAdd": "Add Cc",
+    "delivery.mail.ccHint":
+      "Cc recipients are added manually only (no Bcc); verify every address before sending.",
+    "delivery.mail.attachLabel": "Attach authorized space files",
+    "delivery.mail.attachLimitHint":
+      "Up to 4 files totaling 512 KiB; SHA-256 is re-verified by host before sending.",
+    "delivery.calendar.writeButton": "Write to system calendar",
+    "delivery.calendar.writeTitle": "Review macOS calendar write",
+    "delivery.calendar.writeBadge": "Writable macOS calendar",
+    "delivery.plugin.createTask": "Create Feishu task",
+    "delivery.plugin.sendGroup": "Send group message",
   },
 } as const;
 

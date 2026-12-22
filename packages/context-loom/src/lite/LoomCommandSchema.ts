@@ -149,6 +149,8 @@ export const liteCommand = z.discriminatedUnion("op", [
     revision: z.number().int().positive(),
     bodyText: z.string(),
     subject: z.string().max(500).optional(),
+    cc: z.array(z.string().trim().min(3).max(254)).max(10).optional(),
+    attachmentRefs: z.array(token).max(4).optional(),
   }),
   z.strictObject({ op: z.literal("dismiss"), cardId: token }),
   z.strictObject({

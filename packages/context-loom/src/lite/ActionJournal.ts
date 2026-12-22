@@ -23,6 +23,10 @@ type Entry = Omit<DeliveryReceipt, "detail"> & {
   output: string;
   route: string;
   plugin?: boolean;
+  calendar?: boolean;
+  calendarIdentifier?: string;
+  calendarEventId?: string;
+  calendarRange?: { startIso: string; endIso: string };
 };
 type Material = (item: DeliverySelection) => DeliveryMaterial;
 type Result = DeliveryResult & { applied?: boolean };
@@ -52,11 +56,15 @@ function publicEntry(e: Entry): DeliveryReceipt {
     ...(proof ? { proof } : {}),
     ...(e.plugin && (status === "accepted" || status === "unknown") ? { readback: "manual" as const } : {}),
     detail:
-      e.plugin && (status === "accepted" || status === "verified")
-        ? "已取得插件响应，未核实最终送达。请在目标平台核对，不会自动重发。"
-        : status === "rejected" && !e.submitted && item.id.startsWith("mandate:")
-          ? "本次在提交前中断。后续执行须按有效委托重新核验。"
-          : detail[status],
+      e.calendar && status === "verified"
+        ? "已写入系统日历并通过回读核实一致，未发送任何参会邀请。"
+        : e.calendar && status === "accepted"
+          ? "已提交写入系统日历，尚未完成回读核对，不会自动重试。"
+          : e.plugin && (status === "accepted" || status === "verified")
+            ? "已取得插件响应，未核实最终送达。请在目标平台核对，不会自动重发。"
+            : status === "rejected" && !e.submitted && item.id.startsWith("mandate:")
+              ? "本次在提交前中断。后续执行须按有效委托重新核验。"
+              : detail[status],
   };
 }
 
@@ -209,6 +217,20 @@ export class ActionJournal {
           .get(id, kind),
         "原授权已失效"
       );
+    if (e.calendar) {
+      return {
+        ticket,
+        source,
+        sources,
+        kind,
+        route,
+        output,
+        calendar: true,
+        calendarIdentifier: e.calendarIdentifier,
+        calendarEventId: e.calendarEventId,
+        calendarRange: e.calendarRange,
+      };
+    }
     if (kind === "draft") return { ticket, source, sources, kind, route, output };
     // Only an opaque destination hash is retained beyond the life of a work card.
     for (const row of this.history
@@ -277,6 +299,16 @@ export class ActionJournal {
             source: m.source,
             sources,
             plugin: !!m.pluginDispatch,
+            ...(m.calendarWrite
+              ? {
+                  calendar: true,
+                  calendarIdentifier: m.calendarWrite.calendarIdentifier || undefined,
+                  calendarRange: {
+                    startIso: m.calendarWrite.startIso,
+                    endIso: m.calendarWrite.endIso,
+                  },
+                }
+              : {}),
             destination: m.destination,
             output: effectiveOutput,
           },
@@ -318,6 +350,9 @@ export class ActionJournal {
           if (e.status !== "attempting" || !e.nonce || command.nonce !== e.nonce) return unchanged();
           if (command.status === "rejected") return this.set(e, "rejected");
           if (!e.submitted) return this.set(e, "unknown");
+          if (command.calendarEventId) {
+            e.calendarEventId = command.calendarEventId;
+          }
           if (
             e.plugin &&
             command.status === "accepted" &&
@@ -330,6 +365,7 @@ export class ActionJournal {
             return this.set(e, "accepted");
           }
           if (command.result !== e.output) return this.set(e, "unknown");
+          if (e.calendar && command.status === "verified") return this.set(e, "verified");
           if (command.status === "accepted" && e.kind === "draft") return this.set(e, "accepted");
           if (command.status === "verified" && e.kind === "patch") return this.set(e, "verified");
           return this.set(e, "unknown");

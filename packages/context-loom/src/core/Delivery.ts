@@ -24,7 +24,14 @@ export type DeliveryCommand =
   | { op: "authorize"; item: DeliverySelection; seal: string; route: string; window: WindowSpec }
   | { op: "claim"; ticket: string; seal: string; route: string }
   | { op: "permit"; ticket: string; nonce: string; seal: string; route: string }
-  | { op: "finish"; ticket: string; nonce: string; status: DeliveryOutcome; result?: string }
+  | {
+      op: "finish";
+      ticket: string;
+      nonce: string;
+      status: DeliveryOutcome;
+      result?: string;
+      calendarEventId?: string;
+    }
   | { op: "verified"; ticket: string; route: string; result: string }
   | { op: "prepare"; ticket: string }
   | { op: "changed"; ticket: string }
@@ -40,6 +47,10 @@ export type Verification = {
   route: string;
   output: string;
   locator?: string;
+  calendar?: boolean;
+  calendarIdentifier?: string;
+  calendarEventId?: string;
+  calendarRange?: { startIso: string; endIso: string };
 };
 
 export interface DeliveryResult {

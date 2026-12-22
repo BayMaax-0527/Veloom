@@ -153,6 +153,104 @@ export function actionMaterial(
       changed
     );
   const facets = JSON.parse(String(card.facets_json)) as LiteFacets;
+  const matchedEvent = (facets.events ?? []).find(
+    (ev) => ev.id === item.proposal && ev.targetCalendarId && (ev.revision ?? 1) === item.revision
+  );
+  if (matchedEvent && matchedEvent.targetCalendarId) {
+    const calBinding = requireItem(
+      auth.bindings.find(
+        (b) =>
+          b.category === "calendar" &&
+          b.account === matchedEvent.targetCalendarId &&
+          b.domain === String(card.domain)
+      ),
+      gap
+    );
+    check(!calBinding.localOnly, "当前日历仅授权本机忙闲核对，未授权写入。");
+    checkDeliveryAccess(auth, [calBinding.source]);
+    check(
+      safeLine(matchedEvent.title) &&
+        Number.isFinite(matchedEvent.startAt) &&
+        Number.isFinite(matchedEvent.endAt) &&
+        matchedEvent.endAt > matchedEvent.startAt,
+      "日程标题或起止时间无效。"
+    );
+    const deps = JSON.parse(String(card.citations_json)) as LiteCitation[];
+    const { refs, owners, facts } = actionInputs(db, auth, String(card.domain), deps, false, now);
+    const startIso = iso(matchedEvent.startAt);
+    const endIso = iso(matchedEvent.endAt);
+    const duplicateRisk = matchedEvent.conflict
+      ? `与「${matchedEvent.conflict.title}」时段重叠${matchedEvent.conflict.overlapMinutes ? ` ${matchedEvent.conflict.overlapMinutes} 分钟` : ""}`
+      : undefined;
+    const calendarWrite = {
+      feedId: matchedEvent.targetCalendarId,
+      calendarIdentifier: "",
+      calendarTitle: calBinding.label,
+      sourceTitle: matchedEvent.sourceLabel || "macOS 系统日历",
+      title: matchedEvent.title.trim(),
+      startIso,
+      endIso,
+      allDay: matchedEvent.allDay,
+      timezone: matchedEvent.timezone,
+      location: matchedEvent.location?.trim() || undefined,
+      notes: matchedEvent.notes?.trim() || undefined,
+      duplicateRisk,
+    };
+    const body = [
+      `日程：${calendarWrite.title}`,
+      `时间：${startIso} — ${endIso}${calendarWrite.timezone ? ` (${calendarWrite.timezone})` : ""}`,
+      ...(calendarWrite.location ? [`地点：${calendarWrite.location}`] : []),
+      ...(calendarWrite.notes ? [`备注：${calendarWrite.notes}`] : []),
+    ].join("\n");
+    const material: Omit<ActionMaterial, "seal"> = {
+      item,
+      kind: "draft",
+      channel: "calendar_write",
+      title: String(card.title),
+      risk: duplicateRisk || "",
+      source: calBinding.source,
+      origin: String(card.turn_id ?? card.card_id),
+      grant: auth.revision,
+      destination: hash("calendar-dest", calBinding.source, matchedEvent.targetCalendarId),
+      refs: [...refs.values()],
+      from: calendarWrite.sourceTitle,
+      target: calendarWrite.calendarTitle,
+      subject: calendarWrite.title,
+      body,
+      action: hash("calendar-write", calBinding.source, matchedEvent.targetCalendarId, matchedEvent.id),
+      output: hash(
+        "calendar-event",
+        calBinding.source,
+        calendarWrite.title,
+        startIso,
+        endIso,
+        Boolean(calendarWrite.allDay),
+        calendarWrite.timezone ?? "",
+        calendarWrite.location ?? ""
+      ),
+      calendarWrite,
+      calendarMeta: {
+        account: calendarWrite.sourceTitle,
+        calendarTitle: calendarWrite.calendarTitle,
+        startIso,
+        endIso,
+        allDay: calendarWrite.allDay,
+        timezone: calendarWrite.timezone,
+        location: calendarWrite.location,
+        duplicateRisk,
+        syncNote: "仅创建本人日程，不发送参会邀请；若该日历已开启云端同步，变更将同步至云端。",
+      },
+    };
+    check(
+      [material.target, material.title, material.from, material.subject].every(safeLine) &&
+        !hidden.test(material.risk + material.body),
+      "审阅内容含不可显示的控制字符"
+    );
+    return {
+      ...material,
+      seal: hash(material, matchedEvent, owners, facts, card.work_id, card.work_revision),
+    };
+  }
   const products = [...(facets.filePlans ?? []), ...(facets.replyDrafts ?? [])].filter(
     (p) => p.id === item.proposal
   );
@@ -297,6 +395,7 @@ export function actionMaterial(
         (binding.category === "cli" || binding.category === "mcp") &&
           dispatch &&
           !attachmentIds.length &&
+          !product.cc?.length &&
           safeLine(dispatch.pluginId) &&
           safeLine(dispatch.actionName),
         "未找到原件所属的可用插件动作。"
@@ -304,6 +403,31 @@ export function actionMaterial(
       const params = dispatch.params ?? {};
       const label = dispatch.targetLabel || ref.locator;
       check(!product.recipient || product.recipient === label, "请核对插件接收对象");
+      const isTaskAction = dispatch.actionName === "create_task" || dispatch.actionName === "create_todo";
+      const pluginActionLabel =
+        dispatch.actionName === "create_task"
+          ? "创建飞书任务"
+          : dispatch.actionName === "create_todo"
+            ? "创建外部待办"
+            : dispatch.actionName === "send_group_message"
+              ? "发送群消息"
+              : undefined;
+      const pluginTaskMeta = isTaskAction
+        ? {
+            title: body.trim(),
+            ...(typeof params.assignee === "string" && params.assignee.trim()
+              ? { assignee: params.assignee.trim() }
+              : typeof params.executors === "string" && params.executors.trim()
+                ? { assignee: params.executors.trim() }
+                : {}),
+            ...(typeof params.dueAt === "string" && params.dueAt.trim()
+              ? { dueAt: params.dueAt.trim() }
+              : {}),
+            ...(typeof params.tasklist === "string" && params.tasklist.trim()
+              ? { listName: params.tasklist.trim() }
+              : {}),
+          }
+        : undefined;
       const action = hash(
         "plugin-dispatch",
         ref.source,
@@ -320,11 +444,15 @@ export function actionMaterial(
         target: label,
         action,
         body,
+        ...(pluginActionLabel ? { pluginActionLabel } : {}),
+        ...(pluginTaskMeta ? { pluginTaskMeta } : {}),
         pluginDispatch: {
           kind: binding.category,
           pluginId: dispatch.pluginId,
           actionName: dispatch.actionName,
           params,
+          ...(pluginActionLabel ? { actionLabel: pluginActionLabel } : {}),
+          ...(pluginTaskMeta ? { taskMeta: pluginTaskMeta } : {}),
         },
         output: hash("plugin-output", action, body),
       };
@@ -341,6 +469,23 @@ export function actionMaterial(
           (!product.recipient || mailAddress(product.recipient) === mailAddress(to)),
         changed
       );
+      // Validate, deduplicate, and verify explicit user-added Cc recipients (Bcc strictly unsupported).
+      const rawCc = product.cc ?? [];
+      check(rawCc.length <= 10, "抄送人数最多 10 人。");
+      const seenCc = new Set<string>();
+      const cc: string[] = [];
+      for (const itemCc of rawCc) {
+        const clean = itemCc.trim();
+        check(safeLine(clean) && mailbox(clean), `抄送邮箱格式无效：${clean}`);
+        const normalized = mailAddress(clean);
+        const lower = normalized.toLowerCase();
+        check(lower !== from.toLowerCase(), "抄送地址不能与发件账号相同。");
+        check(lower !== to.toLowerCase(), "抄送地址不能与主收件人重复。");
+        if (!seenCc.has(lower)) {
+          seenCc.add(lower);
+          cc.push(normalized);
+        }
+      }
       const matches = sentBindings(auth, binding);
       check(matches.length === 1, "无法确定原邮箱的已发送范围");
       const sentSource = matches[0].source;
@@ -367,6 +512,7 @@ export function actionMaterial(
         body,
         from,
         target: to,
+        ...(cc.length ? { cc } : {}),
         ...(attachments.length ? { attachments } : {}),
       };
       if (mail?.direct) {
@@ -392,14 +538,17 @@ export function actionMaterial(
         material = {
           ...fields,
           kind: "draft",
-          action: hash("reply", from, to, mail.message),
-          output: mailOutput(from, to, subject, mail.message, body),
+          action: cc.length
+            ? hash("reply", from, to, cc, mail.message)
+            : hash("reply", from, to, mail.message),
+          output: mailOutput(from, to, subject, mail.message, body, cc),
           thread: mail.message,
           ...(pending ? { pendingSubject: condition } : {}),
           mail: {
             sentSource,
             message: mail.message,
             knownReplies: sent.map((o) => hash(o.external_object, o.version_stamp)),
+            ...(cc.length ? { cc } : {}),
           },
         };
       } else {
@@ -407,23 +556,42 @@ export function actionMaterial(
           ...fields,
           kind: "draft",
           action: turn?.sender
-            ? hash("turn-mail", card.turn_id, item.proposal, from, to)
-            : hash(
-                "standalone-mail",
-                from,
-                to,
-                binding.source,
-                requireItem(refs.get(origin), changed).object
-              ),
-          output: hash("mail-standalone", from, [to], [], subject, body),
-          standaloneMail: { to: [to], sentSource },
+            ? cc.length
+              ? hash("turn-mail", card.turn_id, item.proposal, from, to, cc)
+              : hash("turn-mail", card.turn_id, item.proposal, from, to)
+            : cc.length
+              ? hash(
+                  "standalone-mail",
+                  from,
+                  to,
+                  cc,
+                  binding.source,
+                  requireItem(refs.get(origin), changed).object
+                )
+              : hash(
+                  "standalone-mail",
+                  from,
+                  to,
+                  binding.source,
+                  requireItem(refs.get(origin), changed).object
+                ),
+          output: hash("mail-standalone", from, [to], cc, subject, body),
+          standaloneMail: { to: [to], ...(cc.length ? { cc } : {}), sentSource },
         };
       }
+      for (const recipientAddr of [to, ...cc]) {
+        check(
+          !ownerProhibitsMail(auth.selection.rules, recipientAddr, subject, body),
+          "与本人明确的外发限制冲突，请核对。"
+        );
+      }
     }
-    check(
-      !ownerProhibitsMail(auth.selection.rules, material.target, subject, body),
-      "与本人明确的外发限制冲突，请核对。"
-    );
+    if (product.channel === "plugin") {
+      check(
+        !ownerProhibitsMail(auth.selection.rules, material.target, subject, body),
+        "与本人明确的外发限制冲突，请核对。"
+      );
+    }
   }
   check(
     [material.target, material.title, material.from, material.subject].every(safeLine) &&
