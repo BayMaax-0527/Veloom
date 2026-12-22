@@ -89,7 +89,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
   handle(
     "veloom:quickInbox:setActiveProject",
     (_e, projectId: string | null) => {
-      rt.activeProjectId = projectId || null;
+      const nextProjectId = projectId || null;
+      if (rt.activeProjectId !== nextProjectId) {
+        rt.activeProjectId = nextProjectId;
+        rt.clearLoomiExternalSelection?.();
+      }
       return { ok: true };
     },
     { argsSchema: z.tuple([z.string().nullable()]) }

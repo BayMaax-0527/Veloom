@@ -40,3 +40,4 @@ export * from "./PromptTemplates.js";
 export * from "./BlockedProviders.js";
 export * from "./WebSearchTypes.js";
 export * from "./ModelRetryTypes.js";
+export * from "./ExternalSelectionTypes.js";
