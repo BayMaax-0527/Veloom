@@ -10,11 +10,39 @@
   },
   "settingsSchema": [
     {
+      "key": "selectedGroups",
+      "label": "已选群聊（最多 10 个，独立授权）",
+      "kind": "multi_select",
+      "maxSelections": 10,
+      "manualEntryFallback": true,
+      "placeholder": "搜索群名称或手动填写 oc_…",
+      "description": "通过 lark-cli im +chat-list 只读发现群列表并区分用户/机器人身份；新增群默认未开启采集，需在「Loomi → 视野」逐个勾选。",
+      "optionProbe": {
+        "argsTemplate": [
+          "im",
+          "+chat-list",
+          "--page-token",
+          "{{cursor}}",
+          "--format",
+          "json"
+        ],
+        "itemsPath": "items|chats",
+        "valuePath": "chat_id|id",
+        "labelPath": "name|title",
+        "subtitlePath": "description|chat_mode",
+        "orgPath": "tenant_key",
+        "identityKindPath": "owner_id_type|identity_kind",
+        "cursorPath": "page_token|next_cursor",
+        "cursorArg": "--page-token",
+        "timeoutMs": 8000
+      }
+    },
+    {
       "key": "defaultChatId",
-      "label": "群聊 ID（可选）",
+      "label": "兼容单群 ID（可选）",
       "kind": "text",
       "placeholder": "群 ID（oc_…）",
-      "description": "填写群 ID 不会开启采集。要让脉络读取这个群，请在「Loomi → 视野」中检查并勾选对应来源。"
+      "description": "未配置上方多选群列表时的兼容项。填写群 ID 不会开启采集，需在「Loomi → 视野」中检查并勾选。"
     }
   ],
   "cli": {
@@ -87,6 +115,8 @@
       "requiredSettings": [
         "defaultChatId"
       ],
+      "multiSettingKey": "selectedGroups",
+      "multiTargetSettingKey": "defaultChatId",
       "argsTemplate": [
         "im",
         "+messages-list",

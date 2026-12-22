@@ -1,11 +1,14 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
-import type {
-  PluginCliAuthProbeSpec,
-  PluginDispatchActionSpec,
-  PluginManifest,
-  PluginSenseSourceSpec,
+import {
+  formatMultiGroupSenseId,
+  MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
+  parseMultiSelectSetting,
+  type PluginCliAuthProbeSpec,
+  type PluginDispatchActionSpec,
+  type PluginManifest,
+  type PluginSenseSourceSpec,
 } from "../../../packages/shared/src/PluginMarketplaceTypes.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
 import { buildDeclarativeSenseArgv } from "./PluginCliAuth.js";
@@ -38,7 +41,11 @@ import {
 
 export const AUTONOMOUS_SKILLS_TOOL = "autonomous_skills";
 
-type ReadSpec = PluginSenseSourceSpec & { metadataArgsTemplate?: string[] };
+type ReadSpec = PluginSenseSourceSpec & {
+  metadataArgsTemplate?: string[];
+  settingsOverride?: Record<string, string>;
+  targetGroupId?: string;
+};
 export interface CliTarget extends Instance {
   kind: "cli";
   pluginId: string;
@@ -167,6 +174,9 @@ export async function prepareCli(
     probe ? settingNames([...probe.statusArgs, ...(probe.profileListArgs ?? [])]) : []
   );
   if (probe?.profileSettingKey) keys.add(probe.profileSettingKey);
+  const activeProfile = probe?.profileSettingKey
+    ? settings[probe.profileSettingKey]?.trim() || undefined
+    : settings.defaultProfile?.trim() || undefined;
   const auth = selectedSettings(keys);
   const inputs = new Map<string, Record<string, string>>();
   const specs: ReadSpec[] = [];
@@ -177,8 +187,6 @@ export async function prepareCli(
     const operations = [spec.argsTemplate, spec.detailArgsTemplate, spec.metadataArgsTemplate].filter(
       (args): args is string[] => !!args?.length
     );
-    const required = [...(spec.requiredSettings ?? []), ...operations.flatMap(settingNames)];
-    if (!required.every((key) => safeArg(settings[key]))) continue;
     if (
       probe?.profileListArgs?.length &&
       (!supports(probe.statusArgs, "profile") || operations.some((args) => !supports(args, "profile")))
@@ -186,6 +194,41 @@ export async function prepareCli(
       continue;
     if (spec.detailArgsTemplate?.length && !supports(spec.detailArgsTemplate, "itemId")) continue;
     if (spec.numberedPageArg && !/^--[a-z0-9-]+$/i.test(spec.numberedPageArg)) continue;
+
+    const required = [...(spec.requiredSettings ?? []), ...operations.flatMap(settingNames)];
+    const multiEntries =
+      spec.multiSettingKey && spec.multiTargetSettingKey
+        ? parseMultiSelectSetting(settings[spec.multiSettingKey], {
+            account: activeProfile,
+            maxItems: MAX_CONNECTOR_GROUPS_PER_ACCOUNT,
+          })
+        : [];
+    if (multiEntries.length > 0 && spec.multiTargetSettingKey) {
+      const targetKey = spec.multiTargetSettingKey;
+      const otherRequired = required.filter((k) => k !== targetKey);
+      if (!otherRequired.every((k) => safeArg(settings[k]))) continue;
+      for (const key of otherRequired) keys.add(key);
+      for (const entry of multiEntries) {
+        if (!safeArg(entry.id)) continue;
+        const expandedSenseId = formatMultiGroupSenseId(spec.senseId, entry.id);
+        const labelParts = [entry.label || entry.id, entry.org].filter(Boolean);
+        const expandedSpec: ReadSpec = {
+          ...spec,
+          senseId: expandedSenseId,
+          label: `${spec.label} · ${labelParts.join(" / ")}`,
+          settingsOverride: { [targetKey]: entry.id },
+          targetGroupId: entry.id,
+        };
+        inputs.set(expandedSenseId, {
+          ...selectedSettings(otherRequired),
+          [targetKey]: entry.id,
+        });
+        specs.push(expandedSpec);
+      }
+      continue;
+    }
+
+    if (!required.every((key) => safeArg(settings[key]))) continue;
     for (const key of required) keys.add(key);
     inputs.set(spec.senseId, selectedSettings(required));
     specs.push(spec);
@@ -233,7 +276,7 @@ export async function prepareCli(
   // Bind the independent skill grant to verified local declarations, not just an untrusted guide.
   // A configured group belongs to its own scoped grant and cannot become an autonomous target.
   const skillSpecs = specs.filter(
-    (spec) => !settingNames(spec.argsTemplate).length && !spec.requiredSettings?.length
+    (spec) => !settingNames(spec.argsTemplate).length && !spec.requiredSettings?.length && !spec.targetGroupId
   );
   if (skillGuides.length > 0 && skillSpecs.length) {
     scopes.set(
@@ -261,8 +304,16 @@ export async function prepareCli(
   };
 }
 
-function argv(source: CliTarget, args: string[], profile?: string, input?: Query, itemId?: string) {
-  for (const key of settingNames(args)) ensure(safeArg(source.settings[key]), "插件读取参数尚未配置");
+function argv(
+  source: CliTarget,
+  args: string[],
+  profile?: string,
+  input?: Query,
+  itemId?: string,
+  settingsOverride?: Record<string, string>
+) {
+  const effectiveSettings = settingsOverride ? { ...source.settings, ...settingsOverride } : source.settings;
+  for (const key of settingNames(args)) ensure(safeArg(effectiveSettings[key]), "插件读取参数尚未配置");
   if (itemId !== undefined) ensure(safeArg(itemId), "详情编号不能作为只读参数");
   if (input?.cursor) ensure(safeArg(input.cursor), "分页游标不能作为只读参数");
   if (supports(args, "profile")) ensure(safeArg(profile), "请明确选择授权账号");
@@ -282,7 +333,7 @@ function argv(source: CliTarget, args: string[], profile?: string, input?: Query
     cursor: input?.cursor,
     profile,
     itemId,
-    settings: source.settings,
+    settings: effectiveSettings,
   });
 }
 async function profiles(source: CliTarget, session: Session, selected?: string) {
@@ -386,7 +437,9 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
         spec.label
       );
       seen.effects = spec.readEffects;
-      const scope = spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined;
+      const scope =
+        spec.targetGroupId ??
+        (spec.threadPath && settings.length === 1 ? source.settings[settings[0]] : undefined);
       const chatDispatch: ChatDispatchBindingSpec | undefined =
         source.chatDispatchAction && spec.threadPath
           ? {
@@ -411,12 +464,13 @@ export async function openCli(source: CliTarget, session: Session, selected?: st
         async list(input) {
           const template = input.metadataOnly ? spec.metadataArgsTemplate : spec.argsTemplate;
           ensure(template?.length, "该插件未声明只读变化元数据");
-          const args = argv(source, template, profile, input);
+          const args = argv(source, template, profile, input, undefined, spec.settingsOverride);
           if (spec.numberedPageArg) args.push(spec.numberedPageArg, String(input.page));
           return command(args);
         },
         detail: spec.detailArgsTemplate?.length
-          ? (id, input) => command(argv(source, spec.detailArgsTemplate!, profile, input, id))
+          ? (id, input) =>
+              command(argv(source, spec.detailArgsTemplate!, profile, input, id, spec.settingsOverride))
           : undefined,
       });
     }
