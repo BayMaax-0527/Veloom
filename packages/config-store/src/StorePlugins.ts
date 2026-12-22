@@ -261,8 +261,11 @@ export async function listPluginsOp(
       if (baseManifest.skillsCount > 0 || scannedSkills.length > 0) capabilities.push("skill");
       if (parsedMcp.length > 0) capabilities.push("mcp");
       if (cliConfig) capabilities.push("cli");
+      const matchesTemplateCli = Boolean(
+        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
+      );
       const rawDispatch = raw.dispatchActions ?? tpl?.dispatchActions;
-      const dispatchActions: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)
+      const parsedDispatch: PluginDispatchActionSpec[] | undefined = Array.isArray(rawDispatch)
         ? rawDispatch.filter((a): a is PluginDispatchActionSpec =>
             Boolean(
               a &&
@@ -272,9 +275,15 @@ export async function listPluginsOp(
             )
           )
         : undefined;
-      const matchesTemplateCli = Boolean(
-        tpl && raw.cli?.command?.trim() && raw.cli.command.trim() === tpl.cli?.command?.trim()
-      );
+      let dispatchActions = parsedDispatch;
+      if (matchesTemplateCli && tpl?.dispatchActions?.length) {
+        const existing = parsedDispatch ?? [];
+        const existingNames = new Set(existing.map((a) => a.actionName));
+        const missingActions = tpl.dispatchActions.filter((a) => !existingNames.has(a.actionName));
+        if (missingActions.length > 0) {
+          dispatchActions = [...existing, ...missingActions];
+        }
+      }
       const rawSense = raw.senseSources ?? tpl?.senseSources;
       const tplSenseById = new Map((tpl?.senseSources ?? []).map((s) => [s.senseId, s]));
       const senseSources: PluginSenseSourceSpec[] | undefined = Array.isArray(rawSense)

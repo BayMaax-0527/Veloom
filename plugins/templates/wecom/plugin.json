@@ -141,6 +141,41 @@
       "maxPages": 5
     }
   ],
+  "dispatchActions": [
+    {
+      "actionName": "send_group_message",
+      "label": "发送企业微信群消息",
+      "description": "向已授权并核实的企业微信群聊发送确认后的文本消息（受限于已装 wecom-cli 能力与群边界）",
+      "params": [
+        {
+          "name": "chatId",
+          "type": "string",
+          "required": true,
+          "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$",
+          "label": "目标企微群 ID"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "maxLength": 4000,
+          "label": "消息正文"
+        }
+      ],
+      "draftParam": "text",
+      "argsTemplate": [
+        "chat",
+        "send",
+        "--chat-id",
+        "{{chatId}}",
+        "--text",
+        "{{text}}",
+        "--format",
+        "json"
+      ],
+      "receiptPath": "msgid|message_id|id"
+    }
+  ],
   "skills": [
     "skills/wecom-cli"
   ],

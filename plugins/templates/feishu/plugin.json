@@ -140,6 +140,92 @@
       "maxPages": 5
     }
   ],
+  "dispatchActions": [
+    {
+      "actionName": "send_group_message",
+      "label": "发送飞书群消息",
+      "description": "向已授权并核实的飞书群聊发送确认后的文本消息（不支持群发或未绑定群 ID）",
+      "params": [
+        {
+          "name": "chatId",
+          "type": "string",
+          "required": true,
+          "pattern": "^[A-Za-z0-9._:+/=-]{2,128}$",
+          "label": "目标飞书群 ID"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "maxLength": 4000,
+          "label": "消息正文"
+        }
+      ],
+      "draftParam": "text",
+      "argsTemplate": [
+        "im",
+        "+messages-send",
+        "--chat-id",
+        "{{chatId}}",
+        "--text",
+        "{{text}}",
+        "--format",
+        "json"
+      ],
+      "receiptPath": "data.message_id|message_id|id"
+    },
+    {
+      "actionName": "create_task",
+      "label": "创建飞书任务",
+      "description": "在飞书任务中创建已核实标题、负责人、截止时间与目标清单的任务",
+      "params": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "maxLength": 256,
+          "label": "任务标题"
+        },
+        {
+          "name": "assignee",
+          "type": "string",
+          "required": false,
+          "pattern": "^[A-Za-z0-9._:@+/=-]{1,128}$",
+          "label": "负责人 ID"
+        },
+        {
+          "name": "dueAt",
+          "type": "string",
+          "required": false,
+          "maxLength": 64,
+          "label": "截止时间"
+        },
+        {
+          "name": "tasklist",
+          "type": "string",
+          "required": false,
+          "pattern": "^[A-Za-z0-9._:+/=-]{1,128}$",
+          "label": "目标任务清单"
+        }
+      ],
+      "draftParam": "title",
+      "argsTemplate": [
+        "task",
+        "+create",
+        "--summary",
+        "{{title}}",
+        "--assignee",
+        "{{assignee}}",
+        "--due",
+        "{{dueAt}}",
+        "--tasklist",
+        "{{tasklist}}",
+        "--format",
+        "json"
+      ],
+      "receiptPath": "data.task.guid|data.guid|task_id|guid|id"
+    }
+  ],
   "skills": [
     "skills/feishu-cli"
   ],
