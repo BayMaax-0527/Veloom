@@ -13,7 +13,8 @@ import type {
   SessionRecord,
 } from "../../../shared/src/Types.js";
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
-import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
+import { partitionPrunableEmptySessions } from "./EmptySessionGuard.js";
+import { loadPersistedWorkspace, loadSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export interface UseWorkspaceBootstrapParams {
   setOnboardingOpen: (open: boolean) => void;
@@ -47,6 +48,8 @@ export interface UseWorkspaceBootstrapParams {
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   hydrateEphemeralGrounding?: (messages: MessageRecord[]) => MessageRecord[];
   setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
+  streamingSessionIds?: ReadonlySet<string>;
+  hasDraftAttachments?: (projectId: string | null, sessionId: string | null) => boolean;
 }
 
 export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void {
@@ -81,6 +84,8 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setActiveSessionId,
     setMessages,
     setShowJumpBottom,
+    streamingSessionIds,
+    hasDraftAttachments,
   } = params;
 
   // Initial app data bootstrap
@@ -203,6 +208,8 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Sessions & conversation organization for active project
   const prevSessionsProjectRef = useRef<string | null>(null);
+  const emptySessionGuardsRef = useRef({ streamingSessionIds, hasDraftAttachments });
+  emptySessionGuardsRef.current = { streamingSessionIds, hasDraftAttachments };
   useEffect(() => {
     if (!activeProjectId) {
       prevSessionsProjectRef.current = null;
@@ -217,11 +224,30 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     const filteringByQuery = Boolean(searchQuery.trim());
     let cancelled = false;
     void (async () => {
-      const [list, org] = await Promise.all([
+      const [rawList, org] = await Promise.all([
         window.veloom.sessions.list(activeProjectId, searchQuery),
         window.veloom.sessions.getOrganization(activeProjectId),
       ]);
       if (cancelled) return;
+      let list = rawList;
+      if (!filteringByQuery) {
+        const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
+          protectedSessionIds: emptySessionGuardsRef.current.streamingSessionIds,
+          readDraftText: (scopeKey) => {
+            try {
+              const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
+              return loadSessionDraft(pid, sid);
+            } catch {
+              return "";
+            }
+          },
+          hasDraftAttachments: emptySessionGuardsRef.current.hasDraftAttachments,
+        });
+        list = kept;
+        for (const empty of prunable) {
+          void window.veloom.sessions.delete(empty.id).catch(() => {});
+        }
+      }
       setSessions(list);
       setOrganization(org);
       const jumpTarget = pendingJumpSessionIdRef.current;

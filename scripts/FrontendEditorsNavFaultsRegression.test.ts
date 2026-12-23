@@ -130,7 +130,7 @@ test("Leaving Todo only creates a chat or changes project after the latest save 
   const retry = newSession();
   finishSave(true);
   await retry;
-  assert.deepEqual(effects, ["project:other", "tab:chat", "create", "session:new"]);
+  assert.deepEqual(effects, ["project:other", "tab:chat", "session:null"]);
 });
 
 test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept and guards reload from disk", () => {

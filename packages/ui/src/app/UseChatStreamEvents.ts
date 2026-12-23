@@ -224,6 +224,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           ...prev,
           [ev.sessionId]: startedState,
         }));
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
+          )
+        );
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(null);
           const seq = ++messagesFetchSeqRef.current;
@@ -446,6 +451,11 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
           delete next[ev.sessionId];
           return next;
         });
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === ev.sessionId ? { ...s, messageCount: Math.max(1, s.messageCount ?? 0) } : s
+          )
+        );
         setPendingPermissionsBySession((prev) => {
           if (!(ev.sessionId in prev)) return prev;
           const next = { ...prev };
