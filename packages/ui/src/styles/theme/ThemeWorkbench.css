@@ -45,18 +45,32 @@
 .vl-sidebar-divider::after {
   content: "";
   position: absolute;
-  inset-block: 0;
+  top: 50%;
   left: 50%;
-  width: 1px;
-  background: var(--vl-muted);
+  width: 3px;
+  height: 32px;
+  border-radius: var(--vl-radius-pill);
+  background: color-mix(in srgb, var(--vl-accent) 52%, transparent);
   opacity: 0;
-  transform: translateX(-50%);
-  transition: opacity 120ms ease;
+  transform: translate(-50%, -50%) scaleY(0.75);
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease,
+    height 140ms ease,
+    background-color 140ms ease;
 }
 
-.vl-sidebar-divider:hover::after,
+.vl-sidebar-divider:hover::after {
+  opacity: 1;
+  transform: translate(-50%, -50%) scaleY(1);
+}
+
 .vl-sidebar-divider[data-dragging="true"]::after {
-  opacity: 0.7;
+  height: 40px;
+  background: color-mix(in srgb, var(--vl-accent) 78%, transparent);
+  opacity: 1;
+  transform: translate(-50%, -50%) scaleY(1);
 }
 
 .vl-main {
