@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../shared/src/Types.js";
 import { useChatScroll } from "../app/UseChatScroll.js";
 import { MessageTimeline } from "./MessageTimeline.js";
-import { ThoughtBlockView } from "./MessageTimelineItems.js";
+import { ThoughtBlockView, formatMessageCompactTimestamp } from "./MessageTimelineItems.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
 
 afterEach(() => cleanup());
@@ -72,6 +72,116 @@ describe("MessageTimeline rolling 1-line process folding", () => {
     fireEvent.click(btn);
     expect(btn.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/初始想法/)).toBeTruthy();
+  });
+
+  it("renders a completed ThoughtBlockView as a compact toggle without raw preview until expanded", () => {
+    render(
+      <ThoughtBlockView
+        text={"We need answer only marker T59\nSecond line details"}
+        isActiveTrailing={false}
+      />
+    );
+    const btn = screen.getByRole("button", { name: "思考过程" });
+    expect(btn.className).toContain("is-compact");
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.textContent).toBe("思考过程");
+    expect(screen.queryByText(/We need answer only marker T59/)).toBeNull();
+
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/We need answer only marker T59/)).toBeTruthy();
+
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(/We need answer only marker T59/)).toBeNull();
+  });
+
+  it("formats compact message timestamps across within-month, over-month, and over-year buckets", () => {
+    const now = new Date(2026, 11, 23, 10, 0, 0);
+    expect(formatMessageCompactTimestamp(new Date(2026, 11, 23, 9, 58, 0), now)).toBe("23,09:58");
+    expect(formatMessageCompactTimestamp(new Date(2026, 11, 5, 8, 5, 0), now)).toBe("05,08:05");
+    expect(formatMessageCompactTimestamp(new Date(2026, 10, 15, 14, 20, 0), now)).toBe("11-15,14:20");
+    expect(formatMessageCompactTimestamp(new Date(2025, 10, 15, 14, 20, 0), now)).toBe("25,11-15,14:20");
+    expect(formatMessageCompactTimestamp(null, now)).toBe("");
+    expect(formatMessageCompactTimestamp("invalid-date", now)).toBe("");
+  });
+
+  it("renders Plan 2A message actions with split retry, overflow menu, and compact timestamp after engine", () => {
+    const onRegenerate = vi.fn();
+    const onExportToSpace = vi.fn();
+    const onDistillToLoom = vi.fn();
+    const onForkFromMessage = vi.fn();
+    const onCreateTodo = vi.fn();
+    const now = new Date();
+    const recentIso = new Date(now.getTime() - 5 * 60_000).toISOString();
+
+    const { container } = render(
+      <MessageTimeline
+        blocks={[{ id: "t1", type: "text", text: "T59 2026-12-21 W59" }]}
+        providerLabel="OpenCode"
+        createdAt={recentIso}
+        isStreaming={false}
+        isLatest
+        onRegenerate={onRegenerate}
+        retryModelSlot={
+          <button type="button" aria-haspopup="menu" aria-label="换模型重试">
+            v
+          </button>
+        }
+        onExportToSpace={onExportToSpace}
+        onDistillToLoom={onDistillToLoom}
+        onForkFromMessage={onForkFromMessage}
+        onCreateTodo={onCreateTodo}
+      />
+    );
+
+    // Inline controls: Copy + split retry (Regenerate + model dropdown) + More
+    expect(screen.getByRole("button", { name: "复制全文" })).toBeTruthy();
+    const splitEl = container.querySelector(".msg-retry-split");
+    expect(splitEl).toBeTruthy();
+    expect(splitEl?.querySelector('button[aria-label="重新生成"]')).toBeTruthy();
+    expect(splitEl?.querySelector('button[aria-haspopup="menu"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
+    expect(onRegenerate).toHaveBeenCalledTimes(1);
+
+    // Metadata shows provider label + compact timestamp
+    const timeEl = container.querySelector("time.msg-timestamp");
+    expect(timeEl?.textContent).toBe(formatMessageCompactTimestamp(recentIso));
+    expect(container.querySelector(".msg-end-info")?.textContent).toContain("OpenCode");
+
+    // Secondary actions live inside the overflow menu
+    expect(screen.queryByRole("menu", { name: "消息更多操作" })).toBeNull();
+    const moreBtn = screen.getByRole("button", { name: "更多操作" });
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu", { name: "消息更多操作" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "保存到空间" }));
+    expect(onExportToSpace).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu", { name: "消息更多操作" })).toBeNull();
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "提炼到脉络" }));
+    expect(onDistillToLoom).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "从此处开分支" }));
+    expect(onForkFromMessage).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "转为工作待办" }));
+    expect(onCreateTodo).toHaveBeenCalledWith("work");
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "转为个人待办" }));
+    expect(onCreateTodo).toHaveBeenCalledWith("personal");
+
+    // Escape closes the overflow menu and restores focus to trigger
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu", { name: "消息更多操作" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "消息更多操作" })).toBeNull();
+    expect(document.activeElement).toBe(moreBtn);
   });
 });
 

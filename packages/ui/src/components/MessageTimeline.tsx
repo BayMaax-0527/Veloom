@@ -2,7 +2,7 @@ import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { t } from "@veloom/shared/I18n.js";
 import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Info,
   Loader2,
   Maximize2,
+  MoreHorizontal,
   RotateCcw,
 } from "lucide-react";
 import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
@@ -31,6 +32,7 @@ import {
   ToolBlockView,
   extractDeliverables,
   extractThoughtPreview,
+  formatMessageCompactTimestamp,
   formatTokenCount,
   formatToolActionLabel,
 } from "./MessageTimelineItems.js";
@@ -40,6 +42,7 @@ interface MessageTimelineProps {
   quotable?: { sessionId: string; messageId: string; title?: string };
   blocks: TimelineBlock[];
   providerLabel: string;
+  createdAt?: string | null;
   isStreaming?: boolean;
   isLatest?: boolean;
   stage?: TurnStage | null;
@@ -107,6 +110,7 @@ export function MessageTimeline({
   quotable,
   blocks,
   providerLabel,
+  createdAt = null,
   isStreaming = false,
   isLatest = false,
   stage = null,
@@ -130,18 +134,42 @@ export function MessageTimeline({
   const { t: tr, locale } = useT();
   const [elapsedMs, setElapsedMs] = useState(0);
   const [copiedReply, setCopiedReply] = useState(false);
-  const [todoPickerOpen, setTodoPickerOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [processGroupOpen, setProcessGroupOpen] = useState(false);
   const [showAllDeliverables, setShowAllDeliverables] = useState(false);
+  const moreAnchorRef = useRef<HTMLSpanElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!todoPickerOpen) return;
+    if (!moreMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest(".vl-msg-todo-anchor")) return;
-      setTodoPickerOpen(false);
+      if (moreAnchorRef.current?.contains(e.target as Node)) return;
+      setMoreMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTodoPickerOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMoreMenuOpen(false);
+        moreTriggerRef.current?.focus();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const items = Array.from(
+          moreAnchorRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+        );
+        if (items.length === 0) return;
+        e.preventDefault();
+        const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next =
+          e.key === "ArrowDown"
+            ? cur < 0
+              ? 0
+              : (cur + 1) % items.length
+            : cur <= 0
+              ? items.length - 1
+              : cur - 1;
+        items[next]?.focus();
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -149,7 +177,7 @@ export function MessageTimeline({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [todoPickerOpen]);
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     if (!isStreaming || !startedAt) {
@@ -507,118 +535,185 @@ export function MessageTimeline({
         </div>
       )}
 
-      {!isStreaming && (plainReplyText || onRegenerate || onExportToSpace) && (
-        <div className="msg-actions-bar">
-          {plainReplyText && (
-            <button
-              type="button"
-              className="msg-icon-action"
-              title={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
-              aria-label={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
-              onClick={handleCopyReply}
-            >
-              {copiedReply ? <Check size={15} /> : <Copy size={15} />}
-            </button>
-          )}
-          {plainReplyText && onExportToSpace && (
-            <button
-              type="button"
-              className="msg-icon-action"
-              title={tr("cm.tl.saveSpaceMdTitle")}
-              aria-label={tr("cm.tl.saveDocAria")}
-              onClick={onExportToSpace}
-            >
-              <FileDown size={15} />
-            </button>
-          )}
-          {plainReplyText && onDistillToLoom && (
-            <button
-              type="button"
-              className="msg-icon-action"
-              title={tr("cm.tl.saveLoomiTitle")}
-              aria-label={tr("cm.tl.saveLoomiAria")}
-              onClick={onDistillToLoom}
-            >
-              <LoomGraphIcon size={15} strokeWidth={1.75} />
-            </button>
-          )}
-          {plainReplyText && onCreateTodo && (
-            <span className="vl-msg-todo-anchor">
-              <button
-                type="button"
-                className="msg-icon-action"
-                title={tr("cm.tl.createTodoTitle")}
-                aria-label={tr("cm.tl.createTodoAria")}
-                aria-haspopup="menu"
-                aria-expanded={todoPickerOpen}
-                onClick={() => setTodoPickerOpen((v) => !v)}
-              >
-                <CheckSquare size={15} />
-              </button>
-              {todoPickerOpen && (
-                <span
-                  className="vl-msg-todo-popover"
-                  role="menu"
-                  aria-label={tr("cm.tl.selectTodoDomainAria")}
+      {!isStreaming &&
+        (plainReplyText || onRegenerate || retryModelSlot || onExportToSpace) &&
+        (() => {
+          const hasSave = Boolean(plainReplyText && onExportToSpace);
+          const hasLoom = Boolean(plainReplyText && onDistillToLoom);
+          const hasTodo = Boolean(plainReplyText && onCreateTodo);
+          const hasFork = Boolean(onForkFromMessage);
+          const hasSecondaryPrimary = hasSave || hasLoom || hasFork;
+          const hasMoreMenu = hasSecondaryPrimary || hasTodo;
+          const hasAnyAction = Boolean(plainReplyText || onRegenerate || retryModelSlot || hasMoreMenu);
+          const compactTime = createdAt ? formatMessageCompactTimestamp(createdAt) : "";
+          const fullTimeTitle = createdAt
+            ? (() => {
+                const d = new Date(createdAt);
+                return Number.isFinite(d.getTime()) ? d.toLocaleString(locale) : undefined;
+              })()
+            : undefined;
+          return (
+            <div className="msg-actions-bar" data-menu-open={moreMenuOpen ? "true" : undefined}>
+              {plainReplyText && (
+                <button
+                  type="button"
+                  className="msg-icon-action"
+                  title={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
+                  aria-label={copiedReply ? tr("cm.common.copied") : tr("cm.tl.copyFullReply")}
+                  onClick={handleCopyReply}
                 >
+                  {copiedReply ? <Check size={15} /> : <Copy size={15} />}
+                </button>
+              )}
+              {onRegenerate && retryModelSlot ? (
+                <span className="msg-retry-split">
                   <button
                     type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setTodoPickerOpen(false);
-                      onCreateTodo("work");
-                    }}
+                    className="msg-icon-action msg-retry-main"
+                    title={tr("cm.tl.regenerate")}
+                    aria-label={tr("cm.tl.regenerate")}
+                    onClick={onRegenerate}
                   >
-                    {tr("cm.tl.workTodo")}
+                    <RotateCcw size={15} />
                   </button>
+                  <span className="msg-retry-divider" aria-hidden="true" />
+                  {retryModelSlot}
+                </span>
+              ) : (
+                <>
+                  {onRegenerate && (
+                    <button
+                      type="button"
+                      className="msg-icon-action"
+                      title={tr("cm.tl.regenerate")}
+                      aria-label={tr("cm.tl.regenerate")}
+                      onClick={onRegenerate}
+                    >
+                      <RotateCcw size={15} />
+                    </button>
+                  )}
+                  {retryModelSlot}
+                </>
+              )}
+              {hasMoreMenu && (
+                <span className="msg-more-anchor" ref={moreAnchorRef}>
                   <button
+                    ref={moreTriggerRef}
                     type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setTodoPickerOpen(false);
-                      onCreateTodo("personal");
-                    }}
+                    className="msg-icon-action"
+                    title={tr("cm.tl.moreActionsAria")}
+                    aria-label={tr("cm.tl.moreActionsAria")}
+                    aria-haspopup="menu"
+                    aria-expanded={moreMenuOpen}
+                    onClick={() => setMoreMenuOpen((v) => !v)}
                   >
-                    {tr("cm.tl.personalTodo")}
+                    <MoreHorizontal size={15} />
                   </button>
+                  {moreMenuOpen && (
+                    <div className="msg-more-menu" role="menu" aria-label={tr("cm.tl.moreActionsMenuAria")}>
+                      {hasSave && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="msg-more-item"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onExportToSpace?.();
+                          }}
+                        >
+                          <FileDown size={14} aria-hidden="true" />
+                          <span>{tr("cm.tl.saveToSpaceMenu")}</span>
+                        </button>
+                      )}
+                      {hasLoom && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="msg-more-item"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onDistillToLoom?.();
+                          }}
+                        >
+                          <LoomGraphIcon size={14} strokeWidth={1.75} />
+                          <span>{tr("cm.tl.saveToLoomiMenu")}</span>
+                        </button>
+                      )}
+                      {hasFork && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="msg-more-item"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onForkFromMessage?.();
+                          }}
+                        >
+                          <GitFork size={14} aria-hidden="true" />
+                          <span>{tr("cm.tl.forkMenu")}</span>
+                        </button>
+                      )}
+                      {hasSecondaryPrimary && hasTodo && <div className="msg-more-sep" role="separator" />}
+                      {hasTodo && (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="msg-more-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              onCreateTodo?.("work");
+                            }}
+                          >
+                            <CheckSquare size={14} aria-hidden="true" />
+                            <span>{tr("cm.tl.turnIntoWorkTodo")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="msg-more-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              onCreateTodo?.("personal");
+                            }}
+                          >
+                            <CheckSquare size={14} aria-hidden="true" />
+                            <span>{tr("cm.tl.turnIntoPersonalTodo")}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </span>
               )}
-            </span>
-          )}
-          {onForkFromMessage && (
-            <button
-              type="button"
-              className="msg-icon-action"
-              title={tr("cm.tl.forkTitle")}
-              aria-label={tr("cm.tl.forkAria")}
-              onClick={onForkFromMessage}
-            >
-              <GitFork size={15} />
-            </button>
-          )}
-          {onRegenerate && (
-            <button
-              type="button"
-              className="msg-icon-action"
-              title={tr("cm.tl.regenerate")}
-              aria-label={tr("cm.tl.regenerate")}
-              onClick={onRegenerate}
-            >
-              <RotateCcw size={15} />
-            </button>
-          )}
-          {retryModelSlot}
 
-          <span className="msg-end-info">
-            <span>{providerLabel}</span>
-            {usage && usage.size > 0 && (
-              <span title={tr("cm.tl.contextUsageTitle", { used: usage.used, size: usage.size })}>
-                {formatTokenCount(usage.used)} / {formatTokenCount(usage.size)}
+              {hasAnyAction && <span className="msg-actions-sep" aria-hidden="true" />}
+              <span className="msg-end-info">
+                <span>{providerLabel}</span>
+                {compactTime && (
+                  <>
+                    <span className="msg-meta-dot" aria-hidden="true">
+                      ·
+                    </span>
+                    <time className="msg-timestamp" dateTime={createdAt ?? undefined} title={fullTimeTitle}>
+                      {compactTime}
+                    </time>
+                  </>
+                )}
+                {usage && usage.size > 0 && (
+                  <>
+                    <span className="msg-meta-dot" aria-hidden="true">
+                      ·
+                    </span>
+                    <span title={tr("cm.tl.contextUsageTitle", { used: usage.used, size: usage.size })}>
+                      {formatTokenCount(usage.used)} / {formatTokenCount(usage.size)}
+                    </span>
+                  </>
+                )}
               </span>
-            )}
-          </span>
-        </div>
-      )}
+            </div>
+          );
+        })()}
     </div>
   );
 }

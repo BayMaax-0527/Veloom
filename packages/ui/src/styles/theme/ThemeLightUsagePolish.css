@@ -454,6 +454,8 @@
 }
 .msg-row:hover .msg-actions-bar,
 .msg-row:focus-within .msg-actions-bar,
+.msg-row .msg-actions-bar[data-menu-open="true"],
+.msg-row .msg-actions-bar:has([aria-expanded="true"]),
 .msg-row:not(.user):not(:has(~ .msg-row:not(.user))) .msg-actions-bar {
   opacity: 1;
 }

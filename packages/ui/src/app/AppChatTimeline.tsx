@@ -523,6 +523,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   providerLabel={
                     m.role === "system" ? t("ah.timeline.contextSummary") : getProviderLabel(m.providerId)
                   }
+                  createdAt={m.createdAt}
                   isLatest={idx === lastAssistantIdx && !activeLiveTurn}
                   projectRoot={activeProject?.path ?? null}
                   onOpenLocalFile={onOpenLocalFile}

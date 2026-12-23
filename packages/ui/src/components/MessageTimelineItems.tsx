@@ -68,6 +68,38 @@ export function formatTokenCount(n: number): string {
   return String(n);
 }
 
+const COMPACT_TS_DAY_MS = 86_400_000;
+
+/**
+ * Formats a compact message timestamp relative to `now`:
+ * - Within 1 month (< 30 days): `DD,HH:MM`
+ * - Over 1 month (< 365 days): `MM-DD,HH:MM`
+ * - Over 1 year (>= 365 days): `YY,MM-DD,HH:MM`
+ */
+export function formatMessageCompactTimestamp(
+  createdAt: string | number | Date | null | undefined,
+  now: Date = new Date()
+): string {
+  if (createdAt === null || createdAt === undefined || createdAt === "") return "";
+  const date = createdAt instanceof Date ? createdAt : new Date(createdAt);
+  const ts = date.getTime();
+  if (!Number.isFinite(ts)) return "";
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const yy = pad2(date.getFullYear() % 100);
+  const mm = pad2(date.getMonth() + 1);
+  const dd = pad2(date.getDate());
+  const hh = pad2(date.getHours());
+  const mi = pad2(date.getMinutes());
+  const diffMs = Math.abs(now.getTime() - ts);
+  if (diffMs >= 365 * COMPACT_TS_DAY_MS) {
+    return `${yy},${mm}-${dd},${hh}:${mi}`;
+  }
+  if (diffMs >= 30 * COMPACT_TS_DAY_MS) {
+    return `${mm}-${dd},${hh}:${mi}`;
+  }
+  return `${dd},${hh}:${mi}`;
+}
+
 export function formatToolActionLabel(kind: string, status: string): string {
   const running = status === "in_progress" || status === "pending";
   switch (kind) {
@@ -234,11 +266,14 @@ function ToolKindIcon({ kind }: { kind: string }) {
   }
 }
 
-/** Single-line rolling ReasoningRow with always-visible lightweight expand/collapse chevron */
+/** ReasoningRow: 1-line rolling preview while streaming; compact "思考过程" trigger once completed */
 export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isActiveTrailing: boolean }) {
   const { t: tr } = useT();
   const [expanded, setExpanded] = useState(false);
-  const preview = useMemo(() => extractThoughtPreview(text, isActiveTrailing), [text, isActiveTrailing]);
+  const preview = useMemo(
+    () => (isActiveTrailing ? extractThoughtPreview(text, true) : ""),
+    [text, isActiveTrailing]
+  );
 
   return (
     <div
@@ -247,26 +282,21 @@ export function ThoughtBlockView({ text, isActiveTrailing }: { text: string; isA
     >
       <button
         type="button"
-        className="tl-disc-row"
+        className={`tl-disc-row${!isActiveTrailing ? " is-compact" : ""}`}
         aria-expanded={expanded}
         title={expanded ? tr("cm.tl.collapseThought") : tr("cm.tl.expandThought")}
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className="tl-disc-leading" aria-hidden="true">
-          <span className="tl-disc-icon-idle">
-            {isActiveTrailing ? <Loader2 size={14} className="spin" /> : <Brain size={14} />}
-          </span>
-          <span className="tl-disc-chevron">
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </span>
+        <span className="tl-disc-leading tl-thought-leading" aria-hidden="true">
+          {isActiveTrailing ? <Loader2 size={14} className="spin" /> : <Brain size={14} />}
         </span>
         <span className="tl-disc-title">
           {isActiveTrailing ? tr("cm.tl.thinking") : tr("cm.tl.thoughtProcess")}
         </span>
-        {preview && !expanded && (
+        {isActiveTrailing && preview && !expanded && (
           <>
             <span className="tl-disc-sep" aria-hidden="true" />
-            <span className={`tl-thought-summary${isActiveTrailing ? " is-streaming" : ""}`}>
+            <span className="tl-thought-summary is-streaming">
               <span className="tl-thought-summary-text">{preview}</span>
             </span>
           </>
