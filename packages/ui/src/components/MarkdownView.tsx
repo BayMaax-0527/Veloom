@@ -15,7 +15,7 @@ import type {
   Table as MdastTable,
 } from "mdast";
 import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
-import { formatAttachmentKindLabel } from "../../../shared/src/AttachmentTypes.js";
+import { formatFileLinkCategoryBadge } from "@veloom/shared/AttachmentTypes.js";
 import { EVERCALC_COMPAT_FENCE_LANG, VELOOM_CHART_FENCE_LANG } from "@veloom/shared/ChartEngine.js";
 import { AttachmentKindIcon } from "./WorkspaceAttachmentPicker.js";
 import {
@@ -319,7 +319,7 @@ function renderInlineNodes(
         }
         const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         if (localTarget && ctx.onOpenLocalFile) {
-          const kindBadge = formatAttachmentKindLabel(localTarget.path);
+          const kindBadge = formatFileLinkCategoryBadge(localTarget.path);
           return (
             <button
               type="button"
@@ -330,7 +330,9 @@ function renderInlineNodes(
             >
               <AttachmentKindIcon nameOrPath={localTarget.path} size={13} className="md-link-icon" />
               <span>{children}</span>
-              <span className="md-file-link-kind">{kindBadge}</span>
+              <span className="md-file-link-kind" data-tone={kindBadge.tone}>
+                {kindBadge.label}
+              </span>
             </button>
           );
         }

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../shared/src/Types.js";
+import { formatFileLinkCategoryBadge } from "@veloom/shared/AttachmentTypes.js";
 import { useChatScroll } from "../app/UseChatScroll.js";
+import { MarkdownView } from "./MarkdownView.js";
 import { MessageTimeline } from "./MessageTimeline.js";
 import { ThoughtBlockView, formatMessageCompactTimestamp } from "./MessageTimelineItems.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
@@ -390,5 +392,98 @@ describe("useChatScroll initial session entry", () => {
     rerender(<ScrollHarness navTab="chat" sessionId="s-1" messages={[msg1, msg2]} />);
     expect(scroller.scrollTop).toBe(2400);
     expect(smoothScrollSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("MarkdownView grouped file-link category badges", () => {
+  it("groups sibling extensions into unified category labels and semantic tones", () => {
+    expect(formatFileLinkCategoryBadge("report.docx", "zh-CN")).toEqual({
+      category: "document",
+      label: "文档",
+      tone: "blue",
+    });
+    expect(formatFileLinkCategoryBadge("README.md", "zh-CN")).toEqual({
+      category: "document",
+      label: "文档",
+      tone: "blue",
+    });
+    expect(formatFileLinkCategoryBadge("whitepaper.pdf", "zh-CN")).toEqual({
+      category: "document",
+      label: "文档",
+      tone: "blue",
+    });
+    expect(formatFileLinkCategoryBadge("notes.txt", "en-US")).toEqual({
+      category: "document",
+      label: "Doc",
+      tone: "blue",
+    });
+
+    expect(formatFileLinkCategoryBadge("sales.xlsx", "zh-CN")).toEqual({
+      category: "sheet",
+      label: "表格",
+      tone: "green",
+    });
+    expect(formatFileLinkCategoryBadge("export.csv", "zh-CN")).toEqual({
+      category: "sheet",
+      label: "表格",
+      tone: "green",
+    });
+    expect(formatFileLinkCategoryBadge("legacy.xls", "en-US")).toEqual({
+      category: "sheet",
+      label: "Sheet",
+      tone: "green",
+    });
+
+    expect(formatFileLinkCategoryBadge("deck.pptx", "zh-CN")).toEqual({
+      category: "slides",
+      label: "演示",
+      tone: "amber",
+    });
+    expect(formatFileLinkCategoryBadge("map.vmap", "zh-CN")).toEqual({
+      category: "mindmap",
+      label: "思维导图",
+      tone: "purple",
+    });
+    expect(formatFileLinkCategoryBadge("hero.webp", "zh-CN")).toEqual({
+      category: "image",
+      label: "图片",
+      tone: "teal",
+    });
+    expect(formatFileLinkCategoryBadge("chart.png", "zh-CN")).toEqual({
+      category: "image",
+      label: "图片",
+      tone: "teal",
+    });
+    expect(formatFileLinkCategoryBadge("index.ts", "zh-CN")).toEqual({
+      category: "code",
+      label: "代码",
+      tone: "neutral",
+    });
+  });
+
+  it("renders scaled tinted pill badges next to local Markdown file links", () => {
+    const onOpenLocalFile = vi.fn();
+    const md = [
+      "- [方案.pptx](file:///tmp/plan.pptx)",
+      "- [报告.docx](file:///tmp/report.docx)",
+      "- [说明.md](file:///tmp/README.md)",
+      "- [看板.xlsx](file:///tmp/data.xlsx)",
+      "- [主视觉.webp](file:///tmp/hero.webp)",
+      "- [作战图.vmap](file:///tmp/map.vmap)",
+    ].join("\n");
+
+    const { container } = render(<MarkdownView content={md} onOpenLocalFile={onOpenLocalFile} />);
+    const badges = Array.from(container.querySelectorAll(".md-file-link-kind")).map((el) => ({
+      text: el.textContent,
+      tone: el.getAttribute("data-tone"),
+    }));
+    expect(badges).toEqual([
+      { text: "演示", tone: "amber" },
+      { text: "文档", tone: "blue" },
+      { text: "文档", tone: "blue" },
+      { text: "表格", tone: "green" },
+      { text: "图片", tone: "teal" },
+      { text: "思维导图", tone: "purple" },
+    ]);
   });
 });

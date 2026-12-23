@@ -163,16 +163,47 @@
 }
 
 .md-file-link-kind {
-  margin-left: 4px;
-  padding: 0 4px;
-  border-radius: var(--vl-radius-xs);
-  border: 1px solid var(--vl-border);
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   background: var(--vl-subtle);
-  color: var(--vl-muted);
-  font-size: var(--vl-text-2xs);
-  font-weight: 500;
-  line-height: 1.45;
-  vertical-align: middle;
+  color: var(--vl-ink-2);
+  font-size: 0.75em;
+  font-weight: var(--vl-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: 1px;
+  text-decoration: none;
+}
+
+.md-file-link-kind[data-tone="blue"] {
+  background: var(--vl-loomi-blue-soft);
+  color: var(--vl-loomi-blue-ink);
+}
+
+.md-file-link-kind[data-tone="green"] {
+  background: var(--vl-loomi-green-soft);
+  color: var(--vl-loomi-green-ink);
+}
+
+.md-file-link-kind[data-tone="amber"] {
+  background: var(--vl-loomi-amber-soft);
+  color: var(--vl-loomi-amber-ink);
+}
+
+.md-file-link-kind[data-tone="purple"] {
+  background: var(--vl-loomi-purple-soft);
+  color: var(--vl-loomi-purple-ink);
+}
+
+.md-file-link-kind[data-tone="teal"] {
+  background: var(--vl-loomi-teal-soft);
+  color: var(--vl-loomi-teal-ink);
 }
 
 .vl-att-cat-tabs {

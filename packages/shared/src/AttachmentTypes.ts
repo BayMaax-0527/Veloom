@@ -282,6 +282,82 @@ export function formatAttachmentKindLabel(nameOrPath: string, locale?: VeloomLoc
   }
 }
 
+export type FileLinkBadgeCategory =
+  | "document"
+  | "sheet"
+  | "slides"
+  | "mindmap"
+  | "chart"
+  | "image"
+  | "video"
+  | "audio"
+  | "code"
+  | "archive"
+  | "file";
+
+export type FileLinkBadgeTone = "blue" | "green" | "amber" | "purple" | "teal" | "neutral";
+
+export interface FileLinkCategoryBadge {
+  category: FileLinkBadgeCategory;
+  label: string;
+  tone: FileLinkBadgeTone;
+}
+
+const EXTRA_DOC_EXTS = new Set([".rtf", ".odt", ".pages"]);
+const EXTRA_SHEET_EXTS = new Set([".xls", ".ods", ".numbers"]);
+const EXTRA_SLIDES_EXTS = new Set([".key", ".odp"]);
+const EXTRA_IMAGE_EXTS = new Set([".bmp", ".ico", ".tiff", ".tif"]);
+
+/**
+ * Coarse semantic category + color tone for inline Markdown file links:
+ * groups sibling formats (e.g. docx/md/pdf/txt -> 文档, xlsx/csv/tsv -> 表格, png/webp/jpg -> 图片).
+ */
+export function formatFileLinkCategoryBadge(
+  nameOrPath: string,
+  locale?: VeloomLocale
+): FileLinkCategoryBadge {
+  const kind = classifyAttachmentKind(nameOrPath);
+  const ext = extractLowerExt(nameOrPath);
+
+  if (
+    kind === "markdown" ||
+    kind === "word" ||
+    kind === "pdf" ||
+    kind === "text" ||
+    EXTRA_DOC_EXTS.has(ext)
+  ) {
+    return { category: "document", label: t("rt.att.document", undefined, locale), tone: "blue" };
+  }
+  if (kind === "spreadsheet" || EXTRA_SHEET_EXTS.has(ext)) {
+    return { category: "sheet", label: t("rt.att.sheet", undefined, locale), tone: "green" };
+  }
+  if (kind === "ppt" || EXTRA_SLIDES_EXTS.has(ext)) {
+    return { category: "slides", label: t("rt.att.slides", undefined, locale), tone: "amber" };
+  }
+  if (kind === "mindmap") {
+    return { category: "mindmap", label: t("rt.att.mindmap", undefined, locale), tone: "purple" };
+  }
+  if (kind === "chart") {
+    return { category: "chart", label: t("rt.att.chart", undefined, locale), tone: "teal" };
+  }
+  if (kind === "image" || EXTRA_IMAGE_EXTS.has(ext)) {
+    return { category: "image", label: t("rt.att.image", undefined, locale), tone: "teal" };
+  }
+  if (kind === "video") {
+    return { category: "video", label: t("rt.att.video", undefined, locale), tone: "purple" };
+  }
+  if (kind === "audio") {
+    return { category: "audio", label: t("rt.att.audio", undefined, locale), tone: "amber" };
+  }
+  if (kind === "code" || kind === "html") {
+    return { category: "code", label: t("rt.att.code", undefined, locale), tone: "neutral" };
+  }
+  if (kind === "archive") {
+    return { category: "archive", label: t("rt.att.archive", undefined, locale), tone: "neutral" };
+  }
+  return { category: "file", label: t("rt.att.file", undefined, locale), tone: "neutral" };
+}
+
 export const ATTACHMENT_PICKER_CATEGORIES: ReadonlyArray<{
   id: AttachmentPickerCategory;
   label: string;
