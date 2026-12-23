@@ -488,7 +488,7 @@ export function SpaceOrganizerPanel({
           <div
             role="treeitem"
             tabIndex={0}
-            aria-label={t("sf.organizer.projectRoot", { name: project.name })}
+            aria-label={project.name}
             data-organizer-dir={project.path}
             className={`${styles.treeRow}${
               dropTargetDir === project.path ? ` ${styles.treeRowDropActive}` : ""
@@ -500,7 +500,7 @@ export function SpaceOrganizerPanel({
               <div className={styles.treeDropContent}>
                 <FolderOpen size={15} className={styles.folderIcon} />
                 <span className={`${styles.folderLabel} ${styles.rootLabel}`} title={project.path}>
-                  {t("sf.organizer.projectRoot", { name: project.name })}
+                  {project.name}
                 </span>
               </div>
             </div>

@@ -61,7 +61,7 @@ export function SpaceDialogs({
 
   const createSavePathLabel =
     isInboxTab && createModal === "folder"
-      ? t("sf.organizer.projectRoot", { name: project.name })
+      ? project.name
       : isInboxTab
         ? `${project.name} / ${t("sf.cat.inbox")}`
         : breadcrumbs.map((item) => item.label).join(" / ") || project.name;
