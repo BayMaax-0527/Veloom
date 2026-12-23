@@ -636,7 +636,7 @@
 }
 
 .msg-retry-split button[aria-haspopup="menu"] {
-  width: var(--vl-control-xs);
+  width: var(--vl-control-md);
   height: var(--vl-control-md);
   border-radius: 0 var(--vl-radius-sm) var(--vl-radius-sm) 0;
   color: var(--vl-muted);
