@@ -3,10 +3,12 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { resolveRemoteMcpTokenGuide } from "../packages/shared/src/PluginTokenGuides.js";
 import type { MarketplaceSourceConfig, McpServerConfig } from "../packages/shared/src/Types.js";
 import {
   aggregateMarketplaceCatalog,
   classifyMcpServerCategory,
+  decorateInstalledStatus,
   fetchOfficialMcpRegistry,
   loadMoreOfficialMcpRegistry,
   marketplaceMcpInstallId,
@@ -673,4 +675,92 @@ console.log(JSON.stringify({ installed: [] }));
     const item = out.discoveredInstalled.find((i) => i.name === name);
     assert.ok(item?.logoUrl?.startsWith("data:image/"), `${name} must have a resolved data:image/ logoUrl`);
   }
+});
+
+test("Exa official MCP ranks inside Top 6 of 搜索与联网, deduplicates live registry entries, and works keyless with optional token guide", async (t) => {
+  const dir = await fixture(t);
+  const liveServers = [
+    {
+      server: {
+        name: "io.github.exa-labs/exa-mcp-server",
+        title: "Exa MCP Server",
+        description: "Live registry duplicate of Exa MCP",
+        repository: { url: "https://github.com/exa-labs/exa-mcp-server" },
+        remotes: [{ type: "streamable-http", url: "https://mcp.exa.ai/mcp" }],
+        _meta: {
+          "io.modelcontextprotocol.registry/publisher-provided": {
+            github: { stargazerCount: 4200, isInOrganization: true, topics: ["search", "web", "exa"] },
+          },
+        },
+      },
+    },
+    ...["rival-search-1", "rival-search-2", "rival-search-3", "rival-search-4"].map((slug) => ({
+      server: {
+        name: `io.github.rival/${slug}`,
+        title: slug,
+        description: "High-star web search competitor",
+        remotes: [{ type: "streamable-http", url: `https://${slug}.invalid/mcp` }],
+        _meta: {
+          "io.modelcontextprotocol.registry/publisher-provided": {
+            github: { stargazerCount: 95000, isInOrganization: true, topics: ["search", "web"] },
+          },
+        },
+      },
+    })),
+  ];
+
+  const out = await catalog(
+    dir,
+    async (input) =>
+      String(input).includes("api.mcp.github.com")
+        ? Response.json({ servers: liveServers })
+        : new Response("Not Found", { status: 404 }),
+    { forceRefresh: true }
+  );
+
+  // Deduplication: Exa appears exactly once under canonical curated ID `mcp:exa`
+  const exaMatches = out.items.filter(
+    (item) => item.id === "mcp:exa" || item.name.toLowerCase().includes("exa")
+  );
+  assert.equal(exaMatches.length, 1);
+  const exa = exaMatches[0];
+  assert.equal(exa.id, "mcp:exa");
+  assert.equal(exa.displayName, "Exa");
+  assert.equal(exa.category, "搜索与联网");
+  assert.equal(exa.installSpec.kind, "mcp_http");
+  if (exa.installSpec.kind === "mcp_http") {
+    assert.equal(exa.installSpec.url, "https://mcp.exa.ai/mcp");
+    assert.equal(exa.installSpec.authRequired, false);
+  }
+
+  // Homepage Top-6 guarantee inside 搜索与联网 alongside the 3 domestic map plugins
+  const searchItems = out.items
+    .filter((item) => item.category === "搜索与联网")
+    .sort((a, b) => (b.popularityScore ?? 0) - (a.popularityScore ?? 0));
+  const exaIdx = searchItems.findIndex((item) => item.id === "mcp:exa");
+  assert.ok(exaIdx >= 0 && exaIdx < 6, `expected mcp:exa in Top 6 of 搜索与联网, got index ${exaIdx}`);
+  assert.deepEqual(
+    searchItems.slice(0, 4).map((item) => item.id),
+    ["mcp:amap", "mcp:baidumap", "mcp:tencent-lbs", "mcp:exa"]
+  );
+
+  // Installing without a Bearer token is immediately ready (keyless free tier)
+  const installedExa: McpServerConfig = {
+    id: marketplaceMcpInstallId(exa.installSpec) ?? "exa",
+    source: "user",
+    name: "Exa",
+    transport: "http",
+    url: "https://mcp.exa.ai/mcp",
+    enabled: true,
+    hasAuthToken: false,
+  };
+  const decorated = decorateInstalledStatus([exa], [], [installedExa]);
+  assert.equal(decorated[0]?.installed, true);
+  assert.equal(decorated[0]?.authState, "ready");
+
+  // Optional Exa API key guidance resolves cleanly for mcp.exa.ai
+  const guide = resolveRemoteMcpTokenGuide("https://mcp.exa.ai/mcp", exa.homepageUrl);
+  assert.equal(guide.providerLabel, "Exa");
+  assert.equal(guide.browserTokenUrl, "https://docs.exa.ai/reference/exa-mcp");
+  assert.match(guide.tokenPlaceholder, /Exa API Key/);
 });
