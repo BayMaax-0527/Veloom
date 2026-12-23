@@ -2,6 +2,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 
 type Ask = (p: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
@@ -31,22 +32,16 @@ function directory(dir: string) {
   }
 }
 
-// No model-generated keyword is trusted as public. Only a short literal supplied
-// in this turn can qualify. Identifiers, URLs and fields need an explicit card.
-export function publicQuery(query: string, prompt: string) {
-  return (
-    query.length >= 2 &&
-    query.length <= 96 &&
-    prompt.includes(query) &&
-    /^[\p{L}\p{N} -]+$/u.test(query) &&
-    !/(?:\d{5}|[a-z0-9]{18}|password|token|secret|private|credential|bearer|confidential|customer|internal|@|:\/\/)/i.test(
-      prompt
-    ) &&
-    !["密钥", "密码", "机密", "内部", "身份证", "手机号", "客户", "私密", "个人信息"].some((word) =>
-      prompt.includes(word)
-    )
-  );
+function webDecisionKey(p: ToolPermission) {
+  if (p.searchQuery) return "query:" + p.searchQuery.trim().toLowerCase().replace(/\s+/g, " ");
+  if (p.page && URL.canParse(p.page)) {
+    const target = new URL(p.page);
+    target.hash = "";
+    return "page:" + target.href;
+  }
+  return p.permKey;
 }
+
 // A wider action requires a live, single-use decision. It never changes the task policy.
 export async function askSingleEdit(p: ToolPermission, ask: Ask | undefined, signal?: AbortSignal) {
   if (signal?.aborted || !p.title.trim() || !p.permKey || !ask) return false;
@@ -65,7 +60,6 @@ export function taskAuthorization({
   access,
   policy,
   managed,
-  prompt,
   ask,
   current,
 }: {
@@ -73,7 +67,6 @@ export function taskAuthorization({
   access?: TaskAccess;
   policy: PermissionPolicy;
   managed?: boolean;
-  prompt: string;
   ask: Ask;
   current: () => boolean;
 }) {
@@ -83,7 +76,7 @@ export function taskAuthorization({
   const refused = new Set<string>();
   const writing = new Map<string, ReturnType<typeof directory>>();
   const preset = access?.preset ?? "ask";
-  const fileDecision = async (p: ToolPermission, signal?: AbortSignal) => {
+  const fileDecision = async (p: ToolPermission, elevated: boolean, signal?: AbortSignal) => {
     const file = p.file!;
     const path = resolve(file.path);
     const rel = relative(root, path);
@@ -109,12 +102,13 @@ export function taskAuthorization({
       extensions.has(extname(path).toLowerCase()) &&
       !rel.split(sep).some((part) => part.startsWith("."));
     if (!safeNew) {
+      if (elevated) return check();
       const ok = await askSingleEdit({ ...p, title: "核对单次修改 · " + rel }, ask, signal);
       if (!ok) refused.add(path);
       return ok && check();
     }
     const reusable = policy.rememberSessionApprovals !== false;
-    if (!directories.has(dir) && !managed && preset !== "full" && !policy.autoApproveProjectWrites) {
+    if (!directories.has(dir) && !managed && !elevated && !policy.autoApproveProjectWrites) {
       const existing = pending.get(dir);
       if (existing) {
         await existing;
@@ -167,28 +161,43 @@ export function taskAuthorization({
         created.set(path, value);
       }
     },
-    async authorize(p: ToolPermission, signal?: AbortSignal) {
+    async authorize(
+      p: ToolPermission,
+      signal?: AbortSignal,
+      reviewed: import("./TaskAutoReview.js").ReviewResult = false
+    ) {
       if (!current() || signal?.aborted) return false;
-      if (p.file) return fileDecision(p, signal);
-      if (p.kind === "edit") return !access?.readOnly && askSingleEdit(p, ask, signal);
+      // A successful review belongs to this invocation only. Full is the
+      // session preset. Neither can grant tools excluded by the workspace.
+      const elevated = preset === "full" || (preset === "assist" && Boolean(reviewed));
+      if (p.file) return fileDecision(p, elevated, signal);
+      if (p.kind === "edit") return !access?.readOnly && (elevated || askSingleEdit(p, ask, signal));
       if (p.kind === "execute" && (access?.readOnly || access?.noCommands || access?.noNetwork)) return false;
-      if (p.searchQuery || p.page) {
-        if (access?.noNetwork) return false;
-        if (p.searchQuery && preset !== "ask" && publicQuery(p.searchQuery, prompt)) return true;
-        if (
-          p.page &&
-          preset === "full" &&
-          prompt.includes(p.page) &&
-          /^https:\/\/[a-z0-9.-]+\/?$/i.test(p.page)
-        )
-          return true;
-      }
-      if (refused.has(p.permKey)) return false;
+      const key = webDecisionKey(p);
+      if (refused.has(key)) return false;
+      const network = Boolean(p.searchQuery || p.page || (p.kind === "search" && p.isReadOnly === false));
+      if (network && access?.noNetwork) return false;
+      // DSH web_fetch has no per-page approval. Search result pages follow
+      // Veloom's user-selected search approval like the search tool itself.
+      if (p.kind === "read" && p.page && preset === "ask" && access && !isSearchEngineSerpUrl(p.page))
+        return true;
+      if (
+        elevated &&
+        !p.cua &&
+        (p.kind !== "other" ||
+          p.isReadOnly ||
+          reviewed === "confirmed" ||
+          policy.requireConfirmForExternalWrites === false)
+      )
+        return true;
       const granted = await ask(
-        { ...p, onceOnly: p.onceOnly || p.kind === "execute" || (preset === "ask" && p.kind === "other") },
+        {
+          ...p,
+          onceOnly: network || p.onceOnly || p.kind === "execute" || (preset === "ask" && p.kind === "other"),
+        },
         signal
       );
-      if (!granted) refused.add(p.permKey);
+      if (!granted) refused.add(key);
       return granted && current();
     },
   };

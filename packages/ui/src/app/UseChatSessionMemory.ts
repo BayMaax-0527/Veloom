@@ -1,3 +1,4 @@
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18n.js";
 import {
   chatScope,
@@ -116,8 +117,29 @@ type FollowUp = QueuedFollowUpItem & {
   expected?: MatterTurnTarget;
   configuredModel?: string | null;
   route?: string;
-  task?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  task?: TaskAccess;
 };
+// A follow-up can only lose privileges while queued. A different conversation
+// (even on the same connection) cannot supply its live selection.
+function queuedAccess(saved: TaskAccess, live?: TaskAccess): TaskAccess {
+  if (!live || live.providerId !== saved.providerId || live.modelId !== saved.modelId)
+    return { ...saved, preset: "ask" };
+  return {
+    ...saved,
+    preset:
+      saved.preset === "ask" || live.preset === "ask"
+        ? "ask"
+        : saved.preset === "full" && live.preset === "full"
+          ? "full"
+          : "assist",
+    readOnly: saved.readOnly || live.readOnly,
+    noCommands: saved.noCommands || live.noCommands,
+    noExtensions: saved.noExtensions || live.noExtensions,
+    noDesktop: saved.noDesktop || live.noDesktop,
+    noNetwork: saved.noNetwork || live.noNetwork,
+  };
+}
+
 function sendQueued(sessionId: string, item: FollowUp) {
   if (item.task)
     return window.veloom.chat.send(
@@ -144,7 +166,8 @@ function pause(item: FollowUp): FollowUp {
 }
 
 export interface UseChatSessionMemoryParams {
-  task?: import("@veloom/shared/TaskAccess.js").TaskAccess;
+  choiceFor?: (projectId: string, id: string) => TaskAccess | undefined;
+  task?: TaskAccess;
   activeProjectId: string | null;
   activeSessionId: string | null;
   activeSession: SessionRecord | null;
@@ -162,6 +185,7 @@ const nextId = () => `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
 export function useChatSessionMemory({
   task,
+  choiceFor,
   activeProjectId,
   activeSessionId,
   activeSession,
@@ -196,10 +220,10 @@ export function useChatSessionMemory({
   });
 
   const key = scope({ projectId: activeProjectId, sessionId: activeSessionId });
-  const current = useRef({ key, activeSession, task });
+  const current = useRef({ key, activeSession, task, choiceFor });
   useLayoutEffect(() => {
-    current.current = { key, activeSession, task };
-  }, [key, activeSession, task]);
+    current.current = { key, activeSession, task, choiceFor };
+  }, [key, activeSession, task, choiceFor]);
 
   // A removed grant is final for this selection. A future release, even after reauthorization
   // with the same document ID, must not send either the old request or a stripped-down version.
@@ -220,6 +244,10 @@ export function useChatSessionMemory({
               ]))
         )
           return pause(item);
+        if (item.task && id === activeSessionId && item.projectId === activeProjectId) {
+          const limited = queuedAccess(item.task, task);
+          if (JSON.stringify(limited) !== JSON.stringify(item.task)) item = { ...item, task: limited };
+        }
         if (!expected) return item;
         if (
           expected.scopeRevision !== access.revision ||
@@ -244,7 +272,7 @@ export function useChatSessionMemory({
       });
       if (items.some((item, i) => item !== next[i])) replaceQueue(id, next);
     }
-  }, [sessions, access, replaceQueue, activeSessionId, activeProjectId, visibleModelId]);
+  }, [sessions, access, replaceQueue, activeSessionId, activeProjectId, visibleModelId, task]);
 
   // A turn can finish rendering before the main process releases the session.
   // Send only after release, using the queue owner's ID even if the user has navigated away.
@@ -281,29 +309,19 @@ export function useChatSessionMemory({
           attempt.started = false;
           attempt.outcome = undefined;
           try {
-            const liveTask = current.current.task;
-            const effectiveTask =
-              item.task && liveTask && liveTask.providerId === item.task.providerId
-                ? {
-                    ...liveTask,
-                    preset:
-                      liveTask.preset === "ask" || item.task.preset === "ask"
-                        ? ("ask" as const)
-                        : ("assist" as const),
-                    readOnly: Boolean(item.task.readOnly || liveTask.readOnly),
-                    noCommands: Boolean(item.task.noCommands || liveTask.noCommands),
-                    noExtensions: Boolean(item.task.noExtensions || liveTask.noExtensions),
-                    noDesktop: Boolean(item.task.noDesktop || liveTask.noDesktop),
-                    noNetwork: Boolean(item.task.noNetwork || liveTask.noNetwork),
-                  }
-                : item.task;
-            const outbound = {
-              ...(item.panels?.length
-                ? { ...item, text: await withReferences(item.text.trim(), item.panels) }
-                : item),
-              ...(effectiveTask ? { task: effectiveTask } : {}),
-            };
+            const text = item.panels?.length
+              ? await withReferences(item.text.trim(), item.panels)
+              : item.text;
             if (!mounted) break;
+            const live = current.current;
+            const sameOwner = live.key === scope({ projectId: item.projectId, sessionId });
+            const outbound = {
+              ...item,
+              text,
+              task: item.task
+                ? queuedAccess(item.task, sameOwner ? live.task : live.choiceFor?.(item.projectId, sessionId))
+                : undefined,
+            };
             const result = await sendQueued(sessionId, outbound);
             if (!result.ok) throw new Error(result.error || t("ah.sendFailed"));
             if (attempt.outcome === "cancelled" || attempt.outcome === "error") {
@@ -333,6 +351,18 @@ export function useChatSessionMemory({
     }
 
     const unsubscribe = window.veloom.chat.onEvent((event) => {
+      if (event.type === "approvals_cleared" || event.type === "app_state_restored") {
+        const provider = event.type === "approvals_cleared" ? event.providerId : undefined;
+        for (const [id, items] of Object.entries(queuedRef.current))
+          replaceQueue(
+            id,
+            items.map((item) =>
+              item.task && (!provider || provider === item.task.providerId)
+                ? { ...item, task: queuedAccess(item.task) }
+                : item
+            )
+          );
+      }
       if (event.type === "turn_released") {
         const activeAttempt = dispatches.get(event.sessionId);
         if (activeAttempt) {
@@ -389,12 +419,7 @@ export function useChatSessionMemory({
         owner.modelId,
         access.instances?.[owner.providerId],
       ]),
-      task:
-        task?.providerId.startsWith("api:") && task.providerId === owner.providerId
-          ? task.preset === "full"
-            ? { ...task, preset: "ask" }
-            : task
-          : undefined,
+      task: task?.providerId.startsWith("api:") && task.providerId === owner.providerId ? task : undefined,
       suggested: Boolean(matterSuggestion),
       attachments: attachments.map(matterAttachmentHandle),
     };

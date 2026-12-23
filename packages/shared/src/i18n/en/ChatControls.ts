@@ -313,15 +313,15 @@ export const EN_CHAT_CONTROLS = {
   "cc.engine.setDefaultMode": "Use this mode for new chats",
   "cc.engine.triggerAria": "Choose provider, model, reasoning and permissions, {summary}",
   "cc.access.ask.label": "Ask for approval",
-  "cc.access.ask.desc": "Review original edits, external actions and search queries.",
+  "cc.access.ask.desc": "Ask before searches, edits to originals and commands. Read public pages directly.",
   "cc.access.assist.label": "Auto-review",
-  "cc.access.assist.desc": "Allow low-risk public queries from your message.",
+  "cc.access.assist.desc":
+    "The current model reviews each tool call and asks you if it declines. Uses extra tokens.",
   "cc.access.full.label": "Full access",
-  "cc.access.full.desc":
-    "This task only. Create documents and run public searches. Originals, commands and external actions still need approval.",
-  "cc.access.confirmFull": "Confirm for this task",
+  "cc.access.full.desc": "Read and write workspace files, access the web and run commands in this chat.",
+  "cc.access.confirmFull": "Confirm for this chat",
   "cc.access.confirmFullScope":
-    "Applies to this single task only (workspace: {workspace}). Allows creating new workspace files and policy-approved public search; editing existing files, shell commands, and external writes still require confirmation.",
+    "Allow changes to originals, web access and commands in {workspace}. Enable only if you trust this chat.",
   "cc.access.adjustScope": "Adjust scope",
   "cc.access.readOnly": "Read only",
   "cc.access.noCommands": "Block commands",

@@ -2,12 +2,18 @@ import { z } from "zod";
 import { fetchApiModels, testApiProfile } from "@veloom/acp-gateway";
 import type { ApiProviderProfile } from "@veloom/shared/Types.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
-import { coreProvider, observeChatInstances, sameCorePlanCredentials } from "./CoreProvider.js";
+import {
+  coreProvider,
+  observeChatInstances,
+  sameCoreCredentials,
+  sameCorePlanCredentials,
+} from "./CoreProvider.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   type MainRuntime,
   electronFetch,
   invalidateTaskApprovals,
+  sendEvent,
   notifyLoom2Updated,
 } from "./MainRuntime.js";
 export function registerApiProfiles(rt: MainRuntime) {
@@ -22,6 +28,18 @@ export function registerApiProfiles(rt: MainRuntime) {
     invalidateTaskApprovals(rt);
     const before = previous && coreProvider(rt.cachedPreferences, previous);
     const after = coreProvider(rt.cachedPreferences, updated);
+    const prior = previous?.find((p) => p.id === id);
+    const next = updated.find((p) => p.id === id);
+    if (
+      !previous ||
+      (prior &&
+        (!next ||
+          prior.enabled !== next.enabled ||
+          prior.baseUrl !== next.baseUrl ||
+          prior.protocol !== next.protocol ||
+          !sameCoreCredentials(prior, next)))
+    )
+      sendEvent(rt, { type: "approvals_cleared", providerId: "api:" + id });
     const { changed } = observeChatInstances(rt, updated);
     if (
       !before ||

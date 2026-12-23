@@ -1,3 +1,4 @@
+import { createTaskReviewer, type ReviewConnection } from "./TaskAutoReview.js";
 import { taskAuthorization } from "./TaskAuthorization.js";
 import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -63,6 +64,7 @@ export async function openDirectWorkspace({
   rt,
   sessionId,
   approvalCacheKey,
+  reviewConnection,
   providerId,
   modelId,
   project,
@@ -79,6 +81,7 @@ export async function openDirectWorkspace({
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
+  reviewConnection: ReviewConnection;
   modelId?: string | null;
   verify?: () => Promise<void>;
   managed?: boolean;
@@ -107,15 +110,17 @@ export async function openDirectWorkspace({
     providerId,
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const ask = (
+    permission: import("./ExternalToolPermissions.js").ToolPermission,
+    connectorSignal?: AbortSignal
+  ) => requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey);
   const task = taskAuthorization({
     root: project.path,
     access,
     managed,
-    prompt: trimmed,
     policy: permissionPolicy,
     current,
-    ask: (permission, connectorSignal) =>
-      requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey),
+    ask,
   });
   const toolset = await buildApiWorkspaceToolset({
     access,
@@ -135,8 +140,21 @@ export async function openDirectWorkspace({
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     webSearch,
-    authorize: async (permission, connectorSignal) => {
-      const granted = await task.authorize(permission, connectorSignal);
+    review:
+      access?.preset === "assist" && modelId
+        ? createTaskReviewer({
+            ...reviewConnection,
+            modelId,
+            projectRoot: project.path,
+            prompt: trimmed,
+            signal,
+            current,
+            verify,
+            ask,
+          })
+        : undefined,
+    authorize: async (permission, connectorSignal, reviewed) => {
+      const granted = await task.authorize(permission, connectorSignal, reviewed);
       if (granted) await verify?.();
       return granted && current();
     },

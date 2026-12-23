@@ -127,7 +127,12 @@ interface WorkspaceToolsInput {
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
-  authorize?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
+  review?: import("./TaskAutoReview.js").ToolReview;
+  authorize?: (
+    permission: ToolPermission,
+    signal?: AbortSignal,
+    reviewed?: import("./TaskAutoReview.js").ReviewResult
+  ) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   proxyEnabled?: boolean;
   webSearch?: WorkspaceWebSearchBinding;
@@ -275,16 +280,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const allowedTools = new Map(exposedTools.map((tool) => [tool.name, tool]));
   const resolveProjectTarget = (path: string, allowMissing = false) =>
     resolveProjectPath(projectRoot, path, allowMissing);
-  const permit = (request: ToolPermission) =>
-    input.authorize ? input.authorize(request, signal) : Promise.resolve(Boolean(task));
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
   const clipped = (text: string) => (text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text);
 
-  const executeTool = async (name: string, args: Record<string, unknown>): Promise<ApiToolExecResult> => {
+  const executeTool = async (name: string, payload: Record<string, unknown>): Promise<ApiToolExecResult> => {
     const tool = allowedTools.get(name);
     if (!tool || (input.current && !input.current())) return denied();
     try {
       signal?.throwIfAborted();
+      const args = structuredClone(payload);
       if (activeWebSearchPlan && !activeWebSearchPlan.allowed) {
         const bypassErr = checkSearchOffBypass(name, args, isSearchEngineSerpUrl);
         if (bypassErr) return { outputText: bypassErr, isError: true };
@@ -306,6 +310,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           ].includes(name))
       )
         return { outputText: "本轮仅授权导图选区，无法用其他工具绕过选区读取原件", isError: true };
+      let reviewed: import("./TaskAutoReview.js").ReviewResult = false;
+      if (!task && access?.preset === "assist") {
+        if (!input.review)
+          return { isError: true, outputText: "AUTO_REVIEW_FAILED · " + t("rt.perm.reviewFailed") };
+        reviewed = await input.review(tool, args);
+        if (!reviewed || input.current?.() === false) return denied();
+        signal?.throwIfAborted();
+      }
+      const permit = (request: ToolPermission, active = signal) =>
+        input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
       if (loomTools.some((t) => t.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
         const query = typeof args.query === "string" ? args.query : "";
@@ -393,7 +407,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             ? input.confirmExternal
             : isSearchMcp && activeWebSearchPlan?.approvalMode === "per_call"
               ? async () => input.webSearch?.isGrantStillValid?.() !== false && input.current?.() !== false
-              : input.authorize,
+              : permit,
           signal: connectorSignal,
         });
         if (isSearchMcp && route && !mcpResult.isError) {
@@ -440,6 +454,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         dataDir: input.dataDir,
         permissionPolicy: input.permissionPolicy,
         proxyEnabled: input.proxyEnabled,
+        verifyProxyDns: !task,
         fetchImpl: input.mcpFetch,
         signal,
         permit,

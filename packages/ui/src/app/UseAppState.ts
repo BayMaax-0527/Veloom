@@ -361,6 +361,7 @@ export function useAppState() {
   const taskMenu = useComposerAccess(route, activeProject, access.instances?.[route.provider], prefs);
   const chatMemory = useChatSessionMemory({
     task: taskMenu.value,
+    choiceFor: taskMenu.choiceFor,
     visibleModelId,
     activeProjectId,
     activeSessionId,

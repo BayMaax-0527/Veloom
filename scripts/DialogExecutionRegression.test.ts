@@ -572,7 +572,6 @@ for (const preset of ["ask", "assist", "full"] as const) {
         access,
         policy,
         current: () => true,
-        prompt: "请查 RFC 9110",
         ask: (p) => requestDirectPermission(rt, id, p),
       });
       return executeWorkspaceWebSearchTool({
@@ -581,7 +580,12 @@ for (const preset of ["ask", "assist", "full"] as const) {
         provider: "brave",
         proxyActive: false,
         requirePerCallApproval: true,
-        permit: authorize,
+        permit: (request) =>
+          authorize(
+            request,
+            undefined,
+            preset === "assist" && ["RFC 9110", "HTTP Semantics"].includes(query)
+          ),
         denied: () => ({ outputText: "denied", isError: true }),
         isGrantStillValid: workspaceBinding.isGrantStillValid,
         lookupImpl: async () => [{ address: "1.1.1.1" }],
@@ -598,9 +602,21 @@ for (const preset of ["ask", "assist", "full"] as const) {
     await dispatch("RFC 9110");
     assert.equal(calls, 1);
     assert.equal(cards.length, preset === "ask" ? 1 : 0);
+    const beforeDerived = cards.length;
+    await dispatch("HTTP Semantics");
+    assert.equal(calls, 2);
+    assert.equal(cards.length, beforeDerived + (preset === "ask" ? 1 : 0));
+    if (preset === "full") {
+      invalidateTaskApprovals(rt);
+      assert.equal((await dispatch("customer private ID 12345678")).isError, true);
+      assert.equal((await dispatch("other private data")).isError, true);
+      assert.equal(cards.length, 0);
+      assert.equal(calls, 2);
+      return;
+    }
     decision.choose = "reject";
     assert.equal((await dispatch("customer private ID 12345678")).isError, true);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
     assert.equal(
       cards.at(-1)!.options.some((o) => o.optionId === "allow_always"),
       false
@@ -608,11 +624,11 @@ for (const preset of ["ask", "assist", "full"] as const) {
     decision.choose = "allow_once";
     decision.after = () => invalidateTaskApprovals(rt);
     assert.equal((await dispatch("other private data")).isError, true);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
   });
 }
 
-for (const variant of ["ask", "managed", "full", "readonly"] as const) {
+for (const variant of ["ask", "assist", "managed", "full", "readonly"] as const) {
   test(
     "T01 T02 T03 scoped deliverables, unchanged originals and read-only dispatch: " + variant,
     async (t) => {
@@ -624,7 +640,7 @@ for (const variant of ["ask", "managed", "full", "readonly"] as const) {
       const access = {
         providerId: "api:p",
         modelId: "m",
-        preset: variant === "full" ? ("full" as const) : ("ask" as const),
+        preset: variant === "full" || variant === "assist" ? variant : ("ask" as const),
         readOnly: variant === "readonly",
       };
       let current = true;
@@ -633,7 +649,6 @@ for (const variant of ["ask", "managed", "full", "readonly"] as const) {
         access,
         policy,
         managed: variant === "managed",
-        prompt: "",
         current: () => current,
         ask: (p, s) => requestDirectPermission(rt, id, p, s),
       });
@@ -645,6 +660,7 @@ for (const variant of ["ask", "managed", "full", "readonly"] as const) {
         draftsDir: root,
         access,
         permissionPolicy: policy,
+        review: async () => true,
         authorize: auth.authorize,
         onWrite: auth.record,
         onDraft: async () => {},
@@ -703,8 +719,26 @@ for (const variant of ["ask", "managed", "full", "readonly"] as const) {
       assert.equal(await readFile(join(root, "report0.md"), "utf8"), "outside");
       const original = join(root, "original.md");
       await writeFile(original, "untouched");
+      if (variant === "assist" || variant === "full") {
+        assert.ok(!(await run("write_project_file", { path: "original.md", content: "updated" })).isError);
+        assert.equal(await readFile(original, "utf8"), "updated");
+        assert.ok(!(await run("veloom_run_command", { command: "node --version" })).isError);
+        assert.equal(cards.length, 0);
+        current = false;
+        assert.equal(
+          (await run("write_project_file", { path: "original.md", content: "bad" })).isError,
+          true
+        );
+        assert.equal(await readFile(original, "utf8"), "updated");
+        return;
+      }
       decision.choose = "reject";
       assert.equal((await run("write_project_file", { path: "original.md", content: "bad" })).isError, true);
+      const beforeCommand = cards.length;
+      assert.equal((await run("veloom_run_command", { command: "node --version" })).isError, true);
+      assert.equal(cards.length, beforeCommand + 1);
+      assert.equal(cards.at(-1)?.kind, "execute");
+      assert.ok(!cards.at(-1)?.options.some((o) => o.optionId === "allow_always"));
       const count = cards.length;
       assert.equal(
         (await run("edit_project_file", { path: "original.md", oldText: "untouched", newText: "bad" }))

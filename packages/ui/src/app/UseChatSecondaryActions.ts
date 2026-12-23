@@ -140,7 +140,6 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
 
   function resend(id: string, message: string, text?: string) {
     const access = retryAccess(params.taskMenu?.value);
-    if (access) params.taskMenu?.consume();
     return window.veloom.chat.retryFromMessage(id, message, text, undefined, access);
   }
 
@@ -345,7 +344,6 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         : null;
     try {
       const access = retryAccess(params.taskMenu?.value, req.target);
-      params.taskMenu?.consume();
       const res = await client.chat.retryWithModel({ ...req, access });
       if (res.deduplicated) return false;
       if (res.mode === "new_branch" && res.session) {

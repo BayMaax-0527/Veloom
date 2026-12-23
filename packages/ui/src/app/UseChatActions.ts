@@ -580,6 +580,8 @@ export function useChatActions(params: UseChatActionsParams) {
           );
           setActiveProjectId(ensuredProject.id);
         }
+        if (!brief && !activeSessionId && currentProviderId.startsWith("api:"))
+          params.taskMenu?.bindDraft(finalSession.id, projectId);
         setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
@@ -599,6 +601,8 @@ export function useChatActions(params: UseChatActionsParams) {
         text = await withReferences(text, selected, scope);
         if (displayedProjectId.current !== projectId || activeSessionRef.current !== sessionId) return;
       }
+      const choice = !brief && currentProviderId?.startsWith("api:") ? params.taskMenu?.value : undefined;
+      if (choice && !params.taskMenu?.unchanged()) throw new Error(t("ah.send.targetChanged"));
       const optimisticUser: MessageRecord = {
         id: `local-${Date.now()}`,
         sessionId,
@@ -622,11 +626,9 @@ export function useChatActions(params: UseChatActionsParams) {
         setQuickShowTranscript(true);
       }
       setErrorText(null);
-      const choice = !brief && currentProviderId?.startsWith("api:") ? params.taskMenu?.value : undefined;
       stopWatching = window.veloom.chat.onEvent((event) => {
         if (event.type === "turn_started" && event.sessionId === sessionId) {
           started = true;
-          if (choice) params.taskMenu?.consume(sessionId);
           removeReferences(scope, selected);
         }
         if (event.type === "turn_released" && event.sessionId === sessionId) stopWatching?.();

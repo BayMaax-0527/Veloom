@@ -448,6 +448,10 @@ async function executeReservedChatTurn(
       const turnWrittenFiles: string[] = [];
       let toolset: Awaited<ReturnType<typeof buildApiWorkspaceToolset>> | undefined;
       const systemParts: string[] = [];
+      const guardedFetch = matters
+        ? matters.guard(electronFetch)
+        : (destination?.guard(electronFetch) ?? electronFetch);
+      let reviewHistory: Array<{ role: string; content: string }> = [];
       if (brief) {
         sendEvent(rt, {
           type: "turn_stage",
@@ -481,6 +485,12 @@ async function executeReservedChatTurn(
           turnWrittenFiles,
           webSearch: preparedWebSearch?.workspaceBinding,
           access,
+          reviewConnection: {
+            profile,
+            fetchImpl: guardedFetch,
+            onUsage: (usage) => turnCallbacks.onUsage(usage),
+            history: () => reviewHistory,
+          },
           verify: destination?.assertCurrent,
           loom: sess.loomReferenceEnabled ? scopedTools(rt, project.id, sessionId, signal) : undefined,
         });
@@ -558,8 +568,17 @@ async function executeReservedChatTurn(
       };
 
       const confirmRecipient = captureApiRecipient(rt, sess, profile);
-      const executeDirectTurn = (turnMessages: typeof history) =>
-        executeDirect(rt, sess, profile, {
+      const executeDirectTurn = (turnMessages: typeof history) => {
+        // Compaction summaries and attachment renderings can be encoded as
+        // user-role API messages. Only intact original user text is authority.
+        if (access?.preset === "assist") {
+          const originals = new Set(prior.filter((m) => m.role === "user").map((m) => m.content));
+          reviewHistory = turnMessages.slice(0, -1).map((m) => ({
+            role: m.role === "user" && originals.has(m.content) ? "user" : "fact",
+            content: m.content,
+          }));
+        }
+        return executeDirect(rt, sess, profile, {
           chatSessionKey: handoff.stream,
           systemPrompt: systemParts.join("\n\n"),
           messages: turnMessages,
@@ -570,11 +589,10 @@ async function executeReservedChatTurn(
           ),
           brief,
           signal,
-          fetchImpl: matters
-            ? matters.guard(electronFetch)
-            : (destination?.guard(electronFetch) ?? electronFetch),
+          fetchImpl: guardedFetch,
           callbacks: turnCallbacks,
         });
+      };
 
       let result: { stopReason: string };
       if (handoff.notice && handoff.restrictsHistory) handoff.commit();

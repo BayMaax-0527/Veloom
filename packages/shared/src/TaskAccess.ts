@@ -11,7 +11,7 @@ export const taskAccessSchema = z.strictObject({
   noNetwork: z.boolean().optional(),
 });
 export type TaskAccess = z.infer<typeof taskAccessSchema>;
-// Replaying a question cannot carry a one-task elevation to a new execution.
+// History replays never inherit full access from the composer.
 export const retryAccessSchema = taskAccessSchema.extend({ preset: z.enum(["ask", "assist"]) });
 export type RetryAccess = z.infer<typeof retryAccessSchema>;
 export function retryAccess(

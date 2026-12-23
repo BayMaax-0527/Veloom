@@ -37,6 +37,8 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.perm.unsafeUrlDetail": "目标地址不在允许范围：{url}",
   "rt.perm.unsafeUrlInvalid": "目标地址格式无效",
   "rt.perm.queryLoom": "查询本项目的脉络",
+  "rt.perm.reviewDeclined": "自动审查未通过 · {tool}",
+  "rt.perm.reviewFailed": "当前模型未能完成权限审查，本次工具未执行。",
   "rt.perm.readWeb": "读取网页内容",
   "rt.perm.readWorkspace": "读取工作区 · {name}",
   "rt.perm.sourcePrefix": "来源：{source}\n{args}",

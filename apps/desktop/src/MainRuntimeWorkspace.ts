@@ -68,6 +68,12 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
       sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
     }
   }
+  if (
+    (event.type === "approvals_cleared" || event.type === "app_state_restored") &&
+    rt.loomiPopup &&
+    !rt.loomiPopup.isDestroyed()
+  )
+    sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
   sendTypedRendererEvent(rt.mainWindow, "veloom:event", event);
 }
 

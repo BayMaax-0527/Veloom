@@ -171,7 +171,7 @@ export function LoomiComposer({
     };
   }, [cancelSpeechRef, speech]);
   const busy = pending || speech.active || reading > 0;
-  const loomiTaskKey = `loomi:${card?.id || work?.id || brief?.id || "general"}`;
+  const loomiTaskKey = `loomi:${card?.id || work?.id || brief?.id || agent.product?.id || "general"}`;
   const model = useLoomiModel(
     models,
     busy,
@@ -499,7 +499,7 @@ export function LoomiComposer({
         const sendAttachments = externalSelection
           ? [...attachments, buildExternalSelectionChatAttachment(externalSelection)]
           : attachments;
-        model.consumeAccess();
+        if (!model.accessUnchanged()) throw new Error(t("ah.send.targetChanged"));
         const ok = await agent.run({
           op: "chat",
           requestId: crypto.randomUUID(),

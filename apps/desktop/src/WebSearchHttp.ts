@@ -2,7 +2,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
-import { isPrivateOrReservedIp, type LookupAddressesFn } from "./WorkspaceToolsExtra.js";
+import type { LookupAddressesFn } from "./WorkspaceToolsExtra.js";
+import { isPrivateOrReservedIp, verifyPublicWebAddresses } from "./PublicWebDns.js";
 
 const SEARCH_TIMEOUT_MS = 15_000;
 const SEARCH_MAX_BYTES = 1024 * 1024;
@@ -45,7 +46,8 @@ const defaultLookup: LookupAddressesFn = async (hostname) => {
 
 export async function validateSearchEndpointTarget(
   rawUrl: string,
-  options: SearchTargetValidationOptions = {}
+  options: SearchTargetValidationOptions = {},
+  pinnedReaderSignal?: AbortSignal
 ): Promise<{ url: URL; pinnedAddress?: string }> {
   let parsed: URL;
   try {
@@ -119,6 +121,8 @@ export async function validateSearchEndpointTarget(
     if (options.proxyActive) return { url: parsed };
     throw new Error(`搜索域名未解析出有效地址：${host}`);
   }
+  if (pinnedReaderSignal && !options.proxyActive && !options.isCustomEndpoint && !options.lookupImpl)
+    resolved = await verifyPublicWebAddresses(parsed, resolved, pinnedReaderSignal);
   for (const entry of resolved) {
     if (isPrivateOrReservedIp(entry.address)) {
       throw new Error(`出于安全限制，搜索域名「${host}」解析到内网/保留地址 (${entry.address})，已拒绝访问`);
@@ -150,6 +154,7 @@ async function pinnedDirectRequest(params: {
       params.targetUrl,
       {
         method: params.method,
+        agent: false,
         headers: wireHeaders,
         family,
         ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
@@ -274,7 +279,8 @@ export async function safeSearchHttpRequest(
   const secretBearing = Boolean(options.hasSecretHeader || hasAnySecretHeader(headers));
 
   try {
-    let target = await validateSearchEndpointTarget(options.url, options);
+    const pinnedReaderSignal = usePinnedDirect ? signal : undefined;
+    let target = await validateSearchEndpointTarget(options.url, options, pinnedReaderSignal);
     for (let hop = 0; hop <= SEARCH_MAX_REDIRECTS; hop += 1) {
       signal.throwIfAborted();
       let status = 0;
@@ -322,10 +328,14 @@ export async function safeSearchHttpRequest(
           throw new Error(`出于安全限制，拒绝搜索请求从 HTTPS 降级重定向至 ${nextUrl.protocol}`);
         }
         const nextHref = nextUrl.href;
-        const nextTarget = await validateSearchEndpointTarget(nextHref, {
-          ...options,
-          isCustomEndpoint: options.isCustomEndpoint || target.url.origin !== nextUrl.origin,
-        });
+        const nextTarget = await validateSearchEndpointTarget(
+          nextHref,
+          {
+            ...options,
+            isCustomEndpoint: options.isCustomEndpoint || target.url.origin !== nextUrl.origin,
+          },
+          pinnedReaderSignal
+        );
         if (nextTarget.url.origin !== target.url.origin) {
           if (secretBearing) {
             throw new Error(

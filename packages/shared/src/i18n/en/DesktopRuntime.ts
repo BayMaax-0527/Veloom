@@ -38,6 +38,8 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.perm.unsafeUrlDetail": "Target URL is not allowed: {url}",
   "rt.perm.unsafeUrlInvalid": "Target URL format is invalid",
   "rt.perm.queryLoom": "Query project Loom memory",
+  "rt.perm.reviewDeclined": "Auto-review declined · {tool}",
+  "rt.perm.reviewFailed": "The current model could not review this tool call. It did not run.",
   "rt.perm.readWeb": "Fetch web page",
   "rt.perm.readWorkspace": "Read workspace · {name}",
   "rt.perm.sourcePrefix": "Source: {source}\n{args}",

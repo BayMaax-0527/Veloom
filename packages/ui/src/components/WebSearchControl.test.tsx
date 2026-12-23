@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderInfo } from "@veloom/shared/Types.js";
@@ -8,7 +9,8 @@ afterEach(cleanup);
 
 function ComposerMenu({ cli = false }: { cli?: boolean }) {
   const id = cli ? "codex" : "api:demo";
-  const menu = useTaskAccess("session", id, "model");
+  const [session, activate] = useState("draft");
+  const menu = useTaskAccess(session, id, "model", "project");
   return (
     <TaskMenuContext.Provider value={menu}>
       <textarea aria-label="草稿" defaultValue="未发送的草稿正文" />
@@ -25,8 +27,17 @@ function ComposerMenu({ cli = false }: { cli?: boolean }) {
         selectedThoughtLevel={null}
       />
       <output>{menu.value.preset}</output>
-      <button type="button" onClick={() => menu.consume()}>
+      <button
+        type="button"
+        onClick={() => {
+          menu.bindDraft("created", "project");
+          activate("created");
+        }}
+      >
         模拟发送
+      </button>
+      <button type="button" onClick={() => activate("other")}>
+        新对话
       </button>
     </TaskMenuContext.Provider>
   );
@@ -46,15 +57,19 @@ describe("Permissions and web citations", () => {
     expect(screen.getByText("assist")).toBeTruthy();
     expect((screen.getByLabelText("草稿") as HTMLTextAreaElement).value).toBe("未发送的草稿正文");
   });
-  it("requires explicit full access and consumes it on the first attempt", async () => {
+  it("requires explicit full access, preserves it for follow-ups and isolates new chats", async () => {
     render(<ComposerMenu />);
     fireEvent.click(screen.getByRole("button", { name: /选择供应商/ }));
     fireEvent.click(screen.getByText("授权模式"));
     fireEvent.click(await screen.findByText("完全访问权限"));
     expect(screen.getByText("ask")).toBeTruthy();
-    fireEvent.click(screen.getByText("确认仅本任务使用"));
+    fireEvent.click(screen.getByText("确认在本对话中使用"));
     expect(screen.getByText("full")).toBeTruthy();
     fireEvent.click(screen.getByText("模拟发送"));
+    expect(screen.getByText("full")).toBeTruthy();
+    fireEvent.click(screen.getByText("模拟发送"));
+    expect(screen.getByText("full")).toBeTruthy();
+    fireEvent.click(screen.getByText("新对话"));
     expect(screen.getByText("ask")).toBeTruthy();
   });
   it("never offers API permissions for an ACP connection without modes", async () => {

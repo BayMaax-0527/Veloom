@@ -728,7 +728,7 @@ export function useLoomiModel(
     choice,
     hint: choice || saved ? hint : undefined,
     missing,
-    consumeAccess: access.consume,
+    accessUnchanged: access.unchanged,
     reset: () => setOnce(undefined),
   };
 }

@@ -330,7 +330,41 @@ export async function executeLoomi(
         model: modelId,
       });
       run.update("正在连接模型");
+      const recordUsage = (u: import("@veloom/shared/Types.js").UsageInfo) => {
+        const nowMs = Date.now();
+        const durationMs = Math.max(0, nowMs - roundStart);
+        roundStart = nowMs;
+        const roundSearchCount =
+          pendingToolSearchCount + Math.max(u.searchCount ?? 0, pendingNativeSearchCount);
+        pendingToolSearchCount = 0;
+        pendingNativeSearchCount = 0;
+        try {
+          rt.db.recordUsageEvent({
+            ...usage,
+            modelId,
+            tokensReported: true,
+            inputTokens: u.inputTokens,
+            outputTokens: u.outputTokens,
+            thoughtTokens: u.thoughtTokens,
+            cachedTokens: u.cachedTokens,
+            totalTokens: u.totalTokens ?? u.used,
+            contextUsed: u.used,
+            contextSize: u.size,
+            costAmount: u.cost?.amount,
+            costCurrency: u.cost?.currency,
+            searchCount: roundSearchCount,
+            durationMs,
+          });
+        } catch {
+          // Ignore usage DB write errors so the foreground reply is never lost.
+        }
+      };
+      const guardedFetch: typeof fetch = async (url, init) => {
+        await verify();
+        return electronFetch(url, init);
+      };
       const { toolset, systemParts } = await openDirectWorkspace({
+        reviewConnection: { profile, fetchImpl: guardedFetch, onUsage: recordUsage },
         providerId: model.providerId,
         ...common,
         approvalCacheKey: sessionId,
@@ -387,10 +421,7 @@ export async function executeLoomi(
             };
           }),
           signal,
-          fetchImpl: async (url, init) => {
-            await verify();
-            return electronFetch(url, init);
-          },
+          fetchImpl: guardedFetch,
           executeTool: loomiExecuteTool,
           callbacks: {
             onTextDelta: (t) => {
@@ -409,35 +440,7 @@ export async function executeLoomi(
               if (!p.complete) run.update("正在核对剩余材料");
             },
             onWebGrounding: recordGrounding,
-            onUsage: (u) => {
-              const nowMs = Date.now();
-              const durationMs = Math.max(0, nowMs - roundStart);
-              roundStart = nowMs;
-              const roundSearchCount =
-                pendingToolSearchCount + Math.max(u.searchCount ?? 0, pendingNativeSearchCount);
-              pendingToolSearchCount = 0;
-              pendingNativeSearchCount = 0;
-              try {
-                rt.db.recordUsageEvent({
-                  ...usage,
-                  modelId,
-                  tokensReported: true,
-                  inputTokens: u.inputTokens,
-                  outputTokens: u.outputTokens,
-                  thoughtTokens: u.thoughtTokens,
-                  cachedTokens: u.cachedTokens,
-                  totalTokens: u.totalTokens ?? u.used,
-                  contextUsed: u.used,
-                  contextSize: u.size,
-                  costAmount: u.cost?.amount,
-                  costCurrency: u.cost?.currency,
-                  searchCount: roundSearchCount,
-                  durationMs,
-                });
-              } catch {
-                // Ignore usage DB write errors so the foreground reply is never lost.
-              }
-            },
+            onUsage: recordUsage,
           },
         });
         if (webCitations.length > 0) {
