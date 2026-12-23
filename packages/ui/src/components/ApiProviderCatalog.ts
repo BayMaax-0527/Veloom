@@ -303,8 +303,25 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     keywords: "mistral codestral",
   },
   {
+    id: "opencode-go",
+    label: "OpenCode Go",
+    name: "OpenCode Go",
+    group: "global",
+    get description() {
+      return t("cc.vendor.opencodeGo.desc");
+    },
+    protocol: "openai-compatible",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    models: ["deepseek-v4.1-flash", "glm-5.3-flash"],
+    brandId: "opencode",
+    apiKeyHint: "OpenCode API Key",
+    get keywords() {
+      return t("cc.vendor.opencodeGo.keywords");
+    },
+  },
+  {
     id: "opencode",
-    label: "OpenCode",
+    label: "OpenCode Zen",
     name: "OpenCode Zen",
     group: "global",
     get description() {
@@ -315,7 +332,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     models: ["gpt-5", "gemini-2.5-pro"],
     brandId: "opencode",
     apiKeyHint: "OpenCode API Key",
-    keywords: "opencode zen go",
+    get keywords() {
+      return t("cc.vendor.opencode.keywords");
+    },
   },
 
   // Local runtime
@@ -413,7 +432,14 @@ export function findVendorPresetByBaseUrl(baseUrl?: string | null): ApiVendorPre
   if (!baseUrl) return undefined;
   const clean = baseUrl.trim().replace(/\/+$/, "").toLowerCase();
   if (!clean) return undefined;
-  return API_VENDOR_CATALOG.find((p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean);
+  const exact = API_VENDOR_CATALOG.find(
+    (p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean
+  );
+  if (exact) return exact;
+  if (clean === "https://opencode.ai/zen/go/v1") {
+    return API_VENDOR_CATALOG.find((p) => p.id === "opencode-go");
+  }
+  return undefined;
 }
 
 export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {

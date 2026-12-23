@@ -168,9 +168,11 @@ export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: s
 export function apiSessionProfile(profile: ApiProviderProfile, session?: string) {
   const base = URL.parse(profile.baseUrl);
   const headers = profile.headers ?? {};
+  const isOpenCodeGoPath =
+    Boolean(base?.pathname.startsWith("/inference/go/")) || Boolean(base?.pathname.startsWith("/zen/go/"));
   if (
     base?.origin !== "https://opencode.ai" ||
-    !base.pathname.startsWith("/inference/go/") ||
+    !isOpenCodeGoPath ||
     Object.keys(headers).some((k) => k.toLowerCase() === "x-opencode-session")
   )
     return profile;

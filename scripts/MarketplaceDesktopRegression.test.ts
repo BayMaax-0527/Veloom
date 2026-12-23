@@ -431,6 +431,10 @@ test("OpenCode Go uses a single opaque session marker, keeping manual headers an
   assert.equal(profile.headers, undefined);
   const explicit = { ...profile, headers: { "X-Opencode-Session": "mine" } };
   assert.equal(apiSessionProfile(explicit), explicit);
+  const zenGo = { ...profile, baseUrl: "https://opencode.ai/zen/go/v1" };
+  assert.ok(apiSessionProfile(zenGo, "chat-one").headers?.["x-opencode-session"]);
+  const zenPayg = { ...profile, baseUrl: "https://opencode.ai/zen/v1" };
+  assert.equal(apiSessionProfile(zenPayg, "chat-one"), zenPayg);
   const other = { ...profile, baseUrl: "https://opencode.ai.example.org/inference/go/openai/v1" };
   assert.equal(apiSessionProfile(other), other);
 });

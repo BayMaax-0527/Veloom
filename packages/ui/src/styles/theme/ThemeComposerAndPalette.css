@@ -158,15 +158,34 @@
 }
 
 .mcp-test-box.fail {
-  border-color: var(--vl-border-strong);
+  border-color: var(--vl-danger-border);
 }
 
 .mcp-test-head {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
   font-size: var(--vl-text-xs);
+  line-height: 1.5;
   color: var(--vl-ink);
+}
+
+.mcp-test-head > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mcp-test-box.ok .mcp-test-head > svg {
+  color: var(--vl-loomi-green-ink);
+}
+
+.mcp-test-box.fail .mcp-test-head > svg {
+  color: var(--vl-danger);
+}
+
+.mcp-test-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .mcp-test-tools {
