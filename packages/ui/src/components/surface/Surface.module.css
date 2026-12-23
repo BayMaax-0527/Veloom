@@ -33,12 +33,6 @@
   .panel[data-embedded="true"] {
     margin-block: 0;
   }
-  .panel[data-tone="accent"] {
-    border-color: var(--vl-loomi-blue-border);
-  }
-  .panel[data-tone="success"] {
-    border-color: var(--vl-loomi-green-border);
-  }
   .panel[data-tone="warn"],
   .panel[data-tone="warn"]:hover {
     border-color: var(--vl-warn-border);
