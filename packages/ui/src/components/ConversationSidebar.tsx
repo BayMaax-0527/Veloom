@@ -557,7 +557,10 @@ export function ConversationSidebar(props: Props) {
                     type="button"
                     className="vl-session-open"
                     title={displayTitle}
-                    onClick={() => props.onSelectSession(item.id)}
+                    onClick={(e) => {
+                      if (e.detail > 0) e.currentTarget.blur();
+                      props.onSelectSession(item.id);
+                    }}
                   >
                     <span>
                       {displayTitle}

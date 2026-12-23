@@ -497,7 +497,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                     className="vl-project-folder-btn"
                     title={proj.path}
                     aria-expanded={isExpanded}
-                    onClick={() => {
+                    onClick={(e) => {
+                      if (e.detail > 0) e.currentTarget.blur();
                       if (isActiveProj) {
                         setActiveProjectExpanded((v) => !v);
                       } else {
@@ -660,7 +661,10 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                                 type="button"
                                 className="vl-session-open"
                                 title={formatSessionTitle(item.title, locale)}
-                                onClick={() => props.onSelectSession(item.id)}
+                                onClick={(e) => {
+                                  if (e.detail > 0) e.currentTarget.blur();
+                                  props.onSelectSession(item.id);
+                                }}
                               >
                                 <span>
                                   {formatSessionTitle(item.title, locale)}

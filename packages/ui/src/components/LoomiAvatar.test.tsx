@@ -239,6 +239,85 @@ describe("LoomiAvatar, LoomiNavIcon & LoomiAppearancePicker", () => {
     expect(renamedBtn.getAttribute("title")).toContain("BayMax");
   });
 
+  it("releases mouse focus on UnifiedSidebar session row click while preserving keyboard focus", () => {
+    const noop = () => {};
+    const noopAsync = async () => {};
+    const onSelectSession = vi.fn();
+    const project = {
+      id: "p1",
+      name: "Veloom",
+      path: "/tmp/veloom",
+      createdAt: "2026-12-20T00:00:00Z",
+      lastOpenedAt: "2026-12-20T00:00:00Z",
+    };
+    const session = {
+      id: "s1",
+      projectId: "p1",
+      title: "测试对话标题",
+      providerId: "opencode" as const,
+      modelId: null,
+      thoughtLevel: null,
+      acpSessionId: null,
+      groupId: null,
+      pinned: false,
+      archived: false,
+      sortOrder: 0,
+      createdAt: "2026-12-20T00:00:00Z",
+      updatedAt: "2026-12-20T00:00:00Z",
+    };
+
+    render(
+      <UnifiedSidebar
+        navTab="chat"
+        pendingTodoCount={0}
+        loomRunningCycle={false}
+        theme="light"
+        settingsOpen={false}
+        projects={[project]}
+        activeProject={project}
+        sessions={[session]}
+        activeSessionId="s1"
+        streamingSessionId={null}
+        organization={{ grouped: false, order: "manual", archive: "hide", groups: [] }}
+        searchQuery=""
+        onSelectNavTab={noop}
+        onSearchQueryChange={noop}
+        onSelectProject={noop}
+        onPickProject={noop}
+        onRemoveProject={noop}
+        onNewSession={noop}
+        onSelectSession={onSelectSession}
+        onRenameSession={noopAsync}
+        onTogglePin={noopAsync}
+        onToggleArchive={noopAsync}
+        onMoveToGroup={noopAsync}
+        onDeleteSession={noopAsync}
+        onReorderSession={noopAsync}
+        onUpdateOrganization={noopAsync}
+        onCreateGroup={noopAsync}
+        onRenameGroup={noopAsync}
+        onRemoveGroup={noopAsync}
+        onToggleTheme={noop}
+        onOpenUsage={noop}
+        onOpenSettings={noop}
+      />
+    );
+
+    const rowBtn = screen.getByRole("button", { name: "测试对话标题" });
+    rowBtn.focus();
+    expect(document.activeElement).toBe(rowBtn);
+
+    // Mouse click (detail > 0) selects and blurs so hover-only actions hide once cursor leaves
+    fireEvent.click(rowBtn, { detail: 1 });
+    expect(onSelectSession).toHaveBeenCalledWith("s1");
+    expect(document.activeElement).not.toBe(rowBtn);
+
+    // Keyboard activation (detail === 0) preserves focus for accessibility
+    rowBtn.focus();
+    fireEvent.click(rowBtn, { detail: 0 });
+    expect(document.activeElement).toBe(rowBtn);
+  });
+
   it("supports inline pill renaming via Enter, blur, unmount flush, Escape cancel, and empty reset", () => {
     const onChange = vi.fn();
     const { unmount } = render(<AppearanceHost onChange={onChange} />);

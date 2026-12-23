@@ -173,6 +173,7 @@ export const ZH_CHAT_MESSAGING = {
   "cm.tl.thinking": "思考中",
   "cm.tl.thinkingAndReplying": "正在思考并生成回复…",
   "cm.tl.thinkingEllipsis": "正在思考…",
+  "cm.tl.thoughtAndExecProcess": "思考与执行过程",
   "cm.tl.thoughtProcess": "思考过程",
   "cm.tl.toggleToolMidShots": "点击展开或收起工具中间截图",
   "cm.tl.toggleToolShots": "点击展开或收起工具截图",

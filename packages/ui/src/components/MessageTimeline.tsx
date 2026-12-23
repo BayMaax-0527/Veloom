@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
+  Brain,
   Check,
   CheckSquare,
   ChevronDown,
@@ -17,6 +18,7 @@ import {
   Maximize2,
   MoreHorizontal,
   RotateCcw,
+  Workflow,
 } from "lucide-react";
 import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -214,9 +216,9 @@ export function MessageTimeline({
   );
 
   // Fold thinking, tool calls, and any interleaved intermediate output up through the last
-  // process step into a single-line collapsible bar (both while streaming and after completion)
-  // so long multi-step turns stay compact until the final summary renders below.
-  const { leadingProcesses, trailingBlocks, foldLeadingProcesses } = useMemo(() => {
+  // process step into a collapsible bar: live 1-line rolling progress while streaming, then a
+  // compact Plan 1A toggle ("思考过程" or "思考与执行过程") once completed.
+  const { leadingProcesses, trailingBlocks, foldLeadingProcesses, hasExecutionSteps } = useMemo(() => {
     let lastProcessIdx = -1;
     for (let i = blocks.length - 1; i >= 0; i -= 1) {
       if (isProcessBlock(blocks[i]!)) {
@@ -224,20 +226,25 @@ export function MessageTimeline({
         break;
       }
     }
-    if (lastProcessIdx < 1) {
-      return { leadingProcesses: [] as TimelineBlock[], trailingBlocks: blocks, foldLeadingProcesses: false };
+    const singleFoldableExecution =
+      lastProcessIdx === 0 &&
+      (blocks[0]!.type === "tool" || blocks[0]!.type === "plan" || blocks[0]!.type === "compaction");
+    if (lastProcessIdx < 1 && !singleFoldableExecution) {
+      return {
+        leadingProcesses: [] as TimelineBlock[],
+        trailingBlocks: blocks,
+        foldLeadingProcesses: false,
+        hasExecutionSteps: false,
+      };
     }
+    const leading = blocks.slice(0, lastProcessIdx + 1);
     return {
-      leadingProcesses: blocks.slice(0, lastProcessIdx + 1),
+      leadingProcesses: leading,
       trailingBlocks: blocks.slice(lastProcessIdx + 1),
       foldLeadingProcesses: true,
+      hasExecutionSteps: leading.some((b) => b.type !== "thought"),
     };
   }, [blocks]);
-
-  const processToolCount = useMemo(
-    () => leadingProcesses.filter((b) => b.type === "tool").length,
-    [leadingProcesses]
-  );
 
   const isProcessStreaming = isStreaming && trailingBlocks.length === 0;
   const rollingStepPreview = useMemo(() => {
@@ -379,34 +386,36 @@ export function MessageTimeline({
             <div className="tl-process-summary" data-streaming={isProcessStreaming ? "true" : undefined}>
               <button
                 type="button"
-                className="tl-process-toggle"
+                className={`tl-process-toggle${!isProcessStreaming ? " is-compact" : ""}`}
                 data-open={processGroupOpen ? "true" : undefined}
                 aria-expanded={processGroupOpen}
-                title={processGroupOpen ? tr("cm.tl.collapseProcess") : tr("cm.tl.expandProcess")}
+                title={
+                  processGroupOpen
+                    ? tr(hasExecutionSteps ? "cm.tl.collapseProcess" : "cm.tl.collapseThought")
+                    : tr(hasExecutionSteps ? "cm.tl.expandProcess" : "cm.tl.expandThought")
+                }
                 onClick={() => setProcessGroupOpen((v) => !v)}
               >
-                {isProcessStreaming && (
-                  <span className="tl-process-leading" aria-hidden="true">
+                <span className="tl-process-leading" aria-hidden="true">
+                  {isProcessStreaming ? (
                     <Loader2 size={13} className="spin" />
-                  </span>
-                )}
+                  ) : hasExecutionSteps ? (
+                    <Workflow size={14} />
+                  ) : (
+                    <Brain size={14} />
+                  )}
+                </span>
                 <span className="tl-process-label">
                   {isProcessStreaming
                     ? tr("cm.tl.processStreamingSteps", { count: leadingProcesses.length })
-                    : processToolCount > 0
-                      ? tr("cm.tl.processDoneWithTools", {
-                          steps: leadingProcesses.length,
-                          tools: processToolCount,
-                        })
-                      : tr("cm.tl.processDoneSteps", { steps: leadingProcesses.length })}
+                    : hasExecutionSteps
+                      ? tr("cm.tl.thoughtAndExecProcess")
+                      : tr("cm.tl.thoughtProcess")}
                 </span>
-                {!processGroupOpen && rollingStepPreview && (
+                {isProcessStreaming && !processGroupOpen && rollingStepPreview && (
                   <>
                     <span className="tl-disc-sep" aria-hidden="true" />
-                    <span
-                      className={`tl-process-rolling${isProcessStreaming ? " is-streaming" : ""}`}
-                      title={rollingStepPreview}
-                    >
+                    <span className="tl-process-rolling is-streaming" title={rollingStepPreview}>
                       {rollingStepPreview}
                     </span>
                   </>

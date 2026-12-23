@@ -180,6 +180,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.tl.thinking": "Thinking",
   "cm.tl.thinkingAndReplying": "Thinking and generating a reply…",
   "cm.tl.thinkingEllipsis": "Thinking…",
+  "cm.tl.thoughtAndExecProcess": "Thinking & execution",
   "cm.tl.thoughtProcess": "Thought process",
   "cm.tl.toggleToolMidShots": "Click to expand or collapse intermediate tool screenshots",
   "cm.tl.toggleToolShots": "Click to expand or collapse tool screenshots",

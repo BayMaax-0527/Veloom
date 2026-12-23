@@ -218,13 +218,13 @@
 }
 
 .vl-project-folder-row:hover .vl-project-folder-actions,
-.vl-project-folder-row:focus-within .vl-project-folder-actions {
+.vl-project-folder-row:has(:focus-visible) .vl-project-folder-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
 .vl-project-folder-row:hover .vl-project-folder-btn,
-.vl-project-folder-row:focus-within .vl-project-folder-btn {
+.vl-project-folder-row:has(:focus-visible) .vl-project-folder-btn {
   padding-right: 56px;
 }
 

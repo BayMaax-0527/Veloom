@@ -57,9 +57,52 @@ describe("MessageTimeline rolling 1-line process folding", () => {
     ];
 
     rerender(<MessageTimeline blocks={finalBlocks} providerLabel="OpenCode" isStreaming={false} isLatest />);
-    const doneToggle = screen.getByRole("button", { name: /已完成 4 步过程（含 2 次工具调用）/ });
+    const doneToggle = screen.getByRole("button", { name: "思考与执行过程" });
+    expect(doneToggle.className).toContain("is-compact");
     expect(doneToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(doneToggle.textContent).toBe("思考与执行过程");
+    expect(screen.queryByText(/deck\.pptx/)).toBeNull();
     expect(screen.getByText(/最终结论：已完成 Excel 与 PPT 核查/)).toBeTruthy();
+
+    fireEvent.click(doneToggle);
+    expect(doneToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(/deck\.pptx/)).toBeTruthy();
+  });
+
+  it("folds a single completed tool execution turn into compact '思考与执行过程' and pure multi-thought into '思考过程'", () => {
+    const singleToolBlocks: TimelineBlock[] = [
+      {
+        id: "t1",
+        type: "tool",
+        tool: { toolCallId: "tc1", name: "read", title: "budget.xlsx", kind: "read", status: "completed" },
+      },
+      { id: "r1", type: "text", text: "预算表已核对完成。" },
+    ];
+    const { rerender } = render(
+      <MessageTimeline blocks={singleToolBlocks} providerLabel="OpenCode" isStreaming={false} isLatest />
+    );
+    const execToggle = screen.getByRole("button", { name: "思考与执行过程" });
+    expect(execToggle.className).toContain("is-compact");
+    expect(execToggle.textContent).toBe("思考与执行过程");
+    expect(screen.queryByText(/budget\.xlsx/)).toBeNull();
+
+    const pureMultiThoughtBlocks: TimelineBlock[] = [
+      { id: "th1", type: "thought", text: "第一段推理" },
+      { id: "th2", type: "thought", text: "第二段推理" },
+      { id: "r2", type: "text", text: "纯思考结论。" },
+    ];
+    rerender(
+      <MessageTimeline
+        blocks={pureMultiThoughtBlocks}
+        providerLabel="OpenCode"
+        isStreaming={false}
+        isLatest
+      />
+    );
+    const thoughtToggle = screen.getByRole("button", { name: "思考过程" });
+    expect(thoughtToggle.className).toContain("is-compact");
+    expect(thoughtToggle.textContent).toBe("思考过程");
+    expect(screen.queryByText(/第一段推理/)).toBeNull();
   });
 
   it("renders a standalone streaming ThoughtBlockView as 1-line rolling preview collapsed by default", () => {

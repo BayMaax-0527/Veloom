@@ -433,7 +433,7 @@
 }
 
 .vl-conversation-group:hover .vl-icon-button,
-.vl-conversation-group:focus-within .vl-icon-button,
+.vl-conversation-group:has(:focus-visible) .vl-icon-button,
 .vl-conversation-group[data-actions-open="true"] .vl-icon-button {
   opacity: 1;
   pointer-events: auto;
@@ -496,14 +496,14 @@
 }
 
 .vl-session-row:hover .vl-session-actions,
-.vl-session-row:focus-within .vl-session-actions,
+.vl-session-row:has(:focus-visible) .vl-session-actions,
 .vl-session-row[data-actions-open="true"] .vl-session-actions {
   visibility: visible;
   pointer-events: auto;
 }
 
 .vl-session-row:hover .vl-session-open,
-.vl-session-row:focus-within .vl-session-open,
+.vl-session-row:has(:focus-visible) .vl-session-open,
 .vl-session-row[data-actions-open="true"] .vl-session-open {
   padding-right: 84px;
 }
