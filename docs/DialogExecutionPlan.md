@@ -41,7 +41,8 @@
 
 - 按 DSH 0.3.0-rc.4 的 [会话预设](https://www.npmjs.com/package/@deepseek-ai/dsh-permission-presets/v/0.3.0-rc.4)、[自动审查](https://www.npmjs.com/package/@deepseek-ai/dsh-experimental-auto-review/v/0.3.0-rc.4)和[网页工具](https://www.npmjs.com/package/@deepseek-ai/dsh-tool-web/v/0.3.0-rc.4)核对。Veloom 在本地实现，保留项目边界、仅本机资料、受保护路径、应用许可与外发签发。档位和单次批准分开，排队时保留原对话的限制。
 - [自动审查](../apps/desktop/src/TaskAutoReview.ts)沿用本轮连接与接收方校验，额外用量纳入本次统计。审查请求禁用工具和原生搜索，决策不写入聊天。没有原文关键词、网站首页或网址逐字匹配条件。
-- [网页地址校验](../apps/desktop/src/PublicWebDns.ts)只在普通 HTTPS 域名全部返回 198.18.0.0/15 虚拟地址时，通过系统首选 DNS 自身支持的 HTTPS 接口复核。仅向其发送域名，核验回复和全部地址，固定公网 IP，按原域名校验证书。无法核实的地址仍拒绝。显式代理、自定义搜索地址与后台资料求证保留原有约束。
+- [网页地址校验](../apps/desktop/src/PublicWebDns.ts)只在普通 HTTPS 域名全部返回 198.18.0.0/15 虚拟地址时，通过系统首选 DNS 自身支持的 HTTPS 接口复核。仅向其发送域名，核验回复和全部公网地址。复核失败仍拒绝访问。
+- [透明代理路由](../apps/desktop/src/PublicWebTunnel.ts)用于前台网页读取和内置搜索。若系统只分配一个虚拟地址，且保留测试域名也获得独立的虚拟地址，检查两者是否都经同一条点对点隧道路由。确认后绑定隧道源地址并固定该域名的虚拟地址，交给代理选路，避免把复核解析结果当作实际站点。未确认隧道时沿用已复核的公网 IP。每次重定向重新检查，按原请求域名校验证书。显式代理、自定义搜索地址与后台资料求证保留原有约束。
 - [会话切换和排队测试](../packages/ui/src/components/TaskAccessSession.test.tsx)、[网页与模型审查测试](../scripts/PublicWebAccessRegression.test.ts)覆盖草稿首发、连续发送、撤权、DNS 混合回包和模拟模型响应。
 
 ### 实测与复验

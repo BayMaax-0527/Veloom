@@ -3,7 +3,12 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import type { LookupAddressesFn } from "./WorkspaceToolsExtra.js";
-import { isPrivateOrReservedIp, verifyPublicWebAddresses } from "./PublicWebDns.js";
+import {
+  isPrivateOrReservedIp,
+  pinPublicWebRoute,
+  pinnedWebSocketOptions,
+  type PublicWebRoute,
+} from "./PublicWebDns.js";
 
 const SEARCH_TIMEOUT_MS = 15_000;
 const SEARCH_MAX_BYTES = 1024 * 1024;
@@ -48,7 +53,7 @@ export async function validateSearchEndpointTarget(
   rawUrl: string,
   options: SearchTargetValidationOptions = {},
   pinnedReaderSignal?: AbortSignal
-): Promise<{ url: URL; pinnedAddress?: string }> {
+): Promise<{ url: URL } & Partial<PublicWebRoute>> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -121,19 +126,14 @@ export async function validateSearchEndpointTarget(
     if (options.proxyActive) return { url: parsed };
     throw new Error(`搜索域名未解析出有效地址：${host}`);
   }
-  if (pinnedReaderSignal && !options.proxyActive && !options.isCustomEndpoint && !options.lookupImpl)
-    resolved = await verifyPublicWebAddresses(parsed, resolved, pinnedReaderSignal);
-  for (const entry of resolved) {
-    if (isPrivateOrReservedIp(entry.address)) {
-      throw new Error(`出于安全限制，搜索域名「${host}」解析到内网/保留地址 (${entry.address})，已拒绝访问`);
-    }
-  }
-  return { url: parsed, pinnedAddress: resolved[0]!.address };
+  const verification =
+    !options.proxyActive && !options.isCustomEndpoint && !options.lookupImpl ? pinnedReaderSignal : undefined;
+  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification)) };
 }
 
 async function pinnedDirectRequest(params: {
   targetUrl: URL;
-  pinnedAddress: string;
+  route: PublicWebRoute;
   method: "GET" | "POST";
   headers: Record<string, string>;
   body?: string;
@@ -143,8 +143,6 @@ async function pinnedDirectRequest(params: {
   return new Promise((resolve, reject) => {
     const isHttps = params.targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
-    const family = isIP(params.pinnedAddress) === 6 ? 6 : 4;
-    const sniHost = params.targetUrl.hostname.replace(/^\[|\]$/g, "");
     const payloadBuf = params.body !== undefined ? Buffer.from(params.body, "utf8") : undefined;
     const wireHeaders: Record<string, string> = { ...params.headers };
     if (payloadBuf && !Object.keys(wireHeaders).some((k) => k.toLowerCase() === "content-length")) {
@@ -154,21 +152,8 @@ async function pinnedDirectRequest(params: {
       params.targetUrl,
       {
         method: params.method,
-        agent: false,
+        ...pinnedWebSocketOptions(params.targetUrl, params.route),
         headers: wireHeaders,
-        family,
-        ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
-        lookup: ((
-          _hostname: string,
-          opts: { all?: boolean } | number | undefined,
-          cb: (...args: unknown[]) => void
-        ) => {
-          if (typeof opts === "object" && opts?.all) {
-            cb(null, [{ address: params.pinnedAddress, family }]);
-          } else {
-            cb(null, params.pinnedAddress, family);
-          }
-        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal: params.signal,
       },
       (res) => {
@@ -290,7 +275,7 @@ export async function safeSearchHttpRequest(
       if (usePinnedDirect && target.pinnedAddress) {
         const res = await pinnedDirectRequest({
           targetUrl: target.url,
-          pinnedAddress: target.pinnedAddress,
+          route: { pinnedAddress: target.pinnedAddress, localAddress: target.localAddress },
           method,
           headers,
           body,

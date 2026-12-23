@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyPublicWebAddresses, isPrivateOrReservedIp } from "../apps/desktop/src/PublicWebDns.js";
+import { webTunnelSource } from "../apps/desktop/src/PublicWebTunnel.js";
+import {
+  pinPublicWebRoute,
+  pinnedWebSocketOptions,
+  verifyPublicWebAddresses,
+  isPrivateOrReservedIp,
+} from "../apps/desktop/src/PublicWebDns.js";
 import { resolveSafePublicHttpTarget } from "../apps/desktop/src/WorkspaceToolsExtra.js";
 import { validateSearchEndpointTarget } from "../apps/desktop/src/WebSearchHttp.js";
 import { taskAuthorization } from "../apps/desktop/src/TaskAuthorization.js";
@@ -13,7 +19,7 @@ const alias = { name: "www.example.com.", type: 5, data: answer.name };
 const response = { Status: 0, TC: false, Question: { name: alias.name, type: 1 }, Answer: [alias, answer] };
 const signal = new AbortController().signal;
 
-test("TUN: only verify domain-only queries with the system's primary resolver, never dial virtual IPs", async () => {
+test("TUN: verify only the domain with the system primary resolver, never accept virtual IP literals", async () => {
   let calls = 0;
   const dns = {
     servers: () => ["223.5.5.5"],
@@ -101,6 +107,128 @@ test("TUN: reject forged, truncated, unbound, mixed, reserved and cyclic DNS ans
     ].map((data) => ({ Answer: [alias, answer, { ...answer, data }] })),
   ])
     await assert.rejects(verify({ ...valid, ...changed }), /拒绝/);
+});
+
+test("TUN: a verified public record is a safety check, not the target of a confirmed tunnel", async () => {
+  const source = "198.18.0.1";
+  const mapping = [virtual[0]];
+  const dns = { servers: () => ["223.5.5.5"], query: async () => response };
+  const route = await pinPublicWebRoute(url, mapping, signal, dns, async (address) => {
+    assert.equal(address, mapping[0].address);
+    return source;
+  });
+  assert.deepEqual(route, { pinnedAddress: mapping[0].address, localAddress: source });
+  const options = pinnedWebSocketOptions(url, route);
+  assert.equal(options.agent, false);
+  assert.equal(options.rejectUnauthorized, true);
+  assert.equal(options.servername, url.hostname);
+  assert.equal(options.localAddress, source);
+  options.lookup(url.hostname, { all: true }, (error, addresses) => {
+    assert.ifError(error);
+    assert.deepEqual(addresses, [{ ...mapping[0], family: 4 }]);
+  });
+  options.lookup(url.hostname, {}, (error, address, family) => {
+    assert.ifError(error);
+    assert.equal(address, mapping[0].address);
+    assert.equal(family, 4);
+  });
+  const direct = { pinnedAddress: answer.data };
+  assert.deepEqual(await pinPublicWebRoute(url, mapping, signal, dns, async () => undefined), direct);
+  const unexpected = async () => assert.fail("must not use a virtual route");
+  assert.deepEqual(await pinPublicWebRoute(url, virtual, signal, dns, unexpected), direct);
+  assert.deepEqual(
+    await pinPublicWebRoute(
+      url,
+      [{ address: answer.data }],
+      signal,
+      { ...dns, query: unexpected },
+      unexpected
+    ),
+    direct
+  );
+  for (const target of [
+    "http://www.example.com",
+    "https://www.example.com:8443",
+    "https://printer.local",
+    "https://198.18.0.1",
+  ])
+    await assert.rejects(pinPublicWebRoute(new URL(target), mapping, signal, dns, unexpected), /拒绝/);
+  await assert.rejects(pinPublicWebRoute(url, mapping, undefined, dns, unexpected), /拒绝/);
+  await assert.rejects(
+    pinPublicWebRoute(url, [...mapping, { address: "127.0.0.1" }], signal, dns, unexpected),
+    /拒绝/
+  );
+  await assert.rejects(
+    pinPublicWebRoute(
+      url,
+      mapping,
+      signal,
+      {
+        ...dns,
+        query: async () => ({ ...response, Answer: [alias, answer, { ...answer, data: "169.254.169.254" }] }),
+      },
+      unexpected
+    ),
+    /拒绝/
+  );
+  const controller = new AbortController();
+  await assert.rejects(
+    pinPublicWebRoute(url, mapping, controller.signal, dns, async () => {
+      controller.abort();
+      return source;
+    }),
+    /abort/i
+  );
+});
+
+test("TUN: require synthetic DNS and matching OS routes, exclude interface and peer addresses", async () => {
+  const source = "198.18.0.1";
+  const destination = virtual[0].address;
+  const nic = {
+    address: source,
+    netmask: "255.255.255.252",
+    mac: "00:00:00:00:00:00",
+    family: "IPv4" as const,
+    internal: false,
+    cidr: source + "/30",
+  };
+  const control = { address: "198.18.0.17", family: 4 };
+  const system = {
+    interfaces: () => ({ utun4: [nic] }),
+    control: async () => [control],
+    routeSource: async () => source,
+  };
+  assert.equal(await webTunnelSource(destination, signal, system), source);
+  for (const address of [
+    source,
+    "198.18.0.0",
+    "198.18.0.2",
+    "198.18.0.3",
+    control.address,
+    "192.168.1.1",
+    answer.data,
+    "::1",
+  ])
+    assert.equal(await webTunnelSource(address, signal, system), undefined, address);
+  for (const invalid of [
+    { ...system, interfaces: () => ({}) },
+    { ...system, interfaces: () => ({ en0: [{ ...nic, cidr: source + "/16" }] }) },
+    { ...system, interfaces: () => ({ utun4: [{ ...nic, internal: true }] }) },
+    { ...system, interfaces: () => ({ utun4: [nic], en0: [{ ...nic, address: destination, cidr: null }] }) },
+    { ...system, control: async () => [] },
+    { ...system, control: async () => [control, { address: answer.data, family: 4 }] },
+    { ...system, control: async () => [{ address: answer.data, family: 4 }] },
+    {
+      ...system,
+      control: async () => {
+        throw new Error("ENOTFOUND");
+      },
+    },
+    { ...system, routeSource: async () => "192.168.0.10" },
+    { ...system, routeSource: async (address: string) => (address === destination ? source : "198.18.12.1") },
+  ])
+    assert.equal(await webTunnelSource(destination, signal, invalid), undefined);
+  await assert.rejects(webTunnelSource(destination, AbortSignal.abort(), system), /abort/i);
 });
 
 import { createTaskReviewer, parseTaskReview } from "../apps/desktop/src/TaskAutoReview.js";

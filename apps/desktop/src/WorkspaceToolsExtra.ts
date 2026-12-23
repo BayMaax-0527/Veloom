@@ -4,7 +4,12 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
-import { isPrivateOrReservedIp, verifyPublicWebAddresses } from "./PublicWebDns.js";
+import {
+  isPrivateOrReservedIp,
+  pinPublicWebRoute,
+  pinnedWebSocketOptions,
+  type PublicWebRoute,
+} from "./PublicWebDns.js";
 export { isPrivateOrReservedIp };
 import { relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
@@ -205,7 +210,7 @@ export async function resolveSafePublicHttpTarget(
   lookupImpl: LookupAddressesFn = defaultLookup,
   allowProxyDnsFallback = false,
   pinnedReaderSignal?: AbortSignal
-): Promise<{ url: URL; pinnedAddress?: string }> {
+): Promise<{ url: URL } & Partial<PublicWebRoute>> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -251,14 +256,9 @@ export async function resolveSafePublicHttpTarget(
     if (allowProxyDnsFallback) return { url: parsed };
     throw new Error(`域名未解析出有效地址：${host}`);
   }
-  if (pinnedReaderSignal && !allowProxyDnsFallback && lookupImpl === defaultLookup)
-    resolved = await verifyPublicWebAddresses(parsed, resolved, pinnedReaderSignal);
-  for (const entry of resolved) {
-    if (isPrivateOrReservedIp(entry.address)) {
-      throw new Error(`出于安全限制，域名「${host}」解析到内网/保留地址 (${entry.address})，已拒绝访问`);
-    }
-  }
-  return { url: parsed, pinnedAddress: resolved[0]!.address };
+  const verification =
+    !allowProxyDnsFallback && lookupImpl === defaultLookup ? pinnedReaderSignal : undefined;
+  return { url: parsed, ...(await pinPublicWebRoute(parsed, resolved, verification)) };
 }
 
 export async function assertSafePublicHttpUrl(
@@ -270,7 +270,7 @@ export async function assertSafePublicHttpUrl(
 
 async function pinnedDirectHttpGet(
   targetUrl: URL,
-  pinnedAddress: string,
+  route: PublicWebRoute,
   headers: Record<string, string>,
   signal: AbortSignal,
   maxBytes: number
@@ -278,27 +278,12 @@ async function pinnedDirectHttpGet(
   return new Promise((resolve, reject) => {
     const isHttps = targetUrl.protocol === "https:";
     const reqFn = isHttps ? httpsRequest : httpRequest;
-    const family = isIP(pinnedAddress) === 6 ? 6 : 4;
-    const sniHost = targetUrl.hostname.replace(/^\[|\]$/g, "");
     const req = reqFn(
       targetUrl,
       {
         method: "GET",
-        agent: false,
+        ...pinnedWebSocketOptions(targetUrl, route),
         headers,
-        family,
-        ...(isHttps && !isIP(sniHost) ? { servername: sniHost } : {}),
-        lookup: ((
-          _hostname: string,
-          opts: { all?: boolean } | number | undefined,
-          cb: (...args: unknown[]) => void
-        ) => {
-          if (typeof opts === "object" && opts?.all) {
-            cb(null, [{ address: pinnedAddress, family }]);
-          } else {
-            cb(null, pinnedAddress, family);
-          }
-        }) as NonNullable<Parameters<typeof httpsRequest>[1]["lookup"]>,
         signal,
       },
       (res) => {
@@ -509,7 +494,7 @@ export async function fetchPublicWebPage(params: {
       if (usePinnedSocket && target.pinnedAddress) {
         const pinnedRes = await pinnedDirectHttpGet(
           target.url,
-          target.pinnedAddress,
+          { pinnedAddress: target.pinnedAddress, localAddress: target.localAddress },
           reqHeaders,
           combinedSignal,
           WEB_FETCH_MAX_BYTES

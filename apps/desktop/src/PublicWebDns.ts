@@ -1,6 +1,7 @@
 import { getServers } from "node:dns";
 import { get as httpsGet } from "node:https";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
+import { isBenchmarkAddress, webTunnelSource } from "./PublicWebTunnel.js";
 
 function isPrivateOrReservedIpv4(ip: string): boolean {
   const parts = ip.split(".").map((n) => Number(n));
@@ -246,15 +247,17 @@ function queryResolver(url: URL, signal: AbortSignal): Promise<unknown> {
   });
 }
 
+const systemDns = { servers: getServers, query: queryResolver };
+
 export async function verifyPublicWebAddresses(
   url: URL,
   resolved: Address[],
   signal: AbortSignal,
-  dns = { servers: getServers, query: queryResolver }
+  dns = systemDns
 ): Promise<Address[]> {
   signal.throwIfAborted();
-  // Benchmark addresses are never dialed, even on a TUN. Mixed answers,
-  // IP literals, explicit proxies and custom endpoints keep the original guard.
+  // This independent check only returns public records for eligible fake-IP lookups.
+  // Their addresses are not necessarily the endpoints used by the local tunnel.
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
   if (
     url.protocol !== "https:" ||
@@ -263,7 +266,7 @@ export async function verifyPublicWebAddresses(
     url.password ||
     !publicWebHostname(host) ||
     !resolved.length ||
-    !resolved.every(({ address }) => isIP(address) === 4 && /^198\.(18|19)\./.test(address))
+    !resolved.every(({ address }) => isBenchmarkAddress(address))
   )
     return resolved;
   try {
@@ -283,4 +286,58 @@ export async function verifyPublicWebAddresses(
       `域名「${host}」仅返回代理虚拟地址，无法通过系统 DNS 核实公网地址，已拒绝访问。请检查代理的域名解析模式，勿关闭内网保护或改用命令绕过。`
     );
   }
+}
+
+export interface PublicWebRoute {
+  pinnedAddress: string;
+  localAddress?: string;
+}
+
+export async function pinPublicWebRoute(
+  url: URL,
+  resolved: Address[],
+  signal?: AbortSignal,
+  dns = systemDns,
+  tunnelSource = webTunnelSource
+): Promise<PublicWebRoute> {
+  const virtual =
+    resolved.length === 1 && isBenchmarkAddress(resolved[0].address) ? resolved[0].address : undefined;
+  const checked = signal ? await verifyPublicWebAddresses(url, resolved, signal, dns) : resolved;
+  for (const entry of checked) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error(
+        `出于安全限制，域名「${url.hostname}」解析到内网/保留地址 (${entry.address})，已拒绝访问`
+      );
+    }
+  }
+  if (!checked.length) throw new Error("域名未解析出有效地址");
+  // A reserved address could only pass the check above after independent
+  // verification of every public answer. Never use a virtual IP as a URL.
+  if (signal && virtual) {
+    const localAddress = await tunnelSource(virtual, signal);
+    signal.throwIfAborted();
+    if (localAddress) return { pinnedAddress: virtual, localAddress };
+  }
+  return { pinnedAddress: checked[0].address };
+}
+
+// Both web tools use exactly the selected address, including on redirects.
+// Binding the source prevents silently moving to another interface if the TUN exits.
+export function pinnedWebSocketOptions(url: URL, route: PublicWebRoute) {
+  const { pinnedAddress, localAddress } = route;
+  const family = isIP(pinnedAddress) === 6 ? 6 : 4;
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const lookup: LookupFunction = (_host, options, callback) => {
+    if (options.all) callback(null, [{ address: pinnedAddress, family }]);
+    else callback(null, pinnedAddress, family);
+  };
+  return {
+    agent: false as const,
+    family,
+    localAddress,
+    lookup,
+    ...(url.protocol === "https:"
+      ? { rejectUnauthorized: true, ...(!isIP(host) ? { servername: host } : {}) }
+      : {}),
+  };
 }
