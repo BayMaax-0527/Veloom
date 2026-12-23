@@ -195,6 +195,9 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
 
   let assistantText = "";
   let assistantReasoning = "";
+  // Replay OpenRouter's opaque blocks in order on this turn's tool follow-ups only.
+  const openRouter = URL.parse(url)?.href === "https://openrouter.ai/api/v1/chat/completions";
+  const reasoningDetails: unknown[] = [];
   let roundUsage: UsageInfo | undefined;
   const collectedAnnotations: unknown[] = [];
   let collectedCitations: unknown[] = [];
@@ -218,6 +221,8 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         message?: {
           content?: string;
           reasoning_content?: string;
+          reasoning?: string;
+          reasoning_details?: unknown[];
           annotations?: unknown[];
           tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
         };
@@ -233,9 +238,14 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       throw new Error(`${profile.name} 返回错误：${msg}`);
     }
     const choice = json.choices?.[0];
-    if (choice?.message?.reasoning_content) {
-      assistantReasoning += choice.message.reasoning_content;
-      callbacks?.onThoughtDelta?.(choice.message.reasoning_content);
+    const thought =
+      choice?.message?.reasoning_content ?? (openRouter ? choice?.message?.reasoning : undefined);
+    if (thought) {
+      assistantReasoning += thought;
+      callbacks?.onThoughtDelta?.(thought);
+    }
+    if (openRouter && Array.isArray(choice?.message?.reasoning_details)) {
+      for (const detail of choice.message.reasoning_details) reasoningDetails.push(detail);
     }
     if (choice?.message?.content) {
       assistantText = choice.message.content;
@@ -294,6 +304,7 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
           content?: string | null;
           reasoning_content?: string | null;
           reasoning?: string | null;
+          reasoning_details?: unknown[];
           annotations?: unknown[];
           tool_calls?: Array<{
             index?: number;
@@ -319,6 +330,9 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
         collectedAnnotations.push(...delta.annotations);
       }
 
+      if (openRouter && Array.isArray(delta.reasoning_details)) {
+        for (const detail of delta.reasoning_details) reasoningDetails.push(detail);
+      }
       const thoughtChunk = delta.reasoning_content ?? delta.reasoning;
       if (thoughtChunk) {
         assistantReasoning += thoughtChunk;
@@ -411,8 +425,10 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       },
     })),
   };
-  if (assistantReasoning) {
-    assistantMsg.reasoning_content = assistantReasoning;
+  if (reasoningDetails.length) {
+    assistantMsg.reasoning_details = reasoningDetails;
+  } else if (assistantReasoning) {
+    assistantMsg[openRouter ? "reasoning" : "reasoning_content"] = assistantReasoning;
   }
 
   return {

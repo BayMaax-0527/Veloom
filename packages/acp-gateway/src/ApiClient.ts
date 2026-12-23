@@ -117,6 +117,23 @@ export function buildApiProviderConfigState(profile: ApiProviderProfile): Provid
   };
 }
 
+interface ListedModel {
+  id?: string;
+  type?: string;
+  api?: Record<string, unknown>;
+  cost?: { text?: { input?: { price?: number }; output?: { price?: number } } };
+}
+
+// OpenCode returns the entire catalog even at /openai/v1/models. An ID alone
+// does not imply Chat Completions support. Its free tier is client-exclusive.
+// https://opencode.ai/docs/console/api/models and /console/api/inference
+function openCodeChatModel(item: ListedModel): boolean {
+  if (item.type && item.type !== "chat") return false;
+  if (item.api && !item.api["chat-completions"]) return false;
+  const text = item.cost?.text;
+  return !(text?.input?.price === 0 && text.output?.price === 0);
+}
+
 export async function fetchApiModels(
   profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">,
   fetchImpl: typeof fetch = fetch
@@ -159,9 +176,15 @@ export async function fetchApiModels(
         }
       }
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
-      const json = (await res.json()) as { data?: Array<{ id?: string }> };
+      const json = (await res.json()) as { data?: ListedModel[] };
+      const endpoint = URL.parse(effectiveBase);
+      const openCode =
+        endpoint?.origin === "https://opencode.ai" &&
+        /^\/(?:inference\/(?:go\/)?openai|zen(?:\/go)?)\/v1$/.test(endpoint.pathname);
       const models = filterAllowedModelIds(
-        (json.data ?? []).map((item) => String(item.id ?? "").trim())
+        (json.data ?? [])
+          .filter((item) => !openCode || openCodeChatModel(item))
+          .map((item) => String(item.id ?? "").trim())
       ).sort((a, b) => a.localeCompare(b));
       return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed
         ? { ok: true, models, normalizedBaseUrl }

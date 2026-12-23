@@ -596,7 +596,7 @@ export function SettingsSpeechSection({
                 type="text"
                 className="vl-speech-input-pill"
                 aria-label={t("sp.speech.cloudModelAria")}
-                placeholder={selectedCloudProfile?.defaultModel || "whisper-1 / gemini-2.5-flash"}
+                placeholder={selectedCloudProfile?.defaultModel || "gpt-transcribe / gemini-3.8-flash"}
                 value={cloudModelDraft}
                 onChange={(e) => setCloudModelDraft(e.target.value)}
                 onBlur={() => {

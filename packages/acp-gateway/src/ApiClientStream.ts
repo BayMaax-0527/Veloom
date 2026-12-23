@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { sanitizeApiBaseUrl } from "@veloom/shared/ApiEndpoint.js";
 import { resolveModelContextWindow } from "../../shared/src/ModelRegistry.js";
 import type {
-  ApiProtocol,
   ApiProviderProfile,
   ToolCallDiffPreview,
   ToolCallItem,
@@ -139,30 +139,7 @@ export function normalizeBaseUrl(raw: string, fallback: string): string {
   return clean;
 }
 
-export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: string; stripped?: string } {
-  const clean = raw.trim().replace(/\/+$/, "");
-  if (!clean) return { url: "" };
-
-  const patterns =
-    protocol === "gemini"
-      ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
-      : [
-          /\/chat\/completions$/i,
-          /\/responses$/i,
-          /\/completions$/i,
-          /\/audio\/transcriptions$/i,
-          /\/models$/i,
-        ];
-
-  for (const pattern of patterns) {
-    const match = clean.match(pattern);
-    if (match) {
-      const url = clean.slice(0, clean.length - match[0].length).replace(/\/+$/, "");
-      if (url) return { url, stripped: match[0] };
-    }
-  }
-  return { url: clean };
-}
+export { sanitizeApiBaseUrl };
 
 /** OpenCode Go needs the same opaque identifier on every model request in a conversation. */
 export function apiSessionProfile(profile: ApiProviderProfile, session?: string) {

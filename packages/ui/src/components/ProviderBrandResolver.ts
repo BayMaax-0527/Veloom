@@ -107,6 +107,7 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
   if (hostMatches(host, "bigmodel.cn") || hostMatches(host, "zhipuai.cn") || hostMatches(host, "z.ai"))
     return "zhipu";
   if (
+    hostMatches(host, "minimax.cn") ||
     hostMatches(host, "minimax.chat") ||
     hostMatches(host, "minimaxi.com") ||
     hostMatches(host, "minimax.io")
@@ -121,7 +122,12 @@ function matchBrandByUrl(rawUrl?: string | null): ProviderBrandId | null {
   )
     return "doubao";
   if (hostMatches(host, "siliconflow.cn") || hostMatches(host, "siliconflow.com")) return "siliconcloud";
-  if (hostMatches(host, "hunyuan.cloud.tencent.com")) return "hunyuan";
+  if (
+    hostMatches(host, "hunyuan.cloud.tencent.com") ||
+    hostMatches(host, "tencentmaas.com") ||
+    hostMatches(host, "tencentmaas.cn")
+  )
+    return "hunyuan";
   if (hostMatches(host, "xf-yun.com") || hostMatches(host, "xfyun.cn")) return "spark";
   if (hostMatches(host, "stepfun.com")) return "stepfun";
   if (hostMatches(host, "baichuan-ai.com")) return "baichuan";
@@ -194,7 +200,7 @@ export function matchBrandByModelId(modelId?: string | null): ProviderBrandId | 
   if (/^grok/.test(tail)) return "xai";
   if (/^(mistral|mixtral|codestral|pixtral|ministral|devstral)/.test(tail)) return "mistral";
   if (/^doubao/.test(tail)) return "doubao";
-  if (/^hunyuan/.test(tail)) return "hunyuan";
+  if (/^(?:hunyuan|hy4(?:-|$))/.test(tail)) return "hunyuan";
   if (/^spark/.test(tail)) return "spark";
   if (/^step-/.test(tail)) return "stepfun";
   if (/^baichuan/.test(tail)) return "baichuan";

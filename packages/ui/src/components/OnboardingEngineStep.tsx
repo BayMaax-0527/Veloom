@@ -19,7 +19,7 @@ import { VeloomBrandMark } from "./VeloomBrandMark.js";
 const QUICK_VENDOR_IDS = ["deepseek", "openai", "gemini", "ollama"] as const;
 const CLI_PROBE_TARGETS = [
   { id: "codex", label: "Codex" },
-  { id: "gemini", label: "Gemini CLI" },
+  { id: "antigravity", label: "Antigravity" },
 ] as const;
 
 interface OnboardingEngineStepProps {
@@ -128,11 +128,13 @@ export function OnboardingEngineStep({
     onSavingChange?.(true);
     setInlineApiNotice(null);
     try {
+      const ollamaBase = isOllama && rawValue ? new URL(rawValue) : null;
+      if (ollamaBase?.pathname === "/" && !ollamaBase.search && !ollamaBase.hash) ollamaBase.pathname = "/v1";
       const profile: ApiProviderProfile = {
         id: activeVendor.id,
         name: activeVendor.name,
         protocol: activeVendor.protocol,
-        baseUrl: isOllama && rawValue ? rawValue : activeVendor.baseUrl,
+        baseUrl: ollamaBase?.href ?? activeVendor.baseUrl,
         apiKey: isOllama ? "" : rawValue,
         defaultModel: activeVendor.models[0] ?? "",
         models: [...activeVendor.models],

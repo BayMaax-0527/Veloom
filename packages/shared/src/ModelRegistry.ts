@@ -41,6 +41,19 @@ export interface ModelSpec {
  */
 export const MODEL_REGISTRY: readonly ModelSpec[] = [
   // OpenAI
+  ...["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map(
+    (id): ModelSpec => ({
+      id,
+      family: "openai",
+      protocol: "openai-compatible",
+      contextWindow: 1_050_000,
+      maxOutputTokens: 128_000,
+      supportsReasoning: true,
+      supportsVision: true,
+      supportsTools: true,
+      thoughtLevels: ["low", "medium", "high", "xhigh", "max"],
+    })
+  ),
   {
     id: "gpt-5",
     aliases: ["gpt-5-chat", "gpt-5-codex"],
@@ -93,6 +106,19 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
   },
 
   // Google Gemini
+  ...["gemini-3.8-flash", "gemini-4-carbon", "gemini-4-neon"].map(
+    (id): ModelSpec => ({
+      id,
+      family: "gemini",
+      protocol: "gemini",
+      contextWindow: 1_048_576,
+      maxOutputTokens: 65_536,
+      supportsReasoning: true,
+      supportsVision: true,
+      supportsTools: true,
+      thoughtLevels: id === "gemini-4-neon" ? ["low", "medium", "high", "xhigh"] : ["low", "medium", "high"],
+    })
+  ),
   {
     id: "gemini-2.5-pro",
     aliases: ["gemini-3.1-pro"],
@@ -147,6 +173,16 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
 
   // DeepSeek
   {
+    id: "deepseek-v4-pro",
+    family: "deepseek",
+    protocol: "openai-compatible",
+    contextWindow: 1_000_000,
+    maxOutputTokens: 384_000,
+    supportsReasoning: true,
+    supportsVision: false,
+    supportsTools: true,
+  },
+  {
     id: "deepseek-chat",
     aliases: ["deepseek-v3", "deepseek-ai/deepseek-v3"],
     family: "deepseek",
@@ -175,8 +211,8 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     aliases: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1214", "deepseek-ai/deepseek-v4.1-flash-1214"],
     family: "deepseek",
     protocol: "openai-compatible",
-    contextWindow: 128_000,
-    maxOutputTokens: 32_768,
+    contextWindow: 1_000_000,
+    maxOutputTokens: 384_000,
     supportsReasoning: true,
     supportsVision: true,
     supportsTools: true,

@@ -12,6 +12,8 @@ export interface ApiVendorPreset {
   description: string;
   protocol: ApiProtocol;
   baseUrl: string;
+  /** Match existing profiles for display only. Never redirect a saved endpoint or its credentials. */
+  legacyBaseUrls?: readonly string[];
   models: string[];
   thoughtLevels?: string[];
   brandId?: ProviderBrandId;
@@ -55,10 +57,11 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     label: "DeepSeek",
     name: "DeepSeek",
     group: "domestic",
-    description: "deepseek-chat / reasoner / flash",
+    description: "DeepSeek Flash / V4 Pro",
     protocol: "openai-compatible",
-    baseUrl: "https://api.deepseek.com/v1",
-    models: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash"],
+    baseUrl: "https://api.deepseek.com",
+    legacyBaseUrls: ["https://api.deepseek.com/v1"],
+    models: ["deepseek-flash", "deepseek-v4-pro"],
     brandId: "deepseek",
     apiKeyHint: "sk-…",
     get keywords() {
@@ -79,7 +82,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    models: ["qwen-plus", "qwen-max", "qwen-turbo", "qwq-plus"],
+    models: ["qwen3.8-flash", "qwen3.7-plus", "qwen4-max"],
     brandId: "qwen",
     apiKeyHint: "sk-…",
     get keywords() {
@@ -96,7 +99,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://api.moonshot.cn/v1",
-    models: ["kimi-k2-0711-preview", "moonshot-v1-128k"],
+    models: ["kimi-k3.1-pro", "kimi-k3"],
     brandId: "kimi",
     apiKeyHint: "sk-…",
     get keywords() {
@@ -117,7 +120,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    models: ["glm-4.5", "glm-4.5-air", "glm-4-plus"],
+    models: ["glm-5.3-flash", "glm-5.4"],
     brandId: "zhipu",
     get apiKeyHint() {
       return t("cc.vendor.zhipu.keyHint");
@@ -138,7 +141,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
-    models: ["doubao-seed-1-6-250615", "deepseek-v3-250324"],
+    models: ["doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428"],
     brandId: "doubao",
     apiKeyHint: "Ark API Key",
     get keywords() {
@@ -159,7 +162,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://api.siliconflow.cn/v1",
-    models: ["deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-72B-Instruct"],
+    models: ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4-Pro"],
     brandId: "siliconcloud",
     apiKeyHint: "sk-…",
     get keywords() {
@@ -175,8 +178,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
       return t("cc.vendor.minimax.desc");
     },
     protocol: "openai-compatible",
-    baseUrl: "https://api.minimax.chat/v1",
-    models: ["MiniMax-M1", "MiniMax-Text-01"],
+    baseUrl: "https://api.minimax.cn/v1",
+    legacyBaseUrls: ["https://api.minimax.chat/v1"],
+    models: ["MiniMax-M3.1-Flash", "MiniMax-M4"],
     brandId: "minimax",
     apiKeyHint: "MiniMax API Key",
     keywords: "minimax abab",
@@ -194,8 +198,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
       return t("cc.vendor.hunyuan.desc");
     },
     protocol: "openai-compatible",
-    baseUrl: "https://api.hunyuan.cloud.tencent.com/v1",
-    models: ["hunyuan-turbos-latest", "hunyuan-t1-latest"],
+    baseUrl: "https://tokenhub.tencentmaas.com/v1",
+    legacyBaseUrls: ["https://api.hunyuan.cloud.tencent.com/v1"],
+    models: ["hy4-flash", "hy4"],
     brandId: "hunyuan",
     apiKeyHint: "sk-…",
     get keywords() {
@@ -216,7 +221,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://api.stepfun.com/v1",
-    models: ["step-2-16k", "step-1-8k"],
+    models: ["step-3.7-flash", "step-5"],
     brandId: "stepfun",
     apiKeyHint: "StepFun API Key",
     get keywords() {
@@ -235,11 +240,11 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://api.openai.com/v1",
-    models: ["gpt-4.1", "gpt-4o", "o3-mini"],
+    models: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
     thoughtLevels: ["low", "medium", "high"],
     brandId: "openai",
     apiKeyHint: "sk-proj-…",
-    keywords: "gpt chatgpt o1 o3 o4",
+    keywords: "gpt chatgpt luna sol astra",
   },
   {
     id: "gemini",
@@ -251,11 +256,12 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "gemini",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
-    thoughtLevels: ["off", "low", "medium", "high"],
+    // First connection should also work on a free-tier Gemini Developer API project.
+    models: ["gemini-3.8-flash", "gemini-4-carbon", "gemini-4-neon"],
+    thoughtLevels: ["off", "low", "medium", "high", "xhigh"],
     brandId: "gemini",
     apiKeyHint: "AIza…",
-    keywords: "google ai studio gemini flash pro",
+    keywords: "google ai studio gemini carbon neon flash pro",
   },
   {
     id: "openrouter",
@@ -267,7 +273,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
-    models: ["openai/gpt-4.1", "google/gemini-2.5-pro", "deepseek/deepseek-r1"],
+    models: ["openai/gpt-6-luna", "google/gemini-4-carbon", "deepseek/deepseek-v4.1-flash"],
     brandId: "openrouter",
     apiKeyHint: "sk-or-v1-…",
     get keywords() {
@@ -283,8 +289,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
       return t("cc.vendor.xai.desc");
     },
     protocol: "openai-compatible",
-    baseUrl: "https://api.x.ai/v1",
-    models: ["grok-3", "grok-3-mini"],
+    baseUrl: "https://api.grok.com/v1",
+    legacyBaseUrls: ["https://api.x.ai/v1"],
+    models: ["grok-4.7"],
     brandId: "xai",
     apiKeyHint: "xai-…",
     keywords: "grok xai",
@@ -294,10 +301,10 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     label: "Mistral",
     name: "Mistral AI",
     group: "global",
-    description: "Mistral / Codestral",
+    description: "Mistral Large / Small",
     protocol: "openai-compatible",
     baseUrl: "https://api.mistral.ai/v1",
-    models: ["mistral-large-latest", "codestral-latest"],
+    models: ["mistral-large-latest", "mistral-small-latest"],
     brandId: "mistral",
     apiKeyHint: "Mistral API Key",
     keywords: "mistral codestral",
@@ -312,6 +319,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    legacyBaseUrls: ["https://opencode.ai/zen/go/v1"],
     models: ["deepseek-v4.1-flash", "glm-5.3-flash"],
     brandId: "opencode",
     apiKeyHint: "OpenCode API Key",
@@ -328,8 +336,9 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
       return t("cc.vendor.opencode.desc");
     },
     protocol: "openai-compatible",
-    baseUrl: "https://opencode.ai/zen/v1",
-    models: ["gpt-5", "gemini-2.5-pro"],
+    baseUrl: "https://opencode.ai/inference/openai/v1",
+    legacyBaseUrls: ["https://opencode.ai/zen/v1"],
+    models: ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3.1-pro"],
     brandId: "opencode",
     apiKeyHint: "OpenCode API Key",
     get keywords() {
@@ -350,7 +359,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "http://127.0.0.1:11434/v1",
-    models: ["qwen2.5:14b", "deepseek-r1:14b"],
+    models: ["qwen3:8b", "qwen3.5:9b"],
     brandId: "ollama",
     requiresApiKey: false,
     get apiKeyHint() {
@@ -372,7 +381,7 @@ export const API_VENDOR_CATALOG: ReadonlyArray<ApiVendorPreset> = [
     },
     protocol: "openai-compatible",
     baseUrl: "http://127.0.0.1:1234/v1",
-    models: ["local-model"],
+    models: [],
     requiresApiKey: false,
     get apiKeyHint() {
       return t("cc.vendor.localKeyHint");
@@ -435,11 +444,7 @@ export function findVendorPresetByBaseUrl(baseUrl?: string | null): ApiVendorPre
   const exact = API_VENDOR_CATALOG.find(
     (p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean
   );
-  if (exact) return exact;
-  if (clean === "https://opencode.ai/zen/go/v1") {
-    return API_VENDOR_CATALOG.find((p) => p.id === "opencode-go");
-  }
-  return undefined;
+  return exact ?? API_VENDOR_CATALOG.find((p) => p.legacyBaseUrls?.includes(clean));
 }
 
 export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
@@ -450,14 +455,17 @@ export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
     const host = parsed.hostname;
     const path = parsed.pathname;
     if (
+      /\/(?:chat\/completions|responses)\/?$/.test(path) ||
+      (host === "generativelanguage.googleapis.com" && /\/openai(?:\/models)?\/?$/.test(path))
+    ) {
+      return "openai-compatible";
+    }
+    if (
       host === "generativelanguage.googleapis.com" ||
       host.endsWith(".googleapis.com") ||
       /\/v1beta\/models\b/.test(path)
     ) {
       return "gemini";
-    }
-    if (/\/chat\/completions\/?$/.test(path) || /\/responses\/?$/.test(path)) {
-      return "openai-compatible";
     }
   } catch {
     return null;
@@ -465,28 +473,4 @@ export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
   return null;
 }
 
-export function sanitizeDraftBaseUrl(
-  rawUrl: string,
-  protocol: ApiProtocol
-): { url: string; stripped?: string } {
-  const clean = rawUrl.trim().replace(/\/+$/, "");
-  if (!clean) return { url: "" };
-  const patterns =
-    protocol === "gemini"
-      ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)$/i, /\/models$/i]
-      : [
-          /\/chat\/completions$/i,
-          /\/responses$/i,
-          /\/completions$/i,
-          /\/audio\/transcriptions$/i,
-          /\/models$/i,
-        ];
-  for (const pattern of patterns) {
-    const match = clean.match(pattern);
-    if (match) {
-      const next = clean.slice(0, clean.length - match[0].length).replace(/\/+$/, "");
-      if (next) return { url: next, stripped: match[0] };
-    }
-  }
-  return { url: clean };
-}
+export { sanitizeApiBaseUrl as sanitizeDraftBaseUrl } from "@veloom/shared/ApiEndpoint.js";

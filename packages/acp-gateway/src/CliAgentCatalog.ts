@@ -6,6 +6,14 @@ import {
   isBlockedCliProviderId,
 } from "@veloom/shared/BlockedProviders.js";
 import type { CliInstallOption } from "../../shared/src/Types.js";
+import {
+  npmCliExecutable,
+  parseUvToolPackage,
+  registryLaunchArgs,
+  stripNpmPackageVersion,
+} from "./CliPackage.js";
+
+export { stripNpmPackageVersion };
 
 export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 export const ACP_REGISTRY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -343,25 +351,6 @@ export function getPlatformKey(
   return `${osPart}-${archPart}`;
 }
 
-export function stripNpmPackageVersion(spec: string): string {
-  const clean = spec.trim();
-  if (!clean) return "";
-  if (clean.startsWith("@")) {
-    const slashIdx = clean.indexOf("/");
-    if (slashIdx < 0) return clean;
-    const versionAt = clean.indexOf("@", slashIdx + 1);
-    return versionAt > 0 ? clean.slice(0, versionAt) : clean;
-  }
-  const versionAt = clean.indexOf("@");
-  return versionAt > 0 ? clean.slice(0, versionAt) : clean;
-}
-
-function guessBinNameFromPackage(pkgSpec: string, fallbackId: string): string {
-  const cleanPkg = stripNpmPackageVersion(pkgSpec);
-  const tail = cleanPkg.includes("/") ? cleanPkg.split("/").pop() || fallbackId : cleanPkg;
-  return tail.replace(/[^a-zA-Z0-9._-]/g, "") || fallbackId;
-}
-
 function normalizeBinaryCmdName(cmd: string, fallbackId: string): string {
   const clean = cmd
     .trim()
@@ -465,7 +454,8 @@ export function buildCuratedWithRegistryEnrichment(
     const rawNpxSpec = agent.distribution?.npx;
     const npxSpec = rawNpxSpec?.package && isSafePackageSpec(rawNpxSpec.package) ? rawNpxSpec : undefined;
     const rawUvxSpec = agent.distribution?.uvx;
-    const uvxSpec = rawUvxSpec?.package && isSafePackageSpec(rawUvxSpec.package) ? rawUvxSpec : undefined;
+    const uvPackage = parseUvToolPackage(rawUvxSpec?.package);
+    const uvxSpec = uvPackage ? { ...rawUvxSpec, package: uvPackage.spec } : undefined;
     if (
       (binTarget &&
         (isBlockedCliCommand(binTarget.cmd, binTarget.args) || isBlockedApiBaseUrl(binTarget.archive))) ||
@@ -486,12 +476,12 @@ export function buildCuratedWithRegistryEnrichment(
         const curatedRecipe = CURATED_BY_ID.get(matchedCuratedId);
         const list = curatedInstallExtras.get(matchedCuratedId) ?? [];
         const cmdBase = normalizeBinaryCmdName(binTarget.cmd, matchedCuratedId);
-        const verTag = agent.version?.trim() ? `v${agent.version.trim().replace(/^v/i, "")} · ` : "";
+        const version = agent.version?.trim().replace(/^v?(?=\d)/i, "v") ?? "";
         list.push({
           id: `${matchedCuratedId}-registry-binary`,
-          label: `ACP 官方预编译包 (${verTag}${platformKey})`,
+          label: `ACP 官方预编译包 (${version ? `${version} · ` : ""}${platformKey})`,
           kind: "binary_archive",
-          commandPreview: `下载并校验官方二进制归档 (${cmdBase}${agent.version ? ` v${agent.version}` : ""})`,
+          commandPreview: `下载并校验官方二进制归档 (${cmdBase}${version ? ` ${version}` : ""})`,
           supportsCustomDir: true,
           defaultSelected:
             matchedCuratedId === "antigravity" || Boolean(curatedRecipe?.preferRegistryDistribution),
@@ -521,6 +511,8 @@ export function buildCuratedWithRegistryEnrichment(
           supportsCustomDir: true,
           defaultSelected: true,
           packageName: pkgBase,
+          binaryCmd: npmCliExecutable(pkgBase, rawId),
+          binaryArgs: registryLaunchArgs(rawId, npxSpec.args),
         });
       }
     }
@@ -535,10 +527,10 @@ export function buildCuratedWithRegistryEnrichment(
         binaryArchiveUrl: binTarget.archive,
         binarySha256: binTarget.sha256,
         binaryCmd: binTarget.cmd,
-        binaryArgs: binTarget.args ?? [],
+        binaryArgs: registryLaunchArgs(rawId, binTarget.args),
       });
     }
-    if (uvxSpec?.package) {
+    if (uvxSpec && uvPackage) {
       installOptions.push({
         id: `${rawId}-uvx`,
         label: "uv tool 官方包",
@@ -547,6 +539,8 @@ export function buildCuratedWithRegistryEnrichment(
         supportsCustomDir: false,
         defaultSelected: installOptions.length === 0,
         packageName: uvxSpec.package,
+        binaryCmd: uvPackage.name,
+        binaryArgs: registryLaunchArgs(rawId, uvxSpec.args),
       });
     }
     if (installOptions.length === 0 && (agent.website || agent.repository)) {
@@ -562,14 +556,11 @@ export function buildCuratedWithRegistryEnrichment(
     }
     if (installOptions.length === 0) continue;
 
-    const binCmd = binTarget?.cmd
-      ? normalizeBinaryCmdName(binTarget.cmd, rawId)
-      : npxSpec?.package
-        ? guessBinNameFromPackage(npxSpec.package, rawId)
-        : uvxSpec?.package
-          ? guessBinNameFromPackage(uvxSpec.package, rawId)
-          : rawId;
-    const launchArgs = npxSpec?.args ?? binTarget?.args ?? uvxSpec?.args ?? [];
+    // Default installation prefers npm, then a platform binary, then uv.
+    // Keep each distribution's executable and arguments together.
+    const preferred = installOptions[0];
+    const binCmd = normalizeBinaryCmdName(preferred.binaryCmd ?? rawId, rawId);
+    const launchArgs = preferred.binaryArgs ?? registryLaunchArgs(rawId);
     const vendor =
       Array.isArray(agent.authors) && agent.authors.length > 0
         ? String(agent.authors[0]).trim()

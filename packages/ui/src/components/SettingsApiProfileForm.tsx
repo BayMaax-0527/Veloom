@@ -159,7 +159,7 @@ export function SettingsApiProfileForm({
     items: API_VENDOR_CATALOG.filter((item) => {
       if (item.group !== group.id) return false;
       if (!vendorQuery) return true;
-      return [item.label, item.name, item.description, item.baseUrl, item.keywords ?? ""]
+      return [item.label, item.name, item.description, item.baseUrl, item.keywords ?? "", ...item.models]
         .join(" ")
         .toLowerCase()
         .includes(vendorQuery);

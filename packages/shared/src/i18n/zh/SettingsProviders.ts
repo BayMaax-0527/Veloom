@@ -174,7 +174,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.api.protocolLabel": "接口协议",
   "sp.api.protocolAria": "API 协议",
   "sp.api.protocolOpenAiOption": "OpenAI 兼容（DeepSeek / Qwen / OpenRouter / Ollama）",
-  "sp.api.baseUrlPlaceholder": "例如：https://api.deepseek.com/v1（误贴完整路径会自动修正）",
+  "sp.api.baseUrlPlaceholder": "例如：https://api.deepseek.com（误贴完整路径会自动修正）",
   "sp.api.thoughtLevelsLabel": "思考强度预设（可选）",
   "sp.api.thoughtLevelsAria": "可选思考强度预设",
   "sp.api.thoughtLevelsPlaceholder": "逗号分隔，例如 low, medium, high；不支持可留空",

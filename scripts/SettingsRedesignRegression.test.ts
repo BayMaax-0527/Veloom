@@ -210,7 +210,8 @@ test("ApiProviderCatalog and SettingsApiProfileForm provide grouped vendors, URL
     })
   );
   assert.match(configHtml, /拉取可用模型/);
-  assert.match(configHtml, /deepseek-chat/);
+  assert.match(configHtml, /deepseek-flash/);
+  assert.doesNotMatch(configHtml, /deepseek-chat|deepseek-reasoner/);
   assert.match(configHtml, /高级连接设置/);
   assert.doesNotMatch(configHtml, /<details[^>]*class="[^"]*vl-api-advanced[^"]*"[^>]*open/);
 });

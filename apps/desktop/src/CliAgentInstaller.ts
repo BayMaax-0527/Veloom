@@ -10,6 +10,7 @@ import {
   detectProviders,
   fetchDynamicAcpRegistry,
   getCuratedCliRecipe,
+  parseUvToolPackage,
   probeCliAuthStatus,
   readCachedAcpRegistry,
   stripAnsiAndControls,
@@ -46,6 +47,11 @@ const SAFE_CLI_PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SAFE_PACKAGE_ARG_RE = /^[a-zA-Z0-9@][a-zA-Z0-9@._/:+-]{0,213}$/;
 
 export function assertSafeCliPackageArg(pkg: string, label: string): string {
+  if (label === "uvx") {
+    const parsed = parseUvToolPackage(pkg);
+    if (!parsed) throw new Error("非法的 uvx 包名或版本");
+    return parsed.spec;
+  }
   const trimmed = pkg.trim();
   if (!trimmed || trimmed.startsWith("-") || !SAFE_PACKAGE_ARG_RE.test(trimmed) || trimmed.includes("..")) {
     throw new Error(`非法的 ${label} 包名：${pkg}`);
@@ -364,9 +370,26 @@ export class CliAgentInstaller {
         website: item.website ?? undefined,
         iconUrl: item.iconUrl ?? undefined,
         description: item.description,
-        launchArgs: item.launchArgs,
+        launchArgs: item.source === "acp_registry" ? (option.binaryArgs ?? item.launchArgs) : item.launchArgs,
         ...(customDir ? { installDir: customDir } : {}),
       };
+      if (item.source === "acp_registry" && option.kind !== "binary_archive" && option.binaryCmd) {
+        overridePatch.binaryCmd = option.binaryCmd;
+        // A previous managed archive stores absolute paths which otherwise win over the new package.
+        const previous = this.rt.cachedPreferences.cliOverrides?.[providerId];
+        if (
+          previous?.catalogSource === "acp_registry" &&
+          previous.installDir &&
+          previous.cliPath &&
+          previous.cliPath === previous.launchCommand &&
+          basename(previous.cliPath) === previous.binaryCmd &&
+          isContainedPath(previous.cliPath, join(previous.installDir, providerId))
+        ) {
+          overridePatch.cliPath = undefined;
+          overridePatch.launchCommand = undefined;
+          overridePatch.installDir = customDir ?? undefined;
+        }
+      }
 
       this.onEvent({
         providerId,

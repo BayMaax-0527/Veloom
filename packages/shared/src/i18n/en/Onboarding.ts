@@ -67,7 +67,7 @@ export const EN_ONBOARDING = {
   "onboarding.vendorAria": "Choose API provider",
   "onboarding.ollamaLocal": "Ollama Local",
   "onboarding.ollamaUrlAria": "Ollama server URL",
-  "onboarding.ollamaPlaceholder": "http://127.0.0.1:11434 (no key needed)",
+  "onboarding.ollamaPlaceholder": "http://127.0.0.1:11434/v1 (no key needed)",
   "onboarding.pasteApiKey": "Paste your API key",
   "onboarding.verifying": "Verifying…",
   "onboarding.verifyAndConnect": "Verify & Connect",

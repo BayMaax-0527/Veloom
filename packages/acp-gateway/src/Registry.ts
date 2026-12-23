@@ -27,6 +27,7 @@ import {
   type DynamicCliAgentRecipe,
   stripAnsiAndControls,
 } from "./CliAgentCatalog.js";
+import { registryLaunchArgs } from "./CliPackage.js";
 import {
   deduplicateProvidersByRealpath,
   resolveBestExecutable,
@@ -329,8 +330,8 @@ export function getProviderDefinitions(
         continue;
       }
       const override = cliOverrides?.[dyn.id];
-      const command = override?.launchCommand || dyn.launchCommand;
-      const args = override?.launchArgs ?? [...dyn.launchArgs];
+      const command = override?.launchCommand || override?.binaryCmd || dyn.launchCommand;
+      const args = registryLaunchArgs(dyn.id, override?.launchArgs ?? dyn.launchArgs);
       const probeCommand = override?.binaryCmd || dyn.probeCommand;
       if (isBlockedCliCommand(command, args) || isBlockedCliCommand(probeCommand)) continue;
       defs.push({
@@ -369,7 +370,8 @@ export function getProviderDefinitions(
       if (!ov.cliPath && !ov.launchCommand && !ov.addedByUser) continue;
       const probeCmd = ov.cliPath || ov.binaryCmd || ov.launchCommand || id;
       const launchCmd = ov.launchCommand || probeCmd;
-      const launchArgs = ov.launchArgs ?? [];
+      const launchArgs =
+        ov.catalogSource === "acp_registry" ? registryLaunchArgs(id, ov.launchArgs) : (ov.launchArgs ?? []);
       if (isBlockedCliCommand(probeCmd, launchArgs) || isBlockedCliCommand(launchCmd, launchArgs)) {
         continue;
       }
@@ -520,7 +522,7 @@ export async function detectProviders(
 
       const resolvedCliPath = cliPath ? await realpath(cliPath).catch(() => cliPath) : null;
       const resolvedLaunchPath = launchPath ? await realpath(launchPath).catch(() => launchPath) : null;
-      const effectiveArgs = ov?.launchArgs ?? def.args;
+      const effectiveArgs = def.catalogSource === "curated" ? (ov?.launchArgs ?? def.args) : def.args;
       if (
         (cliPath && isBlockedCliCommand(cliPath, effectiveArgs, resolvedCliPath)) ||
         (launchPath && isBlockedCliCommand(launchPath, effectiveArgs, resolvedLaunchPath))

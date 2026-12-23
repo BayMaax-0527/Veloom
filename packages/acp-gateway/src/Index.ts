@@ -94,6 +94,7 @@ export {
   type CuratedCliRecipe,
   type DynamicCliAgentRecipe,
 } from "./CliAgentCatalog.js";
+export { parseUvToolPackage } from "./CliPackage.js";
 export {
   compareSemverish,
   deduplicateProvidersByRealpath,

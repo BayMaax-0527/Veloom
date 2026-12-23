@@ -64,7 +64,7 @@ export const ZH_ONBOARDING = {
   "onboarding.vendorAria": "选择 API 厂商",
   "onboarding.ollamaLocal": "Ollama 本地",
   "onboarding.ollamaUrlAria": "Ollama 服务地址",
-  "onboarding.ollamaPlaceholder": "http://127.0.0.1:11434（免密钥）",
+  "onboarding.ollamaPlaceholder": "http://127.0.0.1:11434/v1（免密钥）",
   "onboarding.pasteApiKey": "粘贴你的 API Key",
   "onboarding.verifying": "验证中…",
   "onboarding.verifyAndConnect": "验证并连接",

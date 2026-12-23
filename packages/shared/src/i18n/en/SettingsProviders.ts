@@ -179,7 +179,7 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.api.protocolLabel": "Protocol",
   "sp.api.protocolAria": "API protocol",
   "sp.api.protocolOpenAiOption": "OpenAI-Compatible (DeepSeek / Qwen / OpenRouter / Ollama)",
-  "sp.api.baseUrlPlaceholder": "e.g. https://api.deepseek.com/v1 (full endpoint paths auto-trimmed)",
+  "sp.api.baseUrlPlaceholder": "e.g. https://api.deepseek.com (full endpoint paths auto-trimmed)",
   "sp.api.thoughtLevelsLabel": "Reasoning Presets (Optional)",
   "sp.api.thoughtLevelsAria": "Optional reasoning level presets",
   "sp.api.thoughtLevelsPlaceholder": "Comma-separated, e.g. low, medium, high; leave blank if unsupported",
