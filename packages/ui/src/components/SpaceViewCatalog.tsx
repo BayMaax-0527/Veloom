@@ -1,7 +1,6 @@
-import { SelectionPreview, MovePreview, type SpaceSelection } from "./SpaceSelection.js";
-import { useT } from "../app/UseLocale.js";
+import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
 import type React from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { useCallback, useState } from "react";
 import {
   ArrowDownUp,
   ArrowLeft,
@@ -13,50 +12,47 @@ import {
   Eye,
   EyeOff,
   FilePlus2,
-  FileSpreadsheet,
   FileText,
-  Film,
   Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Image as ImageIcon,
   LayoutGrid,
   List,
-  MoreHorizontal,
   Pencil,
   Plus,
   Presentation,
   RefreshCw,
   Search,
   Sparkles,
-  Square,
   Table2,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { FileActionMenu, FileMenuButton, type FileMenuAnchor, type FileMenuItem } from "./FileActionMenu.js";
+import { SpaceCatalogEntries } from "./SpaceCatalogEntries.js";
+import { SpaceDialogs } from "./SpaceDialogs.js";
 import {
-  classifyFileEntry,
-  formatBytes,
-  formatModifiedTime,
-  SPACE_CATEGORY_TITLES,
-  SPACE_FILTER_ITEMS,
-  SPACE_SORT_LABELS,
-  type SpaceCategory,
-} from "./SpaceViewHelpers.js";
+  canDropPathsIntoDir,
+  parseDraggedSpacePaths,
+  SPACE_DRAG_MIME,
+  SpaceOrganizerPanel,
+} from "./SpaceOrganizerPanel.js";
+import organizerStyles from "./SpaceOrganizerPanel.module.css";
+import { SelectionPreview, type SpaceSelection } from "./SpaceSelection.js";
+import { SPACE_SORT_LABELS, SPACE_TOP_TABS, type SpaceTopTab } from "./SpaceViewHelpers.js";
 import { ViewFilterStrip, type ViewFilterItem } from "./ViewFilterStrip.js";
 
 interface SpaceViewCatalogProps {
   project: ProjectRecord;
   projects: ProjectRecord[];
-  category: SpaceCategory;
-  categoryCounts?: Record<SpaceCategory, number>;
-  onSelectCategory?: (category: SpaceCategory) => void;
+  activeTab: SpaceTopTab;
+  inboxCount: number;
+  onSelectTopTab: (tab: SpaceTopTab) => void;
   active: boolean;
   currentDir: string | null;
   breadcrumbs: Array<{ label: string; path: string }>;
@@ -70,6 +66,8 @@ interface SpaceViewCatalogProps {
   showHidden: boolean;
   selectionMode: boolean;
   selection: SpaceSelection;
+  organizerOpen: boolean;
+  organizerRefreshVersion: number;
   statusMessage: string | null;
   contextMenu: { anchor: FileMenuAnchor; entry: FileEntry } | null;
   moveTargets: string[] | null;
@@ -84,6 +82,10 @@ interface SpaceViewCatalogProps {
   onChangeSort: (key: "name" | "mtime" | "size") => void;
   onToggleSelectionMode: () => void;
   onExitSelectionMode: () => void;
+  onToggleOrganizer: () => void;
+  onCloseOrganizer: () => void;
+  onDirectMove: (sourcePaths: string[], targetDir: string) => Promise<boolean>;
+  onOrganizerFolderCreated: () => Promise<void>;
   onToggleShowHidden: () => void;
   onRefreshFiles: () => void;
   onSelectProject: (projectId: string) => void;
@@ -117,9 +119,9 @@ interface SpaceViewCatalogProps {
 export function SpaceViewCatalog({
   project,
   projects,
-  category,
-  categoryCounts,
-  onSelectCategory,
+  activeTab,
+  inboxCount,
+  onSelectTopTab,
   active,
   currentDir,
   breadcrumbs,
@@ -133,6 +135,8 @@ export function SpaceViewCatalog({
   showHidden,
   selectionMode,
   selection,
+  organizerOpen,
+  organizerRefreshVersion,
   statusMessage,
   contextMenu,
   moveTargets,
@@ -147,6 +151,10 @@ export function SpaceViewCatalog({
   onChangeSort,
   onToggleSelectionMode,
   onExitSelectionMode,
+  onToggleOrganizer,
+  onCloseOrganizer,
+  onDirectMove,
+  onOrganizerFolderCreated,
   onToggleShowHidden,
   onRefreshFiles,
   onSelectProject,
@@ -177,7 +185,67 @@ export function SpaceViewCatalog({
   onAttachEntryToChat,
 }: SpaceViewCatalogProps) {
   const { t } = useT();
+  const isInboxTab = activeTab === "inbox";
   const selectedPaths = selection.paths;
+  const [draggingPaths, setDraggingPaths] = useState<string[]>([]);
+  const [listDropTarget, setListDropTarget] = useState<string | null>(null);
+
+  const showSelectionChecks = selectionMode || organizerOpen;
+  const isHoverOnlyChecks = organizerOpen && !selectionMode;
+
+  const endDrag = useCallback(() => {
+    setDraggingPaths([]);
+    setListDropTarget(null);
+  }, []);
+
+  const startEntryDrag = useCallback(
+    (event: React.DragEvent<HTMLElement>, entry: FileEntry) => {
+      if (isSpaceInboxRootDir(entry)) {
+        event.preventDefault();
+        return;
+      }
+      const paths = selectedPaths.includes(entry.path) ? selectedPaths : [entry.path];
+      setDraggingPaths(paths);
+      event.dataTransfer.effectAllowed = "move";
+      const serialized = JSON.stringify(paths);
+      event.dataTransfer.setData(SPACE_DRAG_MIME, serialized);
+      event.dataTransfer.setData("text/plain", serialized);
+    },
+    [selectedPaths]
+  );
+
+  const handleFolderDragOver = useCallback(
+    (event: React.DragEvent<HTMLElement>, targetDir: string) => {
+      const hasDrag =
+        draggingPaths.length > 0 ||
+        Array.from(event.dataTransfer.types).includes(SPACE_DRAG_MIME) ||
+        Array.from(event.dataTransfer.types).includes("text/plain");
+      if (!hasDrag) return;
+      if (draggingPaths.length > 0 && !canDropPathsIntoDir(draggingPaths, targetDir)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setListDropTarget((cur) => (cur === targetDir ? cur : targetDir));
+    },
+    [draggingPaths]
+  );
+
+  const handleFolderDragLeave = useCallback((event: React.DragEvent<HTMLElement>, targetDir: string) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    setListDropTarget((cur) => (cur === targetDir ? null : cur));
+  }, []);
+
+  const handleFolderDrop = useCallback(
+    (event: React.DragEvent<HTMLElement>, targetDir: string) => {
+      event.preventDefault();
+      const paths = parseDraggedSpacePaths(event.dataTransfer, draggingPaths);
+      endDrag();
+      if (!canDropPathsIntoDir(paths, targetDir)) return;
+      void onDirectMove(paths, targetDir);
+    },
+    [draggingPaths, endDrag, onDirectMove]
+  );
+
   const createItems: FileMenuItem[] = [
     ...(["markdown", "mindmap", "folder"] as const).map((kind) => ({
       label:
@@ -185,7 +253,9 @@ export function SpaceViewCatalog({
           ? t("sf.common.newMarkdown")
           : kind === "mindmap"
             ? t("sf.common.newMindmap")
-            : t("sf.common.newFolder"),
+            : isInboxTab
+              ? t("sf.catalog.newFolderInProject")
+              : t("sf.common.newFolder"),
       icon:
         kind === "markdown" ? (
           <FilePlus2 size={14} />
@@ -252,8 +322,10 @@ export function SpaceViewCatalog({
       run: () => void window.veloom.files.revealInFinder(currentDir ?? catalogRoot, catalogRoot),
     },
   ];
+
   function entryActions(entry: FileEntry): FileMenuItem[] {
     const isMarkdownLike = !entry.isDirectory && /\.(?:md|markdown|txt)$/i.test(entry.ext || entry.name);
+    const isInboxRoot = isSpaceInboxRootDir(entry);
     return [
       {
         label: entry.isDirectory ? t("sf.catalog.openFolder") : t("sf.catalog.openFile"),
@@ -285,66 +357,50 @@ export function SpaceViewCatalog({
           ]
         : []),
       null,
-      { label: t("sf.common.rename"), icon: <Pencil size={14} />, run: () => onOpenRename(entry) },
-      {
-        label: t("sf.catalog.moveToDir"),
-        icon: <FolderInput size={14} />,
-        run: () => onOpenMoveDialog([entry.path]),
-      },
-      { label: t("sf.catalog.duplicate"), icon: <Copy size={14} />, run: () => onDuplicate(entry) },
+      ...(!isInboxRoot
+        ? [
+            { label: t("sf.common.rename"), icon: <Pencil size={14} />, run: () => onOpenRename(entry) },
+            {
+              label: t("sf.catalog.moveToDir"),
+              icon: <FolderInput size={14} />,
+              run: () => onOpenMoveDialog([entry.path]),
+            },
+            { label: t("sf.catalog.duplicate"), icon: <Copy size={14} />, run: () => onDuplicate(entry) },
+          ]
+        : []),
       {
         label: t("sf.common.showInFinder"),
         icon: <ExternalLink size={14} />,
         run: () => void window.veloom.files.revealInFinder(entry.path, catalogRoot),
       },
-      null,
-      {
-        label: t("sf.common.moveToTrash"),
-        icon: <Trash2 size={14} />,
-        danger: true,
-        run: () => onDelete(entry),
-      },
+      ...(!isInboxRoot
+        ? [
+            null,
+            {
+              label: t("sf.common.moveToTrash"),
+              icon: <Trash2 size={14} />,
+              danger: true,
+              run: () => onDelete(entry),
+            },
+          ]
+        : []),
     ];
   }
 
-  function entryMore(entry: FileEntry, grid = false) {
-    const moreLabel = t("sf.common.itemMoreActions", { name: entry.name });
-    return (
-      <button
-        type="button"
-        className={`icon-btn-sm file-row-more${grid ? " space-grid-more" : ""}`}
-        title={moreLabel}
-        aria-label={moreLabel}
-        aria-haspopup="menu"
-        aria-expanded={contextMenu?.entry.path === entry.path}
-        onClick={(event) =>
-          onSetContextMenu(
-            contextMenu?.entry.path === entry.path
-              ? null
-              : { entry, anchor: { trigger: event.currentTarget } }
-          )
-        }
-      >
-        <MoreHorizontal size={15} />
-      </button>
-    );
-  }
-
-  function entryContext(event: React.MouseEvent<HTMLElement>, entry: FileEntry) {
-    event.preventDefault();
-    onSetContextMenu({
-      entry,
-      anchor: {
-        trigger: event.currentTarget.querySelector<HTMLElement>(".file-row-more") ?? event.currentTarget,
-        point: { x: event.clientX, y: event.clientY },
-      },
-    });
-  }
-
-  const folder = category === "all" && breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 1] : null;
+  const folder =
+    (!isInboxTab && breadcrumbs.length > 1) || (isInboxTab && breadcrumbs.length > 2)
+      ? breadcrumbs[breadcrumbs.length - 1]
+      : null;
+  const parentFolderPath = folder
+    ? isInboxTab && breadcrumbs.length === 3
+      ? project.path
+      : breadcrumbs[breadcrumbs.length - 2].path
+    : null;
 
   return (
-    <div className="space-page vl-management-page file-catalog">
+    <div
+      className={`space-page vl-management-page file-catalog${selectedPaths.length > 0 ? " space-has-selection" : ""}`}
+    >
       <div
         className="vl-catalog-toolbar"
         role="toolbar"
@@ -352,13 +408,18 @@ export function SpaceViewCatalog({
         key={String(active)}
       >
         <div className="vl-catalog-start">
-          {folder && (
+          {folder && parentFolderPath && (
             <button
               type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+              className={`vl-capsule-pill vl-capsule-neutral vl-capsule-icon${
+                listDropTarget === parentFolderPath ? " is-drop-target" : ""
+              }`}
               title={t("sf.catalog.parentFolder")}
               aria-label={t("sf.catalog.parentFolder")}
-              onClick={() => onNavigateParent(breadcrumbs[breadcrumbs.length - 2].path)}
+              onClick={() => onNavigateParent(parentFolderPath)}
+              onDragOver={(event) => handleFolderDragOver(event, parentFolderPath)}
+              onDragLeave={(event) => handleFolderDragLeave(event, parentFolderPath)}
+              onDrop={(event) => handleFolderDrop(event, parentFolderPath)}
             >
               <ArrowLeft size={15} />
             </button>
@@ -373,19 +434,18 @@ export function SpaceViewCatalog({
             <span className="vl-space-folder-name">{folder?.label ?? project.name}</span>
             <ChevronDown size={13} />
           </FileMenuButton>
-          {onSelectCategory && (
-            <ViewFilterStrip
-              ariaLabel={t("sf.catalog.categoryAria")}
-              items={SPACE_FILTER_ITEMS.map<ViewFilterItem>(({ id, label }) => ({
-                id,
-                label,
-                title: SPACE_CATEGORY_TITLES[id],
-                count: categoryCounts?.[id],
-                active: category === id,
-                onSelect: () => onSelectCategory(id),
-              }))}
-            />
-          )}
+          <ViewFilterStrip
+            ariaLabel={t("sf.catalog.categoryAria")}
+            groupKey="space-top-tabs"
+            items={SPACE_TOP_TABS.map<ViewFilterItem>(({ id, label, title }) => ({
+              id,
+              label,
+              title,
+              count: id === "inbox" && inboxCount > 0 ? inboxCount : undefined,
+              active: activeTab === id,
+              onSelect: () => onSelectTopTab(id),
+            }))}
+          />
         </div>
 
         <div className="vl-catalog-actions">
@@ -429,6 +489,16 @@ export function SpaceViewCatalog({
               },
             ]}
           />
+          <button
+            type="button"
+            className={`vl-capsule-pill vl-capsule-neutral${organizerOpen ? " is-active" : ""}`}
+            aria-pressed={organizerOpen}
+            title={t("sf.catalog.organizeToggleTitle")}
+            onClick={onToggleOrganizer}
+          >
+            <FolderInput size={14} />
+            <span>{organizerOpen ? t("sf.catalog.organizing") : t("sf.catalog.organize")}</span>
+          </button>
           <FileMenuButton
             label={t("sf.catalog.moreDirActions")}
             className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
@@ -532,212 +602,47 @@ export function SpaceViewCatalog({
           );
         })()}
 
-      <div className="space-list-scroll">
-        {loading ? (
-          <div className="space-empty">{t("sf.catalog.loadingFiles")}</div>
-        ) : visibleEntries.length === 0 ? (
-          <div className="space-empty">
-            {searchQuery ? t("sf.catalog.noMatches") : t("sf.catalog.emptyCategory")}
-          </div>
-        ) : viewMode === "grid" ? (
-          <div className="space-grid">
-            {visibleEntries.map((entry) => {
-              const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
-              const isSelected = selectedPaths.includes(entry.path);
-              const isImg = !entry.isDirectory && isImageMediaExt(entry.ext);
-              const isVid = !entry.isDirectory && isVideoMediaExt(entry.ext);
-              return (
-                <div
-                  className={`space-grid-card ${isSelected ? "selected" : ""}`}
-                  key={entry.path}
-                  onContextMenu={(event) => entryContext(event, entry)}
-                >
-                  {selectionMode && (
-                    <button
-                      type="button"
-                      className="space-grid-check"
-                      title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
-                      aria-label={
-                        isSelected
-                          ? t("sf.catalog.deselectItem", { name: entry.name })
-                          : t("sf.catalog.selectItem", { name: entry.name })
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleSelectPath(entry.path);
-                      }}
-                    >
-                      {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="space-grid-thumb"
-                    title={
-                      selectionMode
-                        ? isSelected
-                          ? t("sf.catalog.deselect")
-                          : t("sf.catalog.selectThis")
-                        : entry.relativePath
-                    }
-                    onClick={() => (selectionMode ? onToggleSelectPath(entry.path) : onOpenEntry(entry))}
-                  >
-                    {isImg ? (
-                      <img
-                        src={buildLocalMediaUrl(project.path, entry.path)}
-                        alt={entry.name}
-                        loading="lazy"
-                      />
-                    ) : isVid ? (
-                      <div className="space-grid-glyph">
-                        <Film size={24} />
-                        <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
-                      </div>
-                    ) : (
-                      <div className="space-grid-glyph">
-                        {kind === "folder" ? (
-                          <Folder size={24} />
-                        ) : kind === "mindmap" ? (
-                          <GitBranch size={24} />
-                        ) : kind === "office" ? (
-                          <Presentation size={24} />
-                        ) : kind === "spreadsheet" ? (
-                          <FileSpreadsheet size={24} />
-                        ) : (
-                          <FileText size={24} />
-                        )}
-                        <span>
-                          {kind === "folder" ? t("sf.common.folder") : entry.ext || t("sf.common.file")}
-                        </span>
-                      </div>
-                    )}
-                  </button>
-                  {entryMore(entry, true)}
-                  <div className="space-grid-meta">
-                    <span className="space-grid-name" title={entry.relativePath}>
-                      {entry.name}
-                    </span>
-                    <span className="space-grid-sub">
-                      {entry.isDirectory ? t("sf.common.folder") : formatBytes(entry.size) || entry.ext}
-                      {entry.mtimeMs ? ` · ${formatModifiedTime(entry.mtimeMs)}` : ""}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="space-table">
-            <div className="space-table-columns" role="row">
-              <span>{t("sf.catalog.colName")}</span>
-              <span className="space-col-type">{t("sf.catalog.colType")}</span>
-              <span className="space-col-time">{t("sf.catalog.colUpdated")}</span>
-              <span className="space-col-size">{t("sf.catalog.colSize")}</span>
-              <span className="space-col-actions">{t("sf.catalog.colActions")}</span>
-            </div>
-            {visibleEntries.map((entry) => {
-              const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
-              const isSelected = selectedPaths.includes(entry.path);
-              return (
-                <div
-                  className={`space-row ${isSelected ? "selected" : ""}`}
-                  key={entry.path}
-                  onContextMenu={(event) => entryContext(event, entry)}
-                >
-                  <div className="space-row-cell-name">
-                    {selectionMode && (
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
-                        aria-label={
-                          isSelected
-                            ? t("sf.catalog.deselectItem", { name: entry.name })
-                            : t("sf.catalog.selectItem", { name: entry.name })
-                        }
-                        onClick={() => onToggleSelectPath(entry.path)}
-                      >
-                        {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="space-row-open"
-                      onClick={() => (selectionMode ? onToggleSelectPath(entry.path) : onOpenEntry(entry))}
-                    >
-                      <span className="space-row-icon">
-                        {kind === "folder" ? (
-                          <Folder size={16} />
-                        ) : kind === "mindmap" ? (
-                          <GitBranch size={16} />
-                        ) : kind === "office" ? (
-                          entry.ext === ".pptx" || entry.ext === ".ppt" ? (
-                            <Presentation size={16} />
-                          ) : (
-                            <FileText size={16} />
-                          )
-                        ) : kind === "spreadsheet" ? (
-                          <FileSpreadsheet size={16} />
-                        ) : kind === "media" ? (
-                          isVideoMediaExt(entry.ext) ? (
-                            <Film size={16} />
-                          ) : (
-                            <ImageIcon size={16} />
-                          )
-                        ) : (
-                          <FileText size={16} />
-                        )}
-                      </span>
-                      <span className="space-row-titles">
-                        <strong className="space-row-name">{entry.name}</strong>
-                        {(category !== "all" || searchQuery) && entry.relativePath !== entry.name && (
-                          <small className="space-row-rel">{entry.relativePath}</small>
-                        )}
-                      </span>
-                    </button>
-                  </div>
-                  <span className="space-row-type">
-                    {kind === "folder"
-                      ? t("sf.common.folder")
-                      : kind === "mindmap"
-                        ? t("sf.common.mindmap")
-                        : kind === "markdown"
-                          ? "Markdown"
-                          : kind === "office"
-                            ? entry.ext === ".pdf"
-                              ? "PDF"
-                              : entry.ext.startsWith(".ppt")
-                                ? "PPT"
-                                : "Word"
-                            : kind === "spreadsheet"
-                              ? t("sf.common.spreadsheet")
-                              : kind === "media"
-                                ? isVideoMediaExt(entry.ext)
-                                  ? t("sf.common.video")
-                                  : t("sf.common.image")
-                                : entry.ext || t("sf.common.file")}
-                  </span>
-                  <span className="space-row-mtime">{formatModifiedTime(entry.mtimeMs) || "—"}</span>
-                  <span className="space-row-size">{formatBytes(entry.size) || "—"}</span>
+      <div className={organizerStyles.body}>
+        <div className="space-list-scroll">
+          <SpaceCatalogEntries
+            project={project}
+            visibleEntries={visibleEntries}
+            loading={loading}
+            searchQuery={searchQuery}
+            isInboxTab={isInboxTab}
+            viewMode={viewMode}
+            selectionMode={selectionMode}
+            showSelectionChecks={showSelectionChecks}
+            isHoverOnlyChecks={isHoverOnlyChecks}
+            selectedPaths={selectedPaths}
+            draggingPaths={draggingPaths}
+            listDropTarget={listDropTarget}
+            contextMenuPath={contextMenu?.entry.path ?? null}
+            onToggleSelectPath={onToggleSelectPath}
+            onOpenEntry={onOpenEntry}
+            onAttachEntryToChat={onAttachEntryToChat}
+            onSetContextMenu={onSetContextMenu}
+            onStartDrag={startEntryDrag}
+            onEndDrag={endDrag}
+            onFolderDragOver={handleFolderDragOver}
+            onFolderDragLeave={handleFolderDragLeave}
+            onFolderDrop={handleFolderDrop}
+          />
+        </div>
 
-                  <div className="space-row-actions">
-                    {!entry.isDirectory && onAttachEntryToChat && (
-                      <button
-                        type="button"
-                        className="icon-btn-sm"
-                        title={t("sf.catalog.attachToChat")}
-                        aria-label={t("sf.catalog.attachItemToChat", { name: entry.name })}
-                        onClick={() => onAttachEntryToChat(entry)}
-                      >
-                        <AtSign size={13} />
-                      </button>
-                    )}
-                    {entryMore(entry)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        {organizerOpen && (
+          <SpaceOrganizerPanel
+            key={project.path}
+            project={project}
+            showHidden={showHidden}
+            refreshVersion={organizerRefreshVersion}
+            selectedCount={selectedPaths.length}
+            draggingPaths={draggingPaths}
+            onMovePaths={onDirectMove}
+            onFolderCreated={onOrganizerFolderCreated}
+            onEndDrag={endDrag}
+            onClose={onCloseOrganizer}
+          />
         )}
       </div>
 
@@ -750,161 +655,32 @@ export function SpaceViewCatalog({
         />
       )}
 
-      {/* Move to Directory Dialog */}
-      <Dialog.Root
-        open={active && moveTargets !== null}
-        onOpenChange={(o) => !o && !moving && onCloseMoveDialog()}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">
-              {t("sf.catalog.moveDialogTitle", { count: moveTargets?.length ?? 0 })}
-            </Dialog.Title>
-            <Dialog.Description className="vl-dialog-desc">
-              {t("sf.catalog.moveDialogDesc")}
-            </Dialog.Description>
-            {moveTargets && <MovePreview paths={moveTargets} root={project.path} hidden={selection.hidden} />}
-            <div className="space-move-dir-list">
-              {projectDirs.map((dir) => {
-                const insideSelection = moveTargets?.some(
-                  (source) => dir === source || dir.startsWith(`${source}/`)
-                );
-                const rel =
-                  dir === project.path
-                    ? t("sf.catalog.rootDirOption", { name: project.name })
-                    : dir.slice(project.path.length).replace(/^\/+/, "");
-                return (
-                  <button
-                    key={dir}
-                    type="button"
-                    className={`vl-nav-row ${moveDestination === dir ? "active" : ""}`}
-                    aria-current={moveDestination === dir ? "page" : undefined}
-                    disabled={moving || insideSelection}
-                    title={insideSelection ? t("sf.catalog.cannotMoveIntoSelf") : undefined}
-                    onClick={() => onChangeMoveDestination(dir)}
-                  >
-                    <Folder size={14} />
-                    <span>{rel}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="vl-dialog-footer">
-              <button
-                type="button"
-                className="vl-modal-text-btn"
-                disabled={moving}
-                onClick={onCloseMoveDialog}
-              >
-                {t("sf.common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="vl-modal-pill-btn is-primary"
-                disabled={moving}
-                onClick={onConfirmMove}
-              >
-                {moving ? t("sf.catalog.moving") : t("sf.catalog.confirmMove")}
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* Create Markdown / MindMap / Folder dialog */}
-      <Dialog.Root open={active && createModal !== null} onOpenChange={(o) => !o && onCloseCreateModal()}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">
-              {createModal === "markdown"
-                ? t("sf.common.newMarkdown")
-                : createModal === "mindmap"
-                  ? t("sf.common.newMindmap")
-                  : t("sf.common.newFolder")}
-            </Dialog.Title>
-            <Dialog.Description className="vl-dialog-desc">
-              <span title={currentDir ?? project.path}>
-                {t("sf.catalog.saveLocation", {
-                  path: breadcrumbs.map((item) => item.label).join(" / ") || project.name,
-                })}
-              </span>
-            </Dialog.Description>
-            <input
-              className="text-input"
-              autoFocus
-              placeholder={
-                createModal === "markdown"
-                  ? t("sf.catalog.createMarkdownPlaceholder")
-                  : createModal === "mindmap"
-                    ? t("sf.catalog.createMindmapPlaceholder")
-                    : t("sf.catalog.createFolderPlaceholder")
-              }
-              value={createName}
-              onChange={(e) => onChangeCreateName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && createName.trim()) onSubmitCreate();
-              }}
-            />
-            {statusMessage && (
-              <div className="error-banner" role="alert">
-                {statusMessage}
-              </div>
-            )}
-            <div className="vl-dialog-footer">
-              <button type="button" className="vl-modal-text-btn" onClick={onCloseCreateModal}>
-                {t("sf.common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="vl-modal-pill-btn is-primary"
-                disabled={!createName.trim()}
-                onClick={onSubmitCreate}
-              >
-                {t("sf.common.create")}
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* Rename dialog */}
-      <Dialog.Root open={active && renameTarget !== null} onOpenChange={(o) => !o && onCloseRename()}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
-            <Dialog.Title className="vl-dialog-title">{t("sf.common.rename")}</Dialog.Title>
-            <input
-              className="text-input"
-              autoFocus
-              value={renameValue}
-              onChange={(e) => onChangeRenameValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && renameValue.trim()) onSubmitRename();
-              }}
-            />
-            {statusMessage && (
-              <div className="error-banner" role="alert">
-                {statusMessage}
-              </div>
-            )}
-            <div className="vl-dialog-footer">
-              <button type="button" className="vl-modal-text-btn" onClick={onCloseRename}>
-                {t("sf.common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="vl-modal-pill-btn is-primary"
-                disabled={!renameValue.trim()}
-                onClick={onSubmitRename}
-              >
-                {t("sf.common.save")}
-              </button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <SpaceDialogs
+        active={active}
+        project={project}
+        currentDir={currentDir}
+        breadcrumbs={breadcrumbs}
+        isInboxTab={isInboxTab}
+        projectDirs={projectDirs}
+        selection={selection}
+        statusMessage={statusMessage}
+        moveTargets={moveTargets}
+        moveDestination={moveDestination}
+        moving={moving}
+        createModal={createModal}
+        createName={createName}
+        renameTarget={renameTarget}
+        renameValue={renameValue}
+        onCloseMoveDialog={onCloseMoveDialog}
+        onChangeMoveDestination={onChangeMoveDestination}
+        onConfirmMove={onConfirmMove}
+        onCloseCreateModal={onCloseCreateModal}
+        onChangeCreateName={onChangeCreateName}
+        onSubmitCreate={onSubmitCreate}
+        onCloseRename={onCloseRename}
+        onChangeRenameValue={onChangeRenameValue}
+        onSubmitRename={onSubmitRename}
+      />
     </div>
   );
 }

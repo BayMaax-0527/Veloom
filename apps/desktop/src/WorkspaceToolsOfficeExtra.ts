@@ -1,10 +1,11 @@
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { mkdir } from "node:fs/promises";
-import { dirname, extname, relative } from "node:path";
+import { dirname, relative } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { generateMindMapJson, type MindMapGenerationInput } from "@veloom/shared/MindmapGenerator.js";
 import { editPptxInPlace, type PptxEditOp } from "@veloom/shared/OfficeInPlaceEditor.js";
 import { createUniqueProjectFile, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { ExtraWorkspaceToolContext } from "./WorkspaceToolsExtra.js";
 
@@ -59,7 +60,8 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
       properties: {
         path: {
           type: "string",
-          description: "Output relative path inside the project (e.g. maps/产品路线图.vmap)",
+          description:
+            "Output relative path inside the project (default under 待整理文件/, e.g. 待整理文件/产品路线图.vmap)",
         },
         title: { type: "string", description: "Root topic title" },
         rootNote: { type: "string", description: "Optional note on the root node" },
@@ -140,10 +142,10 @@ export async function executeOfficeExtraWorkspaceTool(
   if (name === "veloom_generate_mindmap") {
     const rawPath = typeof args.path === "string" ? args.path.trim() : "";
     const title = typeof args.title === "string" ? args.title.trim() : "";
-    if (!rawPath || !title) {
-      return { outputText: "请提供输出路径 path 与中心主题 title", isError: true };
+    if (!title) {
+      return { outputText: "请提供中心主题 title", isError: true };
     }
-    const normalized = extname(rawPath).toLowerCase() === ".vmap" ? rawPath : `${rawPath}.vmap`;
+    const normalized = resolveGeneratedDeliverableRelPath(rawPath, title, "思维导图", ".vmap");
     const rawProt = isProtectedSensitiveFile(normalized, ctx.permissionPolicy?.protectedFilePatterns);
     if (rawProt.protected) {
       return { outputText: `拒绝写入受保护敏感文件（命中规则「${rawProt.matchedRule}」）`, isError: true };

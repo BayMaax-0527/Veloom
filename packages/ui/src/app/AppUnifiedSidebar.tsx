@@ -38,6 +38,9 @@ export interface AppUnifiedSidebarProps {
   onPickProject: () => void;
   onRemoveProject: (id: string) => void;
   onNewSession: () => void;
+  unsentDraftTitle?: string | null;
+  onSelectDraftSession?: () => void;
+  onDiscardDraftSession?: () => void;
   onSelectSession: (id: string) => void;
   onToggleTheme: () => void;
   onOpenUsage: () => void;
@@ -72,6 +75,9 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     onPickProject,
     onRemoveProject,
     onNewSession,
+    unsentDraftTitle,
+    onSelectDraftSession,
+    onDiscardDraftSession,
     onSelectSession,
     onToggleTheme,
     onOpenUsage,
@@ -104,6 +110,9 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onPickProject={onPickProject}
       onRemoveProject={onRemoveProject}
       onNewSession={onNewSession}
+      unsentDraftTitle={unsentDraftTitle}
+      onSelectDraftSession={onSelectDraftSession}
+      onDiscardDraftSession={onDiscardDraftSession}
       onSelectSession={onSelectSession}
       onToggleTheme={onToggleTheme}
       onOpenUsage={onOpenUsage}

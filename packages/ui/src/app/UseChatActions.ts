@@ -142,6 +142,7 @@ export interface UseChatActionsParams {
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
+  clearScopedDraft?: (projectId: string | null, sessionId: string | null) => void;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -359,6 +360,7 @@ export function useChatActions(params: UseChatActionsParams) {
     creatingSession.current = true;
     try {
       if (!(await setNavTab("chat"))) return;
+      if (displayedProjectId.current !== projectId) return;
       const preferredProvider =
         preferences.defaultProviderId &&
         providers.some((p) => p.id === preferences.defaultProviderId && (p.ready || p.credentialsUnavailable))
@@ -372,24 +374,15 @@ export function useChatActions(params: UseChatActionsParams) {
           : currentThoughtLevel;
       const preferredMode = preferences.defaultModesByProvider?.[preferredProvider] ?? null;
       const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
-      const created = await window.veloom.sessions.create(projectId, preferredProvider);
-      if (displayedProjectId.current !== projectId) return;
-      const wasExisting = (sessions ?? []).some((s) => s.id === created.id);
-      let finalSession = created;
-      if (!wasExisting && (preferredModel || preferredThought || preferredMode || defaultLoom)) {
-        const updated = await window.veloom.sessions.updateConfig(created.id, {
-          modelId: preferredModel,
-          thoughtLevel: preferredThought,
-          modeId: preferredMode,
-          loomReferenceEnabled: defaultLoom,
-        });
-        if (displayedProjectId.current !== projectId) return;
-        finalSession = updated.session;
-      }
-      if (navTab === "chat" && activeSessionId && activeSessionId !== finalSession.id) recordVisit();
+      setDraftProviderId?.(preferredProvider);
+      setDraftModelId?.(preferredModel);
+      setDraftThoughtLevel?.(preferredThought);
+      setDraftModeId?.(preferredMode);
+      setDraftLoomRef?.(defaultLoom);
+      if (navTab === "chat" && activeSessionId) recordVisit();
+      setErrorText?.(null);
       setMessageTarget(null);
-      setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
-      setActiveSessionId(finalSession.id);
+      setActiveSessionId(null);
     } finally {
       creatingSession.current = false;
     }
@@ -621,6 +614,9 @@ export function useChatActions(params: UseChatActionsParams) {
       setShowJumpBottom(false);
       changeInput((previous) => (previous === (inline ? quickInput : input) ? "" : previous));
       changeAttachments([]);
+      if (!inline && !activeSessionId && !brief) {
+        params.clearScopedDraft?.(projectId, null);
+      }
       if (inline) {
         setQuickSources([]);
         setQuickShowTranscript(true);

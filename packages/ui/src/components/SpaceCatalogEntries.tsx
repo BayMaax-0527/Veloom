@@ -1,0 +1,357 @@
+import { isSpaceInboxRootDir } from "@veloom/shared/SpaceInbox.js";
+import type React from "react";
+import {
+  AtSign,
+  CheckSquare,
+  FileSpreadsheet,
+  FileText,
+  Film,
+  Folder,
+  GitBranch,
+  Image as ImageIcon,
+  MoreHorizontal,
+  Presentation,
+  Square,
+} from "lucide-react";
+import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
+import type { FileMenuAnchor } from "./FileActionMenu.js";
+import { classifyFileEntry, formatBytes, formatModifiedTime } from "./SpaceViewHelpers.js";
+
+export interface SpaceCatalogEntriesProps {
+  project: ProjectRecord;
+  visibleEntries: FileEntry[];
+  loading: boolean;
+  searchQuery: string;
+  isInboxTab: boolean;
+  viewMode: "list" | "grid";
+  selectionMode: boolean;
+  showSelectionChecks: boolean;
+  isHoverOnlyChecks: boolean;
+  selectedPaths: string[];
+  draggingPaths: string[];
+  listDropTarget: string | null;
+  contextMenuPath: string | null;
+  onToggleSelectPath: (filePath: string) => void;
+  onOpenEntry: (entry: FileEntry) => void;
+  onAttachEntryToChat?: (entry: FileEntry) => void;
+  onSetContextMenu: (menu: { anchor: FileMenuAnchor; entry: FileEntry } | null) => void;
+  onStartDrag: (event: React.DragEvent<HTMLElement>, entry: FileEntry) => void;
+  onEndDrag: () => void;
+  onFolderDragOver: (event: React.DragEvent<HTMLElement>, targetDir: string) => void;
+  onFolderDragLeave: (event: React.DragEvent<HTMLElement>, targetDir: string) => void;
+  onFolderDrop: (event: React.DragEvent<HTMLElement>, targetDir: string) => void;
+}
+
+export function SpaceCatalogEntries({
+  project,
+  visibleEntries,
+  loading,
+  searchQuery,
+  isInboxTab,
+  viewMode,
+  selectionMode,
+  showSelectionChecks,
+  isHoverOnlyChecks,
+  selectedPaths,
+  draggingPaths,
+  listDropTarget,
+  contextMenuPath,
+  onToggleSelectPath,
+  onOpenEntry,
+  onAttachEntryToChat,
+  onSetContextMenu,
+  onStartDrag,
+  onEndDrag,
+  onFolderDragOver,
+  onFolderDragLeave,
+  onFolderDrop,
+}: SpaceCatalogEntriesProps) {
+  const { t } = useT();
+
+  function renderMoreButton(entry: FileEntry, grid = false) {
+    const moreLabel = t("sf.common.itemMoreActions", { name: entry.name });
+    return (
+      <button
+        type="button"
+        className={`icon-btn-sm file-row-more${grid ? " space-grid-more" : ""}`}
+        title={moreLabel}
+        aria-label={moreLabel}
+        aria-haspopup="menu"
+        aria-expanded={contextMenuPath === entry.path}
+        onClick={(event) =>
+          onSetContextMenu(
+            contextMenuPath === entry.path ? null : { entry, anchor: { trigger: event.currentTarget } }
+          )
+        }
+      >
+        <MoreHorizontal size={15} />
+      </button>
+    );
+  }
+
+  function handleContextMenu(event: React.MouseEvent<HTMLElement>, entry: FileEntry) {
+    event.preventDefault();
+    onSetContextMenu({
+      entry,
+      anchor: {
+        trigger: event.currentTarget.querySelector<HTMLElement>(".file-row-more") ?? event.currentTarget,
+        point: { x: event.clientX, y: event.clientY },
+      },
+    });
+  }
+
+  if (loading) {
+    return <div className="space-empty">{t("sf.catalog.loadingFiles")}</div>;
+  }
+
+  if (visibleEntries.length === 0) {
+    return (
+      <div className="space-empty">
+        {searchQuery
+          ? t("sf.catalog.noMatches")
+          : isInboxTab
+            ? t("sf.catalog.emptyInbox")
+            : t("sf.catalog.emptyFolder")}
+      </div>
+    );
+  }
+
+  if (viewMode === "grid") {
+    return (
+      <div className="space-grid">
+        {visibleEntries.map((entry) => {
+          const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
+          const isSelected = selectedPaths.includes(entry.path);
+          const isImg = !entry.isDirectory && isImageMediaExt(entry.ext);
+          const isVid = !entry.isDirectory && isVideoMediaExt(entry.ext);
+          const isInboxRoot = isSpaceInboxRootDir(entry);
+          const isDragging = draggingPaths.includes(entry.path);
+          const isDropTarget = entry.isDirectory && listDropTarget === entry.path;
+
+          return (
+            <div
+              className={`space-grid-card${isSelected ? " selected" : ""}${
+                isDragging ? " is-dragging" : ""
+              }${isDropTarget ? " is-drop-target" : ""}`}
+              key={entry.path}
+              draggable={!isInboxRoot}
+              onDragStart={(event) => onStartDrag(event, entry)}
+              onDragEnd={onEndDrag}
+              onDragOver={entry.isDirectory ? (event) => onFolderDragOver(event, entry.path) : undefined}
+              onDragLeave={entry.isDirectory ? (event) => onFolderDragLeave(event, entry.path) : undefined}
+              onDrop={entry.isDirectory ? (event) => onFolderDrop(event, entry.path) : undefined}
+              onContextMenu={(event) => handleContextMenu(event, entry)}
+            >
+              {showSelectionChecks && !isInboxRoot && (
+                <button
+                  type="button"
+                  className={`space-grid-check${isHoverOnlyChecks ? " space-drag-check" : ""}`}
+                  title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
+                  aria-label={
+                    isSelected
+                      ? t("sf.catalog.deselectItem", { name: entry.name })
+                      : t("sf.catalog.selectItem", { name: entry.name })
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSelectPath(entry.path);
+                  }}
+                >
+                  {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
+                </button>
+              )}
+              <button
+                type="button"
+                className="space-grid-thumb"
+                title={
+                  selectionMode
+                    ? isSelected
+                      ? t("sf.catalog.deselect")
+                      : t("sf.catalog.selectThis")
+                    : entry.relativePath
+                }
+                onClick={(event) => {
+                  if (selectionMode || (!isInboxRoot && (event.metaKey || event.ctrlKey))) {
+                    onToggleSelectPath(entry.path);
+                  } else {
+                    onOpenEntry(entry);
+                  }
+                }}
+              >
+                {isImg ? (
+                  <img src={buildLocalMediaUrl(project.path, entry.path)} alt={entry.name} loading="lazy" />
+                ) : isVid ? (
+                  <div className="space-grid-glyph">
+                    <Film size={24} />
+                    <span>{entry.ext.replace(/^\./, "").toUpperCase()}</span>
+                  </div>
+                ) : (
+                  <div className="space-grid-glyph">
+                    {kind === "folder" ? (
+                      <Folder size={24} />
+                    ) : kind === "mindmap" ? (
+                      <GitBranch size={24} />
+                    ) : kind === "office" ? (
+                      <Presentation size={24} />
+                    ) : kind === "spreadsheet" ? (
+                      <FileSpreadsheet size={24} />
+                    ) : (
+                      <FileText size={24} />
+                    )}
+                    <span>
+                      {kind === "folder" ? t("sf.common.folder") : entry.ext || t("sf.common.file")}
+                    </span>
+                  </div>
+                )}
+              </button>
+              {renderMoreButton(entry, true)}
+              <div className="space-grid-meta">
+                <span className="space-grid-name" title={entry.relativePath}>
+                  {entry.name}
+                </span>
+                <span className="space-grid-sub">
+                  {entry.isDirectory ? t("sf.common.folder") : formatBytes(entry.size) || entry.ext}
+                  {entry.mtimeMs ? ` · ${formatModifiedTime(entry.mtimeMs)}` : ""}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-table">
+      <div className="space-table-columns" role="row">
+        <span>{t("sf.catalog.colName")}</span>
+        <span className="space-col-type">{t("sf.catalog.colType")}</span>
+        <span className="space-col-time">{t("sf.catalog.colUpdated")}</span>
+        <span className="space-col-size">{t("sf.catalog.colSize")}</span>
+        <span className="space-col-actions">{t("sf.catalog.colActions")}</span>
+      </div>
+      {visibleEntries.map((entry) => {
+        const kind = entry.isDirectory ? "folder" : classifyFileEntry(entry);
+        const isSelected = selectedPaths.includes(entry.path);
+        const isInboxRoot = isSpaceInboxRootDir(entry);
+        const isDragging = draggingPaths.includes(entry.path);
+        const isDropTarget = entry.isDirectory && listDropTarget === entry.path;
+
+        return (
+          <div
+            className={`space-row${isSelected ? " selected" : ""}${
+              isDragging ? " is-dragging" : ""
+            }${isDropTarget ? " is-drop-target" : ""}`}
+            key={entry.path}
+            draggable={!isInboxRoot}
+            onDragStart={(event) => onStartDrag(event, entry)}
+            onDragEnd={onEndDrag}
+            onDragOver={entry.isDirectory ? (event) => onFolderDragOver(event, entry.path) : undefined}
+            onDragLeave={entry.isDirectory ? (event) => onFolderDragLeave(event, entry.path) : undefined}
+            onDrop={entry.isDirectory ? (event) => onFolderDrop(event, entry.path) : undefined}
+            onContextMenu={(event) => handleContextMenu(event, entry)}
+          >
+            <div className="space-row-cell-name">
+              {showSelectionChecks && !isInboxRoot && (
+                <button
+                  type="button"
+                  className={`icon-btn-sm${isHoverOnlyChecks ? " space-drag-check" : ""}`}
+                  title={isSelected ? t("sf.catalog.deselect") : t("sf.catalog.selectThis")}
+                  aria-label={
+                    isSelected
+                      ? t("sf.catalog.deselectItem", { name: entry.name })
+                      : t("sf.catalog.selectItem", { name: entry.name })
+                  }
+                  onClick={() => onToggleSelectPath(entry.path)}
+                >
+                  {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
+                </button>
+              )}
+              <button
+                type="button"
+                className="space-row-open"
+                onClick={(event) => {
+                  if (selectionMode || (!isInboxRoot && (event.metaKey || event.ctrlKey))) {
+                    onToggleSelectPath(entry.path);
+                  } else {
+                    onOpenEntry(entry);
+                  }
+                }}
+              >
+                <span className="space-row-icon">
+                  {kind === "folder" ? (
+                    <Folder size={16} />
+                  ) : kind === "mindmap" ? (
+                    <GitBranch size={16} />
+                  ) : kind === "office" ? (
+                    entry.ext === ".pptx" || entry.ext === ".ppt" ? (
+                      <Presentation size={16} />
+                    ) : (
+                      <FileText size={16} />
+                    )
+                  ) : kind === "spreadsheet" ? (
+                    <FileSpreadsheet size={16} />
+                  ) : kind === "media" ? (
+                    isVideoMediaExt(entry.ext) ? (
+                      <Film size={16} />
+                    ) : (
+                      <ImageIcon size={16} />
+                    )
+                  ) : (
+                    <FileText size={16} />
+                  )}
+                </span>
+                <span className="space-row-titles">
+                  <strong className="space-row-name">{entry.name}</strong>
+                  {searchQuery && !isInboxTab && entry.relativePath !== entry.name && (
+                    <small className="space-row-rel">{entry.relativePath}</small>
+                  )}
+                </span>
+              </button>
+            </div>
+            <span className="space-row-type">
+              {kind === "folder"
+                ? t("sf.common.folder")
+                : kind === "mindmap"
+                  ? t("sf.common.mindmap")
+                  : kind === "markdown"
+                    ? "Markdown"
+                    : kind === "office"
+                      ? entry.ext === ".pdf"
+                        ? "PDF"
+                        : entry.ext.startsWith(".ppt")
+                          ? "PPT"
+                          : "Word"
+                      : kind === "spreadsheet"
+                        ? t("sf.common.spreadsheet")
+                        : kind === "media"
+                          ? isVideoMediaExt(entry.ext)
+                            ? t("sf.common.video")
+                            : t("sf.common.image")
+                          : entry.ext || t("sf.common.file")}
+            </span>
+            <span className="space-row-mtime">{formatModifiedTime(entry.mtimeMs) || "—"}</span>
+            <span className="space-row-size">{formatBytes(entry.size) || "—"}</span>
+
+            <div className="space-row-actions">
+              {!entry.isDirectory && onAttachEntryToChat && (
+                <button
+                  type="button"
+                  className="icon-btn-sm"
+                  title={t("sf.catalog.attachToChat")}
+                  aria-label={t("sf.catalog.attachItemToChat", { name: entry.name })}
+                  onClick={() => onAttachEntryToChat(entry)}
+                >
+                  <AtSign size={13} />
+                </button>
+              )}
+              {renderMoreButton(entry)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

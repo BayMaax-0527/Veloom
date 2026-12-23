@@ -7,7 +7,7 @@ import type {
   SessionRecord,
 } from "@veloom/shared";
 import type React from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import {
   type AppNavTab,
@@ -15,6 +15,12 @@ import {
   FALLBACK_PROVIDER_LABELS,
   resolveProviderDisplayLabel,
 } from "./AppTypes.js";
+import {
+  formatDraftPreviewTitle,
+  isPureEmptyDefaultSession,
+  makeChatDraftScopeKey,
+  sessionHasDraft,
+} from "./EmptySessionGuard.js";
 import { movedPrompt } from "./ProjectPathChanges.js";
 import { useAppKeyboardShortcuts } from "./UseAppKeyboardShortcuts.js";
 import { useAppNavigation } from "./UseAppNavigation.js";
@@ -156,6 +162,8 @@ export function useAppState() {
   const {
     access,
     forgetProjectDrafts,
+    hasDraftAttachments,
+    clearDraftAttachments,
     attachments,
     setAttachments,
     suggestion,
@@ -355,6 +363,8 @@ export function useAppState() {
     setMessages,
     hydrateEphemeralGrounding: stream.hydrateEphemeralGrounding,
     setShowJumpBottom: scroll.setShowJumpBottom,
+    streamingSessionIds: stream.streamingSessionIds,
+    hasDraftAttachments,
   });
 
   const route = { session: activeSessionId ?? "draft", provider: currentProviderId, model: visibleModelId };
@@ -374,6 +384,14 @@ export function useAppState() {
     setInput,
     setAttachments,
   });
+
+  const clearScopedDraft = useCallback(
+    (projectId: string | null, sessionId: string | null) => {
+      writeScopedDraft(makeChatDraftScopeKey(projectId, sessionId), "");
+      clearDraftAttachments(projectId, sessionId);
+    },
+    [writeScopedDraft, clearDraftAttachments]
+  );
 
   const actions = useChatActions({
     taskMenu,
@@ -467,7 +485,58 @@ export function useAppState() {
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     forgetProjectDrafts,
+    clearScopedDraft,
   });
+
+  // Clean up any purely empty DB session when the user leaves it without draft or messages.
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const prevOwnerRef = useRef<{ projectId: string | null; sessionId: string | null; navTab: AppNavTab }>({
+    projectId: activeProjectId,
+    sessionId: activeSessionId,
+    navTab,
+  });
+  useEffect(() => {
+    const prev = prevOwnerRef.current;
+    prevOwnerRef.current = { projectId: activeProjectId, sessionId: activeSessionId, navTab };
+    const leftSession =
+      prev.sessionId &&
+      (prev.sessionId !== activeSessionId ||
+        prev.projectId !== activeProjectId ||
+        (prev.navTab === "chat" && navTab !== "chat"));
+    if (!leftSession || !prev.projectId || !prev.sessionId) return;
+    const candidate = sessionsRef.current.find(
+      (s) => s.id === prev.sessionId && s.projectId === prev.projectId
+    );
+    if (!candidate) return;
+    const hasDraft = sessionHasDraft(prev.projectId, prev.sessionId, readScopedDraft, hasDraftAttachments);
+    const isActiveTurn = stream.streamingSessionIds.has(prev.sessionId);
+    if (!isPureEmptyDefaultSession(candidate, { hasDraft, isActiveTurn })) return;
+    setSessions((list) => list.filter((s) => s.id !== prev.sessionId));
+    void window.veloom.sessions.delete(prev.sessionId).catch(() => {});
+  }, [
+    activeProjectId,
+    activeSessionId,
+    navTab,
+    readScopedDraft,
+    hasDraftAttachments,
+    stream.streamingSessionIds,
+  ]);
+
+  const unsentDraftTitle = useMemo<string | null>(() => {
+    if (!activeProjectId) return null;
+    const text =
+      activeSessionId === null ? input : readScopedDraft(makeChatDraftScopeKey(activeProjectId, null));
+    const hasFiles =
+      activeSessionId === null ? attachments.length > 0 : hasDraftAttachments(activeProjectId, null);
+    if (!text.trim() && !hasFiles) return null;
+    return formatDraftPreviewTitle(text);
+  }, [activeProjectId, activeSessionId, input, attachments, readScopedDraft, hasDraftAttachments]);
+
+  const discardUnsentDraft = useCallback(() => {
+    if (!activeProjectId) return;
+    clearScopedDraft(activeProjectId, null);
+  }, [activeProjectId, clearScopedDraft]);
 
   handleAppStateRestoredRef.current = () => {
     void syncAppStateAfterRestore({
@@ -587,6 +656,8 @@ export function useAppState() {
     activeSessionId,
     setActiveSessionId,
     activeSessionRef,
+    unsentDraftTitle,
+    discardUnsentDraft,
     messages,
     setMessages,
     errorText,

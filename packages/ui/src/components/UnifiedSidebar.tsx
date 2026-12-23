@@ -37,6 +37,7 @@ import type { AppNavTab } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { buildSidebarSections } from "./UnifiedSidebarSections.js";
 
 export interface UnifiedSidebarProps {
   navTab: AppNavTab;
@@ -59,6 +60,9 @@ export interface UnifiedSidebarProps {
   onPickProject: () => void;
   onRemoveProject: (projectId: string) => void;
   onNewSession: () => void;
+  unsentDraftTitle?: string | null;
+  onSelectDraftSession?: () => void;
+  onDiscardDraftSession?: () => void;
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, title: string) => Promise<void>;
   onTogglePin: (sessionId: string, pinned: boolean) => Promise<void>;
@@ -75,53 +79,6 @@ export interface UnifiedSidebarProps {
   onToggleTheme: () => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
-}
-
-function buildSections(
-  sessions: SessionRecord[],
-  org: ConversationOrganization,
-  labels: { pinned: string; ungrouped: string }
-) {
-  let rows = sessions.filter((s) =>
-    org.archive === "show" ? true : org.archive === "only" ? s.archived : !s.archived
-  );
-  if (org.order === "updated") {
-    rows = [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  } else {
-    rows = [...rows].sort((a, b) => a.sortOrder - b.sortOrder || b.updatedAt.localeCompare(a.updatedAt));
-  }
-
-  const pinned = rows.filter((s) => s.pinned && !s.archived);
-  const rest = rows.filter((s) => !(s.pinned && !s.archived));
-
-  const sections: Array<{
-    id: string;
-    name: string;
-    isCustomGroup?: boolean;
-    group?: ConversationGroup;
-    rows: SessionRecord[];
-  }> = [];
-  if (pinned.length > 0) sections.push({ id: "pinned", name: labels.pinned, rows: pinned });
-  if (!org.grouped) {
-    sections.push({ id: "all", name: "", rows: rest });
-    return sections;
-  }
-  const groupIds = new Set(org.groups.map((g) => g.id));
-  for (const g of org.groups) {
-    sections.push({
-      id: g.id,
-      name: g.name,
-      isCustomGroup: true,
-      group: g,
-      rows: rest.filter((s) => s.groupId === g.id),
-    });
-  }
-  sections.push({
-    id: "ungrouped",
-    name: org.groups.length > 0 ? labels.ungrouped : "",
-    rows: rest.filter((s) => !s.groupId || !groupIds.has(s.groupId)),
-  });
-  return sections;
 }
 
 export function UnifiedSidebar(props: UnifiedSidebarProps) {
@@ -218,10 +175,16 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
   }, []);
 
   const sections = useMemo(
-    () => buildSections(sessions, organization, { pinned: t("nav.pinned"), ungrouped: t("nav.ungrouped") }),
+    () =>
+      buildSidebarSections(sessions, organization, {
+        pinned: t("nav.pinned"),
+        ungrouped: t("nav.ungrouped"),
+      }),
     [sessions, organization, t]
   );
-  const allEmpty = sections.every((s) => s.rows.length === 0);
+  const showUnsentDraft =
+    props.unsentDraftTitle != null && !searchQuery.trim() && organization.archive !== "only";
+  const allEmpty = !showUnsentDraft && sections.every((s) => s.rows.length === 0);
   const loomiName = getLoomiDisplayName(loomiAppearance);
 
   return (
@@ -546,6 +509,40 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
 
                 {isExpanded && (
                   <div className="vl-project-sessions-tree">
+                    {showUnsentDraft && (
+                      <div
+                        className="vl-session-row"
+                        data-selected={navTab === "chat" && activeSessionId === null ? "true" : undefined}
+                      >
+                        <button
+                          type="button"
+                          className="vl-session-open"
+                          title={props.unsentDraftTitle || t("cc.common.newChat")}
+                          onClick={(e) => {
+                            if (e.detail > 0) e.currentTarget.blur();
+                            (props.onSelectDraftSession ?? props.onNewSession)();
+                          }}
+                        >
+                          <span>{props.unsentDraftTitle || t("cc.common.newChat")}</span>
+                        </button>
+                        {props.onDiscardDraftSession && (
+                          <div className="vl-session-actions">
+                            <button
+                              type="button"
+                              className="vl-icon-button vl-icon-button-xs"
+                              title={t("sidebar.deleteChat")}
+                              aria-label={t("sidebar.deleteChat")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                props.onDiscardDraftSession?.();
+                              }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {sections.map((section) => (
                       <div key={section.id} className="vl-session-section">
                         {section.name && (

@@ -158,6 +158,7 @@ export class VeloomDatabase {
       branchOriginMessageId: r.branch_origin_message_id ? String(r.branch_origin_message_id) : null,
       branchModelLabel: r.branch_model_label ? String(r.branch_model_label) : null,
       sortOrder: Number(r.sort_order ?? 0),
+      ...(r.message_count !== undefined ? { messageCount: Number(r.message_count ?? 0) } : {}),
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     };
@@ -210,8 +211,9 @@ export class VeloomDatabase {
     if (!trimmed) {
       const rows = this.db
         .prepare(
-          `SELECT ${VeloomDatabase.SESSION_COLUMNS}
-           FROM sessions WHERE project_id = ? ORDER BY sort_order ASC, updated_at DESC`
+          `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
+                  (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+           FROM sessions s WHERE s.project_id = ? ORDER BY s.sort_order ASC, s.updated_at DESC`
         )
         .all(projectId) as Array<Record<string, unknown>>;
       return rows.map((r) => this.mapSession(r));
@@ -220,7 +222,8 @@ export class VeloomDatabase {
     const pattern = `%${escapeLikePattern(trimmed)}%`;
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT ${VeloomDatabase.SESSION_COLUMNS_S}
+        `SELECT DISTINCT ${VeloomDatabase.SESSION_COLUMNS_S},
+                         (SELECT COUNT(*) FROM messages m2 WHERE m2.session_id = s.id) AS message_count
          FROM sessions s
          LEFT JOIN messages m ON m.session_id = s.id
          WHERE s.project_id = ? AND (s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')
@@ -233,8 +236,9 @@ export class VeloomDatabase {
   getSession(sessionId: string): SessionRecord | null {
     const r = this.db
       .prepare(
-        `SELECT ${VeloomDatabase.SESSION_COLUMNS}
-         FROM sessions WHERE id = ?`
+        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
+                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+         FROM sessions s WHERE s.id = ?`
       )
       .get(sessionId) as Record<string, unknown> | undefined;
     if (!r) return null;

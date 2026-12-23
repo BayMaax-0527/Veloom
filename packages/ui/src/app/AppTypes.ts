@@ -142,6 +142,7 @@ export const DEFAULT_ORG: ConversationOrganization = {
 
 export const DEFAULT_SPACE_CATEGORY_COUNTS: Record<SpaceCategory, number> = {
   all: 0,
+  inbox: 0,
   markdown: 0,
   mindmap: 0,
   office: 0,

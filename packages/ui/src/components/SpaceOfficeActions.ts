@@ -1,17 +1,12 @@
 import { t as translate } from "@veloom/shared/I18n.js";
 import { useCallback } from "react";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
 import type { BatchOfficeActionKind, FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 
 function stemOf(name: string): string {
   return name.replace(/\.[^.]+$/, "") || translate("cc.common.document");
-}
-
-function parentDirOf(relPath: string): string {
-  const clean = relPath.replace(/\\/g, "/");
-  const idx = clean.lastIndexOf("/");
-  return idx > 0 ? clean.slice(0, idx) : "";
 }
 
 export async function convertMarkdownFileToOffice(
@@ -21,8 +16,7 @@ export async function convertMarkdownFileToOffice(
 ): Promise<{ path: string; relativePath: string }> {
   const { content } = await window.veloom.files.readText(entry.path, project.path);
   const title = stemOf(entry.name);
-  const dir = parentDirOf(entry.relativePath);
-  const targetRel = dir ? `${dir}/${title}.${format}` : `${title}.${format}`;
+  const targetRel = `${SPACE_INBOX_DIR_NAME}/${title}.${format}`;
   const res = await window.veloom.files.generateOffice({
     projectRoot: project.path,
     format,

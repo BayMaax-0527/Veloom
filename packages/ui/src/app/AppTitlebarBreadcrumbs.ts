@@ -1,3 +1,4 @@
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord } from "../../../shared/src/Types.js";
 import { safeCaption } from "../../../shared/src/LibraryAccess.js";
@@ -101,7 +102,11 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
         id: `space-seg-${index}`,
         label: part,
         title: isLast ? spaceLocation.path : joinedPath,
-        onClick: isLast ? undefined : () => onBrowseSpaceBreadcrumb(joinedPath),
+        onClick: isLast
+          ? undefined
+          : joinedPath === SPACE_INBOX_DIR_NAME
+            ? () => onBrowseSpaceBreadcrumb("", "inbox")
+            : () => onBrowseSpaceBreadcrumb(joinedPath),
       });
     });
 

@@ -122,6 +122,8 @@ export interface ProjectRecord {
   lastOpenedAt: string;
 }
 
+export const DEFAULT_NEW_SESSION_TITLE = "新对话";
+
 export interface SessionRecord {
   id: string;
   projectId: string;
@@ -141,6 +143,7 @@ export interface SessionRecord {
   branchOriginMessageId?: string | null;
   branchModelLabel?: string | null;
   sortOrder: number;
+  messageCount?: number;
   createdAt: string;
   updatedAt: string;
 }

@@ -271,6 +271,28 @@ function useScopedDraft<T>(
     setDrafts((prev) => new Map([...prev].filter(([key]) => JSON.parse(key)[0] !== projectId)));
   }, []);
 
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+
+  const hasForScope = useCallback(
+    (targetScope: string) => {
+      const stored = draftsRef.current.get(targetScope);
+      if (!stored) return false;
+      if (stored.ordinary.length > 0) return true;
+      return authorizedSelection(stored.items, access).length > 0;
+    },
+    [access]
+  );
+
+  const clearScope = useCallback((targetScope: string) => {
+    setDrafts((prev) => {
+      if (!prev.has(targetScope)) return prev;
+      const next = new Map(prev);
+      next.delete(targetScope);
+      return next;
+    });
+  }, []);
+
   const update = useCallback(
     (change: SetStateAction<T[]>, suggestion?: string) => {
       const context = active.current;
@@ -340,7 +362,7 @@ function useScopedDraft<T>(
       return new Map(prev).set(scope, { ...selection, suggestion: undefined });
     });
   }, [scope]);
-  return [visible, update, suggestion, dismiss, forget] as const;
+  return [visible, update, suggestion, dismiss, forget, hasForScope, clearScope] as const;
 }
 
 const empty: CoreDocument[] = [];
@@ -364,14 +386,15 @@ export function useMatterDrafts(
     return [...chatContexts(snapshot, library), ...library];
   }, [snapshot, revision]);
   const access = useMatterAccess(documents, revision, snapshot?.options.chatInstances, snapshot?.brief);
-  const [attachments, setAttachments, suggestion, dismiss, forget] = useScopedDraft(
-    scope,
-    documents,
-    attachment,
-    access,
-    projectRoot,
-    onDraftMoved
-  );
+  const [
+    attachments,
+    setAttachments,
+    suggestion,
+    dismiss,
+    forget,
+    hasAttachmentsInScope,
+    clearAttachmentsScope,
+  ] = useScopedDraft(scope, documents, attachment, access, projectRoot, onDraftMoved);
   const [quickAttachments, setQuickAttachments, quickSuggestion, dismissQuick, forgetQuick] = useScopedDraft(
     scope,
     documents,
@@ -386,12 +409,24 @@ export function useMatterDrafts(
     access,
     projectRoot
   );
+  const hasDraftAttachments = useCallback(
+    (targetProjectId: string | null, targetSessionId: string | null) =>
+      hasAttachmentsInScope(JSON.stringify([targetProjectId, targetSessionId])),
+    [hasAttachmentsInScope]
+  );
+  const clearDraftAttachments = useCallback(
+    (targetProjectId: string | null, targetSessionId: string | null) =>
+      clearAttachmentsScope(JSON.stringify([targetProjectId, targetSessionId])),
+    [clearAttachmentsScope]
+  );
   return {
     forgetProjectDrafts(projectId: string) {
       forget(projectId);
       forgetQuick(projectId);
       forgetSources(projectId);
     },
+    hasDraftAttachments,
+    clearDraftAttachments,
     access,
     attachments,
     setAttachments,

@@ -1,4 +1,10 @@
 import { t as translate } from "@veloom/shared/I18n.js";
+import {
+  isDirectChildOfSpaceInbox,
+  isSpaceInboxRelativePath,
+  isSpaceInboxRootDir,
+  resolveSpaceInboxAbsPath,
+} from "@veloom/shared/SpaceInbox.js";
 import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import { spaceSelection } from "./SpaceSelection.js";
@@ -27,10 +33,13 @@ import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
 import {
+  buildSpaceBreadcrumbs,
   classifyFileEntry,
-  naturalCollator,
+  collectProjectDirs,
+  filterAndSortSpaceEntries,
   type CanvasAnchor,
   type SpaceCategory,
+  type SpaceTopTab,
 } from "./SpaceViewHelpers.js";
 
 export { classifyFileEntry, type SpaceCategory } from "./SpaceViewHelpers.js";
@@ -104,19 +113,38 @@ export function SpaceView({
   const { t } = useT();
   const [currentDir, setCurrentDir] = useState<string | null>(project?.path ?? null);
   const [dirEntries, setDirEntries] = useState<FileEntry[]>([]);
+  const [inboxEntries, setInboxEntries] = useState<FileEntry[]>([]);
   const [allProjectFiles, setAllProjectFiles] = useState<FileEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [sortBy, setSortBy] = useState<"name" | "mtime" | "size">("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [userPickedSort, setUserPickedSort] = useState(false);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [showHidden, setShowHidden] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedEntries, setSelectedEntries] = useState<FileEntry[]>([]);
+  const [organizerOpen, setOrganizerOpen] = useState(false);
+  const [organizerRefreshVersion, setOrganizerRefreshVersion] = useState(0);
+  const [localTab, setLocalTab] = useState<SpaceTopTab>(category === "inbox" ? "inbox" : "all");
   const [moveTargets, setMoveTargets] = useState<string[] | null>(null);
   const [moveDestination, setMoveDestination] = useState<string>("");
   const [moving, setMoving] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ anchor: FileMenuAnchor; entry: FileEntry } | null>(null);
+
+  const effectiveTab: SpaceTopTab = onSelectCategory ? (category === "inbox" ? "inbox" : "all") : localTab;
+  const isInboxTab = effectiveTab === "inbox";
+  const handleSelectTopTab = useCallback(
+    (tab: SpaceTopTab) => {
+      if (onSelectCategory) {
+        onSelectCategory(tab);
+      } else {
+        setLocalTab(tab);
+      }
+      setSelectedEntries([]);
+    },
+    [onSelectCategory]
+  );
 
   // Opened file state
   const [openFile, setOpenFile] = useState<FileEntry | null>(null);
@@ -175,6 +203,7 @@ export function SpaceView({
   );
 
   const projectRoot = project?.path ?? null;
+  const inboxDirPath = projectRoot ? resolveSpaceInboxAbsPath(projectRoot) : null;
   const previousProject = useRef(projectRoot);
 
   useEffect(() => {
@@ -193,15 +222,23 @@ export function SpaceView({
     setSelectedEntries([]);
     setMoveTargets(null);
     setSelectionMode(false);
+    setOrganizerOpen(false);
+    setUserPickedSort(false);
   }, [projectRoot]);
+
+  const bumpOrganizerTree = useCallback(() => {
+    setOrganizerRefreshVersion((v) => v + 1);
+  }, []);
 
   const refreshFiles = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     if (!projectRoot) {
       setDirEntries([]);
+      setInboxEntries([]);
       setAllProjectFiles([]);
       onCategoryCountsChange?.({
         all: 0,
+        inbox: 0,
         markdown: 0,
         mindmap: 0,
         office: 0,
@@ -218,11 +255,28 @@ export function SpaceView({
         window.veloom.files.list(targetDir, projectRoot, showHidden),
         window.veloom.files.listProjectFiles(projectRoot, showHidden),
       ]);
+      const inboxAbs = resolveSpaceInboxAbsPath(projectRoot);
+      const hasInbox =
+        isInboxTab ||
+        (targetDir === projectRoot && dirList.some((entry) => isSpaceInboxRootDir(entry))) ||
+        recursiveList.some((entry) => isSpaceInboxRelativePath(entry.relativePath));
+      let nextInboxEntries: FileEntry[] = [];
+      if (hasInbox) {
+        const rawInbox = await window.veloom.files.list(inboxAbs, projectRoot, showHidden).catch(() => []);
+        nextInboxEntries = rawInbox.filter(
+          (entry) =>
+            entry.path.startsWith(`${inboxAbs}/`) ||
+            entry.path.startsWith(`${inboxAbs}\\`) ||
+            isDirectChildOfSpaceInbox(entry.relativePath)
+        );
+      }
       if (sequence !== refreshSequence.current) return;
       setDirEntries(dirList);
+      setInboxEntries(nextInboxEntries);
       setAllProjectFiles(recursiveList);
       const nextCounts: Record<SpaceCategory, number> = {
         all: recursiveList.length,
+        inbox: nextInboxEntries.length,
         markdown: 0,
         mindmap: 0,
         office: 0,
@@ -241,7 +295,7 @@ export function SpaceView({
     } finally {
       if (sequence === refreshSequence.current) setLoading(false);
     }
-  }, [projectRoot, currentDir, showHidden, onCategoryCountsChange]);
+  }, [projectRoot, currentDir, showHidden, isInboxTab, onCategoryCountsChange]);
 
   useEffect(() => {
     void refreshFiles();
@@ -294,7 +348,7 @@ export function SpaceView({
     }
     const target = relativePath ? `${projectRoot.replace(/\/+$/, "")}/${relativePath}` : projectRoot;
     let cancelled = false;
-    void returnToDirectory(category === "all" ? target : undefined).then((ok) => {
+    void returnToDirectory(category === "all" || category === "inbox" ? target : undefined).then((ok) => {
       if (cancelled) return;
       if (ok) {
         previousCategory.current = category;
@@ -317,9 +371,16 @@ export function SpaceView({
     onNavigationCancelled,
   ]);
 
+  const isInsideInboxSubdir = Boolean(
+    isInboxTab &&
+      inboxDirPath &&
+      currentDir &&
+      (currentDir.startsWith(`${inboxDirPath}/`) || currentDir.startsWith(`${inboxDirPath}\\`))
+  );
+
   const locationPath =
     openFile?.relativePath ??
-    (projectRoot && currentDir && category === "all"
+    (projectRoot && currentDir && (!isInboxTab || isInsideInboxSubdir)
       ? currentDir.slice(projectRoot.length).replace(/^\/+/, "")
       : null);
   const locationIsDirectory = !openFile;
@@ -332,53 +393,35 @@ export function SpaceView({
     if (!active) setContextMenu(null);
   }, [active]);
 
-  const projectDirs = useMemo(() => {
-    if (!projectRoot) return [];
-    const set = new Set<string>([projectRoot]);
-    for (const d of dirEntries) {
-      if (d.isDirectory) set.add(d.path);
-    }
-    for (const f of allProjectFiles) {
-      const idx = f.relativePath.lastIndexOf("/");
-      if (idx > 0) {
-        const parts = f.relativePath.slice(0, idx).split("/");
-        let acc = projectRoot.replace(/\/$/, "");
-        for (const p of parts) {
-          acc = `${acc}/${p}`;
-          set.add(acc);
-        }
-      }
-    }
-    return Array.from(set).sort((a, b) => naturalCollator.compare(a, b));
-  }, [projectRoot, dirEntries, allProjectFiles]);
+  const projectDirs = useMemo(
+    () => collectProjectDirs(projectRoot, dirEntries, allProjectFiles),
+    [projectRoot, dirEntries, allProjectFiles]
+  );
 
-  const visibleEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    let base: FileEntry[];
-    if (category === "all" && !q) {
-      base = dirEntries;
-    } else if (category === "all" && q) {
-      base = allProjectFiles.filter(
-        (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
-      );
-    } else {
-      base = allProjectFiles.filter((f) => classifyFileEntry(f) === category);
-      if (q) {
-        base = base.filter(
-          (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
-        );
-      }
-    }
-    const factor = sortDir === "asc" ? 1 : -1;
-    return [...base].sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      if (sortBy === "size") return (a.size - b.size) * factor || naturalCollator.compare(a.name, b.name);
-      if (sortBy === "mtime") {
-        return ((a.mtimeMs ?? 0) - (b.mtimeMs ?? 0)) * factor || naturalCollator.compare(a.name, b.name);
-      }
-      return naturalCollator.compare(a.name, b.name) * factor;
-    });
-  }, [category, searchQuery, dirEntries, allProjectFiles, sortBy, sortDir]);
+  const visibleEntries = useMemo(
+    () =>
+      filterAndSortSpaceEntries({
+        isInboxTab: isInboxTab && !isInsideInboxSubdir,
+        inboxEntries,
+        dirEntries,
+        allProjectFiles,
+        searchQuery,
+        sortBy,
+        sortDir,
+        userPickedSort,
+      }),
+    [
+      isInboxTab,
+      isInsideInboxSubdir,
+      inboxEntries,
+      dirEntries,
+      allProjectFiles,
+      searchQuery,
+      sortBy,
+      sortDir,
+      userPickedSort,
+    ]
+  );
 
   const openEntry = useCallback(
     async (
@@ -388,7 +431,14 @@ export function SpaceView({
       requireOriginal = false
     ) => {
       if (!projectRoot) return false;
-      if (entry.isDirectory) return returnToDirectory(entry.path);
+      if (entry.isDirectory) {
+        if (isSpaceInboxRootDir(entry)) {
+          const left = await returnToDirectory(projectRoot);
+          if (left) handleSelectTopTab("inbox");
+          return left;
+        }
+        return returnToDirectory(entry.path);
+      }
       if (openFile?.path === entry.path && reason === "open") return true;
       if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         const discard = await confirmAction({
@@ -471,7 +521,7 @@ export function SpaceView({
         return false;
       }
     },
-    [projectRoot, openFile, returnToDirectory]
+    [projectRoot, openFile, returnToDirectory, handleSelectTopTab]
   );
 
   useEffect(() => {
@@ -536,9 +586,10 @@ export function SpaceView({
     const normRoot = projectRoot.replace(/\\/g, "/").replace(/\/+$/, "");
     const normChanged = fileChangedSignal.filePath.replace(/\\/g, "/");
     if (normChanged === normRoot || normChanged.startsWith(`${normRoot}/`)) {
+      bumpOrganizerTree();
       void refreshFiles();
     }
-  }, [fileChangedSignal, projectRoot, refreshFiles]);
+  }, [fileChangedSignal, projectRoot, refreshFiles, bumpOrganizerTree]);
 
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
@@ -607,6 +658,7 @@ export function SpaceView({
     setOpenFile((entry) => entry && movedEntry(entry, change));
     setCurrentDir((dir) => dir && movedPath(dir, change));
     setDirEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
+    setInboxEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
     setAllProjectFiles((entries) => entries.map((entry) => movedEntry(entry, change)));
     if (selectedAnchor.current)
       selectedAnchor.current.filePath = movedPath(selectedAnchor.current.filePath, change);
@@ -624,11 +676,14 @@ export function SpaceView({
     handleDuplicate,
     openMoveDialog,
     handleMoveConfirm,
+    handleDirectMove,
     handleBatchDelete,
     handleImport,
   } = createSpaceFileMutations({
     projectRoot,
     currentDir,
+    isInboxTab,
+    inboxDirPath,
     openFile,
     createModal,
     createName,
@@ -639,7 +694,7 @@ export function SpaceView({
     moving,
     selectedPaths: selection.paths,
     hiddenPaths: selection.hidden,
-    knownEntries: [...dirEntries, ...allProjectFiles],
+    knownEntries: [...dirEntries, ...inboxEntries, ...allProjectFiles],
     setCreateModal,
     setCreateName,
     setRenameTarget,
@@ -652,6 +707,8 @@ export function SpaceView({
       setSelectedEntries((prev) => (removed ? prev.filter((entry) => !removed.has(entry.path)) : [])),
     setSelectionMode,
     setStatusMessage,
+    showToast: toast.show,
+    onTreeMutated: bumpOrganizerTree,
     refreshFiles,
     openEntry,
   });
@@ -666,20 +723,7 @@ export function SpaceView({
     );
   }
 
-  const breadcrumbs = useMemo(() => {
-    if (!project || !currentDir) return [];
-    const rel = currentDir.startsWith(project.path)
-      ? currentDir.slice(project.path.length).replace(/^\/+/, "")
-      : "";
-    const parts = rel ? rel.split("/") : [];
-    const items: Array<{ label: string; path: string }> = [{ label: project.name, path: project.path }];
-    let acc = project.path;
-    for (const part of parts) {
-      acc = `${acc.replace(/\/$/, "")}/${part}`;
-      items.push({ label: part, path: acc });
-    }
-    return items;
-  }, [project, currentDir]);
+  const breadcrumbs = useMemo(() => buildSpaceBreadcrumbs(project, currentDir), [project, currentDir]);
 
   const clearSelection = useCallback(() => {
     setSelectionMode(false);
@@ -775,9 +819,9 @@ export function SpaceView({
       <SpaceViewCatalog
         project={project}
         projects={projects}
-        category={category}
-        categoryCounts={categoryCounts}
-        onSelectCategory={onSelectCategory}
+        activeTab={effectiveTab}
+        inboxCount={inboxEntries.length}
+        onSelectTopTab={handleSelectTopTab}
         active={active}
         currentDir={currentDir}
         breadcrumbs={breadcrumbs}
@@ -791,6 +835,8 @@ export function SpaceView({
         showHidden={showHidden}
         selectionMode={selectionMode}
         selection={selection}
+        organizerOpen={organizerOpen}
+        organizerRefreshVersion={organizerRefreshVersion}
         statusMessage={modalError}
         contextMenu={contextMenu}
         moveTargets={moveTargets}
@@ -803,6 +849,7 @@ export function SpaceView({
         onChangeSearchQuery={setSearchQuery}
         onChangeViewMode={setViewMode}
         onChangeSort={(key) => {
+          setUserPickedSort(true);
           if (sortBy === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
           else {
             setSortBy(key);
@@ -814,8 +861,18 @@ export function SpaceView({
           setSelectedEntries([]);
         }}
         onExitSelectionMode={clearSelection}
+        onToggleOrganizer={() => setOrganizerOpen((current) => !current)}
+        onCloseOrganizer={() => setOrganizerOpen(false)}
+        onDirectMove={handleDirectMove}
+        onOrganizerFolderCreated={async () => {
+          bumpOrganizerTree();
+          await refreshFiles();
+        }}
         onToggleShowHidden={() => setShowHidden((current) => !current)}
-        onRefreshFiles={() => void refreshFiles()}
+        onRefreshFiles={() => {
+          bumpOrganizerTree();
+          void refreshFiles();
+        }}
         onSelectProject={onSelectProject}
         onPickProject={onPickProject}
         onNavigateParent={(targetPath) => {

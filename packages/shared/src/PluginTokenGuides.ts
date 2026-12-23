@@ -175,6 +175,14 @@ export function resolveRemoteMcpTokenGuide(rawUrl?: string, homepageUrl?: string
       tokenPlaceholder: "粘贴 Slack OAuth / User Bearer Token",
     };
   }
+  if (host === "mcp.exa.ai" || host.endsWith(".exa.ai")) {
+    return {
+      providerLabel: "Exa",
+      browserTokenUrl: safeHome,
+      browserButtonLabel: safeHome ? "在默认浏览器查看 Exa MCP 文档与密钥" : undefined,
+      tokenPlaceholder: "可选：粘贴 Exa API Key（免费额度免填，填写后自动以 Bearer 鉴权）",
+    };
+  }
   if (host.endsWith(".googleapis.com")) {
     return {
       providerLabel: "Google",

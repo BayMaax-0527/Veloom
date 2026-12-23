@@ -60,6 +60,13 @@
 
   .file-catalog .space-row-actions button {
     color: var(--vl-icon);
+    border-radius: 50%;
+  }
+
+  .file-catalog .space-row-cell-name .icon-btn-sm,
+  .file-catalog .space-grid-check,
+  .file-catalog .space-grid-more {
+    border-radius: 50%;
   }
 
   .file-catalog .space-row-actions button:hover,
@@ -214,5 +221,38 @@
   }
   .rft-row-wrap .rft-search-row {
     padding-inline-end: 32px;
+  }
+
+  .space-row .space-drag-check,
+  .space-grid-card .space-drag-check {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .space-row:hover .space-drag-check,
+  .space-row:focus-within .space-drag-check,
+  .space-row.selected .space-drag-check,
+  .space-grid-card:hover .space-drag-check,
+  .space-grid-card:focus-within .space-drag-check,
+  .space-grid-card.selected .space-drag-check,
+  .space-has-selection .space-drag-check {
+    opacity: 1;
+  }
+
+  .space-row.is-drop-target,
+  .space-grid-card.is-drop-target {
+    background: var(--vl-selected);
+    outline: 1px solid var(--vl-border-strong);
+    outline-offset: -1px;
+  }
+
+  .space-row.is-dragging,
+  .space-grid-card.is-dragging {
+    opacity: 0.45;
+  }
+
+  .vl-capsule-pill.is-drop-target {
+    background: var(--vl-selected);
+    border-color: var(--vl-border-strong);
   }
 }

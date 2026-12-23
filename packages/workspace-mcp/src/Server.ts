@@ -31,6 +31,7 @@ import {
 } from "./OfficeWriteApproval.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import { createUniqueProjectFile, resolveProjectPath } from "../../shared/src/ProjectFiles.js";
+import { resolveGeneratedDeliverableRelPath } from "../../shared/src/SpaceInbox.js";
 import type { CanvasDraftRecord } from "../../shared/src/Types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -356,11 +357,17 @@ if (projectRoot && canOfferOfficeTools()) {
     };
   };
   const writeOfficeFile = async (
-    relPath: string,
+    relPath: string | undefined,
     ext: ".docx" | ".xlsx" | ".pptx" | ".vmap",
-    generate: () => Promise<Buffer>
+    generate: () => Promise<Buffer>,
+    fallbackTitle?: string
   ) => {
-    const normalized = extname(relPath).toLowerCase() === ext ? relPath : `${relPath}${ext}`;
+    const normalized = resolveGeneratedDeliverableRelPath(
+      relPath,
+      fallbackTitle,
+      `deliverable-${Date.now()}`,
+      ext
+    );
     assertNotProtectedMcpTarget(normalized);
     const absPath = await resolveProjectPath(projectRoot, normalized, true);
     assertNotProtectedMcpTarget(absPath);
@@ -384,7 +391,12 @@ if (projectRoot && canOfferOfficeTools()) {
       description:
         "Generate a formatted Word (.docx) document inside the current Veloom workspace from Markdown (including ```veloom-chart blocks) or structured sections (including sections[].chart).",
       inputSchema: {
-        path: z.string().describe("Relative output path inside project (e.g. reports/方案.docx)"),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Relative output path inside project (default under 待整理文件/, e.g. 待整理文件/方案.docx)"
+          ),
         title: z.string().describe("Document title"),
         subtitle: z.string().optional(),
         author: z.string().optional(),
@@ -395,16 +407,20 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const res = await writeOfficeFile(input.path, ".docx", () =>
-        generateDocxBuffer({
-          title: input.title,
-          subtitle: input.subtitle,
-          author: input.author,
-          includeCover: input.includeCover ?? true,
-          includeToc: input.includeToc ?? false,
-          markdown: input.markdown,
-          sections: input.sections,
-        })
+      const res = await writeOfficeFile(
+        input.path,
+        ".docx",
+        () =>
+          generateDocxBuffer({
+            title: input.title,
+            subtitle: input.subtitle,
+            author: input.author,
+            includeCover: input.includeCover ?? true,
+            includeToc: input.includeToc ?? false,
+            markdown: input.markdown,
+            sections: input.sections,
+          }),
+        input.title
       );
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -417,7 +433,12 @@ if (projectRoot && canOfferOfficeTools()) {
       description:
         "Generate a multi-sheet Excel (.xlsx) workbook with styled headers, freeze panes, auto-filters, and live formulas.",
       inputSchema: {
-        path: z.string().describe("Relative output path inside project (e.g. reports/对比表.xlsx)"),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Relative output path inside project (default under 待整理文件/, e.g. 待整理文件/对比表.xlsx)"
+          ),
         title: z.string().optional(),
         creator: z.string().optional(),
         sheets: z
@@ -448,8 +469,11 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const res = await writeOfficeFile(input.path, ".xlsx", () =>
-        generateXlsxBuffer({ title: input.title || input.creator, sheets: input.sheets })
+      const res = await writeOfficeFile(
+        input.path,
+        ".xlsx",
+        () => generateXlsxBuffer({ title: input.title || input.creator, sheets: input.sheets }),
+        input.title || input.sheets[0]?.name
       );
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -462,7 +486,12 @@ if (projectRoot && canOfferOfficeTools()) {
       description:
         "Generate a 16:9 PowerPoint (.pptx) deck with structured layouts, 2x Retina Airy Modern charts (via ```veloom-chart in markdown or slides[].chart), and speaker notes inside the current Veloom workspace.",
       inputSchema: {
-        path: z.string().describe("Relative output path inside project (e.g. slides/汇报.pptx)"),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Relative output path inside project (default under 待整理文件/, e.g. 待整理文件/汇报.pptx)"
+          ),
         title: z.string().describe("Presentation title"),
         subtitle: z.string().optional(),
         author: z.string().optional(),
@@ -474,12 +503,18 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const fallbackTitle = input.title || basename(input.path, extname(input.path));
+      const fallbackTitle =
+        input.title || (input.path ? basename(input.path, extname(input.path)) : "演示文稿");
       const payload =
         Array.isArray(input.slides) && input.slides.length > 0
           ? { title: fallbackTitle, subtitle: input.subtitle, author: input.author, slides: input.slides }
           : markdownToPptxSlides(input.markdown ?? "", fallbackTitle);
-      const res = await writeOfficeFile(input.path, ".pptx", () => generatePptxBuffer(payload));
+      const res = await writeOfficeFile(
+        input.path,
+        ".pptx",
+        () => generatePptxBuffer(payload),
+        fallbackTitle
+      );
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
   );
@@ -591,7 +626,12 @@ if (projectRoot && canOfferOfficeTools()) {
       description:
         "Generate a structured Veloom MindMap (.vmap) inside the current workspace from a root topic, hierarchical branches/nodes, or Markdown bullet outline.",
       inputSchema: {
-        path: z.string().describe("Relative output path inside project (e.g. maps/架构梳理.vmap)"),
+        path: z
+          .string()
+          .optional()
+          .describe(
+            "Relative output path inside project (default under 待整理文件/, e.g. 待整理文件/架构梳理.vmap)"
+          ),
         title: z.string().describe("Root topic title"),
         rootNote: z.string().optional(),
         markdown: z.string().optional().describe("Optional Markdown outline converted into mindmap branches"),
@@ -609,7 +649,12 @@ if (projectRoot && canOfferOfficeTools()) {
     },
     async (input) => {
       const generated = generateMindMapJson(input as MindMapGenerationInput);
-      const res = await writeOfficeFile(input.path, ".vmap", async () => Buffer.from(generated.json, "utf8"));
+      const res = await writeOfficeFile(
+        input.path,
+        ".vmap",
+        async () => Buffer.from(generated.json, "utf8"),
+        input.title
+      );
       return { content: [{ type: "text", text: JSON.stringify({ ...res, format: "vmap" }, null, 2) }] };
     }
   );

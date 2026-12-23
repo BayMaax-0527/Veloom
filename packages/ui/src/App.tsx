@@ -194,6 +194,9 @@ export function App() {
               onPickProject={() => void actions.handlePickProject()}
               onRemoveProject={(id) => void actions.handleRemoveProject(id)}
               onNewSession={() => void actions.handleNewSession()}
+              unsentDraftTitle={app.unsentDraftTitle}
+              onSelectDraftSession={() => void actions.handleNewSession()}
+              onDiscardDraftSession={app.discardUnsentDraft}
               onSelectSession={async (id) => {
                 if (!(await nav.setNavTab("chat"))) return;
                 if (id !== activeSessionId && navTab === "chat") nav.recordVisit();
