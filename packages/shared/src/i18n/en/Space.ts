@@ -163,6 +163,7 @@ export const EN_SPACE = {
   "sf.organizer.loadingTree": "Loading project folders…",
   "sf.organizer.noSubfolders": "No subfolders yet. Click “New Folder” above to create one.",
   "sf.organizer.footerNote": "New folders are created in the project directory",
+  "sf.organizer.selectedCount": "{count} selected",
   "sf.organizer.expandFolder": "Expand “{name}”",
   "sf.organizer.collapseFolder": "Collapse “{name}”",
   "sf.organizer.createdFolder": "Created folder “{name}”",

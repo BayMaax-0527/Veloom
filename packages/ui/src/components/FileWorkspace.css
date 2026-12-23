@@ -60,6 +60,13 @@
 
   .file-catalog .space-row-actions button {
     color: var(--vl-icon);
+    border-radius: 50%;
+  }
+
+  .file-catalog .space-row-cell-name .icon-btn-sm,
+  .file-catalog .space-grid-check,
+  .file-catalog .space-grid-more {
+    border-radius: 50%;
   }
 
   .file-catalog .space-row-actions button:hover,

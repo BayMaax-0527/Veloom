@@ -161,6 +161,7 @@ export const ZH_SPACE = {
   "sf.organizer.loadingTree": "正在读取项目文件夹…",
   "sf.organizer.noSubfolders": "暂无子文件夹，可点击上方「新建文件夹」创建",
   "sf.organizer.footerNote": "新建文件夹均默认创建在项目目录内",
+  "sf.organizer.selectedCount": "已选 {count} 项",
   "sf.organizer.expandFolder": "展开「{name}」",
   "sf.organizer.collapseFolder": "收起「{name}」",
   "sf.organizer.createdFolder": "已新建文件夹「{name}」",

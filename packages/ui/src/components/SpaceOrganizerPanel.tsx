@@ -404,14 +404,11 @@ export function SpaceOrganizerPanel({
     <aside className={styles.organizerDock} aria-label={t("sf.organizer.panelAria")}>
       <div className={styles.panel}>
         <div className={styles.header}>
-          <div className={styles.headerTitles}>
-            <h3 className={styles.title}>{t("sf.organizer.title")}</h3>
-            <p className={styles.subtitle}>{t("sf.organizer.subtitle")}</p>
-          </div>
+          <h3 className={styles.title}>{t("sf.organizer.title")}</h3>
           <div className={styles.headerActions}>
             <button
               type="button"
-              className={styles.headerActionBtn}
+              className="vl-modal-pill-btn"
               title={t("sf.organizer.newRootFolderTitle")}
               onClick={() => openCreator(project.path)}
             >
@@ -420,7 +417,7 @@ export function SpaceOrganizerPanel({
             </button>
             <button
               type="button"
-              className="icon-btn-sm"
+              className={styles.circleIconBtn}
               title={t("sf.organizer.closePanel")}
               aria-label={t("sf.organizer.closePanel")}
               onClick={onClose}
@@ -455,7 +452,7 @@ export function SpaceOrganizerPanel({
               />
               <button
                 type="button"
-                className={styles.creatorSubmit}
+                className="vl-modal-pill-btn is-primary"
                 disabled={submittingFolder || !newFolderName.trim()}
                 onClick={() => void handleCreateSubmit()}
               >
@@ -463,7 +460,7 @@ export function SpaceOrganizerPanel({
               </button>
               <button
                 type="button"
-                className={styles.creatorCancel}
+                className="vl-modal-pill-btn"
                 disabled={submittingFolder}
                 onClick={() => {
                   setCreatingParent(null);
@@ -533,12 +530,12 @@ export function SpaceOrganizerPanel({
         </div>
 
         <div className={styles.footer}>
-          <span className={styles.footerHint}>
-            {selectedCount > 0
-              ? t("sf.catalog.selectedDragHint", { count: selectedCount })
-              : t("sf.organizer.footerNote")}
-          </span>
-          <button type="button" className={styles.footerDoneBtn} onClick={onClose}>
+          {selectedCount > 0 && (
+            <span className={styles.footerCount}>
+              {t("sf.organizer.selectedCount", { count: selectedCount })}
+            </span>
+          )}
+          <button type="button" className="vl-modal-pill-btn" onClick={onClose}>
             {t("sf.organizer.finish")}
           </button>
         </div>
