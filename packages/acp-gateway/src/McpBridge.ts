@@ -13,8 +13,17 @@ import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
 import { distinguishMcpInstances, resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
+export const MCP_CREDENTIALS_UNAVAILABLE_ERROR =
+  "本地凭据无法读取（如刚切换开发版/打包版或系统钥匙串变更），请前往「插件」重新授权或导入凭据";
+
 export function mcpConnectionError(error: unknown) {
   if ((error instanceof StreamableHTTPError || error instanceof SseError) && error.code) {
+    if (error.code === 401) {
+      return "MCP 服务返回 HTTP 401（未授权或凭据已过期，请前往「插件」重新授权或停用该服务）";
+    }
+    if (error.code === 403) {
+      return "MCP 服务返回 HTTP 403（当前凭据缺少访问权限，请检查「插件」授权范围）";
+    }
     return `MCP 服务返回 HTTP ${error.code}`;
   }
   return error instanceof Error ? error.message : String(error);
@@ -244,6 +253,14 @@ export async function testMcpConnection(
   checkHealth?: (client: McpClient, signal: AbortSignal) => Promise<boolean>
 ): Promise<McpTestResult> {
   const started = Date.now();
+  if (srv.credentialsUnavailable) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      tools: [],
+      error: MCP_CREDENTIALS_UNAVAILABLE_ERROR,
+    };
+  }
   const client = new McpClient({ name: "veloom-mcp-tester", version: "0.1.0" });
   let transport: ReturnType<typeof createMcpClientTransport> | undefined;
   try {
@@ -489,6 +506,12 @@ export class ExternalMcpBridge {
 
     const results = await Promise.all(
       enabled.map(async (srv) => {
+        if (srv.credentialsUnavailable) {
+          return {
+            srv,
+            error: MCP_CREDENTIALS_UNAVAILABLE_ERROR,
+          };
+        }
         const client = new McpClient({ name: "veloom-api-mcp-bridge", version: "0.1.0" });
         let transport: ReturnType<typeof createMcpClientTransport> | null = null;
         try {

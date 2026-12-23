@@ -363,6 +363,11 @@ export function decryptSecret(secretCodec: SecretCodec | undefined, value: strin
   }
 }
 
+export function isSecretUnreadable(secretCodec: SecretCodec | undefined, value?: string): boolean {
+  if (!value || !value.startsWith(ENCRYPTED_PREFIX)) return false;
+  return !decryptSecret(secretCodec, value);
+}
+
 export function encryptRecord(
   secretCodec: SecretCodec | undefined,
   rec?: Record<string, string>

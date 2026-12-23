@@ -56,6 +56,7 @@ export interface McpServerConfig {
   hasOAuthClientSecret?: boolean;
   hasAuthToken?: boolean;
   hasOAuthToken?: boolean;
+  credentialsUnavailable?: boolean;
   env?: Record<string, string>;
   enabled: boolean;
   source: "user" | "plugin";

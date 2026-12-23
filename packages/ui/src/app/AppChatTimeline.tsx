@@ -418,7 +418,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         data-severity="warning"
                         style={{ alignSelf: "flex-end", marginTop: 4 }}
                       >
-                        <AlertTriangle size={13} />
+                        <AlertTriangle size={14} aria-hidden="true" />
                         <div className="tl-notice-body">
                           <div className="tl-notice-title">{t("ah.timeline.turnFailedNotice")}</div>
                         </div>

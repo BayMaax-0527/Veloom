@@ -481,6 +481,21 @@ export async function probeHttpMcpAuthState(params: {
 }): Promise<PluginAuthProbeResult> {
   const { pluginKey, target, tested, fetchImpl, authOptional } = params;
   const url = target.url ?? "";
+  if (target.credentialsUnavailable) {
+    const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
+      staticClientId: target.oauthClientId,
+    });
+    return {
+      pluginKey,
+      state: "needs_login",
+      detail:
+        tested.error || "本地凭据无法读取（如刚切换开发版/打包版或系统钥匙串变更），请重新授权或导入凭据。",
+      authUrl: disc.oauth?.authorizationEndpoint ?? disc.staticOAuth?.authorizationEndpoint,
+      canOpenLoginWindow: Boolean(disc.oauth),
+      requiresOAuthClientConfig: Boolean(!disc.oauth && disc.staticOAuth),
+      oauthScopesSupported: disc.oauth?.scopesSupported ?? disc.staticOAuth?.scopesSupported,
+    };
+  }
   const hasCredentials = Boolean(
     target.hasAuthToken ||
       target.hasOAuthToken ||

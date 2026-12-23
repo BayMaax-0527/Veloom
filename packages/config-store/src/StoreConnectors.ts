@@ -10,7 +10,13 @@ import {
   hasSameMailCredentialBinding,
   normalizeMailConnection,
 } from "../../shared/src/OfficeConnectorTypes.js";
-import { decryptSecret, encryptSecret, readJson, type SecretCodec } from "./StoreHelpers.js";
+import {
+  decryptSecret,
+  encryptSecret,
+  isSecretUnreadable,
+  readJson,
+  type SecretCodec,
+} from "./StoreHelpers.js";
 
 interface StoredMailAccount
   extends Omit<
@@ -29,12 +35,26 @@ export interface StoreConnectorsContext {
   serialize: <T>(op: () => Promise<T>) => Promise<T>;
 }
 
-function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
+function toPublicMailAccount(item: StoredMailAccount, secretCodec?: SecretCodec): MailAccountConfig {
   const isXoauth2 = item.authType === "xoauth2";
-  const hasOauthCred = Boolean(item.encryptedOauthAccessToken || item.encryptedOauthRefreshToken);
+  const passwordUnreadable = isSecretUnreadable(secretCodec, item.encryptedPassword);
+  const oauthAccessUnreadable = isSecretUnreadable(secretCodec, item.encryptedOauthAccessToken);
+  const oauthRefreshUnreadable = isSecretUnreadable(secretCodec, item.encryptedOauthRefreshToken);
+  const hasReadablePassword = Boolean(item.encryptedPassword) && !passwordUnreadable;
+  const hasReadableOauthAccess = Boolean(item.encryptedOauthAccessToken) && !oauthAccessUnreadable;
+  const hasReadableOauthRefresh = Boolean(item.encryptedOauthRefreshToken) && !oauthRefreshUnreadable;
+  const hasReadableOauthCred = hasReadableOauthAccess || hasReadableOauthRefresh;
+  const credentialsUnavailable = isXoauth2
+    ? Boolean(
+        oauthAccessUnreadable || oauthRefreshUnreadable || (!hasReadableOauthCred && passwordUnreadable)
+      )
+    : passwordUnreadable;
+  const effectiveNeedsReauth = Boolean(item.oauthNeedsReauth || (isXoauth2 && credentialsUnavailable));
   const hasCred = isXoauth2
-    ? Boolean((hasOauthCred || item.encryptedPassword) && !item.oauthNeedsReauth)
-    : Boolean(item.encryptedPassword);
+    ? Boolean(
+        (hasReadableOauthCred || hasReadablePassword) && !effectiveNeedsReauth && !credentialsUnavailable
+      )
+    : hasReadablePassword;
   return {
     id: item.id,
     name: item.name,
@@ -53,8 +73,9 @@ function toPublicMailAccount(item: StoredMailAccount): MailAccountConfig {
     ...(item.oauthClientId ? { oauthClientId: item.oauthClientId } : {}),
     ...(item.oauthScopes?.length ? { oauthScopes: [...item.oauthScopes] } : {}),
     ...(item.oauthExpiresAt !== undefined ? { oauthExpiresAt: item.oauthExpiresAt } : {}),
-    ...(item.encryptedOauthRefreshToken ? { hasOauthRefreshToken: true } : {}),
-    ...(item.oauthNeedsReauth ? { oauthNeedsReauth: true } : {}),
+    ...(hasReadableOauthRefresh ? { hasOauthRefreshToken: true } : {}),
+    ...(effectiveNeedsReauth ? { oauthNeedsReauth: true } : {}),
+    ...(credentialsUnavailable ? { credentialsUnavailable: true } : {}),
     ...(item.capabilities ? { capabilities: { ...item.capabilities } } : {}),
     hasPassword: hasCred,
     enabled: item.enabled,
@@ -71,7 +92,7 @@ export async function listMailAccountsOp(
   const raw = await readJson<StoredMailAccount[]>(ctx.mailAccountsPath);
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
-    const pub = toPublicMailAccount(item);
+    const pub = toPublicMailAccount(item, ctx.secretCodec);
     if (!includeSecrets) return pub;
     return {
       ...pub,
@@ -175,7 +196,7 @@ export async function upsertMailAccountOp(
     if (existingIdx >= 0) safeList[existingIdx] = record;
     else safeList.push(record);
     await writeStateJson(ctx.mailAccountsPath, safeList);
-    return toPublicMailAccount(record);
+    return toPublicMailAccount(record, ctx.secretCodec);
   });
 }
 
@@ -223,7 +244,7 @@ export async function updateMailOAuthTokensOp(
     if (patch.lastError !== undefined) next.lastError = patch.lastError;
     list[idx] = next;
     await writeStateJson(ctx.mailAccountsPath, list);
-    return toPublicMailAccount(next);
+    return toPublicMailAccount(next, ctx.secretCodec);
   });
 }
 

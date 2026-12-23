@@ -13,7 +13,14 @@ import { apiSessionProfile } from "../packages/acp-gateway/src/ApiClientStream.j
 import { probeHttpMcpAuthState } from "../apps/desktop/src/PluginOAuth.js";
 import { probeLocalMcp } from "../apps/desktop/src/PluginMcpProbe.js";
 import { ConfigStore } from "../packages/config-store/src/Store.js";
-import { ExternalMcpBridge, testMcpConnection } from "../packages/acp-gateway/src/McpBridge.js";
+import {
+  ExternalMcpBridge,
+  MCP_CREDENTIALS_UNAVAILABLE_ERROR,
+  mcpConnectionError,
+  testMcpConnection,
+} from "../packages/acp-gateway/src/McpBridge.js";
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import {
   MarketplaceActionIndex,
   agyModelsConfirmed,
@@ -437,4 +444,121 @@ test("OpenCode Go uses a single opaque session marker, keeping manual headers an
   assert.equal(apiSessionProfile(zenPayg, "chat-one"), zenPayg);
   const other = { ...profile, baseUrl: "https://opencode.ai.example.org/inference/go/openai/v1" };
   assert.equal(apiSessionProfile(other), other);
+});
+
+test("MCP and Mail stores detect undecryptable secrets, short-circuit network calls, and enrich HTTP 401 guidance", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-cred-unavail-")));
+  const codecA = {
+    isAvailable: () => true,
+    encrypt: (plain: string) => `keyA:${Buffer.from(plain, "utf8").toString("base64")}`,
+    decrypt: (cipher: string) => {
+      if (!cipher.startsWith("keyA:")) throw new Error("wrong keychain");
+      return Buffer.from(cipher.slice(5), "base64").toString("utf8");
+    },
+  };
+  const codecB = {
+    isAvailable: () => true,
+    encrypt: (plain: string) => `keyB:${Buffer.from(plain, "utf8").toString("base64")}`,
+    decrypt: (cipher: string) => {
+      if (!cipher.startsWith("keyB:")) throw new Error("wrong keychain");
+      return Buffer.from(cipher.slice(5), "base64").toString("utf8");
+    },
+  };
+  try {
+    const storeA = new ConfigStore(dir, dir, codecA);
+    await storeA.upsertMcpServer({
+      id: "mcp-gh",
+      name: "GitHub",
+      transport: "http",
+      url: "https://api.githubcopilot.com/mcp/",
+      headers: { Authorization: "Bearer ghp_secret_token" },
+      enabled: true,
+    });
+    await storeA.upsertMailAccount({
+      name: "Work Mail",
+      preset: "custom",
+      email: "user@example.com",
+      imapHost: "imap.example.com",
+      imapPort: 993,
+      imapTls: true,
+      smtpHost: "smtp.example.com",
+      smtpPort: 465,
+      smtpTls: true,
+      username: "user@example.com",
+      password: "mail-app-password",
+      enabled: true,
+    });
+    await storeA.upsertMailAccount({
+      name: "OAuth Mail",
+      preset: "gmail",
+      email: "oauth@example.com",
+      imapHost: "imap.gmail.com",
+      imapPort: 993,
+      imapTls: true,
+      smtpHost: "smtp.gmail.com",
+      smtpPort: 465,
+      smtpTls: true,
+      username: "oauth@example.com",
+      authType: "xoauth2",
+      oauthProvider: "google",
+      oauthAccessToken: "ya29.access",
+      oauthRefreshToken: "1//refresh",
+      enabled: true,
+    });
+
+    // Under original keychain, both MCP and Mail credentials read cleanly
+    const okMcp = (await storeA.listMcpServers()).find((s) => s.id === "mcp-gh")!;
+    assert.equal(okMcp.hasAuthToken, true);
+    assert.equal(okMcp.credentialsUnavailable, undefined);
+    const okMails = await storeA.listMailAccounts();
+    assert.equal(
+      okMails.every((m) => m.hasPassword && !m.credentialsUnavailable),
+      true
+    );
+
+    // Simulate switching from dev Electron Safe Storage to packaged Veloom Safe Storage
+    const storeB = new ConfigStore(dir, dir, codecB);
+    const publicMcp = (await storeB.listMcpServers()).find((s) => s.id === "mcp-gh")!;
+    assert.equal(publicMcp.credentialsUnavailable, true);
+    assert.equal(publicMcp.hasAuthToken, false);
+
+    const connMcp = (await storeB.listMcpServersWithAuth()).find((s) => s.id === "mcp-gh")!;
+    assert.equal(connMcp.credentialsUnavailable, true);
+    assert.equal(connMcp.hasAuthToken, false);
+    assert.equal(connMcp.headers?.Authorization, undefined);
+
+    // Bridge and tester must short-circuit with clear guidance without firing doomed HTTP requests
+    let fetchCalls = 0;
+    const spyFetch: typeof fetch = async () => {
+      fetchCalls += 1;
+      throw new Error("should not call network when credentialsUnavailable");
+    };
+    const tested = await testMcpConnection(connMcp, spyFetch);
+    assert.equal(tested.ok, false);
+    assert.equal(tested.error, MCP_CREDENTIALS_UNAVAILABLE_ERROR);
+    assert.equal(fetchCalls, 0);
+
+    const bridge = new ExternalMcpBridge(spyFetch);
+    const connected = await bridge.connectServers([connMcp], 5_000);
+    assert.equal(connected.tools.length, 0);
+    assert.equal(connected.warnings.length, 1);
+    assert.match(connected.warnings[0]!, /本地凭据无法读取/);
+    assert.equal(fetchCalls, 0);
+
+    // Genuine HTTP 401/403 errors include actionable Chinese re-auth guidance
+    assert.match(mcpConnectionError(new StreamableHTTPError(401, "Unauthorized")), /HTTP 401.*重新授权/);
+    assert.match(mcpConnectionError(new StreamableHTTPError(403, "Forbidden")), /HTTP 403.*访问权限/);
+
+    // Mail accounts under mismatched keychain also report credentialsUnavailable cleanly
+    const brokenMails = await storeB.listMailAccounts();
+    const pwdMail = brokenMails.find((m) => m.name === "Work Mail")!;
+    assert.equal(pwdMail.credentialsUnavailable, true);
+    assert.equal(pwdMail.hasPassword, false);
+    const oauthMail = brokenMails.find((m) => m.name === "OAuth Mail")!;
+    assert.equal(oauthMail.credentialsUnavailable, true);
+    assert.equal(oauthMail.hasPassword, false);
+    assert.equal(oauthMail.oauthNeedsReauth, true);
+  } finally {
+    await moveToSystemTrash(dir).catch(() => {});
+  }
 });

@@ -23,6 +23,7 @@ import {
   encryptRecord,
   encryptSecret,
   httpEndpoint,
+  isSecretUnreadable,
   maskRecord,
   mergeMcpSecrets,
   mergeSingleSecret,
@@ -342,6 +343,8 @@ export async function readRegisteredMcpServersOp(
   ]);
   let migrateConfig = false;
   let migrateTokens = false;
+  const unreadableById = new Map<string, boolean>();
+  const readableStaticAuthById = new Map<string, boolean>();
   const servers: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
     if (
       [
@@ -354,25 +357,54 @@ export async function readRegisteredMcpServersOp(
     }
     const defaults = cfg.transport !== "http" ? installedDefaults(id, cfg.command, cfg.args) : undefined;
     const reveal = mode === "connection" || selected(id, "user");
+    const skipUnseal = mode === "read" && !selected(id, "user");
     const oauthClientId = cfg.oauthClientId?.trim() || undefined;
     const oauthScopes = cfg.oauthScopes?.trim() || undefined;
     const oauthCallbackPort = normalizeOAuthCallbackPort(cfg.oauthCallbackPort);
     const hasOAuthClientSecret = Boolean(cfg.oauthClientSecret);
+    if (!skipUnseal) {
+      const unreadableHeaders = Object.entries(cfg.headers ?? {}).some(([, v]) =>
+        isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
+      );
+      const unreadableEnv = Object.entries(cfg.env ?? {}).some(([, v]) =>
+        isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
+      );
+      const unreadableClientSecret = isSecretUnreadable(ctx.secretCodec, cfg.oauthClientSecret);
+      if (unreadableHeaders || unreadableEnv || unreadableClientSecret) {
+        unreadableById.set(id, true);
+      }
+      const hasReadableStaticAuth = Object.entries(cfg.headers ?? {}).some(
+        ([k, v]) =>
+          k.toLowerCase() === "authorization" &&
+          Boolean(decryptSecret(ctx.secretCodec, String(v ?? "")).trim())
+      );
+      readableStaticAuthById.set(id, hasReadableStaticAuth);
+    }
     const oauthClientSecret = cfg.oauthClientSecret
       ? reveal
         ? decryptSecret(ctx.secretCodec, cfg.oauthClientSecret) || undefined
         : MASKED_SECRET
       : undefined;
+    const decryptedHeaders =
+      reveal || mode === "marketplace"
+        ? (() => {
+            const raw = decryptRecord(ctx.secretCodec, cfg.headers);
+            if (!raw) return undefined;
+            const filtered = Object.fromEntries(
+              Object.entries(raw).filter(
+                ([k, v]) => !(isSecretUnreadable(ctx.secretCodec, String(cfg.headers?.[k] ?? "")) && !v)
+              )
+            );
+            return Object.keys(filtered).length ? filtered : undefined;
+          })()
+        : maskRecord(cfg.headers);
     return {
       ...cfg,
       id,
       name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
       transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
       args: defaults?.args ?? cfg.args ?? [],
-      headers:
-        reveal || mode === "marketplace"
-          ? decryptRecord(ctx.secretCodec, cfg.headers)
-          : maskRecord(cfg.headers),
+      headers: decryptedHeaders,
       ...(oauthClientId ? { oauthClientId } : {}),
       ...(oauthClientSecret ? { oauthClientSecret } : {}),
       ...(oauthScopes ? { oauthScopes } : {}),
@@ -416,6 +448,25 @@ export async function readRegisteredMcpServersOp(
         ),
       };
     }
+    const staticCredUnavailable = server.source === "user" && unreadableById.get(id) === true;
+    const hasReadableStaticAuth =
+      server.source === "user"
+        ? readableStaticAuthById.get(id) === true
+        : Boolean(
+            Object.entries(server.headers ?? {}).some(
+              ([name, v]) => name.toLowerCase() === "authorization" && Boolean(v)
+            )
+          );
+    const unreadableOAuthEntry = Boolean(
+      url &&
+        entry &&
+        (typeof entry === "string"
+          ? isSecretUnreadable(ctx.secretCodec, entry)
+          : entry.url === url &&
+            (isSecretUnreadable(ctx.secretCodec, entry.secret) ||
+              isSecretUnreadable(ctx.secretCodec, entry.legacyToken)))
+    );
+    const credentialsUnavailable = staticCredUnavailable || unreadableOAuthEntry;
     if (url && typeof entry === "string") {
       tokens[id] = entry = { url, generation: randomUUID(), legacyToken: entry };
       migrateTokens = true;
@@ -477,16 +528,10 @@ export async function readRegisteredMcpServersOp(
       headers,
       env: mode === "marketplace" ? maskRecord(server.env) : server.env,
       ...(readAuth ? { readAuth } : {}),
+      ...(credentialsUnavailable ? { credentialsUnavailable: true } : {}),
       hasOAuthToken,
       hasAuthToken:
-        scoped && hasOAuthToken
-          ? !!(readAuth && accessToken)
-          : Boolean(
-              accessToken ||
-                Object.entries(server.headers ?? {}).some(
-                  ([key, value]) => key.toLowerCase() === "authorization" && value
-                )
-            ),
+        scoped && hasOAuthToken ? !!(readAuth && accessToken) : Boolean(accessToken || hasReadableStaticAuth),
     };
   });
   if (migrateConfig && keychainActive) await writeMcpFile(ctx.mcpFilePath, ctx.secretCodec, file);

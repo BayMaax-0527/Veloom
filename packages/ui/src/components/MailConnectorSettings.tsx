@@ -45,10 +45,17 @@ const EMPTY_MAIL_FORM: MailAccountUpsertInput = {
 export function mailAccountStatus(
   account: Pick<
     MailAccountConfig,
-    "hasPassword" | "enabled" | "lastError" | "authType" | "oauthNeedsReauth" | "capabilities"
+    | "hasPassword"
+    | "enabled"
+    | "lastError"
+    | "authType"
+    | "oauthNeedsReauth"
+    | "credentialsUnavailable"
+    | "capabilities"
   >
 ): string {
   if (!account.enabled) return translate("common.disabled");
+  if (account.credentialsUnavailable) return translate("pc.mail.statusCredentialsUnavailable");
   if (account.authType === "xoauth2") {
     if (account.oauthNeedsReauth || !account.hasPassword)
       return translate("connector.mail.oauthNeedsReauthBadge");

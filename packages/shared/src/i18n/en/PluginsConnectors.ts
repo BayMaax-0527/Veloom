@@ -312,6 +312,8 @@ export const EN_PLUGINS_CONNECTORS = {
   "pc.mcpAuth.reloginBrowser": "Sign in again",
   "pc.mcpAuth.ghCliImporting": "Authorizing via browser / GitHub CLI…",
   "pc.mcpAuth.ghCliImport": "Authorize in browser via GitHub CLI",
+  "pc.mcpAuth.credentialsUnavailableHint":
+    "Saved local credentials could not be decrypted (for example after switching between dev and packaged builds or a keychain change). Re-authorize or paste a new token.",
   "pc.mcpAuth.bearerLabel": "Access Token (Bearer Token, stored encrypted)",
   "pc.mcpAuth.bearerLabelSaved": "Access Token (Bearer Token, stored encrypted · Saved)",
   "pc.mcpAuth.bearerSavedPlaceholder": "Encrypted token saved (leave blank to keep, or paste a new one)",
@@ -414,6 +416,7 @@ export const EN_PLUGINS_CONNECTORS = {
 
   // MailConnectorSettings
   "pc.mail.statusCheckConnection": "Check connection",
+  "pc.mail.statusCredentialsUnavailable": "Credentials unavailable — re-auth needed",
   "pc.mail.statusNeedPassword": "Password or app code required",
   "pc.mail.statusCheckCredentials": "Check credentials",
   "pc.mail.statusEnabled": "Enabled",

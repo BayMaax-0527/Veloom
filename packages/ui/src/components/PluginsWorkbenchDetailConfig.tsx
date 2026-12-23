@@ -356,6 +356,7 @@ export function PluginsWorkbenchDetailConfig({
             />
           ) : (
             <PluginsStdioMcpAuthFields
+              credentialsUnavailable={entry.mcpServer.credentialsUnavailable}
               structuredKeys={structuredEnvKeys}
               structuredValues={structuredEnvValues}
               onChangeStructuredKey={(key, val) =>

@@ -230,15 +230,19 @@ export function buildInstalledPluginEntries(params: {
     const probe = authProbes[key] ?? (matchedMeta ? authProbes[matchedMeta.id] : undefined);
     const defaultAuthState: PluginAuthState = !srv.enabled
       ? "disabled"
-      : (probe?.state ??
-        (srv.transport === "http" &&
-        matchedMeta?.installSpec.kind === "mcp_http" &&
-        matchedMeta.installSpec.authRequired &&
-        !srv.hasAuthToken
+      : srv.credentialsUnavailable
+        ? srv.transport === "http"
           ? "needs_login"
-          : srv.transport === "stdio" && srv.env && Object.values(srv.env).some((v) => !v)
-            ? "needs_config"
-            : "checking"));
+          : "needs_config"
+        : (probe?.state ??
+          (srv.transport === "http" &&
+          matchedMeta?.installSpec.kind === "mcp_http" &&
+          matchedMeta.installSpec.authRequired &&
+          !srv.hasAuthToken
+            ? "needs_login"
+            : srv.transport === "stdio" && srv.env && Object.values(srv.env).some((v) => !v)
+              ? "needs_config"
+              : "checking"));
 
     entries.push({
       key,
@@ -263,7 +267,9 @@ export function buildInstalledPluginEntries(params: {
       ],
       enabled: srv.enabled,
       authState: defaultAuthState,
-      authHint: probe?.detail,
+      authHint:
+        probe?.detail ??
+        (srv.credentialsUnavailable ? t("pc.mcpAuth.credentialsUnavailableHint") : undefined),
       brandColor: matchedMeta?.brandColor,
       logoUrl: matchedMeta?.logoUrl,
       logoFallbacks: matchedMeta?.logoFallbacks,

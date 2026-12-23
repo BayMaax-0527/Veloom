@@ -297,6 +297,8 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.mcpAuth.reloginBrowser": "重新在浏览器登录",
   "pc.mcpAuth.ghCliImporting": "正在通过浏览器 / GitHub CLI 授权…",
   "pc.mcpAuth.ghCliImport": "一键通过 GitHub CLI 拉起浏览器授权",
+  "pc.mcpAuth.credentialsUnavailableHint":
+    "当前本机凭据无法解密读取（例如刚切换开发版/打包版或系统钥匙串变更），请重新授权或重新填入令牌。",
   "pc.mcpAuth.bearerLabel": "访问令牌（Bearer Token，加密存储）",
   "pc.mcpAuth.bearerLabelSaved": "访问令牌（Bearer Token，加密存储 · 已保存令牌）",
   "pc.mcpAuth.bearerSavedPlaceholder": "已保存加密令牌（留空保持不变，粘贴新令牌可覆盖）",
@@ -394,6 +396,7 @@ export const ZH_PLUGINS_CONNECTORS = {
 
   // MailConnectorSettings
   "pc.mail.statusCheckConnection": "需检查连接",
+  "pc.mail.statusCredentialsUnavailable": "凭据不可用，需重新授权",
   "pc.mail.statusNeedPassword": "需补充密码或授权码",
   "pc.mail.statusCheckCredentials": "需检查凭据",
   "pc.mail.statusEnabled": "账号已启用",

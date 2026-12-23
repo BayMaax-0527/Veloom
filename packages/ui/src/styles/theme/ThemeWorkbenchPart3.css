@@ -73,37 +73,68 @@
 
 /* Notice & Compaction */
 .tl-notice {
+  --vl-corner-shape: round;
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-subtle);
-  border: var(--vl-border-width) solid var(--vl-border-l3);
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--vl-radius-md);
+  corner-shape: round;
+  background: var(--vl-loomi-blue-soft);
+  border: var(--vl-border-width) solid var(--vl-loomi-blue-border);
   font-size: var(--vl-text-sm);
-  color: var(--vl-ink-2);
+  line-height: 1.45;
+  color: var(--vl-ink);
+}
+
+.tl-notice > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--vl-loomi-blue-ink);
+}
+
+.tl-notice[data-severity="warning"] {
+  background: var(--vl-warn-soft);
+  border-color: var(--vl-warn-border);
+}
+
+.tl-notice[data-severity="warning"] > svg,
+.tl-notice[data-severity="warning"] .tl-notice-title {
+  color: var(--vl-warning-ink);
 }
 
 .tl-notice[data-severity="error"] {
   background: var(--vl-danger-soft);
-  border-color: var(--vl-danger-soft);
+  border-color: var(--vl-danger-border);
+}
+
+.tl-notice[data-severity="error"] > svg,
+.tl-notice[data-severity="error"] .tl-notice-title {
   color: var(--vl-danger);
 }
 
 .tl-notice-body {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
 .tl-notice-title {
-  font-weight: 500;
-  color: inherit;
+  font-size: var(--vl-text-xs);
+  font-weight: var(--vl-weight-medium);
+  line-height: 1.45;
+  color: var(--vl-loomi-blue-ink);
 }
 
 .tl-notice-desc {
   font-size: var(--vl-text-xs);
-  opacity: 0.85;
+  line-height: 1.5;
+  color: var(--vl-ink-2);
+  overflow-wrap: anywhere;
 }
 
 .tl-compaction {

@@ -7,7 +7,7 @@ import {
   type McpServerConfig,
   type PluginAuthProbeResult,
 } from "@veloom/shared";
-import { Copy, ExternalLink, KeyRound, Loader2, LogIn } from "lucide-react";
+import { AlertTriangle, Copy, ExternalLink, KeyRound, Loader2, LogIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 
@@ -85,6 +85,14 @@ export function PluginsHttpMcpAuthFields({
 
   return (
     <>
+      {server.credentialsUnavailable && (
+        <div className="tl-notice" data-severity="warning" role="alert">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <div className="tl-notice-body">
+            <div className="tl-notice-desc">{t("pc.mcpAuth.credentialsUnavailableHint")}</div>
+          </div>
+        </div>
+      )}
       {supportsDirectDcrOAuth && onOpenBrowserLogin && (
         <div className="vl-detail-browser-auth-callout">
           <div className="vl-detail-browser-auth-copy">
@@ -255,6 +263,7 @@ export function PluginsHttpMcpAuthFields({
 }
 
 export interface PluginsStdioMcpAuthFieldsProps {
+  credentialsUnavailable?: boolean;
   structuredKeys: readonly string[];
   structuredValues: Readonly<Record<string, string>>;
   onChangeStructuredKey: (key: string, value: string) => void;
@@ -269,6 +278,7 @@ export interface PluginsStdioMcpAuthFieldsProps {
 }
 
 export function PluginsStdioMcpAuthFields({
+  credentialsUnavailable,
   structuredKeys,
   structuredValues,
   onChangeStructuredKey,
@@ -282,9 +292,18 @@ export function PluginsStdioMcpAuthFields({
   onOpenExternalUrl,
 }: PluginsStdioMcpAuthFieldsProps) {
   const { t } = useT();
+  const credNotice = credentialsUnavailable ? (
+    <div className="tl-notice" data-severity="warning" role="alert">
+      <AlertTriangle size={14} aria-hidden="true" />
+      <div className="tl-notice-body">
+        <div className="tl-notice-desc">{t("pc.mcpAuth.credentialsUnavailableHint")}</div>
+      </div>
+    </div>
+  ) : null;
   if (structuredKeys.length === 0) {
     return (
       <>
+        {credNotice}
         <label className="vl-field">
           <span>{t("pc.mcpAuth.commandLabel")}</span>
           <input
@@ -322,6 +341,7 @@ export function PluginsStdioMcpAuthFields({
 
   return (
     <>
+      {credNotice}
       <div className="vl-detail-browser-auth-box">
         {firstGuideWithUrl?.browserUrl && firstGuideWithUrl.browserLabel && (
           <div className="vl-detail-config-row">

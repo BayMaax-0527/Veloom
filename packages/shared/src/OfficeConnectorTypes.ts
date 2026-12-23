@@ -42,6 +42,7 @@ export interface MailAccountConfig {
   oauthExpiresAt?: string | null;
   hasOauthRefreshToken?: boolean;
   oauthNeedsReauth?: boolean;
+  credentialsUnavailable?: boolean;
   capabilities?: MailAccountCapabilities;
   hasPassword: boolean;
   enabled: boolean;

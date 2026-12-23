@@ -300,7 +300,7 @@ export function MessageTimeline({
       const isWarn = block.severity === "warning" || block.severity === "error";
       return (
         <div className="tl-notice" data-severity={block.severity} key={block.id}>
-          {isWarn ? <AlertTriangle size={13} /> : <Info size={13} />}
+          {isWarn ? <AlertTriangle size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />}
           <div className="tl-notice-body">
             <div className="tl-notice-title">{block.title}</div>
             {block.description && <div className="tl-notice-desc">{block.description}</div>}

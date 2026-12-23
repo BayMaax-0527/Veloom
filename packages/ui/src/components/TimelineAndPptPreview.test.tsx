@@ -4,6 +4,7 @@ import type { MessageRecord, OfficePreviewData, TimelineBlock } from "../../../s
 import { formatFileLinkCategoryBadge } from "@veloom/shared/AttachmentTypes.js";
 import { useChatScroll } from "../app/UseChatScroll.js";
 import { MarkdownView } from "./MarkdownView.js";
+import { mailAccountStatus } from "./MailConnectorSettings.js";
 import { MessageTimeline } from "./MessageTimeline.js";
 import { ThoughtBlockView, formatMessageCompactTimestamp } from "./MessageTimelineItems.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
@@ -485,5 +486,37 @@ describe("MarkdownView grouped file-link category badges", () => {
       { text: "图片", tone: "teal" },
       { text: "思维导图", tone: "purple" },
     ]);
+  });
+
+  it("reports credentialsUnavailable distinctly for mail accounts and renders semantic timeline notices", () => {
+    expect(
+      mailAccountStatus({
+        enabled: true,
+        hasPassword: false,
+        credentialsUnavailable: true,
+        authType: "password",
+      })
+    ).toBe("凭据不可用，需重新授权");
+
+    const { container } = render(
+      <MessageTimeline
+        blocks={[
+          {
+            id: "n1",
+            type: "notice",
+            severity: "warning",
+            title: "部分外部 MCP 服务未连接",
+            description: "MCP「GitHub」本地凭据无法读取",
+          },
+        ]}
+        providerLabel="OpenCode Go"
+        isStreaming={false}
+        isLatest
+      />
+    );
+    const notice = container.querySelector('.tl-notice[data-severity="warning"]');
+    expect(notice).toBeTruthy();
+    expect(notice?.textContent).toContain("部分外部 MCP 服务未连接");
+    expect(notice?.textContent).toContain("本地凭据无法读取");
   });
 });
