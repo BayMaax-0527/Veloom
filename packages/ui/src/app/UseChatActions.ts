@@ -142,7 +142,6 @@ export interface UseChatActionsParams {
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
-  clearScopedDraft?: (projectId: string | null, sessionId: string | null) => void;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -614,9 +613,6 @@ export function useChatActions(params: UseChatActionsParams) {
       setShowJumpBottom(false);
       changeInput((previous) => (previous === (inline ? quickInput : input) ? "" : previous));
       changeAttachments([]);
-      if (!inline && !activeSessionId && !brief) {
-        params.clearScopedDraft?.(projectId, null);
-      }
       if (inline) {
         setQuickSources([]);
         setQuickShowTranscript(true);

@@ -202,6 +202,7 @@
   .control input[type="range"]::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: linear-gradient(
       to right,
       var(--vl-accent) 0%,

@@ -53,6 +53,7 @@
     align-items: center;
     padding: 0 var(--vl-space-1-5);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: var(--vl-warn-soft);
     color: var(--vl-warning-ink);
     font-size: var(--vl-text-xs);
@@ -89,6 +90,7 @@
     height: var(--vl-control-xs);
     padding: 0;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
   }
 
   .toggleBtn:hover,

@@ -61,6 +61,7 @@
     background: var(--vl-subtle);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     white-space: nowrap;
   }
 
@@ -187,6 +188,7 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
+    corner-shape: round;
     background-color: var(--vl-chart-swatch);
     flex-shrink: 0;
   }

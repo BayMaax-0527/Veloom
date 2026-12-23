@@ -43,6 +43,7 @@
   .lb-fresh {
     background: var(--vl-accent);
     border-radius: 50%;
+    corner-shape: round;
     width: 6px;
     height: 6px;
     flex: none;
@@ -109,6 +110,7 @@
     width: 24px;
     height: 24px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-subtle);
     flex: none;
     text-align: center;

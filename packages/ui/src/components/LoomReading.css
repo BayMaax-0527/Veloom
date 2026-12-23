@@ -248,6 +248,7 @@
     left: -3px;
     background: var(--vl-icon);
     border-radius: 50%;
+    corner-shape: round;
     width: 7px;
     height: 7px;
   }

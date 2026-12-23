@@ -50,6 +50,7 @@
   width: 3px;
   height: 32px;
   border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   background: color-mix(in srgb, var(--vl-accent) 52%, transparent);
   opacity: 0;
   transform: translate(-50%, -50%) scaleY(0.75);

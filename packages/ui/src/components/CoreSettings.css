@@ -194,6 +194,7 @@
     height: 7px;
     width: 7px;
     border-radius: 50%;
+    corner-shape: round;
     background: var(--vl-muted);
   }
   .lc-config .lc-automation-state i[data-active="true"] {

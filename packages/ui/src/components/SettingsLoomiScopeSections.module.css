@@ -7,6 +7,7 @@
     height: 20px;
     padding: 0 8px;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
     background: var(--vl-subtle);
@@ -191,6 +192,7 @@
     padding: 0 10px;
     border: var(--vl-border-width) solid transparent;
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     background: transparent;
     color: var(--vl-ink-2);
     font: inherit;

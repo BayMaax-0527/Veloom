@@ -600,7 +600,7 @@ export function LoomiComposer({
             </button>
           </div>
         )}
-        {chat && !submittingChat && (draft.legacy || model.hint || agent.product) && (
+        {chat && !submittingChat && (draft.legacy || agent.product) && (
           <div className={styles.context}>
             {draft.legacy && <span>{t("lc.comp.restoredLegacy")}</span>}
             {agent.product && (
@@ -628,7 +628,6 @@ export function LoomiComposer({
                 {t("lc.comp.returnProduct")}
               </button>
             )}
-            {model.hint && <span>{model.hint}</span>}
           </div>
         )}
         {!submittingChat && attachments.some((item) => item.kind !== "quote") && (

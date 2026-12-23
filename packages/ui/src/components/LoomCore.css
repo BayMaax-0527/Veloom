@@ -675,6 +675,7 @@
     line-height: 1.5;
     background: var(--vl-loom-draft-soft);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     padding: 2px 8px;
   }
   .lc .lc-kind[data-kind="plan"] {

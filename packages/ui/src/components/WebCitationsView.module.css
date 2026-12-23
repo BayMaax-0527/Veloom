@@ -86,6 +86,7 @@
     max-width: 220px;
     padding: var(--vl-space-0-5) var(--vl-space-2);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l2);
     background: var(--vl-surface);
     color: var(--vl-link);
@@ -170,6 +171,7 @@
     gap: var(--vl-space-1);
     padding: var(--vl-space-1) var(--vl-space-2);
     border-radius: var(--vl-radius-pill);
+    corner-shape: round;
     border: var(--vl-border-width) solid var(--vl-border-l3);
     background: var(--vl-subtle);
     color: var(--vl-ink);

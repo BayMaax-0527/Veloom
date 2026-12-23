@@ -7,17 +7,27 @@ import type {
   ConversationOrganization,
   MessageRecord,
   ProjectRecord,
+  PromptAttachment,
   ProviderConfigState,
   ProviderId,
+  ProviderInfo,
   ScheduledTaskRecord,
   SessionRecord,
 } from "@veloom/shared";
 import {
   buildInlineAiStatusMap,
+  FALLBACK_PROVIDER_LABELS,
+  resolveProviderDisplayLabel,
   type AppNavTab,
   type InlineAiTaskState,
   type LiveTurnState,
 } from "./AppTypes.js";
+import {
+  formatDraftPreviewTitle,
+  isPureEmptyDefaultSession,
+  makeChatDraftScopeKey,
+  sessionHasDraft,
+} from "./EmptySessionGuard.js";
 import { patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useDraftProviderDefaults(preferences: AppPreferences) {
@@ -206,6 +216,155 @@ export function useInlineAiStatusSummary(
   );
 
   return { inlineAiStatusByFile, hasAnyInlineAiRunning };
+}
+
+export function useEmptySessionGuard(params: {
+  activeProjectId: string | null;
+  activeSessionId: string | null;
+  navTab: AppNavTab;
+  sessions: SessionRecord[];
+  setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
+  input: string;
+  attachments: PromptAttachment[];
+  readScopedDraft: (scopeKey: string) => string;
+  writeScopedDraft: (scopeKey: string, text: string) => void;
+  hasDraftAttachments: (projectId: string | null, sessionId: string | null) => boolean;
+  clearDraftAttachments: (projectId: string | null, sessionId: string | null) => void;
+  streamingSessionIds: ReadonlySet<string>;
+}) {
+  const {
+    activeProjectId,
+    activeSessionId,
+    navTab,
+    sessions,
+    setSessions,
+    input,
+    attachments,
+    readScopedDraft,
+    writeScopedDraft,
+    hasDraftAttachments,
+    clearDraftAttachments,
+    streamingSessionIds,
+  } = params;
+
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const prevOwnerRef = useRef<{ projectId: string | null; sessionId: string | null; navTab: AppNavTab }>({
+    projectId: activeProjectId,
+    sessionId: activeSessionId,
+    navTab,
+  });
+  useEffect(() => {
+    const prev = prevOwnerRef.current;
+    prevOwnerRef.current = { projectId: activeProjectId, sessionId: activeSessionId, navTab };
+    const leftSession =
+      prev.sessionId &&
+      (prev.sessionId !== activeSessionId ||
+        prev.projectId !== activeProjectId ||
+        (prev.navTab === "chat" && navTab !== "chat"));
+    if (!leftSession || !prev.projectId || !prev.sessionId) return;
+    const candidate = sessionsRef.current.find(
+      (s) => s.id === prev.sessionId && s.projectId === prev.projectId
+    );
+    if (!candidate) return;
+    const hasDraft = sessionHasDraft(prev.projectId, prev.sessionId, readScopedDraft, hasDraftAttachments);
+    const isActiveTurn = streamingSessionIds.has(prev.sessionId);
+    if (!isPureEmptyDefaultSession(candidate, { hasDraft, isActiveTurn })) return;
+    setSessions((list) => list.filter((s) => s.id !== prev.sessionId));
+    void window.veloom.sessions.delete(prev.sessionId).catch(() => {});
+  }, [
+    activeProjectId,
+    activeSessionId,
+    navTab,
+    readScopedDraft,
+    hasDraftAttachments,
+    setSessions,
+    streamingSessionIds,
+  ]);
+
+  const unsentDraftTitle = useMemo<string | null>(() => {
+    if (!activeProjectId) return null;
+    const text =
+      activeSessionId === null ? input : readScopedDraft(makeChatDraftScopeKey(activeProjectId, null));
+    const hasFiles =
+      activeSessionId === null ? attachments.length > 0 : hasDraftAttachments(activeProjectId, null);
+    if (!text.trim() && !hasFiles) return null;
+    return formatDraftPreviewTitle(text);
+  }, [activeProjectId, activeSessionId, input, attachments, readScopedDraft, hasDraftAttachments]);
+
+  const discardUnsentDraft = useCallback(() => {
+    if (!activeProjectId) return;
+    writeScopedDraft(makeChatDraftScopeKey(activeProjectId, null), "");
+    clearDraftAttachments(activeProjectId, null);
+  }, [activeProjectId, writeScopedDraft, clearDraftAttachments]);
+
+  return { unsentDraftTitle, discardUnsentDraft };
+}
+
+export function useProviderLabels(providers: ProviderInfo[], currentProviderId: ProviderId) {
+  const activeEngineLabel = useMemo(() => {
+    const matched = providers.find((p) => p.id === currentProviderId);
+    return matched?.label ?? FALLBACK_PROVIDER_LABELS[currentProviderId] ?? currentProviderId;
+  }, [providers, currentProviderId]);
+
+  const getProviderLabel = useCallback(
+    (providerId: ProviderId | null | undefined) => resolveProviderDisplayLabel(providers, providerId),
+    [providers]
+  );
+
+  return { activeEngineLabel, getProviderLabel };
+}
+
+export function useQuickSuggestionInput(
+  actualQuickInput: string,
+  quickSuggestion: string | undefined,
+  dismissQuick: () => void,
+  updateQuickInput: React.Dispatch<React.SetStateAction<string>>
+) {
+  const quickInput = actualQuickInput || quickSuggestion || "";
+  const setQuickInput = useCallback<typeof updateQuickInput>(
+    (change) => {
+      if (quickSuggestion) dismissQuick();
+      updateQuickInput((prev) =>
+        typeof change === "function" ? change(prev || quickSuggestion || "") : change
+      );
+    },
+    [updateQuickInput, quickSuggestion, dismissQuick]
+  );
+  return { quickInput, setQuickInput };
+}
+
+export function buildShellStyle(nav: {
+  columns: { left: number; right: number };
+  rightbarDocked: boolean;
+  quickDocked: boolean;
+}): React.CSSProperties {
+  return {
+    "--vl-sidebar-width": `${nav.columns.left}px`,
+    "--vl-right-width": nav.rightbarDocked || nav.quickDocked ? `${nav.columns.right}px` : "0px",
+  } as React.CSSProperties;
+}
+
+export function pickPublicOverlays<
+  T extends {
+    togglePalette: unknown;
+    toggleSettings: unknown;
+    quickOpen: unknown;
+    quickShowTranscript: unknown;
+    quickPinned: unknown;
+  },
+>(
+  overlays: T
+): Omit<T, "togglePalette" | "toggleSettings" | "quickOpen" | "quickShowTranscript" | "quickPinned"> {
+  const {
+    togglePalette: _togglePalette,
+    toggleSettings: _toggleSettings,
+    quickOpen: _quickOpen,
+    quickShowTranscript: _quickShowTranscript,
+    quickPinned: _quickPinned,
+    ...publicOverlays
+  } = overlays;
+  return publicOverlays;
 }
 
 export interface AppStateRestoreSyncInput {
