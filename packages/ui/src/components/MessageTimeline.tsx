@@ -37,6 +37,7 @@ import {
   formatMessageCompactTimestamp,
   formatTokenCount,
   formatToolActionLabel,
+  formatToolDisplayTitle,
 } from "./MessageTimelineItems.js";
 
 interface MessageTimelineProps {
@@ -76,7 +77,11 @@ function isProcessBlock(block: TimelineBlock): boolean {
   );
 }
 
-function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): string {
+function summarizeProcessStep(
+  block: TimelineBlock,
+  preferLatestLine: boolean,
+  projectRoot?: string | null
+): string {
   switch (block.type) {
     case "thought": {
       const snippet = extractThoughtPreview(block.text, preferLatestLine);
@@ -84,7 +89,8 @@ function summarizeProcessStep(block: TimelineBlock, preferLatestLine: boolean): 
     }
     case "tool": {
       const action = formatToolActionLabel(block.tool.kind, block.tool.status);
-      return block.tool.title ? `${action} · ${block.tool.title}` : action;
+      const displayTitle = formatToolDisplayTitle(block.tool, projectRoot);
+      return displayTitle ? `${action} · ${displayTitle}` : action;
     }
     case "text": {
       const snippet = extractThoughtPreview(block.text, preferLatestLine);
@@ -254,8 +260,8 @@ export function MessageTimeline({
       .reverse()
       .find((b) => b.type === "tool" && (b.tool.status === "in_progress" || b.tool.status === "pending"));
     const target = runningTool ?? leadingProcesses[leadingProcesses.length - 1]!;
-    return summarizeProcessStep(target, isProcessStreaming);
-  }, [leadingProcesses, isProcessStreaming, locale]);
+    return summarizeProcessStep(target, isProcessStreaming, projectRoot);
+  }, [leadingProcesses, isProcessStreaming, locale, projectRoot]);
 
   function handleCopyReply() {
     if (!plainReplyText) return;

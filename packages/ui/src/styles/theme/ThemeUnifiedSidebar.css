@@ -258,7 +258,7 @@
 
 .vl-session-spinner {
   flex-shrink: 0;
-  margin-left: auto;
+  margin-left: 6px;
   color: var(--vl-muted);
 }
 

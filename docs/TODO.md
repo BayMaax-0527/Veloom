@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-22 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + 全量审计闭环`
+> **更新日期**：2026-12-23 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + 右栏顶栏/全格式悬浮修订卡与全局 V3 胶囊按钮收口 + 全量审计闭环`
 > **权威文档**：[架构与安全总纲](architecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -44,6 +44,11 @@
 ---
 
 ## 三、已完成里程碑归档
+
+- [x] **VEL-UI-RIGHTPANE-CHROME & VEL-UI-BUTTON-AND-CARD-PARITY · 右栏多状态顶栏收束、全格式悬浮修订确认卡与全局 V3 按钮/卡片对齐（2026-12-23）**：
+  - **顶栏骨架全格式统一与左空右挤治理**：保留全文档格式一致的顶栏骨架（不将 `编辑` / `···` 移入画布），在 `.right-pane` 隐藏重复文件名时通过 `.vl-right-header-meta` 为导图、Word、PPT、PDF、表格、Markdown、代码、图表与媒体/Artifact 补齐左侧轻量上下文或翻页控件；将 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx) 的 `DocumentAiStatusCapsule` 移回右侧并补齐 `hideAiBanner` / `browseAiSignal`；将 [ChartPreviewCanvas.tsx](../packages/ui/src/components/charts/ChartPreviewCanvas.tsx) 顶栏统一对齐 `.editor-header`；[RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx) 在当前标签已有待审草稿时自动隐藏全局 `.rp-draft-strip`。
+  - **全格式悬浮修订确认卡重构**：[MindMapAiReviewBar.tsx](../packages/ui/src/components/mindmap/MindMapAiReviewBar.tsx) 与 [RevisionReviewLayer.tsx](../packages/ui/src/components/markdown/RevisionReviewLayer.tsx) 抽屉升级为右上角锚定悬浮确认卡（不再硬推画布/正文、消除框中框，导图缩放条移至右下角）；[UseMindMapAiReview.ts](../packages/ui/src/components/mindmap/UseMindMapAiReview.ts) 统一按实际 `parsedDiffItems.length` 计数并由顶栏绿色胶囊 `expanded` 状态联动展开/收起；待审期间导图/Markdown/代码顶栏 `编辑` 自动降级为中性描边胶囊以消除双黑主按钮；[RightChangesTab.tsx](../packages/ui/src/components/RightChangesTab.tsx) `.draft-card` 对齐 V3 平面卡片、相对路径标题与胶囊操作区。
+  - **全局旧方角按钮收口、对话权限卡 V3 对齐、PPT 缩略条降噪与友好工具名**：[ThemeWorkbench.css](../packages/ui/src/styles/theme/ThemeWorkbench.css) 统一将 `.btn-primary` / `.btn-ghost` / `.btn-sm` / `.mm-tool-btn` 收口为 V3 全胶囊圆角（`--vl-radius-pill` + `corner-shape: round`）；[AppChatTimeline.tsx](../packages/ui/src/app/AppChatTimeline.tsx) 与 [ThemeWorkbenchPart3.css](../packages/ui/src/styles/theme/ThemeWorkbenchPart3.css) 重构 `.perm-card` 为平面边框 V3 卡片并在含拒绝选项时去重 `取消本次`；[OfficeDocPreview.tsx](../packages/ui/src/components/OfficeDocPreview.tsx) 与 [PptSlideCanvas.module.css](../packages/ui/src/components/PptSlideCanvas.module.css) 将 PPT 缩略条降噪为克制中性胶囊（内嵌 4px 幻灯片缩略图）并收敛紧凑态底部状态栏；[MessageTimelineItems.tsx](../packages/ui/src/components/MessageTimelineItems.tsx) 新增 `formatToolDisplayTitle` 将 `veloom_*` 映射为目标文件名或双语友好名；打磨 `.vl-session-spinner` 间距与 `.rp-send-ai-btn` 左缘半胶囊露边；补齐 [UiPolishAndReviewCard.test.tsx](../packages/ui/src/components/UiPolishAndReviewCard.test.tsx) 单元测试与亮/暗无头 Electron 实图核验。
 
 - [x] **对话接续和前台任务授权**　见[联合执行记录](DialogExecutionPlan.md)。普通对话切换目标时可选择正文、摘录或独立开始。模型菜单统一显示 ACP 官方模式与 API 三档。联网搜索按实际调用审批，取代二阶段独立开关。Codex 临时会话当前验证到 CLI 0.172.0。跨厂商实机复验范围见[本机交接清单](LocalVerificationHandoff.md)。
 

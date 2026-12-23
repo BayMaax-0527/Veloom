@@ -101,28 +101,17 @@
 /* Unified Sub-Bar & Banner Rails (20px Full-Page / 12px Compact) */
 .mde-find-bar,
 .vl-rev-banner,
-.vl-rev-drawer,
 .vl-draft-recovery-banner,
 .mm-mode-banner,
-.disk-conflict-banner,
-.mm-ai-review-panel {
+.disk-conflict-banner {
   padding-inline: 20px;
   border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .right-pane
-  :is(
-    .mde-find-bar,
-    .vl-rev-banner,
-    .vl-rev-drawer,
-    .vl-draft-recovery-banner,
-    .mm-mode-banner,
-    .disk-conflict-banner,
-    .mm-ai-review-panel
-  ),
-.mde-root.compact
-  :is(.mde-find-bar, .vl-rev-banner, .vl-rev-drawer, .vl-draft-recovery-banner, .disk-conflict-banner),
-.mm-wrap.compact :is(.mm-mode-banner, .mm-ai-review-panel) {
+  :is(.mde-find-bar, .vl-rev-banner, .vl-draft-recovery-banner, .mm-mode-banner, .disk-conflict-banner),
+.mde-root.compact :is(.mde-find-bar, .vl-rev-banner, .vl-draft-recovery-banner, .disk-conflict-banner),
+.mm-wrap.compact .mm-mode-banner {
   padding-inline: 12px;
 }
 
@@ -276,9 +265,24 @@
 }
 
 .ppt-thumb {
-  border: var(--vl-border-width) solid var(--vl-modal-stroke);
-  border-radius: var(--vl-radius-sm);
-  background: var(--vl-modal-control);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: var(--vl-layer-1);
+  color: var(--vl-ink-2);
+}
+
+.ppt-thumb:hover {
+  background: var(--vl-hover);
+  border-color: var(--vl-border-l3);
+  color: var(--vl-ink);
+}
+
+.ppt-thumb.active {
+  background: var(--vl-nav-active);
+  border-color: var(--vl-border-l3);
+  color: var(--vl-ink);
+  font-weight: var(--vl-weight-medium);
 }
 
 .ppt-slide-card,
@@ -685,6 +689,34 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
 .right-pane .office-wrap > .editor-header .editor-identity,
 .right-pane .pdf-wrap > .editor-header .editor-identity,
 .right-pane .sheet-wrap > .editor-header .editor-identity {
+  display: none;
+}
+
+/* Lightweight left-side contextual metadata visible ONLY in right-pane where filename pill is hidden */
+.vl-right-header-meta {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: var(--vl-control-md);
+  padding: 0 2px;
+  font-size: var(--vl-text-xs);
+  color: var(--vl-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vl-right-header-meta > svg {
+  flex-shrink: 0;
+  color: var(--vl-icon);
+}
+
+.right-pane .vl-right-header-meta {
+  display: inline-flex;
+}
+
+.right-pane .editor-header:has(.editor-tool-rail, .editor-rich-seat) .vl-right-header-meta {
   display: none;
 }
 

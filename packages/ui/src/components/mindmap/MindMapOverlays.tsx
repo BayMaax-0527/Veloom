@@ -331,7 +331,7 @@ export function ZoomPanel({
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return (
-    <Panel position="top-right" className="mm-zoom-panel">
+    <Panel position="bottom-right" className="mm-zoom-panel">
       <button
         type="button"
         className="vl-capsule-view-btn"

@@ -327,15 +327,32 @@
 }
 
 .vl-rev-drawer {
-  max-height: 220px;
+  position: absolute;
+  top: calc(var(--vl-capsule-height, 36px) + 14px);
+  right: 12px;
+  z-index: var(--vl-z-overlay);
+  width: min(408px, calc(100% - 24px));
+  max-height: min(380px, calc(100% - 92px));
   overflow-y: auto;
-  padding: 8px 12px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-side);
+  padding: 0;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  box-shadow: var(--vl-float-card-shadow);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
+}
+
+.vl-rev-drawer .vl-rev-detail {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.vl-rev-drawer .vl-rev-detail + .vl-rev-detail {
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .vl-rev-margin-layer {
@@ -643,132 +660,6 @@
 .vl-ai-refine-send:disabled {
   opacity: 0.38;
   cursor: default;
-}
-
-/* MindMap AI Structural Review Panel */
-.mm-ai-review-panel {
-  border-bottom: 1px solid var(--vl-border-strong);
-  background: var(--vl-surface);
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex-shrink: 0;
-  z-index: var(--vl-z-raised);
-}
-
-.mm-ai-review-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.mm-ai-review-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--vl-text-sm);
-  color: var(--vl-ink);
-}
-
-.mm-ai-review-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.mm-ai-review-rationale {
-  font-size: var(--vl-text-xs);
-  color: var(--vl-muted);
-  line-height: 1.45;
-}
-
-.mm-ai-review-list {
-  max-height: 190px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px;
-  border-radius: var(--vl-radius-sm);
-  border: 1px solid var(--vl-border);
-  background: var(--vl-bg);
-}
-
-.mm-ai-review-bulk {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 4px;
-  border-bottom: 1px solid var(--vl-border);
-}
-
-.mm-ai-diff-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 4px 6px;
-  border-radius: var(--vl-radius-sm);
-  cursor: pointer;
-  font-size: var(--vl-text-xs);
-  color: var(--vl-ink);
-  transition: background 120ms ease;
-}
-
-.mm-ai-diff-item:hover {
-  background: var(--vl-hover);
-}
-
-.mm-ai-diff-item input[type="checkbox"] {
-  margin-top: 2px;
-  accent-color: var(--vl-ink);
-  flex-shrink: 0;
-}
-
-.mm-ai-diff-badge {
-  font-size: var(--vl-text-2xs);
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--vl-radius-xs);
-  border: 1px solid var(--vl-border-strong);
-  background: var(--vl-subtle);
-  color: var(--vl-ink);
-  flex-shrink: 0;
-}
-
-.mm-ai-diff-badge.kind-add_node {
-  background: var(--vl-primary-bg);
-  color: var(--vl-primary-fg);
-  border-color: var(--vl-primary-bg);
-}
-
-.mm-ai-diff-badge.kind-delete_node {
-  background: var(--vl-danger-soft);
-  color: var(--vl-danger);
-  border-color: var(--vl-danger);
-}
-
-.mm-ai-diff-body {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mm-ai-diff-summary {
-  line-height: 1.4;
-  word-break: break-word;
-}
-
-.mm-ai-diff-note {
-  font-size: var(--vl-text-2xs);
-  color: var(--vl-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Chat Context Governance Controls */

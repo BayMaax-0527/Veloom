@@ -204,11 +204,11 @@
 }
 
 .perm-card {
-  border: var(--vl-border-width) solid var(--vl-float-stroke);
-  background: var(--vl-surface);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-card-fill);
   border-radius: var(--vl-radius-lg);
   padding: 14px 16px;
-  box-shadow: var(--vl-float-shadow);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -218,22 +218,56 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 600;
+  font-weight: var(--vl-weight-semibold);
   color: var(--vl-ink);
   font-size: var(--vl-text-sm);
 }
 
+.perm-title > svg {
+  color: var(--vl-accent);
+  flex-shrink: 0;
+}
+
 .perm-summary {
-  font-size: var(--vl-text-sm);
+  padding: 8px 12px;
+  border-radius: var(--vl-radius-md);
+  border: var(--vl-border-width) solid var(--vl-modal-hair);
+  background: var(--vl-bg);
+  font-size: var(--vl-text-xs);
+  line-height: 1.6;
   color: var(--vl-ink-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
+.perm-summary-lead {
+  font-weight: var(--vl-weight-medium);
+  color: var(--vl-ink);
+}
+
+.perm-summary-detail {
+  margin-top: 2px;
+  color: var(--vl-ink-2);
+}
+
+.perm-summary details {
+  margin-top: 6px;
+}
+
+.perm-summary summary {
+  cursor: pointer;
+  color: var(--vl-muted);
+  font-size: var(--vl-text-xs);
+}
+
 .perm-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  padding-top: 10px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .elicit-card {

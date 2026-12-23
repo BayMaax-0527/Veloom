@@ -349,6 +349,12 @@ function SpreadsheetGrid({
               {sheet.totalRows} × {sheet.totalCols}
             </span>
           </span>
+          <span className="vl-right-header-meta">
+            <FileSpreadsheet size={13} />
+            <span>
+              {sheet.totalRows} × {sheet.totalCols}
+            </span>
+          </span>
         </div>
 
         <div className="editor-header-actions">

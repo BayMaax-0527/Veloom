@@ -16,6 +16,7 @@ interface DocumentAiStatusCapsuleProps {
   local?: boolean;
   next?: boolean;
   inToolbar?: boolean;
+  expanded?: boolean;
   onBrowseChanges?: () => void;
   onOpenReply?: () => void;
   className?: string;
@@ -32,6 +33,7 @@ export function DocumentAiStatusCapsule({
   local = false,
   next = false,
   inToolbar = false,
+  expanded,
   onBrowseChanges,
   onOpenReply,
   className,
@@ -68,6 +70,7 @@ export function DocumentAiStatusCapsule({
       type="button"
       className={`vl-doc-ai-capsule${inToolbar ? " is-toolbar" : ""}${className ? ` ${className}` : ""}`}
       data-phase={phase}
+      aria-expanded={expanded}
       aria-label={t("sf.aiStatus.ariaLabel", { text, action: actionTitle })}
       title={actionTitle}
       onClick={handleClick}

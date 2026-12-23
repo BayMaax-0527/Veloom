@@ -84,24 +84,28 @@
   overflow: hidden;
 }
 
-/* Common Buttons (aligned with evercalc-next Button.module.css: 36px md / r12, 28px sm / r8) */
+/* Common Buttons (V3 unified monochrome capsules matching Button.module.css: 32px md / 28px sm) */
 .btn-primary {
-  height: 36px;
+  height: var(--vl-control-lg);
   padding: 0 14px;
-  border-radius: var(--vl-radius-md);
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid transparent;
   background: var(--vl-primary-bg);
   color: var(--vl-primary-fg);
-  font-size: var(--vl-text-md);
-  line-height: 22px;
-  font-weight: 400;
+  font-size: var(--vl-text-sm);
+  line-height: 20px;
+  font-weight: var(--vl-weight-medium);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
+  box-shadow: var(--vl-capsule-primary-shadow);
   transition:
     background 120ms ease,
-    opacity 120ms ease;
+    opacity 120ms ease,
+    transform 120ms ease;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -109,40 +113,43 @@
 }
 
 .btn-ghost {
-  height: 36px;
+  height: var(--vl-control-lg);
   padding: 0 14px;
-  border-radius: var(--vl-radius-md);
-  border: var(--vl-border-width) solid transparent;
-  box-shadow: inset 0 0 0 0.5px var(--vl-border-l3);
-  background: transparent;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid var(--vl-modal-stroke);
+  background: var(--vl-layer-1);
   color: var(--vl-ink);
-  font-size: var(--vl-text-md);
-  line-height: 22px;
-  font-weight: 400;
+  font-size: var(--vl-text-sm);
+  line-height: 20px;
+  font-weight: var(--vl-weight-regular);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   white-space: nowrap;
   transition:
     background 120ms ease,
+    border-color 120ms ease,
     color 120ms ease;
 }
 
 .btn-ghost:hover:not(:disabled) {
   background: var(--vl-hover);
+  border-color: var(--vl-border-l3);
 }
 
-/* Compact button modifier (matches Button.module.css .sm: 28px / r8 / 12px) */
+/* Compact capsule button modifier (28px / full pill) */
 .btn-primary.btn-sm,
 .btn-ghost.btn-sm,
 .btn-danger-ghost.btn-sm,
 .btn-primary.mm-tool-btn,
 .btn-ghost.mm-tool-btn,
 .btn-danger-ghost.mm-tool-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--vl-radius-sm);
+  height: var(--vl-control-md);
+  padding: 0 12px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   font-size: var(--vl-text-xs);
   line-height: 18px;
 }

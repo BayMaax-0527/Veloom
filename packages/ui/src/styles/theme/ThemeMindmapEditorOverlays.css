@@ -401,3 +401,184 @@
   font-size: var(--vl-text-xs);
   line-height: 1.5;
 }
+
+/* MindMap AI Structural Review Floating Card (V3 unified with .vl-rev-popover) */
+.mm-ai-review-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: var(--vl-z-overlay);
+  width: min(408px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  box-shadow: var(--vl-float-card-shadow);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.mm-ai-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.mm-ai-review-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--vl-text-xs);
+  font-weight: var(--vl-weight-semibold);
+  color: var(--vl-ink);
+}
+
+.mm-ai-review-title > svg {
+  color: var(--vl-icon-active);
+  flex-shrink: 0;
+}
+
+.mm-ai-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: var(--vl-subtle);
+  color: var(--vl-ink-2);
+  font-size: var(--vl-text-2xs);
+  font-weight: var(--vl-weight-medium);
+  white-space: nowrap;
+}
+
+.mm-ai-review-rationale {
+  font-size: var(--vl-text-xs);
+  color: var(--vl-ink-2);
+  line-height: 1.5;
+}
+
+.mm-ai-review-list {
+  max-height: 216px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+}
+
+.mm-ai-review-bulk {
+  display: flex;
+  align-items: center;
+  padding: 0 6px 4px;
+}
+
+.mm-ai-bulk-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--vl-text-2xs);
+  color: var(--vl-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.mm-ai-bulk-toggle:hover {
+  color: var(--vl-ink);
+}
+
+.mm-ai-bulk-toggle input[type="checkbox"] {
+  accent-color: var(--vl-ink);
+}
+
+.mm-ai-diff-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--vl-radius-sm);
+  cursor: pointer;
+  font-size: var(--vl-text-xs);
+  color: var(--vl-ink);
+  transition: background 120ms ease;
+}
+
+.mm-ai-diff-item:hover {
+  background: var(--vl-hover);
+}
+
+.mm-ai-diff-item input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--vl-ink);
+  flex-shrink: 0;
+}
+
+.mm-ai-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  font-size: var(--vl-text-2xs);
+  font-weight: var(--vl-weight-medium);
+  background: var(--vl-accent-soft);
+  color: var(--vl-accent);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.mm-ai-diff-badge.kind-add_node {
+  background: var(--vl-success-soft);
+  color: var(--vl-success-ink);
+}
+
+.mm-ai-diff-badge.kind-delete_node {
+  background: var(--vl-danger-soft);
+  color: var(--vl-danger);
+}
+
+.mm-ai-diff-badge.kind-update_note,
+.mm-ai-diff-badge.kind-add_link,
+.mm-ai-diff-badge.kind-add_frame {
+  background: var(--vl-subtle);
+  color: var(--vl-ink-2);
+}
+
+.mm-ai-diff-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mm-ai-diff-summary {
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.mm-ai-diff-note {
+  font-size: var(--vl-text-2xs);
+  color: var(--vl-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-ai-review-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+}

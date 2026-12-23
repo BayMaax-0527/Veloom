@@ -303,7 +303,7 @@ export function MarkdownEditorHeader({
       {mode === "preview" ? (
         <button
           type="button"
-          className="vl-capsule-pill vl-capsule-primary"
+          className={`vl-capsule-pill ${effectiveAiStatus?.phase === "ready" || revisionActive ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
           disabled={recoveryPending}
           title={t("mr.common.edit")}
           onClick={() => onSetMode(isMarkdown ? "rich" : "edit")}
@@ -361,6 +361,12 @@ export function MarkdownEditorHeader({
               <strong>{documentTitle}</strong>
               {documentBadge && <span className="mde-identity-badge">{documentBadge}</span>}
             </span>
+            {mode === "preview" && (
+              <span className="vl-right-header-meta">
+                <FileText size={13} />
+                <span>{documentBadge || (isMarkdown ? "Markdown" : t("common.preview"))}</span>
+              </span>
+            )}
           </>
         )}
       </div>

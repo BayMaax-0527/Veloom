@@ -303,27 +303,42 @@
 }
 
 .draft-card {
-  background: var(--vl-surface);
-  border: 1px solid var(--vl-border-strong);
-  border-radius: var(--vl-radius-sm);
-  padding: 8px 10px;
+  background: var(--vl-card-fill);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  border-radius: var(--vl-radius-lg);
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .draft-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   font-size: var(--vl-text-xs);
-  font-weight: 600;
+  font-weight: var(--vl-weight-semibold);
   color: var(--vl-ink);
+}
+
+.draft-card-kind {
+  flex-shrink: 0;
+}
+
+.draft-card-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--vl-text-2xs);
+  font-weight: var(--vl-weight-regular);
+  color: var(--vl-muted);
 }
 
 .draft-rationale {
   font-size: var(--vl-text-xs);
+  line-height: 1.5;
   color: var(--vl-ink-2);
 }
 
@@ -331,13 +346,16 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--vl-radius-md);
+  background: var(--vl-side);
 }
 
 .draft-diff-old,
 .draft-diff-new {
   margin: 0;
-  padding: 6px 8px;
-  border-radius: var(--vl-radius-sm);
+  padding: 4px 6px;
+  border-radius: var(--vl-radius-xs);
   font-family: var(--mono);
   font-size: var(--vl-text-2xs);
   line-height: 1.5;
@@ -348,20 +366,22 @@
 }
 
 .draft-diff-old {
-  background: var(--vl-danger-soft);
-  color: var(--vl-danger);
+  background: var(--vl-diff-del-bg);
+  color: var(--vl-ink-2);
 }
 
 .draft-diff-new {
-  background: var(--vl-subtle);
-  border: 1px solid var(--vl-border-strong);
+  background: var(--vl-diff-add-bg);
   color: var(--vl-ink);
 }
 
 .draft-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  padding-top: 8px;
+  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
 }
 
 .draft-feedback {

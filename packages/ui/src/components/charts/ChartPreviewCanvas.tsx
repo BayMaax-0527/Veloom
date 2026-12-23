@@ -77,7 +77,7 @@ export function ChartPreviewCanvas({
 
   return (
     <div className="dp-root">
-      <header className="rp-subtoolbar" role="toolbar" aria-label={t("ms.chart.previewToolbarAria")}>
+      <header className="editor-header" role="toolbar" aria-label={t("ms.chart.previewToolbarAria")}>
         <div className="editor-header-start">
           {onBack && (
             <button
@@ -98,9 +98,16 @@ export function ChartPreviewCanvas({
               {parsed.ok ? t("ms.chart.capsuleRows", { count: parsed.block.data.rows.length }) : ""}
             </span>
           </span>
+          <span className="vl-right-header-meta">
+            <BarChart3 size={13} />
+            <span>
+              {specLabel}
+              {parsed.ok ? t("ms.chart.capsuleRows", { count: parsed.block.data.rows.length }) : ""}
+            </span>
+          </span>
         </div>
 
-        <div className="rp-subtoolbar-actions">
+        <div className="editor-header-actions">
           <ViewFilterStrip
             ariaLabel={t("ms.chart.viewOrSourceAria")}
             groupKey={`vchart-mode:${filePath}`}

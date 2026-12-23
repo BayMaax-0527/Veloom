@@ -617,6 +617,9 @@ export function RightWorkbenchPane({
   const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
   const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
   const activeLoom2ActionId = activeTab?.kind === "loom2_action" ? activeTab.actionId : null;
+  const activeTabHasOwnDrafts = Boolean(
+    activePreviewPath && pendingDrafts.some((d) => d.filePath === activePreviewPath)
+  );
   const externalDrafts = pendingDrafts.filter((d) => !activePreviewPath || d.filePath !== activePreviewPath);
 
   return (
@@ -645,23 +648,26 @@ export function RightWorkbenchPane({
       <ToastScopeProvider scope="right">
         <div className="rp-content-shell">
           <FloatingToastViewport scope="right" />
-          {/* Compact Pending Drafts Banner (opens aggregated Changes & Drafts tab instead of crowding viewport) */}
+          {/* Compact Pending Drafts Banner (suppressed when active tab already owns its own review card) */}
           {agentTab?.body}
-          {!agentTab && externalDrafts.length > 0 && activeTab?.kind !== "changes" && (
-            <div className="rp-draft-strip" role="status">
-              <span className="rp-draft-strip-text">
-                <FileDiff size={13} />
-                <span>{tr("dr.pane.externalDrafts", { count: externalDrafts.length })}</span>
-              </span>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
-                onClick={() => openOrFocusChanges("drafts")}
-              >
-                <span>{tr("dr.pane.reviewAll")}</span>
-              </button>
-            </div>
-          )}
+          {!agentTab &&
+            !activeTabHasOwnDrafts &&
+            externalDrafts.length > 0 &&
+            activeTab?.kind !== "changes" && (
+              <div className="rp-draft-strip" role="status">
+                <span className="rp-draft-strip-text">
+                  <FileDiff size={13} />
+                  <span>{tr("dr.pane.externalDrafts", { count: externalDrafts.length })}</span>
+                </span>
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral rp-draft-strip-btn"
+                  onClick={() => openOrFocusChanges("drafts")}
+                >
+                  <span>{tr("dr.pane.reviewAll")}</span>
+                </button>
+              </div>
+            )}
 
           {/* Tab Content Host (keepMounted for live browser, preview editors, catalog, and file tree) */}
           <RightWorkbenchTabBody

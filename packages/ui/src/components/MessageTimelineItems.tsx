@@ -26,7 +26,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { t } from "@veloom/shared/I18n.js";
+import { t, type I18nKey } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 import { ToolImagesGrid } from "./SafeMediaPreview.js";
 import type { TimelineBlock, ToolCallDiffPreview, ToolCallItem } from "../../../shared/src/Types.js";
@@ -98,6 +98,38 @@ export function formatMessageCompactTimestamp(
     return `${mm}-${dd},${hh}:${mi}`;
   }
   return `${dd},${hh}:${mi}`;
+}
+
+const BUILTIN_TOOL_LABEL_KEYS: Readonly<Record<string, I18nKey>> = {
+  veloom_edit_xlsx: "cm.tl.toolName.xlsx",
+  veloom_generate_xlsx: "cm.tl.toolName.xlsx",
+  veloom_edit_docx: "cm.tl.toolName.docx",
+  veloom_generate_docx: "cm.tl.toolName.docx",
+  veloom_edit_pptx: "cm.tl.toolName.pptx",
+  veloom_generate_pptx: "cm.tl.toolName.pptx",
+  veloom_read_document: "cm.tl.toolName.document",
+  veloom_propose_edit: "cm.tl.toolName.proposal",
+  veloom_propose_mindmap_edit: "cm.tl.toolName.mindmap",
+  veloom_run_command: "cm.tl.toolName.command",
+  read_project_file: "cm.tl.toolName.file",
+  edit_project_file: "cm.tl.toolName.file",
+  write_project_file: "cm.tl.toolName.file",
+  search_project_files: "cm.tl.toolName.file",
+  list_project_files: "cm.tl.toolName.file",
+  web_fetch: "cm.tl.toolName.web",
+  web_search: "cm.tl.toolName.webSearch",
+};
+
+export function formatToolDisplayTitle(tool: ToolCallItem, projectRoot?: string | null): string {
+  const rawTitle = (tool.title || "").trim();
+  const normalized = rawTitle.toLowerCase();
+  const mappedKey = BUILTIN_TOOL_LABEL_KEYS[normalized];
+  const primaryPath = tool.diffs?.[0]?.path ?? tool.locations?.[0]?.path;
+  if (mappedKey) {
+    if (primaryPath) return getFileBaseName(formatRelPath(primaryPath, projectRoot));
+    return t(mappedKey);
+  }
+  return rawTitle;
 }
 
 export function formatToolActionLabel(kind: string, status: string): string {
@@ -373,7 +405,9 @@ function EditDiffCardView({
           <span className="tl-disc-title">{formatToolActionLabel(tool.kind || "edit", tool.status)}</span>
           <span className="tl-disc-sep" aria-hidden="true" />
           <span className="tl-disc-detail">
-            {primaryPath ? formatRelPath(primaryPath, projectRoot) : tool.title}
+            {primaryPath
+              ? formatRelPath(primaryPath, projectRoot)
+              : formatToolDisplayTitle(tool, projectRoot)}
           </span>
         </button>
 
@@ -525,11 +559,14 @@ export function ToolBlockView({
             )}
           </span>
           <span className="tl-disc-title">{actionLabel}</span>
-          {tool.title && (
+          {formatToolDisplayTitle(tool, projectRoot) && (
             <>
               <span className="tl-disc-sep" aria-hidden="true" />
-              <span className={`tl-disc-detail${tool.kind === "execute" ? " is-mono" : ""}`}>
-                {tool.title}
+              <span
+                className={`tl-disc-detail${tool.kind === "execute" ? " is-mono" : ""}`}
+                title={tool.title}
+              >
+                {formatToolDisplayTitle(tool, projectRoot)}
               </span>
             </>
           )}

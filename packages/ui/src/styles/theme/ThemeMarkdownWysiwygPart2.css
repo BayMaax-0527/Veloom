@@ -223,6 +223,19 @@
   background: color-mix(in srgb, var(--vl-ai-signal) 13%, var(--vl-ai-base));
 }
 
+.vl-doc-ai-capsule[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--vl-ai-signal) 14%, var(--vl-ai-base));
+  border-color: color-mix(in srgb, var(--vl-ai-signal) 42%, var(--vl-border-l3));
+}
+
+.vl-doc-ai-capsule[aria-expanded="true"] .vl-doc-ai-arrow {
+  transform: rotate(90deg);
+}
+
+.vl-doc-ai-arrow {
+  transition: transform 160ms ease;
+}
+
 .vl-doc-ai-capsule:focus-visible {
   outline: 2px solid var(--vl-ai-signal);
   outline-offset: 2px;

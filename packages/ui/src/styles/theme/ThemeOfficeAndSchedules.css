@@ -228,33 +228,43 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 170px;
+  max-width: 180px;
   height: 28px;
-  padding: 0 8px;
-  border-radius: var(--vl-radius-sm);
-  border: var(--vl-border-width) solid var(--vl-border-l3);
-  background: var(--vl-bg);
+  padding: 0 10px 0 6px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-layer-1);
   color: var(--vl-ink-2);
   font-size: var(--vl-text-xs);
   flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .ppt-thumb:hover {
-  border-color: var(--vl-border-strong);
+  background: var(--vl-hover);
+  border-color: var(--vl-border-l3);
   color: var(--vl-ink);
 }
 
 .ppt-thumb.active {
-  background: var(--vl-primary-bg);
-  border-color: var(--vl-primary-bg);
-  color: var(--vl-primary-fg);
-  font-weight: 500;
+  background: var(--vl-nav-active);
+  border-color: var(--vl-border-l3);
+  color: var(--vl-ink);
+  font-weight: var(--vl-weight-medium);
 }
 
 .ppt-thumb-num {
   font-family: var(--mono);
   font-size: var(--vl-text-2xs);
-  opacity: 0.75;
+  color: var(--vl-muted);
+}
+
+.ppt-thumb.active .ppt-thumb-num {
+  color: var(--vl-ink-2);
 }
 
 .ppt-thumb-title {

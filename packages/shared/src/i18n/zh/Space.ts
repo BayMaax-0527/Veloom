@@ -247,6 +247,7 @@ export const ZH_SPACE = {
   "sf.office.wordAskPrompt":
     "针对 Word 文档 `{path}` 的 {location}：\n> {excerpt}\n\n请帮我润色优化或直接修改原文档对应位置：",
   "sf.office.wordStatus": "Word 文档 · {count} 个内容块",
+  "sf.office.wordReadMeta": "Word · {count} 个内容块",
   "sf.office.builtinLayoutHint": "内置版式预览 · 可安装 LibreOffice 插件增强",
   "sf.office.slideToolbarAria": "幻灯片工具栏",
   "sf.office.slideProgress": "幻灯片 ({current} / {total})",
@@ -276,6 +277,7 @@ export const ZH_SPACE = {
     "针对演示文稿 `{path}` 的 {target}：\n> {excerpt}\n\n请帮我优化文案结构或修改原 PPT 对应页面：",
   "sf.office.optimizeSlide": "定点优化该页",
   "sf.office.pptStatus": "演示文稿 · 第 {current} / {total} 页",
+  "sf.office.pptCompactStatus": "演示文稿 · 共 {total} 页",
 
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "PDF 数据解码失败",

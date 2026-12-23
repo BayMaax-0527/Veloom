@@ -194,6 +194,20 @@ export function DocumentPreviewHeader({
           <strong>{entry.name}</strong>
           {mediaMeta && <span className="vl-capsule-count">{mediaMeta}</span>}
         </span>
+        {(mediaMeta || entry.ext) && (
+          <span className="vl-right-header-meta">
+            {isSheet ? (
+              <FileSpreadsheet size={13} />
+            ) : isVideo ? (
+              <Film size={13} />
+            ) : isImage ? (
+              <ImageIcon size={13} />
+            ) : (
+              <FileText size={13} />
+            )}
+            <span>{mediaMeta || entry.ext.replace(/^\./, "").toUpperCase()}</span>
+          </span>
+        )}
       </div>
       <div className="rp-subtoolbar-actions">
         <ResponsiveToolbarActions

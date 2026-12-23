@@ -641,32 +641,79 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
             ) : (
               <div className="perm-card">
                 <div className="perm-title">
-                  <ShieldAlert size={16} />
+                  <ShieldAlert size={15} />
                   <span>{t("permission.chatTitle", { title: pendingPermission.title })}</span>
                 </div>
-                <div className="perm-summary">
-                  {permissionLines.slice(0, 4).join("\n")}
-                  {permissionLines.length > 4 && (
-                    <details>
-                      <summary>{t("lc.viewDetails")}</summary>
-                      {permissionLines.slice(4).join("\n")}
-                    </details>
-                  )}
-                </div>
+                {permissionLines.length > 0 && (
+                  <div className="perm-summary">
+                    {permissionLines.length > 1 ? (
+                      <>
+                        <div className="perm-summary-lead">{permissionLines[0]}</div>
+                        <div className="perm-summary-detail">{permissionLines.slice(1, 4).join("\n")}</div>
+                      </>
+                    ) : (
+                      permissionLines[0]
+                    )}
+                    {permissionLines.length > 4 && (
+                      <details>
+                        <summary>{t("lc.viewDetails")}</summary>
+                        <div className="perm-summary-detail">{permissionLines.slice(4).join("\n")}</div>
+                      </details>
+                    )}
+                  </div>
+                )}
                 <div className="perm-actions">
-                  {pendingPermission.options.map((opt) => (
-                    <button
-                      type="button"
-                      key={opt.optionId}
-                      className={opt.kind.startsWith("allow") ? "btn-primary" : "btn-ghost"}
-                      onClick={() => onPermissionDecision(opt.optionId)}
-                    >
-                      {opt.name}
-                    </button>
-                  ))}
-                  <button type="button" className="btn-ghost" onClick={() => onPermissionDecision(null)}>
-                    {t("permission.cancelThis")}
-                  </button>
+                  {(() => {
+                    const rejectOpts = pendingPermission.options.filter((o) => o.kind.startsWith("reject"));
+                    const allowOpts = pendingPermission.options.filter((o) => !o.kind.startsWith("reject"));
+                    const primaryAllow =
+                      allowOpts.find((o) => o.kind === "allow_once") ?? allowOpts[0] ?? null;
+                    const secondaryAllows = allowOpts.filter((o) => o !== primaryAllow);
+                    return (
+                      <>
+                        {rejectOpts.length > 0 ? (
+                          rejectOpts.map((opt) => (
+                            <button
+                              type="button"
+                              key={opt.optionId}
+                              className="vl-modal-text-btn is-danger"
+                              onClick={() => onPermissionDecision(opt.optionId)}
+                            >
+                              {opt.name}
+                            </button>
+                          ))
+                        ) : (
+                          <button
+                            type="button"
+                            className="vl-modal-text-btn is-danger"
+                            onClick={() => onPermissionDecision(null)}
+                          >
+                            {t("permission.cancelThis")}
+                          </button>
+                        )}
+                        {secondaryAllows.map((opt) => (
+                          <button
+                            type="button"
+                            key={opt.optionId}
+                            className="vl-modal-pill-btn"
+                            onClick={() => onPermissionDecision(opt.optionId)}
+                          >
+                            {opt.name}
+                          </button>
+                        ))}
+                        {primaryAllow && (
+                          <button
+                            type="button"
+                            key={primaryAllow.optionId}
+                            className="vl-modal-pill-btn is-primary"
+                            onClick={() => onPermissionDecision(primaryAllow.optionId)}
+                          >
+                            {primaryAllow.name}
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             ))}

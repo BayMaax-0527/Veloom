@@ -13,7 +13,6 @@ import {
   RefreshCw,
   RotateCcw,
   Rows2,
-  X,
 } from "lucide-react";
 import type {
   CanvasDraftRecord,
@@ -462,54 +461,63 @@ export function RightChangesTab({
             <div className="dp-placeholder">{t("dr.git.noDrafts")}</div>
           ) : (
             <div className="vl-changes-scroll">
-              {drafts.map((draft) => (
-                <div className="draft-card" key={draft.draftId}>
-                  <div className="draft-card-head">
-                    <span>{draft.kind === "mindmap" ? t("dr.git.mindmapDraft") : t("dr.git.aiDraft")}</span>
-                    <span className="tl-tool-loc" title={draft.filePath}>
-                      {draft.targetId}
-                    </span>
-                  </div>
-                  {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
-                  {draft.kind !== "mindmap" && (
-                    <div className="draft-diff">
-                      {draft.originalText && (
-                        <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
-                      )}
-                      <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
+              {drafts.map((draft) => {
+                const friendlyPath =
+                  draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot)
+                    ? draft.filePath.slice(projectRoot.length).replace(/^\/+/, "")
+                    : draft.filePath
+                      ? draft.filePath.split(/[\\/]/).pop() || draft.filePath
+                      : draft.targetId;
+                return (
+                  <div className="draft-card" key={draft.draftId}>
+                    <div className="draft-card-head">
+                      <span className="draft-card-kind">
+                        {draft.kind === "mindmap" ? t("dr.git.mindmapDraft") : t("dr.git.aiDraft")}
+                      </span>
+                      <span className="draft-card-path" title={draft.filePath || draft.targetId}>
+                        {friendlyPath}
+                      </span>
                     </div>
-                  )}
-                  <div className="draft-actions">
-                    {draft.filePath && (
-                      <button
-                        type="button"
-                        className="btn-primary mm-tool-btn"
-                        onClick={() => onOpenFile(draft.filePath)}
-                      >
-                        <span>{t("dr.git.reviewInEditor")}</span>
-                      </button>
-                    )}
+                    {draft.rationale && <div className="draft-rationale">{draft.rationale}</div>}
                     {draft.kind !== "mindmap" && (
+                      <div className="draft-diff">
+                        {draft.originalText && (
+                          <pre className="draft-diff-old">- {draft.originalText.slice(0, 420)}</pre>
+                        )}
+                        <pre className="draft-diff-new">+ {draft.replacement.slice(0, 600)}</pre>
+                      </div>
+                    )}
+                    <div className="draft-actions">
                       <button
                         type="button"
-                        className="btn-ghost mm-tool-btn"
-                        onClick={() => void onApplyDraft(draft)}
+                        className="vl-modal-text-btn is-danger vl-rev-btn-reject"
+                        onClick={() => void onRejectDraft(draft.draftId)}
                       >
-                        <Check size={12} />
-                        <span>{t("dr.git.applyDraft")}</span>
+                        {t("dr.git.rejectDraft")}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-ghost mm-tool-btn"
-                      onClick={() => void onRejectDraft(draft.draftId)}
-                    >
-                      <X size={12} />
-                      <span>{t("dr.git.rejectDraft")}</span>
-                    </button>
+                      {draft.kind !== "mindmap" && (
+                        <button
+                          type="button"
+                          className="vl-modal-pill-btn vl-rev-btn-accept"
+                          onClick={() => void onApplyDraft(draft)}
+                        >
+                          <Check size={12} />
+                          <span>{t("dr.git.applyDraft")}</span>
+                        </button>
+                      )}
+                      {draft.filePath && (
+                        <button
+                          type="button"
+                          className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
+                          onClick={() => onOpenFile(draft.filePath)}
+                        >
+                          <span>{t("dr.git.reviewInEditor")}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )
         ) : selectedFile ? (

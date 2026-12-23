@@ -158,10 +158,10 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 12px;
-  background: var(--vl-accent-soft);
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-subtle);
+  border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
   font-size: var(--vl-text-xs);
-  color: var(--vl-ink);
+  color: var(--vl-ink-2);
   flex: none;
 }
 
@@ -169,9 +169,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 500;
-  color: var(--vl-accent);
+  font-weight: var(--vl-weight-medium);
+  color: var(--vl-ink-2);
   min-width: 0;
+}
+
+.rp-draft-strip-text > svg {
+  color: var(--vl-icon-active);
+  flex-shrink: 0;
 }
 
 .rp-draft-strip-btn {

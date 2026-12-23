@@ -250,6 +250,7 @@ export const EN_SPACE = {
   "sf.office.wordAskPrompt":
     "For {location} in Word document `{path}`:\n> {excerpt}\n\nPlease polish or directly edit this part of the document:",
   "sf.office.wordStatus": "Word Document · {count} blocks",
+  "sf.office.wordReadMeta": "Word · {count} blocks",
   "sf.office.builtinLayoutHint": "Built-in layout preview · Install LibreOffice plugin for enhanced fidelity",
   "sf.office.slideToolbarAria": "Slide toolbar",
   "sf.office.slideProgress": "Slide ({current} / {total})",
@@ -279,6 +280,7 @@ export const EN_SPACE = {
     "For {target} in presentation `{path}`:\n> {excerpt}\n\nPlease refine the copy and structure or update this slide:",
   "sf.office.optimizeSlide": "Optimize This Slide",
   "sf.office.pptStatus": "Presentation · Slide {current} / {total}",
+  "sf.office.pptCompactStatus": "Presentation · {total} slides",
 
   // PdfPreview & PdfPreviewBars
   "sf.pdf.decodeFailed": "Failed to decode PDF data",

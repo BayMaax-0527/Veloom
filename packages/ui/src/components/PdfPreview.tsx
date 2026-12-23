@@ -630,6 +630,10 @@ export function PdfPreview({
             <FileText size={14} />
             <strong>{fileName || relativePath.split("/").pop() || relativePath}</strong>
           </span>
+          <span className="vl-right-header-meta">
+            <FileText size={13} />
+            <span>{t("sf.pdf.pagingLabel", { page: pageNumber, total: numPages || "—" })}</span>
+          </span>
         </div>
 
         <div className="editor-header-actions">

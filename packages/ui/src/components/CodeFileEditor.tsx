@@ -161,6 +161,12 @@ export function CodeFileEditor({
   const recoverableDraft = !dirty ? recovery.candidate : undefined;
   const recoveryPending = recovery.checking || Boolean(recoverableDraft);
 
+  const [browseAiSignal, setBrowseAiSignal] = useState(0);
+  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
+    if (inlineAiStatus) return inlineAiStatus;
+    if (aiDrafts.length > 0) return { phase: "ready", count: aiDrafts.length };
+    return null;
+  }, [inlineAiStatus, aiDrafts.length]);
   const langInfo = useMemo(() => resolveLanguageExtension(ext, fileName), [ext, fileName]);
 
   const flashToast = useCallback(
@@ -589,7 +595,7 @@ export function CodeFileEditor({
   ) : (
     <button
       type="button"
-      className="vl-capsule-pill vl-capsule-primary"
+      className={`vl-capsule-pill ${aiDrafts.length > 0 ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
       title={t("sf.code.editSourceTitle")}
       onClick={() => {
         setViewKind("source");
@@ -657,12 +663,21 @@ export function CodeFileEditor({
             <FileCode2 size={14} />
             <strong>{fileName}</strong>
           </span>
-          {inlineAiStatus && (
-            <DocumentAiStatusCapsule status={inlineAiStatus} onOpenReply={onOpenInlineAiReply} />
-          )}
+          <span className="vl-right-header-meta">
+            <FileCode2 size={13} />
+            <span>{langInfo.label}</span>
+          </span>
         </div>
 
         <div className="editor-header-actions">
+          {effectiveAiStatus && (
+            <DocumentAiStatusCapsule
+              status={effectiveAiStatus}
+              inToolbar
+              onBrowseChanges={() => setBrowseAiSignal((n) => n + 1)}
+              onOpenReply={onOpenInlineAiReply}
+            />
+          )}
           <ResponsiveToolbarActions
             items={headerItems}
             primary={primaryButton}
@@ -721,6 +736,8 @@ export function CodeFileEditor({
           onRejectAll={() => {}}
           onExitRevision={() => {}}
           aiDrafts={aiDrafts}
+          browseAiSignal={browseAiSignal}
+          hideAiBanner={Boolean(effectiveAiStatus)}
           onAcceptAiDraft={async (aiDraft) => {
             try {
               const latestText = draftRef.current;

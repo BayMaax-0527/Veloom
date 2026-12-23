@@ -69,6 +69,10 @@ export function ArtifactPreviewTab({
             <strong>{title}</strong>
             <span className="vl-capsule-count">{badgeText}</span>
           </span>
+          <span className="vl-right-header-meta">
+            {isChart ? <BarChart3 size={13} /> : <Eye size={13} />}
+            <span>{badgeText}</span>
+          </span>
         </div>
         <div className="rp-subtoolbar-actions">
           <ViewFilterStrip

@@ -66,20 +66,27 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
   const aiReviewPanelRef = useRef<HTMLDivElement | null>(null);
 
   const activeAiDraft = aiDrafts[0] ?? null;
-  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
-    if (inlineAiStatus) return inlineAiStatus;
-    if (aiDrafts.length > 0) return { phase: "ready", count: aiDrafts.length };
-    return null;
-  }, [inlineAiStatus, aiDrafts.length]);
-
-  useEffect(() => {
-    if (!effectiveAiStatus) setLocalAiAnchorIds(null);
-  }, [effectiveAiStatus]);
-
   const parsedDiffItems = useMemo<MindMapDiffItem[]>(
     () => (activeAiDraft ? parseMindMapDraftItems(doc, activeAiDraft.replacement) : []),
     [activeAiDraft, doc]
   );
+
+  const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
+    if (inlineAiStatus) {
+      if (inlineAiStatus.phase === "ready" && parsedDiffItems.length > 0) {
+        return { ...inlineAiStatus, count: parsedDiffItems.length };
+      }
+      return inlineAiStatus;
+    }
+    if (aiDrafts.length > 0) {
+      return { phase: "ready", count: parsedDiffItems.length > 0 ? parsedDiffItems.length : aiDrafts.length };
+    }
+    return null;
+  }, [inlineAiStatus, aiDrafts.length, parsedDiffItems.length]);
+
+  useEffect(() => {
+    if (!effectiveAiStatus) setLocalAiAnchorIds(null);
+  }, [effectiveAiStatus]);
 
   useEffect(() => {
     setSelectedDiffIds(new Set(parsedDiffItems.map((it) => it.id)));
@@ -226,11 +233,8 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
   }, [activeAiDraft, onResolveAiDraft, setNotice, t]);
 
   const browseAiChanges = useCallback(() => {
-    setAiReviewExpanded(true);
+    setAiReviewExpanded((v) => !v);
     setLocalAiAnchorIds(null);
-    window.requestAnimationFrame(() => {
-      aiReviewPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
   }, []);
 
   return {

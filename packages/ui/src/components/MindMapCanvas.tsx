@@ -360,6 +360,7 @@ function MindMapInner({
         onBack={onBack}
         backLabel={resolvedBackLabel}
         effectiveAiStatus={ai.effectiveAiStatus}
+        aiReviewOpen={Boolean(ai.activeAiDraft && ai.aiReviewExpanded)}
         onOpenInlineAiReply={onOpenInlineAiReply}
         onBrowseAiChanges={ai.browseAiChanges}
         onExitEditMode={async () => {
@@ -429,24 +430,6 @@ function MindMapInner({
         onCancelMode={() => setMode(null)}
       />
 
-      {ai.activeAiDraft && (
-        <MindMapAiReviewBar
-          panelRef={ai.aiReviewPanelRef}
-          activeAiDraft={ai.activeAiDraft}
-          totalDraftCount={aiDrafts.length}
-          doc={doc}
-          parsedDiffItems={ai.parsedDiffItems}
-          selectedDiffIds={ai.selectedDiffIds}
-          aiReviewExpanded={ai.aiReviewExpanded}
-          applyingDraft={ai.applyingDraft}
-          onToggleExpanded={() => ai.setAiReviewExpanded((v) => !v)}
-          onSelectDiffIds={ai.setSelectedDiffIds}
-          onFocusNode={(nodeId) => setSelected([nodeId])}
-          onReject={() => void ai.handleRejectActiveAiDraft()}
-          onApply={() => void ai.handleApplySelectedAiDraft()}
-        />
-      )}
-
       {/* Main Interactive ReactFlow Canvas */}
       <CanvasApiContext.Provider value={graph.canvasApi}>
         <div
@@ -463,6 +446,23 @@ function MindMapInner({
             }
           }}
         >
+          {ai.activeAiDraft && (
+            <MindMapAiReviewBar
+              panelRef={ai.aiReviewPanelRef}
+              activeAiDraft={ai.activeAiDraft}
+              totalDraftCount={aiDrafts.length}
+              doc={doc}
+              parsedDiffItems={ai.parsedDiffItems}
+              selectedDiffIds={ai.selectedDiffIds}
+              aiReviewExpanded={ai.aiReviewExpanded}
+              applyingDraft={ai.applyingDraft}
+              onToggleExpanded={() => ai.setAiReviewExpanded((v) => !v)}
+              onSelectDiffIds={ai.setSelectedDiffIds}
+              onFocusNode={(nodeId) => setSelected([nodeId])}
+              onReject={() => void ai.handleRejectActiveAiDraft()}
+              onApply={() => void ai.handleApplySelectedAiDraft()}
+            />
+          )}
           {editing && relation && !relation.point && (
             <MindMapRelationBanner
               relation={relation}

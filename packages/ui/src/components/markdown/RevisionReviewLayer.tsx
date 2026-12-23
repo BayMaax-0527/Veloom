@@ -621,11 +621,7 @@ export function RevisionReviewLayer({
             </span>
           </div>
           <div className="vl-rev-banner-actions">
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              onClick={() => setAiDrawerOpen((v) => !v)}
-            >
+            <button type="button" className="vl-modal-text-btn" onClick={() => setAiDrawerOpen((v) => !v)}>
               <span>
                 {aiDrawerOpen ? t("mr.rev.collapseList") : t("mr.rev.expandList", { count: aiDrafts.length })}
               </span>
@@ -633,7 +629,7 @@ export function RevisionReviewLayer({
             {onRejectAiDraft && (
               <button
                 type="button"
-                className="btn-ghost mm-tool-btn"
+                className="vl-modal-text-btn is-danger"
                 onClick={async () => {
                   for (const d of [...aiDrafts]) {
                     try {
@@ -644,14 +640,13 @@ export function RevisionReviewLayer({
                   }
                 }}
               >
-                <X size={11} />
-                <span>{t("mr.common.rejectAll")}</span>
+                {t("mr.common.rejectAll")}
               </button>
             )}
             {onAcceptAiDraft && (
               <button
                 type="button"
-                className="btn-primary mm-tool-btn"
+                className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
                 onClick={async () => {
                   for (const d of [...aiDrafts]) {
                     try {
@@ -670,13 +665,14 @@ export function RevisionReviewLayer({
         </div>
       )}
 
-      {/* Collapsible AI Drafts Drawer */}
+      {/* Floating Anchored AI Drafts Card */}
       {aiDrawerOpen && aiDrafts.length > 0 && (
-        <div className="vl-rev-drawer">
-          {aiDrafts.map((draft) => (
+        <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.aiSuggestion")}>
+          {aiDrafts.map((draft, idx) => (
             <AiDraftDetailCard
               key={draft.draftId}
               draft={draft}
+              onClose={idx === 0 ? () => setAiDrawerOpen(false) : undefined}
               onAccept={() => void acceptDraft(draft)}
               onReject={() => void onRejectAiDraft?.(draft.draftId)}
               onRefine={onRefineAiDraft ? (ins) => onRefineAiDraft(draft, ins) : undefined}
@@ -700,11 +696,7 @@ export function RevisionReviewLayer({
           <div className="vl-rev-banner-actions">
             {revisions.length > 0 && (
               <>
-                <button
-                  type="button"
-                  className="btn-ghost mm-tool-btn"
-                  onClick={() => setDrawerOpen((v) => !v)}
-                >
+                <button type="button" className="vl-modal-text-btn" onClick={() => setDrawerOpen((v) => !v)}>
                   <span>
                     {drawerOpen
                       ? t("mr.rev.collapseList")
@@ -713,7 +705,7 @@ export function RevisionReviewLayer({
                 </button>
                 <button
                   type="button"
-                  className="btn-ghost mm-tool-btn"
+                  className="vl-modal-text-btn is-danger"
                   title={t("mr.rev.revertAllTitle")}
                   onClick={onRejectAll}
                 >
@@ -722,7 +714,7 @@ export function RevisionReviewLayer({
                 </button>
                 <button
                   type="button"
-                  className="btn-primary mm-tool-btn"
+                  className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
                   title={t("mr.rev.acceptAllTitle")}
                   onClick={onAcceptAll}
                 >
@@ -731,18 +723,23 @@ export function RevisionReviewLayer({
                 </button>
               </>
             )}
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={onExitRevision}>
+            <button type="button" className="vl-modal-pill-btn vl-rev-btn-accept" onClick={onExitRevision}>
               {t("mr.rev.exitRevision")}
             </button>
           </div>
         </div>
       )}
 
-      {/* Collapsible Manual Revision List Panel */}
+      {/* Floating Manual Revision List Card */}
       {revisionActive && drawerOpen && revisions.length > 0 && (
-        <div className="vl-rev-drawer">
-          {revisions.map((rev) => (
-            <RevisionDetailCard key={rev.id} entry={rev} onResolve={(accept) => onResolve(rev, accept)} />
+        <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.modeTitle")}>
+          {revisions.map((rev, idx) => (
+            <RevisionDetailCard
+              key={rev.id}
+              entry={rev}
+              onClose={idx === 0 ? () => setDrawerOpen(false) : undefined}
+              onResolve={(accept) => onResolve(rev, accept)}
+            />
           ))}
         </div>
       )}

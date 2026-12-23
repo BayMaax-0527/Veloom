@@ -62,6 +62,7 @@ export interface MindMapToolbarProps {
   onBack?: () => void;
   backLabel: string;
   effectiveAiStatus: DocumentAiStatus | null;
+  aiReviewOpen?: boolean;
   onOpenInlineAiReply?: () => void;
   onBrowseAiChanges: () => void;
   onExitEditMode: () => void;
@@ -106,6 +107,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     onBack,
     backLabel,
     effectiveAiStatus,
+    aiReviewOpen = false,
     onOpenInlineAiReply,
     onBrowseAiChanges,
     onExitEditMode,
@@ -200,7 +202,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
   ) : (
     <button
       type="button"
-      className="vl-capsule-pill vl-capsule-primary"
+      className={`vl-capsule-pill ${effectiveAiStatus?.phase === "ready" ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
       title={t("ms.common.edit")}
       disabled={recoveryPending}
       onClick={onEnterEditMode}
@@ -238,6 +240,12 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
           <GitFork size={14} />
           <strong>{fileName}</strong>
         </span>
+        {!editing && (
+          <span className="vl-right-header-meta">
+            <GitFork size={13} />
+            <span>{t("ms.mm.nodeCount", { count: Object.keys(doc.nodes).length })}</span>
+          </span>
+        )}
       </div>
       {editing && (
         <EditorToolStrip
@@ -517,6 +525,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
           <DocumentAiStatusCapsule
             status={effectiveAiStatus}
             inToolbar
+            expanded={aiReviewOpen}
             onBrowseChanges={onBrowseAiChanges}
             onOpenReply={onOpenInlineAiReply}
           />

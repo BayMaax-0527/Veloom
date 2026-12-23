@@ -285,6 +285,10 @@ export function OfficeDocPreview({
               <FileText size={14} />
               <strong>{displayName}</strong>
             </span>
+            <span className="vl-right-header-meta">
+              <FileText size={13} />
+              <span>{t("sf.office.wordReadMeta", { count: blocks.length })}</span>
+            </span>
           </div>
           <div className="editor-header-actions">
             {(() => {
@@ -516,67 +520,102 @@ export function OfficeDocPreview({
             <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>
+          {compact && slides.length > 0 && (
+            <div
+              className="vl-capsule-view pdf-page-capsule"
+              role="group"
+              aria-label={t("sf.office.slideNavAria")}
+            >
+              <button
+                type="button"
+                className="vl-capsule-view-btn"
+                disabled={slideIdx <= 0}
+                onClick={() => goSlide(slideIdx - 1)}
+                title={t("sf.office.prevSlide")}
+                aria-label={t("sf.office.prevSlide")}
+              >
+                <ChevronLeft size={13} />
+              </button>
+              <span className="dp-zoom-label">
+                {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
+              </span>
+              <button
+                type="button"
+                className="vl-capsule-view-btn"
+                disabled={slideIdx >= slides.length - 1}
+                onClick={() => goSlide(slideIdx + 1)}
+                title={t("sf.office.nextSlide")}
+                aria-label={t("sf.office.nextSlide")}
+              >
+                <ChevronRight size={13} />
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="editor-header-actions">
           {(() => {
             const pptItems: ToolbarActionItem[] = [
-              {
-                id: "ppt-nav",
-                label: t("sf.office.slideProgress", {
-                  current: currentSlide ? currentSlide.slideNumber : 0,
-                  total: slides.length,
-                }),
-                icon: <ChevronRight size={14} />,
-                priority: 5,
-                control: (
-                  <div
-                    className="vl-capsule-view pdf-page-capsule"
-                    role="group"
-                    aria-label={t("sf.office.slideNavAria")}
-                  >
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      disabled={slideIdx <= 0}
-                      onClick={() => goSlide(slideIdx - 1)}
-                      title={t("sf.office.prevSlide")}
-                      aria-label={t("sf.office.prevSlide")}
-                    >
-                      <ChevronLeft size={13} />
-                    </button>
-                    <span className="dp-zoom-label">
-                      {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
-                    </span>
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      disabled={slideIdx >= slides.length - 1}
-                      onClick={() => goSlide(slideIdx + 1)}
-                      title={t("sf.office.nextSlide")}
-                      aria-label={t("sf.office.nextSlide")}
-                    >
-                      <ChevronRight size={13} />
-                    </button>
-                  </div>
-                ),
-                submenu: [
-                  {
-                    id: "ppt-prev",
-                    label: t("sf.office.prevSlide"),
-                    icon: <ChevronLeft size={14} />,
-                    disabled: slideIdx <= 0,
-                    onSelect: () => goSlide(slideIdx - 1),
-                  },
-                  {
-                    id: "ppt-next",
-                    label: t("sf.office.nextSlide"),
-                    icon: <ChevronRight size={14} />,
-                    disabled: slideIdx >= slides.length - 1,
-                    onSelect: () => goSlide(slideIdx + 1),
-                  },
-                ],
-              },
+              ...(!compact
+                ? [
+                    {
+                      id: "ppt-nav",
+                      label: t("sf.office.slideProgress", {
+                        current: currentSlide ? currentSlide.slideNumber : 0,
+                        total: slides.length,
+                      }),
+                      icon: <ChevronRight size={14} />,
+                      priority: 5,
+                      control: (
+                        <div
+                          className="vl-capsule-view pdf-page-capsule"
+                          role="group"
+                          aria-label={t("sf.office.slideNavAria")}
+                        >
+                          <button
+                            type="button"
+                            className="vl-capsule-view-btn"
+                            disabled={slideIdx <= 0}
+                            onClick={() => goSlide(slideIdx - 1)}
+                            title={t("sf.office.prevSlide")}
+                            aria-label={t("sf.office.prevSlide")}
+                          >
+                            <ChevronLeft size={13} />
+                          </button>
+                          <span className="dp-zoom-label">
+                            {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
+                          </span>
+                          <button
+                            type="button"
+                            className="vl-capsule-view-btn"
+                            disabled={slideIdx >= slides.length - 1}
+                            onClick={() => goSlide(slideIdx + 1)}
+                            title={t("sf.office.nextSlide")}
+                            aria-label={t("sf.office.nextSlide")}
+                          >
+                            <ChevronRight size={13} />
+                          </button>
+                        </div>
+                      ),
+                      submenu: [
+                        {
+                          id: "ppt-prev",
+                          label: t("sf.office.prevSlide"),
+                          icon: <ChevronLeft size={14} />,
+                          disabled: slideIdx <= 0,
+                          onSelect: () => goSlide(slideIdx - 1),
+                        },
+                        {
+                          id: "ppt-next",
+                          label: t("sf.office.nextSlide"),
+                          icon: <ChevronRight size={14} />,
+                          disabled: slideIdx >= slides.length - 1,
+                          onSelect: () => goSlide(slideIdx + 1),
+                        },
+                      ],
+                    },
+                  ]
+                : []),
               ...(onAskHere
                 ? [
                     {
@@ -826,14 +865,16 @@ export function OfficeDocPreview({
         <span className="vl-viewer-statusbar-left">
           <Presentation size={12} />
           <span>
-            {t("sf.office.pptStatus", {
-              current: currentSlide ? currentSlide.slideNumber : 0,
-              total: slides.length,
-            })}
+            {compact
+              ? t("sf.office.pptCompactStatus", { total: slides.length })
+              : t("sf.office.pptStatus", {
+                  current: currentSlide ? currentSlide.slideNumber : 0,
+                  total: slides.length,
+                })}
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">
-          {viewMode === "canvas" && !hasPdfLayer
+          {viewMode === "canvas" && !hasPdfLayer && !compact
             ? t("sf.office.builtinLayoutHint")
             : t("sf.common.readOnlyPreview")}
         </span>

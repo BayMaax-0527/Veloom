@@ -149,8 +149,8 @@
   }
 
   .thumbSwatch {
-    width: 24px;
-    height: 16px;
+    width: 22px;
+    height: 14px;
     border-radius: var(--vl-radius-xs);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     flex-shrink: 0;

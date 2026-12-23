@@ -38,13 +38,23 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
   } = props;
 
   const { t } = useT();
+  if (!aiReviewExpanded) return null;
+
+  const allSelected = parsedDiffItems.length > 0 && selectedDiffIds.size === parsedDiffItems.length;
+
   return (
-    <div ref={panelRef} className="mm-ai-review-panel" onMouseDown={(e) => e.stopPropagation()}>
+    <div
+      ref={panelRef}
+      className="mm-ai-review-panel"
+      role="dialog"
+      aria-label={t("ms.mm.aiReviewTitle")}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       <div className="mm-ai-review-head">
         <div className="mm-ai-review-title">
-          <Sparkles size={13} />
+          <Sparkles size={13} aria-hidden="true" />
           <strong>{t("ms.mm.aiReviewTitle")}</strong>
-          <span className="pill-tag">
+          <span className="mm-ai-count-pill">
             {parsedDiffItems.length > 0
               ? t("ms.mm.aiReviewSelectedCount", {
                   selected: selectedDiffIds.size,
@@ -53,53 +63,40 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
               : t("ms.mm.aiReviewFullUpdate")}
           </span>
           {totalDraftCount > 1 && (
-            <span className="pill-tag">{t("ms.mm.aiReviewBatchCount", { count: totalDraftCount })}</span>
-          )}
-        </div>
-        <div className="mm-ai-review-actions">
-          {parsedDiffItems.length > 0 && (
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={onToggleExpanded}>
-              <span>{aiReviewExpanded ? t("ms.mm.aiReviewCollapse") : t("ms.mm.aiReviewExpand")}</span>
-            </button>
-          )}
-          <button type="button" className="btn-ghost mm-tool-btn" disabled={applyingDraft} onClick={onReject}>
-            <X size={11} />
-            <span>{t("ms.mm.aiReviewReject")}</span>
-          </button>
-          <button
-            type="button"
-            className="btn-primary mm-tool-btn"
-            disabled={applyingDraft || (parsedDiffItems.length > 0 && selectedDiffIds.size === 0)}
-            onClick={onApply}
-          >
-            <Check size={12} />
-            <span>
-              {applyingDraft
-                ? t("ms.mm.aiReviewApplying")
-                : parsedDiffItems.length > 0
-                  ? t("ms.mm.aiReviewApplySelected", { count: selectedDiffIds.size })
-                  : t("ms.mm.aiReviewApplyAndSave")}
+            <span className="mm-ai-count-pill">
+              {t("ms.mm.aiReviewBatchCount", { count: totalDraftCount })}
             </span>
-          </button>
+          )}
         </div>
+        <button
+          type="button"
+          className="vl-rev-close-btn"
+          title={t("ms.mm.aiReviewCollapse")}
+          aria-label={t("ms.mm.aiReviewCollapse")}
+          onClick={onToggleExpanded}
+        >
+          <X size={14} />
+        </button>
       </div>
 
       {activeAiDraft.rationale && <div className="mm-ai-review-rationale">{activeAiDraft.rationale}</div>}
 
-      {aiReviewExpanded && parsedDiffItems.length > 0 && (
+      {parsedDiffItems.length > 0 && (
         <div className="mm-ai-review-list">
-          <div className="mm-ai-review-bulk">
-            <button
-              type="button"
-              className="mm-status-link"
-              onClick={() => onSelectDiffIds(new Set(parsedDiffItems.map((it) => it.id)))}
-            >
-              {t("ms.mm.selectAll")}
-            </button>
-            <button type="button" className="mm-status-link" onClick={() => onSelectDiffIds(new Set())}>
-              {t("ms.mm.selectNone")}
-            </button>
-          </div>
+          {parsedDiffItems.length > 1 && (
+            <div className="mm-ai-review-bulk">
+              <label className="mm-ai-bulk-toggle">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={() =>
+                    onSelectDiffIds(allSelected ? new Set() : new Set(parsedDiffItems.map((it) => it.id)))
+                  }
+                />
+                <span>{allSelected ? t("ms.mm.selectNone") : t("ms.mm.selectAll")}</span>
+              </label>
+            </div>
+          )}
           {parsedDiffItems.map((item) => {
             const checked = selectedDiffIds.has(item.id);
             const kindLabel =
@@ -152,6 +149,32 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
           })}
         </div>
       )}
+
+      <div className="mm-ai-review-foot">
+        <button
+          type="button"
+          className="vl-modal-text-btn is-danger vl-rev-btn-reject"
+          disabled={applyingDraft}
+          onClick={onReject}
+        >
+          {t("ms.mm.aiReviewReject")}
+        </button>
+        <button
+          type="button"
+          className="vl-modal-pill-btn is-primary vl-rev-btn-accept"
+          disabled={applyingDraft || (parsedDiffItems.length > 0 && selectedDiffIds.size === 0)}
+          onClick={onApply}
+        >
+          <Check size={13} />
+          <span>
+            {applyingDraft
+              ? t("ms.mm.aiReviewApplying")
+              : parsedDiffItems.length > 0
+                ? t("ms.mm.aiReviewApplySelected", { count: selectedDiffIds.size })
+                : t("ms.mm.aiReviewApplyAndSave")}
+          </span>
+        </button>
+      </div>
     </div>
   );
 }

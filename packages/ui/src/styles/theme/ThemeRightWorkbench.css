@@ -296,7 +296,7 @@
 .rp-send-ai {
   position: absolute;
   left: 0;
-  bottom: 42px;
+  bottom: 48px;
   z-index: var(--vl-z-raised);
   display: flex;
   align-items: center;
@@ -307,28 +307,35 @@
 .rp-send-ai-btn {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  border: 0;
-  border-radius: 50%;
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  border-inline-start: 0;
+  border-radius: 0 var(--vl-radius-pill) var(--vl-radius-pill) 0;
   corner-shape: round;
-  background: var(--vl-accent);
-  color: var(--vl-on-accent);
-  opacity: 0.5;
-  box-shadow: var(--vl-elevation-prominent);
+  background: var(--vl-layer-1);
+  color: var(--vl-ink-2);
+  opacity: 0.78;
+  box-shadow: var(--vl-capsule-shadow);
   cursor: pointer;
   pointer-events: auto;
-  transform: translateX(-14px);
+  transform: translateX(0);
   transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 480ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1) 420ms,
     opacity 120ms ease,
-    background 120ms ease;
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
 }
 
 .rp-send-ai-btn:is(:hover, :focus-visible):not(:disabled) {
-  background: var(--vl-accent-hover);
-  transform: translateX(4px);
+  background: var(--vl-accent);
+  border-color: var(--vl-accent);
+  color: var(--vl-on-accent);
+  border-radius: 50%;
+  border-inline-start: var(--vl-border-width) solid var(--vl-accent);
+  transform: translateX(6px);
   opacity: 1;
   transition-delay: 0ms;
 }
