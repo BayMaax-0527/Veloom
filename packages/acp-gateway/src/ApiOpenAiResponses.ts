@@ -13,6 +13,7 @@ import {
   iterateSseEvents,
   parseToolArgsStrict,
   readErrorBody,
+  usesGpt6Responses,
   type ApiToolDefinition,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
@@ -20,13 +21,23 @@ import type { ApiCompletion, ApiToolRequest } from "./ApiClientProviders.js";
 
 export interface ResponsesApiRequestOptions extends RunApiTurnOptions {
   wireMessages: Record<string, unknown>[];
+  nativeWebSearch: boolean;
 }
 
-function toResponsesInputItems(wireMessages: Record<string, unknown>[]): Record<string, unknown>[] {
+// Kept on this model loop's assistant message only. Symbols do not serialize
+// into chat history or another provider's request.
+const responseOutput = Symbol("responses.output");
+type ResponseMessage = Record<string, unknown> & { [responseOutput]?: Record<string, unknown>[] };
+
+function toResponsesInputItems(wireMessages: ResponseMessage[]): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
   for (const msg of wireMessages) {
     const role = msg.role;
     if (role === "system") continue;
+    if (role === "assistant" && msg[responseOutput]) {
+      items.push(...msg[responseOutput]);
+      continue;
+    }
     if (role === "tool") {
       items.push({
         type: "function_call_output",
@@ -58,9 +69,13 @@ function toResponsesInputItems(wireMessages: Record<string, unknown>[]): Record<
     if (role === "user" || role === "assistant") {
       const content = msg.content;
       if (typeof content === "string") {
+        if (role === "assistant") {
+          items.push({ role, content });
+          continue;
+        }
         items.push({
           role,
-          content: [{ type: role === "assistant" ? "output_text" : "input_text", text: content }],
+          content: [{ type: "input_text", text: content }],
         });
       } else if (Array.isArray(content)) {
         const parts: Record<string, unknown>[] = [];
@@ -85,14 +100,19 @@ function toResponsesInputItems(wireMessages: Record<string, unknown>[]): Record<
   return items;
 }
 
-function buildResponsesTools(tools?: ApiToolDefinition[]): Record<string, unknown>[] {
-  const result: Record<string, unknown>[] = [{ type: "web_search" }];
+function buildResponsesTools(
+  tools: ApiToolDefinition[] | undefined,
+  nativeWebSearch: boolean
+): Record<string, unknown>[] {
+  const result: Record<string, unknown>[] = nativeWebSearch ? [{ type: "web_search" }] : [];
   for (const t of tools ?? []) {
     result.push({
       type: "function",
       name: t.name,
       description: t.description,
       parameters: t.inputSchema,
+      // Preserve optional parameters in the existing workspace and MCP schemas.
+      strict: false,
     });
   }
   return result;
@@ -157,17 +177,21 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     headers.Authorization = `Bearer ${profile.apiKey.trim()}`;
   }
 
+  const tools = buildResponsesTools(options.tools, options.nativeWebSearch);
   const body: Record<string, unknown> = {
     model,
     input: toResponsesInputItems(options.wireMessages),
-    tools: buildResponsesTools(options.tools),
+    store: false,
+    ...(tools.length ? { tools, include: ["reasoning.encrypted_content"] } : {}),
     stream: true,
   };
   if (options.systemPrompt.trim()) {
     body.instructions = options.systemPrompt.trim();
   }
-  if (options.thoughtLevel && !["off", "none", "disabled"].includes(options.thoughtLevel.toLowerCase())) {
-    body.reasoning = { effort: options.thoughtLevel };
+  if (options.thoughtLevel) {
+    const effort = options.thoughtLevel.toLowerCase();
+    if (!["off", "none", "disabled"].includes(effort)) body.reasoning = { effort };
+    else if (usesGpt6Responses(profile, model)) body.reasoning = { effort: "none" };
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -217,6 +241,8 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
   const completedSearchIds = new Set<string>();
   const fnCalls = new Map<string, { callId: string; name: string; argumentsText: string }>();
   const itemIdToCallId = new Map<string, string>();
+  const doneItems = new Map<number, Record<string, unknown>>();
+  let output: Record<string, unknown>[] = [];
 
   const pushUrlCitation = (raw: Record<string, unknown>) => {
     const urlStr = typeof raw.url === "string" ? raw.url.trim() : "";
@@ -278,6 +304,20 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
     }
   };
 
+  const readCompletedOutput = (items: Record<string, unknown>[]) => {
+    output = items;
+    inspectOutputItems(items);
+    if (assistantText) return;
+    for (const item of items) {
+      if (item.type !== "message" || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (part.type === "output_text" && typeof part.text === "string") {
+          assistantText += part.text;
+          callbacks?.onTextDelta?.(part.text);
+        }
+      }
+    }
+  };
   const contentType = res.headers.get("content-type") || "";
   if (!res.body || !contentType.includes("text/event-stream")) {
     const json = (await res.json()) as Record<string, unknown>;
@@ -288,17 +328,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       );
     }
     if (Array.isArray(json.output)) {
-      inspectOutputItems(json.output);
-      for (const rawItem of json.output as Array<Record<string, unknown>>) {
-        if (rawItem.type === "message" && Array.isArray(rawItem.content)) {
-          for (const part of rawItem.content as Array<Record<string, unknown>>) {
-            if (part.type === "output_text" && typeof part.text === "string") {
-              assistantText += part.text;
-              callbacks?.onTextDelta?.(part.text);
-            }
-          }
-        }
-      }
+      readCompletedOutput(json.output);
     } else if (typeof json.output_text === "string") {
       assistantText = json.output_text;
       callbacks?.onTextDelta?.(assistantText);
@@ -357,6 +387,12 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       } else if (evType === "response.output_item.added" || evType === "response.output_item.done") {
         const item = parsed.item as Record<string, unknown> | undefined;
         if (item) {
+          if (evType === "response.output_item.done") {
+            doneItems.set(
+              typeof parsed.output_index === "number" ? parsed.output_index : doneItems.size,
+              item
+            );
+          }
           if (item.type === "function_call") {
             const itemId = typeof item.id === "string" && item.id ? item.id : "";
             const callId =
@@ -396,7 +432,7 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
         stopReason = evType === "response.incomplete" ? "length" : "end_turn";
         const resp = parsed.response as Record<string, unknown> | undefined;
         if (resp && Array.isArray(resp.output)) {
-          inspectOutputItems(resp.output);
+          readCompletedOutput(resp.output);
         }
         const searchCount = Math.max(seenSearchIds.size, completedSearchIds.size);
         roundUsage = responsesUsage(resp?.usage as Record<string, unknown> | undefined, model, searchCount);
@@ -441,8 +477,19 @@ export async function requestOpenAiResponses(options: ResponsesApiRequestOptions
       parsed: parseToolArgsStrict(tc.argumentsText),
     }));
 
-  const assistantMsg: Record<string, unknown> = {
+  // Stateless continuation requires the original ordered output, including
+  // encrypted reasoning and message phases, before the function results.
+  if (!output.length && doneItems.size) {
+    output = [...doneItems].sort(([a], [b]) => a - b).map(([, item]) => item);
+  }
+  const replay =
+    parsedCalls.length > 0 &&
+    parsedCalls.every((call) =>
+      output.some((item) => item.type === "function_call" && item.call_id === call.id)
+    );
+  const assistantMsg: ResponseMessage = {
     role: "assistant",
+    ...(replay ? { [responseOutput]: output } : {}),
     content: assistantText || null,
     ...(parsedCalls.length
       ? {

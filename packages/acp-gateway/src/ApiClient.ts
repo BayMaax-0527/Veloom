@@ -18,6 +18,7 @@ import {
   buildOpenAiUrl,
   readErrorBody,
   sanitizeApiBaseUrl,
+  usesGpt6Responses,
   type ApiChatTurnMessage,
   type ApiToolDefinition,
   type ApiToolExecResult,
@@ -239,10 +240,22 @@ export async function testApiProfile(
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     let reply = "";
+    // Test tool declaration and the profile's default effort in the same
+    // request. This synthetic tool has no dispatcher or workspace access.
+    const probeTools = usesGpt6Responses(profile, model);
     await runApiTurn({
       profile,
       modelId: model,
-      thoughtLevel: null,
+      thoughtLevel: probeTools ? (profile.thoughtLevels?.find(Boolean) ?? null) : null,
+      tools: probeTools
+        ? [
+            {
+              name: "connection_probe",
+              description: "Connectivity probe only. Do not call this function.",
+              inputSchema: { type: "object", properties: {}, additionalProperties: false },
+            },
+          ]
+        : undefined,
       systemPrompt: "You are a connectivity test endpoint. Reply briefly with OK.",
       messages: [{ role: "user", content: "Reply with OK" }],
       callbacks: {
@@ -252,7 +265,7 @@ export async function testApiProfile(
       },
       signal: controller.signal,
       nativeSearch: { enabled: false, forceDisable: true },
-      maxToolRounds: 0,
+      maxToolRounds: probeTools ? 1 : 0,
       maxRetries: 0,
       fetchImpl,
     });

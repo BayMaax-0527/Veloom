@@ -10,6 +10,7 @@ import {
   normalizeStrictAlternationMessages,
   safeJsonParse,
   truncatePreview,
+  usesGpt6Responses,
   type ApiToolExecResult,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
@@ -267,7 +268,13 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         }
         throw new Error(t("rt.search.incompatError", { reason }));
       }
-      if (native && canDispatch && activeTools?.length && rejectsTools(error)) {
+      if (
+        native &&
+        canDispatch &&
+        activeTools?.length &&
+        rejectsTools(error) &&
+        !usesGpt6Responses(profile, model)
+      ) {
         native = false;
         callbacks?.onStage?.("waiting_response", t("rt.stage.fallbackReadOnly"));
         continue;

@@ -191,6 +191,16 @@ export function buildOpenAiUrl(baseUrl: string, path: string): string {
   return `${base}${path}`;
 }
 
+// GPT-6 tool turns with reasoning require Responses. Match the actual official
+// endpoint, never a provider label or a model alias on a compatible gateway.
+export function usesGpt6Responses(profile: ApiProviderProfile, model: string): boolean {
+  return (
+    profile.protocol === "openai-compatible" &&
+    /^gpt-6(?:\.\d+)?(?:-|$)/i.test(model) &&
+    URL.parse(buildOpenAiUrl(profile.baseUrl, "/responses"))?.href === "https://api.openai.com/v1/responses"
+  );
+}
+
 export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): string {
   const sanitized = sanitizeApiBaseUrl(baseUrl, "gemini").url;
   const base = normalizeBaseUrl(sanitized, "https://generativelanguage.googleapis.com/v1beta");

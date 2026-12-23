@@ -21,6 +21,7 @@ import {
   parseToolArgsStrict,
   readErrorBody,
   sanitizeSchemaForGemini,
+  usesGpt6Responses,
   type OpenAiUsage,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
@@ -91,13 +92,14 @@ export function requestCompletion(options: ProviderRequest): Promise<ApiCompleti
     toolNames: (options.tools ?? []).map((t) => t.name),
     displayCompliant: options.nativeSearch?.displayCompliant,
   });
-  if (
+  const nativeWebSearch = Boolean(
     options.nativeSearch?.enabled &&
-    !options.nativeSearch.forceDisable &&
-    capability.available &&
-    capability.mode === "openai_responses_web_search"
-  ) {
-    return requestOpenAiResponses(options);
+      !options.nativeSearch.forceDisable &&
+      capability.available &&
+      capability.mode === "openai_responses_web_search"
+  );
+  if (nativeWebSearch || usesGpt6Responses(options.profile, effectiveModel)) {
+    return requestOpenAiResponses({ ...options, nativeWebSearch });
   }
   return requestOpenAi(options);
 }
