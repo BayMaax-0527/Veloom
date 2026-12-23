@@ -9,8 +9,10 @@ import {
 import { isPreviewableMediaExt } from "../../../shared/src/MediaPortals.js";
 import type { ActiveCanvasState, FileEntry } from "../../../shared/src/Types.js";
 
-export type SpaceCategory = "all" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
-export type SpaceFileCategory = Exclude<SpaceCategory, "all">;
+export type SpaceCategory =
+  "all" | "inbox" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
+export type SpaceFileCategory = Exclude<SpaceCategory, "all" | "inbox">;
+export type SpaceTopTab = "all" | "inbox";
 
 export interface SpaceCategoryMeta<TId extends SpaceCategory = SpaceCategory> {
   id: TId;
@@ -81,6 +83,27 @@ export const SPACE_FILE_CATEGORIES: readonly SpaceCategoryMeta<SpaceFileCategory
   },
 ];
 
+export const SPACE_TOP_TABS: readonly SpaceCategoryMeta<SpaceTopTab>[] = [
+  {
+    id: "all",
+    get label() {
+      return t("sf.cat.project");
+    },
+    get title() {
+      return t("sf.cat.projectTitle");
+    },
+  },
+  {
+    id: "inbox",
+    get label() {
+      return t("sf.cat.inbox");
+    },
+    get title() {
+      return t("sf.cat.inboxTitle");
+    },
+  },
+];
+
 export const SPACE_FILTER_ITEMS: readonly SpaceCategoryMeta<SpaceCategory>[] = [
   {
     id: "all",
@@ -96,7 +119,10 @@ export const SPACE_FILTER_ITEMS: readonly SpaceCategoryMeta<SpaceCategory>[] = [
 
 export const SPACE_CATEGORY_TITLES: Record<SpaceCategory, string> = {
   get all() {
-    return t("sf.cat.allTitle");
+    return t("sf.cat.projectTitle");
+  },
+  get inbox() {
+    return t("sf.cat.inboxTitle");
   },
   get markdown() {
     return t("sf.cat.markdownTitle");
@@ -163,6 +189,96 @@ export function formatModifiedTime(mtimeMs?: number): string {
 }
 
 export const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function collectProjectDirs(
+  projectRoot: string | null,
+  dirEntries: readonly FileEntry[],
+  allProjectFiles: readonly FileEntry[]
+): string[] {
+  if (!projectRoot) return [];
+  const set = new Set<string>([projectRoot]);
+  for (const d of dirEntries) {
+    if (d.isDirectory) set.add(d.path);
+  }
+  for (const f of allProjectFiles) {
+    const idx = f.relativePath.lastIndexOf("/");
+    if (idx > 0) {
+      const parts = f.relativePath.slice(0, idx).split("/");
+      let acc = projectRoot.replace(/\/$/, "");
+      for (const p of parts) {
+        acc = `${acc}/${p}`;
+        set.add(acc);
+      }
+    }
+  }
+  return Array.from(set).sort((a, b) => naturalCollator.compare(a, b));
+}
+
+export function filterAndSortSpaceEntries(params: {
+  isInboxTab: boolean;
+  inboxEntries: readonly FileEntry[];
+  dirEntries: readonly FileEntry[];
+  allProjectFiles: readonly FileEntry[];
+  searchQuery: string;
+  sortBy: "name" | "mtime" | "size";
+  sortDir: "asc" | "desc";
+  userPickedSort: boolean;
+}): FileEntry[] {
+  const {
+    isInboxTab,
+    inboxEntries,
+    dirEntries,
+    allProjectFiles,
+    searchQuery,
+    sortBy,
+    sortDir,
+    userPickedSort,
+  } = params;
+  const q = searchQuery.trim().toLowerCase();
+  const base: readonly FileEntry[] = isInboxTab
+    ? q
+      ? inboxEntries.filter(
+          (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
+        )
+      : inboxEntries
+    : !q
+      ? dirEntries
+      : allProjectFiles.filter(
+          (f) => f.name.toLowerCase().includes(q) || f.relativePath.toLowerCase().includes(q)
+        );
+  if (isInboxTab && !userPickedSort) {
+    return [...base].sort(
+      (a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || naturalCollator.compare(a.name, b.name)
+    );
+  }
+  const factor = sortDir === "asc" ? 1 : -1;
+  return [...base].sort((a, b) => {
+    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+    if (sortBy === "size") return (a.size - b.size) * factor || naturalCollator.compare(a.name, b.name);
+    if (sortBy === "mtime") {
+      return ((a.mtimeMs ?? 0) - (b.mtimeMs ?? 0)) * factor || naturalCollator.compare(a.name, b.name);
+    }
+    return naturalCollator.compare(a.name, b.name) * factor;
+  });
+}
+
+export function buildSpaceBreadcrumbs(
+  project: { name: string; path: string } | null,
+  currentDir: string | null
+): Array<{ label: string; path: string }> {
+  if (!project || !currentDir) return [];
+  const rel = currentDir.startsWith(project.path)
+    ? currentDir.slice(project.path.length).replace(/^\/+/, "")
+    : "";
+  const parts = rel ? rel.split("/") : [];
+  const items: Array<{ label: string; path: string }> = [{ label: project.name, path: project.path }];
+  let acc = project.path;
+  for (const part of parts) {
+    acc = `${acc.replace(/\/$/, "")}/${part}`;
+    items.push({ label: part, path: acc });
+  }
+  return items;
+}
 
 export function fileQuestion(file: FileEntry, anchor?: CanvasAnchor): string {
   const location = [

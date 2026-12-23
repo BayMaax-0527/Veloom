@@ -1,4 +1,5 @@
 import type { I18nKey } from "@veloom/shared/I18n.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
@@ -289,8 +290,8 @@ function ScheduleWorkspace({
   }
   async function saveOutput(name: string, run: ScheduledTaskRunRecord) {
     if (!run.output.trim() || run.projectId !== project.id) return;
-    const outputDirName = t("sk.outputDir");
-    const safeName = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || outputDirName;
+    const outputDirName = SPACE_INBOX_DIR_NAME;
+    const safeName = name.replace(/[\\/:*?"<>|]+/g, "-").trim() || t("sk.outputDir");
     const stamp = new Date(run.startedAt).toISOString().slice(0, -1).replace(/[:.]/g, "-");
     const dir = `${project.path.replace(/\/$/, "")}/${outputDirName}`;
     const path = `${dir}/${safeName}-${stamp}.md`;

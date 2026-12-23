@@ -3,6 +3,7 @@ import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { dialog, shell } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
 import { createUniqueProjectFile } from "../../../packages/shared/src/ProjectFiles.js";
 import { GLOBAL_LOOM_ID, type QuickInboxSubmitInput } from "../../../packages/shared/src/Types.js";
@@ -66,7 +67,11 @@ export function registerUsabilityIpc(rt: MainRuntime): void {
 
       if (params.saveToSpace && project) {
         try {
-          const targetPath = await createUniqueProjectFile(project.path, join("对话归档", defaultName), buf);
+          const targetPath = await createUniqueProjectFile(
+            project.path,
+            join(SPACE_INBOX_DIR_NAME, defaultName),
+            buf
+          );
           return { ok: true, savedPath: targetPath, relativePath: relative(project.path, targetPath) };
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) };

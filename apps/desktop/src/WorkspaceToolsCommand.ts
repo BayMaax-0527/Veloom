@@ -8,6 +8,7 @@ import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
@@ -34,8 +35,15 @@ export async function executeWorkspaceOfficeGenerate(
   const { name, args, projectRoot, permissionPolicy, signal, resolveProjectTarget, permit, denied, onWrite } =
     ctx;
   const format = name === "veloom_generate_docx" ? "docx" : name === "veloom_generate_xlsx" ? "xlsx" : "pptx";
-  const relPath = String(args.path ?? "").trim();
-  if (!relPath) return { outputText: "请提供输出文件路径 path", isError: true };
+  const rawRelPath = String(args.path ?? "").trim();
+  const fallbackTitle = typeof args.title === "string" ? args.title : undefined;
+  if (!rawRelPath && !fallbackTitle?.trim()) return { outputText: "请提供输出文件路径 path", isError: true };
+  const relPath = resolveGeneratedDeliverableRelPath(
+    rawRelPath,
+    fallbackTitle,
+    `deliverable-${Date.now()}`,
+    `.${format}`
+  );
   const rawProt = isProtectedSensitiveFile(relPath, permissionPolicy?.protectedFilePatterns);
   if (rawProt.protected) {
     return {

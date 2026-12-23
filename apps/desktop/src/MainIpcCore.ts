@@ -5,6 +5,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { dialog } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
 import {
   buildApiProviderInfo,
@@ -460,7 +461,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         try {
           const archiveDir = await assertInsideProject(
             rt,
-            join(project.path, "对话归档"),
+            join(project.path, SPACE_INBOX_DIR_NAME),
             project.path,
             true
           );

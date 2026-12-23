@@ -62,7 +62,8 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
       properties: {
         path: {
           type: "string",
-          description: "Output relative path inside the project (e.g. reports/Q2-方案.docx)",
+          description:
+            "Output relative path inside the project (default under 待整理文件/, e.g. 待整理文件/Q2-方案.docx)",
         },
         title: { type: "string", description: "Document title" },
         subtitle: { type: "string", description: "Optional subtitle" },
@@ -109,7 +110,8 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
       properties: {
         path: {
           type: "string",
-          description: "Output relative path inside the project (e.g. reports/预算对比.xlsx)",
+          description:
+            "Output relative path inside the project (default under 待整理文件/, e.g. 待整理文件/预算对比.xlsx)",
         },
         creator: { type: "string", description: "Optional author name" },
         sheets: {
@@ -164,7 +166,8 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
       properties: {
         path: {
           type: "string",
-          description: "Output relative path inside the project (e.g. slides/周汇报.pptx)",
+          description:
+            "Output relative path inside the project (default under 待整理文件/, e.g. 待整理文件/周汇报.pptx)",
         },
         title: { type: "string", description: "Deck title" },
         subtitle: { type: "string", description: "Optional deck subtitle" },
