@@ -632,7 +632,7 @@ export function PdfPreview({
           </span>
           <span className="vl-right-header-meta">
             <FileText size={13} />
-            <span>{t("sf.pdf.pagingLabel", { page: pageNumber, total: numPages || "—" })}</span>
+            <span>PDF</span>
           </span>
         </div>
 

@@ -444,7 +444,12 @@ export function findVendorPresetByBaseUrl(baseUrl?: string | null): ApiVendorPre
   const exact = API_VENDOR_CATALOG.find(
     (p) => !p.isCustom && p.baseUrl.replace(/\/+$/, "").toLowerCase() === clean
   );
-  return exact ?? API_VENDOR_CATALOG.find((p) => p.legacyBaseUrls?.includes(clean));
+  return (
+    exact ??
+    API_VENDOR_CATALOG.find((p) =>
+      p.legacyBaseUrls?.some((u) => u.trim().replace(/\/+$/, "").toLowerCase() === clean)
+    )
+  );
 }
 
 export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
@@ -456,7 +461,7 @@ export function detectProtocolFromUrl(rawUrl: string): ApiProtocol | null {
     const path = parsed.pathname;
     if (
       /\/(?:chat\/completions|responses)\/?$/.test(path) ||
-      (host === "generativelanguage.googleapis.com" && /\/openai(?:\/models)?\/?$/.test(path))
+      (host === "generativelanguage.googleapis.com" && /\/openai(?:\/|$)/.test(path))
     ) {
       return "openai-compatible";
     }

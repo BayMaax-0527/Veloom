@@ -7,6 +7,8 @@ import {
   testApiProfile,
 } from "../packages/acp-gateway/src/ApiClient.js";
 import { buildGeminiUrl } from "../packages/acp-gateway/src/ApiClientStream.js";
+import { inspectNativeSearchCapability } from "../packages/acp-gateway/src/ApiNativeSearch.js";
+import { isBlockedCliCommand } from "../packages/shared/src/BlockedProviders.js";
 import { modelSupportsVision } from "../packages/shared/src/ModelRegistry.js";
 import {
   API_VENDOR_CATALOG,
@@ -181,4 +183,107 @@ test("OpenRouter preserves reasoning_details for tool results on JSON and SSE, s
       assert.equal(calls, 2);
     }
   }
+});
+
+test("OpenRouter SSE coalesces streaming reasoning_details deltas, OpenCode filters after /v1 retry, and default GPT-6/Gemini-4 keep native search", async () => {
+  const openRouter = { ...preset("openrouter"), apiKey: "k" };
+  let capturedAssistant: Record<string, unknown> | undefined;
+  let calls = 0;
+  await runApiTurn({
+    profile: openRouter,
+    modelId: openRouter.defaultModel,
+    thoughtLevel: null,
+    systemPrompt: "test",
+    messages: [{ role: "user", content: "test" }],
+    tools: [{ name: "ping", description: "ping", inputSchema: { type: "object", properties: {} } }],
+    maxRetries: 0,
+    maxToolRounds: 2,
+    executeTool: async () => ({ outputText: "pong" }),
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      const body = JSON.parse(String(init?.body));
+      if (calls === 2) {
+        capturedAssistant = body.messages.find((m: { role: string }) => m.role === "assistant");
+        return Response.json({ choices: [{ message: { content: "done" }, finish_reason: "stop" }] });
+      }
+      const events = [
+        { delta: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "Step 1: " }] } },
+        {
+          delta: {
+            reasoning_details: [{ type: "reasoning.text", index: 0, text: "check", signature: "sig-0" }],
+          },
+        },
+        {
+          delta: {
+            reasoning_details: [{ type: "reasoning.encrypted", index: 1, data: "enc" }],
+            tool_calls: [{ id: "tc1", type: "function", function: { name: "ping", arguments: "{}" } }],
+          },
+          finish_reason: "tool_calls",
+        },
+      ];
+      return new Response(events.map((c) => "data: " + JSON.stringify({ choices: [c] }) + "\n\n").join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+  assert.deepEqual(capturedAssistant?.reasoning_details, [
+    { type: "reasoning.text", index: 0, text: "Step 1: check", signature: "sig-0" },
+    { type: "reasoning.encrypted", index: 1, data: "enc" },
+  ]);
+
+  // OpenCode model filter still applies after /v1 404 retry
+  let seenUrls: string[] = [];
+  const listed = await fetchApiModels(
+    { protocol: "openai-compatible", baseUrl: "https://opencode.ai/inference/openai", apiKey: "k" },
+    async (url) => {
+      const s = String(url);
+      seenUrls.push(s);
+      if (s.endsWith("/openai/models")) return new Response("not found", { status: 404 });
+      return Response.json({
+        data: [
+          {
+            id: "free-only",
+            type: "chat",
+            api: { "chat-completions": true },
+            cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+          },
+          {
+            id: "paid-chat",
+            type: "chat",
+            api: { "chat-completions": true },
+            cost: { text: { input: { price: 1 }, output: { price: 2 } } },
+          },
+        ],
+      });
+    }
+  );
+  assert.equal(listed.ok, true);
+  assert.equal(listed.normalizedBaseUrl, "https://opencode.ai/inference/openai/v1");
+  assert.deepEqual(listed.models, ["paid-chat"]);
+  assert.equal(seenUrls.length, 2);
+
+  // Gemini query-string stripping & Google OpenAI subpaths
+  assert.equal(
+    sanitizeDraftBaseUrl(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent?alt=sse&key=abc",
+      "gemini"
+    ).url,
+    "https://generativelanguage.googleapis.com/v1beta"
+  );
+  assert.equal(
+    detectProtocolFromUrl("https://generativelanguage.googleapis.com/v1beta/openai/completions"),
+    "openai-compatible"
+  );
+
+  // Native search stays enabled for GPT-6 and Gemini 4 starter models
+  const openaiCap = inspectNativeSearchCapability({ profile: preset("openai"), modelId: "gpt-6-luna" });
+  assert.equal(openaiCap.supported, true);
+  assert.equal(openaiCap.mode, "openai_responses_web_search");
+  const geminiCap = inspectNativeSearchCapability({ profile: preset("gemini"), modelId: "gemini-4-carbon" });
+  assert.equal(geminiCap.supported, true);
+  assert.equal(geminiCap.mode, "gemini_google_search");
+  assert.equal(geminiCap.supportsMixedFunctionTools, true);
+
+  // BlockedProviders blocks uv + ==version forms
+  assert.equal(isBlockedCliCommand("uv", ["tool", "install", "claude-code==1.2.3"]), true);
 });

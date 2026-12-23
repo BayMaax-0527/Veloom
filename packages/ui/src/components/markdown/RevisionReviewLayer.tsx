@@ -415,13 +415,53 @@ export function RevisionReviewLayer({
       // The editor has shown the error. Leave the suggestion available for review.
     }
   }
+  async function rejectDraft(draftId: string, close = false) {
+    try {
+      await onRejectAiDraft?.(draftId);
+      if (close) setOpenKey(null);
+    } catch {
+      // The editor has shown the error. Leave the suggestion available for review.
+    }
+  }
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const buttonMapRef = useRef(new Map<string, HTMLButtonElement>());
   const handledBrowseRef = useRef(0);
   const lastAiIndexRef = useRef(-1);
+
+  useEffect(() => {
+    setHostEl(hostRef.current);
+  }, [hostRef]);
+
+  useEffect(() => {
+    if (!drawerOpen && !aiDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDrawerOpen(false);
+        setAiDrawerOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawerOpen, aiDrawerOpen]);
+
+  const toggleAiDrawer = () => {
+    setAiDrawerOpen((v) => {
+      const next = !v;
+      if (next) setDrawerOpen(false);
+      return next;
+    });
+  };
+  const toggleManualDrawer = () => {
+    setDrawerOpen((v) => {
+      const next = !v;
+      if (next) setAiDrawerOpen(false);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!browseAiSignal || browseAiSignal === handledBrowseRef.current) return;
@@ -443,7 +483,11 @@ export function RevisionReviewLayer({
       }
     }
     if (aiDrafts.length > 0) {
-      setAiDrawerOpen((v) => !v);
+      setAiDrawerOpen((v) => {
+        const next = !v;
+        if (next) setDrawerOpen(false);
+        return next;
+      });
     }
   }, [browseAiSignal, marks, aiDrafts.length]);
 
@@ -621,7 +665,7 @@ export function RevisionReviewLayer({
             </span>
           </div>
           <div className="vl-rev-banner-actions">
-            <button type="button" className="vl-modal-text-btn" onClick={() => setAiDrawerOpen((v) => !v)}>
+            <button type="button" className="vl-modal-text-btn" onClick={toggleAiDrawer}>
               <span>
                 {aiDrawerOpen ? t("mr.rev.collapseList") : t("mr.rev.expandList", { count: aiDrafts.length })}
               </span>
@@ -665,21 +709,26 @@ export function RevisionReviewLayer({
         </div>
       )}
 
-      {/* Floating Anchored AI Drafts Card */}
-      {aiDrawerOpen && aiDrafts.length > 0 && (
-        <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.aiSuggestion")}>
-          {aiDrafts.map((draft, idx) => (
-            <AiDraftDetailCard
-              key={draft.draftId}
-              draft={draft}
-              onClose={idx === 0 ? () => setAiDrawerOpen(false) : undefined}
-              onAccept={() => void acceptDraft(draft)}
-              onReject={() => void onRejectAiDraft?.(draft.draftId)}
-              onRefine={onRefineAiDraft ? (ins) => onRefineAiDraft(draft, ins) : undefined}
-            />
-          ))}
-        </div>
-      )}
+      {/* Floating Anchored AI Drafts Card (portaled into editor body below banners) */}
+      {aiDrawerOpen &&
+        aiDrafts.length > 0 &&
+        (() => {
+          const drawerNode = (
+            <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.aiSuggestion")}>
+              {aiDrafts.map((draft, idx) => (
+                <AiDraftDetailCard
+                  key={draft.draftId}
+                  draft={draft}
+                  onClose={idx === 0 ? () => setAiDrawerOpen(false) : undefined}
+                  onAccept={() => void acceptDraft(draft)}
+                  onReject={() => void rejectDraft(draft.draftId)}
+                  onRefine={onRefineAiDraft ? (ins) => onRefineAiDraft(draft, ins) : undefined}
+                />
+              ))}
+            </div>
+          );
+          return hostEl ? createPortal(drawerNode, hostEl) : drawerNode;
+        })()}
 
       {/* Top Manual Revision Mode Banner */}
       {revisionActive && (
@@ -696,7 +745,7 @@ export function RevisionReviewLayer({
           <div className="vl-rev-banner-actions">
             {revisions.length > 0 && (
               <>
-                <button type="button" className="vl-modal-text-btn" onClick={() => setDrawerOpen((v) => !v)}>
+                <button type="button" className="vl-modal-text-btn" onClick={toggleManualDrawer}>
                   <span>
                     {drawerOpen
                       ? t("mr.rev.collapseList")
@@ -730,25 +779,31 @@ export function RevisionReviewLayer({
         </div>
       )}
 
-      {/* Floating Manual Revision List Card */}
-      {revisionActive && drawerOpen && revisions.length > 0 && (
-        <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.modeTitle")}>
-          {revisions.map((rev, idx) => (
-            <RevisionDetailCard
-              key={rev.id}
-              entry={rev}
-              onClose={idx === 0 ? () => setDrawerOpen(false) : undefined}
-              onResolve={(accept) => onResolve(rev, accept)}
-            />
-          ))}
-        </div>
-      )}
+      {/* Floating Manual Revision List Card (portaled into editor body below banners) */}
+      {revisionActive &&
+        drawerOpen &&
+        revisions.length > 0 &&
+        (() => {
+          const drawerNode = (
+            <div className="vl-rev-drawer" role="dialog" aria-label={t("mr.rev.modeTitle")}>
+              {revisions.map((rev, idx) => (
+                <RevisionDetailCard
+                  key={rev.id}
+                  entry={rev}
+                  onClose={idx === 0 ? () => setDrawerOpen(false) : undefined}
+                  onResolve={(accept) => onResolve(rev, accept)}
+                />
+              ))}
+            </div>
+          );
+          return hostEl ? createPortal(drawerNode, hostEl) : drawerNode;
+        })()}
 
       {/* Margin Markers inside Scroll Container */}
       {scroller &&
         marks.length > 0 &&
         createPortal(
-          <div className="vl-rev-margin-layer" aria-label={t("mr.rev.marginLayerAria")}>
+          <div className="vl-rev-margin-layer" role="region" aria-label={t("mr.rev.marginLayerAria")}>
             {marks.map((mark) => (
               <button
                 key={mark.key}
@@ -811,8 +866,7 @@ export function RevisionReviewLayer({
                       void acceptDraft(draft, true);
                     }}
                     onReject={() => {
-                      void onRejectAiDraft?.(draft.draftId);
-                      setOpenKey(null);
+                      void rejectDraft(draft.draftId, true);
                     }}
                     onRefine={
                       onRefineAiDraft

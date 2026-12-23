@@ -41,6 +41,7 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
   if (!aiReviewExpanded) return null;
 
   const allSelected = parsedDiffItems.length > 0 && selectedDiffIds.size === parsedDiffItems.length;
+  const partiallySelected = selectedDiffIds.size > 0 && selectedDiffIds.size < parsedDiffItems.length;
 
   return (
     <div
@@ -89,6 +90,9 @@ export function MindMapAiReviewBar(props: MindMapAiReviewBarProps) {
                 <input
                   type="checkbox"
                   checked={allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = partiallySelected;
+                  }}
                   onChange={() =>
                     onSelectDiffIds(allSelected ? new Set() : new Set(parsedDiffItems.map((it) => it.id)))
                   }

@@ -198,9 +198,12 @@ export function conversationContext(
       /* Free text query. */
     }
     if (typeof lookup.calendarFrom === "string" && typeof lookup.calendarUntil === "string") {
+      const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim());
       const start = Date.parse(lookup.calendarFrom),
         end = Date.parse(lookup.calendarUntil);
-      if (!(start < end)) return "请提供有效的日程查询起止时间和时区";
+      if (!hasOffset(lookup.calendarFrom) || !hasOffset(lookup.calendarUntil) || !(start < end)) {
+        return "请提供有效的日程查询起止时间和时区";
+      }
       const entries = db
         .prepare(`SELECT o.original_id,json_extract(o.metadata_json,'$.calendar') AS event
         FROM originals o JOIN sources_cursor s USING(source_id)
@@ -208,29 +211,47 @@ export function conversationContext(
         AND s.category='calendar' AND s.access_tier='full' AND json_type(o.metadata_json,'$.calendar')='object'
         ORDER BY json_extract(o.metadata_json,'$.calendar.start')`)
         .all(domain);
-      const events = entries.flatMap((row) => {
+      const MAX_CALENDAR_EVENTS = 40;
+      const MAX_CALENDAR_ITEM_CHARS = 1200;
+      let truncated = false;
+      const events: Array<{
+        id: string;
+        text: string;
+        start: unknown;
+        endExclusive: unknown;
+        allDay: unknown;
+      }> = [];
+      for (const row of entries) {
         const c = JSON.parse(String(row.event));
         const at = Date.parse(c.start),
           until = Date.parse(c.end);
-        if (c.cancelled || !(at < end && (until > start || at >= start))) return [];
+        if (c.cancelled || !(at < end && (until > start || at >= start))) continue;
         const item = original(db, String(row.original_id), domain);
-        if (!item?.active) return [];
+        if (!item?.active) continue;
+        if (events.length >= MAX_CALENDAR_EVENTS) {
+          truncated = true;
+          break;
+        }
         let index = ctx.os.findIndex((o) => o.original_id === item.original_id);
         if (index < 0) index = ctx.os.push(item) - 1;
-        return [
-          {
-            id: "O" + (index + 1),
-            text: item.raw_text,
-            start: c.start,
-            endExclusive: c.end,
-            allDay: c.allDay,
-          },
-        ];
-      });
+        const rawText = item.raw_text ?? "";
+        const text =
+          rawText.length > MAX_CALENDAR_ITEM_CHARS
+            ? `${rawText.slice(0, MAX_CALENDAR_ITEM_CHARS)}…`
+            : rawText;
+        events.push({
+          id: "O" + (index + 1),
+          text,
+          start: c.start,
+          endExclusive: c.end,
+          allDay: c.allDay,
+        });
+      }
       return JSON.stringify({
         scope: "当前范围已导入且获授权的日历",
         from: lookup.calendarFrom,
         until: lookup.calendarUntil,
+        ...(truncated ? { truncated: true } : {}),
         events,
       });
     }

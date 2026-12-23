@@ -239,7 +239,9 @@ export function FollowToolbarOverlay({
       ref={ref}
       className="mm-follow-bar nodrag nopan"
       data-menu-above={chosen.y > height - chosen.y - size.h || undefined}
-      data-clear-top-right={(!outside && ids.length === 1 && top < 56 && right > width - 184) || undefined}
+      data-clear-bottom-right={
+        (!outside && ids.length === 1 && bottom > height - 56 && right > width - 184) || undefined
+      }
       data-clear-bottom-left={
         (!outside && ids.length === 1 && bottom > height - 96 && left < 136) || undefined
       }

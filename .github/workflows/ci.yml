@@ -116,3 +116,7 @@ jobs:
           scripts/UserJourneyAuditBatch4Regression.test.ts
           scripts/UserJourneyAuditBatch5Regression.test.ts
           scripts/UserJourneyAuditBatch6Regression.test.ts
+          scripts/CliDistributionRegression.test.ts
+          scripts/ProviderCatalogRegression.test.ts
+          scripts/JourneyRepairsRegression.test.ts
+          scripts/ScheduledCalendarRegression.test.ts

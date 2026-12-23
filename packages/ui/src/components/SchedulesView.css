@@ -140,6 +140,14 @@
     color: var(--vl-accent);
   }
 
+  .schedule-status[data-status="partial"] {
+    color: var(--vl-warning-ink);
+  }
+
+  .schedule-status[data-status="cancelled"] {
+    color: var(--vl-muted);
+  }
+
   .schedule-state-pill {
     display: inline-flex;
     align-items: center;

@@ -33,7 +33,7 @@ export function formatSessionMarkdownExport(params: {
     let base = msg.content.trim() || t("rt.export.emptyBody");
     const read = params.readPanel;
     if (read && msg.role === "assistant") {
-      const panels = getRenderableBlocks(msg).flatMap((b) =>
+      const panels = summaryBlocks(getRenderableBlocks(msg)).flatMap((b) =>
         b.type === "text"
           ? chatPanelExport(
               read,

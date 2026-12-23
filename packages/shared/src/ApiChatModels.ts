@@ -10,7 +10,7 @@ export function isChatCandidate(baseUrl: string, id: string): boolean {
     !specializedModels.has(name) &&
     !/^gpt-image-\d+(?:\.\d+)?(?:-(?:mini|flare|sunburst))?$/.test(name) &&
     !/^gpt-(?:live|realtime)(?:-\d+(?:\.\d+)?)?(?:-(?:mini|translate|whisper|transcribe))?$/.test(name) &&
-    !/^gpt-4o(?:-mini)?-(?:transcribe(?:-diarize)?|tts)$/.test(name)
+    !/^gpt-4o(?:-mini)?-(?:transcribe(?:-diarize)?|tts|realtime(?:-preview)?)$/.test(name)
   );
 }
 const specializedModels = new Set([
@@ -30,4 +30,7 @@ const specializedModels = new Set([
   "omni-moderation",
   "text-moderation-latest",
   "text-moderation-stable",
+  "gpt-3.5-turbo-instruct",
+  "babbage-002",
+  "davinci-002",
 ]);

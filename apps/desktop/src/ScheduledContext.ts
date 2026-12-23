@@ -143,18 +143,15 @@ async function buildReadOnlyCalendarBriefSection(
             .replace(/<\/?untrusted_calendar_data>/gi, "")
             .slice(0, MAX_EVENT_LINE_CHARS);
           const entryLine = `- ${sanitized}`;
-          if (totalChars + entryLine.length > MAX_TOTAL_CALENDAR_CHARS) {
+          const nextChars = totalChars + entryLine.length + (lines.length > 0 ? 1 : 0);
+          if (lines.length >= 20 || nextChars > MAX_TOTAL_CALENDAR_CHARS) {
             truncated = true;
             break;
           }
           lines.push(entryLine);
-          totalChars += entryLine.length + 1;
-          if (lines.length >= 20) {
-            truncated = !!page.next || item !== page.items.at(-1);
-            break;
-          }
+          totalChars = nextChars;
         }
-        if (truncated || !page.next || lines.length >= 20 || totalChars >= MAX_TOTAL_CALENDAR_CHARS) break;
+        if (truncated || !page.next) break;
       }
     } catch {
       signal.throwIfAborted();

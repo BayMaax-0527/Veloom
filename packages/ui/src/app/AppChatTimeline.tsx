@@ -132,7 +132,13 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onElicitationDecision,
     onOpenExternalUrl,
   } = props;
-  const permissionLines = pendingPermission?.summary?.split("\n") ?? [];
+  const permissionLines = useMemo(() => {
+    const raw = pendingPermission?.summary;
+    if (!raw || !raw.trim()) return [];
+    const lines = raw.split(/\r?\n/);
+    while (lines.length > 0 && !lines[lines.length - 1]?.trim()) lines.pop();
+    return lines;
+  }, [pendingPermission?.summary]);
 
   const messages = useMemo(() => originalMessages.map(historyLabels), [originalMessages]);
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
@@ -665,24 +671,24 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 <div className="perm-actions">
                   {(() => {
                     const rejectOpts = pendingPermission.options.filter((o) => o.kind.startsWith("reject"));
+                    const hasRejectOnce = rejectOpts.some((o) => o.kind === "reject_once");
                     const allowOpts = pendingPermission.options.filter((o) => !o.kind.startsWith("reject"));
                     const primaryAllow =
                       allowOpts.find((o) => o.kind === "allow_once") ?? allowOpts[0] ?? null;
                     const secondaryAllows = allowOpts.filter((o) => o !== primaryAllow);
                     return (
                       <>
-                        {rejectOpts.length > 0 ? (
-                          rejectOpts.map((opt) => (
-                            <button
-                              type="button"
-                              key={opt.optionId}
-                              className="vl-modal-text-btn is-danger"
-                              onClick={() => onPermissionDecision(opt.optionId)}
-                            >
-                              {opt.name}
-                            </button>
-                          ))
-                        ) : (
+                        {rejectOpts.map((opt) => (
+                          <button
+                            type="button"
+                            key={opt.optionId}
+                            className="vl-modal-text-btn is-danger"
+                            onClick={() => onPermissionDecision(opt.optionId)}
+                          >
+                            {opt.name}
+                          </button>
+                        ))}
+                        {!hasRejectOnce && (
                           <button
                             type="button"
                             className="vl-modal-text-btn is-danger"

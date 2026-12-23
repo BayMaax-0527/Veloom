@@ -12,7 +12,7 @@ import type {
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
-import { API_VENDOR_CATALOG } from "./ApiProviderCatalog.js";
+import { API_VENDOR_CATALOG, sanitizeDraftBaseUrl } from "./ApiProviderCatalog.js";
 import { DEFER_ORGANIZING, modelChoice, useProviderOptions } from "./CoreSettingsModels.js";
 import { VeloomBrandMark } from "./VeloomBrandMark.js";
 
@@ -128,13 +128,32 @@ export function OnboardingEngineStep({
     onSavingChange?.(true);
     setInlineApiNotice(null);
     try {
-      const ollamaBase = isOllama && rawValue ? new URL(rawValue) : null;
-      if (ollamaBase?.pathname === "/" && !ollamaBase.search && !ollamaBase.hash) ollamaBase.pathname = "/v1";
+      let baseUrl = activeVendor.baseUrl;
+      if (isOllama && rawValue) {
+        const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawValue) ? rawValue : `http://${rawValue}`;
+        let parsed: URL;
+        try {
+          parsed = new URL(candidate);
+        } catch {
+          setInlineApiNotice({ ok: false, text: t("error.networkOrKey") });
+          return;
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          setInlineApiNotice({ ok: false, text: t("error.networkOrKey") });
+          return;
+        }
+        const sanitized = sanitizeDraftBaseUrl(parsed.href, activeVendor.protocol).url || parsed.href;
+        const normalized = new URL(sanitized);
+        if (normalized.pathname === "/" && !normalized.search && !normalized.hash) {
+          normalized.pathname = "/v1";
+        }
+        baseUrl = normalized.href.replace(/\/+$/, "");
+      }
       const profile: ApiProviderProfile = {
         id: activeVendor.id,
         name: activeVendor.name,
         protocol: activeVendor.protocol,
-        baseUrl: ollamaBase?.href ?? activeVendor.baseUrl,
+        baseUrl,
         apiKey: isOllama ? "" : rawValue,
         defaultModel: activeVendor.models[0] ?? "",
         models: [...activeVendor.models],

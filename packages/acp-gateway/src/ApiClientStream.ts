@@ -229,12 +229,12 @@ export function sanitizeSchemaForGemini(raw: unknown, depth = 0): Record<string,
         variants.every((v) => v && ["string", "boolean", "number", "integer", "null"].includes(v.type))
       ) {
         const scalars = variants.filter((v) => v.type !== "null");
-        if (scalars.length > 1)
+        // Gemini REST v1beta Schema rejects sibling fields (nullable/description) alongside anyOf.
+        if (scalars.length > 1) {
           return {
             anyOf: scalars.map((v) => sanitizeSchemaForGemini(v, depth + 1)),
-            ...(scalars.length < variants.length ? { nullable: true } : {}),
-            ...(desc ? { description: desc } : {}),
           };
+        }
       }
       const nonNull = variants.find(
         (v) => v && typeof v === "object" && (v as Record<string, unknown>).type !== "null"

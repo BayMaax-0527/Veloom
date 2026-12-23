@@ -7,6 +7,7 @@ import {
   parseUvToolPackage,
   type AcpRegistryAgentRaw,
 } from "../packages/acp-gateway/src/Index.js";
+import { sanitizeCliOverrideEntry } from "../packages/config-store/src/StoreHelpers.js";
 import type { CliOverrideConfig } from "../packages/shared/src/Types.js";
 
 const registry: AcpRegistryAgentRaw[] = [
@@ -199,6 +200,20 @@ test("uv accepts only simple names and exact versions in both the catalog and in
     overrides.sigit.cliPath = "/custom/sigit";
     assert.ok((await installNpm()).ok);
     assert.equal(overrides.sigit.cliPath, "/custom/sigit");
+
+    // Explicit empty launchArgs: [] must survive sanitizeCliOverrideEntry so switching away from
+    // a preferred distribution with args does not silently re-apply the old args.
+    const sanitizedEmpty = sanitizeCliOverrideEntry({
+      addedByUser: true,
+      catalogSource: "acp_registry",
+      binaryCmd: "dirac",
+      launchArgs: [],
+    });
+    assert.deepEqual(sanitizedEmpty?.launchArgs, []);
+    const diracOverridden = getProviderDefinitions(undefined, { dirac: sanitizedEmpty! }, recipes).find(
+      (d) => d.id === "dirac"
+    );
+    assert.deepEqual(diracOverridden?.args, []);
   } finally {
     hook.deregister();
   }

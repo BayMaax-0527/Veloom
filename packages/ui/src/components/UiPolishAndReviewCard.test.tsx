@@ -68,6 +68,25 @@ describe("UI polish: tool labels and floating mindmap review card", () => {
 
     setActiveLocale("en-US");
     expect(formatToolDisplayTitle(withoutLoc, "/proj")).toBe("Spreadsheet");
+
+    const winTool: ToolCallItem = {
+      toolCallId: "t3",
+      title: "mcp__veloom-workspace__veloom_edit_xlsx",
+      kind: "edit",
+      status: "in_progress",
+      locations: [{ path: "C:\\Users\\demo\\reports\\季度汇总.xlsx" }],
+    };
+    expect(formatToolDisplayTitle(winTool, "C:\\Users\\demo")).toBe("季度汇总.xlsx");
+
+    const rootOnlyPath: ToolCallItem = {
+      toolCallId: "t4",
+      title: "veloom_generate_mindmap",
+      kind: "edit",
+      status: "in_progress",
+      locations: [{ path: "   /   " }],
+    };
+    setActiveLocale("zh-CN");
+    expect(formatToolDisplayTitle(rootOnlyPath, "/proj")).toBe("思维导图");
   });
 
   it("renders MindMapAiReviewBar as collapsible floating confirmation dialog with V3 controls", () => {

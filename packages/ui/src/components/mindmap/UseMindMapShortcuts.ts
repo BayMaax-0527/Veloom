@@ -67,7 +67,13 @@ export function useMindMapShortcuts(params: UseMindMapShortcutsParams): void {
         onEscapeCanvas();
         return;
       }
-      if (inEditable || !editing || targetEl?.closest(".mm-follow-bar")) return;
+      if (
+        inEditable ||
+        !editing ||
+        targetEl?.closest(".mm-follow-bar") ||
+        targetEl?.closest(".mm-ai-review-panel")
+      )
+        return;
 
       if (relation && (e.key === "Delete" || e.key === "Backspace")) {
         e.preventDefault();

@@ -321,6 +321,18 @@
     flex-direction: column;
     gap: 8px;
   }
+  .body details {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-ink-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .body details > summary {
+    cursor: pointer;
+    color: var(--vl-muted);
+    user-select: none;
+    margin-bottom: 4px;
+  }
   .bodyIndented {
     padding-left: 52px;
   }

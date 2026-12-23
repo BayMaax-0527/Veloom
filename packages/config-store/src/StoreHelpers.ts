@@ -459,8 +459,7 @@ export function sanitizeCliOverrideEntry(
   if (typeof raw.launchCommand === "string" && raw.launchCommand.trim())
     out.launchCommand = raw.launchCommand.trim();
   if (Array.isArray(raw.launchArgs)) {
-    const cleanArgs = raw.launchArgs.map((item) => String(item ?? "").trim()).filter(Boolean);
-    if (cleanArgs.length > 0) out.launchArgs = cleanArgs;
+    out.launchArgs = raw.launchArgs.map((item) => String(item ?? "").trim()).filter(Boolean);
   }
   if (raw.addedByUser === true) out.addedByUser = true;
   if (typeof raw.label === "string" && raw.label.trim()) out.label = raw.label.trim();

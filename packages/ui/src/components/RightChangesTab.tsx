@@ -462,11 +462,16 @@ export function RightChangesTab({
           ) : (
             <div className="vl-changes-scroll">
               {drafts.map((draft) => {
+                const rawPath = draft.filePath?.replace(/\\/g, "/") ?? "";
+                const cleanRoot = projectRoot?.replace(/\\/g, "/").replace(/\/+$/, "") ?? "";
+                const rootPrefix = cleanRoot ? `${cleanRoot}/` : "";
                 const friendlyPath =
-                  draft.filePath && projectRoot && draft.filePath.startsWith(projectRoot)
-                    ? draft.filePath.slice(projectRoot.length).replace(/^\/+/, "")
-                    : draft.filePath
-                      ? draft.filePath.split(/[\\/]/).pop() || draft.filePath
+                  rawPath && rootPrefix && rawPath.startsWith(rootPrefix)
+                    ? rawPath.slice(rootPrefix.length).replace(/^\/+/, "") ||
+                      rawPath.split("/").pop() ||
+                      draft.targetId
+                    : rawPath
+                      ? rawPath.split("/").filter(Boolean).pop() || draft.targetId
                       : draft.targetId;
                 return (
                   <div className="draft-card" key={draft.draftId}>

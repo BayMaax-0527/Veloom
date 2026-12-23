@@ -155,7 +155,7 @@ export function inspectNativeSearchCapability(params: {
 
   // 1. Gemini protocol (Google Search Grounding)
   if (params.profile.protocol === "gemini") {
-    const supportsGeminiSearch = /^gemini-(?:1\.5|2\.|3\.|[4-9]\.)/i.test(lowerModel);
+    const supportsGeminiSearch = /^gemini-(?:1\.5|2\.|3\.|[4-9][.-])/i.test(lowerModel);
     if (!supportsGeminiSearch) {
       return {
         supported: false,
@@ -184,7 +184,7 @@ export function inspectNativeSearchCapability(params: {
         costNote: "由 Google 按检索配额/单次请求计费，厂商自主生成查询词",
         forcedByModel: false,
         canDisableSearch: true,
-        supportsMixedFunctionTools: /^gemini-(?:2\.|3\.|[4-9]\.)/i.test(lowerModel),
+        supportsMixedFunctionTools: /^gemini-(?:2\.|3\.|[4-9][.-])/i.test(lowerModel),
         requiresDisplayCompliance: true,
         tosComplianceNote: tosNote,
         unavailableReason: "当前运行场景无法满足 Gemini 搜索建议展示条件，已按服务条款停用该通道",
@@ -199,7 +199,7 @@ export function inspectNativeSearchCapability(params: {
       costNote: "由 Google 按检索配额/单次请求计费，厂商自主生成查询词",
       forcedByModel: false,
       canDisableSearch: true,
-      supportsMixedFunctionTools: /^gemini-(?:2\.|3\.|[4-9]\.)/i.test(lowerModel),
+      supportsMixedFunctionTools: /^gemini-(?:2\.|3\.|[4-9][.-])/i.test(lowerModel),
       requiresDisplayCompliance: true,
       tosComplianceNote: tosNote,
       ...(cachedFail ? { unavailableReason: cachedFail.reason } : {}),
@@ -263,7 +263,8 @@ export function inspectNativeSearchCapability(params: {
   }
 
   // 4. OpenAI Responses API web_search models
-  const isOpenAiResponsesCapable = isOpenAiHost && /^(?:gpt-4o|gpt-4\.1|gpt-5|o3|o4-mini)/i.test(lowerModel);
+  const isOpenAiResponsesCapable =
+    isOpenAiHost && /^(?:gpt-4o|gpt-4\.1|gpt-5|gpt-6|o3|o4-mini)/i.test(lowerModel);
   if (isOpenAiResponsesCapable) {
     return {
       supported: true,

@@ -382,12 +382,18 @@ export class CliAgentInstaller {
           previous.installDir &&
           previous.cliPath &&
           previous.cliPath === previous.launchCommand &&
-          basename(previous.cliPath) === previous.binaryCmd &&
-          isContainedPath(previous.cliPath, join(previous.installDir, providerId))
+          basename(previous.cliPath) === previous.binaryCmd
         ) {
-          overridePatch.cliPath = undefined;
-          overridePatch.launchCommand = undefined;
-          overridePatch.installDir = customDir ?? undefined;
+          const prevSubdir = join(previous.installDir, providerId);
+          const resolvedPrevSubdir = await realpath(prevSubdir).catch(() => resolve(prevSubdir));
+          if (
+            isContainedPath(previous.cliPath, prevSubdir) ||
+            isContainedPath(previous.cliPath, resolvedPrevSubdir)
+          ) {
+            overridePatch.cliPath = undefined;
+            overridePatch.launchCommand = undefined;
+            overridePatch.installDir = customDir ?? undefined;
+          }
         }
       }
 
@@ -496,7 +502,7 @@ export class CliAgentInstaller {
           overridePatch.cliPath = installedBinPath;
         }
         overridePatch.launchCommand = installedBinPath;
-        overridePatch.installDir = baseTargetDir;
+        overridePatch.installDir = await realpath(baseTargetDir).catch(() => baseTargetDir);
         overridePatch.binaryCmd = binName;
         if (option.binaryArgs?.length) {
           overridePatch.launchArgs = option.binaryArgs;
@@ -785,9 +791,22 @@ export class CliAgentInstaller {
         if (v === undefined) delete childEnv[k];
         else childEnv[k] = v;
       }
-      const child = spawn(command, args, {
+      const winCmdBatch =
+        process.platform === "win32" &&
+        (/\.(?:cmd|bat)$/i.test(command) || /^(?:npm|npx|pnpm|yarn)$/i.test(command));
+      const winMetaRe = /[\r\n\0&|<>^%!"]/;
+      if (winCmdBatch && (winMetaRe.test(command) || args.some((arg) => winMetaRe.test(arg)))) {
+        rejectPromise(new Error(`不安全的 Windows 批处理参数，已拒绝启动 ${command}`));
+        return;
+      }
+      const spawnCmd = winCmdBatch
+        ? childEnv.ComSpec || childEnv.COMSPEC || process.env.ComSpec || "cmd.exe"
+        : command;
+      const spawnArgs = winCmdBatch ? ["/d", "/c", command, ...args] : args;
+      const child = spawn(spawnCmd, spawnArgs, {
         env: childEnv,
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
       });
       entry.child = child;
       let tailLog = "";

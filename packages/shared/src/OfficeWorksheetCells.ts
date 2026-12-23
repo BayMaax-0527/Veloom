@@ -130,7 +130,7 @@ export class WorksheetCells {
     return cell;
   }
 
-  private target(ref: string) {
+  private resolveTargetPoint(ref: string): { row: number; column: number } {
     let point = address(ref);
     for (const [start, end] of this.merges) {
       if (
@@ -144,7 +144,29 @@ export class WorksheetCells {
         break;
       }
     }
+    return point;
+  }
+
+  private target(ref: string) {
+    const point = this.resolveTargetPoint(ref);
     return this.cell(this.row(point.row), point.column);
+  }
+
+  private findCell(ref: string): { cell: Element | null; ref: string } {
+    const point = this.resolveTargetPoint(ref);
+    const resolvedRef = letters(point.column) + point.row;
+    const row = this.byRow.get(point.row);
+    if (!row) return { cell: null, ref: resolvedRef };
+    const cached = this.byColumn.get(row);
+    if (cached) return { cell: cached.get(point.column) ?? null, ref: resolvedRef };
+    let runningCol = 0;
+    for (const c of children(row, "c")) {
+      const attr = c.getAttribute("r");
+      const col = attr ? address(attr).column : runningCol + 1;
+      runningCol = col;
+      if (col === point.column) return { cell: c, ref: attr || resolvedRef };
+    }
+    return { cell: null, ref: resolvedRef };
   }
 
   async sampleRows(rows: XlsxCellScalar[][], start: number, book: OfficeWorkbookPackage) {
@@ -159,27 +181,51 @@ export class WorksheetCells {
   }
 
   async inspectCell(ref: string, book: OfficeWorkbookPackage) {
-    const cell = this.target(ref);
+    const { cell, ref: resolvedRef } = this.findCell(ref);
+    if (!cell) {
+      return { cell: resolvedRef, value: null, type: "blank" };
+    }
     const formula = children(cell, "f")[0];
+    const formulaText = formula?.textContent?.trim() ?? "";
     const raw = children(cell, "v")[0]?.textContent;
     const type = cell.getAttribute("t");
-    const value = formula
-      ? "=" + formula.textContent
-      : type === "s"
-        ? await book.sharedString(Number(raw))
-        : type === "inlineStr"
-          ? children(cell, "is")[0]?.textContent
+    if (formula) {
+      if (formulaText) {
+        return { cell: cell.getAttribute("r") || resolvedRef, value: "=" + formulaText, type: "formula" };
+      }
+      const cachedNum = raw != null && raw !== "" ? Number(raw) : NaN;
+      const cachedValue =
+        raw == null || raw === ""
+          ? "=(共享公式)"
           : type === "b"
             ? raw === "1"
-            : raw == null
-              ? null
-              : type === "n" || !type
-                ? Number(raw)
+            : type === "s"
+              ? ((await book.sharedString(Number(raw))) ?? raw)
+              : Number.isFinite(cachedNum) && (type === "n" || !type)
+                ? cachedNum
                 : raw;
+      return { cell: cell.getAttribute("r") || resolvedRef, value: cachedValue, type: "formula" };
+    }
+    let value: string | number | boolean | null = null;
+    if (type === "s") {
+      value = raw != null && raw !== "" ? ((await book.sharedString(Number(raw))) ?? null) : null;
+    } else if (type === "inlineStr") {
+      const inline = children(cell, "is")[0];
+      value = inline ? extractInlineStrText(inline) : null;
+    } else if (type === "b") {
+      value = raw == null || raw === "" ? null : raw === "1";
+    } else if (raw == null || raw === "") {
+      value = null;
+    } else if (type === "n" || !type) {
+      const num = Number(raw);
+      value = Number.isFinite(num) ? num : raw;
+    } else {
+      value = raw;
+    }
     return {
-      cell: cell.getAttribute("r") || ref,
-      value: value ?? null,
-      type: formula ? "formula" : value == null ? "blank" : typeof value,
+      cell: cell.getAttribute("r") || resolvedRef,
+      value,
+      type: value == null ? "blank" : typeof value,
     };
   }
 
@@ -261,17 +307,51 @@ export class WorksheetCells {
   }
 }
 
+function extractInlineStrText(container: Element): string {
+  const parts: string[] = [];
+  for (const child of children(container)) {
+    if (child.localName === "t") {
+      parts.push(child.textContent ?? "");
+    } else if (child.localName === "r") {
+      for (const runChild of children(child, "t")) {
+        parts.push(runChild.textContent ?? "");
+      }
+    }
+  }
+  return parts.join("");
+}
+
 function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal = false): void {
+  if (
+    value !== undefined &&
+    value !== null &&
+    typeof value !== "string" &&
+    typeof value !== "number" &&
+    typeof value !== "boolean"
+  ) {
+    throw new Error("单元格值必须为文本、数值、布尔值或空值");
+  }
+  if (typeof formula === "string" && formula.trim() && !formula.trim().replace(/^=/, "").trim()) {
+    throw new Error("单元格公式不能为空");
+  }
+  const expression =
+    typeof formula === "string" && formula.trim()
+      ? formula.trim().replace(/^=/, "").trim()
+      : !literal &&
+          typeof value === "string" &&
+          value.length > 1 &&
+          value[0] === "=" &&
+          value[1] !== "=" &&
+          value.slice(1).trim().length > 0
+        ? value.slice(1).trim()
+        : undefined;
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error("单元格数值无效");
+  }
   for (const old of children(cell)) if (["f", "is", "v"].includes(old.localName)) remove(old);
   cell.removeAttribute("t");
   const before = children(cell, "extLst")[0] ?? null;
   const insert = (name: string) => cell.insertBefore(element(cell, name), before);
-  const expression =
-    typeof formula === "string" && formula.trim()
-      ? formula.trim().replace(/^=/, "")
-      : !literal && typeof value === "string" && value.length > 1 && value[0] === "=" && value[1] !== "="
-        ? value.slice(1)
-        : undefined;
   if (expression !== undefined) {
     insert("f").textContent = expression.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
   } else if (typeof value === "string") {
@@ -284,7 +364,6 @@ function assign(cell: Element, value?: XlsxCellScalar, formula?: string, literal
     cell.setAttribute("t", "b");
     insert("v").textContent = value ? "1" : "0";
   } else if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("单元格数值无效");
     insert("v").textContent = String(value);
   }
 }

@@ -287,7 +287,8 @@ export async function editPptxInPlace(
   if (!Array.isArray(ops) || ops.length === 0) {
     throw new Error("请至少提供一项 PPT 修改操作 (ops)");
   }
-  return withPathWriteLock(await realpath(filePath), () => editPptxLocked(filePath, ops, recheck));
+  const resolved = await realpath(filePath);
+  return withPathWriteLock(resolved, () => editPptxLocked(resolved, ops, recheck));
 }
 
 async function editPptxLocked(
@@ -467,17 +468,18 @@ export async function editPptxBuffer(
       const replace = String(rawOp.replace ?? "");
       if (!find) continue;
       const replaceAll = rawOp.replaceAll !== false;
-      const indices = Array.isArray(rawOp.slideNumbers)
-        ? Array.from(
-            new Set(
-              rawOp.slideNumbers
-                .map((n) => Math.floor(Number(n)) - 1)
-                .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < orderedSlides.length)
+      const indices =
+        Array.isArray(rawOp.slideNumbers) && rawOp.slideNumbers.length > 0
+          ? Array.from(
+              new Set(
+                rawOp.slideNumbers
+                  .map((n) => Math.floor(Number(n)) - 1)
+                  .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < orderedSlides.length)
+              )
             )
-          )
-        : typeof rawOp.slideNumber === "number"
-          ? [Math.floor(rawOp.slideNumber) - 1]
-          : orderedSlides.map((_, idx) => idx);
+          : typeof rawOp.slideNumber === "number"
+            ? [Math.floor(rawOp.slideNumber) - 1]
+            : orderedSlides.map((_, idx) => idx);
       let opCount = 0;
       for (const idx of indices) {
         const entry = orderedSlides[idx];

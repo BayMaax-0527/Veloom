@@ -207,7 +207,19 @@ it("measures the mounted toolbar at the right edge and flips it below the upper 
     expect(bar.style.visibility).toBe("visible");
     expect(parseFloat(bar.style.left) + 395).toBeLessThanOrEqual(712);
     expect(parseFloat(bar.style.top)).toBeGreaterThanOrEqual(44);
-    expect(bar.hasAttribute("data-clear-top-right")).toBe(true);
+    expect(bar.hasAttribute("data-clear-bottom-right")).toBe(false);
+
+    Object.assign(geometry.root, { x: 670, y: 452, w: 80, h: 32 });
+    view.rerender(
+      <ReactFlowProvider>
+        <FollowToolbarOverlay ids={[parsed.rootId]} geometry={geometry} canvasRef={{ current: pane }}>
+          <button type="button">更多节点操作</button>
+        </FollowToolbarOverlay>
+      </ReactFlowProvider>
+    );
+    expect(
+      view.container.querySelector<HTMLElement>(".mm-follow-bar")!.hasAttribute("data-clear-bottom-right")
+    ).toBe(true);
   } finally {
     width.mockRestore();
     height.mockRestore();

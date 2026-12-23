@@ -294,9 +294,10 @@ function MindMapInner({
     setOpenMenu(null);
     setFollowSubmenu(null);
     ai.setInlineRewriteIds(null);
+    ai.setAiReviewExpanded(false);
     setNoteId(null);
     cancelTyping();
-  }, [ai.setInlineRewriteIds, cancelTyping, setMode, setNoteId, setRelation]);
+  }, [ai.setAiReviewExpanded, ai.setInlineRewriteIds, cancelTyping, setMode, setNoteId, setRelation]);
 
   useMindMapShortcuts({
     surfaceRef,

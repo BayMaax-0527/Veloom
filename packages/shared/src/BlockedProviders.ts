@@ -38,6 +38,7 @@ const CLI_RUNNER_STEMS: ReadonlySet<string> = new Set([
   "yarn",
   "bun",
   "bunx",
+  "uv",
   "uvx",
   "node",
   "env",
@@ -183,7 +184,7 @@ export function isBlockedCliCommand(
       if (BLOCKED_CLI_PATH_SEGMENT_RE.test(normalized)) return true;
       if (/^https?:\/\//i.test(arg) && isBlockedApiBaseUrl(arg)) return true;
       if (isRunner && !arg.startsWith("-")) {
-        const pkgClean = normalized.replace(/@[^/]+$/, "");
+        const pkgClean = normalized.replace(/(?:==|@)[^/]+$/, "");
         if (BLOCKED_CLI_PATH_SEGMENT_RE.test(pkgClean)) return true;
         const argStem = extractExecutableStem(pkgClean);
         if (isBlockedCliStem(argStem)) return true;

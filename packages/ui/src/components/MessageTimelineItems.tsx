@@ -41,19 +41,22 @@ export interface DeliverableFileItem {
 
 export function formatRelPath(fullPath: string, projectRoot?: string | null): string {
   if (!fullPath) return "";
+  const normalizedPath = fullPath.replace(/\\/g, "/");
   if (projectRoot) {
-    const normalizedRoot = projectRoot.endsWith("/") ? projectRoot : `${projectRoot}/`;
-    if (fullPath.startsWith(normalizedRoot)) {
-      return fullPath.slice(normalizedRoot.length);
+    const cleanRoot = projectRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+    const normalizedRoot = `${cleanRoot}/`;
+    if (normalizedPath.startsWith(normalizedRoot)) {
+      return normalizedPath.slice(normalizedRoot.length);
     }
   }
-  const parts = fullPath.split("/").filter(Boolean);
-  return parts.length <= 2 ? fullPath : parts.slice(-2).join("/");
+  const parts = normalizedPath.split("/").filter(Boolean);
+  return parts.length <= 2 ? normalizedPath : parts.slice(-2).join("/");
 }
 
 function getFileBaseName(fullPath: string): string {
-  const cleaned = fullPath.replace(/\/+$/, "");
-  const idx = cleaned.lastIndexOf("/");
+  const cleaned = fullPath.trim().replace(/[\\/]+$/, "");
+  if (!cleaned) return "";
+  const idx = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
   return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
 }
 
@@ -108,6 +111,7 @@ const BUILTIN_TOOL_LABEL_KEYS: Readonly<Record<string, I18nKey>> = {
   veloom_edit_pptx: "cm.tl.toolName.pptx",
   veloom_generate_pptx: "cm.tl.toolName.pptx",
   veloom_read_document: "cm.tl.toolName.document",
+  veloom_generate_mindmap: "cm.tl.toolName.mindmap",
   veloom_propose_edit: "cm.tl.toolName.proposal",
   veloom_propose_mindmap_edit: "cm.tl.toolName.mindmap",
   veloom_run_command: "cm.tl.toolName.command",
@@ -121,12 +125,18 @@ const BUILTIN_TOOL_LABEL_KEYS: Readonly<Record<string, I18nKey>> = {
 };
 
 export function formatToolDisplayTitle(tool: ToolCallItem, projectRoot?: string | null): string {
-  const rawTitle = (tool.title || "").trim();
-  const normalized = rawTitle.toLowerCase();
-  const mappedKey = BUILTIN_TOOL_LABEL_KEYS[normalized];
+  const rawTitle = (tool.title || tool.name || "").trim();
+  const normalized = rawTitle
+    .toLowerCase()
+    .replace(/^mcp__[^_]+(?:-[^_]+)*__/, "")
+    .replace(/^[^/:]+[/:]/, "");
+  const mappedKey = BUILTIN_TOOL_LABEL_KEYS[rawTitle.toLowerCase()] ?? BUILTIN_TOOL_LABEL_KEYS[normalized];
   const primaryPath = tool.diffs?.[0]?.path ?? tool.locations?.[0]?.path;
   if (mappedKey) {
-    if (primaryPath) return getFileBaseName(formatRelPath(primaryPath, projectRoot));
+    if (primaryPath) {
+      const base = getFileBaseName(formatRelPath(primaryPath, projectRoot));
+      if (base) return base;
+    }
     return t(mappedKey);
   }
   return rawTitle;

@@ -74,7 +74,7 @@ const liveGrantSchema = z.object({
 });
 let currentTurn: string | undefined;
 const writtenAttachments = new Map<string, { initial: string; written: OfficeWrite }>();
-async function readLiveAuthorizedChatPaths() {
+async function readRawAuthorizedChatPaths() {
   // A live grant supersedes the old process snapshot. Missing or malformed state is a revocation.
   if (authorizedPathsFile) {
     try {
@@ -83,16 +83,20 @@ async function readLiveAuthorizedChatPaths() {
         writtenAttachments.clear();
         currentTurn = grants.turnId;
       }
-      for (const [target, update] of writtenAttachments) {
-        const scope = grants.scopes?.[target];
-        if (scope && JSON.stringify(scope) === update.initial) Object.assign(scope, update.written);
-      }
       return grants;
     } catch {
       throw new Error("本轮附件授权已失效，请重新选择");
     }
   }
   return liveGrantSchema.parse({ paths: JSON.parse(process.env.VELOOM_AUTHORIZED_CHAT_PATHS || "[]") });
+}
+async function readLiveAuthorizedChatPaths() {
+  const grants = await readRawAuthorizedChatPaths();
+  for (const [target, update] of writtenAttachments) {
+    const scope = grants.scopes?.[target];
+    if (scope && JSON.stringify(scope) === update.initial) Object.assign(scope, update.written);
+  }
+  return grants;
 }
 const DEFAULT_MCP_PROTECTED_PATTERNS = [
   ".env",
@@ -163,6 +167,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
       inputSchema: documentReadSchema.shape,
     },
     async (args, extra) => {
+      const rawBefore = JSON.stringify(await readRawAuthorizedChatPaths());
       const grant = await readLiveAuthorizedChatPaths();
       const res = await readDocumentTool(args, {
         projectRoot,
@@ -173,7 +178,7 @@ if (projectRoot && (!rawPhase || rawPhase === "chat_read")) {
         dataDir,
         signal: extra.signal,
       });
-      if (JSON.stringify(grant) !== JSON.stringify(await readLiveAuthorizedChatPaths()))
+      if (rawBefore !== JSON.stringify(await readRawAuthorizedChatPaths()))
         throw new Error("本轮附件授权已变化");
       return {
         content: [
@@ -350,11 +355,22 @@ if (projectRoot && canOfferOfficeTools()) {
     const target = await resolveProjectPath(projectRoot, path);
     assertNotProtectedMcpTarget(target);
     assertNotProtectedMcpTarget(relative(projectRoot, target));
+    const rawBefore = JSON.stringify(await readRawAuthorizedChatPaths());
     const grants = await readLiveAuthorizedChatPaths();
     // Task mode has no approval wait. Unversioned edits serialize on the existing
-    // path lock and operate on the latest document after taking the lock.
+    // path lock and still re-verify path containment before reading/writing.
     const grant = grants.scopes?.[target];
-    if (officeMode === "task" && !grant) return { absPath: target, recheck: undefined };
+    if (officeMode === "task" && !grant) {
+      return {
+        absPath: target,
+        recheck: async () => {
+          const currentTarget = await resolveProjectPath(projectRoot, path);
+          if (currentTarget !== target) throw new Error("目标路径已变化，请重试");
+          assertNotProtectedMcpTarget(currentTarget);
+          assertNotProtectedMcpTarget(relative(projectRoot, currentTarget));
+        },
+      };
+    }
     const verify = await guardDocumentEdit(projectRoot, path, target, grant);
     const initial = writtenAttachments.get(target)?.initial ?? JSON.stringify(grant);
     if (
@@ -370,7 +386,7 @@ if (projectRoot && canOfferOfficeTools()) {
           writtenAttachments.set(target, { initial, written });
       },
       recheck: async () => {
-        if (JSON.stringify(grants) !== JSON.stringify(await readLiveAuthorizedChatPaths()))
+        if (rawBefore !== JSON.stringify(await readRawAuthorizedChatPaths()))
           throw new Error("本轮附件授权已变化，请重新选择");
         await verify();
       },

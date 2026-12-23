@@ -129,6 +129,7 @@ interface ListedModel {
 // does not imply Chat Completions support. Its free tier is client-exclusive.
 // https://opencode.ai/docs/console/api/models and /console/api/inference
 function openCodeChatModel(item: ListedModel): boolean {
+  if (!item || typeof item !== "object") return false;
   if (item.type && item.type !== "chat") return false;
   if (item.api && !item.api["chat-completions"]) return false;
   const text = item.cost?.text;
@@ -177,16 +178,21 @@ export async function fetchApiModels(
         }
       }
       if (!res.ok) return { ok: false, models: [], error: await readErrorBody(res) };
-      const json = (await res.json()) as { data?: ListedModel[] };
-      const endpoint = URL.parse(effectiveBase);
+      const json = (await res.json()) as { data?: unknown };
+      const resolvedBase = normalizedBaseUrl ?? effectiveBase;
+      const endpoint = URL.parse(resolvedBase);
       const openCode =
         endpoint?.origin === "https://opencode.ai" &&
         /^\/(?:inference\/(?:go\/)?openai|zen(?:\/go)?)\/v1$/.test(endpoint.pathname);
+      const items = Array.isArray(json.data) ? (json.data as ListedModel[]) : [];
       const models = filterAllowedModelIds(
-        (json.data ?? [])
+        items
           .filter(
             (item) =>
-              (!openCode || openCodeChatModel(item)) && isChatCandidate(effectiveBase, String(item.id ?? ""))
+              item &&
+              typeof item === "object" &&
+              (!openCode || openCodeChatModel(item)) &&
+              isChatCandidate(resolvedBase, String(item.id ?? ""))
           )
           .map((item) => String(item.id ?? "").trim())
       ).sort((a, b) => a.localeCompare(b));

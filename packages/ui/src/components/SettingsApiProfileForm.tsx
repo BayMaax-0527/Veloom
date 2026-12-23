@@ -122,9 +122,12 @@ export function SettingsApiProfileForm({
   const [chosenModel, setDefaultModel] = useState<string>(
     initialProfile?.defaultModel || initialModels[0] || ""
   );
-  const preferred = (models: string[]) => models.find((id) => isChatCandidate(apiBaseUrl, id)) ?? "";
+  const preferred = (models: string[], base = apiBaseUrl) =>
+    models.find((id) => isChatCandidate(base, id)) ?? "";
   const defaultModel =
-    chosenModel && isChatCandidate(apiBaseUrl, chosenModel) ? chosenModel : preferred(selectedModels);
+    chosenModel && selectedModels.includes(chosenModel) && isChatCandidate(apiBaseUrl, chosenModel)
+      ? chosenModel
+      : preferred(selectedModels);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [modelSearch, setModelSearch] = useState("");
   const [manualModelInput, setManualModelInput] = useState("");
@@ -214,18 +217,19 @@ export function SettingsApiProfileForm({
   }
 
   function toggleModelSelection(modelId: string) {
-    setSelectedModels((prev) => {
-      if (prev.includes(modelId)) {
-        const next = prev.filter((m) => m !== modelId);
-        if (defaultModel === modelId) {
-          setDefaultModel(preferred(next));
-        }
-        return next;
+    if (selectedModels.includes(modelId)) {
+      const next = selectedModels.filter((m) => m !== modelId);
+      setSelectedModels(next);
+      if (chosenModel === modelId || defaultModel === modelId) {
+        setDefaultModel(preferred(next));
       }
-      const next = [...prev, modelId];
-      if (!defaultModel) setDefaultModel(modelId);
-      return next;
-    });
+      return;
+    }
+    const next = [...selectedModels, modelId];
+    setSelectedModels(next);
+    if (!defaultModel && isChatCandidate(apiBaseUrl, modelId)) {
+      setDefaultModel(modelId);
+    }
   }
 
   function handleAddManualModels() {
@@ -238,11 +242,9 @@ export function SettingsApiProfileForm({
       onNotice(getBlockedClaudePolicyReason());
     }
     if (allowed.length === 0) return;
-    setSelectedModels((prev) => {
-      const next = uniqueNonEmpty([...prev, ...allowed]);
-      if (!defaultModel) setDefaultModel(preferred(next));
-      return next;
-    });
+    const next = uniqueNonEmpty([...selectedModels, ...allowed]);
+    setSelectedModels(next);
+    if (!defaultModel) setDefaultModel(preferred(next));
     setManualModelInput("");
   }
 
@@ -301,19 +303,22 @@ export function SettingsApiProfileForm({
         headers: parseKeyValueLines(apiHeadersText, ":"),
       });
       if (res.ok && res.models.length > 0) {
+        const effectiveUrl = res.normalizedBaseUrl || targetUrl;
         if (res.normalizedBaseUrl && res.normalizedBaseUrl !== targetUrl) {
           setApiBaseUrl(res.normalizedBaseUrl);
           setUrlHint(t("sp.api.normalizedBaseUrl", { url: res.normalizedBaseUrl }));
         }
         setFetchedModels(res.models);
         setModelSearch("");
-        // If user hasn't picked any models yet, auto-select a sensible starter subset (up to 6)
-        setSelectedModels((prev) => {
-          if (prev.length > 0) return prev;
-          const starter = res.models.slice(0, Math.min(6, res.models.length));
-          if (!defaultModel && starter[0]) setDefaultModel(starter[0]);
-          return starter;
-        });
+        // If user hasn't picked any models yet, auto-select a sensible chat starter subset (up to 6)
+        if (selectedModels.length === 0) {
+          const chatEligible = res.models.filter((m) => isChatCandidate(effectiveUrl, m));
+          const starter = chatEligible.slice(0, Math.min(6, chatEligible.length));
+          if (starter.length > 0) {
+            setSelectedModels(starter);
+            if (!defaultModel) setDefaultModel(starter[0]);
+          }
+        }
         onNotice(t("sp.api.fetchedModelsNotice", { count: res.models.length }));
       } else {
         onNotice(
@@ -354,8 +359,8 @@ export function SettingsApiProfileForm({
       onNotice(t("sp.api.fillBaseUrl"));
       return;
     }
-    if (draft.models.length === 0) {
-      onNotice(t("sp.api.requireOneModel"));
+    if (draft.models.length === 0 || !defaultModel) {
+      onNotice(draft.models.length > 0 ? t("sp.api.notChat") : t("sp.api.requireOneModel"));
       return;
     }
     try {
@@ -602,11 +607,9 @@ export function SettingsApiProfileForm({
                   className="vl-modal-text-btn"
                   onClick={() => {
                     const toAdd = filteredFetchedModels.slice(0, 30);
-                    setSelectedModels((prev) => {
-                      const next = uniqueNonEmpty([...prev, ...toAdd]);
-                      if (!defaultModel) setDefaultModel(preferred(next));
-                      return next;
-                    });
+                    const next = uniqueNonEmpty([...selectedModels, ...toAdd]);
+                    setSelectedModels(next);
+                    if (!defaultModel) setDefaultModel(preferred(next));
                   }}
                 >
                   {filteredFetchedModels.length > 30 ? t("sp.api.selectFirst30") : t("sp.api.selectAllShown")}

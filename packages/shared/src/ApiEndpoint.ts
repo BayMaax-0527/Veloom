@@ -6,13 +6,16 @@ export function sanitizeApiBaseUrl(raw: string, protocol: ApiProtocol): { url: s
 
   const patterns =
     protocol === "gemini"
-      ? [/\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)(?:\?alt=sse)?$/i, /\/models$/i]
+      ? [
+          /\/models\/[^/?#]+:(?:streamGenerateContent|generateContent)(?:\?[^#]*)?(?:#.*)?$/i,
+          /\/models(?:\?[^#]*)?(?:#.*)?$/i,
+        ]
       : [
-          /\/chat\/completions$/i,
-          /\/responses$/i,
-          /\/completions$/i,
-          /\/audio\/transcriptions$/i,
-          /\/models$/i,
+          /\/chat\/completions(?:\?[^#]*)?(?:#.*)?$/i,
+          /\/responses(?:\?[^#]*)?(?:#.*)?$/i,
+          /\/completions(?:\?[^#]*)?(?:#.*)?$/i,
+          /\/audio\/transcriptions(?:\?[^#]*)?(?:#.*)?$/i,
+          /\/models(?:\?[^#]*)?(?:#.*)?$/i,
         ];
 
   for (const pattern of patterns) {

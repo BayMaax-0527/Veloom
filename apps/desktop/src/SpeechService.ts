@@ -76,7 +76,7 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
       /\/+$/,
       ""
     );
-    const model = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-2.5-flash";
+    const model = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-3.8-flash";
     const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent`;
     const langHint =
       req.language && req.language !== "auto" ? `目标语言偏好：${req.language}。` : "支持中英混合自然识别。";
@@ -261,7 +261,7 @@ export class SpeechService {
       id: p.id,
       name: p.name,
       protocol: (p.protocol === "openai-compatible" ? "openai" : "gemini") as "openai" | "gemini",
-      defaultModel: p.protocol === "openai-compatible" ? "whisper-1" : p.defaultModel || "gemini-2.5-flash",
+      defaultModel: p.protocol === "openai-compatible" ? "whisper-1" : p.defaultModel || "gemini-3.8-flash",
     }));
     return this.installer.inspectStatus(prefs, cloudProfiles);
   }

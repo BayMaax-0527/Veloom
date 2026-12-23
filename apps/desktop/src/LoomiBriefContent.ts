@@ -279,10 +279,15 @@ export function chatPanelExport(
   const markdown = separateCompactTables(raw);
   let offset = 0;
   const parts: string[] = [];
-  const blocks = fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  }).children;
+  let blocks: ReturnType<typeof fromMarkdown>["children"];
+  try {
+    blocks = fromMarkdown(markdown, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    }).children;
+  } catch {
+    return { text: raw, snapshots };
+  }
   blocks.forEach((node, slot) => {
     if (node.type !== "code" || node.lang?.toLowerCase() !== "veloom-ui" || !node.position) return;
     const { start, end } = node.position;

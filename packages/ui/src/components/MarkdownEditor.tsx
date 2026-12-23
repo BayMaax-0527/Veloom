@@ -665,7 +665,7 @@ function MarkdownEditorDocument({
           onExitRevision={toggleRevisionMode}
           aiDrafts={aiDrafts}
           browseAiSignal={browseAiSignal}
-          hideAiBanner={Boolean(effectiveAiStatus)}
+          hideAiBanner={effectiveAiStatus?.phase === "ready"}
           onAcceptAiDraft={async (aiDraft) => {
             try {
               const latestText = currentDraft.current;

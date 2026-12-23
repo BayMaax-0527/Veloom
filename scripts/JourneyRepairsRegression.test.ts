@@ -11,6 +11,7 @@ import {
   replaceTextInWordXml,
   replaceTextInDrawingXml,
 } from "@veloom/shared/OfficeInPlaceEditor.js";
+import { officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { extractLegacySummaryFromBlocks, summaryBlocks } from "@veloom/shared/Timeline.js";
 import type { TimelineBlock } from "@veloom/shared/Types.js";
 import { fetchApiModels } from "../packages/acp-gateway/src/ApiClient.js";
@@ -40,11 +41,9 @@ test("工作表工具声明、批量写入与独立读回均区分数量、编�
       s.anyOf.map((v: { type: string }) => v.type),
       ["string", "number", "boolean", "null"]
     );
-    assert.deepEqual(sanitizeSchemaForGemini(s).anyOf, [
-      { type: "string" },
-      { type: "number" },
-      { type: "boolean" },
-    ]);
+    const geminiParam = sanitizeSchemaForGemini(s);
+    assert.deepEqual(geminiParam.anyOf, [{ type: "string" }, { type: "number" }, { type: "boolean" }]);
+    assert.deepEqual(Object.keys(geminiParam), ["anyOf"]);
   }
   const bytes = await original();
   const row = [7, "7", "007", true, null];
@@ -75,7 +74,7 @@ test("工作表工具声明、批量写入与独立读回均区分数量、编�
 });
 test("附件连续写入绑定本轮确切版本，空操作与外部覆盖均不发伪通知", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "JourneyRepairs")));
-  t.after(() => moveToSystemTrash(root));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
   const path = join(root, "表.xlsx"),
     bytes = await original();
   await writeFile(path, bytes);
@@ -237,4 +236,35 @@ test("展开时保留完整执行过程，纯文本仅合并与最终答复开�
   assert.equal(blocks.length, 3);
   blocks[0] = { id: "a", type: "text", text: "未给" };
   assert.equal(summaryBlocks(blocks).length, 3);
+});
+
+test("Office 预览与执行别名优先级一致、前序行变更不误报旧值、且拒绝非法空公式与对象单元格值", async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "OfficeAudit")));
+  t.after(() => moveToSystemTrash(root).catch(() => {}));
+  const path = join(root, "表.xlsx");
+  const bytes = await original();
+  await writeFile(path, bytes);
+
+  const preview = await officeEditPreview(path, [
+    { op: "rename_sheet", sheet: "订单", from: "其他", to: "排期" },
+    { op: "add_sheet", sheet: "汇总", name: "忽略名" },
+    { op: "insert_rows", sheet: "排期", beforeRow: 2, count: 1 },
+    { op: "set_cell", sheet: "排期", cell: "B2", value: 9 },
+  ]);
+  assert.match(preview, /工作表 订单 → 排期/);
+  assert.match(preview, /新建工作表 汇总/);
+  assert.match(preview, /排期!B2　受前序行变更影响，原值未预览 → 数值 9/);
+
+  await assert.rejects(
+    () => editXlsxBuffer(bytes, [{ op: "set_cell", sheet: "订单", cell: "B2", formula: "=" }]),
+    /公式/
+  );
+  await assert.rejects(
+    () => editXlsxBuffer(bytes, [{ op: "set_cell", sheet: "订单", cell: "B2", value: { bad: 1 } as never }]),
+    /单元格值/
+  );
+  const emptyInsert = await editXlsxBuffer(bytes, [
+    { op: "insert_rows", sheet: "订单", beforeRow: 2, rows: [] },
+  ]);
+  assert.equal(emptyInsert.appliedOps, 0);
 });

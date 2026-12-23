@@ -104,7 +104,8 @@ export async function editXlsxInPlace(
     throw new Error("请至少提供一项 Excel 修改操作 (ops)");
   }
 
-  return withPathWriteLock(await realpath(filePath), () => editXlsxLocked(filePath, ops, recheck));
+  const resolved = await realpath(filePath);
+  return withPathWriteLock(resolved, () => editXlsxLocked(resolved, ops, recheck));
 }
 
 async function editXlsxLocked(
@@ -227,7 +228,11 @@ export async function editXlsxBuffer(
       if (!Number.isSafeInteger(beforeRow) || beforeRow < 1) {
         throw new Error("insert_rows 需要有效的 1-based beforeRow");
       }
-      const count = op.rows?.length || Number(op.count ?? 1);
+      if (Array.isArray(op.rows) && op.rows.length === 0) {
+        skippedOps.push(index + 1);
+        continue;
+      }
+      const count = Array.isArray(op.rows) ? op.rows.length : Number(op.count ?? 1);
       if (!Number.isSafeInteger(count) || count < 1 || beforeRow + count - 1 > 1048576)
         throw new Error("插入行数超出 Excel 工作表范围");
       await updateStructuralFormulas(workbook, sheet, { insertBeforeRow: beforeRow, count });
@@ -501,7 +506,8 @@ export async function editDocxInPlace(
     throw new Error("请至少提供一项 Word 修改操作 (ops)");
   }
 
-  return withPathWriteLock(await realpath(filePath), () => editDocxLocked(filePath, ops, recheck));
+  const resolved = await realpath(filePath);
+  return withPathWriteLock(resolved, () => editDocxLocked(resolved, ops, recheck));
 }
 
 async function editDocxLocked(

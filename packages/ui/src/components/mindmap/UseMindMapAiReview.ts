@@ -88,10 +88,27 @@ export function useMindMapAiReview(params: UseMindMapAiReviewParams) {
     if (!effectiveAiStatus) setLocalAiAnchorIds(null);
   }, [effectiveAiStatus]);
 
+  const activeDraftId = activeAiDraft?.draftId ?? null;
+  const lastDraftIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    setSelectedDiffIds(new Set(parsedDiffItems.map((it) => it.id)));
-    if (activeAiDraft) setAiReviewExpanded(true);
-  }, [activeAiDraft?.draftId, parsedDiffItems.length]);
+    const validIds = new Set(parsedDiffItems.map((it) => it.id));
+    if (lastDraftIdRef.current !== activeDraftId) {
+      lastDraftIdRef.current = activeDraftId;
+      if (activeDraftId) setAiReviewExpanded(true);
+      setSelectedDiffIds(validIds);
+      return;
+    }
+    setSelectedDiffIds((prev) => {
+      if (validIds.size === 0) return prev.size === 0 ? prev : new Set();
+      const retained = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) retained.add(id);
+      }
+      if (retained.size === prev.size && prev.size > 0) return prev;
+      return retained.size > 0 ? retained : validIds;
+    });
+  }, [activeDraftId, parsedDiffItems]);
 
   const submitInlineNodeRewrite = useCallback(
     (nodeIds: string[], instruction: string) => {

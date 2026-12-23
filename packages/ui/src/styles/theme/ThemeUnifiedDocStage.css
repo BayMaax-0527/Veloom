@@ -712,6 +712,12 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   color: var(--vl-icon);
 }
 
+.vl-right-header-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .right-pane .vl-right-header-meta {
   display: inline-flex;
 }

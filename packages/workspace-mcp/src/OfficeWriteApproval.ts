@@ -56,19 +56,35 @@ export async function openOfficeWriteApproval(
       return;
     }
     const rawPath = req.headers["x-veloom-output"];
+    if (req.method !== "POST" || typeof rawPath !== "string") {
+      res.writeHead(403).end();
+      return;
+    }
     const disconnected = new AbortController();
     res.once("close", () => disconnected.abort());
+    const signal = AbortSignal.any([lifecycle.signal, disconnected.signal]);
+    const MAX_APPROVAL_BODY_BYTES = 64 * 1024;
     try {
       const parts: Buffer[] = [];
-      for await (const chunk of req) parts.push(chunk);
-      const allowed =
-        req.method === "POST" &&
-        typeof rawPath === "string" &&
-        (await approve(
-          decodeURIComponent(rawPath),
-          AbortSignal.any([lifecycle.signal, disconnected.signal]),
-          Buffer.concat(parts).toString("utf8")
-        ));
+      let totalBytes = 0;
+      for await (const chunk of req) {
+        if (signal.aborted) {
+          res.writeHead(403).end();
+          return;
+        }
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.byteLength;
+        if (totalBytes > MAX_APPROVAL_BODY_BYTES) {
+          res.writeHead(413).end();
+          return;
+        }
+        parts.push(buf);
+      }
+      const allowed = await approve(
+        decodeURIComponent(rawPath),
+        signal,
+        Buffer.concat(parts).toString("utf8")
+      );
       res.writeHead(allowed ? 204 : 403).end();
     } catch {
       res.writeHead(403).end();

@@ -70,7 +70,7 @@ export function DocumentAiStatusCapsule({
       type="button"
       className={`vl-doc-ai-capsule${inToolbar ? " is-toolbar" : ""}${className ? ` ${className}` : ""}`}
       data-phase={phase}
-      aria-expanded={expanded}
+      aria-expanded={phase === "ready" ? expanded : undefined}
       aria-label={t("sf.aiStatus.ariaLabel", { text, action: actionTitle })}
       title={actionTitle}
       onClick={handleClick}

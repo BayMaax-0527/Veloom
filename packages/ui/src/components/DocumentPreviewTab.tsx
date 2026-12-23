@@ -456,12 +456,14 @@ function DocumentPreviewFile({
       throw new Error(res.error);
     }
     lastSelfSaveAtRef.current = Date.now();
-    if (res.revision) {
-      revisionRef.current = res.revision;
-      setRevision(res.revision);
+    if (sequence === loadSequence.current && !retiredOrReloading()) {
+      if (res.revision) {
+        revisionRef.current = res.revision;
+        setRevision(res.revision);
+      }
+      setContent(nextContent);
+      setExternalConflict(false);
     }
-    setContent(nextContent);
-    setExternalConflict(false);
     await onRefreshDrafts?.();
   };
 
@@ -584,21 +586,45 @@ function DocumentPreviewFile({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
-              lastSelfSaveAtRef.current = Date.now();
+              const expectedRevision = revisionRef.current || revision;
+              const sequence = loadSequence.current;
               const res = await window.veloom.files.resolveDraft({
                 draftId,
                 status: accept ? "applied" : "rejected",
                 projectRoot,
                 nextContent: accept ? mergedJson : undefined,
-                expectedRevision: revisionRef.current || revision,
+                expectedRevision,
               });
-              if (!res.ok) throw new Error(res.error);
-              if (accept && mergedJson && res.revision) {
+              if (!res.ok) {
+                if (accept) {
+                  const disk = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
+                  if (
+                    disk &&
+                    disk.revision !== expectedRevision &&
+                    sequence === loadSequence.current &&
+                    !retiredOrReloading() &&
+                    revisionRef.current === expectedRevision
+                  ) {
+                    if (dirtyRef.current) setExternalConflict(true);
+                    else {
+                      revisionRef.current = disk.revision;
+                      setRevision(disk.revision);
+                      setContent(disk.content);
+                    }
+                  }
+                }
+                throw new Error(res.error);
+              }
+              if (accept && mergedJson) {
                 lastSelfSaveAtRef.current = Date.now();
-                revisionRef.current = res.revision;
-                setContent(mergedJson);
-                setRevision(res.revision);
-                setExternalConflict(false);
+                if (sequence === loadSequence.current && !retiredOrReloading()) {
+                  if (res.revision) {
+                    revisionRef.current = res.revision;
+                    setRevision(res.revision);
+                  }
+                  setContent(mergedJson);
+                  setExternalConflict(false);
+                }
               }
               await onRefreshDrafts?.();
             }}

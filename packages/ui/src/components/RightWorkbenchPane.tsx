@@ -1,7 +1,14 @@
 import { t as translate } from "@veloom/shared/I18n.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  isChartFileName,
+  isMindMapFileName,
+  isOfficeDocExt,
+  isSpreadsheetExt,
+} from "../../../shared/src/AttachmentTypes.js";
 import { libraryTitle, safeCaption } from "../../../shared/src/LibraryAccess.js";
+import { isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -17,7 +24,7 @@ import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { matterCaption } from "./CoreOverview.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { clearEditorDraft } from "./EditorDrafts.js";
+import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -614,11 +621,24 @@ export function RightWorkbenchPane({
     if (root === projectRoot) handleFileRenamed(from, to, directory);
   });
 
-  const activePreviewPath = activeTab?.kind === "preview" ? activeTab.entry.path : null;
+  const activePreviewEntry = activeTab?.kind === "preview" ? activeTab.entry : null;
+  const activePreviewPath = activePreviewEntry?.path ?? null;
   const activeLoom2DocId = activeTab?.kind === "loom2_doc" ? activeTab.docId : null;
   const activeLoom2ActionId = activeTab?.kind === "loom2_action" ? activeTab.actionId : null;
+  const activePreviewSupportsDraftUi = Boolean(
+    activePreviewEntry &&
+      (isMindMapFileName(activePreviewEntry.name) ||
+        (!isChartFileName(activePreviewEntry.name) &&
+          !isOfficeDocExt(activePreviewEntry.ext) &&
+          !isSpreadsheetExt(activePreviewEntry.ext) &&
+          !isImageMediaExt(activePreviewEntry.ext) &&
+          !isVideoMediaExt(activePreviewEntry.ext) &&
+          canReviewDraftFile(activePreviewEntry.name)))
+  );
   const activeTabHasOwnDrafts = Boolean(
-    activePreviewPath && pendingDrafts.some((d) => d.filePath === activePreviewPath)
+    activePreviewPath &&
+      activePreviewSupportsDraftUi &&
+      pendingDrafts.some((d) => d.filePath === activePreviewPath)
   );
   const externalDrafts = pendingDrafts.filter((d) => !activePreviewPath || d.filePath !== activePreviewPath);
 

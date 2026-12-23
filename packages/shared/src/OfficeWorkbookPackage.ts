@@ -76,6 +76,7 @@ export interface SheetPart {
 export class OfficeWorkbookPackage {
   private readonly documents = new Map<string, Document>();
   private readonly dirty = new Set<string>();
+  private sharedStringsCache?: string[] | null;
   private readonly tracker: ZipByteTracker;
   readonly sheets: SheetPart[] = [];
 
@@ -143,13 +144,20 @@ export class OfficeWorkbookPackage {
   }
 
   async sharedString(index: number) {
-    const rels = await this.xml(relPath(this.path));
-    const rel = children(rels, "Relationship").find((r) =>
-      r.getAttribute("Type")?.endsWith("/sharedStrings")
-    );
-    if (!rel) return;
-    const strings = await this.xml(targetPath(this.path, rel));
-    return children(strings, "si")[index]?.textContent;
+    if (!Number.isInteger(index) || index < 0) return undefined;
+    if (this.sharedStringsCache === undefined) {
+      const rels = await this.xml(relPath(this.path));
+      const rel = children(rels, "Relationship").find((r) =>
+        r.getAttribute("Type")?.endsWith("/sharedStrings")
+      );
+      if (!rel) {
+        this.sharedStringsCache = null;
+        return undefined;
+      }
+      const strings = await this.xml(targetPath(this.path, rel));
+      this.sharedStringsCache = children(strings, "si").map((si) => extractSpreadsheetItemText(si));
+    }
+    return this.sharedStringsCache?.[index];
   }
 
   async relatedPart(owner: string, entry: Element): Promise<string> {
@@ -368,4 +376,18 @@ export class OfficeWorkbookPackage {
       this.zip.file(path, serializer.serializeToString(this.documents.get(path)!));
     return this.zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   }
+}
+
+function extractSpreadsheetItemText(container: Element): string {
+  const parts: string[] = [];
+  for (const child of children(container)) {
+    if (child.localName === "t") {
+      parts.push(child.textContent ?? "");
+    } else if (child.localName === "r") {
+      for (const runChild of children(child, "t")) {
+        parts.push(runChild.textContent ?? "");
+      }
+    }
+  }
+  return parts.join("");
 }

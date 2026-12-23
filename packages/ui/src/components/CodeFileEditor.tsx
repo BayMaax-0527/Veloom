@@ -595,7 +595,7 @@ export function CodeFileEditor({
   ) : (
     <button
       type="button"
-      className={`vl-capsule-pill ${aiDrafts.length > 0 ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
+      className={`vl-capsule-pill ${effectiveAiStatus?.phase === "ready" ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
       title={t("sf.code.editSourceTitle")}
       onClick={() => {
         setViewKind("source");
@@ -737,7 +737,7 @@ export function CodeFileEditor({
           onExitRevision={() => {}}
           aiDrafts={aiDrafts}
           browseAiSignal={browseAiSignal}
-          hideAiBanner={Boolean(effectiveAiStatus)}
+          hideAiBanner={effectiveAiStatus?.phase === "ready"}
           onAcceptAiDraft={async (aiDraft) => {
             try {
               const latestText = draftRef.current;

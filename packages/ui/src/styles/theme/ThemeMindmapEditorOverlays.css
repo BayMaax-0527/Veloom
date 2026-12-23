@@ -190,9 +190,10 @@
 }
 
 /* Keep the active node reachable when panning it under a corner control. */
-.mm-canvas:has(.mm-follow-bar[data-clear-top-right]) .react-flow__panel.mm-zoom-panel {
-  top: auto;
-  bottom: 0;
+.mm-canvas:has(.mm-follow-bar[data-clear-bottom-right]):not(:has(.mm-ai-review-panel))
+  .react-flow__panel.mm-zoom-panel {
+  top: 0;
+  bottom: auto;
 }
 
 .mm-canvas:has(.mm-follow-bar[data-clear-bottom-left]) .react-flow__panel.mm-minimap {
@@ -407,7 +408,7 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  z-index: var(--vl-z-overlay);
+  z-index: var(--vl-z-raised);
   width: min(408px, calc(100% - 24px));
   max-height: calc(100% - 24px);
   border-radius: var(--vl-radius-lg);
@@ -428,6 +429,7 @@
   justify-content: space-between;
   gap: 8px;
   min-height: 24px;
+  flex-shrink: 0;
 }
 
 .mm-ai-review-title {
@@ -466,6 +468,8 @@
 }
 
 .mm-ai-review-list {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 216px;
   overflow-y: auto;
   display: flex;
@@ -581,4 +585,5 @@
   gap: 6px;
   padding-top: 10px;
   border-top: var(--vl-border-width) solid var(--vl-modal-hair);
+  flex-shrink: 0;
 }

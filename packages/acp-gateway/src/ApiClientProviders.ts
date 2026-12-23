@@ -104,6 +104,43 @@ export function requestCompletion(options: ProviderRequest): Promise<ApiCompleti
   return requestOpenAi(options);
 }
 
+function mergeReasoningDetails(target: unknown[], incoming: unknown[]): void {
+  for (const raw of incoming) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      target.push(raw);
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const type = typeof item.type === "string" ? item.type : "";
+    const hasIndex = typeof item.index === "number" && Number.isInteger(item.index);
+    const id = typeof item.id === "string" && item.id ? item.id : null;
+    if (type !== "reasoning.encrypted" && (hasIndex || id)) {
+      const existing = target.find((entry): entry is Record<string, unknown> => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+        const candidate = entry as Record<string, unknown>;
+        if ((typeof candidate.type === "string" ? candidate.type : "") !== type) return false;
+        if (hasIndex && candidate.index !== item.index) return false;
+        if (id && typeof candidate.id === "string" && candidate.id && candidate.id !== id) return false;
+        return hasIndex || candidate.id === id;
+      });
+      if (existing) {
+        if (typeof item.text === "string") {
+          existing.text = `${typeof existing.text === "string" ? existing.text : ""}${item.text}`;
+        }
+        if (typeof item.summary === "string") {
+          existing.summary = `${typeof existing.summary === "string" ? existing.summary : ""}${item.summary}`;
+        }
+        for (const [k, v] of Object.entries(item)) {
+          if (k === "text" || k === "summary" || v === undefined || v === null) continue;
+          existing[k] = v;
+        }
+        continue;
+      }
+    }
+    target.push({ ...item });
+  }
+}
+
 async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   const { profile, callbacks, signal } = options;
   const model = options.modelId || profile.defaultModel || profile.models[0];
@@ -238,14 +275,13 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       throw new Error(`${profile.name} 返回错误：${msg}`);
     }
     const choice = json.choices?.[0];
-    const thought =
-      choice?.message?.reasoning_content ?? (openRouter ? choice?.message?.reasoning : undefined);
+    const thought = choice?.message?.reasoning_content || choice?.message?.reasoning || undefined;
     if (thought) {
       assistantReasoning += thought;
       callbacks?.onThoughtDelta?.(thought);
     }
     if (openRouter && Array.isArray(choice?.message?.reasoning_details)) {
-      for (const detail of choice.message.reasoning_details) reasoningDetails.push(detail);
+      mergeReasoningDetails(reasoningDetails, choice.message.reasoning_details);
     }
     if (choice?.message?.content) {
       assistantText = choice.message.content;
@@ -331,9 +367,9 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
       }
 
       if (openRouter && Array.isArray(delta.reasoning_details)) {
-        for (const detail of delta.reasoning_details) reasoningDetails.push(detail);
+        mergeReasoningDetails(reasoningDetails, delta.reasoning_details);
       }
-      const thoughtChunk = delta.reasoning_content ?? delta.reasoning;
+      const thoughtChunk = delta.reasoning_content || delta.reasoning;
       if (thoughtChunk) {
         assistantReasoning += thoughtChunk;
         callbacks?.onStage?.("thinking", t("rt.stage.thinking"));

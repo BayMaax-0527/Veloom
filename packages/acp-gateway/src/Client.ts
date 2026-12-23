@@ -491,11 +491,21 @@ export class AcpGatewaySession {
       if (v === undefined) delete childEnv[k];
       else childEnv[k] = v;
     }
-    const child = spawn(this.command, this.args, {
+    const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(this.command);
+    const winMetaRe = /[\r\n\0&|<>^%!"]/;
+    if (winCmdBatch && (winMetaRe.test(this.command) || this.args.some((arg) => winMetaRe.test(arg)))) {
+      throw new Error("Windows 批处理 ACP 参数包含不安全的命令元字符，已拒绝启动");
+    }
+    const spawnCmd = winCmdBatch
+      ? childEnv.ComSpec || childEnv.COMSPEC || process.env.ComSpec || "cmd.exe"
+      : this.command;
+    const spawnArgs = winCmdBatch ? ["/d", "/c", this.command, ...this.args] : this.args;
+    const child = spawn(spawnCmd, spawnArgs, {
       cwd: this.cwd,
       env: childEnv,
       detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
     });
     this.child = child;
     child.on("error", (error) => lifecycle.abort(error));
