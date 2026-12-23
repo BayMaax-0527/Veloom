@@ -148,6 +148,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.api.showKey": "显示密钥",
   "sp.api.fetchingModels": "拉取中…",
   "sp.api.fetchModels": "拉取可用模型",
+  "sp.api.notChat": "该 OpenAI 型号用于语音、媒体或其他专用任务，不能用于聊天。",
   "sp.api.enabledModelsLabel": "已启用模型（{count}）",
   "sp.api.starToSetDefaultHint": "点击星标设为默认模型",
   "sp.api.enabledModelsAria": "已启用模型列表",

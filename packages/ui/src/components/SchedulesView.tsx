@@ -4,6 +4,8 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import {
+  CircleAlert,
+  CircleStop,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -559,7 +561,11 @@ function ScheduleWorkspace({
                       aria-expanded={activeRun?.id === run.id}
                       onClick={(event) => openPanel({ kind: "run", run }, event.currentTarget)}
                     >
-                      {run.status === "failed" ? (
+                      {run.status === "partial" ? (
+                        <CircleAlert size={18} />
+                      ) : run.status === "cancelled" ? (
+                        <CircleStop size={18} />
+                      ) : run.status === "failed" ? (
                         <XCircle size={18} />
                       ) : run.status === "succeeded" ? (
                         <CheckCircle2 size={18} />

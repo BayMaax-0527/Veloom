@@ -265,6 +265,22 @@ function mergeToolCall(prev: ToolCallItem, incoming: ToolCallItem): ToolCallItem
   };
 }
 
+// Keep every process block in the transcript. When a provider restates a
+// complete progress paragraph as the opening of its final answer, include
+// that paragraph only once in the flattened text and document export.
+export function summaryBlocks(blocks: TimelineBlock[]): TimelineBlock[] {
+  const final = blocks.at(-1);
+  if (final?.type !== "text") return blocks;
+  let index = blocks.length - 2;
+  while (index >= 0 && (blocks[index].type === "thought" || blocks[index].type === "tool")) index--;
+  const earlier = blocks[index];
+  if (index === blocks.length - 2 || earlier?.type !== "text") return blocks;
+  const prefix = earlier.text.trim(),
+    last = final.text.trim();
+  if (!prefix || !(last === prefix || last.startsWith(prefix + "\n\n"))) return blocks;
+  return blocks.filter((_, i) => i !== index);
+}
+
 export function extractLegacySummaryFromBlocks(blocks: TimelineBlock[]): {
   content: string;
   thought: string;
@@ -273,7 +289,7 @@ export function extractLegacySummaryFromBlocks(blocks: TimelineBlock[]): {
   const texts: string[] = [];
   const thoughts: string[] = [];
   const toolCalls: ToolCallItem[] = [];
-  for (const block of blocks) {
+  for (const block of summaryBlocks(blocks)) {
     if (block.type === "text" && block.text) texts.push(block.text);
     else if (block.type === "thought" && block.text) thoughts.push(block.text);
     else if (block.type === "tool") {

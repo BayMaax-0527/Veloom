@@ -2,7 +2,13 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
-import { decodeXmlEntities, encodeXmlText, writeBufferAtomically } from "./OfficeXmlHelpers.js";
+import {
+  decodeXmlEntities,
+  encodeXmlText,
+  replaceRunText,
+  type OfficeWrite,
+  writeBufferAtomically,
+} from "./OfficeXmlHelpers.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_ARCHIVE_BYTES,
@@ -39,7 +45,8 @@ export type XlsxEditOp =
       sheet?: string;
       beforeRow?: number;
       startRow?: number;
-      rows: XlsxCellScalar[][];
+      rows?: XlsxCellScalar[][];
+      count?: number;
     }
   | {
       op: "add_sheet";
@@ -63,10 +70,14 @@ export type XlsxEditOp =
     };
 
 export interface XlsxInPlaceEditResult {
-  ok: true;
+  written?: OfficeWrite;
+  ok: boolean;
   path: string;
   appliedOps: number;
+  requestedOps: number;
+  skippedOps: number[];
   changedSheets: string[];
+  cells?: { sheet: string; cell: string; value: XlsxCellScalar; type: string }[];
   summary: string;
 }
 
@@ -109,7 +120,7 @@ async function editXlsxLocked(
     );
   }
   const { buffer, ...result } = await editXlsxBuffer(await readFile(filePath), ops);
-  if (result.appliedOps) await writeBufferAtomically(filePath, buffer, recheck);
+  if (result.appliedOps) result.written = await writeBufferAtomically(filePath, buffer, recheck);
   return { path: filePath, ...result };
 }
 
@@ -131,7 +142,17 @@ export async function editXlsxBuffer(
     return cells;
   };
   const changedSheets = new Set<string>();
+  const updates: NonNullable<XlsxInPlaceEditResult["cells"]> = [];
+  const sampleRows = async (
+    cells: WorksheetCells,
+    sheet: string,
+    rows: XlsxCellScalar[][],
+    start: number
+  ) => {
+    for (const entry of await cells.sampleRows(rows, start, workbook)) updates.push({ sheet, ...entry });
+  };
   const summaryParts: string[] = [];
+  const skippedOps: number[] = [];
 
   const validateName = (name: string, current?: Element) => {
     if (
@@ -144,8 +165,11 @@ export async function editXlsxBuffer(
     if (/^'|'$/.test(name) || name.toLowerCase() === "history") throw new Error(`无效的工作表名：${name}`);
   };
 
-  for (const op of ops) {
-    if (!op || typeof op !== "object") continue;
+  for (const [index, op] of ops.entries()) {
+    if (!op || typeof op !== "object") {
+      skippedOps.push(index + 1);
+      continue;
+    }
     if (op.op === "add_sheet") {
       const rawSheetName = op.sheet ?? op.name ?? "";
       const name = sanitizeSheetName(String(rawSheetName));
@@ -162,6 +186,7 @@ export async function editXlsxBuffer(
         });
       }
       await cells.addRows(op.rows ?? [], styles, false);
+      if (op.rows) await sampleRows(cells, name, op.rows, cells.lastRow - op.rows.length + 1);
       cells.updateDimension();
       changedSheets.add(name);
       summaryParts.push(`新建工作表「${name}」`);
@@ -184,26 +209,35 @@ export async function editXlsxBuffer(
           .trim()
           .toUpperCase();
         cells.setCell(addr, op.value, op.formula);
+        updates.push({ sheet: sheet.name, ...(await cells.inspectCell(addr, workbook)) });
         summaryParts.push(`${sheet.name}!${addr}`);
       } else {
-        if (!Array.isArray(op.rows) || !op.rows.length) continue;
+        if (!Array.isArray(op.rows) || !op.rows.length) {
+          skippedOps.push(index + 1);
+          continue;
+        }
         await cells.addRows(op.rows, styles, true);
+        await sampleRows(cells, sheet.name, op.rows, cells.lastRow - op.rows.length + 1);
         summaryParts.push(`${sheet.name} 追加 ${op.rows.length} 行`);
       }
       cells.updateDimension();
       workbook.changed(sheet.path);
     } else if (op.op === "insert_rows") {
-      if (!Array.isArray(op.rows) || !op.rows.length) continue;
       const beforeRow = Math.floor(Number(op.beforeRow ?? op.startRow));
       if (!Number.isSafeInteger(beforeRow) || beforeRow < 1) {
         throw new Error("insert_rows 需要有效的 1-based beforeRow");
       }
-      const count = op.rows.length;
+      const count = op.rows?.length || Number(op.count ?? 1);
+      if (!Number.isSafeInteger(count) || count < 1 || beforeRow + count - 1 > 1048576)
+        throw new Error("插入行数超出 Excel 工作表范围");
       await updateStructuralFormulas(workbook, sheet, { insertBeforeRow: beforeRow, count });
       await insertRows(workbook, sheet, { insertBeforeRow: beforeRow, count });
       sheets.delete(sheet);
       const cells = await cellsOf(sheet);
-      await cells.writeRowsAt(beforeRow, op.rows, styles);
+      if (op.rows?.length) {
+        await cells.writeRowsAt(beforeRow, op.rows, styles);
+        await sampleRows(cells, sheet.name, op.rows, beforeRow);
+      } else cells.row(beforeRow + count - 1);
       cells.updateDimension();
       workbook.changed(sheet.path);
       summaryParts.push(`${sheet.name} 在第 ${beforeRow} 行前插入 ${count} 行`);
@@ -211,11 +245,13 @@ export async function editXlsxBuffer(
       const rawNewName = op.newName ?? op.to ?? "";
       const name = sanitizeSheetName(String(rawNewName));
       validateName(name, sheet.entry);
-      summaryParts.push(`重命名「${sheet.name}」→「${name}」`);
-      if (sheet.name !== name) {
-        await updateStructuralFormulas(workbook, sheet, { newName: name });
-        await workbook.renameSheet(sheet, name);
+      if (name === sheet.name) {
+        skippedOps.push(index + 1);
+        continue;
       }
+      summaryParts.push(`重命名「${sheet.name}」→「${name}」`);
+      await updateStructuralFormulas(workbook, sheet, { newName: name });
+      await workbook.renameSheet(sheet, name);
     } else if (op.op === "delete_rows") {
       const startRow = Math.floor(Number(op.startRow));
       const count = Math.floor(Number(op.count ?? 1));
@@ -238,11 +274,16 @@ export async function editXlsxBuffer(
   }
 
   return {
-    ok: true,
+    ok: appliedOps > 0,
     buffer: appliedOps ? await workbook.buffer() : rawBuf,
     appliedOps,
+    requestedOps: ops.length,
+    skippedOps,
     changedSheets: Array.from(changedSheets),
-    summary: summaryParts.join("；") || "已完成工作簿更新",
+    ...(updates.length ? { cells: updates } : {}),
+    summary:
+      (summaryParts.join("；") || "工作簿未变更") +
+      (skippedOps.length ? "；未执行第 " + skippedOps.join("、") + " 项" : ""),
   };
 }
 
@@ -262,6 +303,7 @@ export type DocxEditOp =
     };
 
 export interface DocxInPlaceEditResult {
+  written?: OfficeWrite;
   ok: true;
   path: string;
   replacements: number;
@@ -341,26 +383,7 @@ export function replaceTextInWordXml(
     if (matchRanges.length === 0) return paraXml;
 
     // Apply replacements from right to left so node text offsets remain stable
-    const nodeTexts = nodes.map((n) => n.text);
-    for (let r = matchRanges.length - 1; r >= 0; r -= 1) {
-      const { start: mStart, end: mEnd } = matchRanges[r];
-      let inserted = false;
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i];
-        if (node.textEnd <= mStart || node.textStart >= mEnd) continue;
-        const localStart = Math.max(0, mStart - node.textStart);
-        const localEnd = Math.min(node.textEnd - node.textStart, mEnd - node.textStart);
-        const cur = nodeTexts[i];
-        const prefix = cur.slice(0, localStart);
-        const suffix = cur.slice(localEnd);
-        if (!inserted) {
-          nodeTexts[i] = `${prefix}${replace}${suffix}`;
-          inserted = true;
-        } else {
-          nodeTexts[i] = `${prefix}${suffix}`;
-        }
-      }
-    }
+    const nodeTexts = replaceRunText(nodes, matchRanges, find, replace);
 
     // Reassemble paragraph XML substituting updated <w:t> elements
     let out = "";
@@ -495,7 +518,7 @@ async function editDocxLocked(
   }
   const { buffer, ...result } = await editDocxBuffer(await readFile(filePath), ops);
   if (result.replacements > 0 || result.appendedParagraphs > 0) {
-    await writeBufferAtomically(filePath, buffer, recheck);
+    result.written = await writeBufferAtomically(filePath, buffer, recheck);
   }
   return { path: filePath, ...result };
 }

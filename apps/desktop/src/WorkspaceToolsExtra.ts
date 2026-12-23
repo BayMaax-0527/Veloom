@@ -1,3 +1,4 @@
+import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -35,6 +36,12 @@ const WEB_FETCH_TIMEOUT_MS = 15_000;
 const WEB_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const WEB_FETCH_MAX_REDIRECTS = 3;
 const DEFAULT_WEB_FETCH_CHARS = 14_000;
+
+const cellScalar = {
+  anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }, { type: "null" }],
+  description:
+    "Preserve native JSON types: 7 for a quantity, true for boolean, string for text or zero-padded IDs. Use =FORMULA for a formula.",
+};
 
 export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
   {
@@ -129,20 +136,24 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               from: { type: "string", description: "Alias of sheet for rename_sheet" },
               to: { type: "string", description: "Alias of newName for rename_sheet" },
               cell: { type: "string", description: "Cell coordinate like B5 (for set_cell)" },
-              value: { type: "string", description: "Cell value (string, number, boolean, or '=FORMULA')" },
+              value: cellScalar,
               formula: {
                 type: "string",
                 description: "Optional explicit Excel formula without or with leading '='",
               },
               headers: { type: "array", items: { type: "string" } },
-              rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+              rows: { type: "array", items: { type: "array", items: cellScalar } },
               newName: { type: "string", description: "New worksheet name (for rename_sheet)" },
               beforeRow: {
                 type: "number",
                 description: "1-based row before which rows are inserted (for insert_rows)",
               },
               startRow: { type: "number", description: "1-based start row (for delete_rows or insert_rows)" },
-              count: { type: "number", description: "Row count to delete (default 1)" },
+              count: {
+                type: "number",
+                description:
+                  "Number of blank rows to insert when rows is omitted, or rows to delete (default 1)",
+              },
             },
             required: ["op"],
           },
@@ -748,19 +759,16 @@ export async function executeExtraWorkspaceTool(
       };
     }
     const label = relative(ctx.projectRoot, targetPath);
-    const recheck = await guardDocumentEdit(
-      ctx.projectRoot,
-      rawPath,
-      targetPath,
-      ctx.documentScopes?.get(targetPath),
-      ctx.signal
-    );
+    const grant = ctx.documentScopes?.get(targetPath);
+    const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
+    const empty = name === "veloom_edit_xlsx" && emptyAppendResult(ops);
+    if (empty) return { isError: true, outputText: JSON.stringify({ ...empty, relativePath: label }) };
     const formatLabel = name === "veloom_edit_xlsx" ? "Excel (.xlsx)" : "Word (.docx)";
     if (
       !(await ctx.permit({
         kind: "edit",
         title: `原地修改 ${formatLabel}：${label}`,
-        summary: `对现有文件「${label}」执行 ${ops.length} 项定向修改（保留原版式）`,
+        summary: [label, await officeEditPreview(targetPath, ops)].filter(Boolean).join("\n"),
         file: { path: targetPath, create: false },
         permKey: `office_edit::${label}`,
         onceOnly: true,
@@ -773,6 +781,12 @@ export async function executeExtraWorkspaceTool(
       name === "veloom_edit_xlsx"
         ? await editXlsxInPlace(targetPath, ops as XlsxEditOp[], recheck)
         : await editDocxInPlace(targetPath, ops as DocxEditOp[], recheck);
+    if (!res.written)
+      return {
+        isError: true,
+        outputText: JSON.stringify({ ...res, ok: false, relativePath: label, changed: false }),
+      };
+    if (grant && ctx.documentScopes?.get(targetPath) === grant) Object.assign(grant, res.written);
     ctx.onWrite(targetPath);
     return {
       outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),

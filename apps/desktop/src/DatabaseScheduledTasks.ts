@@ -52,7 +52,13 @@ function mapScheduledTask(r: Record<string, unknown>): ScheduledTaskRecord {
     collectionPendingUntil: r.collection_pending_until ? String(r.collection_pending_until) : null,
     lastRunAt: r.last_run_at ? String(r.last_run_at) : null,
     lastRunStatus:
-      lastStatus === "running" || lastStatus === "succeeded" || lastStatus === "failed" ? lastStatus : null,
+      lastStatus === "running" ||
+      lastStatus === "succeeded" ||
+      lastStatus === "failed" ||
+      lastStatus === "cancelled" ||
+      lastStatus === "partial"
+        ? lastStatus
+        : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
@@ -72,7 +78,10 @@ function mapTaskRun(r: Record<string, unknown>): ScheduledTaskRunRecord {
     taskId: String(r.task_id),
     projectId: String(r.project_id),
     providerId: String(r.provider_id) as ProviderId,
-    status: status === "succeeded" || status === "failed" ? status : "running",
+    status:
+      status === "succeeded" || status === "failed" || status === "cancelled" || status === "partial"
+        ? status
+        : "running",
     startedAt: String(r.started_at),
     scheduledAt: r.scheduled_at ? String(r.scheduled_at) : null,
     finishedAt: r.finished_at ? String(r.finished_at) : null,
@@ -281,7 +290,7 @@ export function finishTaskRun(
   runId: string,
   taskId: string,
   patch: {
-    status: "succeeded" | "failed";
+    status: Exclude<ScheduledTaskRunRecord["status"], "running">;
     summary: string;
     output: string;
     blocks?: TimelineBlock[];

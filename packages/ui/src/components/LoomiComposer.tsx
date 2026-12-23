@@ -393,7 +393,7 @@ export function LoomiComposer({
   }, [input, current, hasLeading, expanded, agent.recordSignal]);
   function change(next: typeof current) {
     if (busy || current === next) return;
-    agent.setMode(next);
+    agent.setMode(next, domain);
     area.current?.focus();
   }
   async function paste(event: React.ClipboardEvent) {

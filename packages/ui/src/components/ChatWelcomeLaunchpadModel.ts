@@ -258,7 +258,7 @@ export function buildWelcomeLaunchpadCards(params: {
 
   // Card 3 (Adaptive): Latest Finished Scheduled Briefs -> fallback to Recently Updated Workspace Files
   const finishedRuns = params.recentRuns
-    .filter((r) => r.status === "succeeded" || r.status === "failed")
+    .filter((r) => r.status === "succeeded" || r.status === "failed" || r.status === "partial")
     .slice()
     .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt))
     .filter((r) => {
@@ -275,7 +275,12 @@ export function buildWelcomeLaunchpadCards(params: {
       rows: finishedRuns.slice(0, 2).map((run) => ({
         id: run.id,
         title: run.taskName.trim() || t("cc.launchpad.defaultScheduleName"),
-        badge: run.status === "failed" ? t("cc.launchpad.badgeFailed") : undefined,
+        badge:
+          run.status === "partial"
+            ? t("sk.runStatusPartial")
+            : run.status === "failed"
+              ? t("cc.launchpad.badgeFailed")
+              : undefined,
         badgeTone: run.status === "failed" ? "danger" : undefined,
         meta: formatRelativeTimeCompact(run.finishedAt ?? run.startedAt, nowMs),
         chatPrompt:
@@ -285,9 +290,11 @@ export function buildWelcomeLaunchpadCards(params: {
           kind: "schedule_run",
           name: run.taskName.trim() || t("cc.launchpad.defaultScheduleName"),
           sourceLabel:
-            (run.status === "failed"
-              ? t("cc.launchpad.sourceRunFailed")
-              : t("cc.launchpad.sourceRunSuccess")) +
+            (run.status === "partial"
+              ? t("sk.runStatusPartial")
+              : run.status === "failed"
+                ? t("cc.launchpad.sourceRunFailed")
+                : t("cc.launchpad.sourceRunSuccess")) +
             " · " +
             formatLocaleDateTime(new Date(run.finishedAt ?? run.startedAt), {
               month: "numeric",

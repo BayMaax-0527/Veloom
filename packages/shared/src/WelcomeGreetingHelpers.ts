@@ -37,7 +37,7 @@ export interface WelcomeRecentScheduleRun {
   id: string;
   taskId: string;
   taskName: string;
-  status: "running" | "succeeded" | "failed";
+  status: import("./WorkspaceTypes.js").ScheduledTaskRunRecord["status"];
   finishedAt: string | null;
   startedAt: string;
   summary: string;

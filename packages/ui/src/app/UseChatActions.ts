@@ -523,7 +523,8 @@ export function useChatActions(params: UseChatActionsParams) {
     if (isStreaming || sending.current.has(initialKey)) return;
     if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined))
       return;
-    sending.current.add(initialKey);
+    let ownedKey = initialKey;
+    sending.current.add(ownedKey);
     setSendingKey(initialKey);
     let sessionId = activeSessionId;
     let optimisticId: string | undefined;
@@ -578,7 +579,10 @@ export function useChatActions(params: UseChatActionsParams) {
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
         sessionId = finalSession.id;
-        sending.current.add(sessionId);
+        // Release only the draft we own. Another draft can now start during this turn.
+        sending.current.delete(ownedKey);
+        ownedKey = sessionId;
+        sending.current.add(ownedKey);
         setSendingKey(sessionId);
       } else if (ensuredProject) {
         setProjects((prev) =>
@@ -660,9 +664,8 @@ export function useChatActions(params: UseChatActionsParams) {
       }
     } finally {
       stopWatching?.();
-      sending.current.delete(initialKey);
-      if (sessionId) sending.current.delete(sessionId);
-      setSendingKey((previous) => (previous === initialKey || previous === sessionId ? null : previous));
+      sending.current.delete(ownedKey);
+      setSendingKey((previous) => (previous === ownedKey ? null : previous));
     }
   }
 

@@ -1,3 +1,4 @@
+import { isChatCandidate } from "@veloom/shared/ApiChatModels.js";
 import type React from "react";
 import { useMemo, useState } from "react";
 import {
@@ -118,9 +119,12 @@ export function SettingsApiProfileForm({
       : (initialPreset?.models ?? [])
   );
   const [selectedModels, setSelectedModels] = useState<string[]>(initialModels);
-  const [defaultModel, setDefaultModel] = useState<string>(
+  const [chosenModel, setDefaultModel] = useState<string>(
     initialProfile?.defaultModel || initialModels[0] || ""
   );
+  const preferred = (models: string[]) => models.find((id) => isChatCandidate(apiBaseUrl, id)) ?? "";
+  const defaultModel =
+    chosenModel && isChatCandidate(apiBaseUrl, chosenModel) ? chosenModel : preferred(selectedModels);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [modelSearch, setModelSearch] = useState("");
   const [manualModelInput, setManualModelInput] = useState("");
@@ -168,9 +172,8 @@ export function SettingsApiProfileForm({
 
   const filteredFetchedModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
-    if (!q) return fetchedModels;
-    return fetchedModels.filter((m) => m.toLowerCase().includes(q));
-  }, [fetchedModels, modelSearch]);
+    return fetchedModels.filter((m) => isChatCandidate(apiBaseUrl, m) && m.toLowerCase().includes(q));
+  }, [apiBaseUrl, fetchedModels, modelSearch]);
 
   function selectVendorPreset(preset: ApiVendorPreset) {
     setActivePreset(preset);
@@ -215,7 +218,7 @@ export function SettingsApiProfileForm({
       if (prev.includes(modelId)) {
         const next = prev.filter((m) => m !== modelId);
         if (defaultModel === modelId) {
-          setDefaultModel(next[0] ?? "");
+          setDefaultModel(preferred(next));
         }
         return next;
       }
@@ -229,14 +232,15 @@ export function SettingsApiProfileForm({
     const incoming = uniqueNonEmpty(manualModelInput.split(/[\n,]+/));
     if (incoming.length === 0) return;
     const blocked = incoming.filter((id) => isBlockedModelId(id));
-    const allowed = incoming.filter((id) => !isBlockedModelId(id));
+    const allowed = incoming.filter((id) => !isBlockedModelId(id) && isChatCandidate(apiBaseUrl, id));
+    if (allowed.length + blocked.length < incoming.length) onNotice(t("sp.api.notChat"));
     if (blocked.length > 0) {
       onNotice(getBlockedClaudePolicyReason());
     }
     if (allowed.length === 0) return;
     setSelectedModels((prev) => {
       const next = uniqueNonEmpty([...prev, ...allowed]);
-      if (!defaultModel && next[0]) setDefaultModel(next[0]);
+      if (!defaultModel) setDefaultModel(preferred(next));
       return next;
     });
     setManualModelInput("");
@@ -535,12 +539,13 @@ export function SettingsApiProfileForm({
             <span className="vl-api-field-tip">{t("sp.api.starToSetDefaultHint")}</span>
           </div>
 
+          {selectedModels.length > 0 && !defaultModel && <p role="status">{t("sp.api.notChat")}</p>}
           <div className="vl-api-selected-chips" aria-label={t("sp.api.enabledModelsAria")}>
             {selectedModels.length === 0 ? (
               <span className="vl-rule-empty">{t("sp.api.noModelsSelected")}</span>
             ) : (
               selectedModels.map((modelId) => {
-                const isDefault = (defaultModel || selectedModels[0]) === modelId;
+                const isDefault = defaultModel === modelId;
                 return (
                   <span key={modelId} className={`vl-api-model-chip${isDefault ? " is-default" : ""}`}>
                     <button
@@ -556,6 +561,7 @@ export function SettingsApiProfileForm({
                           ? t("sp.api.isDefaultModelAria", { model: modelId })
                           : t("sp.api.setDefaultModel", { model: modelId })
                       }
+                      disabled={!isChatCandidate(apiBaseUrl, modelId)}
                       onClick={() => setDefaultModel(modelId)}
                     >
                       <Star size={11} fill={isDefault ? "currentColor" : "none"} />
@@ -598,7 +604,7 @@ export function SettingsApiProfileForm({
                     const toAdd = filteredFetchedModels.slice(0, 30);
                     setSelectedModels((prev) => {
                       const next = uniqueNonEmpty([...prev, ...toAdd]);
-                      if (!defaultModel && next[0]) setDefaultModel(next[0]);
+                      if (!defaultModel) setDefaultModel(preferred(next));
                       return next;
                     });
                   }}
@@ -791,7 +797,7 @@ export function SettingsApiProfileForm({
         <button
           type="button"
           className="vl-modal-pill-btn is-concentric"
-          disabled={!!credentialIssue || testingDraft || !apiBaseUrl.trim() || selectedModels.length === 0}
+          disabled={!!credentialIssue || testingDraft || !apiBaseUrl.trim() || !defaultModel}
           onClick={() => void handleTestDraftApi()}
         >
           {testingDraft ? <Loader2 size={13} className="spin" /> : <Activity size={13} />}
@@ -800,7 +806,7 @@ export function SettingsApiProfileForm({
         <button
           className="vl-modal-pill-btn is-primary is-concentric"
           type="submit"
-          disabled={!!credentialIssue || saving || !apiBaseUrl.trim() || selectedModels.length === 0}
+          disabled={!!credentialIssue || saving || !apiBaseUrl.trim() || !defaultModel}
         >
           {saving ? t("sp.api.saving") : editingApiId ? t("sp.api.saveChanges") : t("sp.api.saveAndEnable")}
         </button>

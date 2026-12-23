@@ -130,7 +130,7 @@ export class WorksheetCells {
     return cell;
   }
 
-  setCell(ref: string, value?: XlsxCellScalar, formula?: string): void {
+  private target(ref: string) {
     let point = address(ref);
     for (const [start, end] of this.merges) {
       if (
@@ -144,7 +144,47 @@ export class WorksheetCells {
         break;
       }
     }
-    const cell = this.cell(this.row(point.row), point.column);
+    return this.cell(this.row(point.row), point.column);
+  }
+
+  async sampleRows(rows: XlsxCellScalar[][], start: number, book: OfficeWorkbookPackage) {
+    const result = [];
+    for (const [r, values] of rows.entries()) {
+      for (const [c] of values.entries()) {
+        if (result.length >= 12) return result;
+        result.push(await this.inspectCell(letters(c + 1) + (start + r), book));
+      }
+    }
+    return result;
+  }
+
+  async inspectCell(ref: string, book: OfficeWorkbookPackage) {
+    const cell = this.target(ref);
+    const formula = children(cell, "f")[0];
+    const raw = children(cell, "v")[0]?.textContent;
+    const type = cell.getAttribute("t");
+    const value = formula
+      ? "=" + formula.textContent
+      : type === "s"
+        ? await book.sharedString(Number(raw))
+        : type === "inlineStr"
+          ? children(cell, "is")[0]?.textContent
+          : type === "b"
+            ? raw === "1"
+            : raw == null
+              ? null
+              : type === "n" || !type
+                ? Number(raw)
+                : raw;
+    return {
+      cell: cell.getAttribute("r") || ref,
+      value: value ?? null,
+      type: formula ? "formula" : value == null ? "blank" : typeof value,
+    };
+  }
+
+  setCell(ref: string, value?: XlsxCellScalar, formula?: string) {
+    const cell = this.target(ref);
     const previous = children(cell, "f")[0];
     if (
       previous?.getAttribute("t") === "shared" &&

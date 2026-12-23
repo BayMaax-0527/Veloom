@@ -1,3 +1,4 @@
+import { isChatCandidate } from "@veloom/shared/ApiChatModels.js";
 import {
   assertAllowedApiRequest,
   filterAllowedModelIds,
@@ -183,7 +184,10 @@ export async function fetchApiModels(
         /^\/(?:inference\/(?:go\/)?openai|zen(?:\/go)?)\/v1$/.test(endpoint.pathname);
       const models = filterAllowedModelIds(
         (json.data ?? [])
-          .filter((item) => !openCode || openCodeChatModel(item))
+          .filter(
+            (item) =>
+              (!openCode || openCodeChatModel(item)) && isChatCandidate(effectiveBase, String(item.id ?? ""))
+          )
           .map((item) => String(item.id ?? "").trim())
       ).sort((a, b) => a.localeCompare(b));
       return normalizedBaseUrl && normalizedBaseUrl !== rawTrimmed

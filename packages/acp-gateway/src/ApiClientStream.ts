@@ -221,6 +221,21 @@ export function sanitizeSchemaForGemini(raw: unknown, depth = 0): Record<string,
   for (const unionKey of ["anyOf", "oneOf"] as const) {
     const variants = src[unionKey];
     if (Array.isArray(variants) && variants.length > 0) {
+      // Gemini supports scalar alternatives in Schema.anyOf. Dropping the numeric
+      // and boolean branches turns spreadsheet quantities into strings.
+      if (
+        unionKey === "anyOf" &&
+        variants.length > 1 &&
+        variants.every((v) => v && ["string", "boolean", "number", "integer", "null"].includes(v.type))
+      ) {
+        const scalars = variants.filter((v) => v.type !== "null");
+        if (scalars.length > 1)
+          return {
+            anyOf: scalars.map((v) => sanitizeSchemaForGemini(v, depth + 1)),
+            ...(scalars.length < variants.length ? { nullable: true } : {}),
+            ...(desc ? { description: desc } : {}),
+          };
+      }
       const nonNull = variants.find(
         (v) => v && typeof v === "object" && (v as Record<string, unknown>).type !== "null"
       );

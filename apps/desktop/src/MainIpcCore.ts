@@ -449,6 +449,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const messages = rt.db.listMessages(params.sessionId);
 
       const formatted = formatSessionMarkdownExport({
+        readPanel: (request) => rt.db.surface(request),
         sess,
         projectName: project?.name,
         messages,

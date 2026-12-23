@@ -153,6 +153,7 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.api.showKey": "Show key",
   "sp.api.fetchingModels": "Fetching…",
   "sp.api.fetchModels": "Fetch Models",
+  "sp.api.notChat": "This OpenAI model is for speech, media or another non-chat task.",
   "sp.api.enabledModelsLabel": "Enabled Models ({count})",
   "sp.api.starToSetDefaultHint": "Click the star to set the default model",
   "sp.api.enabledModelsAria": "Enabled models list",

@@ -5,6 +5,8 @@ import {
   appendXmlRelationship,
   decodeXmlEntities,
   encodeXmlText,
+  replaceRunText,
+  type OfficeWrite,
   writeBufferAtomically,
 } from "./OfficeXmlHelpers.js";
 import {
@@ -46,6 +48,7 @@ export type PptxEditOp =
     };
 
 export interface PptxInPlaceEditResult {
+  written?: OfficeWrite;
   ok: true;
   path: string;
   appliedOps: number;
@@ -127,26 +130,7 @@ export function replaceTextInDrawingXml(
     }
     if (matchRanges.length === 0) return paraXml;
 
-    const nodeTexts = nodes.map((n) => n.text);
-    for (let r = matchRanges.length - 1; r >= 0; r -= 1) {
-      const { start: mStart, end: mEnd } = matchRanges[r]!;
-      let inserted = false;
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i]!;
-        if (node.textEnd <= mStart || node.textStart >= mEnd) continue;
-        const localStart = Math.max(0, mStart - node.textStart);
-        const localEnd = Math.min(node.textEnd - node.textStart, mEnd - node.textStart);
-        const cur = nodeTexts[i]!;
-        const prefix = cur.slice(0, localStart);
-        const suffix = cur.slice(localEnd);
-        if (!inserted) {
-          nodeTexts[i] = prefix + replace + suffix;
-          inserted = true;
-        } else {
-          nodeTexts[i] = prefix + suffix;
-        }
-      }
-    }
+    const nodeTexts = replaceRunText(nodes, matchRanges, find, replace);
 
     let out = "";
     let lastPos = 0;
@@ -317,7 +301,7 @@ async function editPptxLocked(
     throw new Error("PowerPoint 文件体积超出 32 MB 原地编辑安全上限");
   }
   const { buffer, ...result } = await editPptxBuffer(await readFile(filePath), ops);
-  if (result.appliedOps) await writeBufferAtomically(filePath, buffer, recheck);
+  if (result.appliedOps) result.written = await writeBufferAtomically(filePath, buffer, recheck);
   return { path: filePath, ...result };
 }
 

@@ -407,6 +407,14 @@ export function RevisionReviewLayer({
 }: RevisionReviewLayerProps) {
   const { t } = useT();
   const [marks, setMarks] = useState<PositionedMark[]>([]);
+  async function acceptDraft(draft: CanvasDraftRecord, close = false) {
+    try {
+      await onAcceptAiDraft?.(draft);
+      if (close) setOpenKey(null);
+    } catch {
+      // The editor has shown the error. Leave the suggestion available for review.
+    }
+  }
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [popoverPos, setPopoverPos] = useState<{ left: number; top: number } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -669,7 +677,7 @@ export function RevisionReviewLayer({
             <AiDraftDetailCard
               key={draft.draftId}
               draft={draft}
-              onAccept={() => void onAcceptAiDraft?.(draft)}
+              onAccept={() => void acceptDraft(draft)}
               onReject={() => void onRejectAiDraft?.(draft.draftId)}
               onRefine={onRefineAiDraft ? (ins) => onRefineAiDraft(draft, ins) : undefined}
             />
@@ -803,8 +811,7 @@ export function RevisionReviewLayer({
                     draft={draft}
                     onClose={idx === 0 ? () => setOpenKey(null) : undefined}
                     onAccept={() => {
-                      void onAcceptAiDraft?.(draft);
-                      setOpenKey(null);
+                      void acceptDraft(draft, true);
                     }}
                     onReject={() => {
                       void onRejectAiDraft?.(draft.draftId);

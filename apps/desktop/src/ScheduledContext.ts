@@ -107,6 +107,7 @@ async function buildReadOnlyCalendarBriefSection(
   const MAX_TOTAL_CALENDAR_CHARS = 2400;
   let totalChars = 0;
 
+  let truncated = false;
   const used: string[] = [];
   for (const source of sources) {
     signal.throwIfAborted();
@@ -131,17 +132,29 @@ async function buildReadOnlyCalendarBriefSection(
           const startMs = Date.parse(cal.start);
           const endMs = cal.end ? Date.parse(cal.end) : startMs;
           if (!Number.isFinite(startMs) || endMs < windowStartMs || startMs > windowEndMs) continue;
-          const sanitized = redactSensitiveText(`[${binding.label}] ${item.text}`.replace(/[\r\n]+/g, " | "))
+          const [title, time, ...other] = item.text.split("\n");
+          const sanitized = redactSensitiveText(
+            [time, title, "[" + binding.label + "]", ...other]
+              .filter(Boolean)
+              .join(" | ")
+              .replace(/[\r\n]+/g, " | ")
+          )
             .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[邮箱已脱敏]")
             .replace(/<\/?untrusted_calendar_data>/gi, "")
             .slice(0, MAX_EVENT_LINE_CHARS);
           const entryLine = `- ${sanitized}`;
-          if (totalChars + entryLine.length > MAX_TOTAL_CALENDAR_CHARS) break;
+          if (totalChars + entryLine.length > MAX_TOTAL_CALENDAR_CHARS) {
+            truncated = true;
+            break;
+          }
           lines.push(entryLine);
           totalChars += entryLine.length + 1;
-          if (lines.length >= 20) break;
+          if (lines.length >= 20) {
+            truncated = !!page.next || item !== page.items.at(-1);
+            break;
+          }
         }
-        if (!page.next || lines.length >= 20 || totalChars >= MAX_TOTAL_CALENDAR_CHARS) break;
+        if (truncated || !page.next || lines.length >= 20 || totalChars >= MAX_TOTAL_CALENDAR_CHARS) break;
       }
     } catch {
       signal.throwIfAborted();
@@ -152,6 +165,7 @@ async function buildReadOnlyCalendarBriefSection(
   if (!used.length) {
     return {
       used,
+      missing: "所选日历不可用或详情不在授权范围",
       section: [
         "",
         "## 日历与会议数据源状态",
@@ -159,6 +173,7 @@ async function buildReadOnlyCalendarBriefSection(
       ],
     };
   }
+  if (truncated) warnings.push("日程快照仅包含部分条目。");
   if (used.length < sources.length) warnings.push("部分所选日历未读取，日程可能不完整。");
   const out = [
     "",
@@ -173,11 +188,11 @@ async function buildReadOnlyCalendarBriefSection(
   if (warnings.length > 0) {
     out.push(...warnings.map((w) => `（提示：${w}）`));
   }
-  return { used, section: out };
+  return { used, missing: warnings[0], section: out };
 }
 
 export async function buildScheduledPrompt(
-  { task, project, run, signal }: ScheduledRunContext,
+  { task, project, run, signal, onIncompleteData }: ScheduledRunContext,
   host?: CalendarHost
 ) {
   let root: string;
@@ -233,12 +248,13 @@ export async function buildScheduledPrompt(
       }
       return feeds;
     };
-    const { used, section } = await buildReadOnlyCalendarBriefSection(
+    const { used, section, missing } = await buildReadOnlyCalendarBriefSection(
       sources,
       resolveFeeds,
       run.scheduledAt ?? run.startedAt,
       signal
     );
+    if (missing) onIncompleteData?.(missing);
     sections.push(...section);
     if (used.length) {
       checkCalendarAccess = async () => {

@@ -547,7 +547,7 @@ export async function ensureLiveSession(
       env: preparedLaunch.env,
     });
     const approval = await openOfficeWriteApproval(
-      async (target, disconnected) => {
+      async (target, disconnected, summary) => {
         const eventSessionId = entry.activeEventSessionId ?? sessionId;
         const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
         if (!turn || !entry.inTurn || turn.signal.aborted) return false;
@@ -561,7 +561,7 @@ export async function ensureLiveSession(
             kind: "edit",
             title: "写入 Office 文件",
             onceOnly: true,
-            summary: relTarget,
+            summary: [relTarget, summary].filter(Boolean).join("\n"),
             permKey: `office_edit::${relTarget}`,
           },
           signal

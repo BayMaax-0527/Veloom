@@ -144,7 +144,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "schedule_run_updated") {
         setLatestScheduleRun({ taskId: ev.taskId, run: ev.run });
-        if (ev.run.status === "succeeded") {
+        if (ev.run.status === "succeeded" || ev.run.status === "partial") {
           void refreshLoomOverview().catch(() => {});
         }
         return;

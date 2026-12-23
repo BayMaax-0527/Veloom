@@ -22,6 +22,7 @@ export interface ScheduledRunContext {
   project: ProjectRecord;
   run: ScheduledTaskRunRecord;
   signal: AbortSignal;
+  onIncompleteData?: (reason: string) => void;
   emit: (event: StreamEvent) => void;
 }
 
@@ -143,11 +144,10 @@ export class TaskScheduler {
         const acquired = await this.acquireSlot(controller.signal);
         if (!acquired) {
           const finished = this.deps.db.finishTaskRun(run.id, task.id, {
-            status: "failed",
-            summary: "执行失败：已停止定时任务",
+            status: "cancelled",
+            summary: "已停止定时任务",
             output: "",
             blocks: [],
-            error: "已停止定时任务",
           });
           if (finished) this.deps.onRunUpdated(taskId, finished);
           return;
@@ -175,7 +175,8 @@ export class TaskScheduler {
   ): Promise<void> {
     let blocks: Parameters<typeof extractLegacySummaryFromBlocks>[0] = [];
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]);
-    let status: "succeeded" | "failed" = "succeeded";
+    let incomplete: string | undefined;
+    let status: Exclude<ScheduledTaskRunRecord["status"], "running"> = "succeeded";
     let error: string | undefined;
     try {
       deadline.throwIfAborted();
@@ -186,20 +187,32 @@ export class TaskScheduler {
         project,
         run,
         signal: deadline,
+        onIncompleteData: (reason) => {
+          incomplete = reason;
+        },
         emit: (event) => {
           blocks = applyStreamEventToBlocks(blocks, event);
         },
       });
       deadline.throwIfAborted();
     } catch (reason) {
-      status = "failed";
-      error = reason instanceof Error ? reason.message : String(reason);
+      if (signal.aborted) status = "cancelled";
+      else {
+        status = "failed";
+        error = reason instanceof Error ? reason.message : String(reason);
+      }
     }
+    if (status === "succeeded" && incomplete) status = "partial";
     const text = extractLegacySummaryFromBlocks(blocks).content;
     const output = text || (status === "succeeded" ? "（定时任务已完成，无文本输出）" : "");
-    const summary = error
-      ? `执行失败：${error.slice(0, 100)}`
-      : output.replace(/\s+/g, " ").trim().slice(0, 140);
+    const summary =
+      status === "cancelled"
+        ? "已停止定时任务"
+        : status === "partial"
+          ? "资料不完整 · " + incomplete
+          : error
+            ? `执行失败：${error.slice(0, 100)}`
+            : output.replace(/\s+/g, " ").trim().slice(0, 140);
     const finished = this.deps.db.finishTaskRun(run.id, task.id, {
       status,
       summary,

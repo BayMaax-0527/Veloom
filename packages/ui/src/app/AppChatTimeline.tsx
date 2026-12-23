@@ -132,6 +132,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onElicitationDecision,
     onOpenExternalUrl,
   } = props;
+  const permissionLines = pendingPermission?.summary?.split("\n") ?? [];
 
   const messages = useMemo(() => originalMessages.map(historyLabels), [originalMessages]);
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null);
@@ -643,7 +644,15 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   <ShieldAlert size={16} />
                   <span>{t("permission.chatTitle", { title: pendingPermission.title })}</span>
                 </div>
-                <div className="perm-summary">{pendingPermission.summary}</div>
+                <div className="perm-summary">
+                  {permissionLines.slice(0, 4).join("\n")}
+                  {permissionLines.length > 4 && (
+                    <details>
+                      <summary>{t("lc.viewDetails")}</summary>
+                      {permissionLines.slice(4).join("\n")}
+                    </details>
+                  )}
+                </div>
                 <div className="perm-actions">
                   {pendingPermission.options.map((opt) => (
                     <button

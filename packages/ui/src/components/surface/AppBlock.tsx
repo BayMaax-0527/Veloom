@@ -1,5 +1,5 @@
 import { Code2, Download, PanelRightOpen, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useT } from "../../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
@@ -91,7 +91,8 @@ export default function AppBlock({
     },
     []
   );
-  useEffect(() => {
+  // The sandbox can post its first message as soon as the frame is mounted.
+  useLayoutEffect(() => {
     if (!url) return;
     let resize = 0;
     let height = 240;

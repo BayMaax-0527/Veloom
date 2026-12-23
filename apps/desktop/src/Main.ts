@@ -192,14 +192,16 @@ async function openInteractive() {
       sendEvent(rt, { type: "schedule_run_updated", taskId, run });
       if (
         rt.cachedPreferences.notifications.scheduleCompleted &&
-        (run.status === "succeeded" || run.status === "failed")
+        (run.status === "succeeded" || run.status === "failed" || run.status === "partial")
       ) {
         const task = rt.db.getScheduledTask(taskId);
         if (task) {
           showDesktopNotification(
-            run.status === "succeeded"
-              ? t("rt.notif.scheduleSucceeded", { name: task.name })
-              : t("rt.notif.scheduleFailed", { name: task.name }),
+            run.status === "partial"
+              ? t("rt.notif.schedulePartial", { name: task.name })
+              : run.status === "succeeded"
+                ? t("rt.notif.scheduleSucceeded", { name: task.name })
+                : t("rt.notif.scheduleFailed", { name: task.name }),
             run.status === "succeeded" ? run.summary : run.error || run.summary,
             () =>
               sendAppNavigate(rt, { tab: "schedules", projectId: task.projectId, scheduleTaskId: task.id })

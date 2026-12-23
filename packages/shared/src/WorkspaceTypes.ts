@@ -305,7 +305,7 @@ export interface ScheduledTaskRecord {
   collectionCursor: string | null;
   collectionPendingUntil: string | null;
   lastRunAt: string | null;
-  lastRunStatus: "running" | "succeeded" | "failed" | null;
+  lastRunStatus: ScheduledTaskRunRecord["status"] | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -334,7 +334,7 @@ export interface ScheduledTaskRunRecord {
   taskId: string;
   projectId: string;
   providerId: ProviderId;
-  status: "running" | "succeeded" | "failed";
+  status: "running" | "succeeded" | "failed" | "cancelled" | "partial";
   startedAt: string;
   scheduledAt: string | null;
   finishedAt: string | null;

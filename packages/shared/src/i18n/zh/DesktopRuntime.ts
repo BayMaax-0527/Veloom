@@ -151,6 +151,7 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.notif.loomBriefCount": "有 {count} 条新汇报，点击查看",
   "rt.notif.loomReplyReady": "有新回复，点击查看",
   "rt.notif.scheduleSucceeded": "Veloom 定时任务完成：{name}",
+  "rt.notif.schedulePartial": "Veloom 定时任务资料不完整 · {name}",
   "rt.notif.scheduleFailed": "Veloom 定时任务失败：{name}",
   "rt.download.fallbackName": "下载文件",
   "rt.export.defaultFileTitle": "对话记录",

@@ -17,7 +17,7 @@ export const OFFICE_TOOL_NAMES = [
 
 /** Interactive workspace subprocesses ask the owning desktop session about the resolved output. */
 export async function openOfficeWriteApproval(
-  approve: (path: string, signal: AbortSignal) => Promise<boolean>,
+  approve: (path: string, signal: AbortSignal, summary?: string) => Promise<boolean>,
   onWritten?: (path: string) => void,
   loom?: LoomToolCall
 ) {
@@ -59,12 +59,15 @@ export async function openOfficeWriteApproval(
     const disconnected = new AbortController();
     res.once("close", () => disconnected.abort());
     try {
+      const parts: Buffer[] = [];
+      for await (const chunk of req) parts.push(chunk);
       const allowed =
         req.method === "POST" &&
         typeof rawPath === "string" &&
         (await approve(
           decodeURIComponent(rawPath),
-          AbortSignal.any([lifecycle.signal, disconnected.signal])
+          AbortSignal.any([lifecycle.signal, disconnected.signal]),
+          Buffer.concat(parts).toString("utf8")
         ));
       res.writeHead(allowed ? 204 : 403).end();
     } catch {
@@ -133,14 +136,17 @@ export function queryDesktopLoom(endpoint: string, name: string, query: string) 
     req.end();
   });
 }
-export function requestOfficeWriteApproval(endpoint: string, path: string): Promise<boolean> {
+export function requestOfficeWriteApproval(endpoint: string, path: string, summary = ""): Promise<boolean> {
   return new Promise((resolve) => {
     const req = request(
       {
         socketPath: endpoint,
         method: "POST",
         agent: false,
-        headers: { "x-veloom-output": encodeURIComponent(path) },
+        headers: {
+          "x-veloom-output": encodeURIComponent(path),
+          "Content-Type": "text/plain;charset=utf-8",
+        },
       },
       (res) => {
         res.resume();
@@ -148,7 +154,7 @@ export function requestOfficeWriteApproval(endpoint: string, path: string): Prom
       }
     );
     req.once("error", () => resolve(false));
-    req.end();
+    req.end(summary);
   });
 }
 

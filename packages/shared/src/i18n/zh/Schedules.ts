@@ -64,6 +64,8 @@ export const ZH_SCHEDULES = {
   "sk.taskCreated": "已创建定时任务「{name}」",
   "sk.runStatusRunning": "运行中",
   "sk.runStatusSucceeded": "已完成",
+  "sk.runStatusCancelled": "已取消",
+  "sk.runStatusPartial": "资料不完整",
   "sk.runStatusFailed": "失败",
   "sk.neverRun": "从未运行",
   "sk.runDetailsOf": "{name}的运行详情",

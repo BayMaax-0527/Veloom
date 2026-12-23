@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { app, dialog, type BrowserWindow } from "electron";
 import type { CoreState } from "../../packages/shared/src/LoomCoreTypes.js";
+import { verifyCurrentLibrary } from "./LibraryDesktopLoomi.js";
 import { owner } from "../fixtures/CoreSamples.js";
 import { model, samples, newTitle, newParagraph, query, type LocalReplay } from "./LibraryDesktopFixture.js";
 
@@ -95,7 +96,7 @@ import { createDesktopBrowser, type Browser } from "./LibraryDesktopBrowser.js";
 const browser = (win: BrowserWindow) =>
   createDesktopBrowser(win, { root, profile, output, captures, libraryTree: __LIBRARY_TREE__ });
 
-async function seed({ call }: Browser, replay: LocalReplay) {
+async function seed({ call }: Browser, replay: LocalReplay, current: boolean) {
   const initial = await call("overview");
   assert.ok(!initial.options.enabled && !initial.options.mail.length && !initial.documents.length);
   const project = await call("projects.ensureDefault");
@@ -149,6 +150,10 @@ async function seed({ call }: Browser, replay: LocalReplay) {
   assert.ok(
     state.coverage.every((c) => c.category === "workspace" && c.status === "complete" && !c.gaps.length)
   );
+  if (current) {
+    assert.equal(state.actions.length, 1);
+    return;
+  }
   verify(state);
   checks.push("合成工作区", "生产内核读取与归纳", "单待办及四份待审成果");
 }
@@ -753,9 +758,11 @@ async function run(win: BrowserWindow) {
   const b = browser(win);
   try {
     await b.ready();
-    if (step === "seed") await seed(b, replay!);
+    const current = await b.read<boolean>("typeof window.veloom.loom2.core.lite==='function'");
+    if (step === "seed") await seed(b, replay!, current);
+    if (current) await verifyCurrentLibrary(b, step, projectPath, checks);
     else if (step === "exercise") await exercise(b);
-    else await reopen(b);
+    else if (step === "reopen") await reopen(b);
     assert.equal(blockedRequests, 0, "拦截到非预期联网");
     assert.equal(replayRequests > 0, step !== "reopen");
     assert.deepEqual(errors, [], "发生渲染错误");

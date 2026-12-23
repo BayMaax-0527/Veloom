@@ -654,6 +654,8 @@ export const EN_LOOMI_CORE = {
   "lc.rich.memoryFacts": "Memory & Facts",
   "lc.rich.savedFactsTitle": "Recorded facts · {count}",
   "lc.rich.memoryFactsCount": "Memory & Facts · {count}",
+  "lc.rich.effectiveRange": "Valid from {start} until {end}",
+  "lc.rich.superseded": "Superseded {date}",
   "lc.rich.effectiveFrom": "Effective {date}",
   "lc.rich.correct": "Correct",
   "lc.rich.correctionHint": "Corrections keep revision history and can be undone anytime",

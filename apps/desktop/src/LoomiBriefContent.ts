@@ -18,7 +18,7 @@ import {
   resolveWidget,
   shareableSurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
-import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
+import type { SurfaceOwner, SurfaceRequest, SurfaceRecord } from "@veloom/shared/surface/SurfaceStorage.js";
 import { sanitizeExportText, type ResolvedBriefBundle } from "./LoomiBriefExportRender.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 
@@ -43,9 +43,10 @@ function addChart(out: Content, id: string, block: VeloomChartBlock) {
 
 // Export resolved visible fields only. In particular, never serialize the
 // state object, interaction handlers, hidden tabs or a free-text input echo.
+export type PanelReader = (request: SurfaceRequest) => SurfaceRecord;
 function staticPanel(
-  db: DatabaseSync,
-  owner: Reply,
+  read: PanelReader,
+  owner: SurfaceOwner,
   slot: number,
   code: string,
   out: Content,
@@ -53,8 +54,8 @@ function staticPanel(
 ) {
   const { plan } = parseSurfaceReply(code);
   const digest = createHash("sha256").update(JSON.stringify(plan.source)).digest("hex");
-  const snapshot = surfaceRecord(db, { owner, slot, digest }, "loomi");
-  const prefix = "panel:" + owner.turnId + ":" + slot;
+  const snapshot = read({ owner, slot, digest });
+  const prefix = "panel:" + (owner.kind === "loomi" ? owner.turnId : owner.blockId) + ":" + slot;
   out.versionTokens.push(
     JSON.stringify([prefix, digest, snapshot.revision, snapshot.changes, snapshot.canShare])
   );
@@ -244,7 +245,14 @@ export function extractBriefContent(
     } else if (lang === "veloom-app") replacement = "[已省略离线应用]";
     else if (owner && slot !== undefined && complete) {
       try {
-        replacement = staticPanel(db, owner, slot, node.value, out, clean);
+        replacement = staticPanel(
+          (request) => surfaceRecord(db, request, "loomi"),
+          owner,
+          slot,
+          node.value,
+          out,
+          clean
+        );
       } catch {
         replacement = "[交互面板无法读取，已省略]";
       }
@@ -256,4 +264,66 @@ export function extractBriefContent(
   parts.push(markdown.slice(offset));
   const text = clean(parts.join("")).trim();
   return { text, redactedCount };
+}
+
+// Resolve each timeline block independently. Markdown archives keep the original
+// reply and its definition alongside the read-only snapshot. Word gets the
+// snapshot in place of the fence. Nothing is appended to the chat transcript.
+export function chatPanelExport(
+  read: PanelReader,
+  owner: Extract<SurfaceOwner, { kind: "chat" }>,
+  raw: string
+) {
+  const snapshots: string[] = [];
+  if (!/veloom-ui/i.test(raw)) return { text: raw, snapshots };
+  const markdown = separateCompactTables(raw);
+  let offset = 0;
+  const parts: string[] = [];
+  const blocks = fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  }).children;
+  blocks.forEach((node, slot) => {
+    if (node.type !== "code" || node.lang?.toLowerCase() !== "veloom-ui" || !node.position) return;
+    const { start, end } = node.position;
+    const source = markdown.slice(start.offset, end.offset);
+    const open = source.match(/^(?:`{3,}|~{3,})/)?.[0];
+    const close = source.slice(source.lastIndexOf("\n") + 1).trim();
+    if (
+      !open ||
+      end.line <= start.line ||
+      close.length < open.length ||
+      close !== open[0].repeat(close.length)
+    )
+      return;
+    const out: Content = {
+      versionTokens: [],
+      charts: [],
+      tables: [],
+      events: [],
+      artifacts: [],
+      replyDrafts: [],
+    };
+    try {
+      const panel = staticPanel(read, owner, slot, node.value, out, (s) => sanitizeExportText(s).text);
+      const lines = [
+        panel,
+        ...out.tables.flatMap((t) => [
+          t.title,
+          t.headers.join(" · "),
+          ...t.rows.map((row) => row.join(" · ")),
+        ]),
+        ...out.charts.map((c) => "图表 · " + c.title),
+        ...out.events.map((e) => [e.title, e.startAt, e.location, e.note].filter(Boolean).join(" · ")),
+        ...out.artifacts.flatMap((a) => [a.title, a.content]),
+        ...out.replyDrafts.flatMap((d) => [d.title, d.bodyText]),
+      ];
+      snapshots.push(sanitizeExportText(lines.join("\n")).text);
+    } catch {
+      snapshots.push("[交互面板快照无法读取]");
+    }
+    parts.push(markdown.slice(offset, start.offset), snapshots[snapshots.length - 1]);
+    offset = end.offset!;
+  });
+  return { text: snapshots.length ? parts.join("") + markdown.slice(offset) : raw, snapshots };
 }

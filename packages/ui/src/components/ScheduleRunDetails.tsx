@@ -8,6 +8,8 @@ import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 
 const RUN_STATUS_KEYS = {
+  cancelled: "sk.runStatusCancelled",
+  partial: "sk.runStatusPartial",
   running: "sk.runStatusRunning",
   succeeded: "sk.runStatusSucceeded",
   failed: "sk.runStatusFailed",
@@ -72,9 +74,11 @@ export function ScheduleRunDetails({
         <p className="schedule-feedback">{t("sk.retiredHistoryNote", { reason: retiredReason })}</p>
       )}
       {run.error && <p className="schedule-error">{run.error}</p>}
-      {!run.error && !run.output && (run.summary || run.status === "running") && (
-        <p className="schedule-run-summary">{run.summary || t("sk.executing")}</p>
-      )}
+      {!run.error &&
+        (!run.output || run.status === "partial") &&
+        (run.summary || run.status === "running") && (
+          <p className="schedule-run-summary">{run.summary || t("sk.executing")}</p>
+        )}
       {run.output && (
         <div className="schedule-output">
           <MarkdownView content={run.output} onOpenLocalFile={onOpenLocalFile} />

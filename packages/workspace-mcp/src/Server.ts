@@ -1,3 +1,5 @@
+import { emptyAppendResult, officeEditPreview } from "../../shared/src/OfficeEditPreview.js";
+import type { OfficeWrite } from "../../shared/src/OfficeXmlHelpers.js";
 import { readFile } from "node:fs/promises";
 import { basename, extname, relative } from "node:path";
 import {
@@ -56,6 +58,7 @@ const trustedExternalReadDirs: string[] = (() => {
   }
 })();
 const liveGrantSchema = z.object({
+  turnId: z.string().optional(),
   paths: z.array(z.string().min(1)),
   scopes: z
     .record(
@@ -69,11 +72,22 @@ const liveGrantSchema = z.object({
     )
     .optional(),
 });
+let currentTurn: string | undefined;
+const writtenAttachments = new Map<string, { initial: string; written: OfficeWrite }>();
 async function readLiveAuthorizedChatPaths() {
   // A live grant supersedes the old process snapshot. Missing or malformed state is a revocation.
   if (authorizedPathsFile) {
     try {
-      return liveGrantSchema.parse(JSON.parse(await readFile(authorizedPathsFile, "utf8")));
+      const grants = liveGrantSchema.parse(JSON.parse(await readFile(authorizedPathsFile, "utf8")));
+      if (currentTurn !== grants.turnId) {
+        writtenAttachments.clear();
+        currentTurn = grants.turnId;
+      }
+      for (const [target, update] of writtenAttachments) {
+        const scope = grants.scopes?.[target];
+        if (scope && JSON.stringify(scope) === update.initial) Object.assign(scope, update.written);
+      }
+      return grants;
     } catch {
       throw new Error("本轮附件授权已失效，请重新选择");
     }
@@ -331,7 +345,7 @@ function canOfferOfficeTools() {
 }
 
 if (projectRoot && canOfferOfficeTools()) {
-  const approveEdit = async (path: string) => {
+  const approveEdit = async (path: string, ops: (XlsxEditOp | DocxEditOp | PptxEditOp)[]) => {
     assertNotProtectedMcpTarget(path);
     const target = await resolveProjectPath(projectRoot, path);
     assertNotProtectedMcpTarget(target);
@@ -342,13 +356,19 @@ if (projectRoot && canOfferOfficeTools()) {
     const grant = grants.scopes?.[target];
     if (officeMode === "task" && !grant) return { absPath: target, recheck: undefined };
     const verify = await guardDocumentEdit(projectRoot, path, target, grant);
+    const initial = writtenAttachments.get(target)?.initial ?? JSON.stringify(grant);
     if (
       !canOfferOfficeTools() ||
-      (officeMode === "interactive" && !(await requestOfficeWriteApproval(approvalEndpoint!, target)))
+      (officeMode === "interactive" &&
+        !(await requestOfficeWriteApproval(approvalEndpoint!, target, await officeEditPreview(target, ops))))
     )
       throw new Error("未获准原地修改此 Office 文件");
     return {
       absPath: target,
+      record: (written: OfficeWrite) => {
+        if (grant && grants.turnId && currentTurn === grants.turnId)
+          writtenAttachments.set(target, { initial, written });
+      },
       recheck: async () => {
         if (JSON.stringify(grants) !== JSON.stringify(await readLiveAuthorizedChatPaths()))
           throw new Error("本轮附件授权已变化，请重新选择");
@@ -525,8 +545,9 @@ if (projectRoot && canOfferOfficeTools()) {
       title: "Edit Existing Excel (.xlsx) In Place",
       description:
         "Edit an existing .xlsx workbook in place while preserving styles, formulas, and untouched sheets. " +
+        "Use JSON numbers for quantities, booleans for flags, strings for text and IDs with leading zeroes, and null for blank cells. " +
         "Supported op types: set_cell { op:'set_cell', sheet?, cell, value }, append_rows { op:'append_rows', sheet?, rows }, " +
-        "insert_rows { op:'insert_rows', sheet?, beforeRow, rows }, delete_rows { op:'delete_rows', sheet?, startRow, count }, " +
+        "insert_rows { op:'insert_rows', sheet?, beforeRow, rows or count for blanks }, delete_rows { op:'delete_rows', sheet?, startRow, count }, " +
         "rename_sheet { op:'rename_sheet', from, to }, add_sheet { op:'add_sheet', name, rows? }.",
       inputSchema: {
         path: z.string().describe("Relative path to an existing .xlsx file inside the project"),
@@ -550,8 +571,19 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const { absPath, recheck } = await approveEdit(input.path);
+      const empty = emptyAppendResult(input.ops);
+      if (empty) return { isError: true, content: [{ type: "text", text: JSON.stringify(empty) }] };
+      const { absPath, recheck, record } = await approveEdit(
+        input.path,
+        input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
+      );
       const res = await editXlsxInPlace(absPath, input.ops as unknown as XlsxEditOp[], recheck);
+      if (!res.written)
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ ...res, ok: false, changed: false }) }],
+        };
+      record?.(res.written);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -580,8 +612,17 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const { absPath, recheck } = await approveEdit(input.path);
+      const { absPath, recheck, record } = await approveEdit(
+        input.path,
+        input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
+      );
       const res = await editDocxInPlace(absPath, input.ops as unknown as DocxEditOp[], recheck);
+      if (!res.written)
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ ...res, ok: false, changed: false }) }],
+        };
+      record?.(res.written);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }
@@ -612,8 +653,17 @@ if (projectRoot && canOfferOfficeTools()) {
       },
     },
     async (input) => {
-      const { absPath, recheck } = await approveEdit(input.path);
+      const { absPath, recheck, record } = await approveEdit(
+        input.path,
+        input.ops as unknown as (DocxEditOp | PptxEditOp | XlsxEditOp)[]
+      );
       const res = await editPptxInPlace(absPath, input.ops as unknown as PptxEditOp[], recheck);
+      if (!res.written)
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ ...res, ok: false, changed: false }) }],
+        };
+      record?.(res.written);
       if (approvalEndpoint) await notifyOfficeFileWritten(approvalEndpoint, absPath);
       return { content: [{ type: "text", text: JSON.stringify(res, null, 2) }] };
     }

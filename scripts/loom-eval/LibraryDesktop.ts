@@ -50,6 +50,27 @@ function hashes() {
   };
 }
 
+function verifyCurrentDatabase(root: string) {
+  const path = join(root, "Profile/veloom-data/loom-core/loom-lite.sqlite");
+  assert.equal(realpathSync(path), path);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+    assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
+    const row = db
+      .prepare(`SELECT
+ (SELECT count(*) FROM originals WHERE active=1 AND raw_text LIKE '%运营组 2026年四季度%') AS originals,
+ (SELECT count(*) FROM narrative_facts WHERE recorded_until IS NULL AND narrative LIKE '%450元%') AS policy,
+ (SELECT count(*) FROM work_items WHERE item_kind='owner_todo') AS duties,
+ count(*) AS outputs,sum(json_extract(p.value,'$.edited')=1 AND instr(json_extract(p.value,'$.content'),?)>0) AS human
+ FROM work_cards c,json_each(c.facets_json,'$.artifacts') p`)
+      .get(newParagraph);
+    assert.deepEqual({ ...row }, { originals: 6, policy: 1, duties: 1, outputs: 4, human: 1 });
+    return row;
+  } finally {
+    db.close();
+  }
+}
 function verifyDatabase(root: string) {
   const path = join(root, "Profile/veloom-data/loom-core/state.sqlite");
   assert.equal(realpathSync(path), path);
@@ -190,7 +211,7 @@ async function run(args: string[]) {
         steps.push(await launch(root, output, "reopen"));
       }
     );
-    const database = verifyDatabase(root);
+    const database = calls.includes("understand") ? verifyCurrentDatabase(root) : verifyDatabase(root);
     assert.deepEqual(hashes(), before, "验收中构建已变化，请重新运行");
     assert.equal(
       steps.reduce((sum, step) => sum + step.replayRequests, 0),

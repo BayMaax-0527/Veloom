@@ -157,6 +157,27 @@ async function loadUrl(location: string, signal: AbortSignal) {
 type Timed = Original & {
   calendar: { start: string; end: string; cancelled: boolean; allDay?: boolean; tentative?: boolean };
 };
+const localClock = new Intl.DateTimeFormat("sv-SE", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+function calendarTime(event: CalendarInstance) {
+  const zone = localClock.resolvedOptions().timeZone;
+  if (event.allDay) {
+    // RFC 5545 DTEND is exclusive. Use the source civil dates even across DST.
+    const first = event.civilDate?.first ?? localClock.format(event.start).slice(0, 10);
+    const last =
+      event.civilDate?.last ?? localClock.format(Math.max(event.start, event.end - 1)).slice(0, 10);
+    return (
+      "全天 " + first + (first === last ? "" : " 至 " + last) + "（" + (event.civilDate?.zone || zone) + "）"
+    );
+  }
+  return localClock.format(event.start) + " 至 " + localClock.format(event.end) + "（" + zone + "）";
+}
 function original(
   event: CalendarInstance,
   binding: Binding,
@@ -176,7 +197,7 @@ function original(
   const calendar = { start, end, cancelled, allDay, tentative: event.tentative || event.free };
   const text = [
     "日程 · " + state + " · " + title,
-    (allDay ? "全天 " : "") + start + " 至 " + end,
+    calendarTime(event),
     ...(!privateEvent && !cancelled
       ? [
           !brief && event.organizer && "组织者 " + event.organizer,

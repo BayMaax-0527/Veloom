@@ -1,3 +1,4 @@
+import { chatPanelExport, type PanelReader } from "./LoomiBriefContent.js";
 import { fileURLToPath } from "node:url";
 import { getActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { nativeImage } from "electron";
@@ -6,7 +7,7 @@ import {
   markdownToDocxSections,
   type DocxSectionSpec,
 } from "../../../packages/shared/src/OfficeDeliverables.js";
-import { getRenderableBlocks } from "../../../packages/shared/src/Timeline.js";
+import { getRenderableBlocks, summaryBlocks } from "../../../packages/shared/src/Timeline.js";
 import type { MessageRecord, PromptAttachment, SessionRecord } from "../../../packages/shared/src/Types.js";
 import { restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
@@ -17,6 +18,7 @@ export function formatSessionMarkdownExport(params: {
   sess: SessionRecord;
   projectName?: string | null;
   messages: MessageRecord[];
+  readPanel?: PanelReader;
   messageId?: string;
 }): { ok: true; markdown: string; defaultName: string } | { ok: false; error: string } {
   const { sess, projectName, messages, messageId } = params;
@@ -28,7 +30,20 @@ export function formatSessionMarkdownExport(params: {
       .slice(0, 48) || t("rt.export.defaultFileTitle");
   const locale = getActiveLocale();
   const formatBody = (msg: MessageRecord): string => {
-    const base = msg.content.trim() || t("rt.export.emptyBody");
+    let base = msg.content.trim() || t("rt.export.emptyBody");
+    const read = params.readPanel;
+    if (read && msg.role === "assistant") {
+      const panels = getRenderableBlocks(msg).flatMap((b) =>
+        b.type === "text"
+          ? chatPanelExport(
+              read,
+              { kind: "chat", messageId: msg.id, sessionId: msg.sessionId, blockId: b.id },
+              b.text
+            ).snapshots
+          : []
+      );
+      if (panels.length) base += "\n\n" + panels.join("\n\n");
+    }
     if (isCancelledAssistantMessage(msg)) return `${base}\n\n> ${t("rt.export.cancelledTag")}`;
     if (isFailedUserTurnMessage(msg)) return `${base}\n\n> ${t("rt.export.failedTag")}`;
     return base;
@@ -165,9 +180,19 @@ export async function generateChatWord(
           : { paragraphs: [t("rt.export.attachmentLine", { name: att.name })] }
       );
     }
-    const blocks = getRenderableBlocks(message);
+    const blocks = summaryBlocks(getRenderableBlocks(message));
     for (const block of blocks) {
-      if (block.type === "text") sections.push(...markdownToDocxSections(block.text));
+      if (block.type === "text") {
+        const content =
+          message.role === "assistant"
+            ? chatPanelExport(
+                (request) => rt.db.surface(request),
+                { kind: "chat", messageId: message.id, sessionId: message.sessionId, blockId: block.id },
+                block.text
+              ).text
+            : block.text;
+        sections.push(...markdownToDocxSections(content));
+      }
       if (block.type !== "image") continue;
       const url = block.url ?? "";
       const alt = block.alt || t("rt.export.chatImageAlt");

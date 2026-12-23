@@ -221,6 +221,7 @@ export async function insertRows(
     const number = Number(row.getAttribute("r") || runningRow + 1);
     runningRow = number;
     if (number < insertion.insertBeforeRow) continue;
+    if (number + insertion.count > 1048576) throw new Error("插入会把已有数据移出 Excel 工作表范围");
     const newRow = String(number + insertion.count);
     row.setAttribute("r", newRow);
     for (const cell of children(row, "c")) {

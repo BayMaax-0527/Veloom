@@ -555,7 +555,15 @@ export function LoomiMemoryCard({
 }) {
   const { t } = useT();
   const [editingId, setEditingId] = useState<string>();
-  const shown = facts.slice(0, 3);
+  const now = Date.now();
+  const current = (fact: LiteFactView) =>
+    fact.validFrom <= now && (fact.invalidAt ?? Infinity) > now && (fact.recordedUntil ?? Infinity) > now;
+  const shown = [...facts]
+    .sort(
+      (a, b) =>
+        Number(current(b)) - Number(current(a)) || b.validFrom - a.validFrom || b.createdAt - a.createdAt
+    )
+    .slice(0, 3);
   return (
     <section className={styles.card} aria-label={t("lc.rich.memoryFacts")}>
       <div className={styles.head}>
@@ -591,7 +599,15 @@ export function LoomiMemoryCard({
                     <div className={styles.factText}>{fact.text}</div>
                     <div className={styles.factMeta}>
                       <span>
-                        {t("lc.rich.effectiveFrom", { date: workDateFormatter.format(fact.validFrom) })}
+                        {fact.invalidAt != null
+                          ? t("lc.rich.effectiveRange", {
+                              start: workDateFormatter.format(fact.validFrom),
+                              end: workDateFormatter.format(fact.invalidAt),
+                            })
+                          : t("lc.rich.effectiveFrom", { date: workDateFormatter.format(fact.validFrom) })}
+                        {fact.recordedUntil != null &&
+                          " · " +
+                            t("lc.rich.superseded", { date: workDateFormatter.format(fact.recordedUntil) })}
                         {fact.citations[0]?.title ? ` · ${fact.citations[0].title}` : ""}
                       </span>
                       {!fact.recordedUntil && (

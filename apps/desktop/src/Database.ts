@@ -866,7 +866,7 @@ export class VeloomDatabase {
     runId: string,
     taskId: string,
     patch: {
-      status: "succeeded" | "failed";
+      status: Exclude<ScheduledTaskRunRecord["status"], "running">;
       summary: string;
       output: string;
       blocks?: TimelineBlock[];

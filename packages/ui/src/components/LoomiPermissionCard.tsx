@@ -92,6 +92,12 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
       {displaySummary && (
         <div className={styles.body}>
           <div className={styles.summary2L}>{displaySummary}</div>
+          {(displaySummary.length > 100 || (request.summary?.split("\n").length ?? 0) > 2) && (
+            <details>
+              <summary>{t("lc.viewDetails")}</summary>
+              {request.summary}
+            </details>
+          )}
         </div>
       )}
       <div className={styles.foot}>

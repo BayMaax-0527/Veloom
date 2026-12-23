@@ -48,7 +48,20 @@ export function useLoomiDrafts(projectId?: string | null, focus = "chat") {
   const locked = useRef(false);
   const [target, setTarget] = useState<{ mode: Mode; origin?: string }>({ mode: "chat" });
   const [recordSignal, requestRecord] = useState(0);
-  const setMode = useCallback((mode: Mode) => setTarget({ mode }), []);
+  const setMode = useCallback(
+    (mode: Mode, domain?: LiteDomain) => {
+      if (domain) {
+        const key = mode === "chat" ? chatKey : mode + ":" + project;
+        setDrafts((all) => {
+          const draft = all[key] ?? (key.endsWith(":chat") ? all.chat : undefined) ?? empty;
+          if (draft.text || draft.attachments.length || draft.source || draft.domain === domain) return all;
+          return { ...all, [key]: { ...draft, domain } };
+        });
+      }
+      setTarget({ mode });
+    },
+    [chatKey, project]
+  );
   const pending = Object.entries(drafts).flatMap(([key, { text, domain, legacy }]) =>
     legacy ? [{ key, text, domain }] : []
   );

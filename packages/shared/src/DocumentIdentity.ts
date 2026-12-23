@@ -4,11 +4,11 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 
-export async function documentStamp(filePath: string) {
+export async function documentStamp(filePath: string, publishedPath = filePath) {
   const info = await stat(filePath, { bigint: true });
   if (!info.isFile()) throw new Error("目标路径不是文件");
   const sourceId = createHash("sha256")
-    .update(`${await realpath(filePath)}\0${info.dev}:${info.ino}:${info.birthtimeNs}`)
+    .update(`${await realpath(publishedPath)}\0${info.dev}:${info.ino}:${info.birthtimeNs}`)
     .digest("hex");
   return { sourceId, stamp: `${sourceId}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` };
 }

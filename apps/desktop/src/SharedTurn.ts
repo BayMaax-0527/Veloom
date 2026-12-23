@@ -23,6 +23,7 @@ import type {
   MessageRecord,
 } from "@veloom/shared/Types.js";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
+import { randomUUID } from "node:crypto";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
@@ -345,6 +346,7 @@ export async function executeNative({
   if (file)
     await writeStateJson(file, {
       paths: [...sessionAuthorizedPaths],
+      turnId: randomUUID(),
       scopes: Object.fromEntries(documentScopes),
     });
   try {

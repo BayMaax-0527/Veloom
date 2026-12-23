@@ -158,6 +158,7 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.notif.loomBriefCount": "{count} new brief(s) ready — click to view",
   "rt.notif.loomReplyReady": "New reply ready — click to view",
   "rt.notif.scheduleSucceeded": "Scheduled task completed: {name}",
+  "rt.notif.schedulePartial": "Scheduled task has incomplete data · {name}",
   "rt.notif.scheduleFailed": "Scheduled task failed: {name}",
   "rt.download.fallbackName": "download",
   "rt.export.defaultFileTitle": "Conversation",

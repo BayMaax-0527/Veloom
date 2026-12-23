@@ -637,6 +637,8 @@ export const ZH_LOOMI_CORE = {
   "lc.rich.memoryFacts": "记忆与事实",
   "lc.rich.savedFactsTitle": "已记下的相关事实 · {count} 条",
   "lc.rich.memoryFactsCount": "记忆与事实 · {count} 条",
+  "lc.rich.effectiveRange": "有效期 {start} 至 {end}",
+  "lc.rich.superseded": "{date} 已被替代",
   "lc.rich.effectiveFrom": "{date} 起生效",
   "lc.rich.correct": "更正",
   "lc.rich.correctionHint": "更正后会保留修订版本，可随时撤销",

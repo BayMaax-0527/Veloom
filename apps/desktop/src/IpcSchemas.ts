@@ -147,9 +147,9 @@ const manualTaskCommandSchema = z.discriminatedUnion("op", [
 ]);
 
 const sessionOrgPatchSchema = z.looseObject({
-  grouped: z.record(z.string(), z.array(z.string())).optional(),
-  order: z.array(z.string()).optional(),
-  archive: z.array(z.string()).optional(),
+  grouped: z.boolean().optional(),
+  order: z.enum(["updated", "manual"]).optional(),
+  archive: z.enum(["hide", "show", "only"]).optional(),
   groups: z
     .array(
       z.looseObject({

@@ -110,6 +110,57 @@ function review(stage: string, input: Material) {
 
 export function reply(system: string, raw: string) {
   const input = JSON.parse(raw);
+  // Current Loomi sends a structured context instead of a stage tag in the prompt.
+  if (input.context?.materials && typeof input.context.newCount === "number") {
+    type Material = { id: string; text: string; kind: string };
+    const originals: Material[] = input.context.materials.slice(0, input.context.newCount);
+    const memoryOps = [],
+      workOps = [];
+    for (const o of originals) {
+      const sample = samples.find((s) => o.text.includes(s.text.trim()));
+      assert.ok(sample && o.kind === "workspace", "非预期工作区材料");
+      const citations = [{ originalId: o.id, quote: sample.text.trim() }];
+      memoryOps.push({
+        topicKey: o.text.includes(travel) ? travel : budget,
+        factKind: "constraint",
+        narrative: sample.text.trim(),
+        citations,
+      });
+      if (o.text.includes(assignment))
+        workOps.push({ itemKind: "owner_todo", progressState: "open", title: assignment, citations });
+    }
+    return {
+      stage: "understand",
+      data: {
+        memoryOps,
+        workOps,
+        workDecisions: workOps.map((_, workIndex) => ({
+          workIndex,
+          notify: { when: "now" },
+          prepare: { when: "now", neededFacets: ["advice"] },
+        })),
+      },
+    };
+  }
+  if (input.context?.neededFacets?.includes("advice")) {
+    assert.ok(JSON.stringify(input.context).includes(assignment));
+    return {
+      stage: "prepare",
+      data: {
+        proactiveMessageMd: assignment,
+        card: {
+          title: assignment,
+          statusBadge: "待核对",
+          facets: {
+            advice: {
+              summary: assignment,
+              steps: ["催交市场部和销售部的年度预算", "澄清财务部年度预算口径"],
+            },
+          },
+        },
+      },
+    };
+  }
   const stage = system.match(/\bS[1-4]\b/)?.[0];
   assert.ok(stage, "不允许其他模型请求");
   if (stage === "S1") return { stage, data: { results: input.blocks.map(extract) } };
@@ -183,6 +234,41 @@ export async function withReplay(seed: (config: LocalReplay) => Promise<void>, v
         assert.ok(raw.length <= 100000);
       }
       const body = JSON.parse(raw);
+      if (
+        body.model === model &&
+        body.tools?.length &&
+        JSON.stringify(body.messages).includes("BUDGET-DOC-452")
+      ) {
+        assert.ok(
+          body.tools.some((t: { function?: { name: string } }) => t.function?.name === "veloom_present")
+        );
+        const artifacts = ["汇总方案", "市场部催交", "销售部催交", "财务部澄清"].map((title) => ({
+          title: budget + title,
+          kind: "document",
+          content: budget + title + "。请核对本季度材料。",
+        }));
+        const content =
+          "年度预算材料已整理。\n<veloom_result>" +
+          JSON.stringify({ title: budget, facets: { artifacts } }) +
+          "</veloom_result>";
+        const result = {
+          model,
+          choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        };
+        calls.push("documents");
+        if (body.stream)
+          res.writeHead(200, { "Content-Type": "text/event-stream" }).end(
+            "data: " +
+              JSON.stringify({
+                ...result,
+                choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+              }) +
+              "\n\ndata: [DONE]\n\n"
+          );
+        else res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(result));
+        return;
+      }
       assert.ok(
         body.stream === false &&
           body.model === model &&
@@ -200,7 +286,8 @@ export async function withReplay(seed: (config: LocalReplay) => Promise<void>, v
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         })
       );
-    } catch {
+    } catch (error) {
+      console.error("回放协议不符", error instanceof Error ? error.message : "");
       refused++;
       res.writeHead(400).end();
     }
@@ -212,7 +299,9 @@ export async function withReplay(seed: (config: LocalReplay) => Promise<void>, v
     });
     await seed({ token, baseUrl: "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/v1" });
     enabled = false;
-    assert.deepEqual([...new Set(calls)].sort(), ["S1", "S2", "S3", "S4"]);
+    if (calls.includes("understand"))
+      assert.deepEqual([...new Set(calls)].sort(), ["documents", "prepare", "understand"]);
+    else assert.deepEqual([...new Set(calls)].sort(), ["S1", "S2", "S3", "S4"]);
     await verify();
     assert.equal(refused, 0, "出现非预期回放请求");
     return calls;

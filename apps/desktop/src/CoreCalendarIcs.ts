@@ -26,6 +26,7 @@ export interface CalendarInstance {
   tentative: boolean;
   free: boolean;
   allDay: boolean;
+  civilDate?: { first: string; last: string; zone: string };
   private: boolean;
   title: string;
   location: string;
@@ -243,6 +244,15 @@ function series(
       changed: Math.max(main?.changed ?? 0, owner.changed),
       cancelled,
       allDay: appearance.allDay,
+      ...(appearance.allDay
+        ? {
+            civilDate: {
+              first: new Date(appearance.wall).toISOString().slice(0, 10),
+              last: new Date(appearance.wall + Math.max(0, len.days - 1) * dayMs).toISOString().slice(0, 10),
+              zone: appearance.zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
+          }
+        : {}),
       free,
       tentative: status === "TENTATIVE" || value("X-MICROSOFT-CDO-BUSYSTATUS").toUpperCase() === "TENTATIVE",
       private: /^(PRIVATE|CONFIDENTIAL)$/i.test(value("CLASS")),

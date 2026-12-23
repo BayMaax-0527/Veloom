@@ -96,6 +96,7 @@ function DocumentPreviewFile({
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
   const [externalConflict, setExternalConflict] = useState(false);
   const mapSelection = useRef("");
   const revisionRef = useRef("");
@@ -124,6 +125,7 @@ function DocumentPreviewFile({
   const dirtyChangeRef = useRef(onDirtyChange);
   dirtyChangeRef.current = onDirtyChange;
   const handleDirtyChange = useCallback((nextDirty: boolean) => {
+    dirtyRef.current = nextDirty;
     setDirty(nextDirty);
     dirtyChangeRef.current?.(nextDirty);
   }, []);
@@ -424,15 +426,35 @@ function DocumentPreviewFile({
   };
 
   const handleAcceptAiDraft = async (aiDraft: CanvasDraftRecord, nextContent: string) => {
-    lastSelfSaveAtRef.current = Date.now();
+    const expectedRevision = revisionRef.current || revision;
+    const sequence = loadSequence.current;
     const res = await window.veloom.files.resolveDraft({
       draftId: aiDraft.draftId,
       status: "applied",
       projectRoot,
       nextContent,
-      expectedRevision: revisionRef.current || revision,
+      expectedRevision,
     });
-    if (!res.ok) throw new Error(res.error);
+    if (!res.ok) {
+      // A failed apply did not write anything. A delayed watcher event may
+      // still refer to another editor's change. Preserve any local draft.
+      const disk = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
+      if (
+        disk &&
+        disk.revision !== expectedRevision &&
+        sequence === loadSequence.current &&
+        !retiredOrReloading() &&
+        revisionRef.current === expectedRevision
+      ) {
+        if (dirtyRef.current) setExternalConflict(true);
+        else {
+          revisionRef.current = disk.revision;
+          setRevision(disk.revision);
+          setContent(disk.content);
+        }
+      }
+      throw new Error(res.error);
+    }
     lastSelfSaveAtRef.current = Date.now();
     if (res.revision) {
       revisionRef.current = res.revision;

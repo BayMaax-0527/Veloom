@@ -142,6 +142,16 @@ export class OfficeWorkbookPackage {
     return rel;
   }
 
+  async sharedString(index: number) {
+    const rels = await this.xml(relPath(this.path));
+    const rel = children(rels, "Relationship").find((r) =>
+      r.getAttribute("Type")?.endsWith("/sharedStrings")
+    );
+    if (!rel) return;
+    const strings = await this.xml(targetPath(this.path, rel));
+    return children(strings, "si")[index]?.textContent;
+  }
+
   async relatedPart(owner: string, entry: Element): Promise<string> {
     return targetPath(owner, this.relationship(entry, await this.xml(relPath(owner))));
   }

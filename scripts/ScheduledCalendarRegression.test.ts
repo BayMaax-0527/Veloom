@@ -95,6 +95,13 @@ test("disabled, stale, busy, personal and unselected calendar sources never reac
         "ATTENDEE;CN=PrivateGuest:mailto:guest@example.org",
         "DESCRIPTION:PrivateNotes",
         "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:stock",
+        "DTSTAMP:20261215T000000Z",
+        "DTSTART;VALUE=DATE:20261215",
+        "DTEND;VALUE=DATE:20261216",
+        "SUMMARY:STOCK-614",
+        "END:VEVENT",
         "END:VCALENDAR",
       ].join("\r\n")
     );
@@ -189,6 +196,9 @@ test("disabled, stale, busy, personal and unselected calendar sources never reac
     const denied = async (attached = true) => {
       const count = sent.length;
       await execute(attached);
+      assert.equal(db.listTaskRuns(task.id)[0].status, attached ? "partial" : "succeeded");
+      assert.equal(db.getScheduledTask(task.id)?.lastRunStatus, attached ? "partial" : "succeeded");
+      assert.doesNotMatch(sent.at(-1), /STOCK-614/);
       assert.equal(sent.length, count + 1);
       assert.doesNotMatch(sent.at(-1), /K782|研发北区613|untrusted_calendar_data|2026-12-15T02/);
       assert.equal(reads.length, before);
@@ -224,6 +234,8 @@ test("disabled, stale, busy, personal and unselected calendar sources never reac
     }
     options.selection = backup.selection;
     await execute(true, true);
+    assert.equal(db.listTaskRuns(task.id)[0].status, "succeeded");
+    assert.match(sent.at(-1), /全天 2026-12-15（[^）]+）.*STOCK-614/);
     assert.deepEqual(reads.slice(before), ["/team.ics"]);
     assert.match(sent.at(-1), /K782.*研发北区613/);
     assert.doesNotMatch(sent.at(-1), /PrivateOwner|PrivateGuest|PrivateNotes|example.org/);
@@ -233,6 +245,7 @@ test("disabled, stale, busy, personal and unselected calendar sources never reac
       enabled = false;
     };
     await assert.rejects(execute(), /日历授权已变化/);
+    assert.equal(db.listTaskRuns(task.id)[0].status, "failed");
     assert.equal(sent.length, count + Number(providerId === "api:fixture"));
     enabled = true;
     delete control[hook];
@@ -260,4 +273,42 @@ test("calendar grants require valid opaque source keys in IPC and stored task pe
     assert.equal(policy.permissions.calendarSources, undefined);
   }
   assert.equal(storedSchedulePolicy({ permissions_json: "{}" }).permissions.calendarSources, undefined);
+});
+
+test("manual cancellation is distinct from failure both before and after a task starts", async (t) => {
+  const db = new VeloomDatabase(":memory:");
+  t.after(() => db.close());
+  const project = db.upsertProject("项目", isolatedRoot(t));
+  const task = db.upsertScheduledTask({
+    projectId: project.id,
+    providerId: "api:fixture",
+    name: "快报",
+    enabled: true,
+    cron: "0 9 * * *",
+    prompt: "汇总进度",
+  });
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const scheduler = new TaskScheduler({
+    db,
+    execute: async ({ signal }) => {
+      started();
+      await once(signal, "abort");
+      signal.throwIfAborted();
+    },
+    onRunUpdated: () => {},
+  });
+  t.after(() => scheduler.stop());
+  for (const waitForStart of [false, true]) {
+    const { runId } = scheduler.runTask(task.id);
+    assert.ok(runId);
+    if (waitForStart) await ready;
+    await scheduler.cancel(task.id);
+    const run = db.getTaskRun(runId);
+    assert.equal(run?.status, "cancelled");
+    assert.equal(run.error, null);
+    assert.equal(db.getScheduledTask(task.id)?.lastRunStatus, "cancelled");
+  }
 });

@@ -1,3 +1,4 @@
+import { officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, relative } from "node:path";
@@ -111,18 +112,13 @@ export async function executeOfficeExtraWorkspaceTool(
       };
     }
     const label = relative(ctx.projectRoot, targetPath);
-    const recheck = await guardDocumentEdit(
-      ctx.projectRoot,
-      rawPath,
-      targetPath,
-      ctx.documentScopes?.get(targetPath),
-      ctx.signal
-    );
+    const grant = ctx.documentScopes?.get(targetPath);
+    const recheck = await guardDocumentEdit(ctx.projectRoot, rawPath, targetPath, grant, ctx.signal);
     if (
       !(await ctx.permit({
         kind: "edit",
         title: `原地修改 PowerPoint (.pptx)：${label}`,
-        summary: `对现有演示文稿「${label}」执行 ${ops.length} 项定向修改（保留母版与主题）`,
+        summary: [label, await officeEditPreview(targetPath, ops)].filter(Boolean).join("\n"),
         file: { path: targetPath, create: false },
         permKey: `office_edit::${label}`,
         onceOnly: true,
@@ -132,6 +128,12 @@ export async function executeOfficeExtraWorkspaceTool(
     }
     ctx.signal?.throwIfAborted();
     const res = await editPptxInPlace(targetPath, ops as PptxEditOp[], recheck);
+    if (!res.written)
+      return {
+        isError: true,
+        outputText: JSON.stringify({ ...res, ok: false, relativePath: label, changed: false }),
+      };
+    if (grant && ctx.documentScopes?.get(targetPath) === grant) Object.assign(grant, res.written);
     ctx.onWrite(targetPath);
     return {
       outputText: JSON.stringify({ ...res, relativePath: label }, null, 2),

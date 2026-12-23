@@ -65,6 +65,8 @@ export const EN_SCHEDULES = {
   "sk.taskCreated": "Created scheduled task “{name}”",
   "sk.runStatusRunning": "Running",
   "sk.runStatusSucceeded": "Completed",
+  "sk.runStatusCancelled": "Cancelled",
+  "sk.runStatusPartial": "Incomplete data",
   "sk.runStatusFailed": "Failed",
   "sk.neverRun": "Never run",
   "sk.runDetailsOf": "Run details for {name}",
