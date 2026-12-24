@@ -149,10 +149,12 @@ async function turns() {
       }
       return inbox;
     };
+    export const syncLiveAcpSessionForPlanMode = async () => {};
   `);
   const mocks = new Set([
     "./MainRuntime.js",
     "./MainWindow.js",
+    "./MainAcpConfig.js",
     "./MainAcpSession.js",
     "./SkillContext.js",
     "./WorkspaceTools.js",

@@ -39,6 +39,7 @@ const fixture =
       rt.liveSessions.set(id, entry);
       return entry;
     };
+    export const syncLiveAcpSessionForPlanMode = async () => {};
     export const extractAcpPromptUsage = () => ({});
     export const getOrCreateTurnInbox = (rt, sessionId) => {
       if (!rt.turnInboxes) rt.turnInboxes = new Map();
@@ -67,6 +68,7 @@ const fixture =
 const mocks = new Set([
   "./MainRuntime.js",
   "./MainWindow.js",
+  "./MainAcpConfig.js",
   "./MainAcpSession.js",
   "./SkillContext.js",
   "./WorkspaceTools.js",
