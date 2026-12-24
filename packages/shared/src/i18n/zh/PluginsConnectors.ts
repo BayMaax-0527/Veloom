@@ -45,7 +45,7 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.cat.design": "设计与媒体",
   "pc.cat.other": "其他工具",
   "pc.cat.otherShort": "其他",
-  "pc.cat.memory": "脉络记忆",
+  "pc.cat.memory": "Loomi 记忆",
   "pc.cat.connector": "连接器",
   "pc.cat.extension": "扩展插件",
   "pc.source.localImport": "本地导入",
@@ -236,20 +236,20 @@ export const ZH_PLUGINS_CONNECTORS = {
 
   // PluginsWorkbenchDetailConfig
   "pc.detailConfig.loomReadHint":
-    "脉络默认不采集。在「Loomi → 视野」检查账户与工具，核实并勾选只读来源后保存授权。",
-  "pc.detailConfig.unsavedLoom": "脉络中还有未保存的内容，请核对后再更改连接。",
+    "Loomi 默认不采集。在「Loomi → 视野」检查账户与工具，核实并勾选只读来源后保存授权。",
+  "pc.detailConfig.unsavedLoom": "Loomi 中还有未保存的内容，请核对后再更改连接。",
   "pc.detailConfig.invalidOAuthPort": "OAuth 回调端口必须为 1024–65535 之间的整数。",
   "pc.detailConfig.tokenNewline": "访问令牌不能包含换行符，请粘贴单行有效令牌。",
   "pc.detailConfig.tokenEmpty": "访问令牌不能为空。",
   "pc.detailConfig.mcpSavedNotice":
-    "已保存「{name}」连接配置，正在复检连接… 如已在脉络启用此来源，请前往「Loomi → 视野」重新检查账户与工具。",
+    "已保存「{name}」连接配置，正在复检连接… 如已在 Loomi 启用此来源，请前往「Loomi → 视野」重新检查账户与工具。",
   "pc.detailConfig.ghCliImportFailed": "未能从本机 GitHub CLI 导入授权凭据",
   "pc.detailConfig.ghCliImportSuccess": "已同步本机 GitHub CLI 登录态，「{name}」已保存凭据，请检测连接。",
   "pc.detailConfig.settingSavedSense":
     "已保存「{label}」并重新探测状态；请前往「Loomi → 视野」重新检查读取范围。",
   "pc.detailConfig.settingSaved": "已保存「{label}」并重新探测状态。",
   "pc.detailConfig.mcpHeading": "MCP 连接与授权",
-  "pc.detailConfig.mcpLoomHint": "连接成功不代表工具适用于脉络。{hint}",
+  "pc.detailConfig.mcpLoomHint": "连接成功不代表工具适用于 Loomi。{hint}",
   "pc.detailConfig.callbackCopied": "已复制回调地址：{uri}",
   "pc.detailConfig.callbackCopyFailed": "复制失败，请手动复制回调地址",
   "pc.detailConfig.saveAndBrowserLogin": "保存并在默认浏览器登录",
@@ -277,7 +277,7 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.detailConfig.dirtySettingHint": "修改尚未保存，按回车或点击「保存更改」生效。",
   "pc.detailConfig.senseSourcesHint":
     "插件声明了 {count} 项只读来源（{labels}），实际可用范围以检查结果为准。{hint}",
-  "pc.detailConfig.noSenseSources": "此插件未声明脉络可检查的只读来源。",
+  "pc.detailConfig.noSenseSources": "此插件未声明 Loomi 可检查的只读来源。",
   "pc.detailConfig.cliAdvancedSummary": "高级：CLI 可执行路径与终端备用命令",
   "pc.detailConfig.cliPathLabel": "可执行路径 / 命令",
   "pc.detailConfig.cliPathSaved": "已保存「{name}」CLI 路径并重新探测。",
@@ -408,7 +408,7 @@ export const ZH_PLUGINS_CONNECTORS = {
     "默认不采集。请在「Loomi → 视野」核实并勾选账号，授权后才会通过 IMAP 只读访问收件箱和已发送邮件，将正文交给所选模型整理。",
   "pc.mail.introSendStrong": "外发前请核对收件人和正文。",
   "pc.mail.introSendDetail":
-    "单独签发后，脉络可通过 SMTP 在原线程回复原发件人，或向经原件核实的单一对象发送独立邮件，支持手动添加抄送（Cc）与附带已授权空间附件（不支持群发或密送）。",
+    "单独签发后，Loomi 可通过 SMTP 在原线程回复原发件人，或向经原件核实的单一对象发送独立邮件，支持手动添加抄送（Cc）与附带已授权空间附件（不支持群发或密送）。",
   "pc.mail.preset.gmail.label": "Gmail",
   "pc.mail.preset.gmail.hint":
     "首选「用浏览器登录」（OAuth 2.0 + PKCE，无需明文密码）；也支持在 Google 账号安全设置中生成 16 位应用专用密码。",
@@ -445,8 +445,8 @@ export const ZH_PLUGINS_CONNECTORS = {
   "pc.mail.fieldImap": "IMAP 服务器 : 端口",
   "pc.mail.fieldSmtp": "SMTP 服务器 : 端口",
   "pc.mail.hintNoPasswordOAuth":
-    "推荐使用上方「用浏览器登录」；若走应用密码模式，未填写密码时脉络无法读取邮件。",
-  "pc.mail.hintNoPassword": "未填写密码或授权码时可以保存账号，但脉络无法读取邮件。",
+    "推荐使用上方「用浏览器登录」；若走应用密码模式，未填写密码时 Loomi 无法读取邮件。",
+  "pc.mail.hintNoPassword": "未填写密码或授权码时可以保存账号，但 Loomi 无法读取邮件。",
   "pc.mail.testImapOk": "IMAP 正常",
   "pc.mail.testInboxCount": "收件箱 {count} 封",
   "pc.mail.testSentOk": "已发箱可用",

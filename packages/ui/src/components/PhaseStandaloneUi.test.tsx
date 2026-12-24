@@ -1,5 +1,4 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { setActiveLocale } from "@veloom/shared/I18n.js";
 import type {
   ExternalSelectionEvent,
@@ -7,6 +6,7 @@ import type {
   PermissionRequestPayload,
   VeloomApi,
 } from "@veloom/shared/Types";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PREFERENCES } from "../app/AppTypes.js";
 import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { BudgetNotice } from "./BudgetNotice.js";
@@ -71,6 +71,66 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     expect(screen.getByText("8,000 chars")).toBeTruthy();
     expect(screen.getByText("Truncated to 8,000 chars")).toBeTruthy();
   });
+
+  it.each(["context", "push"])(
+    "Loomi keeps the first %s selection only in its authorized project",
+    async (delivery) => {
+      type Context = Awaited<ReturnType<VeloomApi["loomiPopup"]["context"]>>;
+      const selection = { epoch: 5, snapshot: SAMPLE_SNAPSHOT };
+      let push!: (ev: ExternalSelectionEvent) => void;
+      let release!: (ctx: Context) => void;
+      const initial = new Promise<Context>((resolve) => {
+        release = resolve;
+      });
+      const ctx: Context = {
+        theme: "light",
+        enabled: true,
+        appearance: DEFAULT_PREFERENCES.loomiAppearance,
+        enterKeyMode: "enter",
+        domain: "work",
+        project: { id: "p1", name: "采购", path: "/tmp/p1" },
+        importExternalSelection: true,
+        externalSelection: delivery === "context" ? selection : null,
+      };
+      const context = vi.fn(async () => ctx).mockReturnValueOnce(initial);
+      restoreClient = installMockVeloomClient({
+        loomiPopup: {
+          context,
+          onExternalSelection: (listener) => {
+            push = listener;
+            return () => {};
+          },
+        },
+      }).restore;
+
+      render(<LoomiDialog />);
+      if (delivery === "push") act(() => push(selection));
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+      await act(async () => release(ctx));
+      expect(screen.getByText(/来自 Safari/)).toBeTruthy();
+
+      const reload = async (patch: Partial<Context>) => {
+        context.mockResolvedValue({ ...ctx, ...patch });
+        await act(async () => {
+          window.dispatchEvent(new Event("focus"));
+        });
+      };
+      const project = { id: "p2", name: "付款", path: "/tmp/p2" };
+      await reload({ project });
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+      act(() => push(selection));
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+
+      act(() => push({ epoch: 6, snapshot: { ...SAMPLE_SNAPSHOT, epoch: 6 } }));
+      expect(screen.getByText(/来自 Safari/)).toBeTruthy();
+      await reload({ project, importExternalSelection: false, externalSelection: null });
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+      act(() => push({ epoch: 7, snapshot: { ...SAMPLE_SNAPSHOT, epoch: 7 } }));
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+      await reload({ project, externalSelection: null });
+      expect(screen.queryByText(/来自 Safari/)).toBeNull();
+    }
+  );
 
   it("LoomiDialog keeps external selection strictly ephemeral, handles stale epochs/clear events, and submits as pasted_text attachment", async () => {
     let pushSelection: ((ev: ExternalSelectionEvent) => void) | undefined;
@@ -404,7 +464,7 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     await waitFor(() => expect(screen.getByText("Select content to export")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Choose Folder & Export" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain(
-      "Today: Loom turns without USD pricing detected; remaining budget is unknown."
+      "Today: Loomi turns without USD pricing detected; remaining budget is unknown."
     );
   });
 });

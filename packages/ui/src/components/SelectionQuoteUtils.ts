@@ -1,6 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
 import {
   MAX_SELECTION_QUOTE_CHARS,
+  normalizeQuoteSourceText,
   isValidQuoteSelectionText,
   type SelectionQuotePayload,
   type SelectionQuoteSourceKind,
@@ -132,27 +133,36 @@ function clampRangeToElement(range: Range, container: HTMLElement): Range | null
   }
 }
 
-function computeRangeOffsetsInContainer(
-  container: HTMLElement,
-  subRange: Range,
-  extractedText: string
-): { startOffset: number; endOffset: number } {
+// The visible Markdown text can omit source delimiters and collapsed blocks.
+// Keep the normalized source in memory only while its message element is mounted.
+const quoteSources = new WeakMap<HTMLElement, string>();
+export function registerQuoteSource(node: HTMLElement, source: string) {
+  quoteSources.set(node, normalizeQuoteSourceText(source));
+  return () => {
+    quoteSources.delete(node);
+  };
+}
+
+function computeRangeOffsetsInContainer(container: HTMLElement, subRange: Range, raw: string, text: string) {
+  let startOffset = 0;
   try {
-    const before = document.createRange();
-    before.selectNodeContents(container);
-    before.setEnd(subRange.startContainer, subRange.startOffset);
-    const prefix = serializeFragmentStructured(before.cloneContents());
-    const startOffset = prefix.length;
-    return {
-      startOffset,
-      endOffset: startOffset + extractedText.length,
-    };
+    // Serializing a prefix ending just before the selection trims any spaces
+    // immediately preceding it. Include the full range, then subtract the raw
+    // selected length, including any part beyond the outgoing character cap.
+    const through = document.createRange();
+    through.selectNodeContents(container);
+    through.setEnd(subRange.endContainer, subRange.endOffset);
+    const prefix = serializeFragmentStructured(through.cloneContents());
+    startOffset = Math.max(0, prefix.length - raw.length);
   } catch {
-    const full = serializeFragmentStructured(container);
-    const idx = full.indexOf(extractedText);
-    const startOffset = Math.max(idx, 0);
-    return { startOffset, endOffset: startOffset + extractedText.length };
+    startOffset = Math.max(0, serializeFragmentStructured(container).indexOf(raw));
   }
+  const source = quoteSources.get(container);
+  if (source && !source.startsWith(raw, startOffset)) {
+    const pos = source.indexOf(raw);
+    if (pos >= 0 && pos === source.lastIndexOf(raw)) startOffset = pos;
+  }
+  return { startOffset, endOffset: startOffset + text.length };
 }
 
 function rangeIntersectsElement(range: Range, el: HTMLElement): boolean {
@@ -207,7 +217,7 @@ function readSourceFromElement(el: HTMLElement, subRange: Range): SelectionQuote
   const text = truncated ? rawText.slice(0, MAX_SELECTION_QUOTE_CHARS) : rawText;
   if (!isValidQuoteSelectionText(text)) return null;
 
-  const { startOffset, endOffset } = computeRangeOffsetsInContainer(el, subRange, text);
+  const { startOffset, endOffset } = computeRangeOffsetsInContainer(el, subRange, rawText, text);
   const rawDomain = el.dataset.quoteDomain;
   const domain = rawDomain === "work" || rawDomain === "personal" ? rawDomain : undefined;
 

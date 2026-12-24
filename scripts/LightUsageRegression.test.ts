@@ -39,6 +39,7 @@ test("usage settings preserve scoped ledger receipts and share only explicitly r
       const path = require("node:path");
       app.setPath("userData", path.join(__dirname, "profile"));
       (async () => {
+        if (process.platform === "darwin") app.setActivationPolicy("prohibited");
         await app.whenReady();
         const win = new BrowserWindow({ width: 720, height: 680, frame: false, show: false, webPreferences: { backgroundThrottling: false } });
         await win.loadFile(path.join(__dirname, "index.html"));

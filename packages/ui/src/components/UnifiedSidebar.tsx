@@ -1,43 +1,39 @@
-import { formatSessionTitle } from "@veloom/shared/I18n.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
-  Archive,
   BarChart3,
   Blocks,
-  Check,
   Clock,
   Folder,
   FolderOpen,
-  FolderPlus,
-  List,
-  Loader2,
   Moon,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  Plus,
   Search,
   Settings,
-  SlidersHorizontal,
   SquarePen,
   Sun,
   Trash2,
   X,
 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  getLoomiDisplayName,
   type ConversationGroup,
   type ConversationOrganization,
+  getLoomiDisplayName,
+  type LoomiAppearanceConfig,
   type ProjectRecord,
   type SessionRecord,
-  type LoomiAppearanceConfig,
 } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { UnifiedSidebarGroupMenu, UnifiedSidebarOrgMenu } from "./UnifiedSidebarOrgMenu.js";
 import { buildSidebarSections } from "./UnifiedSidebarSections.js";
+import {
+  type PortalMenuPosition,
+  type SidebarSessionStatus,
+  UnifiedSidebarSessionRow,
+} from "./UnifiedSidebarSessionRow.js";
+
+export type { SidebarSessionStatus };
 
 export interface UnifiedSidebarProps {
   navTab: AppNavTab;
@@ -52,6 +48,7 @@ export interface UnifiedSidebarProps {
   activeSessionId: string | null;
   streamingSessionId: string | null;
   streamingSessionIds?: ReadonlySet<string>;
+  getSessionStatus?: (sessionId: string) => SidebarSessionStatus | null | undefined;
   organization: ConversationOrganization;
   searchQuery: string;
   onSelectNavTab: (tab: AppNavTab) => void;
@@ -82,7 +79,7 @@ export interface UnifiedSidebarProps {
 }
 
 export function UnifiedSidebar(props: UnifiedSidebarProps) {
-  const { locale, t } = useT();
+  const { t } = useT();
   const {
     navTab,
     pendingTodoCount,
@@ -104,18 +101,8 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
   const [activeProjectExpanded, setActiveProjectExpanded] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [orgMenuOpen, setOrgMenuOpen] = useState(false);
-  const [openRowMenu, setOpenRowMenu] = useState<{
-    id: string;
-    top?: number;
-    bottom?: number;
-    left: number;
-  } | null>(null);
-  const [openGroupMenu, setOpenGroupMenu] = useState<{
-    id: string;
-    top?: number;
-    bottom?: number;
-    left: number;
-  } | null>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<PortalMenuPosition | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<PortalMenuPosition | null>(null);
   const [groupModal, setGroupModal] = useState<{ mode: "create" | "edit"; group?: ConversationGroup } | null>(
     null
   );
@@ -127,9 +114,12 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
   const openRowMenuId = openRowMenu?.id ?? null;
   const openGroupMenuId = openGroupMenu?.id ?? null;
 
+  const activeProjectId = activeProject?.id ?? null;
   useEffect(() => {
-    setActiveProjectExpanded(true);
-  }, [activeProject?.id]);
+    if (activeProjectId !== undefined) {
+      setActiveProjectExpanded(true);
+    }
+  }, [activeProjectId]);
 
   function computePortalMenuPos(triggerEl: HTMLElement, estimatedHeight: number, menuWidth = 176) {
     const rect = triggerEl.getBoundingClientRect();
@@ -213,6 +203,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
           <span className="vl-sidebar-nav-label">{loomiName}</span>
           {pendingTodoCount > 0 && (
             <span
+              role="status"
               className="vl-sidebar-nav-badge"
               aria-label={t("sidebar.pendingTodosAria", { count: pendingTodoCount })}
             >
@@ -261,155 +252,30 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
       {/* Band B: Inline Projects Tree & Sessions */}
       <div className="vl-sidebar-projects-header">
         <span>{organization.archive === "only" ? t("sidebar.archived") : t("sidebar.projects")}</span>
-        <div className="vl-sidebar-header-actions" data-popover-root>
-          <button
-            type="button"
-            className="vl-icon-button vl-icon-button-xs"
-            title={t("nav.openProject")}
-            aria-label={t("nav.openProject")}
-            onClick={props.onPickProject}
-          >
-            <Plus size={14} />
-          </button>
-
-          <button
-            type="button"
-            className={`vl-icon-button vl-icon-button-xs ${searchOpen || searchQuery ? "active" : ""}`}
-            title={t("nav.searchConversations")}
-            aria-label={t("nav.searchConversations")}
-            disabled={!activeProject}
-            onClick={() => {
-              const nextOpen = !searchOpen;
-              setSearchOpen(nextOpen);
-              if (!nextOpen) onSearchQueryChange("");
-            }}
-          >
-            <Search size={13} />
-          </button>
-
-          <div className="vl-popover-anchor">
-            <button
-              type="button"
-              className={`vl-icon-button vl-icon-button-xs ${orgMenuOpen ? "active" : ""}`}
-              title={t("sidebar.orgTooltip")}
-              aria-label={t("sidebar.orgTooltip")}
-              aria-haspopup="menu"
-              aria-expanded={orgMenuOpen}
-              disabled={!activeProject}
-              onClick={() => setOrgMenuOpen((v) => !v)}
-            >
-              <SlidersHorizontal size={13} />
-            </button>
-
-            {orgMenuOpen && (
-              <div className="vl-menu vl-menu-end">
-                <div className="vl-menu-label">{t("sidebar.groupHeading")}</div>
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    void props.onUpdateOrganization({ grouped: true });
-                  }}
-                >
-                  <Folder size={14} />
-                  <span className="vl-menu-item-text">{t("sidebar.groupBy")}</span>
-                  {organization.grouped && <Check size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    void props.onUpdateOrganization({ grouped: false });
-                  }}
-                >
-                  <List size={14} />
-                  <span className="vl-menu-item-text">{t("sidebar.flatList")}</span>
-                  {!organization.grouped && <Check size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    setGroupName("");
-                    setGroupModal({ mode: "create" });
-                  }}
-                >
-                  <FolderPlus size={14} />
-                  <span className="vl-menu-item-text">{t("sidebar.newGroup")}</span>
-                </button>
-                {organization.groups.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className="vl-menu-item"
-                    onClick={() => {
-                      setOrgMenuOpen(false);
-                      setGroupName(g.name);
-                      setGroupModal({ mode: "edit", group: g });
-                    }}
-                  >
-                    <Pencil size={13} />
-                    <span className="vl-menu-item-text">{t("sidebar.manageGroup", { name: g.name })}</span>
-                  </button>
-                ))}
-
-                <div className="vl-menu-sep" />
-                <div className="vl-menu-label">{t("sidebar.sortHeading")}</div>
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    void props.onUpdateOrganization({ order: "updated" });
-                  }}
-                >
-                  <Clock size={14} />
-                  <span className="vl-menu-item-text">{t("sidebar.sortUpdated")}</span>
-                  {organization.order === "updated" && <Check size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="vl-menu-item"
-                  onClick={() => {
-                    setOrgMenuOpen(false);
-                    void props.onUpdateOrganization({ order: "manual" });
-                  }}
-                >
-                  <SlidersHorizontal size={14} />
-                  <span className="vl-menu-item-text">{t("sidebar.sortManual")}</span>
-                  {organization.order === "manual" && <Check size={13} />}
-                </button>
-
-                <div className="vl-menu-sep" />
-                <div className="vl-menu-label">{t("sidebar.archiveHeading")}</div>
-                {(
-                  [
-                    ["hide", t("sidebar.archiveHide")],
-                    ["show", t("sidebar.archiveShow")],
-                    ["only", t("sidebar.archiveOnly")],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="vl-menu-item"
-                    onClick={() => {
-                      setOrgMenuOpen(false);
-                      void props.onUpdateOrganization({ archive: key });
-                    }}
-                  >
-                    <Archive size={14} />
-                    <span className="vl-menu-item-text">{label}</span>
-                    {organization.archive === key && <Check size={13} />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <UnifiedSidebarOrgMenu
+          hasActiveProject={Boolean(activeProject)}
+          organization={organization}
+          searchOpen={searchOpen}
+          searchQuery={searchQuery}
+          orgMenuOpen={orgMenuOpen}
+          onPickProject={props.onPickProject}
+          onToggleSearch={() => {
+            const nextOpen = !searchOpen;
+            setSearchOpen(nextOpen);
+            if (!nextOpen) onSearchQueryChange("");
+          }}
+          onToggleOrgMenu={() => setOrgMenuOpen((v) => !v)}
+          onCloseOrgMenu={() => setOrgMenuOpen(false)}
+          onUpdateOrganization={props.onUpdateOrganization}
+          onOpenCreateGroup={() => {
+            setGroupName("");
+            setGroupModal({ mode: "create" });
+          }}
+          onOpenEditGroup={(group) => {
+            setGroupName(group.name);
+            setGroupModal({ mode: "edit", group });
+          }}
+        />
       </div>
 
       {(searchOpen || searchQuery) && (
@@ -553,65 +419,26 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                           >
                             <span>{section.name}</span>
                             {section.isCustomGroup && section.group && (
-                              <div className="vl-popover-anchor">
-                                <button
-                                  type="button"
-                                  className="vl-icon-button vl-icon-button-xs"
-                                  title={t("sidebar.groupActions")}
-                                  aria-label={t("sidebar.groupActions")}
-                                  aria-haspopup="menu"
-                                  aria-expanded={openGroupMenuId === section.id}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setOpenRowMenu(null);
-                                    if (openGroupMenuId === section.id) {
-                                      setOpenGroupMenu(null);
-                                    } else {
-                                      const pos = computePortalMenuPos(e.currentTarget, 84);
-                                      setOpenGroupMenu({ id: section.id, ...pos });
-                                    }
-                                  }}
-                                >
-                                  <MoreHorizontal size={13} />
-                                </button>
-                                {openGroupMenu?.id === section.id &&
-                                  createPortal(
-                                    <div
-                                      className="vl-menu vl-menu-portal"
-                                      data-popover-root
-                                      style={{
-                                        top: openGroupMenu.top,
-                                        bottom: openGroupMenu.bottom,
-                                        left: openGroupMenu.left,
-                                      }}
-                                    >
-                                      <button
-                                        type="button"
-                                        className="vl-menu-item"
-                                        onClick={() => {
-                                          setOpenGroupMenu(null);
-                                          setGroupName(section.group!.name);
-                                          setGroupModal({ mode: "edit", group: section.group });
-                                        }}
-                                      >
-                                        <Pencil size={13} />
-                                        <span>{t("sidebar.renameGroup")}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="vl-menu-item danger"
-                                        onClick={() => {
-                                          setOpenGroupMenu(null);
-                                          void props.onRemoveGroup(section.group!.id);
-                                        }}
-                                      >
-                                        <Trash2 size={13} />
-                                        <span>{t("sidebar.deleteGroup")}</span>
-                                      </button>
-                                    </div>,
-                                    document.body
-                                  )}
-                              </div>
+                              <UnifiedSidebarGroupMenu
+                                sectionId={section.id}
+                                group={section.group}
+                                openGroupMenu={openGroupMenu}
+                                onToggleGroupMenu={(triggerEl, sectionId) => {
+                                  setOpenRowMenu(null);
+                                  if (openGroupMenuId === sectionId) {
+                                    setOpenGroupMenu(null);
+                                  } else {
+                                    const pos = computePortalMenuPos(triggerEl, 84);
+                                    setOpenGroupMenu({ id: sectionId, ...pos });
+                                  }
+                                }}
+                                onCloseGroupMenu={() => setOpenGroupMenu(null)}
+                                onOpenEditGroup={(group) => {
+                                  setGroupName(group.name);
+                                  setGroupModal({ mode: "edit", group });
+                                }}
+                                onRemoveGroup={props.onRemoveGroup}
+                              />
                             )}
                           </div>
                         )}
@@ -621,222 +448,37 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
                           const isRunning = props.streamingSessionIds
                             ? props.streamingSessionIds.has(item.id)
                             : item.id === streamingSessionId;
-                          const menuOpen = openRowMenuId === item.id;
+                          const sessionStatus = props.getSessionStatus?.(item.id);
                           return (
-                            <div
+                            <UnifiedSidebarSessionRow
                               key={item.id}
-                              className="vl-session-row"
-                              data-selected={isSelected ? "true" : undefined}
-                              data-actions-open={menuOpen ? "true" : undefined}
-                              draggable={organization.order === "manual"}
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData("application/x-veloom-session", item.id);
-                                e.dataTransfer.effectAllowed = "move";
-                              }}
-                              onDragOver={(e) => {
-                                if (
-                                  organization.order === "manual" &&
-                                  Array.from(e.dataTransfer.types).includes("application/x-veloom-session")
-                                ) {
-                                  e.preventDefault();
-                                  e.dataTransfer.dropEffect = "move";
+                              item={item}
+                              isSelected={isSelected}
+                              isRunning={isRunning}
+                              sessionStatus={sessionStatus}
+                              organization={organization}
+                              openRowMenu={openRowMenu}
+                              onToggleRowMenu={(triggerEl, sessionId, estimatedHeight) => {
+                                setOpenGroupMenu(null);
+                                if (openRowMenuId === sessionId) {
+                                  setOpenRowMenu(null);
+                                } else {
+                                  const pos = computePortalMenuPos(triggerEl, estimatedHeight);
+                                  setOpenRowMenu({ id: sessionId, ...pos });
                                 }
                               }}
-                              onDrop={(e) => {
-                                if (
-                                  !Array.from(e.dataTransfer.types).includes("application/x-veloom-session")
-                                )
-                                  return;
-                                e.preventDefault();
-                                const sourceId = e.dataTransfer.getData("application/x-veloom-session");
-                                if (sourceId && sourceId !== item.id) {
-                                  void props.onReorderSession(sourceId, item.id);
-                                }
+                              onCloseRowMenu={() => setOpenRowMenu(null)}
+                              onSelectSession={props.onSelectSession}
+                              onStartRename={(record, displayTitle) => {
+                                setRenameValue(displayTitle);
+                                setRenameModal(record);
                               }}
-                            >
-                              <button
-                                type="button"
-                                className="vl-session-open"
-                                title={formatSessionTitle(item.title, locale)}
-                                onClick={(e) => {
-                                  if (e.detail > 0) e.currentTarget.blur();
-                                  props.onSelectSession(item.id);
-                                }}
-                              >
-                                <span>
-                                  {formatSessionTitle(item.title, locale)}
-                                  {item.archived ? t("sidebar.archivedSuffix") : ""}
-                                </span>
-                                {isRunning && (
-                                  <Loader2
-                                    size={13}
-                                    className="spin vl-session-spinner"
-                                    aria-label={t("common.running")}
-                                  />
-                                )}
-                              </button>
-
-                              <div className="vl-session-actions" data-popover-root>
-                                <div className="vl-popover-anchor">
-                                  <button
-                                    type="button"
-                                    className="vl-icon-button vl-icon-button-xs"
-                                    title={t("sidebar.moreActions")}
-                                    aria-label={t("sidebar.moreActions")}
-                                    aria-haspopup="menu"
-                                    aria-expanded={openRowMenuId === item.id}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setOpenGroupMenu(null);
-                                      if (openRowMenuId === item.id) {
-                                        setOpenRowMenu(null);
-                                      } else {
-                                        const estimatedH =
-                                          168 +
-                                          (organization.groups.length > 0
-                                            ? 48 + organization.groups.length * 32
-                                            : 0);
-                                        const pos = computePortalMenuPos(e.currentTarget, estimatedH);
-                                        setOpenRowMenu({ id: item.id, ...pos });
-                                      }
-                                    }}
-                                  >
-                                    <MoreHorizontal size={14} />
-                                  </button>
-
-                                  {menuOpen &&
-                                    openRowMenu &&
-                                    createPortal(
-                                      <div
-                                        className="vl-menu vl-menu-portal"
-                                        data-popover-root
-                                        style={{
-                                          top: openRowMenu.top,
-                                          bottom: openRowMenu.bottom,
-                                          left: openRowMenu.left,
-                                        }}
-                                      >
-                                        <button
-                                          type="button"
-                                          className="vl-menu-item"
-                                          onClick={() => {
-                                            setOpenRowMenu(null);
-                                            setRenameValue(formatSessionTitle(item.title, locale));
-                                            setRenameModal(item);
-                                          }}
-                                        >
-                                          <Pencil size={13} />
-                                          <span>{t("sidebar.rename")}</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="vl-menu-item"
-                                          onClick={() => {
-                                            setOpenRowMenu(null);
-                                            void props.onToggleArchive(item.id, !item.archived);
-                                          }}
-                                        >
-                                          <Archive size={13} />
-                                          <span>
-                                            {item.archived
-                                              ? t("sidebar.unarchive")
-                                              : t("sidebar.archiveChat")}
-                                          </span>
-                                        </button>
-                                        {!item.archived && (
-                                          <button
-                                            type="button"
-                                            className="vl-menu-item"
-                                            onClick={() => {
-                                              setOpenRowMenu(null);
-                                              void props.onTogglePin(item.id, !item.pinned);
-                                            }}
-                                          >
-                                            <Pin size={13} />
-                                            <span>{item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}</span>
-                                          </button>
-                                        )}
-
-                                        {organization.groups.length > 0 && (
-                                          <>
-                                            <div className="vl-menu-sep" />
-                                            <div className="vl-menu-label">{t("sidebar.moveToGroup")}</div>
-                                            <button
-                                              type="button"
-                                              className="vl-menu-item"
-                                              onClick={() => {
-                                                setOpenRowMenu(null);
-                                                void props.onMoveToGroup(item.id, null);
-                                              }}
-                                            >
-                                              <span className="vl-menu-item-text">{t("nav.ungrouped")}</span>
-                                              {!item.groupId && <Check size={13} />}
-                                            </button>
-                                            {organization.groups.map((g) => (
-                                              <button
-                                                key={g.id}
-                                                type="button"
-                                                className="vl-menu-item"
-                                                onClick={() => {
-                                                  setOpenRowMenu(null);
-                                                  void props.onMoveToGroup(item.id, g.id);
-                                                }}
-                                              >
-                                                <span className="vl-menu-item-text">{g.name}</span>
-                                                {item.groupId === g.id && <Check size={13} />}
-                                              </button>
-                                            ))}
-                                          </>
-                                        )}
-
-                                        <div className="vl-menu-sep" />
-                                        <button
-                                          type="button"
-                                          className="vl-menu-item danger"
-                                          onClick={() => {
-                                            setOpenRowMenu(null);
-                                            void props.onDeleteSession(item.id);
-                                          }}
-                                        >
-                                          <Trash2 size={13} />
-                                          <span>{t("sidebar.deleteChat")}</span>
-                                        </button>
-                                      </div>,
-                                      document.body
-                                    )}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  className="vl-icon-button vl-icon-button-xs"
-                                  title={item.archived ? t("sidebar.unarchive") : t("sidebar.archiveChat")}
-                                  aria-label={
-                                    item.archived ? t("sidebar.unarchive") : t("sidebar.archiveChat")
-                                  }
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void props.onToggleArchive(item.id, !item.archived);
-                                  }}
-                                >
-                                  <Archive size={13} />
-                                </button>
-
-                                {!item.archived && (
-                                  <button
-                                    type="button"
-                                    className={`vl-icon-button vl-icon-button-xs ${item.pinned ? "active" : ""}`}
-                                    title={item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-                                    aria-label={item.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void props.onTogglePin(item.id, !item.pinned);
-                                    }}
-                                  >
-                                    <Pin size={13} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
+                              onTogglePin={props.onTogglePin}
+                              onToggleArchive={props.onToggleArchive}
+                              onMoveToGroup={props.onMoveToGroup}
+                              onDeleteSession={props.onDeleteSession}
+                              onReorderSession={props.onReorderSession}
+                            />
                           );
                         })}
                       </div>

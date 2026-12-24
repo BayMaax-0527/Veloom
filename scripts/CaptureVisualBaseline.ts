@@ -108,6 +108,32 @@ const scenes = [
 ];
 const themes = ["light", "dark"];
 
+// The DOM can be ready one compositor frame before the visible surface.
+// Never admit a uniform frame as a reference, even when both runs are blank.
+async function stableCapture(contents, scene, theme) {
+  let previous = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const image = await contents.capturePage();
+    if (image.isEmpty()) throw new Error("Empty screenshot: " + scene + "/" + theme);
+    const bitmap = image.toBitmap();
+    let samples = 0, ink = 0, changes = 0;
+    const comparable = previous && previous.length === bitmap.length;
+    for (let i = 0; i < bitmap.length; i += 4 * 13) {
+      samples++;
+      const differs = (other, j) =>
+        Math.abs(bitmap[i] - other[j]) > 3 ||
+        Math.abs(bitmap[i+1] - other[j+1]) > 3 ||
+        Math.abs(bitmap[i+2] - other[j+2]) > 3;
+      if (differs(bitmap, 0)) ink++;
+      if (comparable && differs(previous, i)) changes++;
+    }
+    if (comparable && ink > 0 && changes / samples < 0.0005) return image;
+    previous = ink > 0 ? bitmap : null;
+    await contents.executeJavaScript("new Promise(r => requestAnimationFrame(() => r(true)))");
+  }
+  throw new Error("Blank or changing frame: " + scene + "/" + theme);
+}
+
 function comparePngBuffers(actualImg, refPath) {
   if (!fs.existsSync(refPath)) return { missingRef: true, diffRatio: 1 };
   const refImg = nativeImage.createFromPath(refPath);
@@ -134,6 +160,7 @@ function comparePngBuffers(actualImg, refPath) {
 }
 
 (async () => {
+  if (process.platform === "darwin" && process.env.VELOOM_VISUAL_DISPLAY !== "1") app.setActivationPolicy("prohibited");
   await app.whenReady();
   if (process.platform === "darwin" && app.dock) {
     app.dock.hide();
@@ -142,7 +169,8 @@ function comparePngBuffers(actualImg, refPath) {
     width: VIEWPORT_WIDTH,
     height: VIEWPORT_HEIGHT,
     frame: false,
-    show: false,
+    // In an isolated Xvfb display a mapped window keeps Chromium's frame clock running.
+    show: process.env.VELOOM_VISUAL_DISPLAY === "1",
     webPreferences: { backgroundThrottling: false },
   });
   win.webContents.on("console-message", (event) => {
@@ -158,6 +186,7 @@ function comparePngBuffers(actualImg, refPath) {
   for (const scene of scenes) {
     metrics.scenes[scene] = {};
     for (const theme of themes) {
+      const started = performance.now();
       const measured = await win.webContents.executeJavaScript(
         \`(async () => {
           const base = await window.renderVisualScene(\${JSON.stringify(scene)}, \${JSON.stringify(theme)}, \${JSON.stringify(fontScale)});
@@ -172,10 +201,16 @@ function comparePngBuffers(actualImg, refPath) {
         })()\`,
         true
       );
+      const rendered = performance.now();
       metrics.scenes[scene][theme] = measured;
-      const img = await win.webContents.capturePage();
+      const img = await stableCapture(win.webContents, scene, theme);
+      const captured = performance.now();
       const fileName = \`\${scene}_\${theme}.png\`;
       fs.writeFileSync(path.join(outDir, fileName), img.toPNG());
+      if (process.env.VELOOM_VISUAL_TIMING === "1") {
+        console.error(JSON.stringify({ scene, theme, renderMs: Math.round(rendered - started),
+          captureMs: Math.round(captured - rendered), pngMs: Math.round(performance.now() - captured) }));
+      }
 
       if (assertLayout) {
         if (measured.viewportOverflowX) {
@@ -295,6 +330,10 @@ function comparePngBuffers(actualImg, refPath) {
       }
     );
     if (stderr.trim()) console.error(stderr.trim());
+    // Electron can exit cleanly during shutdown before the last scene has been checked.
+    if (!stdout.includes("VISUAL_BASELINE_VERIFIED:" + outDir + " (")) {
+      throw new Error("Visual baseline stopped before reporting its geometry checks");
+    }
     console.log(stdout.trim());
   } finally {
     await moveToSystemTrash(workDir).catch(() => {});

@@ -38,10 +38,10 @@ export const ZH_APP_HOOKS = {
 
   // Chat actions & send session (UseChatActions, ChatSendSession)
   "ah.chat.loomRefEnabledToast": "当前模型可按需查询本项目获准的记忆和工作进展。",
-  "ah.chat.loomRefDisabledToast": "已关闭本对话的脉络查询，手动添加的文档仍保留。",
+  "ah.chat.loomRefDisabledToast": "已关闭本对话的 Loomi 查询，手动添加的文档仍保留。",
   "ah.chat.verifyingAttachments": "正在核对附件，请稍后再发送。",
   "ah.chat.attachmentMissing": "「{name}」已失效，请移除后重新选择文件。",
-  "ah.chat.libraryAnchorInvalid": "请单独引用所选段落，并核对当前模型及脉络开关。也可移除段落，继续发送。",
+  "ah.chat.libraryAnchorInvalid": "请单独引用所选段落，并核对当前模型及 Loomi 开关。也可移除段落，继续发送。",
   "ah.chat.briefOtherSourcesBlocked": "简报只处理选中的事项，请先移除其他对话资料。",
   "ah.chat.nothingToCompact": "当前还没有可压缩的历史对话",
   "ah.chat.matterAccessChanged": "事项或授权已变，请重新核对后发送。",
@@ -55,7 +55,7 @@ export const ZH_APP_HOOKS = {
   "ah.queue.briefNeedsNewChat": "简报需要在新对话中审核。指令已保留，请等当前回复结束后再发送。",
   "ah.queue.enqueued": "已加入发送队列，本轮回复完成后将自动发送",
   "ah.queue.retainedUnsent": "未发送的内容已保留在原对话，可在输入框上方找回。",
-  "ah.queue.reselectMatter": "请重新选择需要引用的脉络事项，确认后再发送。",
+  "ah.queue.reselectMatter": "请重新选择需要引用的 Loomi 事项，确认后再发送。",
 
   // Quick Chat (AppQuickChat, UseOverlayModals, UseAppNavigation)
   "ah.quick.sourcesAria": "本次询问的来源",

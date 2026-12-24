@@ -171,7 +171,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.tl.saveLoomiAria": "Save to Loomi",
   "cm.tl.saveLoomiTitle": "Save this reply to Loomi",
   "cm.tl.saveSpaceMdTitle": "Save as Space Markdown document",
-  "cm.tl.saveToLoomiMenu": "Distill to Loomi",
+  "cm.tl.saveToLoomiMenu": "Send to Loomi",
   "cm.tl.saveToSpaceMenu": "Save to Space",
   "cm.tl.screenshotOne": "{count} screenshot",
   "cm.tl.screenshotsCount": "{count} screenshots",

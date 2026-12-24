@@ -166,7 +166,7 @@ export const EN_MARKDOWN_RICH = {
   "mr.selection.groupMoreAi": "More & AI",
   "mr.selection.moreActions": "More selection actions",
   "mr.selection.saveAsTodo": "Save as To-Do",
-  "mr.selection.sendToLoom": "Send to Loomi",
+  "mr.selection.sendToLoom": "Save to Loomi",
 
   "mr.capture.defaultTodoTitle": "Document Excerpt To-Do",
   "mr.capture.excerptPrefix": "[Excerpt from {source}]",
@@ -175,8 +175,8 @@ export const EN_MARKDOWN_RICH = {
   "mr.capture.saveTodoFailedDetail": "Failed to save as To-Do: {message}",
   "mr.capture.writeFailed": "Failed to write",
   "mr.capture.savedToLoom": "Saved to Loomi",
-  "mr.capture.sendToLoomFailed": "Failed to send to Loomi",
-  "mr.capture.sendToLoomFailedDetail": "Failed to send to Loomi: {message}",
+  "mr.capture.sendToLoomFailed": "Failed to save to Loomi",
+  "mr.capture.sendToLoomFailedDetail": "Failed to save to Loomi: {message}",
 
   "mr.blockAction.handleTitle": "Block actions (Alt+Shift+F10)",
   "mr.blockAction.handleAria": "Block actions",

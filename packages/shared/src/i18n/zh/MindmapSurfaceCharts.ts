@@ -274,7 +274,7 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
   "ms.mm.modal.refsTitle": "节点参考资料",
   "ms.mm.modal.shortcutsTitle": "思维导图快捷操作",
   "ms.mm.modal.analysisTitle": "从导图开始分析",
-  "ms.mm.loomNoteBadge": "脉络",
+  "ms.mm.loomNoteBadge": "Loomi",
   "ms.mm.key.dblClickNode": "双击节点",
   "ms.mm.key.dblClickNodeDesc": "编辑节点文字",
   "ms.mm.key.tabEnterDesc": "新增子主题 / 同级主题",

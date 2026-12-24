@@ -1,7 +1,7 @@
 export const EN_LOOMI = {
-  "loom.scopeSettings": "Loom Settings",
+  "loom.scopeSettings": "Loomi Settings",
   "loom.scopeLabel": "Scope",
-  "loom.refresh": "Refresh Loom",
+  "loom.refresh": "Refresh Loomi",
   "loom.search.open": "Find in timeline (⌘F)",
   "loom.search.placeholder": "Search past turns, cards, and table values…",
   "loom.search.allDomains": "All",

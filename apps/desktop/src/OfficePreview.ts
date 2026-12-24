@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -170,13 +170,39 @@ export async function assessOfficePdfCjkFidelity(
   }
 }
 
+// Some macOS headless builds ship an older fontconfig that cannot see
+// system-managed fonts. Only change the converter's private environment.
+export async function officeFontEnvironment(workDir: string) {
+  if (process.platform !== "darwin" || process.env.FONTCONFIG_FILE || process.env.FONTCONFIG_PATH) return;
+  const root = "/System/Library/AssetsV2";
+  const assets = (await readdir(root).catch(() => []))
+    .filter((name) => /^com_apple_MobileAsset_Font[0-9]+$/.test(name))
+    .map((name) => join(root, name));
+  if (!assets.length) return;
+  const dirs = ["/System/Library/Fonts", "/Library/Fonts", "~/Library/Fonts", ...assets];
+  const config = join(workDir, "OfficeFonts.conf");
+  await writeFile(
+    config,
+    [
+      '<?xml version="1.0"?>',
+      '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">',
+      "<fontconfig>",
+      ...dirs.map((dir) => "<dir>" + dir + "</dir>"),
+      '<cachedir prefix="xdg">fontconfig</cachedir>',
+      "</fontconfig>",
+    ].join("\n"),
+    { flag: "wx", mode: 0o600 }
+  );
+  return { ...process.env, FONTCONFIG_FILE: config };
+}
+
 async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): Promise<string | null> {
   const soffice = await findSofficeBinary();
   if (!soffice) return null;
   try {
     const info = await stat(filePath);
     const key = createHash("sha1")
-      .update(`${soffice}:${filePath}:${info.mtimeMs}:${info.size}`)
+      .update(`fonts-v2:${soffice}:${filePath}:${info.mtimeMs}:${info.size}`)
       .digest("hex");
     await mkdir(cacheDir, { recursive: true });
     const cachedPdf = join(cacheDir, `${key}.pdf`);
@@ -204,7 +230,7 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
           workDir,
           filePath,
         ],
-        { timeout: 30_000 }
+        { timeout: 30_000, env: await officeFontEnvironment(workDir) }
       );
       const stem = basename(filePath, extname(filePath));
       const generated = join(workDir, `${stem}.pdf`);

@@ -207,7 +207,7 @@ describe("MessageTimeline rolling 1-line process folding", () => {
     expect(screen.queryByRole("menu", { name: "消息更多操作" })).toBeNull();
 
     fireEvent.click(moreBtn);
-    fireEvent.click(screen.getByRole("menuitem", { name: "提炼到脉络" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "发给 Loomi" }));
     expect(onDistillToLoom).toHaveBeenCalledTimes(1);
 
     fireEvent.click(moreBtn);

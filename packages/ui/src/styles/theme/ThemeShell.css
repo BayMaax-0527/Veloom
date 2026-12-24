@@ -496,16 +496,40 @@
 }
 
 .vl-session-row:hover .vl-session-actions,
-.vl-session-row:has(:focus-visible) .vl-session-actions,
+.vl-session-row:has(.vl-session-open:focus-visible) .vl-session-actions,
+.vl-session-row:has(.vl-session-actions :focus-visible) .vl-session-actions,
 .vl-session-row[data-actions-open="true"] .vl-session-actions {
   visibility: visible;
   pointer-events: auto;
 }
 
 .vl-session-row:hover .vl-session-open,
-.vl-session-row:has(:focus-visible) .vl-session-open,
+.vl-session-row:has(.vl-session-open:focus-visible) .vl-session-open,
+.vl-session-row:has(.vl-session-actions :focus-visible) .vl-session-open,
 .vl-session-row[data-actions-open="true"] .vl-session-open {
   padding-right: 84px;
+}
+
+.vl-session-row:has(.vl-session-attention) .vl-session-open {
+  padding-right: 6px;
+}
+
+.vl-session-row:has(.vl-session-attention):hover .vl-session-open,
+.vl-session-row:has(.vl-session-attention):has(.vl-session-open:focus-visible) .vl-session-open,
+.vl-session-row:has(.vl-session-attention):has(.vl-session-actions :focus-visible) .vl-session-open,
+.vl-session-row[data-actions-open="true"]:has(.vl-session-attention) .vl-session-open {
+  padding-right: 84px;
+}
+
+.vl-session-row:hover .vl-session-attention:not(:focus-visible),
+.vl-session-row:has(.vl-session-open:focus-visible) .vl-session-attention,
+.vl-session-row:has(.vl-session-actions :focus-visible) .vl-session-attention,
+.vl-session-row[data-actions-open="true"] .vl-session-attention {
+  opacity: 0;
+  max-width: 0;
+  padding-inline: 0;
+  margin-right: 0;
+  pointer-events: none;
 }
 
 .vl-running-dot {

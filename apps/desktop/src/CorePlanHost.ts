@@ -29,8 +29,12 @@ export async function renderPlanReport(bytes: Buffer, values: ReportValue[]) {
     win.webContents.on("will-navigate", (event) => event.preventDefault());
     await win.loadURL("data:text/html;base64," + bytes.toString("base64"));
     const inspectFrame = async () => {
-      const page = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-      if (page.isEmpty()) return false;
+      // A hidden renderer may reject capture before its first compositor frame.
+      // Keep that failure within the same bounded retry as an empty frame.
+      const page = await win.webContents
+        .capturePage(undefined, { stayHidden: true, stayAwake: true })
+        .catch(() => null);
+      if (!page || page.isEmpty()) return false;
       const normalized = page.resize({ width: 1040 });
       const image = normalized.toBitmap();
       let ink = 0,

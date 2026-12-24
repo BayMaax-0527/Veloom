@@ -537,6 +537,15 @@
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
+.vl-modal-pill-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.vl-modal-pill-btn:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 2px;
+}
+
 .vl-modal-pill-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -671,14 +680,21 @@
 }
 
 .vl-settings-panel .pill-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
   border-radius: var(--vl-radius-pill);
   corner-shape: round;
-  padding: 1px 8px;
-  border: var(--vl-border-width) solid var(--vl-modal-hair);
-  background: var(--vl-modal-control);
+  padding: 0 8px;
+  border: var(--vl-border-width) solid transparent;
+  background: var(--vl-hover);
+  box-shadow: none;
   color: var(--vl-ink-2);
   font-size: var(--vl-text-2xs);
   font-weight: 500;
+  line-height: 1;
+  cursor: inherit;
+  user-select: none;
 }
 
 .vl-settings-panel .api-preset-chip {

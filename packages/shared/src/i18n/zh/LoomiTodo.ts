@@ -111,8 +111,8 @@ export const ZH_LOOMI_TODO = {
   "lt.sources.pluginsEmpty": "没有可选的 CLI 或 MCP 只读连接。",
 
   // CoreSettingsModels
-  "lt.models.prefixScreen": "脉络初筛",
-  "lt.models.prefixOrganize": "后台脉络整理",
+  "lt.models.prefixScreen": "Loomi 初筛",
+  "lt.models.prefixOrganize": "后台 Loomi 整理",
   "lt.models.followOrganize": "跟随整理模型",
   "lt.models.followDefaultChat": "跟随默认对话模型",
   "lt.models.thoughtLevelValue": "思考强度 {level}",
@@ -274,7 +274,7 @@ export const ZH_LOOMI_TODO = {
   "lt.coverage.resettingLimit": "正在解除限制...",
   "lt.coverage.allowReread": "允许重新读取清除前的文件",
   "lt.coverage.zeroWorkspaceHint":
-    "近 30 天窗口内未发现修改过的可直读文档（早于 30 天的历史文件不自动纳入；如需读取 Word/Excel/PPT/PDF 请在脉络来源设置中勾选）。",
+    "近 30 天窗口内未发现修改过的可直读文档（早于 30 天的历史文件不自动纳入；如需读取 Word/Excel/PPT/PDF 请在 Loomi 来源设置中勾选）。",
   "lt.coverage.hasNextPage": "还有下一页，更新时继续",
   "lt.coverage.retryGapsOrUnwritten": "重试有缺口或未成文的来源",
   "lt.coverage.retryUnwritten": "重试未成文的来源",

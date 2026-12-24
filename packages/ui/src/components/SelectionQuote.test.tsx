@@ -1,3 +1,4 @@
+import { inspectDomSelection, registerQuoteSource } from "./SelectionQuoteUtils.js";
 import {
   computeQuoteVersionDigest,
   type SelectionQuotePayload,
@@ -297,5 +298,55 @@ describe("B3-02 SelectionActionPopover & SelectionQuoteBar", () => {
     expect(extracted).toContain("结尾说明");
     expect(extracted).not.toContain("PRIVATE_VOLATILE_TEXT");
     expect(extracted).not.toContain("流式预览组件");
+  });
+  it.each(["已核对原文字符位置 [1–13] 二期付款，含税金额 113", "第一项 113，第二项  113  "])(
+    "A14 keeps the exact selected occurrence after whitespace in %s",
+    (body) => {
+      const { container } = render(
+        <div
+          data-quotable-source="chat_message"
+          data-quote-id="msg"
+          data-quote-session="s"
+          data-quote-version={computeQuoteVersionDigest(body)}
+        >
+          <p>{body}</p>
+        </div>
+      );
+      const node = container.querySelector("p")!.firstChild!;
+      const offset = body.lastIndexOf("113");
+      selectNodes(node, offset, node, offset + 3);
+      const result = inspectDomSelection(window.getSelection(), container);
+      expect(result.kind).toBe("ready");
+      if (result.kind === "ready")
+        expect(result.quotes[0]).toMatchObject({ text: "113", startOffset: offset, endOffset: offset + 3 });
+    }
+  );
+
+  it("A14 maps a verbatim selection in formatted text to the saved message", () => {
+    const source = "**合同** 第 8 页，含税金额 113";
+    const { container } = render(
+      <div
+        ref={(node) => (node ? registerQuoteSource(node, source) : undefined)}
+        data-quotable-source="chat_message"
+        data-quote-id="msg"
+        data-quote-session="s"
+        data-quote-version={computeQuoteVersionDigest(source)}
+      >
+        <p>
+          <strong>合同</strong> 第 8 页，含税金额 113
+        </p>
+      </div>
+    );
+    const node = container.querySelector("p")!.lastChild!;
+    const end = node.textContent!.length;
+    selectNodes(node, end - 3, node, end);
+    const result = inspectDomSelection(window.getSelection(), container);
+    expect(result.kind).toBe("ready");
+    if (result.kind === "ready")
+      expect(result.quotes[0]).toMatchObject({
+        text: "113",
+        startOffset: source.indexOf("113"),
+        endOffset: source.length,
+      });
   });
 });

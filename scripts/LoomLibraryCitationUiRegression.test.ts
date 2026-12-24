@@ -64,10 +64,10 @@ test(
       click(find(".vl-library-excerpt button")); await tick();
       const added = selected.length===1 && selected[0].library.anchor===state.library[0].paragraphs[0].id &&
         text().includes("仅此段") && !hint();
-      click(find('[aria-label^="移除脉络引用"]')); await tick();
+      click(find('[aria-label^="移除Loomi 引用"]')); await tick();
       const removed = !selected.length && !hint() && find("textarea").value===question;
       type(""); await tick(); type(question); await tick();
-      click(find('[aria-label="忽略本条脉络提示"]')); await tick();
+      click(find('[aria-label="忽略本条 Loomi 提示"]')); await tick();
       type(question+" 请简短回复"); await tick();
       const ignored = !hint() && !selected.length;
       type("@人才"); await tick();

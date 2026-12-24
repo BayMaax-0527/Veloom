@@ -242,7 +242,7 @@ function controls(providers: ProviderInfo[]) {
       async onUpdatePreferences() {},
     })
   );
-  return [...html.matchAll(/<select[^>]+aria-label="后台脉络整理(?:引擎|模型)"[^>]*>.*?<\/select>/g)].map(
+  return [...html.matchAll(/<select[^>]+aria-label="后台 Loomi 整理(?:引擎|模型)"[^>]*>.*?<\/select>/g)].map(
     (m) => m[0]
   );
 }

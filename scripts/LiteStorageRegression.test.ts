@@ -494,6 +494,49 @@ test("Lite WAL NORMAL 同步级别与双字倒排索引增删改一致性", (t) 
   assert.deepEqual(searchLoom(db, "张总", scope), []);
 });
 
+test("双字临时索引跟随提交、回滚和其他连接，重开后保留旧行与新行", async (t) => {
+  const { isolatedRoot } = await import("./fixtures/CoreSamples.js");
+  const file = join(isolatedRoot(t), "Lookup.sqlite");
+  const first = seed(t, file);
+  const second = new LoomLiteDb(file);
+  t.after(() => second.close());
+  const ids = (store: LoomLiteDb, text: string) =>
+    searchLoom(store.db, text, scope)
+      .map((h) => h.id)
+      .sort();
+  assert.deepEqual(ids(first, "林岚"), ["a"]);
+  assert.throws(
+    () =>
+      first.tx(() => {
+        first.ingest(input("rollback", "mail", "债务"));
+        assert.deepEqual(ids(first, "债务"), ["rollback"]);
+        throw new Error("rollback");
+      }),
+    /rollback/
+  );
+  assert.deepEqual(ids(first, "债务"), []);
+  second.ingest(input("external", "mail", "林岚"));
+  assert.deepEqual(ids(first, "林岚"), ["a", "external"]);
+  second.clearOriginals(["external"], true);
+  assert.deepEqual(ids(first, "林岚"), ["a"]);
+  first.close();
+  second.close();
+  const reopened = new LoomLiteDb(file);
+  t.after(() => reopened.close());
+  reopened.ingest(input("new", "mail", "林岚"));
+  assert.deepEqual(ids(reopened, "林岚"), ["a", "new"]);
+  assert.equal(
+    reopened.db.prepare("SELECT 1 FROM main.sqlite_master WHERE name='originals_bi_fts'").get(),
+    undefined
+  );
+  assert.equal(
+    reopened.db
+      .prepare("SELECT count(*) AS n FROM temp.originals_bi_fts WHERE originals_bi_fts MATCH '林岚'")
+      .get()?.n,
+    2
+  );
+});
+
 for (const path of ["legacy", "upgraded", "restore"]) {
   for (const status of ["pending", "processed"] as const) {
     test("旧原件缺少下线原因需当前读取才能恢复，清除和明确撤回不可重放 " + path + " " + status, async (t) => {

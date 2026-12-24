@@ -100,6 +100,13 @@ function applyConversationScopeSchema(db: DatabaseSync): void {
   `);
 }
 
+const usageMultiCurrencySchema = `
+  CREATE TABLE IF NOT EXISTS usage_breakdowns (
+    usage_id TEXT PRIMARY KEY REFERENCES usage_events(id) ON DELETE CASCADE,
+    charges TEXT NOT NULL
+  );
+`;
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -130,6 +137,14 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     name: "conversation_history_scope",
     checksumSource: conversationScopeSchema,
     up: applyConversationScopeSchema,
+  },
+  {
+    version: 6,
+    name: "usage_multi_currency_breakdowns",
+    checksumSource: usageMultiCurrencySchema,
+    up(db) {
+      db.exec(usageMultiCurrencySchema);
+    },
   },
 ];
 
@@ -332,7 +347,8 @@ export function runDesktopMigrations(
       db,
       options.dbPath,
       maxAppliedVersion,
-      pending[pending.length - 1]!.version,
+      // A batch snapshot precedes the first pending step, even across several upgrades.
+      pending[0]!.version,
       options.maxBackups ?? 5
     );
   }

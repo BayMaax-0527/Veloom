@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, session, type Session } from "electron";
 import { PluginAuthWindowManager } from "../../apps/desktop/src/PluginAuthWindow.js";
 
+if (process.platform === "darwin") app.setActivationPolicy("prohibited");
 app.setPath("userData", join(process.cwd(), "profile"));
 app.on("window-all-closed", () => {});
 
@@ -52,6 +53,7 @@ async function run() {
   const sessions: Session[] = [];
   let saved = false;
   const manager = new PluginAuthWindowManager({
+    showWindow: false,
     getParentWindow: () => null,
     configureAuthSession: async (value) => {
       sessions.push(value);
@@ -98,6 +100,8 @@ async function run() {
       throw new Error(result.error ?? "Login ended before consent");
     });
     const window = await Promise.race([ready, earlyEnd]);
+    assert.equal(window.isVisible(), false);
+    assert.equal(window.isFocused(), false);
     assert.equal(window.webContents.session, sessions[0]);
     assert.notEqual(sessions[0], session.defaultSession);
     assert.equal(sessions[0].isPersistent(), false);

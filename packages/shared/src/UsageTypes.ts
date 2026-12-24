@@ -18,6 +18,7 @@ export interface UsageEventInput {
   contextSize?: number;
   costAmount?: number | null;
   costCurrency?: string | null;
+  costsByCurrency?: Record<string, number>;
   cumulativeCostSessionId?: string | null;
   tokensReported?: boolean;
   searchCount?: number;

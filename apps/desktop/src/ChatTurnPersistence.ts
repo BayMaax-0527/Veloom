@@ -118,64 +118,7 @@ export function saveTurnAssistant(
   return saved;
 }
 
-export interface DirectUsageTotals {
-  tokensReported: boolean;
-  inputTokens: number;
-  outputTokens: number;
-  thoughtTokens: number;
-  cachedTokens: number;
-  totalTokens: number;
-  maxContextUsed: number;
-  maxContextSize: number;
-  costAmount: number;
-  costCurrency: string | null;
-  searchCount: number;
-}
-
-export function recordDirectTurnUsage(
-  rt: MainRuntime,
-  params: {
-    sessionId: string;
-    projectId: string;
-    providerId: ProviderId;
-    modelId: string | null;
-    startedAt: number;
-    totals: DirectUsageTotals;
-  }
-): void {
-  const { totals } = params;
-  if (
-    !totals.tokensReported &&
-    totals.inputTokens === 0 &&
-    totals.outputTokens === 0 &&
-    totals.totalTokens === 0
-  ) {
-    return;
-  }
-  try {
-    rt.db.recordUsageEvent({
-      sessionId: params.sessionId,
-      projectId: params.projectId,
-      source: "chat",
-      providerId: params.providerId,
-      modelId: params.modelId,
-      tokensReported: totals.tokensReported,
-      inputTokens: totals.inputTokens,
-      outputTokens: totals.outputTokens,
-      thoughtTokens: totals.thoughtTokens,
-      cachedTokens: totals.cachedTokens,
-      totalTokens: totals.totalTokens,
-      contextUsed: totals.maxContextUsed,
-      contextSize: totals.maxContextSize,
-      costAmount: totals.costAmount > 0 ? totals.costAmount : null,
-      costCurrency: totals.costCurrency,
-      searchCount: totals.searchCount,
-      durationMs: Date.now() - params.startedAt,
-    });
-  } catch {
-    // ignore ledger write failure
-  }
-}
+export { recordDirectTurnUsage, type DirectUsageTotals } from "./DirectUsageCounter.js";
 
 export function scheduleApiAutoTitleTask(
   rt: MainRuntime,

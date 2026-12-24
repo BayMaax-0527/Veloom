@@ -77,11 +77,19 @@ export function recordUsageEvent(
   const contextSize = safeInt(input.contextSize);
   const searchCount = safeInt(input.searchCount);
   const durationMs = safeInt(input.durationMs);
+  const charges = Object.entries(input.costsByCurrency ?? {}).filter(
+    ([code, value]) => /^[A-Z]{3}$/.test(code) && validCount(value)
+  );
   const reportedCost =
-    typeof input.costAmount === "number" && Number.isFinite(input.costAmount) && input.costAmount >= 0
-      ? input.costAmount
-      : null;
-  const costCurrency = reportedCost !== null ? (input.costCurrency?.trim() || "USD").toUpperCase() : null;
+    charges.length > 1
+      ? null
+      : charges.length === 1
+        ? charges[0][1]
+        : typeof input.costAmount === "number" && Number.isFinite(input.costAmount) && input.costAmount >= 0
+          ? input.costAmount
+          : null;
+  const costCurrency =
+    reportedCost !== null ? (charges[0]?.[0] || input.costCurrency?.trim() || "USD").toUpperCase() : null;
   const cumulativeSession = reportedCost !== null ? input.cumulativeCostSessionId || null : null;
 
   return runTransaction(db, () => {
@@ -125,6 +133,12 @@ export function recordUsageEvent(
       durationMs,
       createdAt
     );
+    if (charges.length > 1) {
+      db.prepare("INSERT INTO usage_breakdowns(usage_id,charges) VALUES(?,?)").run(
+        id,
+        JSON.stringify(Object.fromEntries(charges))
+      );
+    }
     return id;
   });
 }
@@ -164,9 +178,9 @@ export function getUsageStats(
       `SELECT id, session_id, project_id, source, provider_id, model_id,
               input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
               COALESCE(tokens_reported, total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0) AS tokens_reported,
-              context_used, context_size, cost_amount, cost_currency,
+              context_used, context_size, cost_amount, cost_currency, charges,
               COALESCE(search_count, 0) AS search_count, duration_ms, created_at
-       FROM usage_events
+       FROM usage_events LEFT JOIN usage_breakdowns ON usage_breakdowns.usage_id=usage_events.id
        ${whereClause}
        ORDER BY created_at DESC`
     )
@@ -232,6 +246,12 @@ export function getUsageStats(
     const reported = Boolean(r.tokens_reported);
     const costAmount = r.cost_amount != null ? Number(r.cost_amount) : null;
     const costCurrency = r.cost_currency ? String(r.cost_currency).toUpperCase() : null;
+    const charges: Record<string, number> = r.charges ? JSON.parse(String(r.charges)) : {};
+    const applyReceipt = (target: UsageRollup, correction?: Record<string, number>) => {
+      addUsageReceipt(target, reported, costAmount, costCurrency, correction);
+      for (const [currency, amount] of Object.entries(charges))
+        addUsageReceipt(target, false, amount, currency, correction);
+    };
     const searchCount = Math.max(0, Math.round(Number(r.search_count ?? 0)));
     const durationMs = Number(r.duration_ms ?? 0);
     const createdAt = String(r.created_at);
@@ -255,13 +275,13 @@ export function getUsageStats(
       totals.maxContextUsed = contextUsed;
       totals.maxContextSize = contextSize;
     }
-    addUsageReceipt(totals, reported, costAmount, costCurrency, compensation);
+    applyReceipt(totals, compensation);
     totalDurationMs += durationMs;
 
     if (!isApi) {
       cliOnlyTotals.turns += 1;
       cliOnlyTotals.totalTokens += totalTokens;
-      addUsageReceipt(cliOnlyTotals, reported, costAmount, costCurrency);
+      applyReceipt(cliOnlyTotals);
     }
 
     const pItem = providerMap.get(providerId) ?? {
@@ -292,7 +312,7 @@ export function getUsageStats(
       pItem.maxContextUsed = contextUsed;
       pItem.maxContextSize = contextSize;
     }
-    addUsageReceipt(pItem, reported, costAmount, costCurrency);
+    applyReceipt(pItem);
     pItem._durationSum += durationMs;
     if (!pItem.lastUsedAt || createdAt > pItem.lastUsedAt) pItem.lastUsedAt = createdAt;
     providerMap.set(providerId, pItem);
@@ -312,7 +332,7 @@ export function getUsageStats(
     mItem.inputTokens += inputTokens;
     mItem.outputTokens += outputTokens;
     mItem.totalTokens += totalTokens;
-    addUsageReceipt(mItem, reported, costAmount, costCurrency);
+    applyReceipt(mItem);
     if (!mItem.lastUsedAt || createdAt > mItem.lastUsedAt) mItem.lastUsedAt = createdAt;
     modelMap.set(mKey, mItem);
 
@@ -332,7 +352,7 @@ export function getUsageStats(
     dItem.totalTokens += totalTokens;
     dItem.inputTokens += inputTokens;
     dItem.outputTokens += outputTokens;
-    addUsageReceipt(dItem, reported, costAmount, costCurrency);
+    applyReceipt(dItem);
     dailyMap.set(dayKey, dItem);
   }
 

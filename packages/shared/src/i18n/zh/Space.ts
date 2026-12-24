@@ -424,7 +424,7 @@ export const ZH_SPACE = {
   "sf.picker.opening": "正在打开…",
   "sf.picker.pickExternal": "从电脑选择项目外文件…",
   "sf.picker.mountedCount": "已挂载附件（{count}）",
-  "sf.picker.loomNoteBadge": "脉络",
+  "sf.picker.loomNoteBadge": "Loomi",
   "sf.picker.externalBadge": "外部",
   "sf.picker.removeMounted": "移除挂载",
   "sf.picker.noMounted":
@@ -483,10 +483,10 @@ export const ZH_SPACE = {
   // WorkspaceSessionStorage
   "sf.session.sensitiveDoc": "敏感文档",
   "sf.session.sensitiveMatter": "敏感事项",
-  "sf.session.loomDoc": "脉络文档",
-  "sf.session.loomMatter": "脉络事项",
+  "sf.session.loomDoc": "Loomi 文档",
+  "sf.session.loomMatter": "Loomi 事项",
   "sf.session.viewJudgment": "查看判断",
-  "sf.session.loomMatterSubtitle": "脉络 · 事项",
+  "sf.session.loomMatterSubtitle": "Loomi · 事项",
   "sf.session.sensitiveTodo": "敏感待办",
   "sf.session.userTodo": "自建待办",
   "sf.session.todoSubtitle": "待办事项",

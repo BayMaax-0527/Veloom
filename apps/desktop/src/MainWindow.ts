@@ -160,8 +160,15 @@ export function syncSystemIconsForCurrentAppearance(rt: MainRuntime): void {
   });
 }
 
+export function headlessSmoke() {
+  return (
+    process.env.VELOOM_SMOKE_TEST === "1" &&
+    (process.env.VELOOM_INTERACTIVE_SMOKE !== "1" || process.env.VELOOM_HEADLESS === "1")
+  );
+}
+
 export function showMainWindow(rt: MainRuntime, options?: { force?: boolean }): void {
-  if (rt.isQuitting && !options?.force) return;
+  if (headlessSmoke() || (rt.isQuitting && !options?.force)) return;
   if (rt.openInteractive) {
     void rt
       .openInteractive()
@@ -415,7 +422,11 @@ export function createWindow(rt: MainRuntime): void {
     ? (loadNativeAppIcon(nativeImage, rt.appRoot, resolveSystemAppearance(nativeTheme)) ?? undefined)
     : undefined;
   const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
+  const hidden = headlessSmoke();
   rt.mainWindow = new BrowserWindow({
+    show: !hidden,
+    focusable: !hidden,
+    skipTaskbar: hidden,
     x: savedBounds.x,
     y: savedBounds.y,
     width: savedBounds.width,
@@ -429,6 +440,7 @@ export function createWindow(rt: MainRuntime): void {
     backgroundColor: "#f7f7f7",
     webPreferences: {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),
+      backgroundThrottling: !hidden,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -436,7 +448,7 @@ export function createWindow(rt: MainRuntime): void {
       navigateOnDragDrop: false,
     },
   });
-  if (savedBounds.maximized) {
+  if (!hidden && savedBounds.maximized) {
     rt.mainWindow.maximize();
   }
   if (rt.dataDir) {

@@ -9,7 +9,7 @@ import type {
   VeloomApi,
 } from "@veloom/shared/Types";
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
@@ -17,15 +17,15 @@ import { useVeloomClient } from "../services/VeloomClient.js";
 import { ElicitationCard } from "./ElicitationCard.js";
 import { ExternalSelectionCard } from "./ExternalSelectionCard.js";
 import { FloatingToastViewport } from "./FloatingToast.js";
-import { loomiSurface } from "./surface/LoomiSurface.js";
-import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
-import { MarkdownView } from "./MarkdownView.js";
-import common from "./ProactiveAgentView.module.css";
 import { LoomiAvatar } from "./LoomiAvatar.js";
 import { attachFiles, LoomiComposer } from "./LoomiComposer.js";
 import styles from "./LoomiDialog.module.css";
 import { LoomiPermissionCard } from "./LoomiPermissionCard.js";
 import { LoomiThinkingBubble } from "./LoomiThinkingBubble.js";
+import { MarkdownView } from "./MarkdownView.js";
+import common from "./ProactiveAgentView.module.css";
+import { loomiSurface } from "./surface/LoomiSurface.js";
+import { loomiScope, references, removeReferences } from "./surface/SurfaceReferences.js";
 
 type Popup = VeloomApi["loomiPopup"];
 type PopupReply = Awaited<ReturnType<Popup["chat"]>>;
@@ -43,7 +43,8 @@ export function LoomiDialog() {
   const [pending, setPending] = useState<"chat" | "create">();
   const [pendingPermissions, setPendingPermissions] = useState<PermissionRequestPayload[]>([]);
   const [pendingElicitations, setPendingElicitations] = useState<ElicitationRequestPayload[]>([]);
-  const [externalSelection, setExternalSelection] = useState<ExternalSelectionSnapshot | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<ExternalSelectionSnapshot | null>(null);
+  const externalSelection = context?.importExternalSelection ? pendingSelection : null;
   const lastMainEpochRef = useRef(0);
   const dismissedMainEpochRef = useRef(0);
   const lastProjectIdRef = useRef<string | null | undefined>(undefined);
@@ -120,19 +121,17 @@ export function LoomiDialog() {
 
   function dropExternalSelection() {
     dismissedMainEpochRef.current = lastMainEpochRef.current;
-    setExternalSelection(null);
+    setPendingSelection(null);
   }
 
-  useEffect(() => {
-    const nextProjectId = context?.project?.id ?? null;
-    if (lastProjectIdRef.current !== undefined && lastProjectIdRef.current !== nextProjectId) {
-      dropExternalSelection();
-    }
+  useLayoutEffect(() => {
+    // A selection can arrive before the initial context. Only a resolved context establishes a project.
+    if (!context) return;
+    const nextProjectId = context.project?.id ?? null;
+    const switched = lastProjectIdRef.current !== undefined && lastProjectIdRef.current !== nextProjectId;
     lastProjectIdRef.current = nextProjectId;
-    if (context?.importExternalSelection === false) {
-      dropExternalSelection();
-    }
-  }, [context?.project?.id, context?.importExternalSelection]);
+    if (switched || (pendingSelection && !context.importExternalSelection)) dropExternalSelection();
+  }, [context, pendingSelection]);
 
   useEffect(() => {
     let active = true;
@@ -167,7 +166,7 @@ export function LoomiDialog() {
             !(ev.epoch === lastMainEpochRef.current && ev.epoch === dismissedMainEpochRef.current)
           ) {
             lastMainEpochRef.current = ev.epoch;
-            setExternalSelection(ev.snapshot ?? null);
+            setPendingSelection(ev.snapshot ?? null);
           }
         }
         if (ctx.pendingPermissions) setPendingPermissions(ctx.pendingPermissions);
@@ -197,7 +196,7 @@ export function LoomiDialog() {
       resumed.current = undefined;
       visit.current++;
       dismissedMainEpochRef.current = lastMainEpochRef.current;
-      setExternalSelection(null);
+      setPendingSelection(null);
       for (const domain of ["work", "personal"] as const) {
         const scope = loomiScope(chatKeyRef.current, domain);
         removeReferences(scope, references(scope));
@@ -220,7 +219,7 @@ export function LoomiDialog() {
       ) {
         cancelSpeechRef.current?.();
         dismissedMainEpochRef.current = lastMainEpochRef.current;
-        setExternalSelection(null);
+        setPendingSelection(null);
         if (!pinnedRef.current) clear();
         void loomiPopup.hide();
       }
@@ -229,7 +228,7 @@ export function LoomiDialog() {
       if (document.hidden) {
         cancelSpeechRef.current?.();
         dismissedMainEpochRef.current = lastMainEpochRef.current;
-        setExternalSelection(null);
+        setPendingSelection(null);
         if (!pinnedRef.current) clear();
       }
     }
@@ -259,10 +258,10 @@ export function LoomiDialog() {
       if (ev.epoch === lastMainEpochRef.current && ev.epoch === dismissedMainEpochRef.current) return;
       lastMainEpochRef.current = ev.epoch;
       if (!ev.snapshot) {
-        setExternalSelection(null);
+        setPendingSelection(null);
         return;
       }
-      setExternalSelection(ev.snapshot);
+      setPendingSelection(ev.snapshot);
     });
     const unsubLocale = loomiPopup.onLocaleChanged?.((payload) => {
       if (!payload?.resolved) return;

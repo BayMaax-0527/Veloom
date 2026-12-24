@@ -163,7 +163,7 @@ test("Invalid or legacy references never borrow a new number, a clearance, priva
   }
   const plain = { ...note, brief: undefined, sourceLabel: "简报审核" };
   const html = render([{ ...user, attachments: [plain] }]);
-  assert.match(html, /脉络事项.*本轮引用/s);
+  assert.match(html, /Loomi 事项.*本轮引用/s);
   assert.doesNotMatch(html, /简报第|仅供审核|可能含敏感信息|私有|secret|is-clickable/);
   const file: PromptAttachment = {
     kind: "file",

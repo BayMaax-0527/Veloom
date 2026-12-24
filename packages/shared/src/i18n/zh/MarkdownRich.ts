@@ -165,7 +165,7 @@ export const ZH_MARKDOWN_RICH = {
   "mr.selection.groupMoreAi": "更多与 AI",
   "mr.selection.moreActions": "更多选区操作",
   "mr.selection.saveAsTodo": "存为待办",
-  "mr.selection.sendToLoom": "投入脉络",
+  "mr.selection.sendToLoom": "存入 Loomi",
 
   "mr.capture.defaultTodoTitle": "文档摘录待办",
   "mr.capture.excerptPrefix": "【摘录自 {source}】",
@@ -174,8 +174,8 @@ export const ZH_MARKDOWN_RICH = {
   "mr.capture.saveTodoFailedDetail": "存为待办失败：{message}",
   "mr.capture.writeFailed": "写入失败",
   "mr.capture.savedToLoom": "已存入 Loomi 记录",
-  "mr.capture.sendToLoomFailed": "投入脉络失败",
-  "mr.capture.sendToLoomFailedDetail": "投入脉络失败：{message}",
+  "mr.capture.sendToLoomFailed": "存入 Loomi 失败",
+  "mr.capture.sendToLoomFailedDetail": "存入 Loomi 失败：{message}",
 
   "mr.blockAction.handleTitle": "段落块操作（Alt+Shift+F10）",
   "mr.blockAction.handleAria": "段落块操作",

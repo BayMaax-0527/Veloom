@@ -9,10 +9,10 @@ export const EN_CHAT = {
   "budget.unverifiedOnly": ", {count} unpriced turns",
   "budget.dailyLimitReached": "Daily budget limit reached",
   "budget.monthlyLimitReached": "30-day budget limit reached",
-  "budget.pausedBackgroundSuffix": "; background Loom calls and schedules are paused.",
+  "budget.pausedBackgroundSuffix": "; background Loomi calls and schedules are paused.",
   "budget.periodStopSuffix": ".",
   "budget.loomGapNotice":
-    "{period}Loom turns without USD pricing detected; remaining budget is unknown. Auto-updates are paused (manual refresh remains available).",
+    "{period}Loomi turns without USD pricing detected; remaining budget is unknown. Auto-updates are paused (manual refresh remains available).",
   "budget.allowUnpricedAction": "Allow auto-updates for unpriced models",
   "quote.ask": "Quote & ask",
   "quote.more": "More actions",

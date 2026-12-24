@@ -429,7 +429,7 @@ export const EN_SPACE = {
   "sf.picker.opening": "Opening…",
   "sf.picker.pickExternal": "Browse External Files…",
   "sf.picker.mountedCount": "Attached Files ({count})",
-  "sf.picker.loomNoteBadge": "Loom",
+  "sf.picker.loomNoteBadge": "Loomi",
   "sf.picker.externalBadge": "External",
   "sf.picker.removeMounted": "Remove attachment",
   "sf.picker.noMounted":
@@ -490,10 +490,10 @@ export const EN_SPACE = {
   // WorkspaceSessionStorage
   "sf.session.sensitiveDoc": "Sensitive Document",
   "sf.session.sensitiveMatter": "Sensitive Matter",
-  "sf.session.loomDoc": "Loom Document",
-  "sf.session.loomMatter": "Loom Matter",
+  "sf.session.loomDoc": "Loomi Document",
+  "sf.session.loomMatter": "Loomi Matter",
   "sf.session.viewJudgment": "View Assessment",
-  "sf.session.loomMatterSubtitle": "Loom · Matter",
+  "sf.session.loomMatterSubtitle": "Loomi · Matter",
   "sf.session.sensitiveTodo": "Sensitive To-Do",
   "sf.session.userTodo": "Personal To-Do",
   "sf.session.todoSubtitle": "To-Do",

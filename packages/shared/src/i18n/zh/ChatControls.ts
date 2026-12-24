@@ -95,7 +95,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.usage.inOutTokens": "输入 {input} · 输出 {output}",
   "cc.usage.noTokenUsage": "引擎未返回 Token 用量",
   "cc.usage.emptyRange": "本范围暂无执行记录",
-  "cc.usage.turnBreakdown": "对话 {chat} · 定时 {schedule} · 脉络 {loom}",
+  "cc.usage.turnBreakdown": "对话 {chat} · 定时 {schedule} · Loomi {loom}",
   "cc.usage.reportedCost": "已上报费用",
   "cc.usage.unreported": "未上报",
   "cc.usage.costByCurrencyHint": "按协议返回的币种累计",
@@ -108,8 +108,8 @@ export const ZH_CHAT_CONTROLS = {
   "cc.usage.monthlyLimitAria": "月度预算上限（USD）",
   "cc.usage.pauseBgLabel": "超额时自动暂停后台任务",
   "cc.usage.pauseBgDesc":
-    "达限后暂停脉络模型调用与定时任务。设限期间有脉络费用未计入时，仅暂停脉络自动更新。手动对话不受影响。",
-  "cc.usage.allowUnpricedLabel": "允许无美元报价模型在后台自动更新脉络",
+    "达限后暂停 Loomi 模型调用与定时任务。设限期间有 Loomi 费用未计入时，仅暂停 Loomi 自动更新。手动对话不受影响。",
+  "cc.usage.allowUnpricedLabel": "允许无美元报价模型在后台自动更新 Loomi",
   "cc.usage.allowUnpricedDesc":
     "适用于 CLI 引擎、本地部署或按人民币计费的模型；开启后未上报美元费用的调用不会阻断自动更新，已上报的美元超额护栏仍正常生效。",
   "cc.usage.detailsDiagAria": "明细与诊断",
@@ -253,7 +253,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.learn.undoneNotice": "已撤销这条记录",
   "cc.learn.recordedNotice": "已记录",
   "cc.learn.sourceUser": " · 本人记录",
-  "cc.learn.sourceLoom": " · 脉络归纳",
+  "cc.learn.sourceLoom": " · Loomi 归纳",
   "cc.learn.inactiveSuffix": " · 已不再参考",
   "cc.learn.undoAria": "撤销第 {index} 条记录",
   "cc.learn.undo": "撤销",
@@ -395,7 +395,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.export.chooseFolder": "选择文件夹",
 
   // ChatWelcomeLaunchpadModel
-  "cc.launchpad.sourceLoomDoc": "脉络文档",
+  "cc.launchpad.sourceLoomDoc": "Loomi 文档",
   "cc.launchpad.justNow": "刚刚",
   "cc.launchpad.minsAgo": "{count} 分钟前",
   "cc.launchpad.hoursAgo": "{count} 小时前",
@@ -408,7 +408,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.launchpad.tagPlan": "方案",
   "cc.launchpad.tagDecision": "待拍板",
   "cc.launchpad.promptDoc": "请结合所选文档，帮我梳理接下来的重点。",
-  "cc.launchpad.promptLoom": "请结合所选脉络，帮我梳理接下来的重点。",
+  "cc.launchpad.promptLoom": "请结合所选 Loomi 内容，帮我梳理接下来的重点。",
   "cc.launchpad.cardTodos": "待办",
   "cc.launchpad.metaItems": "{count} 项",
   "cc.launchpad.sensitiveTodo": "敏感待办",
@@ -679,7 +679,7 @@ export const ZH_CHAT_CONTROLS = {
   "cc.errBoundary.panelTitle": "当前视图加载异常",
   "cc.errBoundary.staleDesc":
     "当前窗口加载的是较早版本的构建产物，刷新窗口即可恢复正常显示，本地数据不受影响。",
-  "cc.errBoundary.pageDesc": "本地对话、文件与脉络数据均已安全保存，你可以尝试恢复或重新加载界面。",
+  "cc.errBoundary.pageDesc": "本地对话、文件与 Loomi 数据均已安全保存，你可以尝试恢复或重新加载界面。",
   "cc.errBoundary.panelDesc": "该面板出现渲染异常，但其他区域与本地数据未受影响。",
   "cc.errBoundary.refreshWindow": "刷新窗口",
   "cc.errBoundary.retryRecover": "重试恢复",

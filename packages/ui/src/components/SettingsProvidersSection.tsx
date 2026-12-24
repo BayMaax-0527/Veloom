@@ -382,7 +382,7 @@ export function SettingsProvidersSection({
                           : t("sp.common.officialCli")}
                       </small>
                       {p.id === targetProviderId && (
-                        <span className="pill-tag">{t("sp.common.defaultChat")}</span>
+                        <span className="pill-tag is-accent">{t("sp.common.defaultChat")}</span>
                       )}
                       <span className={`vl-cli-state-pill ${pillClass}`}>{stateLabel}</span>
                       <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
@@ -730,14 +730,14 @@ export function SettingsProvidersSection({
                           />
                           <strong>{prof.name}</strong>
                           {prof.credentialsUnavailable && (
-                            <span className="pill-tag">{t("sp.providers.missingKeyBadge")}</span>
+                            <span className="pill-tag is-warn">{t("sp.providers.missingKeyBadge")}</span>
                           )}
                           {primaryModel && <small className="vl-api-card-model">{primaryModel}</small>}
                           {prof.models.length > 1 && (
                             <small>{t("sp.providers.modelsTotal", { count: prof.models.length })}</small>
                           )}
                           {targetProviderId === `api:${prof.id}` && (
-                            <span className="pill-tag">{t("sp.common.defaultChat")}</span>
+                            <span className="pill-tag is-accent">{t("sp.common.defaultChat")}</span>
                           )}
                           <ChevronRight size={14} className={`vl-cli-chevron ${isExpanded ? "open" : ""}`} />
                         </button>

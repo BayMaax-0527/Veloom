@@ -142,11 +142,11 @@ test("C/E CLI declarations and MCP connectivity never promise a usable or automa
     mcp = render(service),
     unsupported = render(missing);
   assert.match(ready, /插件声明了.*实际可用范围以检查结果为准/);
-  assert.match(mcp, /连接成功不代表工具适用于脉络/);
+  assert.match(mcp, /连接成功不代表工具适用于 Loomi/);
   for (const page of [ready, mcp]) {
     assert.match(page, /默认不采集.*检查账户与工具.*核实并勾选.*只读来源后保存/);
     assert.doesNotMatch(page, /脉络暂未接入|已授权脉络|自动采集/);
   }
-  assert.match(unsupported, /未声明脉络可检查的只读来源/);
+  assert.match(unsupported, /未声明 Loomi 可检查的只读来源/);
   assert.doesNotMatch(unsupported, /检查账户与工具|核实并勾选|插件声明了/);
 });

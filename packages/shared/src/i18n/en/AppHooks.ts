@@ -39,11 +39,11 @@ export const EN_APP_HOOKS = {
   // Chat actions & send session (UseChatActions, ChatSendSession)
   "ah.chat.loomRefEnabledToast":
     "The active model can now query authorized memory and progress for this project on demand.",
-  "ah.chat.loomRefDisabledToast": "Loom lookup is off for this chat. Manually attached documents remain.",
+  "ah.chat.loomRefDisabledToast": "Loomi lookup is off for this chat. Manually attached documents remain.",
   "ah.chat.verifyingAttachments": "Verifying attachments. Please try sending again shortly.",
   "ah.chat.attachmentMissing": "“{name}” is no longer available. Remove it and select the file again.",
   "ah.chat.libraryAnchorInvalid":
-    "Reference the selected passage alone and check the active model and Loom toggle, or remove the passage to send.",
+    "Reference the selected passage alone and check the active model and Loomi toggle, or remove the passage to send.",
   "ah.chat.briefOtherSourcesBlocked":
     "Brief review only processes the selected item. Remove other conversation sources first.",
   "ah.chat.nothingToCompact": "No conversation history to compact yet",
@@ -61,7 +61,7 @@ export const EN_APP_HOOKS = {
   "ah.queue.enqueued": "Added to queue; will send automatically when this reply finishes",
   "ah.queue.retainedUnsent":
     "Unsent content was preserved in the original chat and can be recovered above the input.",
-  "ah.queue.reselectMatter": "Please re-select the Loom items to reference and confirm before sending.",
+  "ah.queue.reselectMatter": "Please re-select the Loomi items to reference and confirm before sending.",
 
   // Quick Chat (AppQuickChat, UseOverlayModals, UseAppNavigation)
   "ah.quick.sourcesAria": "Sources for this question",

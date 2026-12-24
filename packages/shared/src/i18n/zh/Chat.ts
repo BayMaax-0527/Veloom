@@ -9,10 +9,10 @@ export const ZH_CHAT = {
   "budget.unverifiedOnly": "，{count} 次未计入",
   "budget.dailyLimitReached": "今日费用已达上限",
   "budget.monthlyLimitReached": "近 30 天费用已达上限",
-  "budget.pausedBackgroundSuffix": "，已暂停脉络模型调用与定时任务。",
+  "budget.pausedBackgroundSuffix": "，已暂停 Loomi 模型调用与定时任务。",
   "budget.periodStopSuffix": "。",
   "budget.loomGapNotice":
-    "{period}有脉络费用无法计入美元预算，剩余额度未知。已暂停脉络自动更新，仍可手动更新。",
+    "{period}有 Loomi 费用无法计入美元预算，剩余额度未知。已暂停 Loomi 自动更新，仍可手动更新。",
   "budget.allowUnpricedAction": "允许无美元报价继续自动更新",
   "quote.ask": "引用追问",
   "quote.more": "更多操作",

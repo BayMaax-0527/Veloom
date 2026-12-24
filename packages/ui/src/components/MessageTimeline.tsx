@@ -1,3 +1,4 @@
+import { registerQuoteSource } from "./SelectionQuoteUtils.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { t } from "@veloom/shared/I18n.js";
@@ -442,6 +443,11 @@ export function MessageTimeline({
           )}
 
           <div
+            ref={
+              quoteVersion
+                ? (node) => (node ? registerQuoteSource(node, plainReplyText) : undefined)
+                : undefined
+            }
             data-quotable-source={quotable && !isStreaming && quoteVersion ? "chat_message" : undefined}
             data-quotable-streaming={isStreaming ? "true" : undefined}
             data-quote-id={quotable?.messageId}

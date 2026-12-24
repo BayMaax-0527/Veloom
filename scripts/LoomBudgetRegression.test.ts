@@ -115,7 +115,7 @@ test("Loom budget charges the selected route even when a returned model is rejec
     ["loom_manual", 0.7, "USD"],
   ]);
   assert.equal(h.status().dailyExceeded, true);
-  assert.match(h.notice(), /达上限.*暂停脉络模型调用/);
+  assert.match(h.notice(), /达上限.*暂停 Loomi 模型调用/);
   for (const trigger of ["periodic", "manual", "retry"])
     await assert.rejects(h.call({}, trigger), /预算上限/);
   assert.equal(h.sent(), 2);

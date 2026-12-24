@@ -350,8 +350,8 @@ test("Welcome inserts a removable, id-scoped reference without a document body o
   const rail = renderToStaticMarkup(
     createElement(ComposerAttachmentRail, { attachments: both, onRemove() {} })
   );
-  assert.match(rail, /移除脉络引用 人员盘点/);
-  assert.match(rail, /移除脉络引用 其他资料/);
+  assert.match(rail, /移除Loomi 引用 人员盘点/);
+  assert.match(rail, /移除Loomi 引用 其他资料/);
   assert.doesNotMatch(rail, /日期有调整/);
   const menu = renderToStaticMarkup(
     createElement(ComposerContextBar, {
@@ -711,7 +711,7 @@ test("T1 no-card sensitive matter keeps a visible warning, question and original
   assert.ok(launch.includes(clean.title));
   const attachments = syncMatterReferences([welcomeReference(one)!, welcomeReference(two)!], [closed, clean]);
   const rail = renderToStaticMarkup(createElement(ComposerAttachmentRail, { attachments, onRemove() {} }));
-  assert.ok(rail.includes(topicFirst) && rail.includes("移除脉络引用 " + title));
+  assert.ok(rail.includes(topicFirst) && rail.includes("移除Loomi 引用 " + title));
   assert.match(rail, /可能含敏感信息/);
   assert.doesNotMatch(rail, /个人脉络|限制披露的名册/);
   const question = "候补是否计入本批上报人数？";

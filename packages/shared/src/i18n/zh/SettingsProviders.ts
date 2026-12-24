@@ -42,7 +42,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.usage.engineReportedTurns": "引擎上报 · {reported}/{turns} 轮",
   "sp.usage.tokensSummaryDesc": "汇总当前范围内官方 CLI（ACP）与直连 API 返回的 Token 用量。",
   "sp.usage.tokensBreakdown": "输入 {input} · 输出 {output} · 缓存 {cached}",
-  "sp.usage.turnsSummary": "对话 {chat} · 定时 {schedule} · 脉络 {loom}",
+  "sp.usage.turnsSummary": "对话 {chat} · 定时 {schedule} · Loomi {loom}",
   "sp.usage.turnsDesc":
     "每次执行在本地账本中计为一轮。本范围另有 {sessions} 个新会话、{messages} 条助理消息。",
 
@@ -90,8 +90,8 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.usage.colDuration": "耗时",
   "sp.usage.srcChat": "对话",
   "sp.usage.srcSchedule": "定时任务",
-  "sp.usage.srcLoomManual": "手动更新脉络",
-  "sp.usage.srcLoomAuto": "后台更新脉络",
+  "sp.usage.srcLoomManual": "手动更新 Loomi",
+  "sp.usage.srcLoomAuto": "后台更新 Loomi",
   "sp.usage.srcLoomPostChat": "对话后整理",
   "sp.usage.healthOk": "诊断正常",
   "sp.usage.healthWarn": "诊断提示",
@@ -408,7 +408,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.mktReadyGuide": "离线依赖已安装完成，请回到「设置 → 语音输入」完成详细设置",
   "sp.speech.mktNotReadyGuide": "也可以直接在「设置 → 语音输入」中安装依赖或启用云端转写",
   "sp.speech.mktGuideDetail":
-    "在设置中可完成麦克风权限测试、输入设备选择、默认识别语言、离线/云端引擎切换及脉络热词注入。",
+    "在设置中可完成麦克风权限测试、输入设备选择、默认识别语言、离线/云端引擎切换及 Loomi 热词注入。",
   "sp.speech.mktOpenSettings": "前往语音设置",
 
   // ComputerUsePanel & ComputerUseLiveOverlay

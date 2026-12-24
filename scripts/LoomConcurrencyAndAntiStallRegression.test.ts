@@ -315,6 +315,16 @@ const args = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   fs.appendFileSync(${JSON.stringify(counterFile)}, "start:" + args.join(" ") + "\\n");
+  // A fixed sleep alone races process startup on loaded hosts. Require a live
+  // peer for each planned command, then exercise the original read latency.
+  const starts = () => fs.readFileSync(${JSON.stringify(counterFile)}, "utf8")
+    .split("\\n").filter(line => line.startsWith("start:")).length;
+  const target = Math.ceil(starts() / 3) * 3;
+  const deadline = Date.now() + 2000;
+  while (starts() < target) {
+    if (Date.now() >= deadline) throw Error("Three CLI reads did not overlap");
+    await sleep(10);
+  }
   await sleep(60);
   fs.appendFileSync(${JSON.stringify(counterFile)}, "end:" + args.join(" ") + "\\n");
   const reqId = "req-" + Math.random().toString(36).slice(2);
@@ -446,6 +456,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const lines = (await log).trim().split("\n").slice(0, 6);
   const firstEnd = lines.findIndex((l) => l.startsWith("end:"));
   assert.ok(firstEnd >= 2, `Expected concurrent starts before first end, got: ${lines.join(", ")}`);
+  const bothRuns = (await log).trim().split("\n");
+  assert.equal(bothRuns.length, 12);
+  for (const offset of [0, 6]) {
+    assert.ok(bothRuns.slice(offset, offset + 3).every((line) => line.startsWith("start:")));
+    assert.ok(bothRuns.slice(offset + 3, offset + 6).every((line) => line.startsWith("end:")));
+  }
 });
 
 test("validateReasoningOutput recovers missing paragraphIds from links and matterMap instead of failing the entire S2 call", () => {

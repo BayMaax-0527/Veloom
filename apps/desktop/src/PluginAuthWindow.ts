@@ -26,6 +26,7 @@ export const PLUGIN_AUTH_PARTITION = "veloom-plugin-auth";
 
 type Result = { ok: boolean; result?: PluginAuthProbeResult; error?: string };
 interface Dependencies {
+  showWindow?: boolean;
   getParentWindow: () => BrowserWindow | null;
   fetchImpl: typeof fetch;
   saveMcpToken: (id: string, grant: McpOAuthGrant, binding: McpAuthBinding) => Promise<void>;
@@ -316,7 +317,9 @@ export class PluginAuthWindowManager {
       webviewTag: false,
       plugins: false,
     };
+    const showAuthWindow = this.deps.showWindow ?? true;
     const win = new BrowserWindow({
+      show: showAuthWindow,
       width: 560,
       height: 720,
       parent: this.deps.getParentWindow() ?? undefined,
@@ -354,6 +357,7 @@ export class PluginAuthWindowManager {
           ? {
               action: "allow",
               overrideBrowserWindowOptions: {
+                show: showAuthWindow,
                 width: 520,
                 height: 680,
                 parent: window,

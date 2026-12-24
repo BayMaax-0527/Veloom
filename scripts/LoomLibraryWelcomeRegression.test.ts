@@ -195,7 +195,7 @@ test(
       current = "b"; await render();
       const isolated = !selected.length && !prompt && hidden();
       current = "a"; await render();
-      await click('[aria-label^="移除脉络引用"]');
+      await click('[aria-label^="移除Loomi 引用"]');
       const removed = !selected.length && !prompt;
       attach(); await tick();
       const live = structuredClone(state);

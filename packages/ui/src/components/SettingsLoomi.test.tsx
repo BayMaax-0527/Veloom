@@ -160,9 +160,9 @@ it("keeps Loomi models expanded on the dedicated Loomi page and edits only one m
   expect(normalizeSettingsTarget("usage")).toEqual({ section: "providers", modelsTab: "usage" });
   expect(normalizeSettingsTarget("network")).toEqual({ section: "data", dataTab: "network" });
   const { configure, settings, update } = setup("loomi");
-  const provider = screen.getByLabelText("脉络初筛引擎");
+  const provider = screen.getByLabelText("Loomi 初筛引擎");
   expect(
-    provider.compareDocumentPosition(screen.getByLabelText("后台脉络整理引擎")) &
+    provider.compareDocumentPosition(screen.getByLabelText("后台 Loomi 整理引擎")) &
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(screen.getAllByText("当前使用 · 接口 · large · 思考强度 high")).toHaveLength(2);

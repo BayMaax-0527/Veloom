@@ -249,7 +249,7 @@ export function SettingsNetworkEnvSection({
                 </span>
               </div>
               {totalToolCount > 0 && (
-                <span className="pill-tag">
+                <span className={readyToolCount === totalToolCount ? "pill-tag is-ok" : "pill-tag is-warn"}>
                   {t("sc.net.probeReadyCount", { ready: readyToolCount, total: totalToolCount })}
                 </span>
               )}

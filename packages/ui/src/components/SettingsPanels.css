@@ -700,6 +700,37 @@
     color: var(--vl-success-ink);
   }
 
+  .vl-settings-panel .pill-tag.is-ok {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+    border-color: transparent;
+  }
+
+  .vl-settings-panel .pill-tag.is-warn {
+    background: var(--vl-warn-soft);
+    color: var(--vl-warning-ink);
+    border-color: transparent;
+  }
+
+  .vl-settings-panel .pill-tag.is-danger {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger);
+    border-color: transparent;
+  }
+
+  .vl-settings-panel .pill-tag.is-accent {
+    background: var(--vl-accent-soft);
+    color: var(--vl-accent);
+    border-color: transparent;
+  }
+
+  .vl-settings-panel .vl-speech-badge:not(.is-ready) {
+    border-color: transparent;
+    background: var(--vl-hover);
+    color: var(--vl-ink-2);
+    cursor: default;
+  }
+
   .vl-loomi-swatch-row {
     display: inline-flex;
     align-items: center;

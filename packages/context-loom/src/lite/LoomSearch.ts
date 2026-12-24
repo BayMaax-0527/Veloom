@@ -113,7 +113,7 @@ export function citedSources(db: DatabaseSync, citationsJson: string, scope: Lit
 
 const wordSegments = new Intl.Segmenter("zh-CN", { granularity: "word" });
 const MAX_FALLBACK_SCAN_ROWS = 2500;
-const shortFtsReady = new WeakSet<DatabaseSync>();
+const shortFtsVersion = new WeakMap<DatabaseSync, number>();
 
 function isIdeographicCodePoint(cp: number): boolean {
   return (
@@ -170,9 +170,21 @@ function twoCharQueryToken(term: string): string | null {
   return null;
 }
 
-function ensureShortFts(db: DatabaseSync): boolean {
+// Keep the short-token index temporary. Index newly ingested rows in their
+// transaction, and defer the cost of tokenizing existing data until first use.
+export function prepareShortFts(db: DatabaseSync): boolean {
   try {
-    if (!shortFtsReady.has(db)) {
+    // TEMP triggers see this connection only. Rebuild after an external commit.
+    const version = Number(db.prepare("PRAGMA main.data_version").get()?.data_version);
+    if (version === shortFtsVersion.get(db)) return true;
+    const nested = db.isTransaction;
+    if (!shortFtsVersion.has(db)) {
+      db.function("veloom_short_tokens", { deterministic: true, directOnly: true }, (title, actor, body) =>
+        extractShortTokens([String(title), String(actor), String(body)])
+      );
+    }
+    db.exec("SAVEPOINT lite_bi_setup");
+    try {
       db.exec(`
         CREATE TEMP TABLE IF NOT EXISTS lite_bi_dirty (
           kind   INTEGER NOT NULL,
@@ -184,9 +196,11 @@ function ensureShortFts(db: DatabaseSync): boolean {
         INSERT INTO temp.originals_bi_fts(originals_bi_fts, rank) VALUES('secure-delete', 1);
         INSERT INTO temp.facts_bi_fts(facts_bi_fts, rank) VALUES('secure-delete', 1);
         CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_ai AFTER INSERT ON main.originals BEGIN
-          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
+          INSERT OR REPLACE INTO originals_bi_fts(rowid, tokens)
+            SELECT new.rowid, veloom_short_tokens(new.title,new.actor_name,new.raw_text)
+            WHERE new.active=1 AND new.external_object<>'' AND new.origin_class<>'system';
         END;
-        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text, active ON main.originals BEGIN
+        CREATE TEMP TRIGGER IF NOT EXISTS originals_bi_au AFTER UPDATE OF title, actor_name, raw_text, active, external_object, origin_class ON main.originals BEGIN
           DELETE FROM originals_bi_fts WHERE rowid = old.rowid;
           INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (0, new.rowid);
         END;
@@ -195,7 +209,8 @@ function ensureShortFts(db: DatabaseSync): boolean {
           DELETE FROM lite_bi_dirty WHERE kind = 0 AND row_id = old.rowid;
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_ai AFTER INSERT ON main.narrative_facts BEGIN
-          INSERT OR IGNORE INTO lite_bi_dirty(kind, row_id) VALUES (1, new.rowid);
+          INSERT OR REPLACE INTO facts_bi_fts(rowid, tokens)
+            VALUES (new.rowid, veloom_short_tokens(new.topic_key,new.tags_text,new.narrative));
         END;
         CREATE TEMP TRIGGER IF NOT EXISTS facts_bi_au AFTER UPDATE OF topic_key, tags_text, narrative ON main.narrative_facts BEGIN
           DELETE FROM facts_bi_fts WHERE rowid = old.rowid;
@@ -213,54 +228,39 @@ function ensureShortFts(db: DatabaseSync): boolean {
         INSERT INTO temp.lite_bi_dirty(kind, row_id)
           SELECT 1, rowid FROM main.narrative_facts;
       `);
-      shortFtsReady.add(db);
+      db.exec("RELEASE lite_bi_setup");
+      if (!nested) shortFtsVersion.set(db, version);
+    } catch (err) {
+      db.exec("ROLLBACK TO lite_bi_setup; RELEASE lite_bi_setup");
+      throw err;
     }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureShortFts(db: DatabaseSync) {
+  if (!prepareShortFts(db)) return false;
+  try {
     if (!db.prepare("SELECT 1 FROM temp.lite_bi_dirty LIMIT 1").get()) return true;
-    const dirtyRows = db.prepare("SELECT kind, row_id FROM temp.lite_bi_dirty").all() as {
-      kind: number;
-      row_id: number;
-    }[];
-    const readOrig = db.prepare(
-      "SELECT title, actor_name, raw_text, external_object, origin_class, active FROM main.originals WHERE rowid=?"
-    );
-    const readFact = db.prepare(
-      "SELECT topic_key, tags_text, narrative FROM main.narrative_facts WHERE rowid=?"
-    );
-    const delOrigBi = db.prepare("DELETE FROM temp.originals_bi_fts WHERE rowid=?");
-    const insOrigBi = db.prepare("INSERT INTO temp.originals_bi_fts(rowid, tokens) VALUES (?, ?)");
-    const delFactBi = db.prepare("DELETE FROM temp.facts_bi_fts WHERE rowid=?");
-    const insFactBi = db.prepare("INSERT INTO temp.facts_bi_fts(rowid, tokens) VALUES (?, ?)");
-    const clearDirty = db.prepare("DELETE FROM temp.lite_bi_dirty WHERE kind=? AND row_id=?");
+    // Update and delete triggers have already removed obsolete terms. Build both
+    // posting lists in SQL so that one pending row does not require four JS/SQLite
+    // round trips. Keep the dirty set intact if either index cannot be updated.
     db.exec("SAVEPOINT lite_bi_sync");
     try {
-      for (const { kind, row_id } of dirtyRows) {
-        if (kind === 0) {
-          delOrigBi.run(row_id);
-          const row = readOrig.get(row_id);
-          if (
-            row &&
-            Number(row.active) === 1 &&
-            row.external_object !== "" &&
-            row.origin_class !== "system"
-          ) {
-            const tok = extractShortTokens([String(row.title), String(row.actor_name), String(row.raw_text)]);
-            if (tok) insOrigBi.run(row_id, tok);
-          }
-        } else {
-          delFactBi.run(row_id);
-          const row = readFact.get(row_id);
-          if (row) {
-            const tok = extractShortTokens([
-              String(row.topic_key),
-              String(row.tags_text),
-              String(row.narrative),
-            ]);
-            if (tok) insFactBi.run(row_id, tok);
-          }
-        }
-        clearDirty.run(kind, row_id);
-      }
-      db.exec("RELEASE lite_bi_sync");
+      db.exec(`
+        INSERT OR REPLACE INTO temp.originals_bi_fts(rowid, tokens)
+          SELECT r.rowid, veloom_short_tokens(r.title, r.actor_name, r.raw_text)
+          FROM temp.lite_bi_dirty d JOIN main.originals r ON r.rowid=d.row_id
+          WHERE d.kind=0 AND r.active=1 AND r.external_object<>'' AND r.origin_class<>'system';
+        INSERT OR REPLACE INTO temp.facts_bi_fts(rowid, tokens)
+          SELECT r.rowid, veloom_short_tokens(r.topic_key, r.tags_text, r.narrative)
+          FROM temp.lite_bi_dirty d JOIN main.narrative_facts r ON r.rowid=d.row_id
+          WHERE d.kind=1;
+        DELETE FROM temp.lite_bi_dirty;
+        RELEASE lite_bi_sync;
+      `);
     } catch (err) {
       db.exec("ROLLBACK TO lite_bi_sync; RELEASE lite_bi_sync");
       throw err;
@@ -292,6 +292,7 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
     }
   const visible = visibility(db, scope);
   const hits = new Map<string, { hit: LiteHit; weight: number; exact: boolean; matched: number }>();
+  const canUseBi = !scope.history && terms.some((t) => twoCharQueryToken(t) !== null) && ensureShortFts(db);
   for (const facts of [true, false]) {
     const fields = facts ? ["topic_key", "tags_text", "narrative"] : ["title", "actor_name", "raw_text"];
     const table = facts ? "narrative_facts" : "originals",
@@ -316,7 +317,6 @@ export function searchLoom(db: DatabaseSync, query: string, scope: LiteScope): L
     }
     // Preserve the full query, especially two-character names that Segmenter splits into single characters.
     const biFts = facts ? "facts_bi_fts" : "originals_bi_fts";
-    const canUseBi = !scope.history && terms.some((t) => twoCharQueryToken(t) !== null) && ensureShortFts(db);
     for (const mode of ["trigram", "bigram", "scan"] as const) {
       const words = terms.filter((t) => {
         const len = [...t].length;

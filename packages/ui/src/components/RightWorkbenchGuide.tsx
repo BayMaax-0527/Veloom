@@ -6,7 +6,6 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
-  Layers,
   Search,
   Sparkles,
   Terminal,
@@ -66,7 +65,7 @@ interface RightWorkbenchGuideProps {
   loom2Docs: LoomDocSummaryCard[];
   onOpenFile: (entry: FileEntry, replaceGuideId: string) => void;
   onOpenFiles: (replaceGuideId: string) => void;
-  onOpenCatalog: (replaceGuideId: string) => void;
+  onOpenCatalog?: (replaceGuideId: string) => void;
   onOpenBrowser: (url: string, replaceGuideId: string) => void;
   onOpenChanges: (subTab: "git" | "drafts", replaceGuideId: string) => void;
   onOpenTerminal: (replaceGuideId: string) => void;
@@ -82,7 +81,6 @@ export function RightWorkbenchGuide({
   loom2Docs,
   onOpenFile,
   onOpenFiles,
-  onOpenCatalog,
   onOpenBrowser,
   onOpenChanges,
   onOpenTerminal,
@@ -214,7 +212,6 @@ export function RightWorkbenchGuide({
     }
   };
 
-  const hasLoomTile = loom2Docs.length > 0;
   const showDropdown = focused && suggestions.length > 0;
 
   return (
@@ -339,7 +336,7 @@ export function RightWorkbenchGuide({
           )}
         </div>
 
-        {/* Section Header + 2-Column Soft Rounded Tile Grid */}
+        {/* Section Header + 3-Column Soft Rounded Tile Grid */}
         <div className="rp-guide-section">
           <div className="rp-guide-section-head">
             <span className="rp-guide-section-title">{t("dr.guide.openSection")}</span>
@@ -367,18 +364,6 @@ export function RightWorkbenchGuide({
                 <FolderOpen size={16} strokeWidth={1.75} />
               </span>
               <span className="rp-guide-tile-label">{t("dr.localFiles")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="rp-guide-tile"
-              title={t("dr.guide.catalogTooltip")}
-              onClick={() => onOpenCatalog(tabId)}
-            >
-              <span className="rp-guide-tile-top">
-                <Layers size={16} strokeWidth={1.75} />
-              </span>
-              <span className="rp-guide-tile-label">{t("dr.contentCatalog")}</span>
             </button>
 
             <button
@@ -415,22 +400,6 @@ export function RightWorkbenchGuide({
               </span>
               <span className="rp-guide-tile-label">{t("dr.guide.terminal")}</span>
             </button>
-
-            {hasLoomTile && (
-              <button
-                type="button"
-                className="rp-guide-tile"
-                title={t("dr.guide.loomTooltip")}
-                onClick={() => onOpenLoom2Doc(loom2Docs[0].docId, loom2Docs[0].title, tabId)}
-              >
-                <span className="rp-guide-tile-top">
-                  <Sparkles size={16} strokeWidth={1.75} />
-                </span>
-                <span className="rp-guide-tile-label">
-                  {loom2Docs[0].docId.startsWith("doc:") ? t("dr.loomDocs") : t("dr.loomMatters")}
-                </span>
-              </button>
-            )}
           </div>
         </div>
       </div>

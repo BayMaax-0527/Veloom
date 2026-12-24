@@ -65,6 +65,7 @@ async function main() {
           ...process.env,
           VELOOM_SMOKE_TEST: "1",
           VELOOM_SMOKE_DEEP: "1",
+          VELOOM_HEADLESS: "1",
           ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
         },
       }

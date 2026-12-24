@@ -37,7 +37,7 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.perm.unsafeUrlTitle": "Blocked unsafe external link request",
   "rt.perm.unsafeUrlDetail": "Target URL is not allowed: {url}",
   "rt.perm.unsafeUrlInvalid": "Target URL format is invalid",
-  "rt.perm.queryLoom": "Query project Loom memory",
+  "rt.perm.queryLoom": "Query project Loomi memory",
   "rt.perm.reviewDeclined": "Auto-review declined · {tool}",
   "rt.perm.reviewFailed": "The current model could not review this tool call. It did not run.",
   "rt.perm.readWeb": "Fetch web page",
@@ -104,9 +104,9 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.search.noNativeProtocol": "No native search protocol",
   "rt.search.unavailable": "Unavailable",
   "rt.search.geminiRetentionNotice":
-    "Per Gemini Terms of Service: search sources and suggestions are shown in this session only and are not saved to persistent indexes, Loom, backups, or automatic exports.",
+    "Per Gemini Terms of Service: search sources and suggestions are shown in this session only and are not saved to persistent indexes, Loomi, backups, or automatic exports.",
   "rt.search.defaultRetentionNotice":
-    "Per provider Terms of Service, grounding citations are shown only for the current session and are not saved to local storage, Loom, or backups.",
+    "Per provider Terms of Service, grounding citations are shown only for the current session and are not saved to local storage, Loomi, or backups.",
   "rt.search.fallbackNote":
     'Native search parameters unsupported ({reason}); fell back to "{label}" and retried once.',
   "rt.search.incompatError":
@@ -123,7 +123,7 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.dialog.exportMdTitle": "Export Conversation as Markdown",
   "rt.dialog.exportWordTitle": "Export Conversation as Word (.docx)",
   "rt.dialog.wordFilterName": "Word Document",
-  "rt.dialog.exportBackupTitle": "Export Sanitized Config & Loom Backup (.zip)",
+  "rt.dialog.exportBackupTitle": "Export Sanitized Config & Loomi Backup (.zip)",
   "rt.dialog.backupFilterName": "Veloom Sanitized Backup",
   "rt.dialog.restoreBackupTitle": "Select Veloom Sanitized Backup (.zip)",
   "rt.dialog.restoreBackupFilterName": "Veloom Backup Archive",
@@ -151,7 +151,7 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.dialog.crashRendererMsg":
     "The renderer process exited unexpectedly multiple times. Reload the interface?",
   "rt.dialog.crashRendererDetail":
-    "Reason: {reason} (exit code {code}). Your chats and Loom data are stored locally and remain safe.",
+    "Reason: {reason} (exit code {code}). Your chats and Loomi data are stored locally and remain safe.",
   "rt.dialog.crashReload": "Reload Interface",
   "rt.dialog.crashQuit": "Quit App",
   "rt.notif.chatDoneTitle": "Veloom Reply Ready",

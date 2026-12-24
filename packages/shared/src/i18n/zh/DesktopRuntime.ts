@@ -36,7 +36,7 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.perm.unsafeUrlTitle": "已拦截不安全的外部链接请求",
   "rt.perm.unsafeUrlDetail": "目标地址不在允许范围：{url}",
   "rt.perm.unsafeUrlInvalid": "目标地址格式无效",
-  "rt.perm.queryLoom": "查询本项目的脉络",
+  "rt.perm.queryLoom": "查询本项目的 Loomi 记忆",
   "rt.perm.reviewDeclined": "自动审查未通过 · {tool}",
   "rt.perm.reviewFailed": "当前模型未能完成权限审查，本次工具未执行。",
   "rt.perm.readWeb": "读取网页内容",
@@ -102,9 +102,9 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.search.noNativeProtocol": "无原生搜索协议",
   "rt.search.unavailable": "不可用",
   "rt.search.geminiRetentionNotice":
-    "遵循 Gemini 服务条款：本次检索来源与搜索建议仅限当前会话展示，不会写入持久索引、脉络、备份或自动导出。",
+    "遵循 Gemini 服务条款：本次检索来源与搜索建议仅限当前会话展示，不会写入持久索引、Loomi、备份或自动导出。",
   "rt.search.defaultRetentionNotice":
-    "该厂商检索依据仅限当前会话即时展示，遵循服务条款未写入本地持久记录、脉络或备份。",
+    "该厂商检索依据仅限当前会话即时展示，遵循服务条款未写入本地持久记录、Loomi 或备份。",
   "rt.search.fallbackNote": "原生搜索参数不兼容（{reason}），已受控降级至「{label}」并重试一次。",
   "rt.search.incompatError":
     "未能联网核实：所选模型接口不兼容原生搜索参数（{reason}）。请切换已配置的宿主搜索/搜索 MCP，或关闭本轮搜索后重试。",
@@ -120,7 +120,7 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.dialog.exportMdTitle": "导出对话为 Markdown",
   "rt.dialog.exportWordTitle": "导出对话为 Word (.docx)",
   "rt.dialog.wordFilterName": "Word 文档",
-  "rt.dialog.exportBackupTitle": "导出脱敏配置与脉络备份 (.zip)",
+  "rt.dialog.exportBackupTitle": "导出脱敏配置与 Loomi 备份 (.zip)",
   "rt.dialog.backupFilterName": "Veloom 脱敏备份包",
   "rt.dialog.restoreBackupTitle": "选择 Veloom 脱敏备份包 (.zip)",
   "rt.dialog.restoreBackupFilterName": "Veloom 备份包",
@@ -144,7 +144,7 @@ export const ZH_DESKTOP_RUNTIME = {
   "rt.dialog.crashRendererTitle": "Veloom 界面发生异常",
   "rt.dialog.crashRendererMsg": "界面渲染进程多次异常退出，是否尝试重新加载？",
   "rt.dialog.crashRendererDetail":
-    "原因：{reason}（退出码 {code}）。你的对话与脉络数据均保存在本地，不会丢失。",
+    "原因：{reason}（退出码 {code}）。你的对话与 Loomi 数据均保存在本地，不会丢失。",
   "rt.dialog.crashReload": "重新加载界面",
   "rt.dialog.crashQuit": "退出应用",
   "rt.notif.chatDoneTitle": "Veloom 对话已完成",

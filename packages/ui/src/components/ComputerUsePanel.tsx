@@ -203,7 +203,11 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                   <div key={rule.appKey} className={styles.ruleRow}>
                     <div className={styles.ruleInfo}>
                       <span className={styles.ruleName}>{rule.appName}</span>
-                      <span className={styles.ruleBadge}>
+                      <span
+                        className={`${styles.ruleBadge} ${
+                          rule.decision === "always_allow" ? styles.ruleBadgeAllow : styles.ruleBadgeDeny
+                        }`}
+                      >
                         {rule.decision === "always_allow"
                           ? t("sp.cua.decisionAllow")
                           : t("sp.cua.decisionDeny")}
@@ -211,7 +215,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                     </div>
                     <button
                       type="button"
-                      className={styles.ghostBtn}
+                      className="vl-modal-text-btn is-danger"
                       disabled={busy}
                       onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                     >
@@ -422,13 +426,17 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
               <div key={rule.appKey} className={styles.ruleRow}>
                 <div className={styles.ruleInfo}>
                   <span className={styles.ruleName}>{rule.appName}</span>
-                  <span className={styles.ruleBadge}>
+                  <span
+                    className={`${styles.ruleBadge} ${
+                      rule.decision === "always_allow" ? styles.ruleBadgeAllow : styles.ruleBadgeDeny
+                    }`}
+                  >
                     {rule.decision === "always_allow" ? t("sp.cua.decisionAllow") : t("sp.cua.decisionDeny")}
                   </span>
                 </div>
                 <button
                   type="button"
-                  className={styles.ghostBtn}
+                  className="vl-modal-text-btn is-danger"
                   disabled={busy}
                   onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                 >

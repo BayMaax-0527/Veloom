@@ -6,7 +6,7 @@ import { check, hash } from "../core/Contracts.js";
 import { refreshUnread } from "./LoomWork.js";
 import { normalizeRetirements, resolveVersion, type VersionEvidence } from "./LoomOriginalVersions.js";
 import { liteSchema } from "./LoomLiteSchema.js";
-import { citedSources, isVisible, type LiteCitation } from "./LoomSearch.js";
+import { citedSources, isVisible, prepareShortFts, type LiteCitation } from "./LoomSearch.js";
 import { initTurnCardSearchIndex } from "./LoomTurnSearchIndex.js";
 import {
   backupLite,
@@ -186,6 +186,7 @@ export class LoomLiteDb {
         );
         initTurnCardSearchIndex(this.db, hadTurnsFts);
       });
+      prepareShortFts(this.db);
     } catch (err) {
       this.db.close();
       throw err;

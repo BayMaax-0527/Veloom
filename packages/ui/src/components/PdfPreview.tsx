@@ -326,6 +326,7 @@ export function PdfPreview({
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
+        canvas.dataset.renderedPage = "";
         canvas.width = Math.floor(renderViewport.width);
         canvas.height = Math.floor(renderViewport.height);
         canvas.style.width = `${Math.floor(cssViewport.width)}px`;
@@ -334,6 +335,7 @@ export function PdfPreview({
         const task = page.render({ canvasContext: ctx, viewport: renderViewport, canvas });
         renderTaskRef.current = task;
         await task.promise;
+        if (!cancelled && renderTaskRef.current === task) canvas.dataset.renderedPage = String(pageNumber);
         if (renderTaskRef.current === task) renderTaskRef.current = null;
       } catch (err) {
         if (!cancelled && !(err instanceof Error && err.name === "RenderingCancelledException")) {

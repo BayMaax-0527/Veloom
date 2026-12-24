@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,8 +14,10 @@ const host = `
   app.setPath("userData", join(__dirname,"profile"));
   app.dock?.hide();
   (async () => {
+    if (process.platform === "darwin" && process.env.VELOOM_VISUAL_DISPLAY !== "1") app.setActivationPolicy("prohibited");
     await app.whenReady();
-    const win = new BrowserWindow({ width: 980, height: 710, frame: false, show: false,
+    // The isolated display can map this window so frame-based interactions run in the foreground.
+    const win = new BrowserWindow({ width: 980, height: 710, frame: false, show: process.env.VELOOM_VISUAL_DISPLAY === "1",
       webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     const errors = [];
     win.webContents.on("console-message", (event, level, message) => {
@@ -52,6 +54,16 @@ export async function exerciseDesktop<T>(
       bundle: true,
       platform: "browser",
       alias,
+      plugins: [
+        {
+          name: "vite-assets",
+          setup(b) {
+            b.onLoad({ filter: /\.mjs$/ }, async ({ suffix, path }) =>
+              suffix === "?url" ? { contents: await readFile(path), loader: "file" } : undefined
+            );
+          },
+        },
+      ],
       format: "iife",
       outfile: join(root, "Render.js"),
       define: { "process.env.NODE_ENV": '"production"' },

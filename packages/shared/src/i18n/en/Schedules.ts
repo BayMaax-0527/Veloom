@@ -74,7 +74,7 @@ export const EN_SCHEDULES = {
   "sk.triggerManual": "Manual run",
   "sk.retiredHistoryNote": "{reason}. Historical record shown below.",
   "sk.executing": "Running…",
-  "sk.openLoomOverview": "Open Loom Overview",
+  "sk.openLoomOverview": "Open Loomi",
   "sk.saveToSpaceDoc": "Save to Space",
   "sk.saveToLoomi": "Save to Loomi",
   "sk.backupSummaryOnlyNotice":

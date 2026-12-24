@@ -148,7 +148,6 @@ export function RightWorkbenchTabBody({
                 active={activeTabId === tab.id}
                 pendingDraftsCount={pendingDrafts.length}
                 onOpenFiles={() => onOpenFiles()}
-                onOpenCatalog={() => onOpenCatalog()}
                 onOpenChanges={() => onOpenChanges(pendingDrafts.length > 0 ? "drafts" : "git")}
                 onOpenTerminal={() => onOpenTerminal()}
                 onOpenGlobalSearch={onOpenGlobalSearch ? () => onOpenGlobalSearch() : undefined}
@@ -165,7 +164,6 @@ export function RightWorkbenchTabBody({
               loom2Docs={loom2Docs}
               onOpenFile={(entry) => onOpenFile(entry, undefined, true)}
               onOpenFiles={onOpenFiles}
-              onOpenCatalog={onOpenCatalog}
               onOpenBrowser={onOpenBrowser}
               onOpenChanges={onOpenChanges}
               onOpenTerminal={onOpenTerminal}

@@ -73,7 +73,7 @@ export const ZH_SCHEDULES = {
   "sk.triggerManual": "手动运行",
   "sk.retiredHistoryNote": "{reason}。以下为历史记录。",
   "sk.executing": "正在执行…",
-  "sk.openLoomOverview": "打开脉络总览",
+  "sk.openLoomOverview": "打开 Loomi",
   "sk.saveToSpaceDoc": "存为空间文档",
   "sk.saveToLoomi": "存入 Loomi 记录",
   "sk.backupSummaryOnlyNotice": "本机暂无详细运行日志（最近运行摘要来自备份恢复：{summary}）。",

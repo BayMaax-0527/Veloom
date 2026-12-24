@@ -1,3 +1,4 @@
+import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import {
@@ -433,16 +434,23 @@ async function executeReservedChatTurn(
 
   if (profile) {
     let disposeToolset: (() => Promise<void>) | null = null;
-    let tokensReported = false;
-    let accInputTokens = 0;
-    let accOutputTokens = 0;
-    let accThoughtTokens = 0;
-    let accCachedTokens = 0;
-    let accTotalTokens = 0;
-    let maxContextUsed = 0;
-    let maxContextSize = 0;
-    let accCostAmount = 0;
-    let accCostCurrency: string | null = null;
+    const meter = new DirectUsageCounter();
+    let usageRecorded = false;
+    const recordDirectUsage = () => {
+      if (usageRecorded) return;
+      usageRecorded = true;
+      recordDirectTurnUsage(rt, {
+        sessionId,
+        projectId: project.id,
+        providerId: sess.providerId,
+        modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+        startedAt: turnStartedAt,
+        totals: {
+          ...meter.totals,
+          searchCount: totalTurnSearchCount(),
+        },
+      });
+    };
 
     try {
       const turnWrittenFiles: string[] = [];
@@ -547,23 +555,9 @@ async function executeReservedChatTurn(
         },
         onUsage: (usage: Parameters<NonNullable<typeof baseCallbacks.onUsage>>[0]) => {
           baseCallbacks.onUsage?.(usage);
-          tokensReported = true;
-          if (usage.inputTokens) accInputTokens += usage.inputTokens;
-          if (usage.outputTokens) accOutputTokens += usage.outputTokens;
-          if (usage.thoughtTokens) accThoughtTokens += usage.thoughtTokens;
-          if (usage.cachedTokens) accCachedTokens += usage.cachedTokens;
+          meter.add(usage);
           accNativeSearchCount += Math.max(usage.searchCount ?? 0, roundNativeGroundingCount);
           roundNativeGroundingCount = 0;
-          if (usage.totalTokens) accTotalTokens += usage.totalTokens;
-          else if (usage.used) accTotalTokens += usage.used;
-          if (usage.used > maxContextUsed) {
-            maxContextUsed = usage.used;
-            maxContextSize = usage.size;
-          }
-          if (usage.cost?.amount) {
-            accCostAmount += usage.cost.amount;
-            accCostCurrency = usage.cost.currency || accCostCurrency;
-          }
         },
       };
 
@@ -659,28 +653,6 @@ async function executeReservedChatTurn(
         result = await executeDirectTurn(reducedHistory);
       }
 
-      const recordDirectUsage = () =>
-        recordDirectTurnUsage(rt, {
-          sessionId,
-          projectId: project.id,
-          providerId: sess.providerId,
-          modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
-          startedAt: turnStartedAt,
-          totals: {
-            tokensReported,
-            inputTokens: accInputTokens,
-            outputTokens: accOutputTokens,
-            thoughtTokens: accThoughtTokens,
-            cachedTokens: accCachedTokens,
-            totalTokens: accTotalTokens,
-            maxContextUsed,
-            maxContextSize,
-            costAmount: accCostAmount,
-            costCurrency: accCostCurrency,
-            searchCount: totalTurnSearchCount(),
-          },
-        });
-
       if (!brief) await syncNewDraftsFromDisk(rt);
       const persistedBlocks = sanitizeBlocksForPersistence(blocks);
       const summary = extractLegacySummaryFromBlocks(persistedBlocks);
@@ -742,8 +714,8 @@ async function executeReservedChatTurn(
       const shouldAutoCompact = Boolean(
         !brief &&
           rt.cachedPreferences.agent?.autoCompactEnabled &&
-          maxContextSize > 0 &&
-          (maxContextUsed / maxContextSize) * 100 >=
+          meter.totals.maxContextSize > 0 &&
+          (meter.totals.maxContextUsed / meter.totals.maxContextSize) * 100 >=
             (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
       );
       if (!brief)
@@ -752,26 +724,7 @@ async function executeReservedChatTurn(
         );
       return { ok: true, outcome: "completed", shouldAutoCompact };
     } catch (error) {
-      recordDirectTurnUsage(rt, {
-        sessionId,
-        projectId: project.id,
-        providerId: sess.providerId,
-        modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
-        startedAt: turnStartedAt,
-        totals: {
-          tokensReported,
-          inputTokens: accInputTokens,
-          outputTokens: accOutputTokens,
-          thoughtTokens: accThoughtTokens,
-          cachedTokens: accCachedTokens,
-          totalTokens: accTotalTokens,
-          maxContextUsed,
-          maxContextSize,
-          costAmount: accCostAmount,
-          costCurrency: accCostCurrency,
-          searchCount: totalTurnSearchCount(),
-        },
-      });
+      recordDirectUsage();
       if (!retry && signal.aborted) {
         saveCancelledAssistant({
           rt,

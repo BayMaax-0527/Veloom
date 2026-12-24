@@ -216,13 +216,31 @@
   }
 
   .ruleBadge {
-    font-size: var(--vl-text-xs);
-    color: var(--vl-ink-2);
-    background: var(--vl-bg);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
     border-radius: var(--vl-radius-pill);
     corner-shape: round;
-    padding: 2px 8px;
+    border: var(--vl-border-width) solid transparent;
+    background: var(--vl-hover);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: default;
+    user-select: none;
+  }
+
+  .ruleBadgeAllow {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
+  }
+
+  .ruleBadgeDeny {
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger);
   }
 
   .ghostBtn,
@@ -230,34 +248,65 @@
   .dangerBtn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
     height: var(--vl-control-sm);
-    padding: 0 10px;
+    padding: 0 12px;
     border-radius: var(--vl-radius-pill);
     corner-shape: round;
     font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-medium);
     cursor: pointer;
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-bg);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-modal-control);
     color: var(--vl-ink);
-    transition: background-color var(--vl-duration-fast) ease;
+    box-shadow: var(--vl-capsule-shadow);
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease,
+      box-shadow var(--vl-duration-fast) ease,
+      opacity var(--vl-duration-fast) ease;
   }
 
   .ghostBtn:hover:not(:disabled) {
-    background: var(--vl-hover);
+    border-color: var(--vl-border-l3);
+    box-shadow: var(--vl-capsule-shadow-hover);
+  }
+
+  .ghostBtn:focus-visible,
+  .primaryBtn:focus-visible,
+  .dangerBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .ghostBtn:disabled,
+  .primaryBtn:disabled,
+  .dangerBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .primaryBtn {
-    border-color: var(--vl-accent);
-    background: var(--vl-accent);
-    color: var(--vl-on-accent);
+    border-color: transparent;
+    background: var(--vl-primary-bg);
+    color: var(--vl-primary-fg);
+    box-shadow: var(--vl-capsule-primary-shadow);
+  }
+
+  .primaryBtn:hover:not(:disabled) {
+    opacity: 0.92;
   }
 
   .dangerBtn {
-    border-color: var(--vl-danger);
+    border-color: transparent;
     background: var(--vl-danger);
     color: var(--vl-on-danger);
+    box-shadow: var(--vl-capsule-shadow);
+  }
+
+  .dangerBtn:hover:not(:disabled) {
+    opacity: 0.9;
   }
 
   .empty {

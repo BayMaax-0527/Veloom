@@ -123,8 +123,8 @@ export const EN_LOOMI_TODO = {
   "lt.sources.pluginsEmpty": "No read-only CLI or MCP connectors available.",
 
   // CoreSettingsModels
-  "lt.models.prefixScreen": "Loom screening",
-  "lt.models.prefixOrganize": "Background Loom organizing",
+  "lt.models.prefixScreen": "Loomi screening",
+  "lt.models.prefixOrganize": "Background Loomi organizing",
   "lt.models.followOrganize": "Follow organizing model",
   "lt.models.followDefaultChat": "Follow default chat model",
   "lt.models.thoughtLevelValue": "Reasoning effort: {level}",
@@ -292,7 +292,7 @@ export const EN_LOOMI_TODO = {
   "lt.coverage.resettingLimit": "Removing limit…",
   "lt.coverage.allowReread": "Allow re-reading files from before clear",
   "lt.coverage.zeroWorkspaceHint":
-    "No modified readable files found in the past 30 days (older files are excluded by default; enable Word/Excel/PPT/PDF in Loom source settings if needed).",
+    "No modified readable files found in the past 30 days (older files are excluded by default; enable Word/Excel/PPT/PDF in Loomi source settings if needed).",
   "lt.coverage.hasNextPage": "More pages available; will continue on next refresh",
   "lt.coverage.retryGapsOrUnwritten": "Retry incomplete or unwritten sources",
   "lt.coverage.retryUnwritten": "Retry unwritten sources",

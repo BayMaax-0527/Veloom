@@ -447,6 +447,7 @@ export class AcpGatewaySession {
   ) => Promise<acp.CreateElicitationResponse>;
   private readonly onElicitationComplete?: (params: acp.CompleteElicitationNotification) => void;
   public cancelTimedOut = false;
+  private cancelSent = false;
   private readonly onStderr: (chunk: string) => void;
 
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -719,6 +720,7 @@ export class AcpGatewaySession {
       throw new Error("ACP session not created");
     }
     this.cancelTimedOut = false;
+    this.cancelSent = false;
     if (turnSignal?.aborted) {
       throw turnSignal.reason instanceof Error ? turnSignal.reason : new Error("已手动停止生成");
     }
@@ -756,7 +758,9 @@ export class AcpGatewaySession {
   }
 
   async cancel(): Promise<void> {
-    if (!this.connection || !this.sessionId) return;
+    if (!this.connection || !this.sessionId || this.cancelSent) return;
+    // The AbortSignal and the explicit UI control can arrive in the same tick.
+    this.cancelSent = true;
     await this.connection.agent.notify(acp.methods.agent.session.cancel, {
       sessionId: this.sessionId,
     });
