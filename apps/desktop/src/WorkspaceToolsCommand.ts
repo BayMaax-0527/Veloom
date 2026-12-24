@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
-import { promisify } from "node:util";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
@@ -11,11 +10,13 @@ import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
+import type { WorkspaceJobBinding } from "./JobTools.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
 import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
 
-const execFileAsync = promisify(execFile);
+const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
 
 export interface WorkspaceOfficeGenContext {
   name: "veloom_generate_docx" | "veloom_generate_xlsx" | "veloom_generate_pptx";
@@ -140,6 +141,7 @@ export interface WorkspaceRunCommandContext {
   cliPlugins?: PluginManifest[];
   permissionPolicy?: PermissionPolicy;
   runtimeEnv?: RuntimeEnvConfig;
+  jobs?: WorkspaceJobBinding;
   signal?: AbortSignal;
   connectorSignal?: AbortSignal;
   resolveProjectTarget: (rawPath: string, allowMissing?: boolean) => Promise<string>;
@@ -229,22 +231,188 @@ export async function executeWorkspaceRunCommand(
     signal?.throwIfAborted();
     connectorSignal?.throwIfAborted();
     await resolveProjectPath(projectRoot, runCwd);
-    const { stdout, stderr } = await execFileAsync(shellBin, shellArgs, {
-      cwd: runCwd,
-      timeout: 30_000,
-      signal,
-      maxBuffer: 512 * 1024,
-      env,
+
+    const runInBackground = Boolean(args.background);
+    if (runInBackground && ctx.jobs) {
+      const summary = ctx.jobs.registry.launchShellJob({
+        sessionId: ctx.jobs.sessionId,
+        label: command.slice(0, 80),
+        command,
+        cwd: runCwd,
+        shellBin,
+        shellArgs,
+        env,
+      });
+      return {
+        outputText: JSON.stringify(
+          {
+            ok: true,
+            background: true,
+            jobId: summary.id,
+            status: summary.status,
+            pid: summary.pid,
+            message: `Started background job ${summary.id}. Use veloom_job_output({ jobId: "${summary.id}" }) to read output or veloom_job_kill to stop it.`,
+          },
+          null,
+          2
+        ),
+      };
+    }
+
+    const timeoutMs =
+      Math.min(
+        300,
+        Math.max(
+          1,
+          typeof args.timeoutSec === "number" && Number.isFinite(args.timeoutSec) ? args.timeoutSec : 30
+        )
+      ) * 1000;
+    const autoDetach = Boolean(ctx.jobs) && args.autoDetachOnTimeout !== false;
+
+    const result = await new Promise<ApiToolExecResult>((resolveRun, rejectRun) => {
+      const child = spawn(shellBin, shellArgs, {
+        cwd: runCwd,
+        env,
+        detached: process.platform !== "win32",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+
+      const stdoutParts: Buffer[] = [];
+      const stderrParts: Buffer[] = [];
+      let stdoutLen = 0;
+      let stderrLen = 0;
+      let settled = false;
+
+      const onStdout = (chunk: Buffer) => {
+        if (stdoutLen >= FOREGROUND_MAX_BUFFER_BYTES) return;
+        const slice =
+          stdoutLen + chunk.length > FOREGROUND_MAX_BUFFER_BYTES
+            ? chunk.subarray(0, FOREGROUND_MAX_BUFFER_BYTES - stdoutLen)
+            : chunk;
+        stdoutParts.push(slice);
+        stdoutLen += slice.length;
+      };
+      const onStderr = (chunk: Buffer) => {
+        if (stderrLen >= FOREGROUND_MAX_BUFFER_BYTES) return;
+        const slice =
+          stderrLen + chunk.length > FOREGROUND_MAX_BUFFER_BYTES
+            ? chunk.subarray(0, FOREGROUND_MAX_BUFFER_BYTES - stderrLen)
+            : chunk;
+        stderrParts.push(slice);
+        stderrLen += slice.length;
+      };
+
+      child.stdout?.on("data", onStdout);
+      child.stderr?.on("data", onStderr);
+
+      const cleanupListeners = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanupListeners();
+        killProcessTree(child);
+        rejectRun(signal?.reason instanceof Error ? signal.reason : new Error("已手动停止生成"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanupListeners();
+        const initialStdout = Buffer.concat(stdoutParts).toString("utf8");
+        const initialStderr = Buffer.concat(stderrParts).toString("utf8");
+
+        if (autoDetach && ctx.jobs) {
+          child.stdout?.off("data", onStdout);
+          child.stderr?.off("data", onStderr);
+          const detachedJob = ctx.jobs.registry.attachProcessJob({
+            sessionId: ctx.jobs.sessionId,
+            label: command.slice(0, 80),
+            command,
+            cwd: runCwd,
+            child,
+            initialStdout,
+            initialStderr,
+          });
+          const partial = [
+            initialStdout.trim(),
+            initialStderr.trim() ? `[stderr]\n${initialStderr.trim()}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+            .slice(-4000);
+          resolveRun({
+            outputText: JSON.stringify(
+              {
+                ok: true,
+                detached: true,
+                jobId: detachedJob.id,
+                status: detachedJob.status,
+                pid: detachedJob.pid,
+                message: `Command exceeded ${Math.round(timeoutMs / 1000)}s foreground timeout and was automatically moved to background job ${detachedJob.id}. Use veloom_job_output or veloom_job_kill to inspect or stop it.`,
+                ...(partial ? { partialOutput: partial } : {}),
+              },
+              null,
+              2
+            ),
+          });
+          return;
+        }
+
+        killProcessTree(child);
+        const combined = [
+          `命令执行超时（超过 ${Math.round(timeoutMs / 1000)}s 已中止）`,
+          initialStdout.trim() ? `[stdout]\n${initialStdout.trim()}` : "",
+          initialStderr.trim() ? `[stderr]\n${initialStderr.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        resolveRun({ outputText: combined.slice(0, 16_000), isError: true });
+      }, timeoutMs);
+      timer.unref?.();
+
+      child.once("error", (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupListeners();
+        resolveRun({ outputText: `命令执行失败：${err.message}`, isError: true });
+      });
+
+      child.once("close", (code, sig) => {
+        if (settled) return;
+        settled = true;
+        cleanupListeners();
+        const stdout = Buffer.concat(stdoutParts).toString("utf8");
+        const stderr = Buffer.concat(stderrParts).toString("utf8");
+        if (code === 0) {
+          const merged = [stdout.trim(), stderr.trim() ? `[stderr]\n${stderr.trim()}` : ""]
+            .filter(Boolean)
+            .join("\n\n");
+          const clipped =
+            merged.length > 20_000
+              ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
+              : merged;
+          resolveRun({ outputText: clipped || "（命令执行成功，无输出）" });
+          return;
+        }
+        const combined = [
+          `命令执行退出码：${code ?? sig ?? "error"}`,
+          stdout.trim() ? `[stdout]\n${stdout.trim()}` : "",
+          stderr.trim() ? `[stderr]\n${stderr.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        resolveRun({ outputText: combined.slice(0, 16_000), isError: true });
+      });
     });
-    const merged = [stdout?.trim(), stderr?.trim() ? `[stderr]\n${stderr.trim()}` : ""]
-      .filter(Boolean)
-      .join("\n\n");
-    const clipped =
-      merged.length > 20_000
-        ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
-        : merged;
-    return { outputText: clipped || "（命令执行成功，无输出）" };
+    return result;
   } catch (err) {
+    if (signal?.aborted) throw err;
     const e = err as { stdout?: string; stderr?: string; message?: string; code?: number };
     const combined = [
       `命令执行退出码：${e.code ?? "error"}`,

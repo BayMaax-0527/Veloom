@@ -11,6 +11,7 @@ import {
   safeJsonParse,
   truncatePreview,
   usesGpt6Responses,
+  type ApiToolDefinition,
   type ApiToolExecResult,
   type RunApiTurnOptions,
 } from "./ApiClientStream.js";
@@ -183,10 +184,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   const history: Array<() => Wire[]> = [];
   const features = { streamUsage: true };
   let native = findModelSpec(model)?.supportsTools !== false;
-  let activeTools = options.tools;
+  let activeTools = options.getTools ? options.getTools() : options.tools;
   let activeExecuteTool = options.executeTool;
   let activeNativeSearch = options.nativeSearch;
   let nativeSearchFallbackAttempted = false;
+  let fallbackToolsOverride: ApiToolDefinition[] | undefined;
   const definition = activeTools?.find((tool) => tool.name === reader);
   // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
   // material selections share an explicit user budget, never an implicit file endpoint.
@@ -235,6 +237,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     if (signal?.aborted) {
       options.inbox?.returnClaims();
       return { stopReason: "cancelled" };
+    }
+    if (options.getTools) {
+      activeTools = options.getTools();
+    } else if (fallbackToolsOverride) {
+      activeTools = fallbackToolsOverride;
     }
     // Pick up any pre-queued next-step items before opening step 0 (or after a retry).
     if (round === 0 && options.inbox?.hasNextStep) {
@@ -346,6 +353,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         if (activeNativeSearch.allowFallback && activeNativeSearch.onCapabilityFallback) {
           const rebuilt = await activeNativeSearch.onCapabilityFallback(reason);
           if (rebuilt) {
+            fallbackToolsOverride = rebuilt.tools;
             activeTools = rebuilt.tools;
             activeExecuteTool = rebuilt.executeTool;
             const fallbackNote = t("rt.search.fallbackNote", { reason, label: rebuilt.fallbackLabel });

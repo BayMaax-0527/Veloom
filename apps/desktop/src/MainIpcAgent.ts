@@ -4,6 +4,7 @@ import type {
   UserQuestionSubmitInput,
 } from "@veloom/shared/Types.js";
 import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -26,6 +27,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
       };
     }
     const inbox = getOrCreateTurnInbox(rt, sessionId);
+    rt.jobRegistry?.resetWakeCounter(sessionId);
     const item = inbox.steer(trimmed, "user");
     return { ok: true, item, snapshot: inbox.snapshot() };
   });
@@ -43,6 +45,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
       };
     }
     const inbox = getOrCreateTurnInbox(rt, sessionId);
+    rt.jobRegistry?.resetWakeCounter(sessionId);
     const item = inbox.followup(trimmed, "user");
     return { ok: true, item, snapshot: inbox.snapshot() };
   });
@@ -140,4 +143,6 @@ export function registerAgentIpc(rt: MainRuntime): void {
       return rt.sessionWorkflows.resolveActionCard(sessionId, cardId, resolution);
     }
   );
+
+  registerAgentPowerIpc(rt);
 }

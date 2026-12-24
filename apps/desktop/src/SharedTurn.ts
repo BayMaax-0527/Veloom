@@ -46,6 +46,7 @@ import {
   buildPlanModeSystemPrompt,
   buildWorkflowToolsPrompt,
 } from "./AgentWorkflowTools.js";
+import { buildBackgroundJobsPrompt } from "./JobTools.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import { promptNative } from "./NativeMaterials.js";
 import { relative } from "node:path";
@@ -151,6 +152,11 @@ export async function openDirectWorkspace({
       !project.id.startsWith("loomi:") && !managed && rt.sessionWorkflows
         ? { sessionId, manager: rt.sessionWorkflows }
         : undefined,
+    jobs:
+      !project.id.startsWith("loomi:") && !managed && rt.jobRegistry
+        ? { sessionId, registry: rt.jobRegistry }
+        : undefined,
+    mcpLoadedTools: rt.mcpLoadedTools,
     review:
       access?.preset === "assist" && modelId
         ? createTaskReviewer({
@@ -233,6 +239,12 @@ export async function openDirectWorkspace({
     const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
     if (planPrompt) systemParts.push(planPrompt);
   }
+  if (!project.id.startsWith("loomi:") && !managed && rt.jobRegistry) {
+    systemParts.push(buildBackgroundJobsPrompt());
+  }
+  if (toolset.mcpCatalogPrompt) {
+    systemParts.push(toolset.mcpCatalogPrompt);
+  }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
@@ -263,6 +275,7 @@ export function executeDirect(
     systemPrompt: string;
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
+    getTools?: () => ApiToolDefinition[];
     executeTool?: (
       name: string,
       args: Record<string, unknown>,

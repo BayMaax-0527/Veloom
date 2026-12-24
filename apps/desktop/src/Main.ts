@@ -463,6 +463,8 @@ async function shutDown(): Promise<void> {
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();
+    rt.jobRegistry?.disposeAll();
+    rt.sidechatService?.disposeAll();
     stopActiveFileWatcher(rt);
     if (rt.tray && !rt.tray.isDestroyed()) {
       rt.tray.destroy();

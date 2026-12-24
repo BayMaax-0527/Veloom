@@ -1,0 +1,357 @@
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ApiToolDefinition } from "@veloom/acp-gateway";
+import {
+  loadBoundedOfficeZip,
+  readBoundedZipText,
+  type ZipByteTracker,
+} from "@veloom/shared/SafeOfficeZip.js";
+import { isProtectedSensitiveFile } from "./SecurityRules.js";
+
+export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
+export const DOCUMENT_CONVERT_TOOL_NAME = "veloom_document_convert";
+export const DOCUMENT_RECALCULATE_TOOL_NAME = "veloom_document_recalculate";
+
+export const OFFICE_DOCUMENT_TOOL_NAMES = new Set([
+  DOCUMENT_RENDER_TOOL_NAME,
+  DOCUMENT_CONVERT_TOOL_NAME,
+  DOCUMENT_RECALCULATE_TOOL_NAME,
+]);
+
+export const RENDERABLE_EXTS = new Set([
+  ".pdf",
+  ".docx",
+  ".doc",
+  ".xlsx",
+  ".xls",
+  ".pptx",
+  ".ppt",
+  ".odt",
+  ".ods",
+  ".odp",
+  ".rtf",
+]);
+
+export const RECALCULABLE_EXTS = new Set([".xlsx", ".xls", ".ods"]);
+
+export const ALLOWED_CONVERT_FORMATS = new Set([
+  "pdf",
+  "docx",
+  "xlsx",
+  "pptx",
+  "html",
+  "txt",
+  "odt",
+  "ods",
+  "odp",
+  "csv",
+]);
+
+const MAX_RENDER_PAGES = 8;
+const DEFAULT_RENDER_PAGES = [1, 2, 3, 4];
+const EXCEL_ERROR_TOKENS = new Set([
+  "#REF!",
+  "#DIV/0!",
+  "#VALUE!",
+  "#NAME?",
+  "#N/A",
+  "#NUM!",
+  "#NULL!",
+  "Err:",
+]);
+
+export const OFFICE_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
+  {
+    name: DOCUMENT_RENDER_TOOL_NAME,
+    kind: "read",
+    concurrencySafe: true,
+    timeoutMs: 90_000,
+    description:
+      "Render pages of any authorized PDF or Office document (.docx, .xlsx, .pptx, .odt, .ods, .odp, .pdf) inside the workspace to PNG images for visual layout inspection. Default pages 1..4 (max 8 pages per call).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Relative project path or authorized absolute file path",
+        },
+        pages: {
+          anyOf: [{ type: "array", items: { type: "number" } }, { type: "string" }],
+          description: "Optional 1-based page numbers (e.g. [1, 2, 3] or '1-4'); defaults to 1..4, max 8",
+        },
+        dpi: {
+          type: "number",
+          description: "Rasterization DPI (72..220, default 144)",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: DOCUMENT_CONVERT_TOOL_NAME,
+    kind: "edit",
+    concurrencySafe: false,
+    timeoutMs: 90_000,
+    description:
+      "Convert any authorized Office document inside the workspace to another format (pdf, docx, xlsx, pptx, html, txt, odt, ods, odp, csv) via headless LibreOffice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Source file path inside the workspace" },
+        targetFormat: {
+          type: "string",
+          enum: ["pdf", "docx", "xlsx", "pptx", "html", "txt", "odt", "ods", "odp", "csv"],
+          description: "Target output format",
+        },
+        outputPath: {
+          type: "string",
+          description: "Optional destination file path inside the workspace",
+        },
+      },
+      required: ["path", "targetFormat"],
+    },
+  },
+  {
+    name: DOCUMENT_RECALCULATE_TOOL_NAME,
+    kind: "edit",
+    concurrencySafe: false,
+    timeoutMs: 90_000,
+    description:
+      "Recalculate and refresh cached formula values (including IF, VLOOKUP, INDEX, MATCH, SUMIFS, XLOOKUP, etc.) for any .xlsx, .xls, or .ods workbook inside the workspace via headless LibreOffice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Workbook path (.xlsx, .xls, .ods) inside the workspace",
+        },
+      },
+      required: ["path"],
+    },
+  },
+];
+
+export function isOfficeDocumentTool(name: string): boolean {
+  return OFFICE_DOCUMENT_TOOL_NAMES.has(name);
+}
+
+function isEscapingRelative(relPath: string): boolean {
+  return relPath === ".." || relPath.startsWith(`..${sep}`) || isAbsolute(relPath);
+}
+
+/**
+ * Resolves and validates a document path inside `projectRoot` (or an explicitly
+ * authorized local attachment path for read-only inspection), strictly blocking
+ * `..` traversal, escaping symlinks, and protected sensitive files.
+ */
+export async function resolveAuthorizedOfficePath(params: {
+  projectRoot: string;
+  rawPath: string;
+  mode: "read" | "write";
+  allowMissing?: boolean;
+  authorizedLocalPaths?: ReadonlySet<string>;
+  protectedFilePatterns?: string[];
+}): Promise<{ path: string; relativePath: string; insideProject: boolean }> {
+  const cleaned = params.rawPath.trim();
+  if (!cleaned) throw new Error("Document path must not be empty.");
+
+  const resolvedRoot = resolve(params.projectRoot);
+  const realRoot = await realpath(resolvedRoot);
+  const candidate = isAbsolute(cleaned) ? resolve(cleaned) : resolve(realRoot, cleaned);
+
+  if (params.mode === "read" && params.authorizedLocalPaths?.size) {
+    const resolvedAuthSet = new Set<string>();
+    for (const allowed of params.authorizedLocalPaths) {
+      resolvedAuthSet.add(resolve(allowed));
+      const realAllowed = await realpath(allowed).catch(() => null);
+      if (realAllowed) resolvedAuthSet.add(realAllowed);
+    }
+    const candidateReal = await realpath(candidate).catch(() => null);
+    if (resolvedAuthSet.has(candidate) || (candidateReal && resolvedAuthSet.has(candidateReal))) {
+      const target = candidateReal ?? candidate;
+      const info = await stat(target);
+      if (!info.isFile()) throw new Error(`Target is not a regular file: ${cleaned}`);
+      const prot = isProtectedSensitiveFile(target, params.protectedFilePatterns);
+      if (prot.protected) {
+        throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
+      }
+      return { path: target, relativePath: basename(target), insideProject: false };
+    }
+  }
+
+  const relFromResolved = relative(resolvedRoot, candidate);
+  const relFromReal = relative(realRoot, candidate);
+  if (isEscapingRelative(relFromResolved) && isEscapingRelative(relFromReal)) {
+    throw new Error(`Path "${cleaned}" escapes the authorized project workspace.`);
+  }
+
+  if (params.allowMissing) {
+    let existing = false;
+    try {
+      await lstat(candidate);
+      existing = true;
+    } catch {
+      existing = false;
+    }
+    if (!existing) {
+      let ancestor = dirname(candidate);
+      while (true) {
+        try {
+          const realAncestor = await realpath(ancestor);
+          const ancestorRel = relative(realRoot, realAncestor);
+          if (ancestorRel && isEscapingRelative(ancestorRel)) {
+            throw new Error(`Path "${cleaned}" escapes the workspace via symlinked parent directory.`);
+          }
+          const finalPath = join(realAncestor, relative(ancestor, candidate));
+          const finalRel = relative(realRoot, finalPath);
+          if (!finalRel || isEscapingRelative(finalRel)) {
+            throw new Error(`Path "${cleaned}" escapes the authorized project workspace.`);
+          }
+          const normalizedRel = finalRel.split(sep).join("/");
+          const prot = isProtectedSensitiveFile(normalizedRel, params.protectedFilePatterns);
+          if (prot.protected) {
+            throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
+          }
+          return { path: finalPath, relativePath: normalizedRel, insideProject: true };
+        } catch (err) {
+          if (err instanceof Error && /escapes|protected/i.test(err.message)) throw err;
+          const parent = dirname(ancestor);
+          if (parent === ancestor) {
+            throw new Error(`Parent directory for "${cleaned}" cannot be resolved inside workspace.`);
+          }
+          ancestor = parent;
+        }
+      }
+    }
+  }
+
+  let lstatInfo: Awaited<ReturnType<typeof lstat>>;
+  try {
+    lstatInfo = await lstat(candidate);
+  } catch {
+    throw new Error(`Document not found: ${cleaned}`);
+  }
+
+  let realTarget: string;
+  try {
+    realTarget = await realpath(candidate);
+  } catch {
+    throw new Error(`Document target cannot be resolved: ${cleaned}`);
+  }
+
+  const canonicalRel = relative(realRoot, realTarget);
+  if (!canonicalRel || isEscapingRelative(canonicalRel)) {
+    throw new Error(
+      lstatInfo.isSymbolicLink()
+        ? `Symlink "${cleaned}" escapes the authorized project workspace.`
+        : `Path "${cleaned}" escapes the authorized project workspace.`
+    );
+  }
+
+  const targetStat = await stat(realTarget);
+  if (!targetStat.isFile()) {
+    throw new Error(`Target "${cleaned}" is not a regular file.`);
+  }
+
+  const normalizedRel = canonicalRel.split(sep).join("/");
+  const prot = isProtectedSensitiveFile(normalizedRel, params.protectedFilePatterns);
+  if (prot.protected) {
+    throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
+  }
+
+  return { path: realTarget, relativePath: normalizedRel, insideProject: true };
+}
+
+export function parseRequestedPages(raw: unknown): number[] {
+  const picked: number[] = [];
+  const pushPage = (n: number) => {
+    const int = Math.floor(n);
+    if (!Number.isFinite(int) || int < 1 || int > 9999) return;
+    if (!picked.includes(int) && picked.length < MAX_RENDER_PAGES) {
+      picked.push(int);
+    }
+  };
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "number") pushPage(item);
+      else if (typeof item === "string" && /^\d+$/.test(item.trim())) pushPage(Number(item.trim()));
+    }
+  } else if (typeof raw === "string" && raw.trim()) {
+    for (const part of raw.split(/[,\s]+/)) {
+      const range = /^(\d+)\s*[-–:]\s*(\d+)$/.exec(part.trim());
+      if (range) {
+        const lo = Math.max(1, Number(range[1]));
+        const hi = Math.min(9999, Number(range[2]));
+        for (let p = lo; p <= hi && picked.length < MAX_RENDER_PAGES; p += 1) {
+          pushPage(p);
+        }
+      } else if (/^\d+$/.test(part.trim())) {
+        pushPage(Number(part.trim()));
+      }
+    }
+  } else if (typeof raw === "number") {
+    pushPage(raw);
+  }
+
+  if (picked.length === 0) return [...DEFAULT_RENDER_PAGES];
+  return picked.sort((a, b) => a - b);
+}
+
+export async function detectPdfPageCount(pdfPath: string): Promise<number | null> {
+  try {
+    const buf = await readFile(pdfPath);
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 });
+    try {
+      const doc = await task.promise;
+      return doc.numPages;
+    } finally {
+      await task.destroy();
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function scanXlsxCachedFormulaErrors(
+  xlsxPath: string
+): Promise<Array<{ sheet: string; cell: string; value: string }>> {
+  if (extname(xlsxPath).toLowerCase() !== ".xlsx") return [];
+  const findings: Array<{ sheet: string; cell: string; value: string }> = [];
+  try {
+    const raw = await readFile(xlsxPath);
+    const zip = await loadBoundedOfficeZip(raw);
+    const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
+    const sheetNames = Object.keys(zip.files)
+      .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n))
+      .sort();
+    const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    for (const sheetFile of sheetNames) {
+      const entry = zip.file(sheetFile);
+      if (!entry || entry.dir) continue;
+      const xml = await readBoundedZipText(entry, tracker);
+      let match = cellRe.exec(xml);
+      while (match !== null) {
+        const attrs = match[1] ?? "";
+        const inner = match[2] ?? "";
+        const valMatch = /<v>([^<]+)<\/v>/.exec(inner);
+        const val = valMatch?.[1]?.trim() ?? "";
+        if (val && (EXCEL_ERROR_TOKENS.has(val) || val.startsWith("Err:"))) {
+          const refMatch = /\br="([A-Z]+\d+)"/.exec(attrs);
+          findings.push({
+            sheet: basename(sheetFile, ".xml"),
+            cell: refMatch?.[1] ?? "unknown",
+            value: val,
+          });
+          if (findings.length >= 25) return findings;
+        }
+        match = cellRe.exec(xml);
+      }
+      cellRe.lastIndex = 0;
+    }
+  } catch {
+    // Diagnostic scan is strictly best-effort and never blocks recalculation.
+  }
+  return findings;
+}

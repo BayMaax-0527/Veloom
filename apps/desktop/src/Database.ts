@@ -46,7 +46,12 @@ import {
   toggleScheduledTask as toggleScheduledTaskRow,
   upsertScheduledTask as upsertScheduledTaskRow,
 } from "./DatabaseScheduledTasks.js";
-import { getUsageStats as queryUsageStats, recordUsageEvent as insertUsageEvent } from "./DatabaseUsage.js";
+import {
+  getUsageStats as queryUsageStats,
+  listSessionUsageRows,
+  recordUsageEvent as insertUsageEvent,
+  type SessionUsageEventRow,
+} from "./DatabaseUsage.js";
 import { forkSessionForModelRetryRow, listChildBranchesRows } from "./DatabaseSessionBranches.js";
 import {
   clearSessionRunningStateRow,
@@ -848,6 +853,10 @@ export class VeloomDatabase {
 
   getUsageStats(range: UsageRange, projectId?: string | null): UsageStatsSummary {
     return queryUsageStats(this.db, range, projectId);
+  }
+
+  listSessionUsageEvents(sessionId: string): SessionUsageEventRow[] {
+    return listSessionUsageRows(this.db, sessionId);
   }
 
   pruneOldScheduledRuns(olderThanDays = 30): number {

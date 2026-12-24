@@ -518,6 +518,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       ) {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
+      rt.jobRegistry?.resetWakeCounter(sessionId);
       return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch, access);
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }

@@ -1,0 +1,436 @@
+import { randomUUID } from "node:crypto";
+import {
+  extractApiProfileId,
+  isApiProviderId,
+  runApiTurn,
+  type ApiChatTurnMessage,
+  type EndpointCircuitBreaker,
+} from "@veloom/acp-gateway";
+import type {
+  ApiProviderProfile,
+  MessageRecord,
+  ProviderId,
+  SessionRecord,
+  SidechatCreateInput,
+  SidechatMessage,
+  SidechatStreamEvent,
+  SidechatThread,
+} from "@veloom/shared/Types.js";
+import {
+  buildParentHistorySnapshot,
+  buildSidechatSystemPrompt,
+  deriveSidechatTitle,
+  formatAcpSidechatTranscript,
+} from "./SidechatHelpers.js";
+
+interface InternalSidechatThread {
+  id: string;
+  parentSessionId: string;
+  projectPath: string;
+  title: string;
+  quoteText?: string;
+  sourceMessageId?: string;
+  providerId?: ProviderId;
+  modelId?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  parentSnapshot: ApiChatTurnMessage[];
+  messages: SidechatMessage[];
+  activeAbort: AbortController | null;
+}
+
+export interface SidechatDirectRunnerParams {
+  profile: ApiProviderProfile;
+  modelId: string | null;
+  thoughtLevel: string | null;
+  systemPrompt: string;
+  messages: ApiChatTurnMessage[];
+  signal: AbortSignal;
+  onTextDelta: (text: string) => void;
+  onThoughtDelta: (text: string) => void;
+}
+
+export interface SidechatAcpRunnerParams {
+  providerId: ProviderId;
+  modelId?: string | null;
+  projectPath: string;
+  systemPrompt: string;
+  promptText: string;
+  signal: AbortSignal;
+  onTextDelta: (text: string) => void;
+  onThoughtDelta: (text: string) => void;
+}
+
+export interface SidechatServiceOptions {
+  getSession: (sessionId: string) => SessionRecord | null | undefined;
+  getProjectPath: (projectId: string) => string | null | undefined;
+  listMessages: (sessionId: string) => MessageRecord[];
+  listApiProfiles: () => Promise<ApiProviderProfile[]>;
+  getDefaultProviderId?: () => ProviderId | null | undefined;
+  fetchImpl?: typeof fetch;
+  breaker?: EndpointCircuitBreaker;
+  onEvent?: (event: SidechatStreamEvent) => void;
+  runDirectPrompt?: (params: SidechatDirectRunnerParams) => Promise<{ stopReason: string }>;
+  runAcpPrompt?: (params: SidechatAcpRunnerParams) => Promise<{ stopReason: string }>;
+}
+
+/**
+ * Clean-room native Sidechat backend:
+ * - Creates lightweight multi-turn forked sidechat threads bound to `parentSessionId`.
+ * - Inherits a bounded snapshot of parent completed history + optional `quoteText` / `sourceMessageId`.
+ * - Works seamlessly for both Direct API and ACP parent sessions without returning "unsupported".
+ * - Streams live text/thought deltas and supports stop, list, close, and session disposal.
+ */
+export class SidechatService {
+  private readonly threads = new Map<string, InternalSidechatThread>();
+  private readonly opts: SidechatServiceOptions;
+
+  constructor(options: SidechatServiceOptions) {
+    this.opts = options;
+  }
+
+  async createSidechat(
+    input: SidechatCreateInput
+  ): Promise<{ ok: boolean; thread?: SidechatThread; error?: string }> {
+    const parentSessionId = input.parentSessionId?.trim();
+    if (!parentSessionId) return { ok: false, error: "parentSessionId is required." };
+
+    const parentSession = this.opts.getSession(parentSessionId);
+    if (!parentSession) return { ok: false, error: `Parent session "${parentSessionId}" not found.` };
+
+    const projectPath = this.opts.getProjectPath(parentSession.projectId) ?? process.cwd();
+    const parentSnapshot = buildParentHistorySnapshot(
+      this.opts.listMessages(parentSessionId),
+      input.sourceMessageId
+    );
+    const now = Date.now();
+    const quoteText = input.quoteText?.trim() || undefined;
+    const sourceMessageId = input.sourceMessageId?.trim() || undefined;
+
+    const thread: InternalSidechatThread = {
+      id: `side_${randomUUID().slice(0, 12)}`,
+      parentSessionId,
+      projectPath,
+      title: deriveSidechatTitle(input),
+      ...(quoteText ? { quoteText } : {}),
+      ...(sourceMessageId ? { sourceMessageId } : {}),
+      providerId: parentSession.providerId,
+      modelId: parentSession.modelId,
+      createdAt: now,
+      updatedAt: now,
+      parentSnapshot,
+      messages: [],
+      activeAbort: null,
+    };
+
+    this.threads.set(thread.id, thread);
+    const snapshot = this.toPublicThread(thread);
+    this.emit({ type: "thread_created", thread: snapshot });
+
+    if (input.initialPrompt?.trim()) {
+      return await this.sendMessage(thread.id, input.initialPrompt.trim());
+    }
+    return { ok: true, thread: snapshot };
+  }
+
+  async sendMessage(
+    sidechatId: string,
+    rawText: string
+  ): Promise<{ ok: boolean; thread?: SidechatThread; error?: string }> {
+    const thread = this.threads.get(sidechatId);
+    if (!thread) return { ok: false, error: `Sidechat thread "${sidechatId}" not found.` };
+
+    const text = rawText.trim();
+    if (!text) {
+      return { ok: false, thread: this.toPublicThread(thread), error: "Sidechat message cannot be empty." };
+    }
+    if (thread.activeAbort) {
+      return {
+        ok: false,
+        thread: this.toPublicThread(thread),
+        error: "Sidechat is already generating a response.",
+      };
+    }
+
+    const parentSession = this.opts.getSession(thread.parentSessionId);
+    const runner = await this.resolveRunner(parentSession, thread);
+    if (!runner) {
+      const error = "No enabled Direct API profile or ready ACP provider is available to answer sidechat.";
+      this.emit({
+        type: "message_error",
+        sidechatId: thread.id,
+        parentSessionId: thread.parentSessionId,
+        error,
+      });
+      return { ok: false, thread: this.toPublicThread(thread), error };
+    }
+
+    const userMsg: SidechatMessage = {
+      id: `sm_${randomUUID().slice(0, 10)}`,
+      role: "user",
+      content: text,
+      createdAt: Date.now(),
+      status: "completed",
+    };
+    const assistantMsg: SidechatMessage = {
+      id: `sm_${randomUUID().slice(0, 10)}`,
+      role: "assistant",
+      content: "",
+      thought: "",
+      createdAt: Date.now(),
+      status: "streaming",
+    };
+
+    thread.messages.push(userMsg, assistantMsg);
+    thread.providerId = runner.providerId;
+    thread.modelId = runner.modelId;
+    thread.updatedAt = Date.now();
+
+    const controller = new AbortController();
+    thread.activeAbort = controller;
+
+    this.emit({
+      type: "message_started",
+      sidechatId: thread.id,
+      parentSessionId: thread.parentSessionId,
+      messageId: assistantMsg.id,
+    });
+    this.emit({ type: "thread_updated", thread: this.toPublicThread(thread) });
+
+    const systemPrompt = buildSidechatSystemPrompt(thread.quoteText);
+    const onTextDelta = (chunk: string) => {
+      if (!chunk || controller.signal.aborted) return;
+      assistantMsg.content += chunk;
+      thread.updatedAt = Date.now();
+      this.emit({
+        type: "text_delta",
+        sidechatId: thread.id,
+        parentSessionId: thread.parentSessionId,
+        messageId: assistantMsg.id,
+        text: chunk,
+      });
+    };
+    const onThoughtDelta = (chunk: string) => {
+      if (!chunk || controller.signal.aborted) return;
+      assistantMsg.thought = (assistantMsg.thought ?? "") + chunk;
+      thread.updatedAt = Date.now();
+      this.emit({
+        type: "thought_delta",
+        sidechatId: thread.id,
+        parentSessionId: thread.parentSessionId,
+        messageId: assistantMsg.id,
+        text: chunk,
+      });
+    };
+
+    let stopReason = "end_turn";
+    let errorMessage: string | undefined;
+
+    try {
+      if (runner.kind === "direct") {
+        const priorSidechat: ApiChatTurnMessage[] = thread.messages
+          .slice(0, -1)
+          .filter((m) => m.content.trim().length > 0)
+          .map((m) => ({ role: m.role, content: m.content }));
+        const res = await this.executeDirectRunner({
+          profile: runner.profile,
+          modelId: runner.modelId,
+          thoughtLevel: parentSession?.thoughtLevel ?? null,
+          systemPrompt,
+          messages: [...thread.parentSnapshot, ...priorSidechat],
+          signal: controller.signal,
+          onTextDelta,
+          onThoughtDelta,
+        });
+        stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
+      } else {
+        const transcript = formatAcpSidechatTranscript(thread.parentSnapshot, thread.messages.slice(0, -1));
+        const res = await this.opts.runAcpPrompt!({
+          providerId: runner.providerId,
+          modelId: runner.modelId,
+          projectPath: thread.projectPath,
+          systemPrompt,
+          promptText: transcript,
+          signal: controller.signal,
+          onTextDelta,
+          onThoughtDelta,
+        });
+        stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
+      }
+    } catch (err) {
+      if (controller.signal.aborted) stopReason = "cancelled";
+      else errorMessage = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (thread.activeAbort === controller) thread.activeAbort = null;
+      thread.updatedAt = Date.now();
+      if (errorMessage) {
+        assistantMsg.status = "error";
+        assistantMsg.error = errorMessage;
+        this.emit({
+          type: "message_error",
+          sidechatId: thread.id,
+          parentSessionId: thread.parentSessionId,
+          messageId: assistantMsg.id,
+          error: errorMessage,
+        });
+      } else {
+        assistantMsg.status = stopReason === "cancelled" ? "cancelled" : "completed";
+        if (!assistantMsg.thought) delete assistantMsg.thought;
+        this.emit({
+          type: "message_completed",
+          sidechatId: thread.id,
+          parentSessionId: thread.parentSessionId,
+          message: { ...assistantMsg },
+          stopReason,
+        });
+      }
+      if (this.threads.has(thread.id)) {
+        this.emit({ type: "thread_updated", thread: this.toPublicThread(thread) });
+      }
+    }
+
+    if (errorMessage) return { ok: false, thread: this.toPublicThread(thread), error: errorMessage };
+    return { ok: true, thread: this.toPublicThread(thread) };
+  }
+
+  stopSidechat(sidechatId: string): { ok: boolean; stopped: boolean } {
+    const thread = this.threads.get(sidechatId);
+    if (!thread || !thread.activeAbort) return { ok: true, stopped: false };
+    thread.activeAbort.abort(new Error("Sidechat stopped by user"));
+    return { ok: true, stopped: true };
+  }
+
+  listSidechats(parentSessionId: string): SidechatThread[] {
+    return [...this.threads.values()]
+      .filter((t) => t.parentSessionId === parentSessionId)
+      .map((t) => this.toPublicThread(t))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  closeSidechat(sidechatId: string): { ok: boolean; closed: boolean } {
+    const thread = this.threads.get(sidechatId);
+    if (!thread) return { ok: true, closed: false };
+    thread.activeAbort?.abort(new Error("Sidechat closed"));
+    this.threads.delete(sidechatId);
+    this.emit({
+      type: "thread_closed",
+      sidechatId: thread.id,
+      parentSessionId: thread.parentSessionId,
+    });
+    return { ok: true, closed: true };
+  }
+
+  disposeSession(parentSessionId: string): void {
+    for (const thread of [...this.threads.values()]) {
+      if (thread.parentSessionId === parentSessionId) this.closeSidechat(thread.id);
+    }
+  }
+
+  disposeAll(): void {
+    for (const id of [...this.threads.keys()]) this.closeSidechat(id);
+  }
+
+  private async resolveRunner(
+    parentSession: SessionRecord | null | undefined,
+    thread: InternalSidechatThread
+  ): Promise<
+    | { kind: "direct"; profile: ApiProviderProfile; providerId: ProviderId; modelId: string | null }
+    | { kind: "acp"; providerId: ProviderId; modelId: string | null }
+    | null
+  > {
+    const profiles = (await this.opts.listApiProfiles().catch(() => [])).filter(
+      (p) => p.enabled && !p.credentialsUnavailable
+    );
+    const parentProviderId = parentSession?.providerId ?? thread.providerId;
+
+    if (parentProviderId && isApiProviderId(parentProviderId)) {
+      const targetId = extractApiProfileId(parentProviderId);
+      const exact = profiles.find((p) => p.id === targetId);
+      if (exact) {
+        return {
+          kind: "direct",
+          profile: exact,
+          providerId: parentProviderId,
+          modelId: parentSession?.modelId || exact.defaultModel || exact.models[0] || null,
+        };
+      }
+    }
+
+    const defaultProv = this.opts.getDefaultProviderId?.();
+    if (defaultProv && isApiProviderId(defaultProv)) {
+      const match = profiles.find((p) => p.id === extractApiProfileId(defaultProv));
+      if (match) {
+        return {
+          kind: "direct",
+          profile: match,
+          providerId: defaultProv,
+          modelId: match.defaultModel || match.models[0] || null,
+        };
+      }
+    }
+
+    if (profiles.length > 0) {
+      const fallback = profiles[0]!;
+      return {
+        kind: "direct",
+        profile: fallback,
+        providerId: `api:${fallback.id}` as ProviderId,
+        modelId: fallback.defaultModel || fallback.models[0] || null,
+      };
+    }
+
+    if (parentProviderId && !isApiProviderId(parentProviderId) && this.opts.runAcpPrompt) {
+      return {
+        kind: "acp",
+        providerId: parentProviderId,
+        modelId: parentSession?.modelId ?? null,
+      };
+    }
+    return null;
+  }
+
+  private async executeDirectRunner(params: SidechatDirectRunnerParams): Promise<{ stopReason: string }> {
+    if (this.opts.runDirectPrompt) return await this.opts.runDirectPrompt(params);
+    return await runApiTurn({
+      profile: params.profile,
+      modelId: params.modelId,
+      thoughtLevel: params.thoughtLevel,
+      systemPrompt: params.systemPrompt,
+      messages: params.messages,
+      maxToolRounds: 0,
+      toolDispatchBudget: 0,
+      nativeSearch: { enabled: false, forceDisable: true },
+      signal: params.signal,
+      breaker: this.opts.breaker,
+      fetchImpl: this.opts.fetchImpl,
+      callbacks: {
+        onTextDelta: params.onTextDelta,
+        onThoughtDelta: params.onThoughtDelta,
+      },
+    });
+  }
+
+  private emit(event: SidechatStreamEvent): void {
+    try {
+      this.opts.onEvent?.(event);
+    } catch {
+      // Never let listener errors crash sidechat state transitions.
+    }
+  }
+
+  private toPublicThread(thread: InternalSidechatThread): SidechatThread {
+    return {
+      id: thread.id,
+      parentSessionId: thread.parentSessionId,
+      title: thread.title,
+      ...(thread.quoteText ? { quoteText: thread.quoteText } : {}),
+      ...(thread.sourceMessageId ? { sourceMessageId: thread.sourceMessageId } : {}),
+      ...(thread.providerId ? { providerId: thread.providerId } : {}),
+      ...(thread.modelId !== undefined ? { modelId: thread.modelId } : {}),
+      running: Boolean(thread.activeAbort),
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt,
+      messages: thread.messages.map((m) => ({ ...m })),
+    };
+  }
+}

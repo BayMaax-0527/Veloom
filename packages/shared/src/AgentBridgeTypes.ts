@@ -1,4 +1,12 @@
 import type {
+  BackgroundJobOutputReadResult,
+  BackgroundJobSummary,
+  SessionTrajectorySummary,
+  SidechatCreateInput,
+  SidechatStreamEvent,
+  SidechatThread,
+} from "./AgentPhase3Types.js";
+import type {
   ActionCardItem,
   InterruptedSessionRecord,
   PlanReviewDecisionInput,
@@ -94,4 +102,29 @@ export interface VeloomAgentBridge {
   }>;
   onWorkflowUpdated: (listener: (snapshot: SessionWorkflowSnapshot) => void) => () => void;
   onSessionStatusesUpdated: (listener: (statuses: Record<string, SessionStatusInfo>) => void) => () => void;
+
+  listJobs: (sessionId?: string) => Promise<BackgroundJobSummary[]>;
+  getJobOutput: (
+    jobId: string,
+    offset?: number,
+    maxBytes?: number
+  ) => Promise<BackgroundJobOutputReadResult | null>;
+  killJob: (jobId: string) => Promise<{ ok: boolean; job?: BackgroundJobSummary; error?: string }>;
+  onJobsUpdated: (
+    listener: (payload: { sessionId?: string; jobs: BackgroundJobSummary[] }) => void
+  ) => () => void;
+
+  createSidechat: (
+    input: SidechatCreateInput
+  ) => Promise<{ ok: boolean; thread?: SidechatThread; error?: string }>;
+  sendSidechatMessage: (
+    sidechatId: string,
+    text: string
+  ) => Promise<{ ok: boolean; thread?: SidechatThread; error?: string }>;
+  stopSidechat: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean }>;
+  listSidechats: (parentSessionId: string) => Promise<SidechatThread[]>;
+  closeSidechat: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean }>;
+  onSidechatEvent: (listener: (event: SidechatStreamEvent) => void) => () => void;
+
+  getTrajectory: (sessionId: string) => Promise<SessionTrajectorySummary>;
 }

@@ -213,7 +213,7 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
     name: "veloom_run_command",
     kind: "execute",
     description:
-      "Run a shell command inside the current project workspace directory (e.g. git, npm, ls, grep, python3). Requires explicit user permission in interactive chats.",
+      "Run a shell command inside the current project workspace directory (e.g. git, npm, ls, grep, python3). Supports optional `background: true` to start a tracked background job or foreground timeout auto-detach. Requires explicit user permission in interactive chats.",
     inputSchema: {
       type: "object",
       properties: {
@@ -222,6 +222,19 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
           description: "Shell command line to execute inside the project directory",
         },
         cwd: { type: "string", description: "Optional relative subdirectory inside the project" },
+        background: {
+          type: "boolean",
+          description: "Run immediately as a tracked background job and return its jobId (default false)",
+        },
+        timeoutSec: {
+          type: "number",
+          description: "Foreground timeout in seconds (1..300, default 30)",
+        },
+        autoDetachOnTimeout: {
+          type: "boolean",
+          description:
+            "If foreground command exceeds timeoutSec, automatically detach it into a background job instead of killing it (default true)",
+        },
       },
       required: ["command"],
     },

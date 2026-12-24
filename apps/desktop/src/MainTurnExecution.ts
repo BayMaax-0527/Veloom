@@ -609,6 +609,7 @@ async function executeReservedChatTurn(
           systemPrompt: systemParts.join("\n\n"),
           messages: turnMessages,
           tools: toolset?.tools,
+          getTools: toolset?.getTools,
           executeTool: toolset?.executeTool,
           nativeSearch: preparedWebSearch?.nativeSearchOptions((svc) =>
             toolset ? toolset.activateFallbackSearch(svc) : Promise.resolve(null)

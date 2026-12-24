@@ -374,6 +374,26 @@ const api: VeloomApi = {
     onWorkflowUpdated: (listener) => subscribePushEvent("veloom:agent:workflowUpdated", listener),
     onSessionStatusesUpdated: (listener) =>
       subscribePushEvent("veloom:agent:sessionStatusesUpdated", listener),
+    listJobs: (sessionId) =>
+      sessionId !== undefined
+        ? invokeContract("veloom:agent:listJobs", sessionId)
+        : invokeContract("veloom:agent:listJobs"),
+    getJobOutput: (jobId, offset, maxBytes) =>
+      maxBytes !== undefined
+        ? invokeContract("veloom:agent:getJobOutput", jobId, offset, maxBytes)
+        : offset !== undefined
+          ? invokeContract("veloom:agent:getJobOutput", jobId, offset)
+          : invokeContract("veloom:agent:getJobOutput", jobId),
+    killJob: (jobId) => invokeContract("veloom:agent:killJob", jobId),
+    onJobsUpdated: (listener) => subscribePushEvent("veloom:agent:jobsUpdated", listener),
+    createSidechat: (input) => invokeContract("veloom:agent:createSidechat", input),
+    sendSidechatMessage: (sidechatId, text) =>
+      invokeContract("veloom:agent:sendSidechatMessage", sidechatId, text),
+    stopSidechat: (sidechatId) => invokeContract("veloom:agent:stopSidechat", sidechatId),
+    listSidechats: (parentSessionId) => invokeContract("veloom:agent:listSidechats", parentSessionId),
+    closeSidechat: (sidechatId) => invokeContract("veloom:agent:closeSidechat", sidechatId),
+    onSidechatEvent: (listener) => subscribePushEvent("veloom:agent:sidechatEvent", listener),
+    getTrajectory: (sessionId) => invokeContract("veloom:agent:getTrajectory", sessionId),
   },
   webSearch: {
     getConfig: () => invokeContract("veloom:webSearch:getConfig"),

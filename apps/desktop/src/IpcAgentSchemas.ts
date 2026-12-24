@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_POWER_IPC_SCHEMAS } from "./IpcAgentPowerSchemas.js";
 
 const boundedId = z.string().min(1).max(512);
 const boundedPromptText = z.string().trim().min(1).max(200_000);
@@ -46,4 +47,5 @@ export const AGENT_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:agent:setPlanMode": z.tuple([boundedId, z.boolean()]),
   "veloom:agent:resolvePlanReview": z.tuple([boundedId, planReviewDecisionSchema]),
   "veloom:agent:resolveActionCard": z.tuple([boundedId, boundedId, actionCardResolutionSchema]),
+  ...AGENT_POWER_IPC_SCHEMAS,
 };

@@ -109,6 +109,9 @@ export function clearSessionTurnState(rt: MainRuntime, sessionId: string): void 
   rt.turnInboxes?.delete(sessionId);
   rt.sessionRecovery?.dismiss(sessionId);
   rt.sessionWorkflows?.disposeSession(sessionId);
+  rt.jobRegistry?.disposeSession(sessionId);
+  rt.sidechatService?.disposeSession(sessionId);
+  rt.mcpLoadedTools?.delete(sessionId);
 }
 
 export async function recoverContextOverflowHistory(params: {
