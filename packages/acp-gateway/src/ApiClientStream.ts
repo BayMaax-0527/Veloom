@@ -95,6 +95,8 @@ export interface RunApiTurnOptions {
   systemPrompt: string;
   messages: ApiChatTurnMessage[];
   tools?: ApiToolDefinition[];
+  /** Optional dynamic tool provider evaluated before each model step (e.g., for on-demand MCP tool loading). */
+  getTools?: () => ApiToolDefinition[];
   executeTool?: (
     name: string,
     args: Record<string, unknown>,

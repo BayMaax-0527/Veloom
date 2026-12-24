@@ -34,6 +34,13 @@ import {
   type WorkspaceWorkflowBinding,
 } from "./AgentWorkflowTools.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
+import { executeJobTool, isJobTool, JOB_TOOL_DEFINITIONS, type WorkspaceJobBinding } from "./JobTools.js";
+import { LOAD_MCP_TOOLS_NAME, McpToolLoader, type OfferedMcpToolEntry } from "./McpToolLoader.js";
+import {
+  executeOfficeDocumentTool,
+  isOfficeDocumentTool,
+  OFFICE_DOCUMENT_TOOL_DEFINITIONS,
+} from "./OfficeDocumentTools.js";
 import { readExternalReference } from "./ScheduledContext.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
@@ -145,6 +152,9 @@ interface WorkspaceToolsInput {
   proxyEnabled?: boolean;
   webSearch?: WorkspaceWebSearchBinding;
   workflow?: WorkspaceWorkflowBinding;
+  jobs?: WorkspaceJobBinding;
+  mcpLoadedTools?: Map<string, Map<string, Set<string>>>;
+  mcpOnDemandThreshold?: number;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -223,12 +233,39 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
   }
-  const tools: ApiToolDefinition[] = [...BASE_WORKSPACE_TOOLS];
+  const tools: ApiToolDefinition[] = [...BASE_WORKSPACE_TOOLS, ...OFFICE_DOCUMENT_TOOL_DEFINITIONS];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
   }
+  if (!task && input.jobs) {
+    tools.push(...JOB_TOOL_DEFINITIONS);
+  }
 
-  tools.push(...mcpTools);
+  const mcpSessionId = input.sessionKey ?? "default";
+  const mcpLoader = new McpToolLoader({
+    threshold: input.mcpOnDemandThreshold,
+    sessionStore: input.mcpLoadedTools,
+  });
+  const offeredMcpEntries: OfferedMcpToolEntry[] = [];
+  for (const tool of mcpTools) {
+    const meta = mcpBridge.describeTool(tool.name);
+    offeredMcpEntries.push({
+      serverId: meta?.serverId ?? "mcp",
+      serverName: meta?.serverName ?? meta?.serverId ?? "mcp",
+      rawName: meta?.originalToolName ?? tool.name,
+      exposedName: tool.name,
+      definition: tool,
+    });
+  }
+  mcpLoader.reconcile(offeredMcpEntries);
+  const mcpCatalogPrompt =
+    !task && mcpLoader.shouldDefer() ? mcpLoader.buildSystemPromptCatalog(mcpSessionId) : "";
+  if (!task && mcpLoader.shouldDefer()) {
+    tools.push(mcpLoader.getLoaderToolDefinition());
+    tools.push(...mcpLoader.getActiveTools(mcpSessionId));
+  } else {
+    tools.push(...mcpTools);
+  }
   if (input.skills?.length)
     tools.push({
       name: "veloom_read_skill",
@@ -283,7 +320,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return false;
         if (
           (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
-          tool.name === "veloom_run_command"
+          (tool.name === "veloom_run_command" || tool.name === "veloom_job_kill")
         )
           return false;
         if (noNetwork && (tool.name === "web_fetch" || tool.name === WEB_SEARCH_TOOL_NAME)) return false;
@@ -338,6 +375,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         input.documentScopes &&
         [...input.documentScopes.values()].some((s) => s.allowedNodeIds) &&
         (mcpBridge.hasTool(name) ||
+          name === LOAD_MCP_TOOLS_NAME ||
           ![
             "veloom_read_document",
             "veloom_read_skill",
@@ -351,6 +389,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           ].includes(name))
       )
         return { outputText: "本轮仅授权导图选区，无法用其他工具绕过选区读取原件", isError: true };
+      if (name === LOAD_MCP_TOOLS_NAME && !task) {
+        return mcpLoader.executeLoadTool(mcpSessionId, args, (loadedDefs) => {
+          for (const def of loadedDefs) {
+            if (!allowedTools.has(def.name)) {
+              exposedTools.push(def);
+              allowedTools.set(def.name, def);
+            }
+          }
+        });
+      }
+      if (input.jobs && isJobTool(name)) {
+        return await executeJobTool(name, args, input.jobs, activeSignal);
+      }
       let reviewed: import("./TaskAutoReview.js").ReviewResult = false;
       if (!task && access?.preset === "assist") {
         if (!input.review)
@@ -487,6 +538,17 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         });
         if (!approved) return denied();
         signal?.throwIfAborted();
+      }
+      if (isOfficeDocumentTool(name)) {
+        return await executeOfficeDocumentTool(name, args, {
+          projectRoot,
+          authorizedLocalPaths: input.authorizedLocalPaths,
+          permissionPolicy: input.permissionPolicy,
+          signal: activeSignal,
+          permit,
+          denied,
+          onWrite: input.onWrite,
+        });
       }
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         projectRoot,
@@ -645,6 +707,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           cliPlugins: input.cliPlugins,
           permissionPolicy: input.permissionPolicy,
           runtimeEnv: input.runtimeEnv,
+          jobs: input.jobs,
           signal,
           connectorSignal,
           resolveProjectTarget,
@@ -788,6 +851,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
   return {
     tools: exposedTools,
+    getTools: () => [...exposedTools],
+    mcpCatalogPrompt,
     executeTool,
     activateFallbackSearch,
     dispose: async () => {

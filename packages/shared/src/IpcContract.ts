@@ -25,6 +25,8 @@ export interface VeloomPushEventMap {
   "veloom:agent:recoveryUpdated": ListenerPayload<VeloomApi["agent"]["onRecoveryUpdated"]>;
   "veloom:agent:workflowUpdated": ListenerPayload<VeloomApi["agent"]["onWorkflowUpdated"]>;
   "veloom:agent:sessionStatusesUpdated": ListenerPayload<VeloomApi["agent"]["onSessionStatusesUpdated"]>;
+  "veloom:agent:jobsUpdated": ListenerPayload<VeloomApi["agent"]["onJobsUpdated"]>;
+  "veloom:agent:sidechatEvent": ListenerPayload<VeloomApi["agent"]["onSidechatEvent"]>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -83,6 +85,15 @@ export interface VeloomInvokeContractMap {
   "veloom:agent:setPlanMode": FnContract<VeloomApi["agent"]["setPlanMode"]>;
   "veloom:agent:resolvePlanReview": FnContract<VeloomApi["agent"]["resolvePlanReview"]>;
   "veloom:agent:resolveActionCard": FnContract<VeloomApi["agent"]["resolveActionCard"]>;
+  "veloom:agent:listJobs": FnContract<VeloomApi["agent"]["listJobs"]>;
+  "veloom:agent:getJobOutput": FnContract<VeloomApi["agent"]["getJobOutput"]>;
+  "veloom:agent:killJob": FnContract<VeloomApi["agent"]["killJob"]>;
+  "veloom:agent:createSidechat": FnContract<VeloomApi["agent"]["createSidechat"]>;
+  "veloom:agent:sendSidechatMessage": FnContract<VeloomApi["agent"]["sendSidechatMessage"]>;
+  "veloom:agent:stopSidechat": FnContract<VeloomApi["agent"]["stopSidechat"]>;
+  "veloom:agent:listSidechats": FnContract<VeloomApi["agent"]["listSidechats"]>;
+  "veloom:agent:closeSidechat": FnContract<VeloomApi["agent"]["closeSidechat"]>;
+  "veloom:agent:getTrajectory": FnContract<VeloomApi["agent"]["getTrajectory"]>;
   "veloom:sessions:listBranches": FnContract<VeloomApi["sessions"]["listBranches"]>;
   "veloom:webSearch:getConfig": FnContract<VeloomApi["webSearch"]["getConfig"]>;
   "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;

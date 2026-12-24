@@ -49,6 +49,8 @@ import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
+import { JobRegistry } from "./JobRegistry.js";
+import { SidechatService } from "./SidechatService.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
@@ -152,6 +154,13 @@ export interface MainRuntime {
   readonly turnInboxes: Map<string, TurnInbox>;
   readonly sessionRecovery: SessionRecoveryManager;
   readonly sessionWorkflows: SessionWorkflowManager;
+  readonly jobRegistry: JobRegistry;
+  readonly sidechatService: SidechatService;
+  readonly mcpLoadedTools: Map<string, Map<string, Set<string>>>;
+  wakeIdleSessionFromJob?: (sessionId: string) => void;
+  runSidechatAcpPrompt?: (
+    params: import("./SidechatService.js").SidechatAcpRunnerParams
+  ) => Promise<{ stopReason: string }>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
@@ -230,6 +239,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     turnInboxes: new Map<string, TurnInbox>(),
     sessionRecovery: undefined as unknown as SessionRecoveryManager,
     sessionWorkflows: undefined as unknown as SessionWorkflowManager,
+    jobRegistry: undefined as unknown as JobRegistry,
+    sidechatService: undefined as unknown as SidechatService,
+    mcpLoadedTools: new Map<string, Map<string, Set<string>>>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
@@ -331,6 +343,41 @@ export function createMainRuntime(appRoot: string): MainRuntime {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sessionStatusesUpdated", statuses, {
         coalesceMs: 30,
       });
+    },
+  });
+  (rt as { jobRegistry: JobRegistry }).jobRegistry = new JobRegistry({
+    spillDir: join(dataDir, "job-spills"),
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    onIdleWakeup: (sessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
+      rt.wakeIdleSessionFromJob?.(sessionId);
+    },
+    onJobsUpdated: (sessionId, jobs, urgent) => {
+      sendTypedRendererEvent(
+        rt.mainWindow,
+        "veloom:agent:jobsUpdated",
+        { sessionId, jobs },
+        urgent ? undefined : { coalesceMs: 120 }
+      );
+    },
+  });
+  (rt as { sidechatService: SidechatService }).sidechatService = new SidechatService({
+    getSession: (sessionId) => rt.db?.getSession(sessionId),
+    getProjectPath: (projectId) => rt.db?.getProject(projectId)?.path,
+    listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
+    listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
+    getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    fetchImpl: electronFetch,
+    breaker: rt.llmCircuitBreaker,
+    onEvent: (event) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sidechatEvent", event);
+    },
+    runAcpPrompt: async (params) => {
+      if (!rt.runSidechatAcpPrompt) {
+        throw new Error("ACP sidechat runner is not initialized.");
+      }
+      return await rt.runSidechatAcpPrompt(params);
     },
   });
   return rt;

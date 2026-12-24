@@ -465,3 +465,61 @@ export function getUsageStats(
     recentEvents,
   };
 }
+
+export interface SessionUsageEventRow {
+  id: string;
+  sessionId: string;
+  inputTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  costAmount: number | null;
+  costCurrency: string | null;
+  charges: Record<string, number>;
+  createdAt: string;
+}
+
+export function listSessionUsageRows(db: DatabaseSync, sessionId: string): SessionUsageEventRow[] {
+  const rows = db
+    .prepare(
+      `SELECT u.id, u.session_id, u.input_tokens, u.output_tokens, u.thought_tokens,
+              u.cached_tokens, u.total_tokens, u.duration_ms, u.cost_amount, u.cost_currency,
+              b.charges, u.created_at
+       FROM usage_events u
+       LEFT JOIN usage_breakdowns b ON b.usage_id = u.id
+       WHERE u.session_id = ?
+       ORDER BY u.created_at ASC, u.rowid ASC`
+    )
+    .all(sessionId) as Array<Record<string, unknown>>;
+
+  return rows.map((r) => {
+    let charges: Record<string, number> = {};
+    if (typeof r.charges === "string" && r.charges.trim()) {
+      try {
+        const parsed = JSON.parse(r.charges) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          charges = parsed as Record<string, number>;
+        }
+      } catch {
+        charges = {};
+      }
+    }
+    return {
+      id: String(r.id),
+      sessionId: String(r.session_id ?? sessionId),
+      inputTokens: Math.max(0, Math.round(Number(r.input_tokens ?? 0))),
+      outputTokens: Math.max(0, Math.round(Number(r.output_tokens ?? 0))),
+      thoughtTokens: Math.max(0, Math.round(Number(r.thought_tokens ?? 0))),
+      cachedTokens: Math.max(0, Math.round(Number(r.cached_tokens ?? 0))),
+      totalTokens: Math.max(0, Math.round(Number(r.total_tokens ?? 0))),
+      durationMs: Math.max(0, Math.round(Number(r.duration_ms ?? 0))),
+      costAmount:
+        r.cost_amount != null && Number.isFinite(Number(r.cost_amount)) ? Number(r.cost_amount) : null,
+      costCurrency: r.cost_currency ? String(r.cost_currency).toUpperCase() : null,
+      charges,
+      createdAt: String(r.created_at ?? ""),
+    };
+  });
+}

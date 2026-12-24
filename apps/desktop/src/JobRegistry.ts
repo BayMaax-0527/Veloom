@@ -1,0 +1,518 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { join } from "node:path";
+import type { TurnInbox } from "@veloom/acp-gateway";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type {
+  BackgroundJobKind,
+  BackgroundJobOutputChannel,
+  BackgroundJobOutputReadResult,
+  BackgroundJobStatus,
+  BackgroundJobSummary,
+} from "@veloom/shared/Types.js";
+import {
+  DEFAULT_MAX_CONSECUTIVE_WAKES,
+  DEFAULT_READ_MAX_BYTES,
+  LIVE_RING_CAP_BYTES,
+  MAX_WAKEUP_TAIL_BYTES,
+  OutputRing,
+  SETTLED_TAIL_CAP_BYTES,
+} from "./JobOutputRing.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
+
+export {
+  DEFAULT_MAX_CONSECUTIVE_WAKES,
+  LIVE_RING_CAP_BYTES,
+  MAX_WAKEUP_TAIL_BYTES,
+  OutputRing,
+  SETTLED_TAIL_CAP_BYTES,
+} from "./JobOutputRing.js";
+
+const MAX_SPILL_FILE_BYTES = 16 * 1024 * 1024;
+
+interface InternalJob {
+  id: string;
+  sessionId: string;
+  kind: BackgroundJobKind;
+  label: string;
+  command?: string;
+  cwd?: string;
+  status: BackgroundJobStatus;
+  startedAt: number;
+  finishedAt?: number;
+  exitCode?: number | null;
+  signal?: string | null;
+  error?: string;
+  pid?: number;
+  ring: OutputRing;
+  modelCursor: number;
+  spilled: boolean;
+  spillPath?: string;
+  spillStream?: WriteStream;
+  spillBytes: number;
+  child?: ChildProcess;
+  abortController?: AbortController;
+  waiters: Set<() => void>;
+}
+
+export interface JobRegistryOptions {
+  spillDir?: string;
+  liveRingCapBytes?: number;
+  settledTailCapBytes?: number;
+  maxConsecutiveWakes?: number;
+  getInbox?: (sessionId: string) => TurnInbox | undefined;
+  isTurnActive?: (sessionId: string) => boolean;
+  onIdleWakeup?: (sessionId: string) => void;
+  onJobsUpdated?: (sessionId: string, jobs: BackgroundJobSummary[], urgent: boolean) => void;
+}
+
+export interface LaunchShellJobInput {
+  sessionId: string;
+  label?: string;
+  command: string;
+  cwd: string;
+  shellBin: string;
+  shellArgs: readonly string[];
+  env: NodeJS.ProcessEnv;
+}
+
+export interface AttachProcessJobInput {
+  sessionId: string;
+  label?: string;
+  command: string;
+  cwd: string;
+  child: ChildProcess;
+  initialStdout?: string;
+  initialStderr?: string;
+}
+
+export interface RegisterTaskJobInput {
+  sessionId: string;
+  label: string;
+  run: (ctx: {
+    appendOutput: (text: string, channel?: BackgroundJobOutputChannel) => void;
+    signal: AbortSignal;
+  }) => Promise<void>;
+}
+
+export interface ReadJobOutputOptions {
+  offset?: number;
+  maxBytes?: number;
+  wait?: boolean;
+  timeoutSec?: number;
+  consumeCursor?: boolean;
+  sessionId?: string;
+  signal?: AbortSignal;
+}
+
+export class JobRegistry {
+  private readonly jobs = new Map<string, InternalJob>();
+  private readonly consecutiveWakesBySession = new Map<string, number>();
+  private readonly spillDir?: string;
+  private readonly liveRingCapBytes: number;
+  private readonly settledTailCapBytes: number;
+  private readonly maxConsecutiveWakes: number;
+  private readonly getInbox?: (sessionId: string) => TurnInbox | undefined;
+  private readonly isTurnActive?: (sessionId: string) => boolean;
+  private readonly onIdleWakeup?: (sessionId: string) => void;
+  private readonly onJobsUpdated?: (sessionId: string, jobs: BackgroundJobSummary[], urgent: boolean) => void;
+
+  constructor(options: JobRegistryOptions = {}) {
+    this.spillDir = options.spillDir;
+    this.liveRingCapBytes = Math.max(256, options.liveRingCapBytes ?? LIVE_RING_CAP_BYTES);
+    this.settledTailCapBytes = Math.max(128, options.settledTailCapBytes ?? SETTLED_TAIL_CAP_BYTES);
+    this.maxConsecutiveWakes = Math.max(1, options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES);
+    this.getInbox = options.getInbox;
+    this.isTurnActive = options.isTurnActive;
+    this.onIdleWakeup = options.onIdleWakeup;
+    this.onJobsUpdated = options.onJobsUpdated;
+  }
+
+  resetWakeCounter(sessionId: string): void {
+    this.consecutiveWakesBySession.delete(sessionId);
+  }
+
+  getConsecutiveWakeCount(sessionId: string): number {
+    return this.consecutiveWakesBySession.get(sessionId) ?? 0;
+  }
+
+  launchShellJob(input: LaunchShellJobInput): BackgroundJobSummary {
+    const child = spawn(input.shellBin, [...input.shellArgs], {
+      cwd: input.cwd,
+      env: input.env,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    return this.attachProcessJob({
+      sessionId: input.sessionId,
+      label: input.label ?? input.command.slice(0, 80),
+      command: input.command,
+      cwd: input.cwd,
+      child,
+    });
+  }
+
+  attachProcessJob(input: AttachProcessJobInput): BackgroundJobSummary {
+    const id = `job_${randomUUID().slice(0, 12)}`;
+    const job: InternalJob = {
+      id,
+      sessionId: input.sessionId,
+      kind: "shell",
+      label: input.label?.trim() || input.command.slice(0, 80),
+      command: input.command,
+      cwd: input.cwd,
+      status: "running",
+      startedAt: Date.now(),
+      pid: input.child.pid,
+      ring: new OutputRing(),
+      modelCursor: 0,
+      spilled: false,
+      spillBytes: 0,
+      child: input.child,
+      waiters: new Set(),
+    };
+    this.jobs.set(id, job);
+
+    if (input.initialStdout) this.appendChunk(job, input.initialStdout, "stdout", false);
+    if (input.initialStderr) this.appendChunk(job, input.initialStderr, "stderr", false);
+
+    input.child.stdout?.on("data", (buf: Buffer) => {
+      this.appendChunk(job, buf.toString("utf8"), "stdout", true);
+    });
+    input.child.stderr?.on("data", (buf: Buffer) => {
+      this.appendChunk(job, buf.toString("utf8"), "stderr", true);
+    });
+    input.child.once("error", (err) => {
+      this.settleJob(job, "failed", { error: err.message });
+    });
+    input.child.once("close", (code, sig) => {
+      if (job.status !== "running") return;
+      const nextStatus: BackgroundJobStatus = code === 0 ? "completed" : "failed";
+      this.settleJob(job, nextStatus, {
+        exitCode: code,
+        signal: sig,
+        ...(code !== 0 ? { error: sig ? `Terminated by signal ${sig}` : `Exited with code ${code}` } : {}),
+      });
+    });
+
+    this.emitJobsUpdated(job.sessionId, true);
+    return this.toSummary(job);
+  }
+
+  registerTaskJob(input: RegisterTaskJobInput): BackgroundJobSummary {
+    const id = `job_${randomUUID().slice(0, 12)}`;
+    const controller = new AbortController();
+    const job: InternalJob = {
+      id,
+      sessionId: input.sessionId,
+      kind: "task",
+      label: input.label.trim() || "Background task",
+      status: "running",
+      startedAt: Date.now(),
+      ring: new OutputRing(),
+      modelCursor: 0,
+      spilled: false,
+      spillBytes: 0,
+      abortController: controller,
+      waiters: new Set(),
+    };
+    this.jobs.set(id, job);
+    this.emitJobsUpdated(job.sessionId, true);
+
+    void Promise.resolve()
+      .then(() =>
+        input.run({
+          appendOutput: (text, channel) => this.appendChunk(job, text, channel, true),
+          signal: controller.signal,
+        })
+      )
+      .then(() => {
+        if (job.status === "running") {
+          this.settleJob(job, "completed", { exitCode: 0 });
+        }
+      })
+      .catch((err) => {
+        if (job.status !== "running") return;
+        const message = err instanceof Error ? err.message : String(err);
+        this.settleJob(job, controller.signal.aborted ? "killed" : "failed", { error: message });
+      });
+
+    return this.toSummary(job);
+  }
+
+  listJobs(sessionId?: string): BackgroundJobSummary[] {
+    const out: BackgroundJobSummary[] = [];
+    for (const job of this.jobs.values()) {
+      if (sessionId && job.sessionId !== sessionId) continue;
+      out.push(this.toSummary(job));
+    }
+    return out.sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  getJob(jobId: string, sessionId?: string): BackgroundJobSummary | null {
+    const job = this.jobs.get(jobId);
+    if (!job || (sessionId && job.sessionId !== sessionId)) return null;
+    return this.toSummary(job);
+  }
+
+  async readOutput(
+    jobId: string,
+    options: ReadJobOutputOptions = {}
+  ): Promise<BackgroundJobOutputReadResult | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || (options.sessionId && job.sessionId !== options.sessionId)) return null;
+
+    const requestedOffset =
+      typeof options.offset === "number" && Number.isFinite(options.offset) && options.offset >= 0
+        ? Math.floor(options.offset)
+        : options.consumeCursor
+          ? job.modelCursor
+          : 0;
+    const maxBytes =
+      typeof options.maxBytes === "number" && Number.isFinite(options.maxBytes) && options.maxBytes > 0
+        ? Math.min(256 * 1024, Math.floor(options.maxBytes))
+        : DEFAULT_READ_MAX_BYTES;
+
+    let timedOut = false;
+    let interrupted = false;
+
+    if (options.wait && job.status === "running" && job.ring.total <= requestedOffset) {
+      const timeoutMs =
+        Math.min(60, Math.max(1, typeof options.timeoutSec === "number" ? options.timeoutSec : 15)) * 1000;
+      const outcome = await this.waitForProgress(job, requestedOffset, timeoutMs, options.signal);
+      timedOut = outcome === "timeout";
+      interrupted = outcome === "interrupted";
+    }
+
+    const read = job.ring.readFrom(requestedOffset, maxBytes);
+    if (options.consumeCursor) {
+      job.modelCursor = Math.max(job.modelCursor, read.nextOffset);
+    }
+    return {
+      jobId: job.id,
+      status: job.status,
+      chunks: read.chunks,
+      text: read.text,
+      offset: requestedOffset,
+      nextOffset: read.nextOffset,
+      totalBytes: job.ring.total,
+      earliestOffset: job.ring.earliest,
+      lossy: read.lossy,
+      spilled: job.spilled,
+      ...(job.spillPath ? { spillPath: job.spillPath } : {}),
+      done: job.status !== "running",
+      ...(timedOut ? { timedOut: true } : {}),
+      ...(interrupted ? { interrupted: true } : {}),
+      ...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
+      ...(job.error ? { error: job.error } : {}),
+    };
+  }
+
+  killJob(jobId: string, sessionId?: string): { ok: boolean; job?: BackgroundJobSummary; error?: string } {
+    const job = this.jobs.get(jobId);
+    if (!job || (sessionId && job.sessionId !== sessionId)) {
+      return { ok: false, error: `Background job "${jobId}" not found.` };
+    }
+    if (job.status !== "running") return { ok: true, job: this.toSummary(job) };
+    if (job.child) killProcessTree(job.child);
+    if (job.abortController) job.abortController.abort(new Error("Background job killed"));
+    this.settleJob(job, "killed", { error: "Killed by user or agent" }, false);
+    return { ok: true, job: this.toSummary(job) };
+  }
+
+  disposeSession(sessionId: string): void {
+    const toRemove = [...this.jobs.values()].filter((job) => job.sessionId === sessionId);
+    for (const job of toRemove) {
+      if (job.status === "running") {
+        if (job.child) killProcessTree(job.child);
+        if (job.abortController) job.abortController.abort(new Error("Session disposed"));
+        this.settleJob(job, "killed", { error: "Session disposed" }, false);
+      }
+      this.closeSpillStream(job);
+      if (job.spillPath) void moveToSystemTrash(job.spillPath).catch(() => {});
+      this.jobs.delete(job.id);
+    }
+    this.consecutiveWakesBySession.delete(sessionId);
+    if (toRemove.length > 0) this.emitJobsUpdated(sessionId, true);
+  }
+
+  disposeAll(): void {
+    const sessions = new Set([...this.jobs.values()].map((j) => j.sessionId));
+    for (const sessionId of sessions) this.disposeSession(sessionId);
+  }
+
+  private appendChunk(
+    job: InternalJob,
+    text: string,
+    channel: BackgroundJobOutputChannel | undefined,
+    notify: boolean
+  ): void {
+    if (!text) return;
+    const prevTotal = job.ring.total;
+    job.ring.append(text, channel, this.liveRingCapBytes);
+
+    if (this.spillDir && job.ring.total > this.liveRingCapBytes) {
+      this.ensureSpillStream(job, prevTotal);
+    }
+    if (job.spillStream && job.spillBytes < MAX_SPILL_FILE_BYTES) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      if (job.spillBytes + bytes <= MAX_SPILL_FILE_BYTES) {
+        job.spillStream.write(text);
+        job.spillBytes += bytes;
+      }
+    }
+
+    for (const wake of [...job.waiters]) wake();
+    if (notify) this.emitJobsUpdated(job.sessionId, false);
+  }
+
+  private ensureSpillStream(job: InternalJob, prevTotal: number): void {
+    if (job.spilled || !this.spillDir) return;
+    try {
+      mkdirSync(this.spillDir, { recursive: true });
+      const spillPath = join(this.spillDir, `${job.id}.log`);
+      const stream = createWriteStream(spillPath, { flags: "a", encoding: "utf8" });
+      stream.on("error", () => {});
+      const prior = job.ring.readFrom(0, this.liveRingCapBytes);
+      if (prior.text && prevTotal > 0) {
+        stream.write(prior.text);
+        job.spillBytes += Buffer.byteLength(prior.text, "utf8");
+      }
+      job.spilled = true;
+      job.spillPath = spillPath;
+      job.spillStream = stream;
+    } catch {
+      // Spill is best-effort; ring buffer stays bounded in RAM regardless.
+    }
+  }
+
+  private closeSpillStream(job: InternalJob): void {
+    if (!job.spillStream) return;
+    try {
+      job.spillStream.end();
+    } catch {
+      // ignore
+    }
+    job.spillStream = undefined;
+  }
+
+  private settleJob(
+    job: InternalJob,
+    status: Exclude<BackgroundJobStatus, "running">,
+    meta: { exitCode?: number | null; signal?: string | null; error?: string },
+    emitWakeup = true
+  ): void {
+    if (job.status !== "running") return;
+    job.status = status;
+    job.finishedAt = Date.now();
+    if (meta.exitCode !== undefined) job.exitCode = meta.exitCode;
+    if (meta.signal !== undefined) job.signal = meta.signal;
+    if (meta.error) job.error = meta.error;
+    job.ring.trim(this.settledTailCapBytes);
+    this.closeSpillStream(job);
+
+    for (const wake of [...job.waiters]) wake();
+    this.emitJobsUpdated(job.sessionId, true);
+    if (emitWakeup) this.pushCompletionWakeup(job);
+  }
+
+  private pushCompletionWakeup(job: InternalJob): void {
+    const inbox = this.getInbox?.(job.sessionId);
+    if (!inbox) return;
+
+    const currentWakes = this.consecutiveWakesBySession.get(job.sessionId) ?? 0;
+    if (currentWakes >= this.maxConsecutiveWakes) return;
+    this.consecutiveWakesBySession.set(job.sessionId, currentWakes + 1);
+
+    const summary = this.toSummary(job);
+    const tail = job.ring.tailText(MAX_WAKEUP_TAIL_BYTES).trim();
+    const payload = [
+      `<job_completed id="${summary.id}" status="${summary.status}" duration_ms="${summary.durationMs}"${
+        summary.exitCode !== undefined && summary.exitCode !== null ? ` exit_code="${summary.exitCode}"` : ""
+      }>`,
+      `Label: ${summary.label}`,
+      ...(summary.error ? [`Error: ${summary.error}`] : []),
+      ...(summary.spilled && summary.spillPath ? [`Full output spilled to: ${summary.spillPath}`] : []),
+      ...(tail ? ["Output tail:", tail] : ["(no output)"]),
+      "</job_completed>",
+    ].join("\n");
+
+    if (this.isTurnActive?.(job.sessionId)) {
+      inbox.inject(payload, "job-completed");
+    } else {
+      inbox.followup(payload, "job-completed");
+      this.onIdleWakeup?.(job.sessionId);
+    }
+  }
+
+  private waitForProgress(
+    job: InternalJob,
+    fromOffset: number,
+    timeoutMs: number,
+    signal?: AbortSignal
+  ): Promise<"progress" | "timeout" | "interrupted"> {
+    if (signal?.aborted) return Promise.resolve("interrupted");
+    const inbox = this.getInbox?.(job.sessionId);
+    const initialSteerIds = new Set(
+      (inbox?.snapshot().nextStep ?? []).filter((item) => item.kind === "steer").map((item) => item.id)
+    );
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (outcome: "progress" | "timeout" | "interrupted") => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        job.waiters.delete(onJobChange);
+        signal?.removeEventListener("abort", onAbort);
+        unsubInbox?.();
+        resolve(outcome);
+      };
+      const onJobChange = () => {
+        if (job.status !== "running" || job.ring.total > fromOffset) finish("progress");
+      };
+      const onAbort = () => finish("interrupted");
+      const unsubInbox = inbox?.onChange((snap) => {
+        if (snap.nextStep.some((item) => item.kind === "steer" && !initialSteerIds.has(item.id))) {
+          finish("interrupted");
+        }
+      });
+
+      const timer = setTimeout(() => finish("timeout"), timeoutMs);
+      timer.unref?.();
+      job.waiters.add(onJobChange);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private emitJobsUpdated(sessionId: string, urgent: boolean): void {
+    this.onJobsUpdated?.(sessionId, this.listJobs(sessionId), urgent);
+  }
+
+  private toSummary(job: InternalJob): BackgroundJobSummary {
+    const endAt = job.finishedAt ?? Date.now();
+    return {
+      id: job.id,
+      sessionId: job.sessionId,
+      kind: job.kind,
+      label: job.label,
+      ...(job.command ? { command: job.command } : {}),
+      ...(job.cwd ? { cwd: job.cwd } : {}),
+      status: job.status,
+      startedAt: job.startedAt,
+      ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
+      durationMs: Math.max(0, endAt - job.startedAt),
+      totalBytes: job.ring.total,
+      retainedBytes: job.ring.retainedBytes,
+      earliestOffset: job.ring.earliest,
+      spilled: job.spilled,
+      ...(job.spillPath ? { spillPath: job.spillPath } : {}),
+      ...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
+      ...(job.signal !== undefined ? { signal: job.signal } : {}),
+      ...(job.error ? { error: job.error } : {}),
+      ...(job.pid !== undefined ? { pid: job.pid } : {}),
+    };
+  }
+}
