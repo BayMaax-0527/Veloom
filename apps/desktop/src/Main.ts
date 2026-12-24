@@ -463,6 +463,7 @@ async function shutDown(): Promise<void> {
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();
+    rt.sessionWorkflows?.disposeAll();
     rt.jobRegistry?.disposeAll();
     rt.sidechatService?.disposeAll();
     rt.subagents?.disposeAll();
@@ -476,6 +477,7 @@ async function shutDown(): Promise<void> {
     for (const [id, controller] of rt.activeTurns) {
       controller.abort(new Error("应用正在退出"));
       clearTurnPermissions(rt, id);
+      rt.sessionRecovery?.clearTurnRunning(id);
     }
     for (const [reqId, pending] of Array.from(rt.pendingPermissions.entries())) {
       rt.pendingPermissions.delete(reqId);
@@ -518,6 +520,9 @@ async function shutDown(): Promise<void> {
   }
   await settle(rt.canvasUpdates, "等待画布更新完成", 2000);
   await moveToSystemTrash(rt.canvasRuntimeDir).catch(() => {});
+  for (const id of rt.activeTurns.keys()) {
+    rt.sessionRecovery?.clearTurnRunning(id);
+  }
   try {
     rt.db?.close();
   } catch (error) {

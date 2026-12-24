@@ -18,15 +18,17 @@ export async function requestDirectPermission(
   sessionId: string,
   params: ToolPermission,
   connectorSignal?: AbortSignal,
-  approvalCacheKey?: string
+  approvalCacheKey?: string,
+  options?: { lifecycleSignal?: AbortSignal }
 ): Promise<boolean> {
-  const turn = rt.activeTurns.get(sessionId);
+  const lifecycleSignal = options?.lifecycleSignal;
+  const turn = lifecycleSignal ? undefined : rt.activeTurns.get(sessionId);
   const revision = rt.liveSessionRevision;
   const sessionRevision = rt.sessionRevisions?.get(sessionId);
   const current = () =>
-    !turn?.signal.aborted &&
+    !(lifecycleSignal ?? turn?.signal)?.aborted &&
     !connectorSignal?.aborted &&
-    turn === rt.activeTurns.get(sessionId) &&
+    (lifecycleSignal ? true : turn === rt.activeTurns.get(sessionId)) &&
     revision === rt.liveSessionRevision &&
     sessionRevision === rt.sessionRevisions?.get(sessionId);
   const policy = await rt.configStore.getPermissionPolicy();
@@ -123,10 +125,11 @@ export async function requestDirectPermission(
     ],
   };
 
+  const ownerSignal = lifecycleSignal ?? turn?.signal;
   const signal =
-    turn && connectorSignal
-      ? AbortSignal.any([turn.signal, connectorSignal])
-      : (turn?.signal ?? connectorSignal);
+    ownerSignal && connectorSignal
+      ? AbortSignal.any([ownerSignal, connectorSignal])
+      : (ownerSignal ?? connectorSignal);
   const choice = new Promise<string | null>((resolveChoice) => {
     const abort = () => {
       if (!rt.pendingPermissions.delete(requestId)) return;
@@ -190,7 +193,10 @@ export async function requestDirectPermission(
     return true;
   }
 
-  if (!connectorSignal?.aborted && !rt.activeTurns.get(sessionId)?.signal.aborted) {
+  const ownerAborted = lifecycleSignal
+    ? lifecycleSignal.aborted
+    : Boolean(rt.activeTurns.get(sessionId)?.signal.aborted);
+  if (!connectorSignal?.aborted && !ownerAborted) {
     sendEvent(rt, {
       type: "turn_stage",
       sessionId,

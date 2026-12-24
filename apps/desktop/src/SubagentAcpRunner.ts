@@ -1,9 +1,9 @@
-import { AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
+import { AcpGatewaySession } from "@veloom/acp-gateway";
 import {
+  assertAllowedApiRequest,
   assertAllowedCliProvider,
   isBlockedCliCommand,
   isBlockedCliProviderId,
-  isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -22,7 +22,8 @@ export async function runDesktopAcpSubagent(
   if (params.providerId) {
     assertAllowedCliProvider({ providerId: params.providerId });
   }
-  if (params.modelId && isBlockedModelId(params.modelId)) {
+  if (params.modelId) {
+    assertAllowedApiRequest({ modelId: params.modelId });
     assertAllowedCliProvider({ providerId: params.modelId });
   }
 
@@ -93,19 +94,15 @@ export async function runDesktopAcpSubagent(
       mcpServers: [],
       timeoutMs: 30_000,
     });
-    let confirmedModel = params.modelId;
-    if (created.configOptions?.length) {
-      const cfg = extractProviderConfigState(provider.id, created.configOptions, created.modes);
-      if (
-        params.modelId &&
-        !isBlockedModelId(params.modelId) &&
-        cfg.modelConfigId &&
-        cfg.currentModelId !== params.modelId
-      ) {
-        await client.setConfigOption(cfg.modelConfigId, params.modelId).catch(() => {});
-      }
-      confirmedModel = cfg.currentModelId ?? confirmedModel;
-    }
+    const appliedConfig = await client.applySessionPreferences(
+      {
+        providerId: provider.id,
+        modelId: params.modelId ?? null,
+      },
+      created.configOptions,
+      created.modes
+    );
+    const confirmedModel = appliedConfig.currentModelId ?? params.modelId;
     params.signal.throwIfAborted();
     const combinedPrompt = [params.systemPrompt, params.promptText].filter(Boolean).join("\n\n");
     const response = await client.prompt(combinedPrompt, params.signal);

@@ -650,3 +650,180 @@ test("SQLite v7 migration, SessionRecoveryManager crash-loop guard, permission p
   assert.equal(DEFAULT_IPC_ARGS_SCHEMAS["veloom:agent:listInterrupted"]!.safeParse([]).success, true);
   assert.equal(DEFAULT_IPC_ARGS_SCHEMAS["veloom:agent:listInterrupted"]!.safeParse(["extra"]).success, false);
 });
+
+test("BE-P1-1 / BE-P1-2 / BE-P2-1 / BE-P2-6: ApiModelLoop retry inbox rollback, weak-model getTools, mixed-batch reader order, and exclusive tool list", async () => {
+  // 1. BE-P2-1: ToolBatchScheduler lists actual veloom_* interactive/mutating names as exclusive
+  for (const name of [
+    "veloom_ask_user",
+    "veloom_exit_plan_mode",
+    "veloom_subagent",
+    "veloom_session_send_message",
+    "veloom_create_goal",
+    "veloom_team_task_create",
+  ]) {
+    assert.equal(isDefaultConcurrencySafeTool(name), false, `${name} must be exclusive`);
+  }
+
+  // 2. BE-P1-1: Pre-emit retry (rejectsTools fallback) does not duplicate steer in wire payload or double-fire onInboxClaimed
+  const inbox = new TurnInbox();
+  inbox.steer("Prioritize unit tests", "user");
+  const claimedCalls: number[] = [];
+  const capturedPayloads: Array<{ messages: Array<{ role: string; content?: string }> }> = [];
+  let attempt = 0;
+
+  const mockStreamResp = (content: string) =>
+    new Response(
+      `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+
+  const retryFetch: typeof fetch = async (_url, init) => {
+    attempt += 1;
+    const body = JSON.parse(String(init?.body ?? "{}")) as {
+      messages: Array<{ role: string; content?: string }>;
+    };
+    capturedPayloads.push(body);
+    if (attempt === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: "This model does not support tools / function calling" } }),
+        { status: 400, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (attempt === 2) {
+      // Weak-model JSON fallback invoking veloom_read_document via getTools (BE-P1-2)
+      return mockStreamResp('{"veloomDocument":{"path":"spec.md"}}');
+    }
+    return mockStreamResp("Final answer after reading spec.");
+  };
+
+  let weakReadCalls = 0;
+  let finalText = "";
+  const turnRes = await runApiTurn({
+    profile: mockOpenAiProfile,
+    modelId: "gpt-4.1",
+    thoughtLevel: null,
+    systemPrompt: "Be helpful",
+    messages: [{ role: "user", content: "Check spec" }],
+    // Intentionally omit `tools` and only pass `getTools` to verify BE-P1-2!
+    getTools: () => [
+      {
+        name: "veloom_read_document",
+        kind: "read",
+        description: "Read doc",
+        inputSchema: { type: "object", properties: { path: { type: "string" } } },
+      },
+    ],
+    executeTool: async (name) => {
+      if (name === "veloom_read_document") weakReadCalls += 1;
+      return { outputText: "Spec contents v1" };
+    },
+    inbox,
+    onInboxClaimed: (items) => claimedCalls.push(items.length),
+    fetchImpl: retryFetch,
+    callbacks: {
+      onTextDelta: (chunk) => {
+        finalText += chunk;
+      },
+    },
+  });
+
+  assert.equal(turnRes.stopReason, "stop");
+  assert.equal(weakReadCalls, 1, "Weak-model veloom_read_document must work with getTools-only callers");
+  assert.match(finalText, /Final answer after reading spec/);
+  assert.equal(claimedCalls.length, 1, "onInboxClaimed must fire only once across pre-emit retries");
+  const retryUserMsgs = capturedPayloads[1]!.messages.filter(
+    (m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Prioritize unit tests")
+  );
+  assert.equal(retryUserMsgs.length, 1, "Steer message must not be duplicated in wire history on retry");
+
+  // 3. BE-P2-6: Mixed batch [veloom_read_document, read_project_file] is order-independent
+  let mixedStep = 0;
+  const executedTools: string[] = [];
+  const sseToolCalls = (calls: Array<{ id: string; name: string; args: Record<string, unknown> }>) =>
+    new Response(
+      [
+        `data: ${JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: calls.map((c, index) => ({
+                  index,
+                  id: c.id,
+                  type: "function",
+                  function: { name: c.name, arguments: JSON.stringify(c.args) },
+                })),
+              },
+              finish_reason: null,
+            },
+          ],
+        })}`,
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}`,
+        "data: [DONE]",
+      ].join("\n\n") + "\n\n",
+      { status: 200, headers: { "content-type": "text/event-stream" } }
+    );
+
+  const mixedFetch: typeof fetch = async () => {
+    mixedStep += 1;
+    if (mixedStep === 1) {
+      return sseToolCalls([{ id: "c1", name: "veloom_read_document", args: { path: "a.pdf", page: 1 } }]);
+    }
+    if (mixedStep === 2) {
+      // Same doc read comes FIRST, followed by another tool — must NOT short-circuit!
+      return sseToolCalls([
+        { id: "c2", name: "veloom_read_document", args: { path: "a.pdf", page: 1 } },
+        { id: "c3", name: "read_project_file", args: { path: "b.txt" } },
+      ]);
+    }
+    return mockStreamResp("Done");
+  };
+
+  await runApiTurn({
+    profile: mockOpenAiProfile,
+    modelId: "gpt-4.1",
+    thoughtLevel: null,
+    systemPrompt: "sys",
+    messages: [{ role: "user", content: "Read both" }],
+    tools: [
+      { name: "veloom_read_document", kind: "read", description: "doc", inputSchema: { type: "object" } },
+      { name: "read_project_file", kind: "read", description: "file", inputSchema: { type: "object" } },
+    ],
+    executeTool: async (name) => {
+      executedTools.push(name);
+      return { outputText: "ok" };
+    },
+    fetchImpl: mixedFetch,
+  });
+  assert.equal(executedTools.filter((n) => n === "veloom_read_document").length, 2);
+});
+
+test("BE-P1-10: SessionRecovery.resume rejects archived sessions and restores state when dispatch fails before turn entry", async () => {
+  const db = new VeloomDatabase(":memory:");
+  const project = db.upsertProject("RecoveryGuardProj", "/tmp/recovery-guard");
+  const session = db.createSession(project.id, "api:test", "Interrupted Session");
+  const recovery = new SessionRecoveryManager({ getDb: () => db });
+
+  recovery.markTurnRunning(session.id, { turnId: "t-guard", startedAt: 1000, phase: "llm" });
+  const found = recovery.reconcileInterruptedSessions(5000);
+  assert.equal(found.length, 1);
+
+  // Dispatch fails before markTurnRunning (e.g., busy or disabled profile) -> record & running_state restored!
+  const failedResume = await recovery.resume(session.id, async () => ({
+    ok: false,
+    error: "API profile disabled",
+  }));
+  assert.equal(failedResume.ok, false);
+  assert.equal(
+    recovery.has(session.id),
+    true,
+    "Recovery record must be restored on pre-entry dispatch error"
+  );
+  assert.ok(db.getSessionRunningState(session.id), "DB running_state must be restored on pre-entry error");
+
+  // Archived session must be rejected without wiping recovery record
+  db.setSessionArchived(session.id, true);
+  const archivedResume = await recovery.resume(session.id, async () => ({ ok: true }));
+  assert.equal(archivedResume.ok, false);
+  assert.match(archivedResume.error ?? "", /归档/);
+  db.close();
+});

@@ -75,13 +75,23 @@ export class GoalDriver {
     return Boolean(goal && goal.status === "active" && goal.activation === "armed");
   }
 
-  createGoal(sessionId: string, rawObjective: string, maxRounds?: number): GoalMutationResult {
+  createGoal(
+    sessionId: string,
+    rawObjective: string,
+    maxRounds?: number,
+    options?: { initialRoundCount?: number }
+  ): GoalMutationResult {
     if (this.opts.sessionExists && !this.opts.sessionExists(sessionId)) {
       return { ok: false, error: `Session "${sessionId}" not found.` };
     }
     const objective = rawObjective.trim();
     if (!objective) return { ok: false, error: "Goal objective must not be empty." };
     this.cancelPendingRound(sessionId);
+    const clampedMaxRounds = clampGoalMaxRounds(maxRounds);
+    const initialRoundCount =
+      typeof options?.initialRoundCount === "number" && Number.isInteger(options.initialRoundCount)
+        ? Math.max(0, Math.min(clampedMaxRounds, options.initialRoundCount))
+        : 0;
     const goal: SessionGoalState = {
       id: `goal_${randomUUID().slice(0, 10)}`,
       sessionId,
@@ -89,8 +99,8 @@ export class GoalDriver {
       status: "active",
       activation: "armed",
       revision: 1,
-      roundCount: 0,
-      maxRounds: clampGoalMaxRounds(maxRounds),
+      roundCount: initialRoundCount,
+      maxRounds: clampedMaxRounds,
       consecutiveBlockedChecks: 0,
       updatedAt: Date.now(),
     };
@@ -224,7 +234,7 @@ export class GoalDriver {
     return { ok: true, goal: { ...updated } };
   }
 
-  resumeGoal(sessionId: string): GoalMutationResult {
+  resumeGoal(sessionId: string, options?: { advanceRound?: boolean }): GoalMutationResult {
     const existing = this.loadGoal(sessionId);
     if (!existing) return { ok: false, error: "No goal exists for this session." };
     this.cancelPendingRound(sessionId);
@@ -233,10 +243,14 @@ export class GoalDriver {
       existing.roundCount >= existing.maxRounds
         ? Math.min(MAX_GOAL_ROUNDS_CAP, existing.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
         : existing.maxRounds;
+    const nextRoundCount = options?.advanceRound
+      ? Math.min(maxRounds, existing.roundCount + 1)
+      : existing.roundCount;
     const updated: SessionGoalState = {
       ...existing,
       status: "active",
       activation: "armed",
+      roundCount: nextRoundCount,
       maxRounds,
       consecutiveBlockedChecks: 0,
       revision: existing.revision + 1,
@@ -265,7 +279,7 @@ export class GoalDriver {
   }
 
   onTurnSettled(sessionId: string, outcome: "completed" | "cancelled" | "error"): boolean {
-    if (outcome === "cancelled") {
+    if (outcome === "cancelled" || outcome === "error") {
       this.cancelPendingRound(sessionId);
       if (this.armedSessions.delete(sessionId)) {
         const current = this.loadGoal(sessionId);
@@ -277,7 +291,7 @@ export class GoalDriver {
       }
       return false;
     }
-    if (outcome !== "completed" || this.opts.isQuitting?.()) return false;
+    if (this.opts.isQuitting?.()) return false;
 
     const goal = this.loadGoal(sessionId);
     if (!goal || goal.activation !== "armed" || goal.status !== "active") return false;

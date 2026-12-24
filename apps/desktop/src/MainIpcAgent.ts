@@ -30,6 +30,11 @@ export function registerAgentIpc(rt: MainRuntime): void {
     const inbox = getOrCreateTurnInbox(rt, sessionId);
     rt.jobRegistry?.resetWakeCounter(sessionId);
     const item = inbox.steer(trimmed, "user");
+    if (!rt.activeTurns.has(sessionId)) {
+      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
+        executeChatTurn(rt, sessionId, followupText)
+      );
+    }
     return { ok: true, item, snapshot: inbox.snapshot() };
   });
 
@@ -48,6 +53,11 @@ export function registerAgentIpc(rt: MainRuntime): void {
     const inbox = getOrCreateTurnInbox(rt, sessionId);
     rt.jobRegistry?.resetWakeCounter(sessionId);
     const item = inbox.followup(trimmed, "user");
+    if (!rt.activeTurns.has(sessionId)) {
+      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
+        executeChatTurn(rt, sessionId, followupText)
+      );
+    }
     return { ok: true, item, snapshot: inbox.snapshot() };
   });
 

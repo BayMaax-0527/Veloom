@@ -1,4 +1,5 @@
 import { runApiTurn } from "@veloom/acp-gateway";
+import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { electronFetch, markAppWritten, syncNewDraftsFromDisk, type MainRuntime } from "./MainRuntime.js";
@@ -18,8 +19,9 @@ export async function runDesktopDirectSubagent(
   params: SubagentDirectRunParams
 ): Promise<{ text: string; stopReason: string }> {
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
+  const parentPlanMode = Boolean(rt.sessionWorkflows?.getPlanMode(params.rootSessionId));
   const skillContext = await loadSkillContext(rt.configStore, params.projectRoot, params.role, {
-    allowCommands: true,
+    allowCommands: !parentPlanMode,
     providerId: params.providerId,
   });
 
@@ -35,6 +37,15 @@ export async function runDesktopDirectSubagent(
   };
 
   const toolset = await buildApiWorkspaceToolset({
+    access: parentPlanMode
+      ? {
+          providerId: params.providerId,
+          modelId: params.modelId,
+          preset: "ask",
+          readOnly: true,
+          noCommands: true,
+        }
+      : undefined,
     sessionKey: params.agentId,
     projectRoot: params.projectRoot,
     projectName: params.projectName,
@@ -57,7 +68,8 @@ export async function runDesktopDirectSubagent(
         params.rootSessionId,
         permission,
         toolSignal,
-        params.rootSessionId
+        params.rootSessionId,
+        { lifecycleSignal: params.signal }
       );
     },
     onDraft: () => syncNewDraftsFromDisk(rt),
@@ -71,6 +83,7 @@ export async function runDesktopDirectSubagent(
   try {
     const systemPrompt = [
       params.systemPrompt,
+      ...(parentPlanMode ? [buildPlanModeSystemPrompt(true)] : []),
       `Project workspace: ${params.projectName} (${params.projectRoot}).`,
       ...buildCollabSystemPrompts(collab),
       ...(skillContext.prompt ? [skillContext.prompt] : []),

@@ -139,6 +139,14 @@ export class SubagentService {
     let resolvedProfile: ApiProviderProfile | undefined;
     let resolvedModelId: string | undefined = requestedModel;
 
+    const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
+    if (requestedModel && allowedModels.length > 0 && !allowedModels.includes(requestedModel)) {
+      return {
+        ok: false,
+        error: `Requested subagent model "${requestedModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
+      };
+    }
+
     if (providerKind === "acp") {
       const candidateAcp =
         requestedModel && !isApiProviderId(requestedModel)
@@ -157,21 +165,21 @@ export class SubagentService {
         return { ok: false, error: "ACP subagent runner is not available in this runtime." };
       }
       resolvedProviderId = candidateAcp;
-      resolvedModelId = requestedModel ?? rootSession?.modelId ?? undefined;
-    } else {
-      const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
-      if (requestedModel && allowedModels.length > 0 && !allowedModels.includes(requestedModel)) {
-        return {
-          ok: false,
-          error: `Requested subagent model "${requestedModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
-        };
+      const fallbackAcpModel = requestedModel ?? rootSession?.modelId ?? undefined;
+      if (allowedModels.length > 0) {
+        resolvedModelId =
+          fallbackAcpModel && allowedModels.includes(fallbackAcpModel) ? fallbackAcpModel : allowedModels[0];
+      } else {
+        resolvedModelId = fallbackAcpModel;
       }
+    } else {
       const resolved = await resolveDirectSubagentProfile({
         listApiProfiles: this.opts.listApiProfiles,
         getDefaultProviderId: this.opts.getDefaultProviderId,
         rootSession,
         parentAgent,
         requestedModel,
+        allowedModels,
       });
       if (!resolved.ok) return { ok: false, error: resolved.error };
       resolvedProviderId = resolved.providerId;

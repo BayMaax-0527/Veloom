@@ -350,17 +350,17 @@ export class JobRegistry {
     notify: boolean
   ): void {
     if (!text) return;
+    const textBytes = Buffer.byteLength(text, "utf8");
     const prevTotal = job.ring.total;
-    job.ring.append(text, channel, this.liveRingCapBytes);
 
-    if (this.spillDir && job.ring.total > this.liveRingCapBytes) {
+    if (this.spillDir && !job.spilled && prevTotal + textBytes > this.liveRingCapBytes) {
       this.ensureSpillStream(job, prevTotal);
     }
+    job.ring.append(text, channel, this.liveRingCapBytes);
     if (job.spillStream && job.spillBytes < MAX_SPILL_FILE_BYTES) {
-      const bytes = Buffer.byteLength(text, "utf8");
-      if (job.spillBytes + bytes <= MAX_SPILL_FILE_BYTES) {
+      if (job.spillBytes + textBytes <= MAX_SPILL_FILE_BYTES) {
         job.spillStream.write(text);
-        job.spillBytes += bytes;
+        job.spillBytes += textBytes;
       }
     }
 

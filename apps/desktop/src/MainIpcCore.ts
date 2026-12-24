@@ -213,6 +213,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       rt.apiSessionApprovedPermissions.delete(sessionId);
       rt.webSearchGrants?.revokeSession(sessionId);
       rt.autoTitleEligibleSessions.delete(sessionId);
+      await disposeSessionMcpPool(sessionId).catch(() => {});
       await closeLiveSession(rt, sessionId);
       await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
         dataDir: rt.dataDir,
@@ -247,6 +248,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
         clearSessionTurnState(rt, sessionId);
         invalidateSessionApprovals(rt, sessionId);
+        await disposeSessionMcpPool(sessionId).catch(() => {});
         await closeLiveSession(rt, sessionId);
       }
       const saved = rt.db.setSessionArchived(sessionId, archived);

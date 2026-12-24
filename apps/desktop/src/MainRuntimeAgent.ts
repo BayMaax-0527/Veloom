@@ -80,6 +80,15 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     onEvent: (event) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sidechatEvent", event);
     },
+    isAcpProviderReady: async (providerId) => {
+      if (!rt.runSidechatAcpPrompt) return false;
+      const { detectDesktopAcpProviders } = await import("./MainIpcCliAgents.js");
+      const detected = await detectDesktopAcpProviders(rt, {
+        onlyInstalledOrAdded: false,
+        includeAuthStatus: true,
+      });
+      return detected.some((p) => p.id === providerId && p.ready && Boolean(p.launchCommand));
+    },
     runAcpPrompt: async (params) => {
       if (!rt.runSidechatAcpPrompt) {
         throw new Error("ACP sidechat runner is not initialized.");

@@ -52,15 +52,35 @@ export function clampAskUserTimeoutMs(rawTimeoutSec: number | undefined): number
   return clamped * 1000;
 }
 
+export const PLAN_MODE_SAFE_TOOL_ALLOWLIST: ReadonlySet<string> = new Set([
+  TODO_WRITE_TOOL_NAME,
+  ASK_USER_TOOL_NAME,
+  EXIT_PLAN_MODE_TOOL_NAME,
+  "veloom_load_mcp_tools",
+  "veloom_list_sessions",
+  "veloom_session_search",
+  "veloom_session_trace",
+  "veloom_get_goal",
+  "veloom_job_list",
+  "veloom_job_output",
+  "veloom_list_agents",
+  "veloom_team_task_list",
+  "veloom_team_task_get",
+  "veloom_document_render",
+]);
+
 export function isPlanModeBlockedMutation(name: string, tool?: Pick<ApiToolDefinition, "kind">): boolean {
-  if (isAgentWorkflowTool(name)) return false;
-  if (tool?.kind === "read" || tool?.kind === "search") return false;
-  if (tool?.kind === "edit" || tool?.kind === "execute" || tool?.kind === "delete" || tool?.kind === "move") {
+  if (PLAN_MODE_SAFE_TOOL_ALLOWLIST.has(name)) return false;
+  if (
+    /^(?:write_|edit_|veloom_run_command$|veloom_generate_|veloom_edit_|veloom_propose_|veloom_loom_watch$)/.test(
+      name
+    )
+  ) {
     return true;
   }
-  return /^(?:write_|edit_|veloom_run_command$|veloom_generate_|veloom_edit_|veloom_propose_|veloom_loom_watch$)/.test(
-    name
-  );
+  if (tool?.kind === "read" || tool?.kind === "search") return false;
+  // Default-deny all non-read/search tools (external MCP writes, subagent mutations, cross-session send, goals, etc.)
+  return true;
 }
 
 export function buildDeliverableReferencePrompt(): string {

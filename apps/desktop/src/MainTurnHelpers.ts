@@ -1,6 +1,6 @@
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { MessageRecord, PromptAttachment, StreamEvent, TurnInboxItem } from "@veloom/shared/Types.js";
-import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
+import { formatTurnInboxItemsForModel, type ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -15,9 +15,10 @@ import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
 /**
- * Schedules draining the next queued `nextTurn` follow-up after an active turn settles cleanly.
- * Runs asynchronously on the next microtask so the completed turn fully releases `activeTurns`
- * before the queued follow-up enters `executeChatTurn`.
+ * Schedules draining any leftover `nextStep` steer/inject items (e.g. from ACP turns that
+ * cannot consume mid-turn steers) or the next queued `nextTurn` follow-up after an active
+ * turn settles cleanly. Runs asynchronously on the next microtask so the completed turn
+ * fully releases `activeTurns` before the follow-up enters `executeChatTurn`.
  */
 export function scheduleQueuedFollowupTurn(
   rt: MainRuntime,
@@ -26,7 +27,25 @@ export function scheduleQueuedFollowupTurn(
 ): boolean {
   if (rt.isQuitting) return false;
   const inbox = rt.turnInboxes?.get(sessionId);
-  if (!inbox || !inbox.hasNextTurn) return false;
+  if (!inbox) return false;
+  if (inbox.hasNextStep) {
+    const stepItems = inbox.claimStep();
+    const combinedText = formatTurnInboxItemsForModel(stepItems).trim();
+    if (stepItems.length > 0 && combinedText) {
+      queueMicrotask(() => {
+        if (rt.isQuitting || !rt.db.getSession(sessionId) || rt.activeTurns.has(sessionId)) {
+          inbox.returnClaims(stepItems, "nextStep");
+          return;
+        }
+        inbox.settleClaims();
+        void runFollowup(combinedText).catch((error) => {
+          veloomLogger.warn("turn-inbox", "自动执行未消费插话失败", { sessionId, error });
+        });
+      });
+      return true;
+    }
+  }
+  if (!inbox.hasNextTurn) return false;
   const nextItem: TurnInboxItem | null = inbox.claimTurn();
   if (!nextItem) return false;
   queueMicrotask(() => {
@@ -83,9 +102,9 @@ export function handleGoalSlashCommand(
     {
       sessionExists: (sid) => Boolean(rt.db.getSession(sid)),
       getGoal: (sid) => rt.goalDriver.getGoal(sid),
-      createGoal: (sid, obj) => rt.goalDriver.createGoal(sid, obj),
+      createGoal: (sid, obj, opts) => rt.goalDriver.createGoal(sid, obj, undefined, opts),
       pauseGoal: (sid) => rt.goalDriver.pauseGoal(sid),
-      resumeGoal: (sid) => rt.goalDriver.resumeGoal(sid),
+      resumeGoal: (sid, opts) => rt.goalDriver.resumeGoal(sid, opts),
       clearGoal: (sid) => rt.goalDriver.clearGoal(sid),
       emitNotice: (severity, title, description) => {
         sendEvent(rt, { type: "notice", sessionId, severity, title, description });

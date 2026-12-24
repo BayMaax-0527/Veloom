@@ -415,6 +415,7 @@ export async function executeLoomi(
           systemPrompt: [...systemParts, instructions].join("\n\n"),
           messages: [apiPrompt(blocks)],
           tools: [...toolset.tools, presentTool],
+          getTools: () => [...toolset.getTools(), presentTool],
           nativeSearch: preparedWebSearch.nativeSearchOptions(async (svc) => {
             const rebuilt = await toolset.activateFallbackSearch(svc);
             if (!rebuilt) return null;
@@ -485,6 +486,7 @@ export async function executeLoomi(
             safeAttachments,
             prior: [],
             instructions,
+            strictProjectFiles: true,
             verifyAcp: verify,
             onMaterialProgress: run.checkpoint,
           }).finally(async () => {

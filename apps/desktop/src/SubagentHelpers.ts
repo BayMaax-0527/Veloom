@@ -214,6 +214,7 @@ export async function resolveDirectSubagentProfile(params: {
   rootSession: SessionRecord | null | undefined;
   parentAgent: InternalSubagent | undefined;
   requestedModel?: string;
+  allowedModels?: readonly string[];
 }): Promise<
   | { ok: true; profile: ApiProviderProfile; providerId: ProviderId; modelId: string }
   | { ok: false; error: string }
@@ -233,10 +234,20 @@ export async function resolveDirectSubagentProfile(params: {
     return { ok: false, error: "No enabled Direct API profile is available for subagent execution." };
   }
 
+  const allowedSet = new Set(params.allowedModels ?? []);
+  const isModelPermitted = (model: string): boolean =>
+    !isBlockedModelId(model) && (allowedSet.size === 0 || allowedSet.has(model));
+
   const pickModel = (profile: ApiProviderProfile, preferred?: string | null): string | null => {
-    const candidate = preferred?.trim() || profile.defaultModel?.trim() || profile.models[0]?.trim() || "";
-    if (!candidate || isBlockedModelId(candidate)) return null;
-    return candidate;
+    const candidates = [
+      preferred?.trim(),
+      profile.defaultModel?.trim(),
+      ...profile.models.map((m) => m.trim()),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && isModelPermitted(candidate)) return candidate;
+    }
+    return null;
   };
 
   if (params.requestedModel) {
@@ -262,7 +273,11 @@ export async function resolveDirectSubagentProfile(params: {
     };
   }
 
-  if (params.parentAgent?.profile && params.parentAgent.modelId) {
+  if (
+    params.parentAgent?.profile &&
+    params.parentAgent.modelId &&
+    isModelPermitted(params.parentAgent.modelId)
+  ) {
     return {
       ok: true,
       profile: params.parentAgent.profile,
@@ -295,6 +310,13 @@ export async function resolveDirectSubagentProfile(params: {
     if (model) {
       return { ok: true, profile, providerId: `api:${profile.id}` as ProviderId, modelId: model };
     }
+  }
+
+  if (allowedSet.size > 0) {
+    return {
+      ok: false,
+      error: `No enabled Direct API profile offers a model in subagentAllowedModels (${[...allowedSet].join(", ")}).`,
+    };
   }
 
   return { ok: false, error: "No allowed model found in enabled Direct API profiles." };

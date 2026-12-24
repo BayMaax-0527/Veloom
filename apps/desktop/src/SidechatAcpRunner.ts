@@ -1,5 +1,5 @@
-import { AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
-import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { AcpGatewaySession } from "@veloom/acp-gateway";
+import { assertAllowedApiRequest, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderId } from "@veloom/shared/Types.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -27,6 +27,9 @@ export async function runDesktopAcpSidechatPrompt(
   params: SidechatAcpPromptParams
 ): Promise<{ stopReason: string }> {
   assertAllowedCliProvider({ providerId: params.providerId });
+  if (params.modelId) {
+    assertAllowedApiRequest({ modelId: params.modelId });
+  }
 
   const providers = await detectDesktopAcpProviders(rt, {
     onlyInstalledOrAdded: false,
@@ -83,12 +86,14 @@ export async function runDesktopAcpSidechatPrompt(
       mcpServers: [],
       timeoutMs: 30_000,
     });
-    if (params.modelId && created.configOptions?.length) {
-      const cfg = extractProviderConfigState(params.providerId, created.configOptions, created.modes);
-      if (cfg.modelConfigId && cfg.currentModelId !== params.modelId) {
-        await client.setConfigOption(cfg.modelConfigId, params.modelId).catch(() => {});
-      }
-    }
+    await client.applySessionPreferences(
+      {
+        providerId: params.providerId,
+        modelId: params.modelId ?? null,
+      },
+      created.configOptions,
+      created.modes
+    );
     params.signal.throwIfAborted();
     const combinedPrompt = [params.systemPrompt, params.promptText].filter(Boolean).join("\n\n");
     const response = await client.prompt(combinedPrompt, params.signal);

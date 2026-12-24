@@ -115,10 +115,14 @@ export interface GoalSlashHandlerContext {
   getGoal: (sessionId: string) => SessionGoalState | null;
   createGoal: (
     sessionId: string,
-    objective: string
+    objective: string,
+    options?: { initialRoundCount?: number }
   ) => { ok: boolean; goal?: SessionGoalState; error?: string };
   pauseGoal: (sessionId: string) => { ok: boolean; goal?: SessionGoalState; error?: string };
-  resumeGoal: (sessionId: string) => { ok: boolean; goal?: SessionGoalState; error?: string };
+  resumeGoal: (
+    sessionId: string,
+    options?: { advanceRound?: boolean }
+  ) => { ok: boolean; goal?: SessionGoalState; error?: string };
   clearGoal: (sessionId: string) => { ok: boolean; cleared: boolean };
   emitNotice: (severity: "info" | "warning", title: string, description: string) => void;
 }
@@ -164,7 +168,7 @@ export function applyGoalSlashCommand(
     return { handled: true, text: "" };
   }
   if (parsed.action === "resume") {
-    const res = ctx.resumeGoal(sessionId);
+    const res = ctx.resumeGoal(sessionId, { advanceRound: true });
     if (!res.ok || !res.goal) {
       ctx.emitNotice("warning", "Goal Resume", res.error ?? "No goal exists to resume.");
       return { handled: true, text: "" };
@@ -173,7 +177,7 @@ export function applyGoalSlashCommand(
   }
   if (parsed.action !== "create") return { handled: true, text: "" };
 
-  const created = ctx.createGoal(sessionId, parsed.objective);
+  const created = ctx.createGoal(sessionId, parsed.objective, { initialRoundCount: 1 });
   if (!created.ok) {
     ctx.emitNotice("warning", "Goal Creation Failed", created.error ?? "Unable to create goal.");
     return { handled: true, text: "" };

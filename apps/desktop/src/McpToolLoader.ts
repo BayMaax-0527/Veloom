@@ -97,10 +97,15 @@ export class McpToolLoader {
   }
 
   /**
-   * Publishes or refreshes the active MCP tool catalog and reconciles all session loaded sets.
-   * Removed tools are pruned cleanly; surviving tools stay loaded with their latest definitions.
+   * Publishes or refreshes the active MCP tool catalog and reconciles loaded sets.
+   * When `options.sessionId` is provided, pruning is strictly scoped to that session so
+   * other sessions' loaded MCP tools are never wiped. When `options.skipPrune` is true
+   * (e.g. read-only / local-only / noExtensions turns), existing loaded sets are preserved.
    */
-  reconcile(entries: readonly OfferedMcpToolEntry[]): void {
+  reconcile(
+    entries: readonly OfferedMcpToolEntry[],
+    options?: { sessionId?: string; skipPrune?: boolean }
+  ): void {
     const nextServers = new Map<string, ServerCatalogBucket>();
     let count = 0;
 
@@ -130,8 +135,9 @@ export class McpToolLoader {
     }
     this.totalOffered = count;
 
-    // Gracefully prune stale tool names on refreshed servers without deleting still-valid loads.
-    for (const perServer of this.sessionStore.values()) {
+    if (options?.skipPrune) return;
+
+    const prunePerServer = (perServer: Map<string, Set<string>>): void => {
       for (const [serverId, loadedNames] of perServer) {
         const bucket = this.servers.get(serverId);
         if (!bucket) {
@@ -147,6 +153,17 @@ export class McpToolLoader {
           perServer.delete(serverId);
         }
       }
+    };
+
+    // Gracefully prune stale tool names on refreshed servers without wiping other sessions.
+    if (options?.sessionId !== undefined) {
+      const targetPerServer = this.sessionStore.get(options.sessionId);
+      if (targetPerServer) prunePerServer(targetPerServer);
+      return;
+    }
+
+    for (const perServer of this.sessionStore.values()) {
+      prunePerServer(perServer);
     }
   }
 

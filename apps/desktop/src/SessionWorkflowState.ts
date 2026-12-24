@@ -180,20 +180,18 @@ export class SessionWorkflowManager {
   ): void {
     const rec = this.getOrCreate(sessionId);
     rec.running = false;
-    if (outcome === "cancelled") {
+    if (outcome === "cancelled" || outcome === "error") {
       if (rec.questionWaiter) {
         const qId = rec.questionWaiter.requestId;
-        rec.pendingQuestion = null;
         this.clearQuestionWaiter(rec, { kind: "skipped", questionId: qId });
       }
+      rec.pendingQuestion = null;
       if (rec.planReviewWaiter) {
-        rec.pendingPlanReview = null;
         this.clearPlanWaiter(rec, { action: "dismiss" });
       }
-      rec.lastOutcome = "cancelled";
-    } else if (outcome === "error") {
-      rec.lastOutcome = "error";
-      rec.errorLabel = errorMessage?.trim().slice(0, 140) || undefined;
+      rec.pendingPlanReview = null;
+      rec.lastOutcome = outcome;
+      rec.errorLabel = outcome === "error" ? errorMessage?.trim().slice(0, 140) || undefined : undefined;
     } else {
       rec.lastOutcome = "completed";
       rec.unreadDone = true;
@@ -464,7 +462,23 @@ export class SessionWorkflowManager {
     if (rec.planReviewWaiter) {
       this.clearPlanWaiter(rec, { action: "dismiss" });
     }
+    rec.pendingQuestion = null;
+    rec.pendingPlanReview = null;
     this.sessions.delete(sessionId);
     this.deps.onSessionStatusesUpdated?.(this.listStatuses());
+  }
+
+  disposeAll(): void {
+    for (const rec of this.sessions.values()) {
+      if (rec.questionWaiter) {
+        this.clearQuestionWaiter(rec, { kind: "skipped", questionId: rec.questionWaiter.requestId });
+      }
+      if (rec.planReviewWaiter) {
+        this.clearPlanWaiter(rec, { action: "dismiss" });
+      }
+      rec.pendingQuestion = null;
+      rec.pendingPlanReview = null;
+    }
+    this.sessions.clear();
   }
 }
