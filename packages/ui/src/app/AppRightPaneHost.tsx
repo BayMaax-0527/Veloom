@@ -59,6 +59,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onTabsChange={saveRightTabs}
       visible={nav.rightbarVisible}
       projectId={activeProjectId}
+      activeSessionId={app.activeSessionId}
       projectRoot={activeProject?.path ?? null}
       projectName={activeProject?.name ?? null}
       loomiAgent={agentPage ? { agent, refreshSignal: loom.loom2RefreshSignal, loomiName } : undefined}
@@ -125,6 +126,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       requestedPlanReview={requestedPlanReview}
       onConsumeRequestedPlanReview={() => setRequestedPlanReview(null)}
       activePlanReview={activePlanReview}
+      resolvedPlanReview={agentWorkflow.lastResolvedPlanReview}
       onApprovePlanReview={async (sessionId, reviewId) => {
         await agentWorkflow.resolvePlanReview(sessionId, { reviewId, action: "approve" });
       }}

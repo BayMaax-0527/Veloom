@@ -1,5 +1,5 @@
 import type { UserQuestionRequest, UserQuestionSubmitInput } from "@veloom/shared";
-import { Check, Clock, HelpCircle, Minimize2 } from "lucide-react";
+import { Check, ChevronDown, Clock, HelpCircle } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -122,12 +122,12 @@ export function QuestionComposerCard({ request, onAnswer, onMinimize }: Question
             <Button
               variant="ghost"
               size="sm"
-              iconOnly
               title={t("aw.question.minimizeTitle")}
               aria-label={t("aw.question.minimizeAria")}
               onClick={onMinimize}
             >
-              <Minimize2 size={14} />
+              <ChevronDown size={13} aria-hidden="true" />
+              <span>{t("aw.question.minimizeLabel")}</span>
             </Button>
           ) : undefined
         }

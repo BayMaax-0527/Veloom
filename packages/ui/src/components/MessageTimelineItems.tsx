@@ -193,12 +193,16 @@ export function extractDeliverables(
   projectRoot?: string | null
 ): DeliverableFileItem[] {
   const map = new Map<string, DeliverableFileItem>();
-  const normalizedRoot = projectRoot ? (projectRoot.endsWith("/") ? projectRoot : `${projectRoot}/`) : null;
+  const normalizePathForCompare = (raw: string): string => {
+    const slashes = raw.replaceAll("\\", "/");
+    return /^[A-Za-z]:\//.test(slashes) ? `${slashes[0]!.toLowerCase()}${slashes.slice(1)}` : slashes;
+  };
+  const normalizedRoot = projectRoot ? `${normalizePathForCompare(projectRoot).replace(/\/+$/, "")}/` : null;
 
   const isInsideWorkspace = (p: string): boolean => {
-    if (!p || !p.startsWith("/")) return false;
+    if (!p || (!p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p))) return false;
     if (!normalizedRoot) return true;
-    return p.startsWith(normalizedRoot);
+    return normalizePathForCompare(p).startsWith(normalizedRoot);
   };
 
   const docRefBadge = t("cm.tl.badgeDocRef");

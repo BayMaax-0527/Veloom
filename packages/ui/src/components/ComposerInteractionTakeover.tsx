@@ -51,9 +51,15 @@ export interface PlanReviewComposerCardProps {
   review: PlanReviewRequest;
   onResolve: (decision: PlanReviewDecisionInput) => Promise<{ ok: boolean; error?: string } | void> | void;
   onPreviewPlan?: (review: PlanReviewRequest) => void;
+  planPreviewActive?: boolean;
 }
 
-export function PlanReviewComposerCard({ review, onResolve, onPreviewPlan }: PlanReviewComposerCardProps) {
+export function PlanReviewComposerCard({
+  review,
+  onResolve,
+  onPreviewPlan,
+  planPreviewActive = false,
+}: PlanReviewComposerCardProps) {
   const { t } = useT();
   const [trackedReviewId, setTrackedReviewId] = useState(review.id);
   const [reviseOpen, setReviseOpen] = useState(false);
@@ -136,7 +142,7 @@ export function PlanReviewComposerCard({ review, onResolve, onPreviewPlan }: Pla
           </span>
         }
         trailing={
-          onPreviewPlan ? (
+          onPreviewPlan && !planPreviewActive ? (
             <Button variant="secondary" size="sm" onClick={() => onPreviewPlan(review)}>
               <Eye size={13} aria-hidden="true" />
               <span>{t("aw.plan.previewBtn")}</span>
@@ -217,11 +223,17 @@ export function PlanReviewComposerCard({ review, onResolve, onPreviewPlan }: Pla
 
 export interface RecoveryBannerCardProps {
   record: InterruptedSessionRecord | null;
+  secondaryCta?: boolean;
   onResume: (sessionId: string) => Promise<{ ok: boolean; error?: string } | void> | void;
   onDismiss: (sessionId: string) => Promise<{ ok: boolean } | void> | void;
 }
 
-export function RecoveryBannerCard({ record, onResume, onDismiss }: RecoveryBannerCardProps) {
+export function RecoveryBannerCard({
+  record,
+  secondaryCta = false,
+  onResume,
+  onDismiss,
+}: RecoveryBannerCardProps) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
 
@@ -261,7 +273,7 @@ export function RecoveryBannerCard({ record, onResume, onDismiss }: RecoveryBann
               {t("aw.recovery.dismissBtn")}
             </Button>
             <Button
-              variant="primary"
+              variant={secondaryCta ? "secondary" : "primary"}
               size="sm"
               loading={busy}
               onClick={() => {
@@ -292,6 +304,7 @@ export interface ComposerInteractionTakeoverProps {
     decision: PlanReviewDecisionInput
   ) => Promise<{ ok: boolean; error?: string } | void> | void;
   onPreviewPlanReview?: (review: PlanReviewRequest) => void;
+  planPreviewActive?: boolean;
   dockSlot?: React.ReactNode;
 }
 
@@ -304,6 +317,7 @@ export function ComposerInteractionTakeover({
   onMinimizeQuestion,
   onResolvePlanReview,
   onPreviewPlanReview,
+  planPreviewActive = false,
   dockSlot,
 }: ComposerInteractionTakeoverProps) {
   const kind = resolveComposerTakeoverKind({
@@ -331,6 +345,7 @@ export function ComposerInteractionTakeover({
             review={pendingPlanReview}
             onResolve={onResolvePlanReview}
             onPreviewPlan={onPreviewPlanReview}
+            planPreviewActive={planPreviewActive}
           />
         )}
       </div>

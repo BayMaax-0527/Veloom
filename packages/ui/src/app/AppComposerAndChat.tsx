@@ -8,6 +8,7 @@ import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
+import { parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { ComposerDockStrip } from "../components/ComposerDockStrip.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import {
@@ -164,6 +165,14 @@ function AppChatComposerSeat({
       void app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined });
       return;
     }
+    if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
+      setInput("");
+      if (activeSessionId) {
+        saveSessionDraft(activeProjectId, activeSessionId, "");
+      }
+      void app.handleControlSlashCommand(trimmed);
+      return;
+    }
     const canRouteNativeInbox = Boolean(
       activeSessionId && agentWorkflow && trimmed.length > 0 && attachments.length === 0
     );
@@ -243,6 +252,7 @@ function AppChatComposerSeat({
     !inline && !isStreaming && agentWorkflow?.activeInterrupted ? (
       <RecoveryBannerCard
         record={agentWorkflow.activeInterrupted}
+        secondaryCta={takeoverKind !== "none"}
         onResume={async (sid) => {
           const res = await agentWorkflow.resumeInterrupted(sid);
           if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
@@ -251,6 +261,12 @@ function AppChatComposerSeat({
         onDismiss={(sid) => agentWorkflow.dismissInterrupted(sid)}
       />
     ) : null;
+
+  const isPlanPreviewTabActive = Boolean(
+    nav.rightbarVisible &&
+      pendingPlanReview &&
+      app.activeRightTabId === `plan_preview:${pendingPlanReview.id}`
+  );
 
   if (takeoverKind !== "none" && activeSessionId && agentWorkflow) {
     return (
@@ -261,6 +277,7 @@ function AppChatComposerSeat({
           pendingQuestion={pendingQuestion}
           questionMinimized={isQuestionMinimized}
           pendingPlanReview={pendingPlanReview}
+          planPreviewActive={isPlanPreviewTabActive}
           dockSlot={dockSlot}
           onAnswerQuestion={(answer) => agentWorkflow.answerQuestion(activeSessionId, answer)}
           onMinimizeQuestion={() => {
@@ -648,7 +665,7 @@ export function AppChatMainStage({ app }: { app: AppState }) {
       onKillJob={agentPowerTools.killJob}
       onOpenSidechat={(sidechatId) => {
         const match = agentPowerTools.sidechats.find((s) => s.id === sidechatId);
-        app.handleOpenSidechatTab(sidechatId, match?.title);
+        app.handleOpenSidechatTab(sidechatId, match?.title, activeSessionId ?? undefined);
       }}
       onCreateSidechat={activeSessionId ? () => void app.handleStartSidechat() : undefined}
       onCloseSidechat={agentPowerTools.closeSidechat}
@@ -660,7 +677,7 @@ export function AppChatMainStage({ app }: { app: AppState }) {
             teamBoard={agentCollab.teamBoard}
             onOpenSubagent={(subagentId) => {
               const match = agentCollab.subagents.find((s) => s.id === subagentId);
-              app.handleOpenSubagentTab(subagentId, match?.name);
+              app.handleOpenSubagentTab(subagentId, match?.name, activeSessionId ?? undefined);
             }}
             onInterruptSubagent={agentCollab.interruptSubagent}
           />

@@ -446,6 +446,7 @@ export function useAppState() {
     spacesByProject: nav.spacesByProject,
     forgetProjectDrafts,
     onOpenSidechat: agentRuntime.handleStartSidechat,
+    onControlSlashCommand: agentRuntime.handleControlSlashCommand,
   });
 
   const { unsentDraftTitle, discardUnsentDraft } = useEmptySessionGuard({

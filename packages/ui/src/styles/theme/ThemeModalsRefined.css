@@ -319,6 +319,7 @@
 }
 
 /* Sculpted Pill Select Controls */
+.vl-settings-select,
 .lc .vl-settings-select,
 .vl-loom-cfg-panel .vl-settings-select,
 .vl-settings-panel .vl-settings-select {
@@ -376,6 +377,7 @@
   max-width: 100%;
 }
 
+.vl-settings-select:focus,
 .lc .vl-settings-select:focus,
 .vl-loom-cfg-panel .vl-settings-select:focus,
 .vl-settings-panel .vl-settings-select:focus {
@@ -384,6 +386,7 @@
   box-shadow: var(--vl-capsule-shadow-hover);
 }
 
+.vl-settings-select:focus-visible,
 .lc .vl-settings-select:focus-visible,
 .vl-loom-cfg-panel .vl-settings-select:focus-visible,
 .vl-settings-panel .vl-settings-select:focus-visible {
@@ -806,19 +809,22 @@
 }
 
 .vl-settings-panel .vl-cli-state-pill {
-  background: transparent;
-  padding: 0;
-  font-size: var(--vl-text-xs);
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: var(--vl-hover);
+  color: var(--vl-ink-2);
+  font-size: var(--vl-text-2xs);
   font-weight: 500;
+  line-height: 1;
 }
-
 .vl-settings-panel .vl-cli-state-pill.is-ready {
-  background: transparent;
+  background: var(--vl-success-soft);
   color: var(--vl-success-ink);
 }
-
 .vl-settings-panel .vl-cli-state-pill.is-warn {
-  background: transparent;
+  background: var(--vl-warn-soft);
   color: var(--vl-warning-ink);
 }
 

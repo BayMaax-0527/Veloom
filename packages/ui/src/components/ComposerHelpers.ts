@@ -59,6 +59,76 @@ export interface MentionCandidateGroups {
   files: MentionOption[];
 }
 
+const SESSION_REF_TOKEN_RE = /@\[([^\]\r\n]{1,64})\]\(veloom-session:([A-Za-z0-9._:-]+)\)/g;
+
+export type SessionRefTextSegment =
+  { type: "text"; text: string } | { type: "session_ref"; title: string; sessionId: string; raw: string };
+
+export function parseSessionReferenceSegments(input: string): SessionRefTextSegment[] {
+  if (!input) return [];
+  const out: SessionRefTextSegment[] = [];
+  let cursor = 0;
+  SESSION_REF_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SESSION_REF_TOKEN_RE.exec(input)) !== null) {
+    if (match.index > cursor) {
+      out.push({ type: "text", text: input.slice(cursor, match.index) });
+    }
+    out.push({
+      type: "session_ref",
+      title: match[1]!,
+      sessionId: match[2]!,
+      raw: match[0],
+    });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < input.length) {
+    out.push({ type: "text", text: input.slice(cursor) });
+  }
+  return out;
+}
+
+export function formatSessionReferenceText(input: string): string {
+  if (!input || !input.includes("veloom-session:")) return input;
+  return input.replace(SESSION_REF_TOKEN_RE, (_raw, title: string) => `@${title}`);
+}
+
+export type ControlSlashCommand =
+  | { kind: "plan_set"; enabled: boolean }
+  | { kind: "goal_status" }
+  | { kind: "goal_pause" }
+  | { kind: "goal_resume" }
+  | { kind: "goal_clear" }
+  | { kind: "goal_create"; objective: string };
+
+/**
+ * Parses bare /plan and /goal control slash commands so both idle and busy
+ * submission paths can invoke typed IPC without creating phantom chat bubbles.
+ */
+export function parseControlSlashCommand(rawText: string): ControlSlashCommand | null {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith("/")) return null;
+
+  if (/^\/plan(?:\s+on)?$/i.test(trimmed)) {
+    return { kind: "plan_set", enabled: true };
+  }
+  if (/^\/plan\s+off$/i.test(trimmed)) {
+    return { kind: "plan_set", enabled: false };
+  }
+
+  const goalMatch = /^\/goal(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (goalMatch) {
+    const arg = (goalMatch[1] ?? "").trim();
+    if (!arg || /^status$/i.test(arg)) return { kind: "goal_status" };
+    if (/^pause$/i.test(arg)) return { kind: "goal_pause" };
+    if (/^resume$/i.test(arg)) return { kind: "goal_resume" };
+    if (/^(?:clear|off|stop)$/i.test(arg)) return { kind: "goal_clear" };
+    return { kind: "goal_create", objective: arg };
+  }
+
+  return null;
+}
+
 export function sanitizeSessionReferenceTitle(rawTitle: string, fallbackId: string): string {
   const cleaned = rawTitle
     .replace(/[\r\n\t]+/g, " ")
@@ -379,6 +449,7 @@ export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGr
   const referencedSessionIds = new Set<string>();
   for (const item of groups.sessionRefs ?? []) {
     if (seenIds.has(item.id)) continue;
+    if (!matchesMentionQuery(item, q)) continue;
     seenIds.add(item.id);
     if (item.sessionId) referencedSessionIds.add(item.sessionId);
     sessionRefOut.push(item);
@@ -393,7 +464,9 @@ export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGr
   const loomOut = pickFrom(groups.loom, isSearching ? 10 : 5);
   const ruleOut = pickFrom(groups.rules, isSearching ? 10 : 5);
   const pluginOut = pickFrom(groups.plugins, isSearching ? 12 : 6);
-  const convOut = pickFrom(dedupedConversations, isSearching ? 8 : 4);
+  const convLimit =
+    referencedSessionIds.size > 0 ? Math.max(0, sessionRefLimit - sessionRefOut.length) : isSearching ? 8 : 4;
+  const convOut = convLimit > 0 ? pickFrom(dedupedConversations, convLimit) : [];
   const fileOut = pickFrom(groups.files, isSearching ? 18 : 10, seenRulePaths);
 
   return [...loomOut, ...ruleOut, ...pluginOut, ...sessionRefOut, ...convOut, ...fileOut].slice(
@@ -448,6 +521,18 @@ export function buildSlashOptions(
       category: isSkill ? "skill" : "command",
       source: isSkill ? "skill" : "acp",
       sourceLabel: isSkill ? t("cc.composer.engineSkillBadge") : t("cc.composer.builtinBadge"),
+    });
+  }
+
+  if (!dedup.has("plan")) {
+    dedup.set("plan", {
+      name: "plan",
+      displayName: "plan",
+      description: t("aw.plan.slashDesc"),
+      hint: t("aw.plan.slashHint"),
+      category: "command",
+      source: "acp",
+      sourceLabel: t("cc.composer.builtinBadge"),
     });
   }
 

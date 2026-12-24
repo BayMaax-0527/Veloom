@@ -1,6 +1,16 @@
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
-import { AlertTriangle, ArrowDown, Check, Copy, GitFork, Pencil, RotateCcw, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  Check,
+  Copy,
+  GitFork,
+  MessageSquare,
+  Pencil,
+  RotateCcw,
+  ShieldAlert,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerUseMonitorSnapshot } from "../../../shared/src/ComputerUseTypes.js";
@@ -25,6 +35,7 @@ import {
   historyLabels,
 } from "../components/ChatAttachments.js";
 import { ChatInPageSearchBar } from "../components/ChatInPageSearchBar.js";
+import { parseSessionReferenceSegments } from "../components/ComposerHelpers.js";
 import { ChatTurnNavigator, type ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import { ComputerUseAuthCard, isComputerUsePermissionRequest } from "../components/ComputerUseAuthCard.js";
 import { ElicitationCard } from "../components/ElicitationCard.js";
@@ -423,7 +434,35 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         })}
                       </div>
                     )}
-                    {m.content && <div className="msg-bubble-user">{m.content}</div>}
+                    {m.content && (
+                      <div className="msg-bubble-user">
+                        {parseSessionReferenceSegments(m.content).map((seg, segIdx) =>
+                          seg.type === "text" ? (
+                            <span key={segIdx}>{seg.text}</span>
+                          ) : onJumpToSessionMessage ? (
+                            <button
+                              key={`${seg.sessionId}:${segIdx}`}
+                              type="button"
+                              className="vl-user-session-ref-pill is-clickable"
+                              title={`@${seg.title}`}
+                              onClick={() => onJumpToSessionMessage(seg.sessionId, null)}
+                            >
+                              <MessageSquare size={12} aria-hidden="true" />
+                              <span>@{seg.title}</span>
+                            </button>
+                          ) : (
+                            <span
+                              key={`${seg.sessionId}:${segIdx}`}
+                              className="vl-user-session-ref-pill"
+                              title={`@${seg.title}`}
+                            >
+                              <MessageSquare size={12} aria-hidden="true" />
+                              <span>@{seg.title}</span>
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
                     {m.blocks?.some((b) => b.type === "notice" && b.id === "turn-failed") && (
                       <div
                         className="tl-notice"

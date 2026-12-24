@@ -1,5 +1,5 @@
 import type { SidechatThread } from "@veloom/shared";
-import { ArrowUp, Check, Copy, CornerDownLeft, MessagesSquare, Quote, Square, X } from "lucide-react";
+import { ArrowUp, Check, Copy, CornerDownLeft, MessagesSquare, Quote, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -15,7 +15,7 @@ export interface SidechatTabProps {
   onStop: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
   onCloseThread?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertToComposer: (text: string) => void;
-  onCloseTab: () => void;
+  onCloseTab?: () => void;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
 }
@@ -27,7 +27,6 @@ export function SidechatTab({
   onSendMessage,
   onStop,
   onInsertToComposer,
-  onCloseTab,
   onOpenLocalFile,
   onOpenWebUrl,
 }: SidechatTabProps) {
@@ -118,31 +117,13 @@ export function SidechatTab({
       className={[styles.tabRoot, !active ? styles.tabRootHidden : ""].filter(Boolean).join(" ")}
       aria-label={t("apt.sidechat.tabAria")}
     >
-      <header className={styles.header}>
-        <div className={styles.headerCopy}>
-          <span className={styles.headerIcon} aria-hidden="true">
-            <MessagesSquare size={15} />
-          </span>
-          <span className={styles.headerTitle}>{thread?.title || t("apt.sidechat.tabTitle")}</span>
-          {thread?.running ? (
-            <Badge tone="accent" size="sm" dot>
-              {t("apt.sidechat.streamingBadge")}
-            </Badge>
-          ) : null}
+      {thread?.running ? (
+        <div className={`rp-subtoolbar ${styles.subtoolbar}`}>
+          <Badge tone="accent" size="sm" dot>
+            {t("apt.sidechat.streamingBadge")}
+          </Badge>
         </div>
-        <div className={styles.headerActions}>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            title={t("apt.sidechat.closeTabAria")}
-            aria-label={t("apt.sidechat.closeTabAria")}
-            onClick={onCloseTab}
-          >
-            <X size={14} />
-          </Button>
-        </div>
-      </header>
+      ) : null}
 
       {thread?.quoteText?.trim() ? (
         <div className={styles.quoteBar}>

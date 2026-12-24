@@ -27,6 +27,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { Select } from "../primitives/Index.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsSpeechSectionProps {
@@ -568,7 +569,7 @@ export function SettingsSpeechSection({
                     : t("sp.speech.cloudChannelEmptyDesc")}
                 </p>
               </div>
-              <select
+              <Select
                 className="vl-settings-select"
                 aria-label={t("sp.speech.cloudProfileAria")}
                 disabled={cloudProfiles.length === 0}
@@ -584,7 +585,7 @@ export function SettingsSpeechSection({
                 ) : (
                   <option value="">{t("sp.speech.noCloudProfile")}</option>
                 )}
-              </select>
+              </Select>
             </div>
 
             <div className="vl-settings-row">
@@ -620,7 +621,7 @@ export function SettingsSpeechSection({
             <div className="vl-setting-label">{t("sp.speech.languageLabel")}</div>
             <p>{t("sp.speech.languageDesc")}</p>
           </div>
-          <select
+          <Select
             className="vl-settings-select"
             aria-label={t("sp.speech.languageAria")}
             value={speechPref.language}
@@ -631,7 +632,7 @@ export function SettingsSpeechSection({
                 {opt.labelKey ? t(opt.labelKey) : opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div className="vl-settings-row">
@@ -653,7 +654,7 @@ export function SettingsSpeechSection({
             )}
           </div>
           <div className="vl-settings-inline-actions">
-            <select
+            <Select
               className="vl-settings-select"
               aria-label={t("sp.speech.micDeviceAria")}
               value={speechPref.inputDeviceId ?? ""}
@@ -665,7 +666,7 @@ export function SettingsSpeechSection({
                   {dev.label || t("sp.speech.micFallback", { index: idx + 1 })}
                 </option>
               ))}
-            </select>
+            </Select>
             <button
               type="button"
               className="vl-modal-pill-btn is-icon"

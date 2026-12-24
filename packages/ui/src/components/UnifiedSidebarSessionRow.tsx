@@ -117,7 +117,7 @@ export function UnifiedSidebarSessionRow({
         (sessionStatus.onClick ? (
           <button
             type="button"
-            className={`vl-session-attention ${statusToneClass}`}
+            className={`vl-session-attention ${statusToneClass}${sessionStatus.label ? "" : " is-dot-only"}`}
             title={statusAccessibleLabel}
             aria-label={statusAccessibleLabel}
             onClick={(e) => {
@@ -131,7 +131,7 @@ export function UnifiedSidebarSessionRow({
         ) : (
           <span
             role="status"
-            className={`vl-session-attention ${statusToneClass}`}
+            className={`vl-session-attention ${statusToneClass}${sessionStatus.label ? "" : " is-dot-only"}`}
             title={statusAccessibleLabel}
             aria-label={statusAccessibleLabel}
           >

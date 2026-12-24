@@ -37,10 +37,14 @@ import {
   buildFileEntryFromPath,
   createBrowserTabItem,
   createGuideTab,
+  filterTabsForSession,
   type PlanPreviewRequest,
+  resolveActiveTabForSession,
   type RightTabItem,
   type RightWorkbenchSubagentCollabProps,
   type SidechatTabRequest,
+  upsertPlanPreviewTab,
+  upsertSidechatTab,
   upsertSubagentTab,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
@@ -61,6 +65,7 @@ interface RightWorkbenchPaneProps {
   onTabsChange: (state: WorkbenchTabs) => void;
   visible: boolean;
   projectId?: string | null;
+  activeSessionId?: string | null;
   projectRoot: string | null;
   projectName?: string | null;
   loom2Docs?: LoomDocSummaryCard[];
@@ -79,6 +84,7 @@ interface RightWorkbenchPaneProps {
   requestedPlanReview?: PlanPreviewRequest | null;
   onConsumeRequestedPlanReview?: () => void;
   activePlanReview?: PlanPreviewRequest | null;
+  resolvedPlanReview?: { sessionId: string; reviewId: string; status: PlanPreviewRequest["status"] } | null;
   onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
   requestedSidechat?: SidechatTabRequest | null;
   onConsumeRequestedSidechat?: () => void;
@@ -122,6 +128,7 @@ export function RightWorkbenchPane({
   onTabsChange,
   visible,
   projectId = null,
+  activeSessionId,
   projectRoot,
   projectName,
   loom2Docs = [],
@@ -140,6 +147,7 @@ export function RightWorkbenchPane({
   requestedPlanReview,
   onConsumeRequestedPlanReview,
   activePlanReview,
+  resolvedPlanReview,
   onApprovePlanReview,
   requestedSidechat,
   onConsumeRequestedSidechat,
@@ -465,80 +473,62 @@ export function RightWorkbenchPane({
   // Open Plan Review preview tab inside Right Workbench (native tab, zero fixed portal)
   useEffect(() => {
     if (!requestedPlanReview) return;
-    const tabId = `plan_preview:${requestedPlanReview.reviewId}`;
-    const headingMatch = /^#\s+(.+)$/m.exec(requestedPlanReview.planMarkdown);
-    const title = (
-      requestedPlanReview.title ||
-      headingMatch?.[1]?.trim() ||
-      translate("aw.plan.tabTitle")
-    ).slice(0, 36);
-    const nextTab: RightTabItem = {
-      id: tabId,
-      kind: "plan_preview",
-      reviewId: requestedPlanReview.reviewId,
-      sessionId: requestedPlanReview.sessionId,
-      title,
-      summary: requestedPlanReview.summary,
-      planMarkdown: requestedPlanReview.planMarkdown,
-      status: requestedPlanReview.status,
-    };
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) {
-        return prev.map((t) => (t.id === tabId ? nextTab : t));
-      }
-      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
-      return [...prev, nextTab];
-    });
-    setActiveTabId(tabId);
+    setTabs((prev) => upsertPlanPreviewTab(prev, requestedPlanReview).tabs);
+    setActiveTabId(`plan_preview:${requestedPlanReview.reviewId}`);
     onConsumeRequestedPlanReview?.();
   }, [requestedPlanReview, onConsumeRequestedPlanReview]);
 
   // Open native Sidechat tab inside Right Workbench
   useEffect(() => {
     if (!requestedSidechat) return;
-    const tabId = `sidechat:${requestedSidechat.sidechatId}`;
-    const title = (requestedSidechat.title?.trim() || translate("apt.sidechat.tabTitle")).slice(0, 36);
-    const nextTab: RightTabItem = {
-      id: tabId,
-      kind: "sidechat",
-      sidechatId: requestedSidechat.sidechatId,
-      title,
-    };
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) {
-        return prev.map((t) => (t.id === tabId ? nextTab : t));
-      }
-      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
-      return [...prev, nextTab];
-    });
-    setActiveTabId(tabId);
+    setTabs((prev) => upsertSidechatTab(prev, requestedSidechat, activeSessionId).tabs);
+    setActiveTabId(`sidechat:${requestedSidechat.sidechatId}`);
     onConsumeRequestedSidechat?.();
-  }, [requestedSidechat, onConsumeRequestedSidechat]);
+  }, [requestedSidechat, activeSessionId, onConsumeRequestedSidechat]);
 
   // Open native Subagent tab inside Right Workbench
   useEffect(() => {
     const req = subagentCollab?.requestedSubagent;
     if (!req) return;
-    setTabs((prev) => upsertSubagentTab(prev, req).tabs);
+    setTabs((prev) => upsertSubagentTab(prev, req, activeSessionId).tabs);
     setActiveTabId(`subagent:${req.subagentId}`);
     subagentCollab?.onConsumeRequestedSubagent?.();
-  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent]);
+  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent, activeSessionId]);
 
-  const lastActivePlanReviewRef = useRef<string | null>(null);
   useEffect(() => {
-    const prevId = lastActivePlanReviewRef.current;
-    const nextId = activePlanReview?.reviewId ?? null;
-    lastActivePlanReviewRef.current = nextId;
-    if (prevId && prevId !== nextId) {
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab.kind === "plan_preview" && tab.reviewId === prevId && tab.status === "pending"
-            ? { ...tab, status: "dismissed" }
-            : tab
-        )
-      );
+    if (!resolvedPlanReview) return;
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.kind === "plan_preview" &&
+        tab.reviewId === resolvedPlanReview.reviewId &&
+        tab.sessionId === resolvedPlanReview.sessionId
+          ? { ...tab, status: resolvedPlanReview.status }
+          : tab
+      )
+    );
+  }, [resolvedPlanReview]);
+
+  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (activeSessionId === undefined) return;
+    const { nextActiveId, needsGuide } = resolveActiveTabForSession(
+      tabsRef.current,
+      activeSessionId,
+      activeTabIdRef.current,
+      activeTabBySessionRef.current
+    );
+    if (nextActiveId !== null) {
+      if (nextActiveId !== activeTabIdRef.current) setActiveTabId(nextActiveId);
+      return;
     }
-  }, [activePlanReview?.reviewId]);
+    if (needsGuide && visible) {
+      const g = createGuideTab();
+      setTabs((prev) => (prev.some((tab) => tab.kind === "guide") ? prev : [...prev, g]));
+      setActiveTabId(g.id);
+    } else if (activeTabIdRef.current !== "") {
+      setActiveTabId("");
+    }
+  }, [activeSessionId, activeTabId, visible]);
 
   function setTabDirty(tabId: string, dirty: boolean) {
     setTabs((previous) => {
@@ -573,20 +563,20 @@ export function RightWorkbenchPane({
     }
 
     const snapshot = tabsRef.current;
-    const idx = snapshot.findIndex((t) => t.id === tabId);
-    if (idx < 0) return;
-    const next = snapshot.filter((t) => t.id !== tabId);
+    const visibleBefore = filterTabsForSession(snapshot, activeSessionId);
+    const visibleIdx = visibleBefore.findIndex((t) => t.id === tabId);
+    const nextVisible = filterTabsForSession(
+      snapshot.filter((t) => t.id !== tabId),
+      activeSessionId
+    );
     setTabs((prev) => prev.filter((t) => t.id !== tabId));
-
-    if (next.length === 0) {
+    if (nextVisible.length === 0) {
       setActiveTabId("");
       onCollapse();
       return;
     }
-
     if (activeTabIdRef.current === tabId) {
-      const fallback = next[Math.max(0, idx - 1)] ?? next[0];
-      setActiveTabId(fallback.id);
+      setActiveTabId((nextVisible[Math.max(0, visibleIdx - 1)] ?? nextVisible[0]).id);
     }
   }
 
@@ -695,7 +685,7 @@ export function RightWorkbenchPane({
 
   const pendingDrafts = drafts.filter((d) => d.status === "pending");
   // Cached project tabs are navigation hints. Never re-expose an old title after a scope change.
-  const visibleTabs = tabs.map((tab) => {
+  const visibleTabs = filterTabsForSession(tabs, activeSessionId).map((tab) => {
     if (tab.kind === "catalog") return { ...tab, title: tr("dr.contentCatalog") };
     if (tab.kind === "files") return { ...tab, title: tr("dr.localFiles") };
     if (tab.kind === "changes") return { ...tab, title: tr("dr.pane.changesReview") };

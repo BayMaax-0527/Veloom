@@ -205,10 +205,12 @@ export function ComposerDockStrip({
   if (!goalSlot && !hasTodos && !hasQueue) return null;
 
   return (
-    <div className={styles.dockRoot}>
-      {goalSlot}
-      {hasTodos && <TodoDock todos={todos} />}
-      {hasQueue && <QueueDock queue={queue} onRemoveItem={onRemoveQueued} onClearAll={onClearQueue} />}
+    <div className={styles.dockRoot} data-dock-strip="true">
+      <div className={styles.dockCard}>
+        {goalSlot}
+        {hasTodos && <TodoDock todos={todos} />}
+        {hasQueue && <QueueDock queue={queue} onRemoveItem={onRemoveQueued} onClearAll={onClearQueue} />}
+      </div>
     </div>
   );
 }

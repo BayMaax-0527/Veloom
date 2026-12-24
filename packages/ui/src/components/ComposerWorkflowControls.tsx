@@ -59,7 +59,7 @@ export interface BusySubmitModeToggleProps {
 export function BusySubmitModeToggle({ mode, onChange }: BusySubmitModeToggleProps) {
   const { t } = useT();
   return (
-    <div className={styles.busyToggle} role="group" aria-label={t("aw.busy.modeGroupAria")}>
+    <div className={`vl-segmented ${styles.busyToggle}`} role="group" aria-label={t("aw.busy.modeGroupAria")}>
       <button
         type="button"
         aria-pressed={mode === "steer"}

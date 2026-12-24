@@ -223,8 +223,12 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
             title={statusLabel()}
             aria-hidden="true"
           />
-          <Target size={13} className={styles.leadIcon} aria-hidden="true" />
-          <Badge tone={goalStatusTone(goal.status)} size="sm" className={styles.roundBadge}>
+          {!isDisarmed && <Target size={13} className={styles.leadIcon} aria-hidden="true" />}
+          <Badge
+            tone={isDisarmed ? "neutral" : goalStatusTone(goal.status)}
+            size="sm"
+            className={styles.roundBadge}
+          >
             {t("ac.goal.roundBadge", { round: goal.roundCount, max: goal.maxRounds })}
           </Badge>
           {isDisarmed ? (
@@ -291,7 +295,7 @@ export function GoalBar({ goal, onUpdate, onPause, onResume, onClear }: GoalBarP
         <div className={styles.actions}>
           {showResume ? (
             <Button
-              variant={isDisarmed ? "accent" : "ghost"}
+              variant={isDisarmed ? "secondary" : "ghost"}
               size="sm"
               loading={busyAction === "resume"}
               aria-label={t("ac.goal.resumeAria")}

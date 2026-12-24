@@ -17,7 +17,11 @@ import { useAppKeyboardShortcuts } from "../app/UseAppKeyboardShortcuts.js";
 import { createMockVeloomClient, VeloomClientProvider } from "../services/VeloomClient.js";
 import { buildSlashOptions } from "./ComposerHelpers.js";
 import { SelectionActionPopover } from "./SelectionActionPopover.js";
-import { SessionActivityPanel, SessionActivityToggle } from "./SessionActivityPanel.js";
+import {
+  formatActivityDuration,
+  SessionActivityPanel,
+  SessionActivityToggle,
+} from "./SessionActivityPanel.js";
 import { SidechatTab } from "./SidechatTab.js";
 import { ChatCanvasViewToggle, TrajectoryView } from "./TrajectoryView.js";
 
@@ -174,7 +178,7 @@ describe("Phase 3B DSH Workbench UI", () => {
   it("renders idle icon button vs active glowing Session Island pill with live count", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
-      <SessionActivityToggle runningJobs={0} activeSidechats={0} open={false} onToggle={onToggle} />
+      <SessionActivityToggle runningJobs={0} runningSidechats={0} open={false} onToggle={onToggle} />
     );
 
     const idleBtn = screen.getByRole("button", { name: "打开会话活动面板" });
@@ -183,14 +187,18 @@ describe("Phase 3B DSH Workbench UI", () => {
     fireEvent.click(idleBtn);
     expect(onToggle).toHaveBeenCalledTimes(1);
 
-    rerender(<SessionActivityToggle runningJobs={2} activeSidechats={1} open={false} onToggle={onToggle} />);
+    rerender(<SessionActivityToggle runningJobs={2} runningSidechats={1} open={false} onToggle={onToggle} />);
     const activeBtn = screen.getByRole("button", { name: "会话活动：运行中 3 项" });
     expect(activeBtn.getAttribute("data-island-state")).toBe("active");
     expect(screen.getByText("运行中 3")).toBeTruthy();
 
     setActiveLocale("en-US");
-    rerender(<SessionActivityToggle runningJobs={1} activeSidechats={1} open onToggle={onToggle} />);
+    rerender(<SessionActivityToggle runningJobs={1} runningSidechats={1} open onToggle={onToggle} />);
     expect(screen.getByText("Running 2")).toBeTruthy();
+
+    expect(formatActivityDuration(4200)).toBe("4.2s");
+    expect(formatActivityDuration(10700)).toBe("11s");
+    expect(formatActivityDuration(42800)).toBe("43s");
   });
 
   it("supports lazy job output expansion, two-step inline stop confirm, sidechat list, and extraSections", async () => {
@@ -272,7 +280,7 @@ describe("Phase 3B DSH Workbench UI", () => {
     fireEvent.click(screen.getByText("Clarify retry backoff"));
     expect(onOpenSidechat).toHaveBeenCalledWith("side-1");
 
-    fireEvent.click(screen.getByRole("button", { name: "关闭旁白会话" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭旁白追问" }));
     await waitFor(() => expect(onCloseSidechat).toHaveBeenCalledWith("side-1"));
   });
 
@@ -293,9 +301,10 @@ describe("Phase 3B DSH Workbench UI", () => {
       />
     );
 
-    // Quote preview pill & Markdown reply rendered
+    // Quote preview pill & Markdown reply rendered, zero duplicate header close button
     expect(screen.getByText(SAMPLE_SIDECHAT.quoteText!)).toBeTruthy();
     expect(screen.getByText("full jitter")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "关闭旁白标签" })).toBeNull();
 
     // One-click Insert to Composer button
     fireEvent.click(screen.getByRole("button", { name: "插入主输入框" }));
@@ -348,11 +357,22 @@ describe("Phase 3B DSH Workbench UI", () => {
     const onRefresh = vi.fn();
     const onViewChange = vi.fn();
 
+    const summaryWithSessionRef: SessionTrajectorySummary = {
+      ...SAMPLE_TRAJECTORY,
+      turns: [
+        {
+          ...SAMPLE_TRAJECTORY.turns[0]!,
+          promptPreview: "Compare @[年度预算目标](veloom-session:sess-budget) schema steps",
+        },
+        SAMPLE_TRAJECTORY.turns[1]!,
+      ],
+    };
+
     render(
       <>
         <ChatCanvasViewToggle mode="trajectory" onChange={onViewChange} />
         <TrajectoryView
-          summary={SAMPLE_TRAJECTORY}
+          summary={summaryWithSessionRef}
           loading={false}
           error={null}
           onRefresh={onRefresh}
@@ -360,6 +380,10 @@ describe("Phase 3B DSH Workbench UI", () => {
         />
       </>
     );
+
+    // Session ref token is formatted cleanly as @title without raw Markdown syntax
+    expect(screen.getByText("Compare @年度预算目标 schema steps")).toBeTruthy();
+    expect(screen.queryByText(/veloom-session:/)).toBeNull();
 
     // Header segmented switch
     fireEvent.click(screen.getByRole("tab", { name: "对话" }));
@@ -531,7 +555,7 @@ describe("Phase 3B DSH Workbench UI", () => {
     });
 
     expect(result.current.sidechats).toHaveLength(1);
-    expect(result.current.activeSidechatsCount).toBe(1);
+    expect(result.current.runningSidechatsCount).toBe(1);
     expect(result.current.sidechats[0]?.messages[0]?.content).toBe("Hello Sidechat!");
 
     act(() => {
@@ -549,7 +573,7 @@ describe("Phase 3B DSH Workbench UI", () => {
         },
       });
     });
-    expect(result.current.activeSidechatsCount).toBe(0);
+    expect(result.current.runningSidechatsCount).toBe(0);
 
     // Switching to Trajectory triggers lazy fetch
     act(() => {

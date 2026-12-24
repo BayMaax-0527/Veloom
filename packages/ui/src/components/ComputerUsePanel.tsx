@@ -215,7 +215,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                     </div>
                     <button
                       type="button"
-                      className="vl-modal-text-btn is-danger"
+                      className={styles.revokeBtn}
                       disabled={busy}
                       onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                     >
@@ -436,7 +436,7 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
                 </div>
                 <button
                   type="button"
-                  className="vl-modal-text-btn is-danger"
+                  className={styles.revokeBtn}
                   disabled={busy}
                   onClick={() => void handleRemoveRule(rule.appKey, rule.appName)}
                 >

@@ -29,11 +29,13 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
   const [requestedSubagent, setRequestedSubagent] = useState<SubagentTabRequest | null>(null);
+  const [activeRightTabId, setActiveRightTabId] = useState<string>("");
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
 
   const saveRightTabs = useCallback(
     (state: WorkbenchTabs) => {
       if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
+      setActiveRightTabId((prev) => (prev === state.activeTabId ? prev : state.activeTabId));
     },
     [activeProjectId]
   );
@@ -65,6 +67,7 @@ export function useRightPaneState(activeProjectId: string | null) {
     setRequestedSidechat,
     requestedSubagent,
     setRequestedSubagent,
+    activeRightTabId,
     rightTabsByProject,
     saveRightTabs,
   };
@@ -159,10 +162,11 @@ export function useRightPaneHandlers(opts: {
   );
 
   const handleOpenSidechatTab = useCallback(
-    (sidechatId: string, title?: string) => {
+    (sidechatId: string, title?: string, sessionId?: string) => {
       setShowRightPane(true);
       setRequestedSidechat({
         sidechatId,
+        sessionId,
         title,
         seq: Date.now(),
       });
@@ -171,10 +175,11 @@ export function useRightPaneHandlers(opts: {
   );
 
   const handleOpenSubagentTab = useCallback(
-    (subagentId: string, title?: string) => {
+    (subagentId: string, title?: string, sessionId?: string) => {
       setShowRightPane(true);
       setRequestedSubagent({
         subagentId,
+        sessionId,
         title,
         seq: Date.now(),
       });

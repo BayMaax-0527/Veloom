@@ -277,6 +277,43 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--vl-accent) 45%, transparent);
 }
 
+.vl-user-session-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  margin: 0 2px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid var(--vl-accent-border);
+  background: var(--vl-accent-soft);
+  color: var(--vl-accent);
+  font-family: inherit;
+  font-size: var(--vl-text-xs);
+  font-weight: var(--vl-weight-medium);
+  line-height: 18px;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.vl-user-session-ref-pill.is-clickable {
+  cursor: pointer;
+  transition:
+    background-color var(--vl-duration-fast) var(--vl-ease),
+    border-color var(--vl-duration-fast) var(--vl-ease);
+}
+
+.vl-user-session-ref-pill.is-clickable:hover {
+  border-color: var(--vl-accent);
+  background: color-mix(in srgb, var(--vl-accent) 16%, var(--vl-bubble-user));
+}
+
+.vl-user-session-ref-pill.is-clickable:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+}
+
 .msg-assistant {
   background: var(--vl-surface);
   border: 1px solid var(--vl-border);

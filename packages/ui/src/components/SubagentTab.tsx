@@ -1,5 +1,5 @@
 import type { SubagentProviderKind, SubagentStatus, SubagentSummary } from "@veloom/shared";
-import { ArrowUp, Bot, ChevronRight, Square, X } from "lucide-react";
+import { ArrowUp, Bot, ChevronRight, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
@@ -38,7 +38,7 @@ export interface SubagentHeaderLineageProps {
   parentSessionTitle?: string;
   stopping?: boolean;
   onInterrupt?: () => void;
-  onCloseTab: () => void;
+  onCloseTab?: () => void;
 }
 
 export function SubagentHeaderLineage({
@@ -46,7 +46,6 @@ export function SubagentHeaderLineage({
   parentSessionTitle,
   stopping = false,
   onInterrupt,
-  onCloseTab,
 }: SubagentHeaderLineageProps) {
   const { t } = useT();
   const parentLabel = parentSessionTitle?.trim() || t("ac.subagentTab.parentFallback");
@@ -78,25 +77,26 @@ export function SubagentHeaderLineage({
   };
 
   return (
-    <header className={styles.header}>
+    <div className={`rp-subtoolbar ${styles.subtoolbar}`}>
       <nav className={styles.lineageNav} aria-label={t("ac.subagentTab.lineageAria")}>
-        <span className={styles.headerIcon} aria-hidden="true">
-          <Bot size={15} />
-        </span>
         <span className={styles.lineageParent} title={parentLabel}>
           {parentLabel}
         </span>
-        <ChevronRight size={13} className={styles.lineageSep} aria-hidden="true" />
+        <ChevronRight size={12} className={styles.lineageSep} aria-hidden="true" />
         <span className={styles.lineageCurrent}>
           {subagent ? (
             <>
-              <span className={styles.lineageName}>{subagent.name}</span>
+              <span className={styles.lineageName} title={subagent.name}>
+                {subagent.name}
+              </span>
               {subagent.role ? (
                 <>
                   <span className={styles.lineageDot} aria-hidden="true">
                     ·
                   </span>
-                  <span className={styles.lineageMeta}>{subagent.role}</span>
+                  <span className={styles.lineageMeta} title={subagent.role}>
+                    {subagent.role}
+                  </span>
                 </>
               ) : null}
               <span className={styles.lineageDot} aria-hidden="true">
@@ -110,6 +110,9 @@ export function SubagentHeaderLineage({
             <span className={styles.lineageName}>{t("ac.subagentTab.tabTitle")}</span>
           )}
         </span>
+      </nav>
+
+      <div className={styles.headerActions}>
         {subagent ? (
           <div className={styles.badgeCluster}>
             <Badge tone={providerTone(subagent.providerKind)} size="sm">
@@ -120,27 +123,14 @@ export function SubagentHeaderLineage({
             </Badge>
           </div>
         ) : null}
-      </nav>
-
-      <div className={styles.headerActions}>
         {subagent?.status === "running" && onInterrupt ? (
           <Button variant="danger" size="sm" loading={stopping} onClick={onInterrupt}>
             <Square size={11} aria-hidden="true" />
             <span>{t("ac.subagentTab.stopBtn")}</span>
           </Button>
         ) : null}
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          title={t("ac.subagentTab.closeTabAria")}
-          aria-label={t("ac.subagentTab.closeTabAria")}
-          onClick={onCloseTab}
-        >
-          <X size={14} />
-        </Button>
       </div>
-    </header>
+    </div>
   );
 }
 
@@ -151,7 +141,7 @@ export interface SubagentTabProps {
   projectRoot?: string | null;
   onInterrupt: (agentId: string) => Promise<{ ok: boolean; error?: string } | void>;
   onSendMessage: (agentId: string, text: string) => Promise<{ ok: boolean; error?: string } | void>;
-  onCloseTab: () => void;
+  onCloseTab?: () => void;
   onOpenLocalFile?: (filePath: string, line?: number) => void;
   onOpenWebUrl?: (url: string) => void;
 }

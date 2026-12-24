@@ -329,10 +329,21 @@ export function Composer({
     [scopedMentionContext, sessions, activeSessionId, t]
   );
 
-  const allSessionRefCandidates = useMemo(
-    () => buildSessionReferenceCandidates(sessionRefCandidates, t),
-    [sessionRefCandidates, t]
-  );
+  const allSessionRefCandidates = useMemo(() => {
+    const primary = buildSessionReferenceCandidates(sessionRefCandidates, t);
+    const seen = new Set(primary.map((item) => item.sessionId).filter(Boolean));
+    const fallback: typeof primary = [];
+    for (const conv of allConversationCandidates) {
+      if (!conv.sessionId || seen.has(conv.sessionId)) continue;
+      seen.add(conv.sessionId);
+      fallback.push({
+        ...conv,
+        id: `session_ref:${conv.sessionId}`,
+        kind: "session_ref",
+      });
+    }
+    return [...primary, ...fallback];
+  }, [sessionRefCandidates, allConversationCandidates, t]);
 
   const mentionCandidates = useMemo(
     () => ({
@@ -340,17 +351,10 @@ export function Composer({
       rules: allRuleCandidates,
       plugins: allPluginCandidates,
       sessionRefs: allSessionRefCandidates,
-      conversations: allConversationCandidates,
+      conversations: [],
       files: allFileCandidates,
     }),
-    [
-      allLoomCandidates,
-      allRuleCandidates,
-      allPluginCandidates,
-      allSessionRefCandidates,
-      allConversationCandidates,
-      allFileCandidates,
-    ]
+    [allLoomCandidates, allRuleCandidates, allPluginCandidates, allSessionRefCandidates, allFileCandidates]
   );
 
   const hasPayload = hasChatPayload(value, attachments, contextSources);

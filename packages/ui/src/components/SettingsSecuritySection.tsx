@@ -228,7 +228,7 @@ export function SettingsSecuritySection({
                 policy.autoApproveProjectReads) && (
                 <button
                   type="button"
-                  className="vl-modal-text-btn"
+                  className="vl-modal-pill-btn"
                   disabled={saving}
                   onClick={() =>
                     void updatePolicy(

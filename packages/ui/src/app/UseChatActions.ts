@@ -43,7 +43,7 @@ import { useRejectedChatDraft, type MatterAccess, type SetChatAttachments } from
 import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.js";
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
-import { hasChatPayload } from "../components/ComposerHelpers.js";
+import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 
 export interface UseChatActionsParams {
@@ -147,6 +147,7 @@ export interface UseChatActionsParams {
     quoteText?: string;
     sourceMessageId?: string;
   }) => Promise<void> | void;
+  onControlSlashCommand?: (rawText: string) => Promise<boolean>;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -523,6 +524,11 @@ export function useChatActions(params: UseChatActionsParams) {
       }
       const initialPrompt = sideMatch[1]?.trim() || undefined;
       await params.onOpenSidechat?.({ initialPrompt });
+      return;
+    }
+    if (!inline && sentAttachments.length === 0 && parseControlSlashCommand(text)) {
+      changeInput("");
+      await params.onControlSlashCommand?.(text);
       return;
     }
     if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {

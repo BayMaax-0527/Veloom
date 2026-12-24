@@ -278,7 +278,8 @@ export function ComposerStandardInput(
             open={addOpen}
             onOpenChange={setAddOpen}
             onBeforeOpen={onBeforeOpenAdd}
-            disabled={isStreaming}
+            disabled={isStreaming && !onTogglePlanMode && !onToggleTeamMode}
+            attachDisabled={isStreaming}
             buttonClassName="composer-tool-btn is-primary-add"
             iconSize={15}
             onPickLocalFiles={onPickLocalFiles}

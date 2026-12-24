@@ -74,7 +74,8 @@ export const EN_CHAT = {
   "permission.desktopApp": "Desktop App",
   "permission.desktopSensitive": "Sensitive App",
   "composer.inputAria": "Chat input",
-  "composer.standardPlaceholderProject": "Describe a task, @ mention files, / choose skills…",
+  "composer.standardPlaceholderProject":
+    "Describe a task, @ mention files or chats, / skills or /plan /side /goal…",
   "composer.loomTooltipOn":
     "This chat can query authorized Loomi memory and progress for this workspace and share results with the model. Adjust capture in Loomi Scope.",
   "composer.loomTooltipOff":

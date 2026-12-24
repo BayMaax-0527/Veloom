@@ -6,6 +6,8 @@
     -webkit-app-region: no-drag;
     display: inline-flex;
     align-items: center;
+    height: var(--vl-control-md);
+    box-sizing: border-box;
     padding: var(--vl-space-0-5);
     border-radius: var(--vl-radius-pill);
     border: var(--vl-border-width) solid var(--vl-border-l2);
@@ -18,7 +20,7 @@
     align-items: center;
     justify-content: center;
     gap: var(--vl-space-1);
-    height: var(--vl-control-sm);
+    height: 100%;
     padding: 0 10px;
     border: 0;
     border-radius: var(--vl-radius-pill);
@@ -148,6 +150,23 @@
     color: var(--vl-muted);
     font-variant-numeric: tabular-nums;
     line-height: var(--vl-leading-snug);
+  }
+
+  .statSubStack {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .statSubLine {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--vl-leading-tight);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .costStrip {

@@ -15,9 +15,15 @@
     gap: var(--vl-space-2);
   }
 
+  .seatInner > [data-dock-strip="true"] {
+    margin-bottom: 0;
+  }
+
   .bannerWrap {
-    max-width: calc(var(--vl-chat-content-width, 748px) + 32px);
+    max-width: calc(var(--vl-chat-content-width, 748px) + 32px + 2 * var(--vl-composer-side-clearance, 16px));
     width: 100%;
+    padding-inline: var(--vl-composer-side-clearance, 16px);
+    box-sizing: border-box;
     margin: 0 auto var(--vl-space-2);
   }
 

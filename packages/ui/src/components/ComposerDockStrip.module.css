@@ -5,9 +5,29 @@
     max-width: calc(var(--vl-chat-content-width, 748px) + 32px);
     width: 100%;
     margin: 0 auto var(--vl-space-2);
+  }
+
+  .dockCard {
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-1-5);
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    overflow: hidden;
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .dockCard:hover {
+    border-color: var(--vl-border);
+  }
+
+  .dockCard > * {
+    border: 0;
+    border-radius: 0;
+  }
+
+  .dockCard > * + * {
+    border-top: 1px solid var(--vl-border-l1);
   }
 
   .panel {

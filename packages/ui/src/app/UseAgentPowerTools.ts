@@ -20,7 +20,7 @@ export interface AgentPowerToolsHeaderState {
   setActivityPanelOpen: (open: boolean) => void;
   toggleActivityPanel: () => void;
   runningJobsCount: number;
-  activeSidechatsCount: number;
+  runningSidechatsCount: number;
   runningSubagentsCount: number;
   totalJobsCount: number;
   totalSidechatsCount: number;
@@ -37,7 +37,7 @@ const DEFAULT_HEADER_STATE: AgentPowerToolsHeaderState = {
   setActivityPanelOpen: NOOP,
   toggleActivityPanel: NOOP,
   runningJobsCount: 0,
-  activeSidechatsCount: 0,
+  runningSidechatsCount: 0,
   runningSubagentsCount: 0,
   totalJobsCount: 0,
   totalSidechatsCount: 0,
@@ -227,7 +227,7 @@ export interface AgentPowerToolsController {
   jobs: BackgroundJobSummary[];
   runningJobsCount: number;
   sidechats: SidechatThread[];
-  activeSidechatsCount: number;
+  runningSidechatsCount: number;
   trajectory: SessionTrajectorySummary | null;
   trajectoryLoading: boolean;
   trajectoryError: string | null;
@@ -561,7 +561,7 @@ export function useAgentPowerTools(
   );
 
   const runningJobsCount = useMemo(() => jobs.filter((job) => job.status === "running").length, [jobs]);
-  const activeSidechatsCount = useMemo(
+  const runningSidechatsCount = useMemo(
     () => sidechats.filter((thread) => thread.running).length,
     [sidechats]
   );
@@ -589,7 +589,7 @@ export function useAgentPowerTools(
       setActivityPanelOpen,
       toggleActivityPanel,
       runningJobsCount,
-      activeSidechatsCount,
+      runningSidechatsCount,
       runningSubagentsCount,
       totalJobsCount: jobs.length,
       totalSidechatsCount: sidechats.length,
@@ -603,7 +603,7 @@ export function useAgentPowerTools(
     setActivityPanelOpen,
     toggleActivityPanel,
     runningJobsCount,
-    activeSidechatsCount,
+    runningSidechatsCount,
     runningSubagentsCount,
     jobs.length,
     sidechats.length,
@@ -615,7 +615,7 @@ export function useAgentPowerTools(
       jobs,
       runningJobsCount,
       sidechats,
-      activeSidechatsCount,
+      runningSidechatsCount,
       trajectory: trajectory?.sessionId === activeSessionId ? trajectory : null,
       trajectoryLoading,
       trajectoryError,
@@ -637,7 +637,7 @@ export function useAgentPowerTools(
       jobs,
       runningJobsCount,
       sidechats,
-      activeSidechatsCount,
+      runningSidechatsCount,
       trajectory,
       activeSessionId,
       trajectoryLoading,

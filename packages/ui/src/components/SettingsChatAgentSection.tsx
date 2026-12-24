@@ -12,6 +12,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useT } from "../app/UseLocale.js";
+import { Select } from "../primitives/Index.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
 import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
@@ -186,8 +187,8 @@ export function SettingsChatAgentSection({
               <div className="vl-setting-label">{t("settings.chat.defaultEngineLabel")}</div>
               <p>{t("sc.chat.defaultEngineDesc")}</p>
             </div>
-            <select
-              className="text-input vl-settings-select"
+            <Select
+              className="vl-settings-select"
               aria-label={t("settings.chat.defaultEngineLabel")}
               value={preferences.defaultProviderId ?? ""}
               onChange={(e) => {
@@ -219,7 +220,7 @@ export function SettingsChatAgentSection({
                   })}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="vl-settings-row">
@@ -233,8 +234,8 @@ export function SettingsChatAgentSection({
                     : t("sc.chat.followEngineDefault")}
               </p>
             </div>
-            <select
-              className="text-input vl-settings-select"
+            <Select
+              className="vl-settings-select"
               aria-label={t("settings.chat.defaultModelLabel")}
               disabled={loadingDefaultCfg || !defaultProviderCfg?.models?.length}
               value={preferences.defaultModelId ?? ""}
@@ -270,7 +271,7 @@ export function SettingsChatAgentSection({
                   {m.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           {defaultThoughtLevels.length > 0 && (
@@ -278,8 +279,8 @@ export function SettingsChatAgentSection({
               <div>
                 <div className="vl-setting-label">{t("settings.chat.defaultThoughtLabel")}</div>
               </div>
-              <select
-                className="text-input vl-settings-select"
+              <Select
+                className="vl-settings-select"
                 aria-label={t("settings.chat.defaultThoughtLabel")}
                 value={preferences.defaultThoughtLevel ?? ""}
                 onChange={(e) => void onUpdatePreferences({ defaultThoughtLevel: e.target.value || null })}
@@ -290,7 +291,7 @@ export function SettingsChatAgentSection({
                     {lvl.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -551,8 +552,8 @@ export function SettingsChatAgentSection({
                   </p>
                 </div>
                 <div className="vl-settings-select-col">
-                  <select
-                    className="text-input vl-settings-select"
+                  <Select
+                    className="vl-settings-select"
                     aria-label={t("sc.chat.summaryEngineAria")}
                     value={preferences.summaryProviderId ?? ""}
                     onChange={(e) =>
@@ -571,7 +572,7 @@ export function SettingsChatAgentSection({
                         })}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   {(() => {
                     const sid = preferences.summaryProviderId;
                     const matchedProfile = sid?.startsWith("api:")
@@ -584,8 +585,8 @@ export function SettingsChatAgentSection({
                     )
                       return null;
                     return (
-                      <select
-                        className="text-input vl-settings-select"
+                      <Select
+                        className="vl-settings-select"
                         aria-label={t("sc.chat.summaryModelAria")}
                         value={preferences.summaryModelId ?? ""}
                         onChange={(e) => void onUpdatePreferences({ summaryModelId: e.target.value || null })}
@@ -598,7 +599,7 @@ export function SettingsChatAgentSection({
                             {m}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     );
                   })()}
                 </div>

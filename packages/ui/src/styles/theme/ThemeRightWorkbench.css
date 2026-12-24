@@ -211,6 +211,16 @@
   color: var(--vl-accent);
 }
 
+.rp-tab-icon[data-tab-kind="plan_preview"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="plan_preview"] {
+  color: var(--vl-tab-kind-changes);
+}
+
+.rp-tab-icon[data-tab-kind="subagent"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="subagent"] {
+  color: var(--vl-tab-kind-loom);
+}
+
 .rp-tab-title {
   flex: 1;
   min-width: 0;

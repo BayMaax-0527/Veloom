@@ -326,6 +326,22 @@
   flex-shrink: 0;
 }
 
+.vl-session-attention.is-dot-only,
+.vl-session-attention:not(:has(.vl-session-attention-label)) {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-right: 4px;
+  justify-content: center;
+  background: transparent;
+}
+
+.vl-session-attention.is-dot-only .vl-session-attention-dot,
+.vl-session-attention:not(:has(.vl-session-attention-label)) .vl-session-attention-dot {
+  width: 8px;
+  height: 8px;
+}
+
 .vl-session-attention-label {
   min-width: 0;
   overflow: hidden;

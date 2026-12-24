@@ -12,11 +12,28 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--vl-space-2);
+    width: 100%;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    font-family: var(--sans);
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-semibold);
     color: var(--vl-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    text-align: left;
+    transition: color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .sectionHeader:hover {
+    color: var(--vl-ink);
+  }
+
+  .sectionHeader:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+    border-radius: var(--vl-radius-xs);
   }
 
   .sectionTitle {

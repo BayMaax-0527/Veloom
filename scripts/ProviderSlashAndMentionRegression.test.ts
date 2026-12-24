@@ -63,6 +63,12 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
   // Preserves Codex invocation token on deduped ACP skill
   assert.equal(options.find((o) => o.displayName === "impeccable")?.name, "$impeccable");
   assert.equal(options.find((o) => o.displayName === "pdf")?.name, "$pdf:pdf");
+
+  // Built-in /plan, /compact, /side, /goal are always injected even when ACP commands list is empty
+  const standaloneBuiltins = buildSlashOptions("", [], [])
+    .filter((o) => o.category === "command")
+    .map((o) => o.displayName);
+  assert.deepEqual(standaloneBuiltins, ["plan", "compact", "side", "goal"]);
 });
 
 test("buildMentionOptions aggregates 5 groups cleanly and removes workspace files already listed as rules", () => {

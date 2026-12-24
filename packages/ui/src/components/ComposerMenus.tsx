@@ -398,18 +398,19 @@ export function ComposerAutocompletePopover({
 
   const mentionSections = useMemo(() => {
     if (mode !== "at") return [];
-    const order: Array<{ kind: MentionOption["kind"]; label: string }> = [
-      { kind: "loom_note", label: t("cm.menu.loomNotes") },
-      { kind: "rule", label: t("cm.common.rule") },
-      { kind: "plugin", label: t("cm.menu.pluginsMcp") },
-      { kind: "session_ref", label: t("ac.sessionRef.sectionLabel") },
-      { kind: "conversation", label: t("cm.common.chatHistory") },
-      { kind: "file", label: t("cm.menu.workspace") },
+    const order: Array<{ key: string; kinds: ReadonlyArray<MentionOption["kind"]>; label: string }> = [
+      { key: "loom_note", kinds: ["loom_note"], label: t("cm.menu.loomNotes") },
+      { key: "rule", kinds: ["rule"], label: t("cm.common.rule") },
+      { key: "plugin", kinds: ["plugin"], label: t("cm.menu.pluginsMcp") },
+      { key: "session_ref", kinds: ["session_ref", "conversation"], label: t("ac.sessionRef.sectionLabel") },
+      { key: "file", kinds: ["file"], label: t("cm.menu.workspace") },
     ];
     return order
       .map((sec) => ({
         ...sec,
-        entries: mentionOptions.map((opt, idx) => ({ opt, idx })).filter(({ opt }) => opt.kind === sec.kind),
+        entries: mentionOptions
+          .map((opt, idx) => ({ opt, idx }))
+          .filter(({ opt }) => sec.kinds.includes(opt.kind)),
       }))
       .filter((sec) => sec.entries.length > 0);
   }, [mode, mentionOptions, t]);
@@ -481,7 +482,7 @@ export function ComposerAutocompletePopover({
         {mode === "at" ? (
           mentionSections.length > 0 ? (
             mentionSections.map((section) => (
-              <React.Fragment key={section.kind}>
+              <React.Fragment key={section.key}>
                 <div className="composer-popover-group">{section.label}</div>
                 {section.entries.map(({ opt, idx }) => renderMentionRow(opt, idx))}
               </React.Fragment>
@@ -536,6 +537,7 @@ export interface ComposerAddMenuProps {
   onOpenChange: (open: boolean) => void;
   onBeforeOpen: () => void;
   disabled: boolean;
+  attachDisabled?: boolean;
   buttonClassName: string;
   iconSize: number;
   onPickLocalFiles: () => void;
@@ -551,6 +553,7 @@ export function ComposerAddMenu({
   onOpenChange,
   onBeforeOpen,
   disabled,
+  attachDisabled = false,
   buttonClassName,
   iconSize,
   onPickLocalFiles,
@@ -605,6 +608,7 @@ export function ComposerAddMenu({
           <button
             type="button"
             role="menuitem"
+            disabled={attachDisabled}
             onClick={() => {
               onOpenChange(false);
               onPickLocalFiles();
@@ -647,7 +651,7 @@ export function ComposerAddMenu({
             >
               <Compass size={15} />
               <span>{t("aw.plan.modeToggleMenu")}</span>
-              {planMode && <Check size={14} aria-hidden="true" />}
+              {planMode && <Check size={14} className="composer-add-check" aria-hidden="true" />}
             </button>
           )}
           {onToggleTeamMode && (
@@ -662,7 +666,7 @@ export function ComposerAddMenu({
             >
               <Users size={15} />
               <span>{t("ac.team.toggleMenu")}</span>
-              {teamMode && <Check size={14} aria-hidden="true" />}
+              {teamMode && <Check size={14} className="composer-add-check" aria-hidden="true" />}
             </button>
           )}
         </div>

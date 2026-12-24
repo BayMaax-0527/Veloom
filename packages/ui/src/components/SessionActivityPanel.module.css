@@ -106,7 +106,7 @@
     z-index: var(--vl-z-above);
     display: flex;
     flex-direction: column;
-    max-height: min(44vh, 360px);
+    max-height: min(56vh, 480px);
     overflow: hidden;
   }
 
@@ -160,12 +160,16 @@
   }
 
   .panelScroll {
+    position: relative;
     overflow-y: auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
     gap: var(--vl-space-3);
     padding-inline-end: var(--vl-space-0-5);
+    padding-bottom: var(--vl-space-3);
+    mask-image: linear-gradient(to bottom, var(--vl-ink) calc(100% - 14px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, var(--vl-ink) calc(100% - 14px), transparent 100%);
   }
 
   .emptyText {
@@ -182,16 +186,41 @@
     gap: var(--vl-space-1-5);
   }
 
-  .sectionHeader {
+  .sectionHeader,
+  .sectionHeaderBtn {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--vl-space-2);
+    width: 100%;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    font-family: var(--sans);
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-semibold);
     color: var(--vl-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    text-align: left;
+    transition: color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .sectionHeaderBtn:hover {
+    color: var(--vl-ink);
+  }
+
+  .sectionHeaderBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+    border-radius: var(--vl-radius-xs);
+  }
+
+  .sectionHeaderLead {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    min-width: 0;
   }
 
   .list {

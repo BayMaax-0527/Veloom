@@ -17,8 +17,15 @@ import {
   VeloomClientProvider,
 } from "../services/VeloomClient.js";
 import { Composer } from "./Composer.js";
-import { buildSlashOptions, formatSessionReferenceToken } from "./ComposerHelpers.js";
+import {
+  buildSlashOptions,
+  formatSessionReferenceText,
+  formatSessionReferenceToken,
+  parseControlSlashCommand,
+  parseSessionReferenceSegments,
+} from "./ComposerHelpers.js";
 import { GoalBar } from "./GoalBar.js";
+import { extractDeliverables } from "./MessageTimelineItems.js";
 import { SessionActivityToggle } from "./SessionActivityPanel.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SubagentActivitySection } from "./SubagentActivitySection.js";
@@ -199,12 +206,12 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
       />
     );
 
-    // Subagents rendered with provider badges, roles, and previews
+    // Subagents rendered with localized provider badges, roles, and previews
     expect(screen.getByText("schema-auditor")).toBeTruthy();
-    expect(screen.getByText("spawn")).toBeTruthy();
+    expect(screen.getByText("独立")).toBeTruthy();
     expect(screen.getByText("Schema Reviewer")).toBeTruthy();
     expect(screen.getByText("fork-researcher")).toBeTruthy();
-    expect(screen.getByText("fork")).toBeTruthy();
+    expect(screen.getByText("分叉")).toBeTruthy();
     expect(screen.getByText("深度 2")).toBeTruthy();
 
     // Click-to-open subagent in Right Workbench
@@ -251,12 +258,13 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
       />
     );
 
-    // Lineage breadcrumb: Parent Session > Name · Role · Depth
+    // Lineage breadcrumb: Parent Session > Name · Role · Depth, zero duplicate tab close button
     const lineageNav = screen.getByRole("navigation", { name: "子代理谱系路径" });
     expect(lineageNav.textContent).toContain("Release Planning");
     expect(lineageNav.textContent).toContain("schema-auditor");
     expect(lineageNav.textContent).toContain("Schema Reviewer");
     expect(lineageNav.textContent).toContain("深度 1");
+    expect(screen.queryByRole("button", { name: "关闭子代理标签" })).toBeNull();
 
     // Full transcript (user bubble, system notice, Markdown assistant reply)
     expect(screen.getByText("Audit the SQLite migration indexes.")).toBeTruthy();
@@ -295,14 +303,53 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
   });
 
   it("supports @ session reference picker inserting sanitized @[title](veloom-session:id), /goal hint, and Agent Team menu toggle", async () => {
-    // 1. Token sanitizer strips brackets and newlines safely
-    expect(formatSessionReferenceToken("Fix [Auth]\nBug (v2)", "sess-42")).toBe(
-      "@[Fix Auth Bug v2](veloom-session:sess-42)"
-    );
+    // 1. Token sanitizer + parser + formatter
+    const token = formatSessionReferenceToken("Fix [Auth]\nBug (v2)", "sess-42");
+    expect(token).toBe("@[Fix Auth Bug v2](veloom-session:sess-42)");
+    expect(parseSessionReferenceSegments(`See ${token} now`)).toEqual([
+      { type: "text", text: "See " },
+      { type: "session_ref", title: "Fix Auth Bug v2", sessionId: "sess-42", raw: token },
+      { type: "text", text: " now" },
+    ]);
+    expect(formatSessionReferenceText(`See ${token} now`)).toBe("See @Fix Auth Bug v2 now");
 
-    // 2. /goal slash command completion hint exists in ComposerHelpers
-    const slashItems = buildSlashOptions("goa", [], []);
-    expect(slashItems.some((item) => item.name === "goal" && item.category === "command")).toBe(true);
+    // 2. /plan and /goal slash command completions & control slash parser
+    const goalSlash = buildSlashOptions("goa", [], []);
+    expect(goalSlash.some((item) => item.name === "goal" && item.category === "command")).toBe(true);
+    const planSlash = buildSlashOptions("pla", [], []);
+    expect(planSlash.some((item) => item.name === "plan" && item.category === "command")).toBe(true);
+    expect(parseControlSlashCommand("/plan")).toEqual({ kind: "plan_set", enabled: true });
+    expect(parseControlSlashCommand("/plan off")).toEqual({ kind: "plan_set", enabled: false });
+    expect(parseControlSlashCommand("/plan refactor auth")).toBeNull();
+    expect(parseControlSlashCommand("/goal")).toEqual({ kind: "goal_status" });
+    expect(parseControlSlashCommand("/goal pause")).toEqual({ kind: "goal_pause" });
+    expect(parseControlSlashCommand("/goal resume")).toEqual({ kind: "goal_resume" });
+    expect(parseControlSlashCommand("/goal clear")).toEqual({ kind: "goal_clear" });
+    expect(parseControlSlashCommand("/goal Ship release")).toEqual({
+      kind: "goal_create",
+      objective: "Ship release",
+    });
+
+    // Windows drive-letter workspace path compatibility in extractDeliverables
+    const winDeliverables = extractDeliverables(
+      [
+        {
+          id: "t-win",
+          type: "tool",
+          tool: {
+            toolCallId: "tc-win",
+            name: "veloom_write_file",
+            title: "Write report",
+            kind: "edit",
+            status: "completed",
+            locations: [{ path: "C:\\Users\\dev\\repo\\docs\\Summary.md" }],
+          },
+        },
+      ],
+      "c:\\Users\\dev\\repo"
+    );
+    expect(winDeliverables).toHaveLength(1);
+    expect(winDeliverables[0]?.name).toBe("Summary.md");
 
     // 3. Composer @ menu fetches session candidates and inserts @[sanitizedTitle](veloom-session:id)
     const candidates: SessionReferenceCandidate[] = [
@@ -467,7 +514,7 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
 
     const group = screen.getByRole("tablist", { name: "子代理最大并发数" });
     const tabs = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map((el) => el.textContent?.trim())).toEqual(["2", "4", "6", "8"]);
+    expect(tabs.map((el) => el.textContent?.trim())).toEqual(["2 个", "4 个", "6 个", "8 个"]);
     expect(tabs[1]?.getAttribute("aria-selected")).toBe("true");
 
     fireEvent.click(tabs[2]!);
@@ -551,7 +598,7 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
     render(
       <SessionActivityToggle
         runningJobs={0}
-        activeSidechats={0}
+        runningSidechats={0}
         runningSubagents={result.current.header.runningSubagentsCount}
         open={false}
         onToggle={vi.fn()}

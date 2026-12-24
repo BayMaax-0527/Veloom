@@ -2,9 +2,9 @@ import type { ZH_AGENT_COLLAB } from "../zh/AgentCollab.js";
 
 export const EN_AGENT_COLLAB = {
   "ac.panel.subagentsHeading": "Subagents",
-  "ac.subagent.providerSpawn": "spawn",
-  "ac.subagent.providerFork": "fork",
-  "ac.subagent.providerAcp": "acp",
+  "ac.subagent.providerSpawn": "Spawn",
+  "ac.subagent.providerFork": "Fork",
+  "ac.subagent.providerAcp": "ACP",
   "ac.subagent.statusRunning": "Running",
   "ac.subagent.statusIdle": "Idle",
   "ac.subagent.statusCompleted": "Completed",
@@ -76,6 +76,13 @@ export const EN_AGENT_COLLAB = {
   "ac.goal.actionFailed": "Goal action failed",
   "ac.goal.slashDesc": "Set, inspect, pause, resume, or clear the session continuous goal",
   "ac.goal.slashHint": "[objective | pause | resume | clear]",
+  "ac.goal.noSessionToast": "Open or start a conversation before managing a continuous goal",
+  "ac.goal.statusToast": "Current goal (R{round}/{max} · {status}): {objective}",
+  "ac.goal.noActiveGoalToast": "No active goal in this session. Use /goal <objective> to set one.",
+  "ac.goal.createdToast": "Continuous goal created",
+  "ac.goal.pausedToast": "Continuous goal paused",
+  "ac.goal.resumedToast": "Continuous goal resumed",
+  "ac.goal.clearedToast": "Continuous goal cleared",
 
   "ac.settings.subagentMaxConcurrentLabel": "Max Concurrent Subagents",
   "ac.settings.subagentMaxConcurrentDesc": "Maximum subagents running concurrently (default 4)",

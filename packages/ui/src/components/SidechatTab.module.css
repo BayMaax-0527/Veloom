@@ -14,46 +14,11 @@
     display: none;
   }
 
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--vl-space-2);
-    padding: var(--vl-space-2) var(--vl-space-4);
-    background: var(--vl-bg);
+  .subtoolbar {
+    min-height: 32px;
+    padding: var(--vl-space-1) var(--vl-space-4);
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    flex-shrink: 0;
-  }
-
-  .headerCopy {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-2);
-    min-width: 0;
-    flex: 1;
-  }
-
-  .headerIcon {
-    color: var(--vl-accent);
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .headerTitle {
-    font-size: var(--vl-text-sm);
-    font-weight: var(--vl-weight-semibold);
-    color: var(--vl-ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .headerActions {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--vl-space-1-5);
-    flex-shrink: 0;
+    background: var(--vl-bg);
   }
 
   /* ── Quote Preview Pill ── */

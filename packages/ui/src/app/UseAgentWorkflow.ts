@@ -1,6 +1,7 @@
 import type {
   InterruptedSessionRecord,
   PlanReviewDecisionInput,
+  PlanReviewStatus,
   SessionStatusInfo,
   SessionWorkflowSnapshot,
   TurnInboxSnapshot,
@@ -38,12 +39,19 @@ export interface UseAgentWorkflowOptions {
   isViewingChat?: boolean;
 }
 
+export interface ResolvedPlanReviewEvent {
+  sessionId: string;
+  reviewId: string;
+  status: PlanReviewStatus;
+}
+
 export interface AgentWorkflowController {
   workflow: SessionWorkflowSnapshot | null;
   queue: TurnInboxSnapshot;
   sessionStatuses: Record<string, SessionStatusInfo>;
   interruptedSessions: InterruptedSessionRecord[];
   activeInterrupted: InterruptedSessionRecord | null;
+  lastResolvedPlanReview: ResolvedPlanReviewEvent | null;
   steer: (sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   queueFollowup: (sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   removeQueued: (sessionId: string, itemId: string) => Promise<{ ok: boolean }>;
@@ -81,6 +89,7 @@ export function useAgentWorkflow(
   const [queue, setQueue] = useState<TurnInboxSnapshot>(EMPTY_QUEUE);
   const [sessionStatuses, setSessionStatuses] = useState<Record<string, SessionStatusInfo>>(EMPTY_STATUSES);
   const [interruptedSessions, setInterruptedSessions] = useState<InterruptedSessionRecord[]>([]);
+  const [lastResolvedPlanReview, setLastResolvedPlanReview] = useState<ResolvedPlanReviewEvent | null>(null);
 
   const mountedRef = useRef(true);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
@@ -377,6 +386,13 @@ export function useAgentWorkflow(
       }
       const res = await agent.resolvePlanReview(sessionId, decision);
       if (res?.snapshot) applyWorkflowResult(sessionId, res.snapshot);
+      if (res?.ok && mountedRef.current && decision.reviewId) {
+        setLastResolvedPlanReview({
+          sessionId,
+          reviewId: decision.reviewId,
+          status: decision.action === "approve" ? "approved" : "dismissed",
+        });
+      }
       return { ok: Boolean(res?.ok), planMode: res?.planMode, error: res?.error };
     },
     [agent, applyWorkflowResult]
@@ -439,6 +455,7 @@ export function useAgentWorkflow(
       sessionStatuses,
       interruptedSessions,
       activeInterrupted,
+      lastResolvedPlanReview,
       steer,
       queueFollowup,
       removeQueued,
@@ -457,6 +474,7 @@ export function useAgentWorkflow(
       sessionStatuses,
       interruptedSessions,
       activeInterrupted,
+      lastResolvedPlanReview,
       steer,
       queueFollowup,
       removeQueued,

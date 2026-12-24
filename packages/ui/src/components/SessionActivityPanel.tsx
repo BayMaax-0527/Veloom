@@ -24,22 +24,36 @@ import styles from "./SessionActivityPanel.module.css";
 export function formatActivityDuration(ms: number): string {
   const safe = Math.max(0, Math.round(ms));
   if (safe < 1000) return `${safe}ms`;
-  const totalSec = Math.floor(safe / 1000);
-  if (totalSec < 60) {
+  if (safe < 10_000) {
+    const sec = Math.floor(safe / 1000);
     const tenths = Math.floor((safe % 1000) / 100);
-    return tenths > 0 && totalSec < 10 ? `${totalSec}.${tenths}s` : `${totalSec}s`;
+    return tenths > 0 ? `${sec}.${tenths}s` : `${sec}s`;
   }
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
+  const roundedSec = Math.round(safe / 1000);
+  if (roundedSec < 60) return `${roundedSec}s`;
+  const mins = Math.floor(roundedSec / 60);
+  const secs = roundedSec % 60;
   if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
   return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
 }
 
+export function countRunningActivities(input: {
+  runningJobs: number;
+  runningSidechats: number;
+  runningSubagents?: number;
+}): number {
+  return (
+    Math.max(0, input.runningJobs) +
+    Math.max(0, input.runningSidechats) +
+    Math.max(0, input.runningSubagents ?? 0)
+  );
+}
+
 export interface SessionActivityToggleProps {
   runningJobs: number;
-  activeSidechats: number;
+  runningSidechats: number;
   runningSubagents?: number;
   open: boolean;
   onToggle: () => void;
@@ -51,13 +65,13 @@ export interface SessionActivityToggleProps {
  */
 export function SessionActivityToggle({
   runningJobs,
-  activeSidechats,
+  runningSidechats,
   runningSubagents = 0,
   open,
   onToggle,
 }: SessionActivityToggleProps) {
   const { t } = useT();
-  const activeCount = Math.max(0, runningJobs) + Math.max(0, activeSidechats) + Math.max(0, runningSubagents);
+  const activeCount = countRunningActivities({ runningJobs, runningSidechats, runningSubagents });
   const isActive = activeCount > 0;
   const ariaLabel = isActive ? t("apt.island.activeAria", { count: activeCount }) : t("apt.island.idleAria");
 
@@ -160,6 +174,7 @@ export function SessionActivityPanel({
 }: SessionActivityPanelProps) {
   const { t } = useT();
   const [expandedJobIds, setExpandedJobIds] = useState<Set<string>>(() => new Set());
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [outputsByJob, setOutputsByJob] = useState<Record<string, JobOutputState>>({});
   const [confirmKillJobId, setConfirmKillJobId] = useState<string | null>(null);
   const [killingJobId, setKillingJobId] = useState<string | null>(null);
@@ -342,10 +357,12 @@ export function SessionActivityPanel({
     }
   };
 
-  const activeCount =
-    jobs.filter((j) => j.status === "running").length +
-    sidechats.filter((s) => s.running).length +
-    Math.max(0, runningSubagentsCount);
+  const activeCount = countRunningActivities({
+    runningJobs: jobs.filter((j) => j.status === "running").length,
+    runningSidechats: sidechats.filter((s) => s.running).length,
+    runningSubagents: runningSubagentsCount,
+  });
+  const toggleSection = (key: string) => setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const isEmpty = jobs.length === 0 && sidechats.length === 0 && !extraSections;
 
   return (
@@ -389,185 +406,208 @@ export function SessionActivityPanel({
 
           {jobs.length > 0 ? (
             <div className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <span>{t("apt.panel.jobsHeading")}</span>
+              <button
+                type="button"
+                className={styles.sectionHeaderBtn}
+                aria-expanded={!collapsedSections.jobs}
+                onClick={() => toggleSection("jobs")}
+              >
+                <span className={styles.sectionHeaderLead}>
+                  {collapsedSections.jobs ? (
+                    <ChevronRight size={12} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={12} aria-hidden="true" />
+                  )}
+                  <span>{t("apt.panel.jobsHeading")}</span>
+                </span>
                 <span>{jobs.length}</span>
-              </div>
-              <div className={styles.list}>
-                {jobs.map((job) => {
-                  const isExpanded = expandedJobIds.has(job.id);
-                  const output = outputsByJob[job.id];
-                  const isRunning = job.status === "running";
-                  const elapsed = isRunning
-                    ? Math.max(job.durationMs, nowMs - job.startedAt)
-                    : job.durationMs;
-                  const isConfirming = confirmKillJobId === job.id;
-                  const isKilling = killingJobId === job.id;
-                  const killErr = killErrorByJob[job.id];
+              </button>
+              {!collapsedSections.jobs ? (
+                <div className={styles.list}>
+                  {jobs.map((job) => {
+                    const isExpanded = expandedJobIds.has(job.id);
+                    const output = outputsByJob[job.id];
+                    const isRunning = job.status === "running";
+                    const elapsed = isRunning
+                      ? Math.max(job.durationMs, nowMs - job.startedAt)
+                      : job.durationMs;
+                    const isConfirming = confirmKillJobId === job.id;
+                    const isKilling = killingJobId === job.id;
+                    const killErr = killErrorByJob[job.id];
 
-                  return (
-                    <div key={job.id} className={styles.jobCard} data-job-id={job.id}>
-                      <div className={styles.jobRow}>
-                        <div className={styles.jobMeta}>
-                          <span
-                            className={`${styles.statusDot} ${jobDotClass(job.status)}`}
-                            aria-hidden="true"
-                          />
-                          <div className={styles.jobCopy}>
-                            <div className={styles.jobLabelLine}>
-                              <span className={styles.jobLabel}>{job.label}</span>
-                              <Badge tone={jobStatusTone(job.status)} size="sm">
-                                {statusLabel(job.status)}
-                              </Badge>
-                              {!isRunning && job.exitCode !== undefined && job.exitCode !== null ? (
-                                <Badge tone={job.exitCode === 0 ? "neutral" : "danger"} size="sm">
-                                  {t("apt.job.exitCode", { code: job.exitCode })}
+                    return (
+                      <div key={job.id} className={styles.jobCard} data-job-id={job.id}>
+                        <div className={styles.jobRow}>
+                          <div className={styles.jobMeta}>
+                            <span
+                              className={`${styles.statusDot} ${jobDotClass(job.status)}`}
+                              aria-hidden="true"
+                            />
+                            <div className={styles.jobCopy}>
+                              <div className={styles.jobLabelLine}>
+                                <span className={styles.jobLabel}>{job.label}</span>
+                                <Badge tone={jobStatusTone(job.status)} size="sm">
+                                  {statusLabel(job.status)}
                                 </Badge>
-                              ) : null}
-                            </div>
-                            <div className={styles.jobSubline}>
-                              {job.command && job.command !== job.label ? (
-                                <span className={styles.jobCommand} title={job.command}>
-                                  {job.command}
-                                </span>
-                              ) : null}
-                              <span className={styles.jobElapsed}>{formatActivityDuration(elapsed)}</span>
+                                {!isRunning && job.exitCode !== undefined && job.exitCode !== null ? (
+                                  <Badge tone={job.exitCode === 0 ? "neutral" : "danger"} size="sm">
+                                    {t("apt.job.exitCode", { code: job.exitCode })}
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <div className={styles.jobSubline}>
+                                {job.command && job.command !== job.label ? (
+                                  <span className={styles.jobCommand} title={job.command}>
+                                    {job.command}
+                                  </span>
+                                ) : null}
+                                <span className={styles.jobElapsed}>{formatActivityDuration(elapsed)}</span>
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className={styles.jobActions}>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-expanded={isExpanded}
-                            onClick={() => toggleJobOutput(job.id)}
-                          >
-                            {isExpanded ? (
-                              <ChevronDown size={13} aria-hidden="true" />
-                            ) : (
-                              <ChevronRight size={13} aria-hidden="true" />
-                            )}
-                            <Terminal size={12} aria-hidden="true" />
-                            <span>
-                              {isExpanded ? t("apt.job.collapseOutput") : t("apt.job.expandOutput")}
-                            </span>
-                          </Button>
-
-                          {isRunning ? (
-                            isConfirming ? (
-                              <div className={styles.inlineConfirm} role="group">
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  loading={isKilling}
-                                  onClick={() => void handleConfirmKill(job.id)}
-                                >
-                                  {isKilling ? t("apt.job.stoppingBtn") : t("apt.job.confirmStopBtn")}
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={isKilling}
-                                  onClick={() => setConfirmKillJobId(null)}
-                                >
-                                  {t("apt.job.cancelStopBtn")}
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button variant="ghost" size="sm" onClick={() => setConfirmKillJobId(job.id)}>
-                                <Square size={11} aria-hidden="true" />
-                                <span>{t("apt.job.stopBtn")}</span>
-                              </Button>
-                            )
-                          ) : null}
-                        </div>
-                      </div>
-
-                      {killErr ? (
-                        <div className={styles.jobError} role="alert">
-                          {killErr}
-                        </div>
-                      ) : null}
-
-                      {isExpanded ? (
-                        <div className={styles.jobOutputBox}>
-                          <div className={styles.jobOutputBar}>
-                            <span>
-                              {output?.spilled || output?.lossy
-                                ? t("apt.job.spilledNotice")
-                                : job.cwd || job.id}
-                            </span>
+                          <div className={styles.jobActions}>
                             <Button
                               variant="ghost"
                               size="sm"
-                              iconOnly
-                              disabled={output?.loading}
-                              title={t("apt.job.refreshOutput")}
-                              aria-label={t("apt.job.refreshOutput")}
-                              onClick={() => void fetchJobChunk(job.id, false)}
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleJobOutput(job.id)}
                             >
-                              <RefreshCw size={12} />
+                              <Terminal size={12} aria-hidden="true" />
+                              <span>
+                                {isExpanded ? t("apt.job.collapseOutput") : t("apt.job.expandOutput")}
+                              </span>
                             </Button>
+
+                            {isRunning ? (
+                              isConfirming ? (
+                                <div className={styles.inlineConfirm} role="group">
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    loading={isKilling}
+                                    onClick={() => void handleConfirmKill(job.id)}
+                                  >
+                                    {isKilling ? t("apt.job.stoppingBtn") : t("apt.job.confirmStopBtn")}
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={isKilling}
+                                    onClick={() => setConfirmKillJobId(null)}
+                                  >
+                                    {t("apt.job.cancelStopBtn")}
+                                  </Button>
+                                </div>
+                              ) : (
+                                <Button variant="ghost" size="sm" onClick={() => setConfirmKillJobId(job.id)}>
+                                  <Square size={11} aria-hidden="true" />
+                                  <span>{t("apt.job.stopBtn")}</span>
+                                </Button>
+                              )
+                            ) : null}
                           </div>
-                          <pre className={styles.jobOutputPre}>
-                            {output?.loading && !output.loadedOnce
-                              ? t("apt.job.loadingOutput")
-                              : output?.text || t("apt.job.emptyOutput")}
-                          </pre>
                         </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
+
+                        {killErr ? (
+                          <div className={styles.jobError} role="alert">
+                            {killErr}
+                          </div>
+                        ) : null}
+
+                        {isExpanded ? (
+                          <div className={styles.jobOutputBox}>
+                            <div className={styles.jobOutputBar}>
+                              <span>
+                                {output?.spilled || output?.lossy
+                                  ? t("apt.job.spilledNotice")
+                                  : job.cwd || job.id}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                iconOnly
+                                disabled={output?.loading}
+                                title={t("apt.job.refreshOutput")}
+                                aria-label={t("apt.job.refreshOutput")}
+                                onClick={() => void fetchJobChunk(job.id, false)}
+                              >
+                                <RefreshCw size={12} />
+                              </Button>
+                            </div>
+                            <pre className={styles.jobOutputPre}>
+                              {output?.loading && !output.loadedOnce
+                                ? t("apt.job.loadingOutput")
+                                : output?.text || t("apt.job.emptyOutput")}
+                            </pre>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {sidechats.length > 0 ? (
             <div className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <span>{t("apt.panel.sidechatsHeading")}</span>
+              <button
+                type="button"
+                className={styles.sectionHeaderBtn}
+                aria-expanded={!collapsedSections.sidechats}
+                onClick={() => toggleSection("sidechats")}
+              >
+                <span className={styles.sectionHeaderLead}>
+                  {collapsedSections.sidechats ? (
+                    <ChevronRight size={12} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={12} aria-hidden="true" />
+                  )}
+                  <span>{t("apt.panel.sidechatsHeading")}</span>
+                </span>
                 <span>{sidechats.length}</span>
-              </div>
-              <div className={styles.list}>
-                {sidechats.map((thread) => (
-                  <div key={thread.id} className={styles.sidechatRow} data-sidechat-id={thread.id}>
-                    <button
-                      type="button"
-                      className={styles.sidechatOpenBtn}
-                      onClick={() => onOpenSidechat(thread.id)}
-                    >
-                      <span className={styles.sidechatIcon} aria-hidden="true">
-                        <MessagesSquare size={14} />
-                      </span>
-                      <span className={styles.sidechatCopy}>
-                        <span className={styles.sidechatTitle}>{thread.title}</span>
-                        <span className={styles.sidechatMeta}>
-                          {thread.quoteText
-                            ? thread.quoteText
-                            : t("apt.sidechat.messagesCount", { count: thread.messages.length })}
+              </button>
+              {!collapsedSections.sidechats ? (
+                <div className={styles.list}>
+                  {sidechats.map((thread) => (
+                    <div key={thread.id} className={styles.sidechatRow} data-sidechat-id={thread.id}>
+                      <button
+                        type="button"
+                        className={styles.sidechatOpenBtn}
+                        onClick={() => onOpenSidechat(thread.id)}
+                      >
+                        <span className={styles.sidechatIcon} aria-hidden="true">
+                          <MessagesSquare size={14} />
                         </span>
-                      </span>
-                      {thread.running ? (
-                        <Badge tone="accent" size="sm" dot>
-                          {t("apt.sidechat.streamingBadge")}
-                        </Badge>
-                      ) : null}
-                    </button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      aria-label={t("apt.sidechat.closeAria")}
-                      title={t("apt.sidechat.closeAria")}
-                      onClick={() => void onCloseSidechat(thread.id)}
-                    >
-                      <X size={13} />
-                    </Button>
-                  </div>
-                ))}
-              </div>
+                        <span className={styles.sidechatCopy}>
+                          <span className={styles.sidechatTitle}>{thread.title}</span>
+                          <span className={styles.sidechatMeta}>
+                            {thread.quoteText
+                              ? thread.quoteText
+                              : t("apt.sidechat.messagesCount", { count: thread.messages.length })}
+                          </span>
+                        </span>
+                        {thread.running ? (
+                          <Badge tone="accent" size="sm" dot>
+                            {t("apt.sidechat.streamingBadge")}
+                          </Badge>
+                        ) : null}
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        aria-label={t("apt.sidechat.closeAria")}
+                        title={t("apt.sidechat.closeAria")}
+                        onClick={() => void onCloseSidechat(thread.id)}
+                      >
+                        <X size={13} />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 

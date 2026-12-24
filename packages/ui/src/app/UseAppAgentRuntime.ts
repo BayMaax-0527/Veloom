@@ -1,6 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useCallback } from "react";
+import { parseControlSlashCommand } from "../components/ComposerHelpers.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import type { AppNavTab } from "./AppTypes.js";
 import { useAgentCollab } from "./UseAgentCollab.js";
@@ -17,7 +18,7 @@ export interface UseAppAgentRuntimeParams {
   loom2RefreshSignal: number;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedSidechat: React.Dispatch<
-    React.SetStateAction<{ sidechatId: string; title?: string; seq: number } | null>
+    React.SetStateAction<{ sidechatId: string; sessionId?: string; title?: string; seq: number } | null>
   >;
 }
 
@@ -68,6 +69,7 @@ export function useAppAgentRuntime({
       setShowRightPane(true);
       setRequestedSidechat({
         sidechatId: res.thread.id,
+        sessionId: sid,
         title: res.thread.title,
         seq: Date.now(),
       });
@@ -81,6 +83,89 @@ export function useAppAgentRuntime({
     },
     [activeSessionRef, agentPowerTools, setShowRightPane, setRequestedSidechat]
   );
+  const handleControlSlashCommand = useCallback(
+    async (rawText: string): Promise<boolean> => {
+      const cmd = parseControlSlashCommand(rawText);
+      if (!cmd) return false;
+      const sid = activeSessionRef.current;
+
+      if (cmd.kind === "plan_set") {
+        if (!sid) {
+          pushFloatingToast(t("aw.plan.noSessionToast"));
+          return true;
+        }
+        const res = await agentWorkflow.setPlanMode(sid, cmd.enabled);
+        if (!res.ok) {
+          pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
+        } else {
+          pushFloatingToast(t(cmd.enabled ? "aw.plan.enabledToast" : "aw.plan.disabledToast"));
+        }
+        return true;
+      }
+
+      if (!sid) {
+        pushFloatingToast(t("ac.goal.noSessionToast"));
+        return true;
+      }
+
+      if (cmd.kind === "goal_status") {
+        const g = agentCollab.goal;
+        if (!g) {
+          pushFloatingToast(t("ac.goal.noActiveGoalToast"));
+        } else {
+          const statusKey =
+            g.status === "active"
+              ? "ac.goal.statusActive"
+              : g.status === "paused"
+                ? "ac.goal.statusPaused"
+                : g.status === "blocked"
+                  ? "ac.goal.statusBlocked"
+                  : "ac.goal.statusComplete";
+          pushFloatingToast(
+            t("ac.goal.statusToast", {
+              round: g.roundCount,
+              max: g.maxRounds,
+              status: t(statusKey),
+              objective: g.objective,
+            })
+          );
+        }
+        return true;
+      }
+
+      if (cmd.kind === "goal_pause") {
+        const res = await agentCollab.pauseGoal(sid);
+        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+        else pushFloatingToast(t("ac.goal.pausedToast"));
+        return true;
+      }
+
+      if (cmd.kind === "goal_resume") {
+        const res = await agentCollab.resumeGoal(sid);
+        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+        else pushFloatingToast(t("ac.goal.resumedToast"));
+        return true;
+      }
+
+      if (cmd.kind === "goal_clear") {
+        const res = await agentCollab.clearGoal(sid);
+        if (!res.ok) pushFloatingToast(t("ac.goal.actionFailed"), { tone: "error" });
+        else pushFloatingToast(t("ac.goal.clearedToast"));
+        return true;
+      }
+
+      if (cmd.kind === "goal_create") {
+        const res = await agentCollab.createGoal(sid, cmd.objective);
+        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+        else pushFloatingToast(t("ac.goal.createdToast"));
+        return true;
+      }
+
+      return false;
+    },
+    [activeSessionRef, agentWorkflow, agentCollab]
+  );
+
   const cuaMonitor = useComputerUseMonitor();
 
   return {
@@ -90,5 +175,6 @@ export function useAppAgentRuntime({
     agentPowerTools,
     cuaMonitor,
     handleStartSidechat,
+    handleControlSlashCommand,
   };
 }

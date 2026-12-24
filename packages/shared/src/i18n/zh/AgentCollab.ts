@@ -1,8 +1,8 @@
 export const ZH_AGENT_COLLAB = {
   "ac.panel.subagentsHeading": "子代理",
-  "ac.subagent.providerSpawn": "spawn",
-  "ac.subagent.providerFork": "fork",
-  "ac.subagent.providerAcp": "acp",
+  "ac.subagent.providerSpawn": "独立",
+  "ac.subagent.providerFork": "分叉",
+  "ac.subagent.providerAcp": "ACP",
   "ac.subagent.statusRunning": "运行中",
   "ac.subagent.statusIdle": "待命",
   "ac.subagent.statusCompleted": "已完成",
@@ -74,8 +74,15 @@ export const ZH_AGENT_COLLAB = {
   "ac.goal.actionFailed": "目标操作失败",
   "ac.goal.slashDesc": "设定、查看、暂停、恢复或清除会话持续目标",
   "ac.goal.slashHint": "[目标内容 | pause | resume | clear]",
+  "ac.goal.noSessionToast": "请先打开或发送一个对话，再管理持续目标",
+  "ac.goal.statusToast": "当前目标（R{round}/{max} · {status}）：{objective}",
+  "ac.goal.noActiveGoalToast": "当前会话暂无持续目标，可输入 /goal 目标内容 设定",
+  "ac.goal.createdToast": "已设定持续目标",
+  "ac.goal.pausedToast": "已暂停持续目标",
+  "ac.goal.resumedToast": "已恢复持续目标",
+  "ac.goal.clearedToast": "已清除持续目标",
 
   "ac.settings.subagentMaxConcurrentLabel": "子代理最大并发数",
   "ac.settings.subagentMaxConcurrentDesc": "同时运行的子代理任务上限（默认 4）",
-  "ac.settings.subagentConcurrentCount": "{count}",
+  "ac.settings.subagentConcurrentCount": "{count} 个",
 } as const;

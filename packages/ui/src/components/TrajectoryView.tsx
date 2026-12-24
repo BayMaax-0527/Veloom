@@ -13,6 +13,7 @@ import {
 import type { ChatCanvasViewMode } from "../app/UseAgentPowerTools.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button } from "../primitives/Index.js";
+import { formatSessionReferenceText } from "./ComposerHelpers.js";
 import { formatActivityDuration } from "./SessionActivityPanel.js";
 import styles from "./TrajectoryView.module.css";
 
@@ -179,17 +180,21 @@ export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTur
                 <div className={styles.statValueRow}>
                   <span className={styles.statValue}>{formatCompactCount(stats.totalTokens)}</span>
                 </div>
-                <span className={styles.statSub}>
-                  {t("apt.trajectory.statTokensIo", {
-                    input: formatCompactCount(stats.totalInputTokens),
-                    output: formatCompactCount(stats.totalOutputTokens),
-                  })}
-                  {stats.totalCachedTokens > 0
-                    ? ` · ${t("apt.trajectory.statTokensCached", {
+                <div className={styles.statSubStack}>
+                  <span className={styles.statSubLine}>
+                    {t("apt.trajectory.statTokensIo", {
+                      input: formatCompactCount(stats.totalInputTokens),
+                      output: formatCompactCount(stats.totalOutputTokens),
+                    })}
+                  </span>
+                  {stats.totalCachedTokens > 0 ? (
+                    <span className={styles.statSubLine}>
+                      {t("apt.trajectory.statTokensCached", {
                         cached: formatCompactCount(stats.totalCachedTokens),
-                      })}`
-                    : ""}
-                </span>
+                      })}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </div>
 
@@ -280,10 +285,14 @@ export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTur
                       </div>
 
                       <div className={styles.turnPrompt}>
-                        {turn.promptPreview || t("apt.trajectory.noPrompt")}
+                        {turn.promptPreview
+                          ? formatSessionReferenceText(turn.promptPreview)
+                          : t("apt.trajectory.noPrompt")}
                       </div>
                       <div className={styles.turnReply}>
-                        {turn.replyPreview || t("apt.trajectory.noReply")}
+                        {turn.replyPreview
+                          ? formatSessionReferenceText(turn.replyPreview)
+                          : t("apt.trajectory.noReply")}
                       </div>
                     </button>
                   </div>

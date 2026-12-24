@@ -36,12 +36,14 @@ export interface PlanPreviewRequest {
 
 export interface SidechatTabRequest {
   sidechatId: string;
+  sessionId?: string;
   title?: string;
   seq: number;
 }
 
 export interface SubagentTabRequest {
   subagentId: string;
+  sessionId?: string;
   title?: string;
   seq: number;
 }
@@ -118,12 +120,14 @@ export type RightTabItem =
       id: string;
       kind: "sidechat";
       sidechatId: string;
+      sessionId?: string;
       title: string;
     }
   | {
       id: string;
       kind: "subagent";
       subagentId: string;
+      sessionId?: string;
       title: string;
     };
 
@@ -156,13 +160,104 @@ export function createBrowserTabItem(url = ""): Extract<RightTabItem, { kind: "b
   return { id, kind: "browser", title, initialUrl: url, currentUrl: url };
 }
 
+export function isSessionScopedTab(
+  tab: RightTabItem
+): tab is Extract<RightTabItem, { kind: "plan_preview" | "sidechat" | "subagent" }> {
+  return tab.kind === "plan_preview" || tab.kind === "sidechat" || tab.kind === "subagent";
+}
+
+export function filterTabsForSession(
+  tabs: readonly RightTabItem[],
+  activeSessionId: string | null | undefined
+): RightTabItem[] {
+  if (activeSessionId === undefined) return [...tabs];
+  return tabs.filter((tab) => {
+    if (!isSessionScopedTab(tab)) return true;
+    return Boolean(activeSessionId) && tab.sessionId === activeSessionId;
+  });
+}
+
+export function resolveActiveTabForSession(
+  tabs: readonly RightTabItem[],
+  activeSessionId: string | null | undefined,
+  currentActiveId: string,
+  rememberedBySession: Map<string, string>
+): { nextActiveId: string | null; needsGuide: boolean } {
+  const scoped = filterTabsForSession(tabs, activeSessionId);
+  if (scoped.some((tab) => tab.id === currentActiveId)) {
+    if (activeSessionId) rememberedBySession.set(activeSessionId, currentActiveId);
+    return { nextActiveId: currentActiveId, needsGuide: false };
+  }
+  const remembered = activeSessionId ? rememberedBySession.get(activeSessionId) : undefined;
+  if (remembered && scoped.some((tab) => tab.id === remembered)) {
+    return { nextActiveId: remembered, needsGuide: false };
+  }
+  if (scoped.length > 0) {
+    const preferred = scoped.find((tab) => !isSessionScopedTab(tab)) ?? scoped[0]!;
+    return { nextActiveId: preferred.id, needsGuide: false };
+  }
+  return { nextActiveId: null, needsGuide: true };
+}
+
+export function upsertPlanPreviewTab(
+  prev: RightTabItem[],
+  req: PlanPreviewRequest
+): { tabs: RightTabItem[]; activeTabId: string } {
+  const tabId = `plan_preview:${req.reviewId}`;
+  const headingMatch = /^#\s+(.+)$/m.exec(req.planMarkdown);
+  const title = (req.title || headingMatch?.[1]?.trim() || t("aw.plan.tabTitle")).slice(0, 36);
+  const nextTab: RightTabItem = {
+    id: tabId,
+    kind: "plan_preview",
+    reviewId: req.reviewId,
+    sessionId: req.sessionId,
+    title,
+    summary: req.summary,
+    planMarkdown: req.planMarkdown,
+    status: req.status,
+  };
+  if (prev.some((tab) => tab.id === tabId)) {
+    return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
+  }
+  if (prev.length === 1 && prev[0].kind === "guide") return { tabs: [nextTab], activeTabId: tabId };
+  return { tabs: [...prev, nextTab], activeTabId: tabId };
+}
+
+export function upsertSidechatTab(
+  prev: RightTabItem[],
+  req: SidechatTabRequest,
+  fallbackSessionId?: string | null
+): { tabs: RightTabItem[]; activeTabId: string } {
+  const tabId = `sidechat:${req.sidechatId}`;
+  const title = (req.title?.trim() || t("apt.sidechat.tabTitle")).slice(0, 36);
+  const nextTab: RightTabItem = {
+    id: tabId,
+    kind: "sidechat",
+    sidechatId: req.sidechatId,
+    sessionId: req.sessionId ?? fallbackSessionId ?? undefined,
+    title,
+  };
+  if (prev.some((tab) => tab.id === tabId)) {
+    return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
+  }
+  if (prev.length === 1 && prev[0].kind === "guide") return { tabs: [nextTab], activeTabId: tabId };
+  return { tabs: [...prev, nextTab], activeTabId: tabId };
+}
+
 export function upsertSubagentTab(
   prev: RightTabItem[],
-  req: SubagentTabRequest
+  req: SubagentTabRequest,
+  fallbackSessionId?: string | null
 ): { tabs: RightTabItem[]; activeTabId: string } {
   const tabId = `subagent:${req.subagentId}`;
   const title = (req.title?.trim() || t("ac.subagentTab.tabTitle")).slice(0, 36);
-  const nextTab: RightTabItem = { id: tabId, kind: "subagent", subagentId: req.subagentId, title };
+  const nextTab: RightTabItem = {
+    id: tabId,
+    kind: "subagent",
+    subagentId: req.subagentId,
+    sessionId: req.sessionId ?? fallbackSessionId ?? undefined,
+    title,
+  };
   if (prev.some((tab) => tab.id === tabId)) {
     return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
   }

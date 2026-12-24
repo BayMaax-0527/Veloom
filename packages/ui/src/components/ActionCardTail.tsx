@@ -116,6 +116,8 @@ export function ActionCardTail({
       {visibleCards.map((card) => {
         const isApplied = card.status === "applied";
         const isBusy = busyCardIds.has(card.id);
+        const dismissAction = card.actions.find((action) => action.kind === "dismiss");
+        const interactiveActions = card.actions.filter((action) => action.kind !== "dismiss");
         return (
           <Card
             key={card.id}
@@ -147,22 +149,24 @@ export function ActionCardTail({
                   disabled={isBusy}
                   title={t("aw.actionCard.dismissAria")}
                   aria-label={t("aw.actionCard.dismissAria")}
-                  onClick={() => void onResolveCard(card.id, { status: "dismissed" })}
+                  onClick={() =>
+                    void onResolveCard(
+                      card.id,
+                      dismissAction
+                        ? { status: "dismissed", actionId: dismissAction.id }
+                        : { status: "dismissed" }
+                    )
+                  }
                 >
                   <X size={13} />
                 </Button>
               }
             />
-            {card.actions.length > 0 && (
+            {interactiveActions.length > 0 && (
               <CardBody>
                 <div className={styles.actionsRow}>
-                  {card.actions.map((action) => {
-                    const variant =
-                      action.kind === "dismiss"
-                        ? "ghost"
-                        : action.primary && !isApplied
-                          ? "primary"
-                          : "secondary";
+                  {interactiveActions.map((action) => {
+                    const variant = action.primary && !isApplied ? "primary" : "secondary";
                     return (
                       <Button
                         key={action.id}

@@ -29,6 +29,11 @@ import {
 } from "./ComposerInteractionTakeover.js";
 import { BusySubmitModeToggle, MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
+import {
+  filterTabsForSession,
+  resolveActiveTabForSession,
+  type RightTabItem,
+} from "./RightWorkbenchTypes.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 
 afterEach(() => {
@@ -172,6 +177,7 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     );
 
     expect(screen.getByText("等待已超时 · 提交后将作为引导消息发送")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "收起问题以自由输入" }).textContent).toContain("收起");
     const textarea = screen.getByRole("textbox");
     fireEvent.change(textarea, { target: { value: "./reports" } });
 
@@ -280,7 +286,7 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     const onResolve = vi.fn();
     const onPreview = vi.fn();
 
-    render(
+    const { rerender } = render(
       <PlanReviewComposerCard review={SAMPLE_PLAN_REVIEW} onResolve={onResolve} onPreviewPlan={onPreview} />
     );
 
@@ -288,6 +294,17 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "预览完整方案" }));
     expect(onPreview).toHaveBeenCalledWith(SAMPLE_PLAN_REVIEW);
+
+    // Hide Preview button when plan preview tab is already active in Right Workbench
+    rerender(
+      <PlanReviewComposerCard
+        review={SAMPLE_PLAN_REVIEW}
+        onResolve={onResolve}
+        onPreviewPlan={onPreview}
+        planPreviewActive
+      />
+    );
+    expect(screen.queryByRole("button", { name: "预览完整方案" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "修改意见" }));
     const feedbackInput = screen.getByPlaceholderText("描述希望调整的步骤、约束或方案细节…");
@@ -409,16 +426,14 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
     await waitFor(() => expect(onOpenSettings).toHaveBeenCalledWith("chat"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Not Now" }));
+    expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭此操作卡片" }));
     await waitFor(() =>
       expect(onResolveCard).toHaveBeenCalledWith("card-1", { status: "dismissed", actionId: "a-dismiss" })
     );
   });
 
-  it("renders PlanPreviewTab Markdown with Approve and Close controls, plus workflow chips", async () => {
-    const onApprove = vi.fn();
-    const onClose = vi.fn();
-
+  it("renders PlanPreviewTab Markdown with single status badge (no duplicate CTA/close), plus workflow chips", async () => {
     render(
       <PlanPreviewTab
         reviewId="plan-1"
@@ -428,17 +443,14 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
         planMarkdown={"# Migration Plan\n\n- Step 1: Ship V3 components"}
         status="pending"
         active
-        onApprove={onApprove}
-        onClose={onClose}
       />
     );
 
     expect(screen.getByText("Step 1: Ship V3 components")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "批准并开始执行" }));
-    await waitFor(() => expect(onApprove).toHaveBeenCalledWith("sess-1", "plan-1"));
-
-    fireEvent.click(screen.getByRole("button", { name: "关闭方案预览标签" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("待审阅")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "批准并开始执行" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "关闭方案预览标签" })).toBeNull();
+    expect(screen.queryByText("Migrate workflow surfaces")).toBeNull();
 
     const onExitPlan = vi.fn();
     const onModeChange = vi.fn();
@@ -453,6 +465,40 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "排队" }));
     expect(onModeChange).toHaveBeenCalledWith("queue");
+  });
+
+  it("scopes plan_preview/sidechat/subagent workbench tabs by sessionId without mutating pending plan state", () => {
+    const tabs: RightTabItem[] = [
+      { id: "files", kind: "files", title: "Files" },
+      {
+        id: "plan_preview:plan-a",
+        kind: "plan_preview",
+        reviewId: "plan-a",
+        sessionId: "sess-a",
+        title: "Plan A",
+        planMarkdown: "# A",
+        status: "pending",
+      },
+      { id: "sidechat:side-a", kind: "sidechat", sidechatId: "side-a", sessionId: "sess-a", title: "Side A" },
+      { id: "subagent:sub-b", kind: "subagent", subagentId: "sub-b", sessionId: "sess-b", title: "Sub B" },
+    ];
+
+    const visibleA = filterTabsForSession(tabs, "sess-a");
+    expect(visibleA.map((t) => t.id)).toEqual(["files", "plan_preview:plan-a", "sidechat:side-a"]);
+
+    const visibleB = filterTabsForSession(tabs, "sess-b");
+    expect(visibleB.map((t) => t.id)).toEqual(["files", "subagent:sub-b"]);
+
+    const remembered = new Map<string, string>();
+    const stayA = resolveActiveTabForSession(tabs, "sess-a", "plan_preview:plan-a", remembered);
+    expect(stayA.nextActiveId).toBe("plan_preview:plan-a");
+
+    const switchB = resolveActiveTabForSession(tabs, "sess-b", "plan_preview:plan-a", remembered);
+    expect(switchB.nextActiveId).toBe("files");
+
+    const backA = resolveActiveTabForSession(tabs, "sess-a", "files", remembered);
+    expect(backA.nextActiveId).toBe("files");
+    expect(tabs[1]?.kind === "plan_preview" && tabs[1].status).toBe("pending");
   });
 
   it("guards stale session responses and marks unread_done sessions seen in useAgentWorkflow", async () => {
@@ -559,12 +605,12 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "排队等待" }));
+    fireEvent.click(screen.getByRole("tab", { name: "排队" }));
     expect(onUpdatePreferences).toHaveBeenCalledWith({
       agentRuntime: { busyEnterBehavior: "queue" },
     });
 
-    fireEvent.click(screen.getByRole("tab", { name: "4 个" }));
+    fireEvent.click(screen.getAllByRole("tab", { name: "4 个" })[0]!);
     expect(onUpdatePreferences).toHaveBeenCalledWith({
       agentRuntime: { maxParallelToolCalls: 4 },
     });

@@ -87,6 +87,8 @@
   .busyToggle {
     display: inline-flex;
     align-items: center;
+    height: var(--vl-control-md);
+    box-sizing: border-box;
     padding: 2px;
     border-radius: var(--vl-radius-pill);
     border: var(--vl-border-width) solid var(--vl-border-l2);
@@ -95,7 +97,7 @@
   }
 
   .busyOption {
-    height: 22px;
+    height: 100%;
     padding: 0 var(--vl-space-2);
     border: 0;
     border-radius: var(--vl-radius-pill);
@@ -104,6 +106,7 @@
     font-size: var(--vl-text-2xs);
     font-weight: var(--vl-weight-medium);
     line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
     transition:
       background-color var(--vl-duration-fast) var(--vl-ease),
@@ -120,7 +123,7 @@
   }
 
   .busyOptionActive {
-    background: var(--vl-surface);
+    background: var(--vl-capsule-thumb-bg);
     color: var(--vl-ink);
     box-shadow: var(--vl-capsule-thumb-shadow);
   }

@@ -11,7 +11,7 @@
 
   .card {
     --vl-corner-shape: round;
-    background: var(--vl-bg);
+    background: var(--vl-card-fill);
     border: var(--vl-border-width) solid var(--vl-border-l2);
     border-radius: var(--vl-radius-lg);
     corner-shape: round;
@@ -307,6 +307,43 @@
 
   .dangerBtn:hover:not(:disabled) {
     opacity: 0.9;
+  }
+
+  .revokeBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: var(--vl-control-sm);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-fast) ease,
+      border-color var(--vl-duration-fast) ease,
+      opacity var(--vl-duration-fast) ease;
+  }
+
+  .revokeBtn:hover:not(:disabled) {
+    border-color: var(--vl-danger);
+    background: color-mix(in srgb, var(--vl-danger) 16%, var(--vl-card-fill));
+  }
+
+  .revokeBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .revokeBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .empty {

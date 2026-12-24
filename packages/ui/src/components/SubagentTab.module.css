@@ -14,37 +14,31 @@
     display: none;
   }
 
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--vl-space-2);
-    padding: var(--vl-space-2) var(--vl-space-4);
-    background: var(--vl-bg);
+  .subtoolbar {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 var(--vl-space-3);
     border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    flex-shrink: 0;
+    background: var(--vl-bg);
+    flex-wrap: nowrap;
+    gap: var(--vl-space-2);
   }
 
   .lineageNav {
     display: flex;
     align-items: center;
-    gap: var(--vl-space-1-5);
+    gap: var(--vl-space-1);
     min-width: 0;
-    flex: 1;
-    flex-wrap: wrap;
-  }
-
-  .headerIcon {
-    color: var(--vl-accent);
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    overflow: hidden;
   }
 
   .lineageParent {
     font-size: var(--vl-text-xs);
     color: var(--vl-muted);
-    max-width: 140px;
+    flex: 0 1 112px;
+    min-width: 36px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -60,26 +54,33 @@
     align-items: center;
     gap: var(--vl-space-1);
     min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
   }
 
   .lineageName {
-    font-size: var(--vl-text-sm);
+    font-size: var(--vl-text-xs);
     font-weight: var(--vl-weight-semibold);
     color: var(--vl-ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
   }
 
   .lineageDot {
     color: var(--vl-caption);
     font-size: var(--vl-text-xs);
+    flex-shrink: 0;
   }
 
   .lineageMeta {
     font-size: var(--vl-text-xs);
     color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
+    flex-shrink: 1;
   }
 
   .badgeCluster {

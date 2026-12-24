@@ -86,10 +86,10 @@ export function AppTitlebar(props: AppTitlebarProps) {
     navTab === "chat" &&
     Boolean(activeSessionId) &&
     (messageCount > 0 || powerTools.chatViewMode === "trajectory");
+  const totalActivityCount =
+    powerTools.totalJobsCount + powerTools.totalSidechatsCount + powerTools.totalSubagentsCount;
   const showActivityToggle =
-    navTab === "chat" &&
-    (Boolean(activeSessionId) ||
-      powerTools.runningJobsCount + powerTools.activeSidechatsCount + powerTools.runningSubagentsCount > 0);
+    navTab === "chat" && (messageCount > 0 || totalActivityCount > 0 || powerTools.activityPanelOpen);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -284,7 +284,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
         {showActivityToggle && (
           <SessionActivityToggle
             runningJobs={powerTools.runningJobsCount}
-            activeSidechats={powerTools.activeSidechatsCount}
+            runningSidechats={powerTools.runningSidechatsCount}
             runningSubagents={powerTools.runningSubagentsCount}
             open={powerTools.activityPanelOpen}
             onToggle={powerTools.toggleActivityPanel}

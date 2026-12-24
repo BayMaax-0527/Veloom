@@ -72,7 +72,7 @@ export const ZH_CHAT = {
   "permission.desktopApp": "桌面应用",
   "permission.desktopSensitive": "桌面高敏",
   "composer.inputAria": "对话输入",
-  "composer.standardPlaceholderProject": "描述任务，@ 引用文件，/ 选择技能…",
+  "composer.standardPlaceholderProject": "描述任务，@ 引用文件或对话，/ 选择技能或 /plan /side /goal…",
   "composer.loomTooltipOn":
     "对话可按需查询本项目获准的 Loomi 记忆与工作进展，结果会提供给当前模型。纳入本对话发言可在 Loomi 视野中调整。",
   "composer.loomTooltipOff":

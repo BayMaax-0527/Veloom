@@ -352,13 +352,22 @@
 .engine-picker {
   min-width: 0;
 }
-.composer-tools-left,
+.composer-footer {
+  flex-wrap: wrap;
+  row-gap: var(--vl-space-1-5);
+}
+.composer-tools-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
 .composer-send-circle,
 .engine-trigger > svg {
   flex: none;
 }
 .composer-controls-right {
   flex: 0 1 auto;
+  margin-inline-start: auto;
   max-width: 100%;
 }
 .engine-picker {
@@ -423,8 +432,16 @@
   flex: none;
   color: var(--vl-icon);
 }
-.composer-add-menu button:hover,
-.composer-add-menu button:focus-visible {
+.composer-add-menu .composer-add-check {
+  margin-inline-start: auto;
+  color: var(--vl-accent);
+}
+.composer-add-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.composer-add-menu button:hover:not(:disabled),
+.composer-add-menu button:focus-visible:not(:disabled) {
   background: var(--vl-hover);
 }
 @container (max-width: 390px) {
