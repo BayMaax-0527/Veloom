@@ -41,6 +41,11 @@ import {
 } from "./MainRuntime.js";
 import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
 import { loadSkillContext } from "./SkillContext.js";
+import {
+  buildDeliverableReferencePrompt,
+  buildPlanModeSystemPrompt,
+  buildWorkflowToolsPrompt,
+} from "./AgentWorkflowTools.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import { promptNative } from "./NativeMaterials.js";
 import { relative } from "node:path";
@@ -142,6 +147,10 @@ export async function openDirectWorkspace({
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     webSearch,
+    workflow:
+      !project.id.startsWith("loomi:") && !managed && rt.sessionWorkflows
+        ? { sessionId, manager: rt.sessionWorkflows }
+        : undefined,
     review:
       access?.preset === "assist" && modelId
         ? createTaskReviewer({
@@ -217,6 +226,12 @@ export async function openDirectWorkspace({
   if (access?.readOnly) systemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
   if (webSearch?.plan.localOnlyGuidance) {
     systemParts.push(webSearch.plan.localOnlyGuidance);
+  }
+  systemParts.push(buildDeliverableReferencePrompt());
+  if (!project.id.startsWith("loomi:") && !managed && rt.sessionWorkflows) {
+    systemParts.push(buildWorkflowToolsPrompt());
+    const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
+    if (planPrompt) systemParts.push(planPrompt);
   }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {

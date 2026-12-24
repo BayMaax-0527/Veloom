@@ -48,6 +48,7 @@ import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
 import { SessionRecoveryManager } from "./SessionRecovery.js";
+import { SessionWorkflowManager } from "./SessionWorkflowState.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
@@ -150,6 +151,7 @@ export interface MainRuntime {
   readonly activeTurns: Map<string, AbortController>;
   readonly turnInboxes: Map<string, TurnInbox>;
   readonly sessionRecovery: SessionRecoveryManager;
+  readonly sessionWorkflows: SessionWorkflowManager;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
@@ -227,6 +229,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     activeTurns: new Map<string, AbortController>(),
     turnInboxes: new Map<string, TurnInbox>(),
     sessionRecovery: undefined as unknown as SessionRecoveryManager,
+    sessionWorkflows: undefined as unknown as SessionWorkflowManager,
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
@@ -305,6 +308,29 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     getDb: () => rt.db,
     onUpdated: (items) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:recoveryUpdated", { items });
+    },
+  });
+  (rt as { sessionWorkflows: SessionWorkflowManager }).sessionWorkflows = new SessionWorkflowManager({
+    getPlanMode: (sessionId) => rt.db?.getSessionPlanMode?.(sessionId) ?? false,
+    setPlanMode: (sessionId, enabled) => {
+      rt.db?.setSessionPlanMode?.(sessionId, enabled);
+    },
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    deliverLateAnswer: (sessionId, mode, text) => {
+      const inbox = getOrCreateTurnInbox(rt, sessionId);
+      if (mode === "steer") {
+        inbox.steer(text, "question_answer");
+      } else {
+        inbox.followup(text, "question_answer");
+      }
+    },
+    onWorkflowUpdated: (snapshot) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:workflowUpdated", snapshot);
+    },
+    onSessionStatusesUpdated: (statuses) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sessionStatusesUpdated", statuses, {
+        coalesceMs: 30,
+      });
     },
   });
   return rt;

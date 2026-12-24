@@ -168,6 +168,7 @@ export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
     pending.resolve({ action: "cancel" });
     sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
   }
+  rt.sessionWorkflows?.clearAllApprovals(sessionId);
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {

@@ -362,6 +362,18 @@ const api: VeloomApi = {
     dismissInterrupted: (sessionId) => invokeContract("veloom:agent:dismissInterrupted", sessionId),
     onInboxUpdated: (listener) => subscribePushEvent("veloom:agent:inboxUpdated", listener),
     onRecoveryUpdated: (listener) => subscribePushEvent("veloom:agent:recoveryUpdated", listener),
+    getWorkflowState: (sessionId) => invokeContract("veloom:agent:getWorkflowState", sessionId),
+    listSessionStatuses: () => invokeContract("veloom:agent:listSessionStatuses"),
+    markSessionSeen: (sessionId) => invokeContract("veloom:agent:markSessionSeen", sessionId),
+    answerQuestion: (sessionId, answer) => invokeContract("veloom:agent:answerQuestion", sessionId, answer),
+    setPlanMode: (sessionId, enabled) => invokeContract("veloom:agent:setPlanMode", sessionId, enabled),
+    resolvePlanReview: (sessionId, decision) =>
+      invokeContract("veloom:agent:resolvePlanReview", sessionId, decision),
+    resolveActionCard: (sessionId, cardId, resolution) =>
+      invokeContract("veloom:agent:resolveActionCard", sessionId, cardId, resolution),
+    onWorkflowUpdated: (listener) => subscribePushEvent("veloom:agent:workflowUpdated", listener),
+    onSessionStatusesUpdated: (listener) =>
+      subscribePushEvent("veloom:agent:sessionStatusesUpdated", listener),
   },
   webSearch: {
     getConfig: () => invokeContract("veloom:webSearch:getConfig"),

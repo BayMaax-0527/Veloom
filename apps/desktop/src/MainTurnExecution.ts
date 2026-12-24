@@ -64,9 +64,14 @@ import {
   sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
-import { recoverContextOverflowHistory, scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
+import {
+  handlePlanSlashCommand,
+  recordTurnToolBatchStep,
+  recoverContextOverflowHistory,
+  scheduleQueuedFollowupTurn,
+  validateDirectProfileForTurn,
+} from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
-import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
 import { hasLocalOnlyTurnMaterial, prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
@@ -95,13 +100,25 @@ export async function executeChatTurn(
   retry?: RetryTurn,
   expected?: MatterTurnTarget,
   webSearchRequest?: WebSearchTurnRequest,
-  access?: TaskAccess
+  access?: TaskAccess,
+  onMarkStarted?: () => void
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
+  const slash = handlePlanSlashCommand(
+    rt,
+    sessionId,
+    text,
+    Boolean(Array.isArray(attachments) && attachments.length > 0),
+    Boolean(retry)
+  );
+  if (slash.handled) return { ok: true };
+  const effectiveText = slash.text;
   const controller = new AbortController();
   rt.activeTurns.set(sessionId, controller);
   let succeeded = false;
   let turnOutcome: "completed" | "cancelled" | "error" = "error";
+  let turnErrorMessage: string | undefined;
+  let turnEnteredRunning = false;
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
@@ -137,23 +154,28 @@ export async function executeChatTurn(
     const result = await executeReservedChatTurn(
       rt,
       sessionId,
-      text,
+      effectiveText,
       handles,
       controller.signal,
       retry,
       destination,
       webSearchRequest,
-      access
+      access,
+      () => {
+        turnEnteredRunning = true;
+      }
     );
     succeeded = result.ok;
     turnOutcome =
       result.outcome ?? (controller.signal.aborted ? "cancelled" : result.ok ? "completed" : "error");
+    turnErrorMessage = result.error;
     forceCloseLiveSession = Boolean(result.forceCloseLiveSession);
     shouldAutoCompact = Boolean(result.shouldAutoCompact);
     return { ok: result.ok, ...(result.error ? { error: result.error } : {}) };
   } catch (error) {
     turnOutcome = controller.signal.aborted ? "cancelled" : "error";
     const message = error instanceof Error ? error.message : String(error);
+    turnErrorMessage = message;
     sendEvent(rt, { type: "turn_error", sessionId, error: message });
     return { ok: false, error: message };
   } finally {
@@ -165,6 +187,9 @@ export async function executeChatTurn(
     } finally {
       rt.activeTurns.delete(sessionId);
       rt.onComputerUseTurnEnded?.(sessionId);
+      if (turnEnteredRunning) {
+        rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);
+      }
       sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
     const drainedFollowup =
@@ -192,7 +217,8 @@ async function executeReservedChatTurn(
   retry?: RetryTurn,
   destination?: MatterDestination,
   webSearchRequest?: WebSearchTurnRequest,
-  access?: TaskAccess
+  access?: TaskAccess,
+  onMarkStarted?: () => void
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -430,23 +456,15 @@ async function executeReservedChatTurn(
     phase: profile ? "llm" : "acp",
   });
   retry?.onTurnStarted?.();
+  onMarkStarted?.();
+  rt.sessionWorkflows?.onTurnStarted(sessionId, { clearCompletedTodos: !retry });
   sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
 
-  if (profileId !== null && !profile) {
-    const err = `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与用量 → 直连 API中检查。`;
-    markSavedUserTurnFailed(err);
-    sendEvent(rt, { type: "turn_error", sessionId, error: err });
-    return { ok: false, error: err, outcome: "error" };
-  }
-  if (profile?.credentialsUnavailable) {
-    try {
-      assertApiProfileCredentialsAvailable(profile, "chat");
-    } catch (credErr) {
-      const err = credErr instanceof Error ? credErr.message : String(credErr);
-      markSavedUserTurnFailed(err);
-      sendEvent(rt, { type: "turn_error", sessionId, error: err });
-      return { ok: false, error: err, outcome: "error" };
-    }
+  const profileErr = validateDirectProfileForTurn(profileId, profile);
+  if (profileErr) {
+    markSavedUserTurnFailed(profileErr);
+    sendEvent(rt, { type: "turn_error", sessionId, error: profileErr });
+    return { ok: false, error: profileErr, outcome: "error" };
   }
 
   if (profile) {
@@ -462,10 +480,7 @@ async function executeReservedChatTurn(
         providerId: sess.providerId,
         modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
         startedAt: turnStartedAt,
-        totals: {
-          ...meter.totals,
-          searchCount: totalTurnSearchCount(),
-        },
+        totals: { ...meter.totals, searchCount: totalTurnSearchCount() },
       });
     };
 
@@ -605,11 +620,7 @@ async function executeReservedChatTurn(
             rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "llm" });
           },
           onBeforeToolExecute: ({ calls }) => {
-            rt.sessionRecovery?.checkpointTurn(sessionId, {
-              phase: "tool",
-              activeToolCallIds: calls.map((call) => call.id),
-              activeToolNames: calls.map((call) => call.name),
-            });
+            recordTurnToolBatchStep(rt, sessionId, calls);
           },
           onInboxClaimed: (items) => {
             if (items.some((item) => item.kind === "steer")) {

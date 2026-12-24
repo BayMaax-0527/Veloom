@@ -227,10 +227,12 @@ export function extractDeliverables(
     if (block.type === "tool") {
       const { tool } = block;
       const toolLabel = `${tool.name || ""} ${tool.title || ""}`;
+      const isPresent = /present_files/i.test(toolLabel);
       const isGenerate = /generate|create|chart_render/i.test(toolLabel);
       const isEditKind =
         tool.kind === "edit" ||
         tool.kind === "move" ||
+        isPresent ||
         Boolean(tool.diffs && tool.diffs.length > 0) ||
         /write|create|edit|generate|propose_edit|chart_render/i.test(toolLabel);
 
@@ -241,7 +243,7 @@ export function extractDeliverables(
       }
       if (isEditKind && tool.locations && tool.locations.length > 0) {
         for (const loc of tool.locations) {
-          register(loc.path, t(isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
+          register(loc.path, t(isPresent || isGenerate ? "cm.tl.badgeCreated" : "cm.tl.badgeChanged"));
         }
       } else if (isEditKind && tool.outputPreview) {
         try {

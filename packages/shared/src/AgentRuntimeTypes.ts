@@ -32,6 +32,7 @@ export interface UserQuestionRequest {
   id: string;
   sessionId: string;
   question: string;
+  header?: string;
   title?: string;
   description?: string;
   options?: UserQuestionOption[];
@@ -39,9 +40,10 @@ export interface UserQuestionRequest {
   allowCustom?: boolean;
   mode: "blocking" | "timed";
   timeoutMs?: number;
+  timedOut?: boolean;
+  createdAt: number;
   intent?: "question" | "plan_review";
   pending?: boolean;
-  createdAt?: number;
 }
 
 export interface UserQuestionAnswer {
@@ -49,27 +51,69 @@ export interface UserQuestionAnswer {
   selectedOptions?: string[];
   customText?: string;
   text?: string;
+  skipped?: boolean;
   cancelled?: boolean;
   timedOut?: boolean;
   answeredAt?: number;
 }
 
+export interface UserQuestionSubmitInput {
+  requestId?: string;
+  selectedOptions?: string[];
+  customText?: string;
+  skipped?: boolean;
+  cancelled?: boolean;
+}
+
+export type ActionCardKind = "open_file" | "send_prompt" | "open_settings" | "custom";
+export type ActionCardActionKind = "open_file" | "send_prompt" | "open_settings" | "dismiss";
+
 export interface ActionCardAction {
   id: string;
   label: string;
-  kind?: "primary" | "secondary" | "danger";
-  payload?: Record<string, unknown>;
+  primary?: boolean;
+  kind: ActionCardActionKind;
+  payload?: Record<string, string>;
 }
 
 export interface ActionCardItem {
   id: string;
-  kind: string;
+  sessionId: string;
+  kind: ActionCardKind;
   title: string;
   summary?: string;
   status: "pending" | "applied" | "dismissed";
+  createdAt: number;
   actions: ActionCardAction[];
-  createdAt?: number;
   metadata?: Record<string, unknown>;
+}
+
+export type PlanReviewStatus = "pending" | "approved" | "rejected" | "dismissed";
+export type PlanReviewDecisionAction = "approve" | "revise" | "dismiss";
+
+export interface PlanReviewRequest {
+  id: string;
+  sessionId: string;
+  planMarkdown: string;
+  summary?: string;
+  createdAt: number;
+  status: PlanReviewStatus;
+}
+
+export interface PlanReviewDecisionInput {
+  reviewId?: string;
+  action: PlanReviewDecisionAction;
+  feedback?: string;
+}
+
+export interface SessionDeliverableItem {
+  id: string;
+  path: string;
+  relativePath: string;
+  name: string;
+  description?: string;
+  sizeBytes?: number;
+  createdAt: number;
 }
 
 export type SessionStatusTone = "idle" | "ongoing" | "warning" | "error" | "done";
@@ -83,6 +127,17 @@ export interface SessionStatusInfo {
   kind: SessionStatusKind;
   label?: string;
   updatedAt: number;
+}
+
+export interface SessionWorkflowSnapshot {
+  sessionId: string;
+  planMode: boolean;
+  todos: SessionTodoItem[];
+  pendingQuestion: UserQuestionRequest | null;
+  pendingPlanReview: PlanReviewRequest | null;
+  actionCards: ActionCardItem[];
+  presentedFiles: SessionDeliverableItem[];
+  status: SessionStatusInfo;
 }
 
 export interface SessionRunningState {

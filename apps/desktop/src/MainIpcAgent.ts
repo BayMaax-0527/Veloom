@@ -1,6 +1,11 @@
-import type { TurnInboxSnapshot } from "@veloom/shared/Types.js";
-import { getOrCreateTurnInbox, type MainRuntime } from "./MainRuntime.js";
+import type {
+  PlanReviewDecisionInput,
+  TurnInboxSnapshot,
+  UserQuestionSubmitInput,
+} from "@veloom/shared/Types.js";
+import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
+import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 
 const EMPTY_SNAPSHOT: TurnInboxSnapshot = { nextStep: [], nextTurn: [] };
@@ -72,4 +77,67 @@ export function registerAgentIpc(rt: MainRuntime): void {
     const dismissed = rt.sessionRecovery.dismiss(sessionId);
     return { ok: true, dismissed };
   });
+
+  handle("veloom:agent:getWorkflowState", (_event, sessionId: string) => {
+    return rt.sessionWorkflows.getSnapshot(sessionId);
+  });
+
+  handle("veloom:agent:listSessionStatuses", () => {
+    return rt.sessionWorkflows.listStatuses();
+  });
+
+  handle("veloom:agent:markSessionSeen", (_event, sessionId: string) => {
+    const status = rt.sessionWorkflows.markSessionSeen(sessionId);
+    return { ok: true, status };
+  });
+
+  handle("veloom:agent:answerQuestion", (_event, sessionId: string, answer: UserQuestionSubmitInput) => {
+    const res = rt.sessionWorkflows.answerQuestion(sessionId, answer);
+    if (res.ok && res.deliveredMode === "followup" && !rt.activeTurns.has(sessionId)) {
+      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
+        executeChatTurn(rt, sessionId, followupText)
+      );
+    }
+    return res;
+  });
+
+  handle("veloom:agent:setPlanMode", (_event, sessionId: string, enabled: boolean) => {
+    if (!rt.db.getSession(sessionId)) {
+      return {
+        ok: false,
+        planMode: false,
+        snapshot: rt.sessionWorkflows.getSnapshot(sessionId),
+        error: "会话不存在",
+      };
+    }
+    const snapshot = rt.sessionWorkflows.setPlanMode(sessionId, enabled);
+    const updatedSession = rt.db.getSession(sessionId);
+    if (updatedSession) {
+      sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+    }
+    return { ok: true, planMode: snapshot.planMode, snapshot };
+  });
+
+  handle("veloom:agent:resolvePlanReview", (_event, sessionId: string, decision: PlanReviewDecisionInput) => {
+    const res = rt.sessionWorkflows.resolvePlanReview(sessionId, decision);
+    if (res.ok && decision.action === "approve") {
+      const updatedSession = rt.db.getSession(sessionId);
+      if (updatedSession) {
+        sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+      }
+    }
+    return res;
+  });
+
+  handle(
+    "veloom:agent:resolveActionCard",
+    (
+      _event,
+      sessionId: string,
+      cardId: string,
+      resolution: { status: "applied" | "dismissed"; actionId?: string }
+    ) => {
+      return rt.sessionWorkflows.resolveActionCard(sessionId, cardId, resolution);
+    }
+  );
 }

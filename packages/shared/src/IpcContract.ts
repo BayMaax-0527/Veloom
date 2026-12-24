@@ -23,6 +23,8 @@ export interface VeloomPushEventMap {
   "veloom:settings:localeChanged": ListenerPayload<NonNullable<VeloomApi["settings"]["onLocaleChanged"]>>;
   "veloom:agent:inboxUpdated": ListenerPayload<VeloomApi["agent"]["onInboxUpdated"]>;
   "veloom:agent:recoveryUpdated": ListenerPayload<VeloomApi["agent"]["onRecoveryUpdated"]>;
+  "veloom:agent:workflowUpdated": ListenerPayload<VeloomApi["agent"]["onWorkflowUpdated"]>;
+  "veloom:agent:sessionStatusesUpdated": ListenerPayload<VeloomApi["agent"]["onSessionStatusesUpdated"]>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -74,6 +76,13 @@ export interface VeloomInvokeContractMap {
   "veloom:agent:listInterrupted": FnContract<VeloomApi["agent"]["listInterrupted"]>;
   "veloom:agent:resumeInterrupted": FnContract<VeloomApi["agent"]["resumeInterrupted"]>;
   "veloom:agent:dismissInterrupted": FnContract<VeloomApi["agent"]["dismissInterrupted"]>;
+  "veloom:agent:getWorkflowState": FnContract<VeloomApi["agent"]["getWorkflowState"]>;
+  "veloom:agent:listSessionStatuses": FnContract<VeloomApi["agent"]["listSessionStatuses"]>;
+  "veloom:agent:markSessionSeen": FnContract<VeloomApi["agent"]["markSessionSeen"]>;
+  "veloom:agent:answerQuestion": FnContract<VeloomApi["agent"]["answerQuestion"]>;
+  "veloom:agent:setPlanMode": FnContract<VeloomApi["agent"]["setPlanMode"]>;
+  "veloom:agent:resolvePlanReview": FnContract<VeloomApi["agent"]["resolvePlanReview"]>;
+  "veloom:agent:resolveActionCard": FnContract<VeloomApi["agent"]["resolveActionCard"]>;
   "veloom:sessions:listBranches": FnContract<VeloomApi["sessions"]["listBranches"]>;
   "veloom:webSearch:getConfig": FnContract<VeloomApi["webSearch"]["getConfig"]>;
   "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;

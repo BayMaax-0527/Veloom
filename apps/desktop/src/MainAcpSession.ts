@@ -49,6 +49,7 @@ import {
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
 import { acpTurnEvent } from "./TurnEvents.js";
+import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
 import {
   detectNativeCuaFromHandshake,
   recordNativeCuaSignal,
@@ -400,7 +401,18 @@ export async function ensureLiveSession(
         emitStage(rt, eventSessionId, entry, "responding", t("rt.stage.responding"));
       if (ev.type === "thought_delta")
         emitStage(rt, eventSessionId, entry, "thinking", t("rt.stage.thinking"));
-      if (ev.type === "plan_update") emitStage(rt, eventSessionId, entry, "planning", t("rt.stage.planning"));
+      if (ev.type === "plan_update") {
+        emitStage(rt, eventSessionId, entry, "planning", t("rt.stage.planning"));
+        if (ev.format === "items" && Array.isArray(ev.entries)) {
+          rt.sessionWorkflows?.setTodos(eventSessionId, normalizeAcpPlanEntriesToTodos(ev.entries));
+        } else if (ev.format === "markdown" && typeof ev.markdown === "string") {
+          const parsedTodos = parseMarkdownChecklistToTodos(ev.markdown);
+          if (parsedTodos.length > 0) rt.sessionWorkflows?.setTodos(eventSessionId, parsedTodos);
+        }
+      }
+      if (ev.type === "plan_removed") {
+        rt.sessionWorkflows?.setTodos(eventSessionId, []);
+      }
       if (ev.type === "compaction_update" && ev.status === "in_progress") {
         emitStage(rt, eventSessionId, entry, "compacting", t("rt.stage.compacting"));
       }

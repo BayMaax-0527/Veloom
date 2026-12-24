@@ -130,6 +130,7 @@ export async function requestDirectPermission(
   const choice = new Promise<string | null>((resolveChoice) => {
     const abort = () => {
       if (!rt.pendingPermissions.delete(requestId)) return;
+      rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
       sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
       resolveChoice(null);
     };
@@ -138,10 +139,12 @@ export async function requestDirectPermission(
       sessionId,
       resolve: (value) => {
         signal?.removeEventListener("abort", abort);
+        rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);
         resolveChoice(value);
       },
     });
   });
+  rt.sessionWorkflows?.setApprovalPending(sessionId, requestId, params.title);
 
   if (scope) {
     registry.set(scope, choice);

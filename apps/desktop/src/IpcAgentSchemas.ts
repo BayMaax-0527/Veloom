@@ -4,6 +4,25 @@ const boundedId = z.string().min(1).max(512);
 const boundedPromptText = z.string().trim().min(1).max(200_000);
 const emptyTuple = z.tuple([]);
 
+const userQuestionSubmitSchema = z.strictObject({
+  requestId: boundedId.optional(),
+  selectedOptions: z.array(z.string().max(2000)).max(64).optional(),
+  customText: z.string().max(40_000).optional(),
+  skipped: z.boolean().optional(),
+  cancelled: z.boolean().optional(),
+});
+
+const planReviewDecisionSchema = z.strictObject({
+  reviewId: boundedId.optional(),
+  action: z.enum(["approve", "revise", "dismiss"]),
+  feedback: z.string().max(40_000).optional(),
+});
+
+const actionCardResolutionSchema = z.strictObject({
+  status: z.enum(["applied", "dismissed"]),
+  actionId: boundedId.optional(),
+});
+
 export const agentRuntimePreferencesSchema = z
   .looseObject({
     busyEnterBehavior: z.enum(["steer", "queue"]).optional(),
@@ -20,4 +39,11 @@ export const AGENT_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:agent:listInterrupted": emptyTuple,
   "veloom:agent:resumeInterrupted": z.tuple([boundedId]),
   "veloom:agent:dismissInterrupted": z.tuple([boundedId]),
+  "veloom:agent:getWorkflowState": z.tuple([boundedId]),
+  "veloom:agent:listSessionStatuses": emptyTuple,
+  "veloom:agent:markSessionSeen": z.tuple([boundedId]),
+  "veloom:agent:answerQuestion": z.tuple([boundedId, userQuestionSubmitSchema]),
+  "veloom:agent:setPlanMode": z.tuple([boundedId, z.boolean()]),
+  "veloom:agent:resolvePlanReview": z.tuple([boundedId, planReviewDecisionSchema]),
+  "veloom:agent:resolveActionCard": z.tuple([boundedId, boundedId, actionCardResolutionSchema]),
 };

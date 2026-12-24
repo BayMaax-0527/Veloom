@@ -25,6 +25,14 @@ import type {
   SkillInfo,
 } from "@veloom/shared/Types.js";
 import { bindChartWorkspace } from "./ChartWorkspace.js";
+import {
+  executeAgentWorkflowTool,
+  getWorkflowToolDefinitions,
+  isAgentWorkflowTool,
+  isPlanModeBlockedMutation,
+  PRESENT_FILES_TOOL_NAME,
+  type WorkspaceWorkflowBinding,
+} from "./AgentWorkflowTools.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 import { readExternalReference } from "./ScheduledContext.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
@@ -136,6 +144,7 @@ interface WorkspaceToolsInput {
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   proxyEnabled?: boolean;
   webSearch?: WorkspaceWebSearchBinding;
+  workflow?: WorkspaceWorkflowBinding;
   skills?: SkillInfo[];
   task?: ScheduledTaskRecord;
   signal?: AbortSignal;
@@ -215,6 +224,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     }
   }
   const tools: ApiToolDefinition[] = [...BASE_WORKSPACE_TOOLS];
+  if (!task && input.workflow) {
+    tools.push(...getWorkflowToolDefinitions(input.workflow));
+  }
 
   tools.push(...mcpTools);
   if (input.skills?.length)
@@ -283,15 +295,44 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
   const clipped = (text: string) => (text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text);
 
-  const executeTool = async (name: string, payload: Record<string, unknown>): Promise<ApiToolExecResult> => {
+  const executeTool = async (
+    name: string,
+    payload: Record<string, unknown>,
+    toolSignal?: AbortSignal
+  ): Promise<ApiToolExecResult> => {
+    const activeSignal = toolSignal ?? signal;
     const tool = allowedTools.get(name);
     if (!tool || (input.current && !input.current())) return denied();
     try {
-      signal?.throwIfAborted();
+      activeSignal?.throwIfAborted();
       const args = structuredClone(payload);
       if (activeWebSearchPlan && !activeWebSearchPlan.allowed) {
         const bypassErr = checkSearchOffBypass(name, args, isSearchEngineSerpUrl);
         if (bypassErr) return { outputText: bypassErr, isError: true };
+      }
+      if (input.workflow && isAgentWorkflowTool(name)) {
+        if (
+          name === PRESENT_FILES_TOOL_NAME &&
+          input.documentScopes &&
+          [...input.documentScopes.values()].some((s) => s.allowedNodeIds)
+        ) {
+          return { outputText: "本轮仅授权导图选区，无法用其他工具绕过选区读取原件", isError: true };
+        }
+        return await executeAgentWorkflowTool(name, args, input.workflow, {
+          projectRoot,
+          permissionPolicy: input.permissionPolicy,
+          signal: activeSignal,
+        });
+      }
+      if (
+        input.workflow?.manager.getPlanMode(input.workflow.sessionId) &&
+        isPlanModeBlockedMutation(name, tool)
+      ) {
+        return {
+          isError: true,
+          outputText:
+            "Plan mode is active (read-only research). Draft your plan and call veloom_exit_plan_mode for user approval before modifying files or running commands.",
+        };
       }
       if (
         input.documentScopes &&

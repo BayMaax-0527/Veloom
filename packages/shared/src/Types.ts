@@ -42,3 +42,4 @@ export * from "./WebSearchTypes.js";
 export * from "./ModelRetryTypes.js";
 export * from "./ExternalSelectionTypes.js";
 export * from "./AgentRuntimeTypes.js";
+export * from "./AgentBridgeTypes.js";

@@ -4,7 +4,10 @@ import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
 import type { MainRuntime } from "./MainRuntime.js";
-import { sendEvent } from "./MainRuntime.js";
+import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
+import { TODO_WRITE_TOOL_NAME, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
+export { parsePlanSlashCommand, type PlanSlashParseResult } from "./AgentWorkflowSchemas.js";
+import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
@@ -40,10 +43,72 @@ export function scheduleQueuedFollowupTurn(
   return true;
 }
 
+export function handlePlanSlashCommand(
+  rt: MainRuntime,
+  sessionId: string,
+  text: string,
+  hasAttachments: boolean,
+  isRetry: boolean
+): { handled: boolean; text: string } {
+  if (isRetry) return { handled: false, text };
+  const parsed = parsePlanSlashCommand(text);
+  if (!parsed.matched) return { handled: false, text };
+  if (!rt.db.getSession(sessionId)) return { handled: false, text };
+  if (rt.sessionWorkflows) {
+    rt.sessionWorkflows.setPlanMode(sessionId, parsed.enabled);
+  } else {
+    rt.db.setSessionPlanMode(sessionId, parsed.enabled);
+  }
+  const updatedSession = rt.db.getSession(sessionId);
+  if (updatedSession) {
+    sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+  }
+  if (!parsed.prompt && !hasAttachments) {
+    return { handled: true, text: "" };
+  }
+  return { handled: false, text: parsed.prompt };
+}
+
+export function recordTurnToolBatchStep(
+  rt: MainRuntime,
+  sessionId: string,
+  calls: ReadonlyArray<{ id: string; name: string }>
+): void {
+  rt.sessionRecovery?.checkpointTurn(sessionId, {
+    phase: "tool",
+    activeToolCallIds: calls.map((call) => call.id),
+    activeToolNames: calls.map((call) => call.name),
+  });
+  if (!calls.some((call) => call.name === TODO_WRITE_TOOL_NAME)) {
+    const reminder = rt.sessionWorkflows?.recordWorkflowStep(sessionId);
+    if (reminder) {
+      getOrCreateTurnInbox(rt, sessionId).inject(reminder, "todo-reminder");
+    }
+  }
+}
+
+export function validateDirectProfileForTurn(
+  profileId: string | null,
+  profile: import("@veloom/shared/Types.js").ApiProviderProfile | null | undefined
+): string | null {
+  if (profileId !== null && !profile) {
+    return `未找到已启用的 API 模型配置「${profileId}」，请到设置 → 模型与用量 → 直连 API中检查。`;
+  }
+  if (profile?.credentialsUnavailable) {
+    try {
+      assertApiProfileCredentialsAvailable(profile, "chat");
+    } catch (credErr) {
+      return credErr instanceof Error ? credErr.message : String(credErr);
+    }
+  }
+  return null;
+}
+
 export function clearSessionTurnState(rt: MainRuntime, sessionId: string): void {
   rt.turnInboxes?.get(sessionId)?.clear();
   rt.turnInboxes?.delete(sessionId);
   rt.sessionRecovery?.dismiss(sessionId);
+  rt.sessionWorkflows?.disposeSession(sessionId);
 }
 
 export async function recoverContextOverflowHistory(params: {

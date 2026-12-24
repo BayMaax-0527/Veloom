@@ -201,6 +201,7 @@ export async function handleAcpPermissionRequest(
     }
     const onAbort = () => {
       if (rt.pendingPermissions.delete(requestId)) {
+        rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         sendEvent(rt, { type: "permission_resolved", sessionId: eventSessionId, requestId });
         resolveChoice(null);
       }
@@ -210,9 +211,11 @@ export async function handleAcpPermissionRequest(
       sessionId: eventSessionId,
       resolve: (value) => {
         cancelSignal?.removeEventListener("abort", onAbort);
+        rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         resolveChoice(value);
       },
     });
+    rt.sessionWorkflows?.setApprovalPending(eventSessionId, requestId, verdict.title);
   });
   sendEvent(rt, { type: "permission_request", sessionId: eventSessionId, request: payload });
   if (
@@ -328,6 +331,7 @@ export async function handleAcpElicitationRequest(
     }
     const onAbort = () => {
       if (rt.pendingElicitations.delete(requestId)) {
+        rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         sendEvent(rt, { type: "elicitation_resolved", sessionId: eventSessionId, requestId });
         resolveDecision({ action: "cancel" });
       }
@@ -338,9 +342,11 @@ export async function handleAcpElicitationRequest(
       elicitationId: payload.elicitationId,
       resolve: (value) => {
         cancelSignal?.removeEventListener("abort", onAbort);
+        rt.sessionWorkflows?.clearApprovalPending(eventSessionId, requestId);
         resolveDecision(value);
       },
     });
+    rt.sessionWorkflows?.setApprovalPending(eventSessionId, requestId, payload.title);
   });
   sendEvent(rt, { type: "elicitation_request", sessionId: eventSessionId, request: payload });
   if (
