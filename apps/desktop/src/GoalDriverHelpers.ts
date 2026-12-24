@@ -1,0 +1,182 @@
+import type { SessionGoalState, SessionGoalStatus } from "@veloom/shared/Types.js";
+
+export const DEFAULT_GOAL_MAX_ROUNDS = 10;
+export const MAX_GOAL_ROUNDS_CAP = 50;
+export const BLOCKED_CHECK_FLOOR = 2;
+
+export const VALID_GOAL_STATUSES = new Set<SessionGoalStatus>(["active", "paused", "blocked", "complete"]);
+
+export type GoalSlashParseResult =
+  | { matched: false }
+  | { matched: true; action: "status" | "pause" | "resume" | "clear" }
+  | { matched: true; action: "create"; objective: string };
+
+/**
+ * Strictly parses ASCII `/goal`, `/goal <objective>`, `/goal pause`, `/goal resume`, `/goal clear`.
+ * Zero natural-language prefix heuristics.
+ */
+export function parseGoalSlashCommand(text: string): GoalSlashParseResult {
+  const trimmed = text.trim();
+  if (trimmed === "/goal") return { matched: true, action: "status" };
+  const match = /^\/goal\s+([\s\S]+)$/i.exec(trimmed);
+  if (!match) return { matched: false };
+  const arg = match[1]!.trim();
+  const lower = arg.toLowerCase();
+  if (lower === "pause") return { matched: true, action: "pause" };
+  if (lower === "resume") return { matched: true, action: "resume" };
+  if (lower === "clear") return { matched: true, action: "clear" };
+  return { matched: true, action: "create", objective: arg };
+}
+
+export function clampGoalMaxRounds(raw?: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_GOAL_MAX_ROUNDS;
+  return Math.max(1, Math.min(MAX_GOAL_ROUNDS_CAP, Math.round(raw)));
+}
+
+export function parsePersistedGoal(
+  sessionId: string,
+  raw: Record<string, unknown> | null | undefined
+): SessionGoalState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : "";
+  const objective = typeof raw.objective === "string" && raw.objective.trim() ? raw.objective.trim() : "";
+  if (!id || !objective) return null;
+  const status: SessionGoalStatus = VALID_GOAL_STATUSES.has(raw.status as SessionGoalStatus)
+    ? (raw.status as SessionGoalStatus)
+    : "paused";
+  const revision =
+    typeof raw.revision === "number" && Number.isInteger(raw.revision) && raw.revision >= 1
+      ? raw.revision
+      : 1;
+  const roundCount =
+    typeof raw.roundCount === "number" && Number.isInteger(raw.roundCount) && raw.roundCount >= 0
+      ? raw.roundCount
+      : 0;
+  const maxRounds = clampGoalMaxRounds(typeof raw.maxRounds === "number" ? raw.maxRounds : undefined);
+  const consecutiveBlockedChecks =
+    typeof raw.consecutiveBlockedChecks === "number" &&
+    Number.isInteger(raw.consecutiveBlockedChecks) &&
+    raw.consecutiveBlockedChecks >= 0
+      ? raw.consecutiveBlockedChecks
+      : 0;
+  const updatedAt =
+    typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now();
+  return {
+    id,
+    sessionId,
+    objective,
+    status,
+    // Restart safety invariant: goals loaded from SQLite ALWAYS start disarmed!
+    activation: "disarmed",
+    revision,
+    roundCount,
+    maxRounds,
+    consecutiveBlockedChecks,
+    ...(typeof raw.lastProgressSummary === "string" && raw.lastProgressSummary.trim()
+      ? { lastProgressSummary: raw.lastProgressSummary.trim() }
+      : {}),
+    ...(typeof raw.blockedReason === "string" && raw.blockedReason.trim()
+      ? { blockedReason: raw.blockedReason.trim() }
+      : {}),
+    updatedAt,
+  };
+}
+
+export function serializeGoalForDb(goal: SessionGoalState): Record<string, unknown> {
+  return {
+    id: goal.id,
+    sessionId: goal.sessionId,
+    objective: goal.objective,
+    status: goal.status,
+    revision: goal.revision,
+    roundCount: goal.roundCount,
+    maxRounds: goal.maxRounds,
+    consecutiveBlockedChecks: goal.consecutiveBlockedChecks,
+    ...(goal.lastProgressSummary ? { lastProgressSummary: goal.lastProgressSummary } : {}),
+    ...(goal.blockedReason ? { blockedReason: goal.blockedReason } : {}),
+    updatedAt: goal.updatedAt,
+  };
+}
+
+export function buildGoalRoundPrompt(goal: SessionGoalState): string {
+  const safeId = goal.id.replace(/["<>]/g, "");
+  return [
+    `<goal_round goal_id="${safeId}" round="${goal.roundCount}" max_rounds="${goal.maxRounds}" revision="${goal.revision}">`,
+    `Objective: ${goal.objective}`,
+    ...(goal.lastProgressSummary ? [`Last progress summary: ${goal.lastProgressSummary}`] : []),
+    "Continue advancing this continuous goal using all available workspace tools, skills, and subagents as needed.",
+    `When you finish this round, call \`veloom_update_goal\` with \`expectedRevision: ${goal.revision}\` to record your \`progressSummary\`, or set \`status: "complete"\` once the objective is fully verified.`,
+    "</goal_round>",
+  ].join("\n");
+}
+
+export interface GoalSlashHandlerContext {
+  sessionExists: (sessionId: string) => boolean;
+  getGoal: (sessionId: string) => SessionGoalState | null;
+  createGoal: (
+    sessionId: string,
+    objective: string
+  ) => { ok: boolean; goal?: SessionGoalState; error?: string };
+  pauseGoal: (sessionId: string) => { ok: boolean; goal?: SessionGoalState; error?: string };
+  resumeGoal: (sessionId: string) => { ok: boolean; goal?: SessionGoalState; error?: string };
+  clearGoal: (sessionId: string) => { ok: boolean; cleared: boolean };
+  emitNotice: (severity: "info" | "warning", title: string, description: string) => void;
+}
+
+export function applyGoalSlashCommand(
+  ctx: GoalSlashHandlerContext,
+  sessionId: string,
+  text: string,
+  isRetry: boolean
+): { handled: boolean; text: string } {
+  if (isRetry) return { handled: false, text };
+  const parsed = parseGoalSlashCommand(text);
+  if (!parsed.matched) return { handled: false, text };
+  if (!ctx.sessionExists(sessionId)) return { handled: false, text };
+
+  if (parsed.action === "status") {
+    const goal = ctx.getGoal(sessionId);
+    ctx.emitNotice(
+      "info",
+      "Goal Status",
+      goal
+        ? `[${goal.status}/${goal.activation}] Round ${goal.roundCount}/${goal.maxRounds}: ${goal.objective}`
+        : "No active continuous goal in this session."
+    );
+    return { handled: true, text: "" };
+  }
+  if (parsed.action === "pause") {
+    const res = ctx.pauseGoal(sessionId);
+    ctx.emitNotice(
+      "info",
+      "Goal Paused",
+      res.ok ? `Paused goal: ${res.goal?.objective ?? ""}` : (res.error ?? "No goal to pause.")
+    );
+    return { handled: true, text: "" };
+  }
+  if (parsed.action === "clear") {
+    const res = ctx.clearGoal(sessionId);
+    ctx.emitNotice(
+      "info",
+      "Goal Cleared",
+      res.cleared ? "Cleared continuous goal for this session." : "No active goal to clear."
+    );
+    return { handled: true, text: "" };
+  }
+  if (parsed.action === "resume") {
+    const res = ctx.resumeGoal(sessionId);
+    if (!res.ok || !res.goal) {
+      ctx.emitNotice("warning", "Goal Resume", res.error ?? "No goal exists to resume.");
+      return { handled: true, text: "" };
+    }
+    return { handled: false, text: buildGoalRoundPrompt(res.goal) };
+  }
+  if (parsed.action !== "create") return { handled: true, text: "" };
+
+  const created = ctx.createGoal(sessionId, parsed.objective);
+  if (!created.ok) {
+    ctx.emitNotice("warning", "Goal Creation Failed", created.error ?? "Unable to create goal.");
+    return { handled: true, text: "" };
+  }
+  return { handled: false, text: parsed.objective };
+}

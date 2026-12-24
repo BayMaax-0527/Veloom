@@ -603,6 +603,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
   handle(
     "veloom:chat:cancel",
     async (_e, sessionId: string) => {
+      rt.goalDriver?.cancelPendingRound(sessionId);
       const turn = rt.activeTurns.get(sessionId);
       turn?.abort(new Error("已手动停止生成"));
       clearTurnPermissions(rt, sessionId);

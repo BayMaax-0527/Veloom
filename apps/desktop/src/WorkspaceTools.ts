@@ -33,6 +33,12 @@ import {
   PRESENT_FILES_TOOL_NAME,
   type WorkspaceWorkflowBinding,
 } from "./AgentWorkflowTools.js";
+import {
+  executeCollabTool,
+  getCollabToolDefinitions,
+  isCollabTool,
+  type WorkspaceCollabBindings,
+} from "./CollabToolsRegistry.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 import { executeJobTool, isJobTool, JOB_TOOL_DEFINITIONS, type WorkspaceJobBinding } from "./JobTools.js";
 import { LOAD_MCP_TOOLS_NAME, McpToolLoader, type OfferedMcpToolEntry } from "./McpToolLoader.js";
@@ -153,6 +159,7 @@ interface WorkspaceToolsInput {
   webSearch?: WorkspaceWebSearchBinding;
   workflow?: WorkspaceWorkflowBinding;
   jobs?: WorkspaceJobBinding;
+  collab?: WorkspaceCollabBindings;
   mcpLoadedTools?: Map<string, Map<string, Set<string>>>;
   mcpOnDemandThreshold?: number;
   skills?: SkillInfo[];
@@ -239,6 +246,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   }
   if (!task && input.jobs) {
     tools.push(...JOB_TOOL_DEFINITIONS);
+  }
+  if (!task && input.collab) {
+    tools.push(...getCollabToolDefinitions(input.collab));
   }
 
   const mcpSessionId = input.sessionKey ?? "default";
@@ -401,6 +411,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       if (input.jobs && isJobTool(name)) {
         return await executeJobTool(name, args, input.jobs, activeSignal);
+      }
+      if (input.collab && isCollabTool(name)) {
+        const collabRes = await executeCollabTool(name, args, input.collab, activeSignal);
+        if (collabRes) return collabRes;
       }
       let reviewed: import("./TaskAutoReview.js").ReviewResult = false;
       if (!task && access?.preset === "assist") {

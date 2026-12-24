@@ -7,7 +7,10 @@ import type { MainRuntime } from "./MainRuntime.js";
 import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
 import { TODO_WRITE_TOOL_NAME, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
 export { parsePlanSlashCommand, type PlanSlashParseResult } from "./AgentWorkflowSchemas.js";
+import { applyGoalSlashCommand } from "./GoalDriverHelpers.js";
+export { parseGoalSlashCommand, type GoalSlashParseResult } from "./GoalDriver.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
+import { enrichPromptWithSessionReferences } from "./SessionReferenceService.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
@@ -69,6 +72,71 @@ export function handlePlanSlashCommand(
   return { handled: false, text: parsed.prompt };
 }
 
+export function handleGoalSlashCommand(
+  rt: MainRuntime,
+  sessionId: string,
+  text: string,
+  isRetry: boolean
+): { handled: boolean; text: string } {
+  if (!rt.goalDriver) return { handled: false, text };
+  return applyGoalSlashCommand(
+    {
+      sessionExists: (sid) => Boolean(rt.db.getSession(sid)),
+      getGoal: (sid) => rt.goalDriver.getGoal(sid),
+      createGoal: (sid, obj) => rt.goalDriver.createGoal(sid, obj),
+      pauseGoal: (sid) => rt.goalDriver.pauseGoal(sid),
+      resumeGoal: (sid) => rt.goalDriver.resumeGoal(sid),
+      clearGoal: (sid) => rt.goalDriver.clearGoal(sid),
+      emitNotice: (severity, title, description) => {
+        sendEvent(rt, { type: "notice", sessionId, severity, title, description });
+      },
+    },
+    sessionId,
+    text,
+    isRetry
+  );
+}
+
+export function handleTurnSlashCommands(
+  rt: MainRuntime,
+  sessionId: string,
+  text: string,
+  hasAttachments: boolean,
+  isRetry: boolean
+): { handled: boolean; text: string } {
+  const plan = handlePlanSlashCommand(rt, sessionId, text, hasAttachments, isRetry);
+  if (plan.handled || plan.text !== text) return plan;
+  return handleGoalSlashCommand(rt, sessionId, text, isRetry);
+}
+
+export function buildSessionReferenceContext(rt: MainRuntime, sessionId: string, text: string): string {
+  if (!rt.db || !text.includes("veloom-session:")) return "";
+  const enriched = enrichPromptWithSessionReferences(rt.db, text, sessionId, {
+    isSubagentSession: (sid) => rt.subagents?.isSubagentSessionId(sid) ?? false,
+  });
+  return enriched.snapshots.join("\n\n");
+}
+
+export function handleTurnSettledAutomation(
+  rt: MainRuntime,
+  sessionId: string,
+  outcome: "completed" | "cancelled" | "error",
+  aborted: boolean,
+  runFollowup: (text: string) => Promise<{ ok: boolean; error?: string }>
+): boolean {
+  if (outcome === "cancelled" || aborted) {
+    rt.goalDriver?.onTurnSettled(sessionId, "cancelled");
+    return false;
+  }
+  if (outcome !== "completed") {
+    rt.goalDriver?.onTurnSettled(sessionId, outcome);
+    return false;
+  }
+  const drainedFollowup = scheduleQueuedFollowupTurn(rt, sessionId, runFollowup);
+  if (drainedFollowup) return true;
+  return rt.goalDriver?.onTurnSettled(sessionId, "completed") ?? false;
+}
+
 export function recordTurnToolBatchStep(
   rt: MainRuntime,
   sessionId: string,
@@ -111,6 +179,9 @@ export function clearSessionTurnState(rt: MainRuntime, sessionId: string): void 
   rt.sessionWorkflows?.disposeSession(sessionId);
   rt.jobRegistry?.disposeSession(sessionId);
   rt.sidechatService?.disposeSession(sessionId);
+  rt.subagents?.disposeSession(sessionId);
+  rt.teamBoard?.disposeSession(sessionId);
+  rt.goalDriver?.disposeSession(sessionId);
   rt.mcpLoadedTools?.delete(sessionId);
 }
 

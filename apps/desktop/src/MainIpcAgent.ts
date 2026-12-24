@@ -4,6 +4,7 @@ import type {
   UserQuestionSubmitInput,
 } from "@veloom/shared/Types.js";
 import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { registerAgentCollabIpc } from "./MainIpcAgentCollab.js";
 import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
@@ -145,4 +146,5 @@ export function registerAgentIpc(rt: MainRuntime): void {
   );
 
   registerAgentPowerIpc(rt);
+  registerAgentCollabIpc(rt);
 }

@@ -13,6 +13,9 @@ import {
 import { t } from "@veloom/shared/I18n.js";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import React, { createContext, useContext } from "react";
+import { createMockAgentBridge, makeNamespaceProxy } from "./VeloomClientAgent.js";
+
+export { createMockAgentBridge } from "./VeloomClientAgent.js";
 
 let injectedClient: VeloomApi | null = null;
 
@@ -175,28 +178,6 @@ export function createEmptyCoreState(): CoreState {
     actions: [],
     coverage: [],
   };
-}
-
-function makeNamespaceProxy<T extends object>(defaults: Partial<T>, overrides?: Partial<T>): T {
-  const merged = { ...defaults, ...(overrides ?? {}) } as Record<string, unknown>;
-  return new Proxy(merged, {
-    get(target, prop, receiver) {
-      if (typeof prop === "string" && prop in target) {
-        return Reflect.get(target, prop, receiver);
-      }
-      if (typeof prop === "symbol") {
-        return Reflect.get(target, prop, receiver);
-      }
-      const key = String(prop);
-      if (key.startsWith("on")) {
-        return () => () => {};
-      }
-      if (key.startsWith("list")) {
-        return async () => [];
-      }
-      return async () => ({ ok: true });
-    },
-  }) as T;
 }
 
 function createDefaultRuntimeEnv(): RuntimeEnvProbeResult {
@@ -386,143 +367,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.chat
     ),
-    agent: makeNamespaceProxy<VeloomApi["agent"]>(
-      {
-        steer: async (_sessionId, text) => ({
-          ok: true,
-          item: { id: "mock-steer", kind: "steer", text, createdAt: Date.now() },
-          snapshot: { nextStep: [], nextTurn: [] },
-        }),
-        queueFollowup: async (_sessionId, text) => ({
-          ok: true,
-          item: { id: "mock-followup", kind: "followup", text, createdAt: Date.now() },
-          snapshot: { nextStep: [], nextTurn: [] },
-        }),
-        removeQueued: async () => ({ ok: true, removed: false, snapshot: { nextStep: [], nextTurn: [] } }),
-        clearQueue: async () => ({ ok: true, snapshot: { nextStep: [], nextTurn: [] } }),
-        getQueue: async () => ({ nextStep: [], nextTurn: [] }),
-        listInterrupted: async () => [],
-        resumeInterrupted: async () => ({ ok: true }),
-        dismissInterrupted: async () => ({ ok: true, dismissed: false }),
-        onInboxUpdated: () => () => {},
-        onRecoveryUpdated: () => () => {},
-        getWorkflowState: async (sessionId) => ({
-          sessionId,
-          planMode: false,
-          todos: [],
-          pendingQuestion: null,
-          pendingPlanReview: null,
-          actionCards: [],
-          presentedFiles: [],
-          status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-        }),
-        listSessionStatuses: async () => ({}),
-        markSessionSeen: async (sessionId) => ({
-          ok: true,
-          status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-        }),
-        answerQuestion: async (sessionId) => ({
-          ok: true,
-          deliveredMode: "direct",
-          snapshot: {
-            sessionId,
-            planMode: false,
-            todos: [],
-            pendingQuestion: null,
-            pendingPlanReview: null,
-            actionCards: [],
-            presentedFiles: [],
-            status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-          },
-        }),
-        setPlanMode: async (sessionId, enabled) => ({
-          ok: true,
-          planMode: enabled,
-          snapshot: {
-            sessionId,
-            planMode: enabled,
-            todos: [],
-            pendingQuestion: null,
-            pendingPlanReview: null,
-            actionCards: [],
-            presentedFiles: [],
-            status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-          },
-        }),
-        resolvePlanReview: async (sessionId, decision) => ({
-          ok: true,
-          planMode: decision.action !== "approve",
-          snapshot: {
-            sessionId,
-            planMode: decision.action !== "approve",
-            todos: [],
-            pendingQuestion: null,
-            pendingPlanReview: null,
-            actionCards: [],
-            presentedFiles: [],
-            status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-          },
-        }),
-        resolveActionCard: async (sessionId) => ({
-          ok: true,
-          snapshot: {
-            sessionId,
-            planMode: false,
-            todos: [],
-            pendingQuestion: null,
-            pendingPlanReview: null,
-            actionCards: [],
-            presentedFiles: [],
-            status: { sessionId, tone: "idle", kind: "idle", updatedAt: Date.now() },
-          },
-        }),
-        onWorkflowUpdated: () => () => {},
-        onSessionStatusesUpdated: () => () => {},
-        listJobs: async () => [],
-        getJobOutput: async () => null,
-        killJob: async () => ({ ok: true }),
-        onJobsUpdated: () => () => {},
-        createSidechat: async (input) => ({
-          ok: true,
-          thread: {
-            id: "mock-sidechat",
-            parentSessionId: input.parentSessionId,
-            title: input.title ?? "Sidechat",
-            quoteText: input.quoteText,
-            sourceMessageId: input.sourceMessageId,
-            running: false,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            messages: [],
-          },
-        }),
-        sendSidechatMessage: async () => ({ ok: true }),
-        stopSidechat: async () => ({ ok: true, stopped: false }),
-        listSidechats: async () => [],
-        closeSidechat: async () => ({ ok: true, closed: false }),
-        onSidechatEvent: () => () => {},
-        getTrajectory: async (sessionId) => ({
-          sessionId,
-          turns: [],
-          stats: {
-            sessionId,
-            totalTurns: 0,
-            totalToolCalls: 0,
-            totalErrors: 0,
-            totalDurationMs: 0,
-            avgTurnMs: 0,
-            totalInputTokens: 0,
-            totalOutputTokens: 0,
-            totalThoughtTokens: 0,
-            totalCachedTokens: 0,
-            totalTokens: 0,
-            costsByCurrency: {},
-          },
-          generatedAt: Date.now(),
-        }),
-      },
-      overrides.agent
-    ),
+    agent: createMockAgentBridge(overrides.agent),
     webSearch: makeNamespaceProxy<VeloomApi["webSearch"]>(
       {
         getConfig: async () => ({

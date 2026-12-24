@@ -465,6 +465,8 @@ async function shutDown(): Promise<void> {
     rt.terminalManager.disposeAll();
     rt.jobRegistry?.disposeAll();
     rt.sidechatService?.disposeAll();
+    rt.subagents?.disposeAll();
+    rt.goalDriver?.disposeAll();
     stopActiveFileWatcher(rt);
     if (rt.tray && !rt.tray.isDestroyed()) {
       rt.tray.destroy();

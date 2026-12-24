@@ -394,6 +394,29 @@ const api: VeloomApi = {
     closeSidechat: (sidechatId) => invokeContract("veloom:agent:closeSidechat", sidechatId),
     onSidechatEvent: (listener) => subscribePushEvent("veloom:agent:sidechatEvent", listener),
     getTrajectory: (sessionId) => invokeContract("veloom:agent:getTrajectory", sessionId),
+    listSubagents: (parentSessionId) => invokeContract("veloom:agent:listSubagents", parentSessionId),
+    interruptSubagent: (agentId) => invokeContract("veloom:agent:interruptSubagent", agentId),
+    sendSubagentMessage: (agentId, text) => invokeContract("veloom:agent:sendSubagentMessage", agentId, text),
+    onSubagentsUpdated: (listener) => subscribePushEvent("veloom:agent:subagentsUpdated", listener),
+    setTeamMode: (sessionId, enabled) => invokeContract("veloom:agent:setTeamMode", sessionId, enabled),
+    getTeamBoard: (sessionId) => invokeContract("veloom:agent:getTeamBoard", sessionId),
+    onTeamBoardUpdated: (listener) => subscribePushEvent("veloom:agent:teamBoardUpdated", listener),
+    listSessionCandidates: (query, excludeSessionId) =>
+      excludeSessionId !== undefined
+        ? invokeContract("veloom:agent:listSessionCandidates", query, excludeSessionId)
+        : query !== undefined
+          ? invokeContract("veloom:agent:listSessionCandidates", query)
+          : invokeContract("veloom:agent:listSessionCandidates"),
+    getGoal: (sessionId) => invokeContract("veloom:agent:getGoal", sessionId),
+    createGoal: (sessionId, objective, maxRounds) =>
+      maxRounds !== undefined
+        ? invokeContract("veloom:agent:createGoal", sessionId, objective, maxRounds)
+        : invokeContract("veloom:agent:createGoal", sessionId, objective),
+    updateGoal: (sessionId, patch) => invokeContract("veloom:agent:updateGoal", sessionId, patch),
+    pauseGoal: (sessionId) => invokeContract("veloom:agent:pauseGoal", sessionId),
+    resumeGoal: (sessionId) => invokeContract("veloom:agent:resumeGoal", sessionId),
+    clearGoal: (sessionId) => invokeContract("veloom:agent:clearGoal", sessionId),
+    onGoalUpdated: (listener) => subscribePushEvent("veloom:agent:goalUpdated", listener),
   },
   webSearch: {
     getConfig: () => invokeContract("veloom:webSearch:getConfig"),

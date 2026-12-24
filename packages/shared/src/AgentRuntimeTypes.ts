@@ -169,4 +169,6 @@ export interface InterruptedSessionRecord {
 export interface AgentRuntimePreferences {
   busyEnterBehavior?: "steer" | "queue";
   maxParallelToolCalls?: number;
+  subagentMaxConcurrent?: number;
+  subagentAllowedModels?: string[];
 }

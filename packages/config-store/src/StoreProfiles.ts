@@ -204,6 +204,16 @@ export function setAppPreferencesOp(
               patch.agentRuntime.busyEnterBehavior ?? current.agentRuntime?.busyEnterBehavior ?? "steer",
             maxParallelToolCalls:
               patch.agentRuntime.maxParallelToolCalls ?? current.agentRuntime?.maxParallelToolCalls ?? 6,
+            ...(patch.agentRuntime.subagentMaxConcurrent !== undefined
+              ? { subagentMaxConcurrent: patch.agentRuntime.subagentMaxConcurrent }
+              : current.agentRuntime?.subagentMaxConcurrent !== undefined
+                ? { subagentMaxConcurrent: current.agentRuntime.subagentMaxConcurrent }
+                : {}),
+            ...(patch.agentRuntime.subagentAllowedModels !== undefined
+              ? { subagentAllowedModels: patch.agentRuntime.subagentAllowedModels }
+              : current.agentRuntime?.subagentAllowedModels !== undefined
+                ? { subagentAllowedModels: current.agentRuntime.subagentAllowedModels }
+                : {}),
           }
         : current.agentRuntime,
       runtimeEnv: patch.runtimeEnv
