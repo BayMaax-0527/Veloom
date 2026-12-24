@@ -29,7 +29,8 @@
 
   .takeoverCard {
     border-radius: var(--vl-radius-xl);
-    border-color: var(--vl-border);
+    background: var(--vl-capsule-bg);
+    border-color: var(--vl-capsule-stroke);
     box-shadow: var(--vl-capsule-shadow);
   }
 

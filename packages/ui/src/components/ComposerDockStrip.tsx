@@ -55,9 +55,13 @@ export function TodoDock({ todos, defaultExpanded = false }: TodoDockProps) {
           <ListChecks size={14} />
         </span>
         <span className={styles.todoTitle}>{t("aw.todo.title")}</span>
-        <Badge tone={summary.allDone ? "success" : "accent"} size="sm">
+        <span
+          className={[styles.todoCountPill, summary.allDone ? styles.todoCountPillDone : ""]
+            .filter(Boolean)
+            .join(" ")}
+        >
           {t("aw.todo.count", { done: summary.completed, total: summary.total })}
-        </Badge>
+        </span>
         <span className={styles.todoActiveLabel} title={summary.activeLabel}>
           {summary.activeLabel}
         </span>
@@ -84,6 +88,7 @@ export function TodoDock({ todos, defaultExpanded = false }: TodoDockProps) {
                 key={item.id}
                 className={[
                   styles.todoRow,
+                  isInProgress ? styles.todoRowActive : "",
                   isCompleted ? styles.todoRowCompleted : "",
                   isCancelled ? styles.todoRowCancelled : "",
                 ]

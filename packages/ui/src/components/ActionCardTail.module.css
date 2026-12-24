@@ -9,8 +9,10 @@
   }
 
   .card {
-    border-radius: var(--vl-radius-lg);
-    border-color: var(--vl-border-l2);
+    border-radius: var(--vl-radius-xl);
+    background: var(--vl-capsule-bg);
+    border-color: var(--vl-capsule-stroke);
+    box-shadow: var(--vl-capsule-shadow);
     transition:
       border-color var(--vl-duration-fast) var(--vl-ease),
       box-shadow var(--vl-duration-fast) var(--vl-ease);
@@ -18,6 +20,7 @@
 
   .card:hover {
     border-color: var(--vl-border);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
   .cardApplied {

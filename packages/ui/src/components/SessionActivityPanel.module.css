@@ -96,30 +96,46 @@
     }
   }
 
-  /* ── Collapsible Docked Session Panel (Inline inside .vl-main, NEVER fixed portal) ── */
+  /* ── Floating Top-Right Session Activity Panel (DSH SessionPanel aside, zero chat shift) ── */
   .panelDock {
-    flex-shrink: 0;
-    width: 100%;
-    background: var(--vl-surface);
-    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
-    box-shadow: var(--vl-elevation-soft);
-    z-index: var(--vl-z-above);
+    position: absolute;
+    top: var(--vl-space-2);
+    right: var(--vl-space-3);
+    width: min(356px, calc(100% - 24px));
+    max-height: calc(100% - 172px);
+    background: var(--vl-menu-fill);
+    backdrop-filter: blur(40px) saturate(150%);
+    -webkit-backdrop-filter: blur(40px) saturate(150%);
+    border: var(--vl-border-width) solid var(--vl-float-stroke);
+    border-radius: var(--vl-radius-xl);
+    box-shadow: var(--vl-float-shadow);
+    z-index: var(--vl-z-popover);
     display: flex;
     flex-direction: column;
-    max-height: min(56vh, 480px);
     overflow: hidden;
+    animation: aptPanelEnter 160ms var(--vl-ease) both;
+  }
+
+  @keyframes aptPanelEnter {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
 
   .panelInner {
-    max-width: var(--vl-chat-content-width, 748px);
     width: 100%;
-    margin: 0 auto;
-    padding: var(--vl-space-2) var(--vl-space-4) var(--vl-space-3);
+    padding: var(--vl-space-3) var(--vl-space-4);
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-2);
+    gap: var(--vl-space-3);
     min-height: 0;
     flex: 1;
+    box-sizing: border-box;
   }
 
   .panelHeader {
@@ -127,6 +143,8 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--vl-space-2);
+    padding-bottom: var(--vl-space-2);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
     flex-shrink: 0;
   }
 
@@ -232,8 +250,8 @@
   /* ── Background Job Item ── */
   .jobCard {
     border-radius: var(--vl-radius-md);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-card-fill);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -241,13 +259,13 @@
   }
 
   .jobCard:hover {
-    border-color: var(--vl-border-strong);
+    border-color: var(--vl-border);
   }
 
   .jobRow {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
+    align-items: stretch;
     gap: var(--vl-space-2);
     padding: var(--vl-space-2) var(--vl-space-3);
     min-width: 0;
@@ -255,15 +273,15 @@
 
   .jobMeta {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--vl-space-2);
     min-width: 0;
-    flex: 1;
   }
 
   .statusDot {
     width: 8px;
     height: 8px;
+    margin-top: 6px;
     border-radius: 50%;
     flex-shrink: 0;
     background: var(--vl-muted);
@@ -297,6 +315,7 @@
   .jobLabelLine {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--vl-space-2);
     min-width: 0;
   }
@@ -336,6 +355,7 @@
   .jobActions {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--vl-space-1-5);
     flex-shrink: 0;
   }
@@ -468,6 +488,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .panelDock,
     .islandBtn,
     .islandPulseDot,
     .statusDotRunning,

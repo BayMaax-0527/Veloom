@@ -86,6 +86,7 @@ export function SessionActivityToggle({
         .filter(Boolean)
         .join(" ")}
       data-island-state={isActive ? "active" : "idle"}
+      data-session-activity-toggle="true"
       data-tooltip={isActive ? ariaLabel : t("apt.island.idleTooltip")}
       data-tooltip-align="end"
       aria-label={ariaLabel}
@@ -182,6 +183,7 @@ export function SessionActivityPanel({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
+  const panelRef = useRef<HTMLElement | null>(null);
   const outputsRef = useRef(outputsByJob);
   outputsRef.current = outputsByJob;
   const inFlightJobsRef = useRef<Set<string>>(new Set());
@@ -194,6 +196,33 @@ export function SessionActivityPanel({
       mountedRef.current = false;
     };
   }, []);
+
+  // Dismiss floating activity panel on outside pointerdown or IME-safe Escape
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      if (target.closest('[data-session-activity-toggle="true"]')) return;
+      if (target.closest('[role="menu"], [role="dialog"]')) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
 
   // Prune stale job caches/expanded state whenever the active jobs list or session changes
   useEffect(() => {
@@ -416,7 +445,12 @@ export function SessionActivityPanel({
   const isEmpty = jobs.length === 0 && sidechats.length === 0 && !extraSections;
 
   return (
-    <section className={styles.panelDock} aria-label={t("apt.panel.regionAria")}>
+    <section
+      ref={panelRef}
+      className={styles.panelDock}
+      data-session-activity-panel="true"
+      aria-label={t("apt.panel.regionAria")}
+    >
       <div className={styles.panelInner}>
         <header className={styles.panelHeader}>
           <div className={styles.panelTitleGroup}>

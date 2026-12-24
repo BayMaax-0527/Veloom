@@ -284,6 +284,43 @@ describe("Phase 3B DSH Workbench UI", () => {
     await waitFor(() => expect(onCloseSidechat).toHaveBeenCalledWith("side-1"));
   });
 
+  it("dismisses floating SessionActivityPanel on Escape and outside pointerdown, ignoring panel and toggle clicks", () => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <div data-testid="outside-chat-area">Chat timeline</div>
+        <SessionActivityToggle runningJobs={1} runningSidechats={0} open onToggle={vi.fn()} />
+        <SessionActivityPanel
+          open
+          jobs={[SAMPLE_JOB_RUNNING]}
+          sidechats={[]}
+          onGetJobOutput={vi.fn()}
+          onKillJob={vi.fn()}
+          onOpenSidechat={vi.fn()}
+          onCloseSidechat={vi.fn()}
+          onClose={onClose}
+        />
+      </div>
+    );
+
+    // Clicking inside panel or on its header toggle must NOT trigger outside dismiss
+    fireEvent.pointerDown(screen.getByText("Run test suite"));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "会话活动：运行中 1 项" }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    // IME composing Escape must be ignored
+    fireEvent.keyDown(document, { key: "Escape", isComposing: true, keyCode: 229 });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Outside pointerdown dismisses popover
+    fireEvent.pointerDown(screen.getByTestId("outside-chat-area"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Plain Escape dismisses popover
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("renders SidechatTab with quote pill, streaming stop, IME guard, and insert-to-composer", async () => {
     const onSendMessage = vi.fn(async () => ({ ok: true }));
     const onStop = vi.fn(async () => ({ ok: true, stopped: true }));

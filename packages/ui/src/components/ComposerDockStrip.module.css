@@ -10,44 +10,53 @@
   .dockCard {
     display: flex;
     flex-direction: column;
-    border-radius: var(--vl-radius-lg);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-card-fill);
+    border-radius: var(--vl-radius-xl);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
+    box-shadow: var(--vl-capsule-shadow);
     overflow: hidden;
-    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
   }
 
   .dockCard:hover {
     border-color: var(--vl-border);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
   .dockCard > * {
     border: 0;
     border-radius: 0;
+    box-shadow: none;
+    background: transparent;
   }
 
   .dockCard > * + * {
-    border-top: 1px solid var(--vl-border-l1);
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
   }
 
   .panel {
-    border-radius: var(--vl-radius-lg);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-card-fill);
+    border-radius: var(--vl-radius-xl);
+    border: var(--vl-border-width) solid var(--vl-capsule-stroke);
+    background: var(--vl-capsule-bg);
+    box-shadow: var(--vl-capsule-shadow);
     overflow: hidden;
     transition:
       border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease),
       background-color var(--vl-duration-fast) var(--vl-ease);
   }
 
   .panel:hover {
     border-color: var(--vl-border);
+    box-shadow: var(--vl-capsule-shadow-hover);
   }
 
   .todoToggle {
     width: 100%;
-    min-height: 36px;
-    padding: var(--vl-space-1-5) var(--vl-space-3);
+    min-height: 42px;
+    padding: var(--vl-space-2) var(--vl-space-4);
     border: 0;
     background: transparent;
     color: var(--vl-ink);
@@ -56,7 +65,7 @@
     gap: var(--vl-space-2);
     cursor: pointer;
     text-align: left;
-    font-size: var(--vl-text-xs);
+    font-size: var(--vl-text-sm);
     line-height: var(--vl-leading-snug);
     transition: background-color var(--vl-duration-fast) var(--vl-ease);
   }
@@ -75,21 +84,41 @@
   }
 
   .todoLeadIcon {
-    color: var(--vl-accent);
+    color: var(--vl-ink-2);
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
   }
 
   .todoTitle {
-    font-weight: var(--vl-weight-medium);
+    font-weight: var(--vl-weight-semibold);
     color: var(--vl-ink);
     flex-shrink: 0;
+  }
+
+  .todoCountPill {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .todoCountPillDone {
+    background: var(--vl-success-soft);
+    color: var(--vl-success-ink);
   }
 
   .todoActiveLabel {
     flex: 1;
     min-width: 0;
+    font-size: var(--vl-text-xs);
     color: var(--vl-muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -106,13 +135,14 @@
 
   .todoList {
     margin: 0;
-    padding: var(--vl-space-1-5) var(--vl-space-3) var(--vl-space-2);
+    padding: var(--vl-space-3) var(--vl-space-4);
     list-style: none;
     border-top: var(--vl-border-width) solid var(--vl-border-l1);
     display: flex;
     flex-direction: column;
-    gap: var(--vl-space-1-5);
-    max-height: 200px;
+    gap: var(--vl-space-2);
+    max-height: 280px;
+    scroll-padding-bottom: var(--vl-space-3);
     overflow-y: auto;
   }
 
@@ -120,9 +150,14 @@
     display: flex;
     align-items: flex-start;
     gap: var(--vl-space-2);
-    font-size: var(--vl-text-xs);
-    line-height: var(--vl-leading-snug);
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink-2);
+  }
+
+  .todoRowActive {
     color: var(--vl-ink);
+    font-weight: var(--vl-weight-medium);
   }
 
   .todoRowCompleted {
