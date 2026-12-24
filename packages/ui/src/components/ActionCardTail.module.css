@@ -1,0 +1,55 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .tailRoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    margin: var(--vl-space-3) 0 var(--vl-space-2);
+  }
+
+  .card {
+    border-radius: var(--vl-radius-lg);
+    border-color: var(--vl-border-l2);
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      box-shadow var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .card:hover {
+    border-color: var(--vl-border);
+  }
+
+  .cardApplied {
+    background: var(--vl-card-fill);
+  }
+
+  .titleRow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .iconWrap {
+    color: var(--vl-accent);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .actionsRow {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    flex-wrap: wrap;
+  }
+
+  .dismissBtn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+}

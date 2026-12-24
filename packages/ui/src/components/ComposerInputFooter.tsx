@@ -1,5 +1,5 @@
 import type React from "react";
-import { ArrowUp, CornerDownLeft, Square } from "lucide-react";
+import { ArrowUp, CornerDownLeft, SendHorizontal, Square } from "lucide-react";
 import type {
   EnterKeyMode,
   ProviderConfigState,
@@ -8,6 +8,7 @@ import type {
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
+import { BusySubmitModeToggle, MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import type { SpeechRecorderController } from "./UseSpeechRecorder.js";
@@ -49,6 +50,13 @@ export interface ComposerInputAreaProps {
   onSend: () => void;
   onQueueSend?: () => void;
   onCancel: () => void;
+  planMode?: boolean;
+  onTogglePlanMode?: () => void;
+  onExitPlanMode?: () => void;
+  minimizedQuestion?: boolean;
+  onReopenQuestion?: () => void;
+  busySubmitMode?: "steer" | "queue";
+  onBusySubmitModeChange?: (mode: "steer" | "queue") => void;
 }
 
 export function ComposerQuickBarRow(
@@ -228,6 +236,13 @@ export function ComposerStandardInput(
     onSend,
     onQueueSend,
     onCancel,
+    planMode = false,
+    onTogglePlanMode,
+    onExitPlanMode,
+    minimizedQuestion = false,
+    onReopenQuestion,
+    busySubmitMode,
+    onBusySubmitModeChange,
     isQuickPanel,
     acceptDocumentDrop,
     dragActive,
@@ -264,7 +279,13 @@ export function ComposerStandardInput(
             iconSize={15}
             onPickLocalFiles={onPickLocalFiles}
             onTriggerShortcut={onTriggerShortcut}
+            planMode={planMode}
+            onTogglePlanMode={onTogglePlanMode}
           />
+          {planMode && onExitPlanMode && <PlanModeChip active={planMode} onExit={onExitPlanMode} />}
+          {minimizedQuestion && onReopenQuestion && (
+            <MinimizedQuestionPill visible={minimizedQuestion} onReopen={onReopenQuestion} />
+          )}
           {onToggleLoomReference && (
             <button
               type="button"
@@ -314,15 +335,34 @@ export function ComposerStandardInput(
 
           {isStreaming ? (
             <>
+              {busySubmitMode && onBusySubmitModeChange && (
+                <BusySubmitModeToggle mode={busySubmitMode} onChange={onBusySubmitModeChange} />
+              )}
               {canQueue && (
                 <button
                   type="button"
                   className="composer-send-circle is-queue"
-                  title={t("composer.queueTooltip")}
-                  aria-label={t("composer.queueAria")}
+                  title={
+                    busySubmitMode === "steer"
+                      ? t("aw.busy.steerTooltip")
+                      : busySubmitMode === "queue"
+                        ? t("aw.busy.queueTooltip")
+                        : t("composer.queueTooltip")
+                  }
+                  aria-label={
+                    busySubmitMode === "steer"
+                      ? t("aw.busy.steerAria")
+                      : busySubmitMode === "queue"
+                        ? t("aw.busy.queueAria")
+                        : t("composer.queueAria")
+                  }
                   onClick={onQueueSend}
                 >
-                  <CornerDownLeft size={14} strokeWidth={2.2} />
+                  {busySubmitMode === "steer" ? (
+                    <SendHorizontal size={14} strokeWidth={2.1} />
+                  ) : (
+                    <CornerDownLeft size={14} strokeWidth={2.2} />
+                  )}
                 </button>
               )}
               <button

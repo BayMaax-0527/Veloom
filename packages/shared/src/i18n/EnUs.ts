@@ -19,6 +19,7 @@ import { EN_MARKDOWN_RICH } from "./en/MarkdownRich.js";
 import { EN_MINDMAP_SURFACE_CHARTS } from "./en/MindmapSurfaceCharts.js";
 import { EN_SCHEDULES } from "./en/Schedules.js";
 import { EN_DESKTOP_RUNTIME } from "./en/DesktopRuntime.js";
+import { EN_AGENT_WORKFLOW } from "./en/AgentWorkflow.js";
 
 type ExtractPlaceholders<S extends string> = S extends `${string}{${infer Param}}${infer Rest}`
   ? Param | ExtractPlaceholders<Rest>
@@ -56,6 +57,7 @@ export const EN_US_MESSAGES = {
   ...EN_MINDMAP_SURFACE_CHARTS,
   ...EN_SCHEDULES,
   ...EN_DESKTOP_RUNTIME,
+  ...EN_AGENT_WORKFLOW,
 } as const;
 
 type VerifyNoExtraEnUsKeys =

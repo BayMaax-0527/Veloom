@@ -1,0 +1,127 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .planChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    height: var(--vl-control-md);
+    padding: 0 var(--vl-space-1-5) 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-accent-border);
+    background: var(--vl-accent-soft);
+    color: var(--vl-accent);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .planChipExit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--vl-accent);
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .planChipExit:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .planChipExit:active {
+    background: var(--vl-selected);
+  }
+
+  .planChipExit:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .questionPill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-md);
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-warn-border);
+    background: var(--vl-warn-soft);
+    color: var(--vl-warning-ink);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .questionPill:hover {
+    border-color: var(--vl-border-strong);
+  }
+
+  .questionPill:active {
+    background: var(--vl-selected);
+  }
+
+  .questionPill:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .busyToggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    flex-shrink: 0;
+  }
+
+  .busyOption {
+    height: 22px;
+    padding: 0 var(--vl-space-2);
+    border: 0;
+    border-radius: var(--vl-radius-pill);
+    background: transparent;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .busyOption:hover {
+    color: var(--vl-ink);
+  }
+
+  .busyOption:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .busyOptionActive {
+    background: var(--vl-surface);
+    color: var(--vl-ink);
+    box-shadow: var(--vl-capsule-thumb-shadow);
+  }
+}

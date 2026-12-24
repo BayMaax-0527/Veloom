@@ -3,18 +3,28 @@ import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.j
 import { chatScope } from "../components/surface/SurfaceReferences.js";
 import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
 import type React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
+import { ComposerDockStrip } from "../components/ComposerDockStrip.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
+import {
+  ComposerInteractionTakeover,
+  RecoveryBannerCard,
+  resolveComposerTakeoverKind,
+} from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
 import { useT } from "./UseLocale.js";
+import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export interface QuickComposerSlots {
   sources?: React.ReactNode;
@@ -22,13 +32,20 @@ export interface QuickComposerSlots {
   collapse?: React.ReactNode;
 }
 
-export function renderAppComposer(
-  app: AppState,
-  inline: boolean,
+function AppChatComposerSeat({
+  app,
+  inline,
   hero = false,
-  quickMode?: "bar" | "panel",
-  quickSlots?: QuickComposerSlots
-): React.ReactNode {
+  quickMode,
+  quickSlots,
+}: {
+  app: AppState;
+  inline: boolean;
+  hero?: boolean;
+  quickMode?: "bar" | "panel";
+  quickSlots?: QuickComposerSlots;
+}) {
+  const { t: tr } = useT();
   const {
     prefs,
     ext,
@@ -37,6 +54,7 @@ export function renderAppComposer(
     nav,
     actions,
     chatMemory,
+    agentWorkflow,
     providers,
     activeProject,
     activeProjectId,
@@ -63,6 +81,93 @@ export function renderAppComposer(
     settingsOpen,
     navTab,
   } = app;
+
+  const workflow = agentWorkflow.workflow;
+  const pendingQuestion = workflow?.pendingQuestion ?? null;
+  const pendingPlanReview = workflow?.pendingPlanReview ?? null;
+  const planMode = Boolean(workflow?.planMode);
+
+  const preferredBusyBehavior: "steer" | "queue" =
+    prefs.preferences.agentRuntime?.busyEnterBehavior === "queue" ? "queue" : "steer";
+  const busyModeScope = `${activeSessionId ?? ""}:${preferredBusyBehavior}`;
+  const [busyModeOverride, setBusyModeOverride] = useState<{
+    scope: string;
+    mode: "steer" | "queue";
+  } | null>(null);
+  const effectiveBusyMode =
+    busyModeOverride?.scope === busyModeScope ? busyModeOverride.mode : preferredBusyBehavior;
+  const handleBusyModeChange = useCallback(
+    (mode: "steer" | "queue") => {
+      setBusyModeOverride({ scope: busyModeScope, mode });
+    },
+    [busyModeScope]
+  );
+
+  const [minimizedQuestionId, setMinimizedQuestionId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingQuestion) {
+      setMinimizedQuestionId(null);
+    } else if (minimizedQuestionId && minimizedQuestionId !== pendingQuestion.id) {
+      setMinimizedQuestionId(null);
+    }
+  }, [pendingQuestion, minimizedQuestionId]);
+
+  const autoOpenedPlanReviewIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (inline || navTab !== "chat" || !pendingPlanReview || pendingPlanReview.status !== "pending") return;
+    if (autoOpenedPlanReviewIdsRef.current.has(pendingPlanReview.id)) return;
+    autoOpenedPlanReviewIdsRef.current.add(pendingPlanReview.id);
+    app.handlePreviewPlanReview(pendingPlanReview);
+  }, [inline, navTab, pendingPlanReview, app.handlePreviewPlanReview]);
+
+  const handleTogglePlanMode = useCallback(() => {
+    if (activeSessionId) {
+      void agentWorkflow.setPlanMode(activeSessionId, !planMode).then((res) => {
+        if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
+      });
+      return;
+    }
+    setInput((prev) => {
+      const trimmed = prev.trimStart();
+      if (/^\/plan\b/i.test(trimmed)) return prev;
+      return trimmed ? `/plan ${trimmed}` : "/plan ";
+    });
+  }, [activeSessionId, agentWorkflow, planMode, setInput]);
+
+  const handleBusySubmit = useCallback(() => {
+    if (inline) return;
+    const trimmed = input.trim();
+    const canRouteNativeInbox = Boolean(activeSessionId && trimmed.length > 0 && attachments.length === 0);
+    if (!canRouteNativeInbox) {
+      chatMemory.enqueueFollowUp();
+      return;
+    }
+    const sid = activeSessionId!;
+    const mode = effectiveBusyMode;
+    setInput("");
+    saveSessionDraft(activeProjectId, sid, "");
+    const promise =
+      mode === "queue" ? agentWorkflow.queueFollowup(sid, trimmed) : agentWorkflow.steer(sid, trimmed);
+    void promise.then((res) => {
+      if (!res.ok) {
+        pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
+      } else {
+        pushFloatingToast(tr(mode === "queue" ? "aw.busy.queuedToast" : "aw.busy.steeredToast"));
+      }
+    });
+  }, [
+    inline,
+    input,
+    activeSessionId,
+    attachments.length,
+    chatMemory,
+    effectiveBusyMode,
+    setInput,
+    activeProjectId,
+    agentWorkflow,
+    tr,
+  ]);
+
   const canReference = activeSessionId
     ? activeSession?.id === activeSessionId &&
       activeSession.projectId === activeProjectId &&
@@ -71,9 +176,65 @@ export function renderAppComposer(
   const state = loom.loom2Snapshot;
   const visibleModel = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
+  const hasActivePermission = Boolean(app.pendingPermission || app.pendingElicitation);
+  const isQuestionMinimized = Boolean(pendingQuestion && minimizedQuestionId === pendingQuestion.id);
+  const takeoverKind = inline
+    ? "none"
+    : resolveComposerTakeoverKind({
+        hasActivePermission,
+        pendingQuestion,
+        questionMinimized: isQuestionMinimized,
+        pendingPlanReview,
+      });
+
+  const dockSlot =
+    !inline && activeSessionId ? (
+      <ComposerDockStrip
+        todos={workflow?.todos ?? []}
+        queue={agentWorkflow.queue}
+        onRemoveQueued={(itemId) => void agentWorkflow.removeQueued(activeSessionId, itemId)}
+        onClearQueue={() => void agentWorkflow.clearQueue(activeSessionId)}
+      />
+    ) : undefined;
+
+  const recoveryBanner =
+    !inline && !isStreaming && agentWorkflow.activeInterrupted ? (
+      <RecoveryBannerCard
+        record={agentWorkflow.activeInterrupted}
+        onResume={async (sid) => {
+          const res = await agentWorkflow.resumeInterrupted(sid);
+          if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
+          return res;
+        }}
+        onDismiss={(sid) => agentWorkflow.dismissInterrupted(sid)}
+      />
+    ) : null;
+
+  if (takeoverKind !== "none" && activeSessionId) {
+    return (
+      <ErrorBoundary variant="inline" resetKey={activeSessionId} title={tr("ah.err.composer")}>
+        {recoveryBanner}
+        <ComposerInteractionTakeover
+          hasActivePermission={hasActivePermission}
+          pendingQuestion={pendingQuestion}
+          questionMinimized={isQuestionMinimized}
+          pendingPlanReview={pendingPlanReview}
+          dockSlot={dockSlot}
+          onAnswerQuestion={(answer) => agentWorkflow.answerQuestion(activeSessionId, answer)}
+          onMinimizeQuestion={() => {
+            if (pendingQuestion) setMinimizedQuestionId(pendingQuestion.id);
+          }}
+          onResolvePlanReview={(decision) => agentWorkflow.resolvePlanReview(activeSessionId, decision)}
+          onPreviewPlanReview={(review) => app.handlePreviewPlanReview(review)}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   return (
-    <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title={t("ah.err.composer")}>
+    <ErrorBoundary variant="inline" resetKey={activeSessionId ?? "composer"} title={tr("ah.err.composer")}>
       <TaskMenuContext.Provider value={app.taskMenu}>
+        {recoveryBanner}
         <Composer
           variant={hero ? "hero" : "docked"}
           quickMode={quickMode}
@@ -85,6 +246,7 @@ export function renderAppComposer(
           }
           quickOptionsSlot={quickSlots?.options}
           quickCollapseSlot={quickSlots?.collapse}
+          dockSlot={dockSlot}
           followUpQueueSlot={
             !inline ? (
               <ComposerFollowUpQueue
@@ -98,10 +260,10 @@ export function renderAppComposer(
           placeholder={
             quickMode === "bar"
               ? quickSources.some((s) => s.reference?.promptIntent === "create")
-                ? t("ah.composer.quickPlaceholderCreate")
+                ? tr("ah.composer.quickPlaceholderCreate")
                 : quickSources.some((s) => s.kind === "todo")
-                  ? t("ah.composer.quickPlaceholderTodo")
-                  : t("ah.composer.quickPlaceholderDefault")
+                  ? tr("ah.composer.quickPlaceholderTodo")
+                  : tr("ah.composer.quickPlaceholderDefault")
               : undefined
           }
           showContextBar={!inline && !activeProject}
@@ -174,11 +336,40 @@ export function renderAppComposer(
             app.openSettings("chat");
           }}
           onSend={() => void actions.handleSend(inline)}
-          onQueueSend={!inline ? chatMemory.enqueueFollowUp : undefined}
+          onQueueSend={!inline ? handleBusySubmit : undefined}
           onCancel={() => activeSessionId && void window.veloom.chat.cancel(activeSessionId)}
+          planMode={!inline && planMode}
+          onTogglePlanMode={!inline ? handleTogglePlanMode : undefined}
+          onExitPlanMode={
+            !inline && activeSessionId
+              ? () => void agentWorkflow.setPlanMode(activeSessionId, false)
+              : undefined
+          }
+          minimizedQuestion={!inline && isQuestionMinimized}
+          onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
+          busySubmitMode={!inline ? effectiveBusyMode : undefined}
+          onBusySubmitModeChange={!inline ? handleBusyModeChange : undefined}
         />
       </TaskMenuContext.Provider>
     </ErrorBoundary>
+  );
+}
+
+export function renderAppComposer(
+  app: AppState,
+  inline: boolean,
+  hero = false,
+  quickMode?: "bar" | "panel",
+  quickSlots?: QuickComposerSlots
+): React.ReactNode {
+  return (
+    <AppChatComposerSeat
+      app={app}
+      inline={inline}
+      hero={hero}
+      quickMode={quickMode}
+      quickSlots={quickSlots}
+    />
   );
 }
 
@@ -341,6 +532,40 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           const res = await window.veloom.files.openExternalUrl(url);
           return Boolean(res?.ok);
         }}
+        actionCardsSlot={
+          !inline && activeSession && (app.agentWorkflow.workflow?.actionCards.length ?? 0) > 0 ? (
+            <ActionCardTail
+              cards={app.agentWorkflow.workflow!.actionCards}
+              projectRoot={activeProject?.path ?? null}
+              onOpenFile={(filePath, line) => void handleOpenLocalFile(filePath, line)}
+              onSendPrompt={(promptText) => {
+                const sid = activeSession.id;
+                if (isStreaming) {
+                  const behavior = app.prefs.preferences.agentRuntime?.busyEnterBehavior ?? "steer";
+                  void (behavior === "queue"
+                    ? app.agentWorkflow.queueFollowup(sid, promptText)
+                    : app.agentWorkflow.steer(sid, promptText));
+                  return;
+                }
+                void getVeloomClient()
+                  .chat.send(sid, promptText)
+                  .then((res) => {
+                    if (!res.ok) pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
+                  });
+              }}
+              onOpenSettings={(section) => {
+                const target = normalizeSettingsTarget(section ?? "chat");
+                app.openSettings(target.section, {
+                  providersTab: target.modelsTab === "usage" ? "usage" : undefined,
+                  dataTab: target.dataTab,
+                });
+              }}
+              onResolveCard={(cardId, resolution) =>
+                app.agentWorkflow.resolveActionCard(activeSession.id, cardId, resolution)
+              }
+            />
+          ) : undefined
+        }
       />
     </ErrorBoundary>
   );

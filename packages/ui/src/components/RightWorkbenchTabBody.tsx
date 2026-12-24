@@ -19,6 +19,7 @@ import { RightChangesTab } from "./RightChangesTab.js";
 import { RightContentCatalog } from "./RightContentCatalog.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
+import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
 import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
@@ -81,6 +82,8 @@ interface RightWorkbenchTabBodyProps {
   onUpdateBrowserUrl: (tabId: string, nextUrl: string) => void;
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
+  onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
+  onCloseTab?: (tabId: string) => void;
   onRegisterActiveTabSendAction: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
 
@@ -129,6 +132,8 @@ export function RightWorkbenchTabBody({
   onUpdateBrowserUrl,
   onApplyDraft,
   onRejectDraft,
+  onApprovePlanReview,
+  onCloseTab,
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
   const { t } = useT();
@@ -296,6 +301,30 @@ export function RightWorkbenchTabBody({
               allowChatTodo={allowChatTodo}
               onRegisterSendAction={isTabActive ? onRegisterActiveTabSendAction : undefined}
               onSendToChat={onAskAiForSelection}
+            />
+          );
+        }
+
+        if (tab.kind === "plan_preview") {
+          return (
+            <PlanPreviewTab
+              key={tab.id}
+              reviewId={tab.reviewId}
+              sessionId={tab.sessionId}
+              title={tab.title}
+              summary={tab.summary}
+              planMarkdown={tab.planMarkdown}
+              status={tab.status}
+              active={isTabActive}
+              projectRoot={projectRoot}
+              onApprove={onApprovePlanReview}
+              onClose={() => onCloseTab?.(tab.id)}
+              onOpenLocalFile={(filePath, line) => {
+                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                }
+              }}
+              onOpenWebUrl={(url) => onOpenBrowser(url)}
             />
           );
         }

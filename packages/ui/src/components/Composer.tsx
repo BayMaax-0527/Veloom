@@ -55,6 +55,7 @@ interface ComposerProps {
   quickSourcesSlot?: React.ReactNode;
   quickOptionsSlot?: React.ReactNode;
   quickCollapseSlot?: React.ReactNode;
+  dockSlot?: React.ReactNode;
   followUpQueueSlot?: React.ReactNode;
   autoFocus?: boolean;
   placeholder?: string;
@@ -103,6 +104,13 @@ interface ComposerProps {
   onSend: () => void;
   onQueueSend?: () => void;
   onCancel: () => void;
+  planMode?: boolean;
+  onTogglePlanMode?: () => void;
+  onExitPlanMode?: () => void;
+  minimizedQuestion?: boolean;
+  onReopenQuestion?: () => void;
+  busySubmitMode?: "steer" | "queue";
+  onBusySubmitModeChange?: (mode: "steer" | "queue") => void;
 }
 
 export function Composer({
@@ -111,6 +119,7 @@ export function Composer({
   quickSourcesSlot,
   quickOptionsSlot,
   quickCollapseSlot,
+  dockSlot,
   followUpQueueSlot,
   autoFocus = false,
   placeholder,
@@ -159,6 +168,13 @@ export function Composer({
   onSend,
   onQueueSend,
   onCancel,
+  planMode = false,
+  onTogglePlanMode,
+  onExitPlanMode,
+  minimizedQuestion = false,
+  onReopenQuestion,
+  busySubmitMode,
+  onBusySubmitModeChange,
 }: ComposerProps) {
   const { t } = useT();
   const floatingToast = useFloatingToast();
@@ -560,6 +576,13 @@ export function Composer({
     onSend,
     onQueueSend,
     onCancel,
+    planMode,
+    onTogglePlanMode,
+    onExitPlanMode,
+    minimizedQuestion,
+    onReopenQuestion,
+    busySubmitMode,
+    onBusySubmitModeChange,
   };
 
   return (
@@ -589,6 +612,7 @@ export function Composer({
         />
       )}
 
+      {dockSlot}
       {followUpQueueSlot}
 
       <div

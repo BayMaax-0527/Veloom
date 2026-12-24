@@ -1,19 +1,48 @@
-import { t as translate } from "@veloom/shared/I18n.js";
+import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import type React from "react";
+import { useCallback } from "react";
 import type {
   ConversationOrganization,
+  LoomiAppearanceConfig,
   ProjectRecord,
   SessionRecord,
-  LoomiAppearanceConfig,
+  SessionStatusInfo,
 } from "../../../shared/src/Types.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import { UnifiedSidebar } from "../components/UnifiedSidebar.js";
+import { type SidebarSessionStatus, UnifiedSidebar } from "../components/UnifiedSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
+import { useAgentSessionStatuses } from "./UseAgentWorkflow.js";
 import { useT } from "./UseLocale.js";
 
 function reportSidebarError(action: string, error: unknown): void {
   const detail = error instanceof Error ? error.message : String(error);
   pushFloatingToast(translate("ah.sidebar.actionFailed", { action, detail }), { tone: "error" });
+}
+
+export function mapSessionStatusToSidebarStatus(
+  info: SessionStatusInfo | undefined,
+  tr: (key: I18nKey) => string = translate,
+  options?: { suppressUnreadDone?: boolean }
+): SidebarSessionStatus | null {
+  if (!info || info.kind === "idle" || info.tone === "idle") return null;
+  if (info.kind === "unread_done" && options?.suppressUnreadDone) return null;
+
+  switch (info.kind) {
+    case "approval":
+      return { tone: "warning", title: info.label || tr("aw.status.approval") };
+    case "question":
+      return { tone: "warning", title: info.label || tr("aw.status.question") };
+    case "plan_review":
+      return { tone: "warning", title: info.label || tr("aw.status.planReview") };
+    case "running":
+      return { tone: "ongoing", title: info.label || tr("aw.status.running") };
+    case "error":
+      return { tone: "error", title: info.label || tr("aw.status.error") };
+    case "unread_done":
+      return { tone: "done", title: info.label || tr("aw.status.unreadDone") };
+    default:
+      return null;
+  }
 }
 
 export interface AppUnifiedSidebarProps {
@@ -30,6 +59,7 @@ export interface AppUnifiedSidebarProps {
   activeSessionId: string | null;
   streamingSessionId: string | null;
   streamingSessionIds?: ReadonlySet<string>;
+  sessionStatuses?: Record<string, SessionStatusInfo>;
   organization: ConversationOrganization;
   searchQuery: string;
   onSelectNavTab: (tab: AppNavTab) => void;
@@ -67,6 +97,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     activeSessionId,
     streamingSessionId,
     streamingSessionIds,
+    sessionStatuses: sessionStatusesOverride,
     organization,
     searchQuery,
     onSelectNavTab,
@@ -88,6 +119,15 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     refreshSessions,
   } = props;
 
+  const sessionStatuses = useAgentSessionStatuses(sessionStatusesOverride);
+  const getSessionStatus = useCallback(
+    (sessionId: string): SidebarSessionStatus | null =>
+      mapSessionStatusToSidebarStatus(sessionStatuses[sessionId], t, {
+        suppressUnreadDone: navTab === "chat" && sessionId === activeSessionId,
+      }),
+    [sessionStatuses, t, navTab, activeSessionId]
+  );
+
   return (
     <UnifiedSidebar
       navTab={navTab}
@@ -102,6 +142,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       activeSessionId={activeSessionId}
       streamingSessionId={streamingSessionId}
       streamingSessionIds={streamingSessionIds}
+      getSessionStatus={getSessionStatus}
       organization={organization}
       searchQuery={searchQuery}
       onSelectNavTab={onSelectNavTab}

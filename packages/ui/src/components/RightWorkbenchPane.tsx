@@ -36,11 +36,12 @@ import {
   buildFileEntryFromPath,
   createBrowserTabItem,
   createGuideTab,
+  type PlanPreviewRequest,
   type RightTabItem,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 
-export type { ArtifactPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
+export type { ArtifactPreviewRequest, PlanPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
@@ -64,6 +65,10 @@ interface RightWorkbenchPaneProps {
   onConsumeRequestedWebUrl?: () => void;
   requestedArtifact?: ArtifactPreviewRequest | null;
   onConsumeRequestedArtifact?: () => void;
+  requestedPlanReview?: PlanPreviewRequest | null;
+  onConsumeRequestedPlanReview?: () => void;
+  activePlanReview?: PlanPreviewRequest | null;
+  onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -110,6 +115,10 @@ export function RightWorkbenchPane({
   onConsumeRequestedWebUrl,
   requestedArtifact,
   onConsumeRequestedArtifact,
+  requestedPlanReview,
+  onConsumeRequestedPlanReview,
+  activePlanReview,
+  onApprovePlanReview,
   fileChangedSignal,
   fullscreen,
   onToggleFullscreen,
@@ -423,6 +432,53 @@ export function RightWorkbenchPane({
     onConsumeRequestedWebUrl?.();
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
 
+  // Open Plan Review preview tab inside Right Workbench (native tab, zero fixed portal)
+  useEffect(() => {
+    if (!requestedPlanReview) return;
+    const tabId = `plan_preview:${requestedPlanReview.reviewId}`;
+    const headingMatch = /^#\s+(.+)$/m.exec(requestedPlanReview.planMarkdown);
+    const title = (
+      requestedPlanReview.title ||
+      headingMatch?.[1]?.trim() ||
+      translate("aw.plan.tabTitle")
+    ).slice(0, 36);
+    const nextTab: RightTabItem = {
+      id: tabId,
+      kind: "plan_preview",
+      reviewId: requestedPlanReview.reviewId,
+      sessionId: requestedPlanReview.sessionId,
+      title,
+      summary: requestedPlanReview.summary,
+      planMarkdown: requestedPlanReview.planMarkdown,
+      status: requestedPlanReview.status,
+    };
+    setTabs((prev) => {
+      if (prev.some((t) => t.id === tabId)) {
+        return prev.map((t) => (t.id === tabId ? nextTab : t));
+      }
+      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
+      return [...prev, nextTab];
+    });
+    setActiveTabId(tabId);
+    onConsumeRequestedPlanReview?.();
+  }, [requestedPlanReview, onConsumeRequestedPlanReview]);
+
+  const lastActivePlanReviewRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevId = lastActivePlanReviewRef.current;
+    const nextId = activePlanReview?.reviewId ?? null;
+    lastActivePlanReviewRef.current = nextId;
+    if (prevId && prevId !== nextId) {
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.kind === "plan_preview" && tab.reviewId === prevId && tab.status === "pending"
+            ? { ...tab, status: "dismissed" }
+            : tab
+        )
+      );
+    }
+  }, [activePlanReview?.reviewId]);
+
   function setTabDirty(tabId: string, dirty: boolean) {
     setTabs((previous) => {
       const tab = previous.find((t) => t.id === tabId);
@@ -599,6 +655,17 @@ export function RightWorkbenchPane({
             : matterCaption(safeCaption(title, tr("dr.loomDetail"))),
       };
     }
+    if (tab.kind === "plan_preview") {
+      if (activePlanReview && activePlanReview.reviewId === tab.reviewId) {
+        return {
+          ...tab,
+          planMarkdown: activePlanReview.planMarkdown,
+          summary: activePlanReview.summary,
+          status: activePlanReview.status,
+        };
+      }
+      return tab;
+    }
     if (tab.kind === "loom2_action")
       return {
         ...tab,
@@ -737,6 +804,17 @@ export function RightWorkbenchPane({
             onUpdateBrowserUrl={handleUpdateBrowserUrl}
             onApplyDraft={handleApplyDraft}
             onRejectDraft={handleRejectDraft}
+            onApprovePlanReview={async (sessionId, reviewId) => {
+              await onApprovePlanReview?.(sessionId, reviewId);
+              setTabs((prev) =>
+                prev.map((tab) =>
+                  tab.kind === "plan_preview" && tab.reviewId === reviewId
+                    ? { ...tab, status: "approved" }
+                    : tab
+                )
+              );
+            }}
+            onCloseTab={(tabId) => void closeTab(tabId)}
             onRegisterActiveTabSendAction={registerActiveTabSendAction}
           />
 

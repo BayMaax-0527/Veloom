@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
-import type { ArtifactPreviewRequest, WorkbenchTabs } from "../components/RightWorkbenchPane.js";
+import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
+import type {
+  ArtifactPreviewRequest,
+  PlanPreviewRequest,
+  WorkbenchTabs,
+} from "../components/RightWorkbenchPane.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
 import type { AppNavTab } from "./AppTypes.js";
 
@@ -20,6 +24,7 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
   const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
+  const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
 
   const saveRightTabs = useCallback(
@@ -50,6 +55,8 @@ export function useRightPaneState(activeProjectId: string | null) {
     setRequestedWebUrl,
     requestedArtifact,
     setRequestedArtifact,
+    requestedPlanReview,
+    setRequestedPlanReview,
     rightTabsByProject,
     saveRightTabs,
   };
@@ -64,6 +71,7 @@ export function useRightPaneHandlers(opts: {
   setRequestedFileLine: React.Dispatch<React.SetStateAction<number | null>>;
   setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
+  setRequestedPlanReview: React.Dispatch<React.SetStateAction<PlanPreviewRequest | null>>;
 }) {
   const {
     activeProject,
@@ -74,6 +82,7 @@ export function useRightPaneHandlers(opts: {
     setRequestedFileLine,
     setRequestedWebUrl,
     setRequestedArtifact,
+    setRequestedPlanReview,
   } = opts;
 
   const handleOpenLocalFile = useCallback(
@@ -122,10 +131,26 @@ export function useRightPaneHandlers(opts: {
     [activeProject, openSpaceFile]
   );
 
+  const handlePreviewPlanReview = useCallback(
+    (review: PlanReviewRequest) => {
+      setShowRightPane(true);
+      setRequestedPlanReview({
+        reviewId: review.id,
+        sessionId: review.sessionId,
+        summary: review.summary,
+        planMarkdown: review.planMarkdown,
+        status: review.status,
+        seq: Date.now(),
+      });
+    },
+    [setShowRightPane, setRequestedPlanReview]
+  );
+
   return {
     handleOpenLocalFile,
     handleOpenWebUrl,
     handlePreviewArtifact,
     handleOpenArtifactInSpace,
+    handlePreviewPlanReview,
   };
 }

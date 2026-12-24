@@ -1,6 +1,6 @@
 import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
-import type { FileEntry, SearchLocation } from "../../../shared/src/Types.js";
+import type { FileEntry, PlanReviewStatus, SearchLocation } from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
 export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart" | "veloom-ui" | "veloom-app";
@@ -17,6 +17,16 @@ export interface ArtifactPreviewRequest {
   title?: string;
   seq: number;
   location?: SurfaceLocation;
+}
+
+export interface PlanPreviewRequest {
+  reviewId: string;
+  sessionId: string;
+  title?: string;
+  summary?: string;
+  planMarkdown: string;
+  status: PlanReviewStatus;
+  seq: number;
 }
 
 export type RightTabItem =
@@ -67,6 +77,16 @@ export type RightTabItem =
       lang: ArtifactPreviewLang;
       code: string;
       title: string;
+    }
+  | {
+      id: string;
+      kind: "plan_preview";
+      reviewId: string;
+      sessionId: string;
+      title: string;
+      summary?: string;
+      planMarkdown: string;
+      status: PlanReviewStatus;
     };
 
 export interface WorkbenchTabs {

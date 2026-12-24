@@ -84,6 +84,7 @@ export interface AppChatTimelineProps {
   onPermissionDecision: (optionId: string | null) => void;
   onElicitationDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
   onOpenExternalUrl: (url: string) => Promise<boolean> | void;
+  actionCardsSlot?: React.ReactNode;
 }
 
 export function AppChatTimeline(props: AppChatTimelineProps) {
@@ -131,6 +132,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onPermissionDecision,
     onElicitationDecision,
     onOpenExternalUrl,
+    actionCardsSlot,
   } = props;
   const permissionLines = useMemo(() => {
     const raw = pendingPermission?.summary;
@@ -733,6 +735,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
               onOpenExternalUrl={onOpenExternalUrl}
             />
           )}
+
+          {actionCardsSlot}
 
           {errorText && <div className="error-banner">{errorText}</div>}
           <div ref={chatEndRef} />

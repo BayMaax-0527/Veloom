@@ -4,6 +4,7 @@ import {
   BarChart3,
   Check,
   ChevronDown,
+  Compass,
   FileText,
   Folder,
   FolderOpen,
@@ -536,6 +537,8 @@ export interface ComposerAddMenuProps {
   iconSize: number;
   onPickLocalFiles: () => void;
   onTriggerShortcut: (prefix: "@" | "/") => void;
+  planMode?: boolean;
+  onTogglePlanMode?: () => void;
 }
 
 export function ComposerAddMenu({
@@ -547,6 +550,8 @@ export function ComposerAddMenu({
   iconSize,
   onPickLocalFiles,
   onTriggerShortcut,
+  planMode = false,
+  onTogglePlanMode,
 }: ComposerAddMenuProps) {
   const { t } = useT();
   const addRef = useRef<HTMLDivElement>(null);
@@ -623,6 +628,21 @@ export function ComposerAddMenu({
             <SquareSlash size={15} />
             <span>{t("cm.menu.skillsCommands")}</span>
           </button>
+          {onTogglePlanMode && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={planMode}
+              onClick={() => {
+                onOpenChange(false);
+                onTogglePlanMode();
+              }}
+            >
+              <Compass size={15} />
+              <span>{t("aw.plan.modeToggleMenu")}</span>
+              {planMode && <Check size={14} aria-hidden="true" />}
+            </button>
+          )}
         </div>
       )}
     </div>

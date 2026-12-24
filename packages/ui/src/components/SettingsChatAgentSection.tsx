@@ -52,6 +52,13 @@ export function SettingsChatAgentSection({
     defaultTodoDomain: "work" as const,
   };
 
+  const agentRuntime = preferences.agentRuntime ?? {
+    busyEnterBehavior: "steer" as const,
+    maxParallelToolCalls: 6,
+  };
+  const busyEnterBehavior = agentRuntime.busyEnterBehavior === "queue" ? "queue" : "steer";
+  const maxParallelToolCalls = agentRuntime.maxParallelToolCalls ?? 6;
+
   const visibleProviders = providers.filter((p) => !p.hidden);
   const readyProviders = visibleProviders.filter((p) => p.ready);
   const targetProviderId = preferences.defaultProviderId ?? readyProviders[0]?.id ?? null;
@@ -374,6 +381,55 @@ export function SettingsChatAgentSection({
         onOpenApiProviders={onOpenProviders ? () => onOpenProviders("api") : undefined}
         onNotice={onNotice}
       />
+
+      <section className="vl-settings-section">
+        <header>
+          <h3>{t("aw.settings.groupTitle")}</h3>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">{t("aw.settings.busyEnterLabel")}</div>
+              <p>{t("aw.settings.busyEnterDesc")}</p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label={t("aw.settings.busyEnterLabel")}>
+              {(["steer", "queue"] as const).map((behavior) => (
+                <button
+                  key={behavior}
+                  type="button"
+                  role="tab"
+                  aria-selected={busyEnterBehavior === behavior}
+                  className="vl-segmented-tab"
+                  onClick={() => void onUpdatePreferences({ agentRuntime: { busyEnterBehavior: behavior } })}
+                >
+                  <span>{t(behavior === "steer" ? "aw.settings.busySteer" : "aw.settings.busyQueue")}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">{t("aw.settings.maxParallelLabel")}</div>
+              <p>{t("aw.settings.maxParallelDesc")}</p>
+            </div>
+            <div className="vl-segmented" role="tablist" aria-label={t("aw.settings.maxParallelLabel")}>
+              {([2, 4, 6, 8] as const).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  role="tab"
+                  aria-selected={maxParallelToolCalls === count}
+                  className="vl-segmented-tab"
+                  onClick={() => void onUpdatePreferences({ agentRuntime: { maxParallelToolCalls: count } })}
+                >
+                  <span>{t("aw.settings.parallelCount", { count })}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="vl-settings-section">
         <div className="vl-settings-list">

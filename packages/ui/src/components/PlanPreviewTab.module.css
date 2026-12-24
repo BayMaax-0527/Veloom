@@ -1,0 +1,95 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .tabRoot {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    background: var(--vl-doc-stage-bg);
+  }
+
+  .tabRootHidden {
+    display: none;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-3);
+    padding: var(--vl-space-2) var(--vl-space-4);
+    background: var(--vl-bg);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    flex-shrink: 0;
+  }
+
+  .headerCopy {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .headerIcon {
+    color: var(--vl-accent);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .headerTitle {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .headerActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    flex-shrink: 0;
+  }
+
+  .scrollStage {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--vl-space-5) var(--vl-space-4);
+  }
+
+  .paper {
+    max-width: var(--vl-chat-content-width, 748px);
+    margin: 0 auto;
+    padding: var(--vl-space-6);
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-doc-paper-border);
+    background: var(--vl-doc-paper-bg);
+    box-shadow: var(--vl-doc-paper-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-4);
+  }
+
+  .summaryBanner {
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-accent-border);
+    background: var(--vl-accent-soft);
+    color: var(--vl-ink);
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
+  }
+
+  .emptyText {
+    margin: 0;
+    color: var(--vl-muted);
+    font-size: var(--vl-text-sm);
+    line-height: var(--vl-leading-normal);
+  }
+}

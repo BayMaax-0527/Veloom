@@ -30,6 +30,7 @@ import { useChatActions } from "./UseChatActions.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
+import { useAgentWorkflow } from "./UseAgentWorkflow.js";
 import { useComputerUseMonitor } from "./UseComputerUseMonitor.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
@@ -220,6 +221,9 @@ export function useAppState() {
     loom.loom2RefreshSignal,
     activeProjectId
   );
+  const agentWorkflow = useAgentWorkflow(activeSessionId, {
+    isViewingChat: navTab === "chat",
+  });
   const cuaMonitor = useComputerUseMonitor();
   const nav = useAppNavigation({
     agent,
@@ -514,6 +518,7 @@ export function useAppState() {
     setRequestedFileLine: rightPane.setRequestedFileLine,
     setRequestedWebUrl: rightPane.setRequestedWebUrl,
     setRequestedArtifact: rightPane.setRequestedArtifact,
+    setRequestedPlanReview: rightPane.setRequestedPlanReview,
   });
 
   const { inlineAiStatusByFile, hasAnyInlineAiRunning } = useInlineAiStatusSummary(
@@ -638,6 +643,7 @@ export function useAppState() {
     shellStyle,
     cuaMonitor,
     taskMenu,
+    agentWorkflow,
   };
 }
 

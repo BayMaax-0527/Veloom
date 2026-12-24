@@ -1,0 +1,204 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .dockRoot {
+    max-width: calc(var(--vl-chat-content-width, 748px) + 32px);
+    width: 100%;
+    margin: 0 auto var(--vl-space-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+  }
+
+  .panel {
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    overflow: hidden;
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .panel:hover {
+    border-color: var(--vl-border);
+  }
+
+  .todoToggle {
+    width: 100%;
+    min-height: 36px;
+    padding: var(--vl-space-1-5) var(--vl-space-3);
+    border: 0;
+    background: transparent;
+    color: var(--vl-ink);
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    cursor: pointer;
+    text-align: left;
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    transition: background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .todoToggle:hover {
+    background: var(--vl-hover);
+  }
+
+  .todoToggle:active {
+    background: var(--vl-selected);
+  }
+
+  .todoToggle:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -2px;
+  }
+
+  .todoLeadIcon {
+    color: var(--vl-accent);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .todoTitle {
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    flex-shrink: 0;
+  }
+
+  .todoActiveLabel {
+    flex: 1;
+    min-width: 0;
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .todoChevron {
+    color: var(--vl-icon);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    transition: transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .todoList {
+    margin: 0;
+    padding: var(--vl-space-1-5) var(--vl-space-3) var(--vl-space-2);
+    list-style: none;
+    border-top: var(--vl-border-width) solid var(--vl-border-l1);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+    max-height: 200px;
+    overflow-y: auto;
+  }
+
+  .todoRow {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    color: var(--vl-ink);
+  }
+
+  .todoRowCompleted {
+    color: var(--vl-muted);
+  }
+
+  .todoRowCancelled {
+    color: var(--vl-caption);
+    text-decoration: line-through;
+  }
+
+  .todoStatusIcon {
+    margin-top: 2px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .statusCompleted {
+    color: var(--vl-success-ink);
+  }
+
+  .statusInProgress {
+    color: var(--vl-accent);
+  }
+
+  .statusPending {
+    color: var(--vl-caption);
+  }
+
+  .statusCancelled {
+    color: var(--vl-muted);
+  }
+
+  .todoContent {
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+  }
+
+  .queueHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-1-5) var(--vl-space-3) var(--vl-space-1);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+  }
+
+  .queueHeadTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink-2);
+  }
+
+  .queueList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1);
+    padding: 0 var(--vl-space-2) var(--vl-space-2);
+  }
+
+  .queueItem {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-height: 28px;
+    padding: var(--vl-space-1) var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    background: var(--vl-surface);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .queueItem:hover {
+    border-color: var(--vl-border-l2);
+  }
+
+  .queueText {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .queueRemoveBtn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+}

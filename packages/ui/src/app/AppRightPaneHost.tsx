@@ -24,6 +24,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     setRequestedWebUrl,
     requestedArtifact,
     setRequestedArtifact,
+    requestedPlanReview,
+    setRequestedPlanReview,
     setShowRightPane,
     thisProjectDrafts,
     refreshDrafts,
@@ -33,8 +35,19 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
   } = app;
 
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
-  const { agent } = app;
+  const { agent, agentWorkflow } = app;
   const loomiName = getLoomiDisplayName(app.prefs.preferences.loomiAppearance);
+  const pendingPlanReview = agentWorkflow.workflow?.pendingPlanReview ?? null;
+  const activePlanReview = pendingPlanReview
+    ? {
+        reviewId: pendingPlanReview.id,
+        sessionId: pendingPlanReview.sessionId,
+        summary: pendingPlanReview.summary,
+        planMarkdown: pendingPlanReview.planMarkdown,
+        status: pendingPlanReview.status,
+        seq: pendingPlanReview.createdAt,
+      }
+    : null;
   return (
     <RightWorkbenchPane
       key={activeProjectId || "no-project"}
@@ -105,6 +118,12 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}
       requestedArtifact={requestedArtifact}
       onConsumeRequestedArtifact={() => setRequestedArtifact(null)}
+      requestedPlanReview={requestedPlanReview}
+      onConsumeRequestedPlanReview={() => setRequestedPlanReview(null)}
+      activePlanReview={activePlanReview}
+      onApprovePlanReview={async (sessionId, reviewId) => {
+        await agentWorkflow.resolvePlanReview(sessionId, { reviewId, action: "approve" });
+      }}
       fileChangedSignal={stream.fileChangedSignal}
       fullscreen={nav.rightbarFullscreen}
       onToggleFullscreen={() => nav.setRightFullscreen((v) => !v)}
