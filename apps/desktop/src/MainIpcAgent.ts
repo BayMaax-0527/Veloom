@@ -4,6 +4,7 @@ import type {
   UserQuestionSubmitInput,
 } from "@veloom/shared/Types.js";
 import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { registerAgentCollabIpc } from "./MainIpcAgentCollab.js";
 import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
@@ -29,6 +30,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
     }
     const inbox = getOrCreateTurnInbox(rt, sessionId);
     rt.jobRegistry?.resetWakeCounter(sessionId);
+    rt.crossSessionGuard?.onHumanTurn(sessionId);
     const item = inbox.steer(trimmed, "user");
     if (!rt.activeTurns.has(sessionId)) {
       scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
@@ -52,6 +54,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
     }
     const inbox = getOrCreateTurnInbox(rt, sessionId);
     rt.jobRegistry?.resetWakeCounter(sessionId);
+    rt.crossSessionGuard?.onHumanTurn(sessionId);
     const item = inbox.followup(trimmed, "user");
     if (!rt.activeTurns.has(sessionId)) {
       scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
@@ -115,7 +118,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
     return res;
   });
 
-  handle("veloom:agent:setPlanMode", (_event, sessionId: string, enabled: boolean) => {
+  handle("veloom:agent:setPlanMode", async (_event, sessionId: string, enabled: boolean) => {
     if (!rt.db.getSession(sessionId)) {
       return {
         ok: false,
@@ -125,6 +128,9 @@ export function registerAgentIpc(rt: MainRuntime): void {
       };
     }
     const snapshot = rt.sessionWorkflows.setPlanMode(sessionId, enabled);
+    if (snapshot.planMode) {
+      await syncLiveAcpSessionForPlanMode(rt, sessionId, true);
+    }
     const updatedSession = rt.db.getSession(sessionId);
     if (updatedSession) {
       sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });

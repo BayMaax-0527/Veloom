@@ -2,8 +2,10 @@ import { AcpGatewaySession } from "@veloom/acp-gateway";
 import {
   assertAllowedApiRequest,
   assertAllowedCliProvider,
+  BLOCKED_CLAUDE_POLICY_REASON,
   isBlockedCliCommand,
   isBlockedCliProviderId,
+  isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
@@ -22,15 +24,21 @@ export async function runDesktopAcpSubagent(
   if (params.providerId) {
     assertAllowedCliProvider({ providerId: params.providerId });
   }
-  if (params.modelId) {
-    assertAllowedApiRequest({ modelId: params.modelId });
-    assertAllowedCliProvider({ providerId: params.modelId });
+  const normalizedModelId =
+    typeof params.modelId === "string" && params.modelId.trim() && params.modelId.trim() !== "default"
+      ? params.modelId.trim()
+      : null;
+  if (normalizedModelId) {
+    assertAllowedApiRequest({ modelId: normalizedModelId });
+    assertAllowedCliProvider({ providerId: normalizedModelId });
   }
+  params.signal.throwIfAborted();
 
   const detected = await detectDesktopAcpProviders(rt, {
     onlyInstalledOrAdded: true,
     includeAuthStatus: true,
   });
+  params.signal.throwIfAborted();
 
   const allowedReady = detected.filter(
     (p) =>
@@ -57,12 +65,14 @@ export async function runDesktopAcpSubagent(
   });
 
   const baseEnv = await engineSpawnEnv(rt, provider);
+  params.signal.throwIfAborted();
   const preparedLaunch = await prepareInteractiveProviderLaunch({
     provider,
     baseEnv,
     projectPath: params.projectRoot,
     extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
   });
+  params.signal.throwIfAborted();
 
   let text = "";
   const client = new AcpGatewaySession({
@@ -80,8 +90,13 @@ export async function runDesktopAcpSubagent(
     onElicitation: async () => ({ action: "cancel" }),
   });
 
+  let inPrompt = false;
   const onAbort = () => {
-    void client.cancel().catch(() => {});
+    if (inPrompt && client.sessionId) {
+      void client.cancel().catch(() => {});
+    } else {
+      void client.close().catch(() => {});
+    }
   };
   params.signal.addEventListener("abort", onAbort, { once: true });
 
@@ -94,17 +109,22 @@ export async function runDesktopAcpSubagent(
       mcpServers: [],
       timeoutMs: 30_000,
     });
+    params.signal.throwIfAborted();
     const appliedConfig = await client.applySessionPreferences(
       {
         providerId: provider.id,
-        modelId: params.modelId ?? null,
+        modelId: normalizedModelId,
       },
       created.configOptions,
       created.modes
     );
-    const confirmedModel = appliedConfig.currentModelId ?? params.modelId;
+    const confirmedModel = appliedConfig.currentModelId ?? normalizedModelId ?? undefined;
+    if (confirmedModel && isBlockedModelId(confirmedModel)) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+    }
     params.signal.throwIfAborted();
     const combinedPrompt = [params.systemPrompt, params.promptText].filter(Boolean).join("\n\n");
+    inPrompt = true;
     const response = await client.prompt(combinedPrompt, params.signal);
     return {
       text,
@@ -112,6 +132,7 @@ export async function runDesktopAcpSubagent(
       modelId: confirmedModel,
     };
   } finally {
+    inPrompt = false;
     params.signal.removeEventListener("abort", onAbort);
     await client.close().catch(() => {});
   }

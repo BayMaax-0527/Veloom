@@ -569,7 +569,9 @@ test("F17 Cross-Session Tools & @ Session Reference: list/search/trace/send guar
     assert.equal(busyJson.deliveryMode, "steer");
     const steerItem = getInbox(sessB.id).snapshot().nextStep[0];
     assert.ok(
-      steerItem?.text.includes(`<cross_session_message from_session="${sessA.id}" from_title="Backend API">`)
+      steerItem?.text.includes(
+        `<cross_session_message from_session="${sessA.id}" from_title="Backend API" hop_depth="1">`
+      )
     );
     assert.ok(steerItem?.text.includes("p99 latency"));
 

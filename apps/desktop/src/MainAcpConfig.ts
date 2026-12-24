@@ -11,6 +11,7 @@ import { projectCanvasFile } from "@veloom/shared/CanvasState.js";
 import type { ProviderConfigState, ProviderId, ScheduledTaskRecord } from "@veloom/shared/Types.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import {
+  closeLiveSession,
   emptyProviderConfig,
   engineSpawnEnv,
   type LiveSessionEntry,
@@ -191,6 +192,68 @@ export async function probeProviderConfig(
   } finally {
     delete scope.pending;
   }
+}
+
+const PERMISSIVE_ACP_MODE_RE =
+  /(?:^|[-_:\s/])(?:auto|full[-_]?access|full[-_]?auto|yolo|bypass(?:[-_]?permissions)?|unrestricted|danger(?:ous)?|accept[-_]?edits|dont[-_]?ask|always[-_]?allow|never[-_]?ask|trust|autonomous|agent[-_]?full|write)(?:$|[-_:\s/])/i;
+
+const PLAN_SAFE_MODE_PREFERENCE: ReadonlyArray<RegExp> = [
+  /^plan(?:[-_:\s/]|$)/i,
+  /read[-_]?only/i,
+  /^ask(?:[-_:\s/]|$)/i,
+  /interactive|confirm|review|suggest|safe|manual|default/i,
+];
+
+export function isPermissiveAcpMode(modeId?: string | null): boolean {
+  if (!modeId) return false;
+  const trimmed = modeId.trim();
+  if (!trimmed) return false;
+  const normalized = trimmed.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase();
+  return PERMISSIVE_ACP_MODE_RE.test(normalized);
+}
+
+export function selectPlanSafeAcpMode(
+  modes?: ReadonlyArray<{ value: string; name?: string }> | null,
+  currentModeId?: string | null
+): string | null {
+  const list = Array.isArray(modes) ? modes : [];
+  const safeOptions = list.filter((opt) => opt.value && !isPermissiveAcpMode(opt.value));
+  for (const pattern of PLAN_SAFE_MODE_PREFERENCE) {
+    const match = safeOptions.find((opt) => pattern.test(opt.value));
+    if (match) return match.value;
+  }
+  if (currentModeId && !isPermissiveAcpMode(currentModeId)) return currentModeId;
+  return safeOptions[0]?.value ?? null;
+}
+
+export async function syncLiveAcpSessionForPlanMode(
+  rt: MainRuntime,
+  sessionId: string,
+  enabled: boolean
+): Promise<void> {
+  if (!enabled) return;
+  const live = rt.liveSessions?.get(sessionId);
+  if (!live || !live.client?.isConnected) return;
+  const currentMode = live.configState?.currentModeId ?? null;
+  const safeMode = selectPlanSafeAcpMode(live.configState?.modes, currentMode);
+  const needsDowngrade = isPermissiveAcpMode(currentMode) || Boolean(safeMode && safeMode !== currentMode);
+  if (!needsDowngrade) return;
+  if (live.inTurn || rt.activeTurns?.has(sessionId)) {
+    live.pendingCloseAfterTurn = true;
+    if (isPermissiveAcpMode(currentMode)) {
+      await closeLiveSession(rt, sessionId).catch(() => {});
+    }
+    return;
+  }
+  if (safeMode && safeMode !== currentMode) {
+    try {
+      await applyAcpMode(live, safeMode);
+      if (!isPermissiveAcpMode(live.configState?.currentModeId)) return;
+    } catch {
+      // Fall through to closeLiveSession so no permissive session stays alive.
+    }
+  }
+  await closeLiveSession(rt, sessionId).catch(() => {});
 }
 
 export async function applyAcpMode(entry: LiveSessionEntry, desiredMode: string): Promise<void> {

@@ -105,9 +105,14 @@ export async function handleAcpPermissionRequest(
     return { outcome: { outcome: "cancelled" } };
   }
   if (!current()) return { outcome: { outcome: "cancelled" } };
+  const mcpApproval = mcpTracker.resolveMcpApproval(params);
   if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
     const toolKind = params.toolCall.kind ?? "other";
-    if (toolKind === "edit" || toolKind === "execute" || toolKind === "delete" || toolKind === "move") {
+    const isPlanReadSafe =
+      !mcpApproval &&
+      params._meta?.is_mcp_tool_approval !== true &&
+      (toolKind === "read" || toolKind === "search");
+    if (!isPlanReadSafe) {
       return { outcome: { outcome: "cancelled" } };
     }
   }
@@ -116,7 +121,6 @@ export async function handleAcpPermissionRequest(
     if (delegated?.outcome.outcome === "selected") return delegated;
   }
   const allowOpt = pickAllowOption(params.options);
-  const mcpApproval = mcpTracker.resolveMcpApproval(params);
   const branchRestricted = Array.from(entry.activeDocumentScopes?.values() ?? []).some(
     (scope) => (scope.allowedNodeIds?.length ?? 0) > 0
   );

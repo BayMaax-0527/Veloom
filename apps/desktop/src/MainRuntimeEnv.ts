@@ -155,20 +155,30 @@ export async function engineSpawnEnv(
   return env;
 }
 
-export function clearTurnPermissions(rt: MainRuntime, sessionId: string): void {
+export function clearTurnPermissions(
+  rt: MainRuntime,
+  sessionId: string,
+  options?: { includeLifecycleOwned?: boolean }
+): void {
+  const includeLifecycleOwned = options?.includeLifecycleOwned === true;
   for (const [id, pending] of rt.pendingPermissions) {
     if (pending.sessionId !== sessionId) continue;
+    if (pending.lifecycleOwned && !includeLifecycleOwned) continue;
     rt.pendingPermissions.delete(id);
+    rt.sessionWorkflows?.clearApprovalPending(sessionId, id);
     pending.resolve(null);
     sendEvent(rt, { type: "permission_resolved", sessionId, requestId: id });
   }
   for (const [id, pending] of rt.pendingElicitations) {
     if (pending.sessionId !== sessionId) continue;
     rt.pendingElicitations.delete(id);
+    rt.sessionWorkflows?.clearApprovalPending(sessionId, id);
     pending.resolve({ action: "cancel" });
     sendEvent(rt, { type: "elicitation_resolved", sessionId, requestId: id });
   }
-  rt.sessionWorkflows?.clearAllApprovals(sessionId);
+  if (includeLifecycleOwned) {
+    rt.sessionWorkflows?.clearAllApprovals(sessionId);
+  }
 }
 
 export async function closeLiveSession(rt: MainRuntime, sessionId: string): Promise<void> {

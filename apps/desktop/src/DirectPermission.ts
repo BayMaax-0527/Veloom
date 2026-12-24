@@ -140,6 +140,7 @@ export async function requestDirectPermission(
     signal?.addEventListener("abort", abort, { once: true });
     rt.pendingPermissions.set(requestId, {
       sessionId,
+      ...(lifecycleSignal ? { lifecycleOwned: true } : {}),
       resolve: (value) => {
         signal?.removeEventListener("abort", abort);
         rt.sessionWorkflows?.clearApprovalPending(sessionId, requestId);

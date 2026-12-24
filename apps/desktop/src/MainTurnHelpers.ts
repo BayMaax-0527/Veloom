@@ -1,8 +1,9 @@
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { MessageRecord, PromptAttachment, StreamEvent, TurnInboxItem } from "@veloom/shared/Types.js";
-import { formatTurnInboxItemsForModel, type ApiChatTurnMessage } from "@veloom/acp-gateway";
+import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
 import { buildApiChatHistory } from "./ChatImageHistory.js";
 import { scopedHistory } from "./ConversationHistory.js";
+import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { getOrCreateTurnInbox, sendEvent } from "./MainRuntime.js";
 import { TODO_WRITE_TOOL_NAME, parsePlanSlashCommand } from "./AgentWorkflowSchemas.js";
@@ -13,6 +14,18 @@ import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisit
 import { enrichPromptWithSessionReferences } from "./SessionReferenceService.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
+
+export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxItem[]): string {
+  return items
+    .map((item) =>
+      item.text
+        .replace(/^<system_reminder>\s*/i, "")
+        .replace(/\s*<\/system_reminder>$/i, "")
+        .trim()
+    )
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 /**
  * Schedules draining any leftover `nextStep` steer/inject items (e.g. from ACP turns that
@@ -30,7 +43,7 @@ export function scheduleQueuedFollowupTurn(
   if (!inbox) return false;
   if (inbox.hasNextStep) {
     const stepItems = inbox.claimStep();
-    const combinedText = formatTurnInboxItemsForModel(stepItems).trim();
+    const combinedText = formatTurnInboxItemsForStandaloneTurn(stepItems).trim();
     if (stepItems.length > 0 && combinedText) {
       queueMicrotask(() => {
         if (rt.isQuitting || !rt.db.getSession(sessionId) || rt.activeTurns.has(sessionId)) {
@@ -44,25 +57,36 @@ export function scheduleQueuedFollowupTurn(
       });
       return true;
     }
+    if (stepItems.length > 0) inbox.settleClaims();
   }
-  if (!inbox.hasNextTurn) return false;
-  const nextItem: TurnInboxItem | null = inbox.claimTurn();
-  if (!nextItem) return false;
-  queueMicrotask(() => {
-    if (rt.isQuitting || !rt.db.getSession(sessionId)) {
-      inbox.returnClaims([nextItem], "nextTurn");
-      return;
+  while (inbox.hasNextTurn) {
+    const nextItem: TurnInboxItem | null = inbox.claimTurn();
+    if (!nextItem) return false;
+    if (nextItem.source === "goal-round" && rt.goalDriver && !rt.goalDriver.hasArmedGoal(sessionId)) {
+      inbox.settleClaims();
+      continue;
     }
-    if (rt.activeTurns.has(sessionId)) {
-      inbox.returnClaims([nextItem], "nextTurn");
-      return;
-    }
-    inbox.settleClaims();
-    void runFollowup(nextItem.text).catch((error) => {
-      veloomLogger.warn("turn-inbox", "自动执行排队追问失败", { sessionId, itemId: nextItem.id, error });
+    queueMicrotask(() => {
+      if (rt.isQuitting || !rt.db.getSession(sessionId)) {
+        inbox.returnClaims([nextItem], "nextTurn");
+        return;
+      }
+      if (rt.activeTurns.has(sessionId)) {
+        inbox.returnClaims([nextItem], "nextTurn");
+        return;
+      }
+      if (nextItem.source === "goal-round" && rt.goalDriver && !rt.goalDriver.hasArmedGoal(sessionId)) {
+        inbox.settleClaims();
+        return;
+      }
+      inbox.settleClaims();
+      void runFollowup(nextItem.text).catch((error) => {
+        veloomLogger.warn("turn-inbox", "自动执行排队追问失败", { sessionId, itemId: nextItem.id, error });
+      });
     });
-  });
-  return true;
+    return true;
+  }
+  return false;
 }
 
 export function handlePlanSlashCommand(
@@ -71,7 +95,7 @@ export function handlePlanSlashCommand(
   text: string,
   hasAttachments: boolean,
   isRetry: boolean
-): { handled: boolean; text: string } {
+): { handled: boolean; text: string; planSyncPromise?: Promise<void> } {
   if (isRetry) return { handled: false, text };
   const parsed = parsePlanSlashCommand(text);
   if (!parsed.matched) return { handled: false, text };
@@ -81,14 +105,17 @@ export function handlePlanSlashCommand(
   } else {
     rt.db.setSessionPlanMode(sessionId, parsed.enabled);
   }
+  const planSyncPromise = parsed.enabled
+    ? syncLiveAcpSessionForPlanMode(rt, sessionId, true).catch(() => {})
+    : undefined;
   const updatedSession = rt.db.getSession(sessionId);
   if (updatedSession) {
     sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
   }
   if (!parsed.prompt && !hasAttachments) {
-    return { handled: true, text: "" };
+    return { handled: true, text: "", ...(planSyncPromise ? { planSyncPromise } : {}) };
   }
-  return { handled: false, text: parsed.prompt };
+  return { handled: false, text: parsed.prompt, ...(planSyncPromise ? { planSyncPromise } : {}) };
 }
 
 export function handleGoalSlashCommand(
@@ -122,9 +149,9 @@ export function handleTurnSlashCommands(
   text: string,
   hasAttachments: boolean,
   isRetry: boolean
-): { handled: boolean; text: string } {
+): { handled: boolean; text: string; planSyncPromise?: Promise<void> } {
   const plan = handlePlanSlashCommand(rt, sessionId, text, hasAttachments, isRetry);
-  if (plan.handled || plan.text !== text) return plan;
+  if (plan.handled || plan.text !== text || plan.planSyncPromise) return plan;
   return handleGoalSlashCommand(rt, sessionId, text, isRetry);
 }
 
@@ -201,6 +228,7 @@ export function clearSessionTurnState(rt: MainRuntime, sessionId: string): void 
   rt.subagents?.disposeSession(sessionId);
   rt.teamBoard?.disposeSession(sessionId);
   rt.goalDriver?.disposeSession(sessionId);
+  rt.crossSessionGuard?.disposeSession(sessionId);
   rt.mcpLoadedTools?.delete(sessionId);
 }
 

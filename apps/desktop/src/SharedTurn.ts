@@ -41,6 +41,7 @@ import {
   type LiveSessionEntry,
 } from "./MainRuntime.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
+import { extractCrossSessionHopDepth } from "./CrossSessionTools.js";
 import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
 import { loadSkillContext } from "./SkillContext.js";
 import {
@@ -142,6 +143,11 @@ export async function openDirectWorkspace({
             callerSessionId: sessionId,
             callerTitle: isLoomiTurn ? "Loomi" : rt.db.getSession?.(sessionId)?.title || "Chat",
             currentProjectId: isLoomiTurn || managed ? undefined : project.id,
+            currentHopDepth: Math.max(
+              rt.crossSessionGuard?.getActiveHopDepth(sessionId) ?? 0,
+              extractCrossSessionHopDepth(trimmed)
+            ),
+            guard: rt.crossSessionGuard,
             db: rt.db,
             getInbox: (targetId) => getOrCreateTurnInbox(rt, targetId),
             isSessionActive: (targetId) => rt.activeTurns?.has(targetId) ?? false,

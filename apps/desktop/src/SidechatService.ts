@@ -84,6 +84,8 @@ export interface SidechatServiceOptions {
  */
 export class SidechatService {
   private readonly threads = new Map<string, InternalSidechatThread>();
+  private readonly activeExecutions = new Set<Promise<void>>();
+  private disposeGeneration = 0;
   private readonly opts: SidechatServiceOptions;
 
   constructor(options: SidechatServiceOptions) {
@@ -153,9 +155,43 @@ export class SidechatService {
       };
     }
 
+    const gen = this.disposeGeneration;
+    const controller = new AbortController();
+    thread.activeAbort = controller;
+    let releaseExecution!: () => void;
+    const executionDone = new Promise<void>((resolve) => {
+      releaseExecution = resolve;
+    });
+    this.activeExecutions.add(executionDone);
+
+    const releaseReservation = () => {
+      if (thread.activeAbort === controller) thread.activeAbort = null;
+      this.activeExecutions.delete(executionDone);
+      releaseExecution();
+    };
+
+    let runner: Awaited<ReturnType<SidechatService["resolveRunner"]>> = null;
     const parentSession = this.opts.getSession(thread.parentSessionId);
-    const runner = await this.resolveRunner(parentSession, thread);
+    try {
+      runner = await this.resolveRunner(parentSession, thread);
+    } catch (err) {
+      releaseReservation();
+      const error = err instanceof Error ? err.message : String(err);
+      return { ok: false, thread: this.toPublicThread(thread), error };
+    }
+
+    if (
+      gen !== this.disposeGeneration ||
+      controller.signal.aborted ||
+      this.threads.get(sidechatId) !== thread ||
+      thread.activeAbort !== controller
+    ) {
+      releaseReservation();
+      return { ok: false, error: "Sidechat was closed or cancelled before execution started." };
+    }
+
     if (!runner) {
+      releaseReservation();
       const error = "No enabled Direct API profile or ready ACP provider is available to answer sidechat.";
       this.emit({
         type: "message_error",
@@ -186,9 +222,6 @@ export class SidechatService {
     thread.providerId = runner.providerId;
     thread.modelId = runner.modelId;
     thread.updatedAt = Date.now();
-
-    const controller = new AbortController();
-    thread.activeAbort = controller;
 
     this.emit({
       type: "message_started",
@@ -262,30 +295,35 @@ export class SidechatService {
       if (controller.signal.aborted) stopReason = "cancelled";
       else errorMessage = err instanceof Error ? err.message : String(err);
     } finally {
-      if (thread.activeAbort === controller) thread.activeAbort = null;
+      releaseReservation();
       thread.updatedAt = Date.now();
+      const stillOpen = gen === this.disposeGeneration && this.threads.get(thread.id) === thread;
       if (errorMessage) {
         assistantMsg.status = "error";
         assistantMsg.error = errorMessage;
-        this.emit({
-          type: "message_error",
-          sidechatId: thread.id,
-          parentSessionId: thread.parentSessionId,
-          messageId: assistantMsg.id,
-          error: errorMessage,
-        });
+        if (stillOpen) {
+          this.emit({
+            type: "message_error",
+            sidechatId: thread.id,
+            parentSessionId: thread.parentSessionId,
+            messageId: assistantMsg.id,
+            error: errorMessage,
+          });
+        }
       } else {
         assistantMsg.status = stopReason === "cancelled" ? "cancelled" : "completed";
         if (!assistantMsg.thought) delete assistantMsg.thought;
-        this.emit({
-          type: "message_completed",
-          sidechatId: thread.id,
-          parentSessionId: thread.parentSessionId,
-          message: { ...assistantMsg },
-          stopReason,
-        });
+        if (stillOpen) {
+          this.emit({
+            type: "message_completed",
+            sidechatId: thread.id,
+            parentSessionId: thread.parentSessionId,
+            message: { ...assistantMsg },
+            stopReason,
+          });
+        }
       }
-      if (this.threads.has(thread.id)) {
+      if (stillOpen) {
         this.emit({ type: "thread_updated", thread: this.toPublicThread(thread) });
       }
     }
@@ -327,8 +365,12 @@ export class SidechatService {
     }
   }
 
-  disposeAll(): void {
+  async disposeAll(): Promise<void> {
+    this.disposeGeneration += 1;
     for (const id of [...this.threads.keys()]) this.closeSidechat(id);
+    if (this.activeExecutions.size > 0) {
+      await Promise.allSettled([...this.activeExecutions]);
+    }
   }
 
   private async resolveRunner(

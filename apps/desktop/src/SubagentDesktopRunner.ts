@@ -59,19 +59,10 @@ export async function runDesktopDirectSubagent(
     jobs: rt.jobRegistry ? { sessionId: params.rootSessionId, registry: rt.jobRegistry } : undefined,
     collab,
     listMcpServers: async () => [],
-    authorize: async (permission, toolSignal) => {
-      if (permission.isReadOnly && permissionPolicy.autoApproveProjectReads !== false) {
-        return true;
-      }
-      return await requestDirectPermission(
-        rt,
-        params.rootSessionId,
-        permission,
-        toolSignal,
-        params.rootSessionId,
-        { lifecycleSignal: params.signal }
-      );
-    },
+    authorize: async (permission, toolSignal) =>
+      await requestDirectPermission(rt, params.rootSessionId, permission, toolSignal, params.rootSessionId, {
+        lifecycleSignal: params.signal,
+      }),
     onDraft: () => syncNewDraftsFromDisk(rt),
     onWrite: (writtenPath) => {
       markAppWritten(rt, writtenPath);

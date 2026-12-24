@@ -98,6 +98,10 @@ export class TurnInbox {
       return [];
     }
     const sourceItems = items ? [...items] : this.pendingClaims.splice(0, this.pendingClaims.length);
+    if (items && items.length > 0 && this.pendingClaims.length > 0) {
+      const returnedIds = new Set(items.map((item) => item.id));
+      this.pendingClaims = this.pendingClaims.filter((item) => !returnedIds.has(item.id));
+    }
     if (sourceItems.length === 0) return [];
     const destination = target ?? this.lastClaimTarget;
     const existingIds = new Set<string>([
@@ -114,6 +118,27 @@ export class TurnInbox {
     queue.unshift(...unique.map((item) => ({ ...item })));
     this.notify();
     return unique.map((item) => ({ ...item }));
+  }
+
+  /**
+   * Removes queued items matching `predicate` from the specified queue(s) (default both)
+   * and returns the removed items in FIFO order.
+   */
+  drainWhere(predicate: (item: TurnInboxItem) => boolean, target?: TurnInboxQueueTarget): TurnInboxItem[] {
+    const removed: TurnInboxItem[] = [];
+    const drainQueue = (queue: TurnInboxItem[]) => {
+      for (let i = 0; i < queue.length; ) {
+        if (predicate(queue[i]!)) {
+          removed.push(...queue.splice(i, 1));
+        } else {
+          i += 1;
+        }
+      }
+    };
+    if (!target || target === "nextStep") drainQueue(this.nextStepQueue);
+    if (!target || target === "nextTurn") drainQueue(this.nextTurnQueue);
+    if (removed.length > 0) this.notify();
+    return removed.map((item) => ({ ...item }));
   }
 
   remove(id: string): boolean {

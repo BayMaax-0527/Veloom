@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { TurnInbox } from "@veloom/acp-gateway";
 import { AgentTeamBoard } from "./AgentTeamBoard.js";
+import { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import { GoalDriver } from "./GoalDriver.js";
 import { JobRegistry } from "./JobRegistry.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -96,6 +97,8 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       return await rt.runSidechatAcpPrompt(params);
     },
   });
+  (rt as { crossSessionGuard: CrossSessionDispatchGuard }).crossSessionGuard =
+    new CrossSessionDispatchGuard();
   (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
     onUpdated: (board) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);

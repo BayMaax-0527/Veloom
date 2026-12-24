@@ -1,5 +1,5 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
-import type { SubagentProviderKind } from "@veloom/shared/Types.js";
+import type { ProviderId, SubagentProviderKind } from "@veloom/shared/Types.js";
 import type { SubagentService } from "./SubagentService.js";
 
 export const SUBAGENT_SPAWN_TOOL_NAME = "veloom_subagent";
@@ -36,6 +36,11 @@ const SUBAGENT_LAUNCH_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
           enum: ["spawn", "fork", "acp"],
           description:
             "Provider kind: 'spawn' (fresh context, default), 'fork' (inherits parent turns), or 'acp' (external CLI ACP agent)",
+        },
+        providerId: {
+          type: "string",
+          description:
+            "Optional ACP CLI provider ID (e.g. 'codex', 'antigravity', 'qwen', 'kimi', 'copilot', 'opencode') when providerKind is 'acp'",
         },
         modelId: { type: "string", description: "Optional allowed model override" },
       },
@@ -168,6 +173,10 @@ export async function executeSubagentTool(
       name: typeof args.name === "string" ? args.name : undefined,
       role: typeof args.role === "string" ? args.role : undefined,
       providerKind,
+      providerId:
+        typeof args.providerId === "string" && args.providerId.trim()
+          ? (args.providerId.trim() as ProviderId)
+          : undefined,
       modelId: typeof args.modelId === "string" ? args.modelId : undefined,
     });
     if (!res.ok) return { isError: true, outputText: res.error ?? "Failed to launch subagent." };
@@ -248,7 +257,7 @@ export async function executeSubagentTool(
     const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
     const message = typeof args.message === "string" ? args.message : "";
     if (!agentId) return { isError: true, outputText: "veloom_send_agent_message requires `agentId`." };
-    const res = await service.sendSubagentMessage(agentId, message);
+    const res = await service.sendSubagentMessage(agentId, message, sessionId);
     return { isError: !res.ok, outputText: JSON.stringify(res, null, 2) };
   }
 
@@ -268,7 +277,7 @@ export async function executeSubagentTool(
   if (name === SUBAGENT_INTERRUPT_TOOL_NAME) {
     const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
     if (!agentId) return { isError: true, outputText: "veloom_interrupt_agent requires `agentId`." };
-    const res = service.interruptSubagent(agentId);
+    const res = service.interruptSubagent(agentId, sessionId);
     return { isError: !res.ok, outputText: JSON.stringify(res, null, 2) };
   }
 

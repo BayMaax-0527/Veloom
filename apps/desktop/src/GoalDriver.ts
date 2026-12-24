@@ -272,6 +272,7 @@ export class GoalDriver {
   }
 
   cancelPendingRound(sessionId: string): void {
+    this.purgeQueuedGoalRounds(sessionId);
     const controller = this.pendingWaits.get(sessionId);
     if (!controller) return;
     this.pendingWaits.delete(sessionId);
@@ -361,7 +362,14 @@ export class GoalDriver {
 
       const inbox = this.opts.getInbox?.(sessionId);
       if (!inbox) return;
-      inbox.followup(buildGoalRoundPrompt(nextGoal), "goal-round");
+      this.purgeQueuedGoalRounds(sessionId);
+      const settledNotices = inbox.drainWhere((item) => item.source === "subagent-completed");
+      const basePrompt = buildGoalRoundPrompt(nextGoal);
+      const combinedPrompt =
+        settledNotices.length > 0
+          ? `${settledNotices.map((item) => item.text).join("\n\n")}\n\n${basePrompt}`
+          : basePrompt;
+      inbox.followup(combinedPrompt, "goal-round");
       this.opts.launchFullTurn?.(sessionId);
     } catch {
       // Ignore abort/cancellation cleanly
@@ -370,6 +378,10 @@ export class GoalDriver {
         this.pendingWaits.delete(sessionId);
       }
     }
+  }
+
+  private purgeQueuedGoalRounds(sessionId: string): void {
+    this.opts.getInbox?.(sessionId)?.drainWhere((item) => item.source === "goal-round");
   }
 
   private loadGoal(sessionId: string): SessionGoalState | null {
