@@ -11,6 +11,7 @@ import {
   Globe,
   Layers,
   Maximize,
+  MessagesSquare,
   Minimize,
   PanelRight,
   Plus,
@@ -48,6 +49,8 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
       return tab.lang === "veloom-chart" ? <BarChart3 size={13} /> : <Eye size={13} />;
     case "plan_preview":
       return <ClipboardList size={13} />;
+    case "sidechat":
+      return <MessagesSquare size={13} />;
     case "preview": {
       if (isMindMapFileName(tab.entry.name)) {
         return <GitBranch size={13} />;
@@ -163,7 +166,7 @@ export function RightWorkbenchTabStrip({
                   }
                 }}
                 title={
-                  tab.kind === "agent" || tab.kind === "plan_preview"
+                  tab.kind === "agent" || tab.kind === "plan_preview" || tab.kind === "sidechat"
                     ? tab.title
                     : tab.kind === "browser"
                       ? tab.currentUrl || t("dr.builtinBrowser")

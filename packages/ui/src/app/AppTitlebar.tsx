@@ -13,9 +13,12 @@ import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
 import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
+import { SessionActivityToggle } from "../components/SessionActivityPanel.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
+import { ChatCanvasViewToggle } from "../components/TrajectoryView.js";
 import { buildTitlebarBreadcrumbs } from "./AppTitlebarBreadcrumbs.js";
 import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
+import { useAgentPowerToolsHeaderState } from "./UseAgentPowerTools.js";
 import { useT } from "./UseLocale.js";
 
 export interface AppTitlebarProps {
@@ -78,6 +81,14 @@ export function AppTitlebar(props: AppTitlebarProps) {
   } = props;
 
   const { locale, t } = useT();
+  const powerTools = useAgentPowerToolsHeaderState();
+  const showChatViewToggle =
+    navTab === "chat" &&
+    Boolean(activeSessionId) &&
+    (messageCount > 0 || powerTools.chatViewMode === "trajectory");
+  const showActivityToggle =
+    navTab === "chat" &&
+    (Boolean(activeSessionId) || powerTools.runningJobsCount + powerTools.activeSidechatsCount > 0);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -266,6 +277,17 @@ export function AppTitlebar(props: AppTitlebarProps) {
       </div>
 
       <div className="vl-window-actions">
+        {showChatViewToggle && (
+          <ChatCanvasViewToggle mode={powerTools.chatViewMode} onChange={powerTools.setChatViewMode} />
+        )}
+        {showActivityToggle && (
+          <SessionActivityToggle
+            runningJobs={powerTools.runningJobsCount}
+            activeSidechats={powerTools.activeSidechatsCount}
+            open={powerTools.activityPanelOpen}
+            onToggle={powerTools.toggleActivityPanel}
+          />
+        )}
         {navTab === "chat" && (quickChatReturnTab || (activeSessionId && messageCount > 0)) && (
           <div className="vl-chat-ctx-group">
             {quickChatReturnTab && onCollapseToQuickChat && (

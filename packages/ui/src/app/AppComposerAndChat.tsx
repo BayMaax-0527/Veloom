@@ -18,8 +18,10 @@ import {
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
+import { TrajectoryView } from "../components/TrajectoryView.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
@@ -137,6 +139,15 @@ function AppChatComposerSeat({
   const handleBusySubmit = useCallback(() => {
     if (inline) return;
     const trimmed = input.trim();
+    const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
+    if (sideMatch) {
+      setInput("");
+      if (activeSessionId) {
+        saveSessionDraft(activeProjectId, activeSessionId, "");
+      }
+      void app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined });
+      return;
+    }
     const canRouteNativeInbox = Boolean(activeSessionId && trimmed.length > 0 && attachments.length === 0);
     if (!canRouteNativeInbox) {
       chatMemory.enqueueFollowUp();
@@ -165,6 +176,7 @@ function AppChatComposerSeat({
     setInput,
     activeProjectId,
     agentWorkflow,
+    app.handleStartSidechat,
     tr,
   ]);
 
@@ -474,6 +486,9 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           void loom.handleCreateTodoFromMessage(content, title, domain)
         }
         defaultQuoteDomain={app.prefs.preferences.agent?.defaultTodoDomain ?? "work"}
+        onSidechatQuote={
+          !inline && activeSession ? (payload) => void app.handleStartSidechat(payload) : undefined
+        }
         onQuoteFollowUp={(quotes) => {
           const setter = inline ? app.setQuickAttachments : app.setAttachments;
           setter((prev) => {
@@ -573,7 +588,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
 
 export function AppChatMainStage({ app }: { app: AppState }) {
   useT();
-  const { messages, isStreaming, loom, ext, nav } = app;
+  const { messages, isStreaming, loom, ext, nav, activeSessionId, agentPowerTools, scroll } = app;
   const openAuthTarget = (target: { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" }) => {
     if (target.kind === "plugins") {
       nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
@@ -585,18 +600,62 @@ export function AppChatMainStage({ app }: { app: AppState }) {
     }
   };
 
+  const dockedActivityPanel = (
+    <SessionActivityPanel
+      open={agentPowerTools.activityPanelOpen}
+      jobs={agentPowerTools.jobs}
+      sidechats={agentPowerTools.sidechats}
+      onGetJobOutput={agentPowerTools.getJobOutput}
+      onKillJob={agentPowerTools.killJob}
+      onOpenSidechat={(sidechatId) => {
+        const match = agentPowerTools.sidechats.find((s) => s.id === sidechatId);
+        app.handleOpenSidechatTab(sidechatId, match?.title);
+      }}
+      onCreateSidechat={activeSessionId ? () => void app.handleStartSidechat() : undefined}
+      onCloseSidechat={agentPowerTools.closeSidechat}
+      onClose={() => agentPowerTools.setActivityPanelOpen(false)}
+    />
+  );
+
+  if (activeSessionId && agentPowerTools.chatViewMode === "trajectory") {
+    return (
+      <>
+        {dockedActivityPanel}
+        <TrajectoryView
+          summary={agentPowerTools.trajectory}
+          loading={agentPowerTools.trajectoryLoading}
+          error={agentPowerTools.trajectoryError}
+          onRefresh={() => void agentPowerTools.refreshTrajectory()}
+          onSelectTurn={(turn) => {
+            agentPowerTools.setChatViewMode("chat");
+            scroll.stickToBottomRef.current = false;
+            app.setMessageTarget({
+              sessionId: activeSessionId,
+              id: turn.userMessageId,
+              query: "",
+            });
+          }}
+        />
+      </>
+    );
+  }
+
   if (messages.length === 0 && !isStreaming) {
     return (
-      <ChatWelcomeHero
-        app={app}
-        composerSlot={renderAppComposer(app, false, true)}
-        onOpenAuthTarget={openAuthTarget}
-      />
+      <>
+        {dockedActivityPanel}
+        <ChatWelcomeHero
+          app={app}
+          composerSlot={renderAppComposer(app, false, true)}
+          onOpenAuthTarget={openAuthTarget}
+        />
+      </>
     );
   }
 
   return (
     <>
+      {dockedActivityPanel}
       {renderAppTimeline(app, false)}
       <AuthAlertPill
         refreshSignal={loom.loom2RefreshSignal}

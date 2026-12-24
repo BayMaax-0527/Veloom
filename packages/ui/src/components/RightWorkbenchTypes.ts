@@ -29,6 +29,12 @@ export interface PlanPreviewRequest {
   seq: number;
 }
 
+export interface SidechatTabRequest {
+  sidechatId: string;
+  title?: string;
+  seq: number;
+}
+
 export type RightTabItem =
   | { id: string; kind: "guide"; title: string }
   | { id: "catalog"; kind: "catalog"; title: string }
@@ -87,6 +93,12 @@ export type RightTabItem =
       summary?: string;
       planMarkdown: string;
       status: PlanReviewStatus;
+    }
+  | {
+      id: string;
+      kind: "sidechat";
+      sidechatId: string;
+      title: string;
     };
 
 export interface WorkbenchTabs {

@@ -26,6 +26,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     setRequestedArtifact,
     requestedPlanReview,
     setRequestedPlanReview,
+    requestedSidechat,
+    setRequestedSidechat,
     setShowRightPane,
     thisProjectDrafts,
     refreshDrafts,
@@ -35,7 +37,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
   } = app;
 
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
-  const { agent, agentWorkflow } = app;
+  const { agent, agentWorkflow, agentPowerTools } = app;
   const loomiName = getLoomiDisplayName(app.prefs.preferences.loomiAppearance);
   const pendingPlanReview = agentWorkflow.workflow?.pendingPlanReview ?? null;
   const activePlanReview = pendingPlanReview
@@ -123,6 +125,21 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       activePlanReview={activePlanReview}
       onApprovePlanReview={async (sessionId, reviewId) => {
         await agentWorkflow.resolvePlanReview(sessionId, { reviewId, action: "approve" });
+      }}
+      requestedSidechat={requestedSidechat}
+      onConsumeRequestedSidechat={() => setRequestedSidechat(null)}
+      sidechats={agentPowerTools.sidechats}
+      onSendSidechatMessage={agentPowerTools.sendSidechatMessage}
+      onStopSidechat={agentPowerTools.stopSidechat}
+      onCloseSidechat={agentPowerTools.closeSidechat}
+      onInsertSidechatReply={(replyText) => {
+        const clean = replyText.trim();
+        if (!clean) return;
+        app.setInput((prev) => (prev.trim() ? `${prev}\n\n${clean}` : clean));
+        if (nav.rightFullscreen) nav.setRightFullscreen(false);
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
+        });
       }}
       fileChangedSignal={stream.fileChangedSignal}
       fullscreen={nav.rightbarFullscreen}

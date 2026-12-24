@@ -1,5 +1,5 @@
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
-import { AlertCircle, BookmarkPlus, CheckSquare, MoreHorizontal, Quote } from "lucide-react";
+import { AlertCircle, BookmarkPlus, CheckSquare, MessagesSquare, MoreHorizontal, Quote } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import styles from "./SelectionActionPopover.module.css";
@@ -10,6 +10,7 @@ export interface SelectionActionPopoverProps {
   defaultDomain?: "work" | "personal";
   disabled?: boolean;
   onQuoteFollowUp: (quotes: SelectionQuotePayload[]) => void;
+  onSidechatQuote?: (payload: { quoteText: string; sourceMessageId?: string }) => void;
   onSaveQuote?: (
     quote: SelectionQuotePayload,
     target: SelectionQuoteSaveTarget,
@@ -22,6 +23,7 @@ export function SelectionActionPopover({
   defaultDomain = "work",
   disabled = false,
   onQuoteFollowUp,
+  onSidechatQuote,
   onSaveQuote,
 }: SelectionActionPopoverProps) {
   const { t } = useT();
@@ -171,6 +173,30 @@ export function SelectionActionPopover({
             <Quote size={13} aria-hidden="true" />
             <span>{t("quote.ask")}</span>
           </button>
+
+          {onSidechatQuote && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const quoteText = state.quotes
+                  .map((q) => q.text)
+                  .join("\n\n")
+                  .trim();
+                const firstChat = state.quotes.find((q) => q.sourceKind === "chat_message");
+                onSidechatQuote({
+                  quoteText,
+                  sourceMessageId: firstChat?.sourceId,
+                });
+                window.getSelection()?.removeAllRanges();
+                dismiss();
+              }}
+            >
+              <MessagesSquare size={13} aria-hidden="true" />
+              <span>{t("apt.sidechat.popoverBtn")}</span>
+            </button>
+          )}
 
           {onSaveQuote && (
             <div className={styles.menuWrap}>

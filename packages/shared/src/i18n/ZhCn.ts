@@ -19,6 +19,7 @@ import { ZH_MINDMAP_SURFACE_CHARTS } from "./zh/MindmapSurfaceCharts.js";
 import { ZH_SCHEDULES } from "./zh/Schedules.js";
 import { ZH_DESKTOP_RUNTIME } from "./zh/DesktopRuntime.js";
 import { ZH_AGENT_WORKFLOW } from "./zh/AgentWorkflow.js";
+import { ZH_AGENT_POWER_TOOLS } from "./zh/AgentPowerTools.js";
 
 export const ZH_CN_MESSAGES = {
   ...ZH_COMMON,
@@ -42,4 +43,5 @@ export const ZH_CN_MESSAGES = {
   ...ZH_SCHEDULES,
   ...ZH_DESKTOP_RUNTIME,
   ...ZH_AGENT_WORKFLOW,
+  ...ZH_AGENT_POWER_TOOLS,
 } as const;

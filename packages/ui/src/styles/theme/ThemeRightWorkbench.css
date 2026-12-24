@@ -206,6 +206,11 @@
   color: var(--vl-tab-kind-loom);
 }
 
+.rp-tab-icon[data-tab-kind="sidechat"],
+.rp-tab.active .rp-tab-icon[data-tab-kind="sidechat"] {
+  color: var(--vl-accent);
+}
+
 .rp-tab-title {
   flex: 1;
   min-width: 0;

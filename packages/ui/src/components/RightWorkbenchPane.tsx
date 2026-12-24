@@ -16,6 +16,7 @@ import type {
   LoomDocSummaryCard,
   PromptAttachment,
   SearchLocation,
+  SidechatThread,
 } from "../../../shared/src/Types.js";
 import { movedPath, publishProjectPathChange, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
@@ -38,10 +39,16 @@ import {
   createGuideTab,
   type PlanPreviewRequest,
   type RightTabItem,
+  type SidechatTabRequest,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 
-export type { ArtifactPreviewRequest, PlanPreviewRequest, WorkbenchTabs } from "./RightWorkbenchTypes.js";
+export type {
+  ArtifactPreviewRequest,
+  PlanPreviewRequest,
+  SidechatTabRequest,
+  WorkbenchTabs,
+} from "./RightWorkbenchTypes.js";
 
 interface RightWorkbenchPaneProps {
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
@@ -69,6 +76,16 @@ interface RightWorkbenchPaneProps {
   onConsumeRequestedPlanReview?: () => void;
   activePlanReview?: PlanPreviewRequest | null;
   onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
+  requestedSidechat?: SidechatTabRequest | null;
+  onConsumeRequestedSidechat?: () => void;
+  sidechats?: SidechatThread[];
+  onSendSidechatMessage?: (
+    sidechatId: string,
+    text: string
+  ) => Promise<{ ok: boolean; error?: string } | void>;
+  onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
+  onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
+  onInsertSidechatReply?: (text: string) => void;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -119,6 +136,13 @@ export function RightWorkbenchPane({
   onConsumeRequestedPlanReview,
   activePlanReview,
   onApprovePlanReview,
+  requestedSidechat,
+  onConsumeRequestedSidechat,
+  sidechats,
+  onSendSidechatMessage,
+  onStopSidechat,
+  onCloseSidechat,
+  onInsertSidechatReply,
   fileChangedSignal,
   fullscreen,
   onToggleFullscreen,
@@ -463,6 +487,28 @@ export function RightWorkbenchPane({
     onConsumeRequestedPlanReview?.();
   }, [requestedPlanReview, onConsumeRequestedPlanReview]);
 
+  // Open native Sidechat tab inside Right Workbench
+  useEffect(() => {
+    if (!requestedSidechat) return;
+    const tabId = `sidechat:${requestedSidechat.sidechatId}`;
+    const title = (requestedSidechat.title?.trim() || translate("apt.sidechat.tabTitle")).slice(0, 36);
+    const nextTab: RightTabItem = {
+      id: tabId,
+      kind: "sidechat",
+      sidechatId: requestedSidechat.sidechatId,
+      title,
+    };
+    setTabs((prev) => {
+      if (prev.some((t) => t.id === tabId)) {
+        return prev.map((t) => (t.id === tabId ? nextTab : t));
+      }
+      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
+      return [...prev, nextTab];
+    });
+    setActiveTabId(tabId);
+    onConsumeRequestedSidechat?.();
+  }, [requestedSidechat, onConsumeRequestedSidechat]);
+
   const lastActivePlanReviewRef = useRef<string | null>(null);
   useEffect(() => {
     const prevId = lastActivePlanReviewRef.current;
@@ -666,6 +712,10 @@ export function RightWorkbenchPane({
       }
       return tab;
     }
+    if (tab.kind === "sidechat") {
+      const live = sidechats?.find((s) => s.id === tab.sidechatId);
+      return live ? { ...tab, title: live.title.slice(0, 36) } : tab;
+    }
     if (tab.kind === "loom2_action")
       return {
         ...tab,
@@ -814,6 +864,11 @@ export function RightWorkbenchPane({
                 )
               );
             }}
+            sidechats={sidechats}
+            onSendSidechatMessage={onSendSidechatMessage}
+            onStopSidechat={onStopSidechat}
+            onCloseSidechat={onCloseSidechat}
+            onInsertSidechatReply={onInsertSidechatReply}
             onCloseTab={(tabId) => void closeTab(tabId)}
             onRegisterActiveTabSendAction={registerActiveTabSendAction}
           />

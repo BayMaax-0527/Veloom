@@ -410,6 +410,17 @@ export function buildSlashOptions(
     });
   }
 
+  if (!dedup.has("side")) {
+    dedup.set("side", {
+      name: "side",
+      displayName: "side",
+      description: t("apt.sidechat.slashDesc"),
+      category: "command",
+      source: "acp",
+      sourceLabel: t("cc.composer.builtinBadge"),
+    });
+  }
+
   for (const sk of skills) {
     const key = normalizeSlashCommandKey(sk.name);
     if (!key || dedup.has(key)) continue;

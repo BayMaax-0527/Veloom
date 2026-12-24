@@ -3,6 +3,7 @@ import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord } from "../.
 import type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
+  SidechatTabRequest,
   WorkbenchTabs,
 } from "../components/RightWorkbenchPane.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
@@ -25,6 +26,7 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
   const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
   const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
+  const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
 
   const saveRightTabs = useCallback(
@@ -57,6 +59,8 @@ export function useRightPaneState(activeProjectId: string | null) {
     setRequestedArtifact,
     requestedPlanReview,
     setRequestedPlanReview,
+    requestedSidechat,
+    setRequestedSidechat,
     rightTabsByProject,
     saveRightTabs,
   };
@@ -72,6 +76,7 @@ export function useRightPaneHandlers(opts: {
   setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
   setRequestedPlanReview: React.Dispatch<React.SetStateAction<PlanPreviewRequest | null>>;
+  setRequestedSidechat: React.Dispatch<React.SetStateAction<SidechatTabRequest | null>>;
 }) {
   const {
     activeProject,
@@ -83,6 +88,7 @@ export function useRightPaneHandlers(opts: {
     setRequestedWebUrl,
     setRequestedArtifact,
     setRequestedPlanReview,
+    setRequestedSidechat,
   } = opts;
 
   const handleOpenLocalFile = useCallback(
@@ -146,11 +152,24 @@ export function useRightPaneHandlers(opts: {
     [setShowRightPane, setRequestedPlanReview]
   );
 
+  const handleOpenSidechatTab = useCallback(
+    (sidechatId: string, title?: string) => {
+      setShowRightPane(true);
+      setRequestedSidechat({
+        sidechatId,
+        title,
+        seq: Date.now(),
+      });
+    },
+    [setShowRightPane, setRequestedSidechat]
+  );
+
   return {
     handleOpenLocalFile,
     handleOpenWebUrl,
     handlePreviewArtifact,
     handleOpenArtifactInSpace,
     handlePreviewPlanReview,
+    handleOpenSidechatTab,
   };
 }

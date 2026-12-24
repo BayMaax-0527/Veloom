@@ -9,9 +9,11 @@ export function useAppKeyboardShortcuts(opts: {
   navTab: AppNavTab;
   activeProject: ProjectRecord | null;
   activeProjectId: string | null;
+  activeSessionId?: string | null;
   setNavTab: (tab: AppNavTab) => Promise<boolean> | void;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   onToggleLoomiRightPane?: () => void;
+  onOpenSidechat?: () => Promise<void> | void;
   handleNewSession: () => Promise<void> | void;
   openPaletteWith: (opts?: { mode?: "all" | "content"; query?: string }) => void;
 }) {
@@ -30,14 +32,21 @@ export function useAppKeyboardShortcuts(opts: {
       const {
         navTab,
         activeProject,
+        activeSessionId,
         setNavTab,
         setShowRightPane,
         onToggleLoomiRightPane,
+        onOpenSidechat,
         handleNewSession,
         openPaletteWith,
       } = optsRef.current;
       const key = e.key.toLowerCase();
-      if (!e.shiftKey && !e.altKey && key === "n") {
+      if (e.altKey && !e.shiftKey && (e.code === "KeyS" || key === "s" || key === "ß")) {
+        if (navTab === "chat" && activeSessionId && onOpenSidechat) {
+          e.preventDefault();
+          void onOpenSidechat();
+        }
+      } else if (!e.shiftKey && !e.altKey && key === "n") {
         e.preventDefault();
         void handleNewSession();
       } else if (!e.shiftKey && !e.altKey && key === "\\") {

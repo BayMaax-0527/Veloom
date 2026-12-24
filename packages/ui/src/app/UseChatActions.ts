@@ -142,6 +142,11 @@ export interface UseChatActionsParams {
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
+  onOpenSidechat?: (input?: {
+    initialPrompt?: string;
+    quoteText?: string;
+    sourceMessageId?: string;
+  }) => Promise<void> | void;
 }
 
 export function useChatActions(params: UseChatActionsParams) {
@@ -508,6 +513,18 @@ export function useChatActions(params: UseChatActionsParams) {
     let stopWatching: (() => void) | undefined;
     const changeInput = inline ? setQuickInput : setInput;
     const changeAttachments = inline ? setQuickAttachments : setAttachments;
+    const sideMatch =
+      !inline && sentAttachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(text) : null;
+    if (sideMatch) {
+      changeInput("");
+      if (!activeSessionId) {
+        flashSessionToast(t("apt.sidechat.noSessionToast"));
+        return;
+      }
+      const initialPrompt = sideMatch[1]?.trim() || undefined;
+      await params.onOpenSidechat?.({ initialPrompt });
+      return;
+    }
     if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
       if (isStreaming) return;
       changeInput("");

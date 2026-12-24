@@ -76,6 +76,7 @@ export interface AppChatTimelineProps {
   onCreateTodoFromMessage?: (content: string, title: string, domainScope: "work" | "personal") => void;
   defaultQuoteDomain?: "work" | "personal";
   onQuoteFollowUp?: (quotes: SelectionQuotePayload[]) => void;
+  onSidechatQuote?: (payload: { quoteText: string; sourceMessageId?: string }) => void;
   onSaveQuote?: (
     quote: SelectionQuotePayload,
     target: SelectionQuoteSaveTarget,
@@ -128,6 +129,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onCreateTodoFromMessage,
     defaultQuoteDomain,
     onQuoteFollowUp,
+    onSidechatQuote,
     onSaveQuote,
     onPermissionDecision,
     onElicitationDecision,
@@ -286,6 +288,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
           defaultDomain={defaultQuoteDomain}
           disabled={isStreaming}
           onQuoteFollowUp={onQuoteFollowUp}
+          onSidechatQuote={onSidechatQuote}
           onSaveQuote={onSaveQuote}
         />
       )}

@@ -5,6 +5,7 @@ import type {
   LoomDocSummaryCard,
   PromptAttachment,
   SearchLocation,
+  SidechatThread,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -20,6 +21,7 @@ import { RightContentCatalog } from "./RightContentCatalog.js";
 import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
+import { SidechatTab } from "./SidechatTab.js";
 import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
 import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
@@ -83,6 +85,14 @@ interface RightWorkbenchTabBodyProps {
   onApplyDraft: (draft: CanvasDraftRecord) => Promise<void>;
   onRejectDraft: (draftId: string) => Promise<void>;
   onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
+  sidechats?: SidechatThread[];
+  onSendSidechatMessage?: (
+    sidechatId: string,
+    text: string
+  ) => Promise<{ ok: boolean; error?: string } | void>;
+  onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
+  onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
+  onInsertSidechatReply?: (text: string) => void;
   onCloseTab?: (tabId: string) => void;
   onRegisterActiveTabSendAction: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
@@ -133,6 +143,11 @@ export function RightWorkbenchTabBody({
   onApplyDraft,
   onRejectDraft,
   onApprovePlanReview,
+  sidechats,
+  onSendSidechatMessage,
+  onStopSidechat,
+  onCloseSidechat,
+  onInsertSidechatReply,
   onCloseTab,
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
@@ -319,6 +334,29 @@ export function RightWorkbenchTabBody({
               projectRoot={projectRoot}
               onApprove={onApprovePlanReview}
               onClose={() => onCloseTab?.(tab.id)}
+              onOpenLocalFile={(filePath, line) => {
+                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                }
+              }}
+              onOpenWebUrl={(url) => onOpenBrowser(url)}
+            />
+          );
+        }
+
+        if (tab.kind === "sidechat") {
+          const thread = sidechats?.find((s) => s.id === tab.sidechatId) ?? null;
+          return (
+            <SidechatTab
+              key={tab.id}
+              thread={thread}
+              active={isTabActive}
+              projectRoot={projectRoot}
+              onSendMessage={onSendSidechatMessage ?? (async () => ({ ok: false }))}
+              onStop={onStopSidechat ?? (async () => ({ ok: false, stopped: false }))}
+              onCloseThread={onCloseSidechat}
+              onInsertToComposer={onInsertSidechatReply ?? (() => {})}
+              onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);

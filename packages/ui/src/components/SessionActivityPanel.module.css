@@ -1,0 +1,452 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  /* ── Header Toggle / Glowing Session Island ── */
+  .islandBtn {
+    -webkit-app-region: no-drag;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-1-5);
+    height: var(--vl-control-md);
+    min-width: var(--vl-control-md);
+    padding: 0 var(--vl-space-1-5);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid transparent;
+    background: transparent;
+    color: var(--vl-icon);
+    font-family: var(--sans);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition:
+      background var(--vl-duration-normal) var(--vl-ease),
+      border-color var(--vl-duration-normal) var(--vl-ease),
+      color var(--vl-duration-normal) var(--vl-ease),
+      box-shadow var(--vl-duration-normal) var(--vl-ease),
+      padding var(--vl-duration-normal) var(--vl-ease),
+      transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .islandBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-icon-active);
+  }
+
+  .islandBtn:active {
+    transform: scale(0.97);
+  }
+
+  .islandBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .islandBtnOpen {
+    background: var(--vl-selected);
+    color: var(--vl-ink);
+    border-color: var(--vl-border-l2);
+  }
+
+  .islandBtnActive {
+    padding: 0 10px;
+    border-radius: var(--vl-radius-pill);
+    border-color: var(--vl-accent-border);
+    background: var(--vl-accent-soft);
+    color: var(--vl-accent);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--vl-accent) 22%, transparent),
+      0 0 14px -2px color-mix(in srgb, var(--vl-accent) 34%, transparent);
+  }
+
+  .islandBtnActive:hover {
+    background: color-mix(in srgb, var(--vl-accent) 16%, var(--vl-bg));
+    border-color: var(--vl-accent);
+    color: var(--vl-accent);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--vl-accent) 34%, transparent),
+      0 0 18px -2px color-mix(in srgb, var(--vl-accent) 44%, transparent);
+  }
+
+  .islandPulseDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vl-accent);
+    flex-shrink: 0;
+    animation: aptIslandPulse 1.6s ease-in-out infinite;
+  }
+
+  .islandLabel {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @keyframes aptIslandPulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.4;
+      transform: scale(0.8);
+    }
+  }
+
+  /* ── Collapsible Docked Session Panel (Inline inside .vl-main, NEVER fixed portal) ── */
+  .panelDock {
+    flex-shrink: 0;
+    width: 100%;
+    background: var(--vl-surface);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l2);
+    box-shadow: var(--vl-elevation-soft);
+    z-index: var(--vl-z-above);
+    display: flex;
+    flex-direction: column;
+    max-height: min(44vh, 360px);
+    overflow: hidden;
+  }
+
+  .panelInner {
+    max-width: var(--vl-chat-content-width, 748px);
+    width: 100%;
+    margin: 0 auto;
+    padding: var(--vl-space-2) var(--vl-space-4) var(--vl-space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-2);
+    min-height: 0;
+    flex: 1;
+  }
+
+  .panelHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    flex-shrink: 0;
+  }
+
+  .panelTitleGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .panelTitleIcon {
+    color: var(--vl-accent);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .panelTitle {
+    margin: 0;
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-ink);
+    line-height: var(--vl-leading-tight);
+  }
+
+  .panelHeaderActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex-shrink: 0;
+  }
+
+  .panelScroll {
+    overflow-y: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-3);
+    padding-inline-end: var(--vl-space-0-5);
+  }
+
+  .emptyText {
+    margin: 0;
+    padding: var(--vl-space-2) 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: var(--vl-leading-snug);
+  }
+
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+  }
+
+  .sectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+  }
+
+  /* ── Background Job Item ── */
+  .jobCard {
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .jobCard:hover {
+    border-color: var(--vl-border-strong);
+  }
+
+  .jobRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    min-width: 0;
+  }
+
+  .jobMeta {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .statusDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--vl-muted);
+  }
+
+  .statusDotRunning {
+    background: var(--vl-accent);
+    animation: aptIslandPulse 1.5s ease-in-out infinite;
+  }
+
+  .statusDotCompleted {
+    background: var(--vl-success);
+  }
+
+  .statusDotFailed {
+    background: var(--vl-danger);
+  }
+
+  .statusDotKilled {
+    background: var(--vl-muted);
+  }
+
+  .jobCopy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-0-5);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .jobLabelLine {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .jobLabel {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .jobSubline {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-width: 0;
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    font-family: var(--mono);
+  }
+
+  .jobCommand {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .jobElapsed {
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .jobActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex-shrink: 0;
+  }
+
+  .inlineConfirm {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: var(--vl-space-0-5) var(--vl-space-1);
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+  }
+
+  .jobError {
+    padding: 0 var(--vl-space-3) var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-danger-ink);
+  }
+
+  .jobOutputBox {
+    border-top: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-code-bg);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .jobOutputBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-1) var(--vl-space-3);
+    border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+  }
+
+  .jobOutputPre {
+    margin: 0;
+    padding: var(--vl-space-2) var(--vl-space-3);
+    max-height: 168px;
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    line-height: var(--vl-leading-normal);
+    color: var(--vl-ink);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* ── Sidechat Row Item ── */
+  .sidechatRow {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    transition:
+      background var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .sidechatRow:hover {
+    background: var(--vl-card-fill-hover);
+    border-color: var(--vl-border-strong);
+  }
+
+  .sidechatOpenBtn {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    flex: 1;
+    min-width: 0;
+    padding: var(--vl-space-1) var(--vl-space-1);
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink);
+    text-align: left;
+    cursor: pointer;
+    transition: color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .sidechatOpenBtn:hover {
+    color: var(--vl-accent);
+  }
+
+  .sidechatOpenBtn:active {
+    transform: translateY(1px);
+  }
+
+  .sidechatOpenBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .sidechatIcon {
+    color: var(--vl-accent);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .sidechatCopy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-0-5);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .sidechatTitle {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidechatMeta {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .islandBtn,
+    .islandPulseDot,
+    .statusDotRunning,
+    .jobCard,
+    .sidechatRow,
+    .sidechatOpenBtn {
+      animation: none;
+      transition: none;
+    }
+  }
+}

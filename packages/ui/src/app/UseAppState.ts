@@ -6,6 +6,7 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "@veloom/shared";
+import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -30,6 +31,7 @@ import { useChatActions } from "./UseChatActions.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
+import { useAgentPowerTools } from "./UseAgentPowerTools.js";
 import { useAgentWorkflow } from "./UseAgentWorkflow.js";
 import { useComputerUseMonitor } from "./UseComputerUseMonitor.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
@@ -224,6 +226,45 @@ export function useAppState() {
   const agentWorkflow = useAgentWorkflow(activeSessionId, {
     isViewingChat: navTab === "chat",
   });
+  const agentPowerTools = useAgentPowerTools(activeSessionId);
+  const handleStartSidechat = useCallback(
+    async (opts?: {
+      initialPrompt?: string;
+      quoteText?: string;
+      sourceMessageId?: string;
+      title?: string;
+    }) => {
+      const sid = activeSessionRef.current;
+      if (!sid) {
+        pushFloatingToast(t("apt.sidechat.noSessionToast"));
+        return;
+      }
+      const res = await agentPowerTools.createSidechat({
+        parentSessionId: sid,
+        title: opts?.title,
+        quoteText: opts?.quoteText,
+        sourceMessageId: opts?.sourceMessageId,
+      });
+      if (!res.ok || !res.thread) {
+        pushFloatingToast(res.error || t("apt.sidechat.createFailedToast"), { tone: "error" });
+        return;
+      }
+      rightPane.setShowRightPane(true);
+      rightPane.setRequestedSidechat({
+        sidechatId: res.thread.id,
+        title: res.thread.title,
+        seq: Date.now(),
+      });
+      if (opts?.initialPrompt?.trim()) {
+        void agentPowerTools.sendSidechatMessage(res.thread.id, opts.initialPrompt.trim()).then((sendRes) => {
+          if (!sendRes.ok && sendRes.error) {
+            pushFloatingToast(sendRes.error, { tone: "error" });
+          }
+        });
+      }
+    },
+    [agentPowerTools, rightPane.setShowRightPane, rightPane.setRequestedSidechat]
+  );
   const cuaMonitor = useComputerUseMonitor();
   const nav = useAppNavigation({
     agent,
@@ -471,6 +512,7 @@ export function useAppState() {
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     forgetProjectDrafts,
+    onOpenSidechat: handleStartSidechat,
   });
 
   const { unsentDraftTitle, discardUnsentDraft } = useEmptySessionGuard({
@@ -519,6 +561,7 @@ export function useAppState() {
     setRequestedWebUrl: rightPane.setRequestedWebUrl,
     setRequestedArtifact: rightPane.setRequestedArtifact,
     setRequestedPlanReview: rightPane.setRequestedPlanReview,
+    setRequestedSidechat: rightPane.setRequestedSidechat,
   });
 
   const { inlineAiStatusByFile, hasAnyInlineAiRunning } = useInlineAiStatusSummary(
@@ -542,6 +585,7 @@ export function useAppState() {
     navTab,
     activeProject,
     activeProjectId,
+    activeSessionId,
     setNavTab: nav.setNavTab,
     setShowRightPane: rightPane.setShowRightPane,
     onToggleLoomiRightPane: () => {
@@ -553,6 +597,7 @@ export function useAppState() {
         rightPane.setShowRightPane(true);
       }
     },
+    onOpenSidechat: () => handleStartSidechat(),
     handleNewSession: actions.handleNewSession,
     openPaletteWith: overlays.openPaletteWith,
   });
@@ -644,6 +689,8 @@ export function useAppState() {
     cuaMonitor,
     taskMenu,
     agentWorkflow,
+    agentPowerTools,
+    handleStartSidechat,
   };
 }
 

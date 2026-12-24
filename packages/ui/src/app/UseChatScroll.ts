@@ -157,7 +157,7 @@ export function useChatScroll(params: {
       }
       textNode = walker.nextNode();
     }
-    target.scrollIntoView({ block: "center" });
+    target.scrollIntoView({ behavior: needle ? "auto" : "smooth", block: "center" });
     row.focus({ preventScroll: true });
     return () => {
       CSS.highlights.delete("message-hit");
