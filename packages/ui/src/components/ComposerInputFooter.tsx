@@ -53,6 +53,8 @@ export interface ComposerInputAreaProps {
   planMode?: boolean;
   onTogglePlanMode?: () => void;
   onExitPlanMode?: () => void;
+  teamMode?: boolean;
+  onToggleTeamMode?: () => void;
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
@@ -239,6 +241,8 @@ export function ComposerStandardInput(
     planMode = false,
     onTogglePlanMode,
     onExitPlanMode,
+    teamMode = false,
+    onToggleTeamMode,
     minimizedQuestion = false,
     onReopenQuestion,
     busySubmitMode,
@@ -281,6 +285,8 @@ export function ComposerStandardInput(
             onTriggerShortcut={onTriggerShortcut}
             planMode={planMode}
             onTogglePlanMode={onTogglePlanMode}
+            teamMode={teamMode}
+            onToggleTeamMode={onToggleTeamMode}
           />
           {planMode && onExitPlanMode && <PlanModeChip active={planMode} onExit={onExitPlanMode} />}
           {minimizedQuestion && onReopenQuestion && (

@@ -14,6 +14,7 @@ import {
   detectAtTrigger,
   detectSlashTrigger,
   extractExplicitSelectionFromAttachments,
+  formatSessionReferenceToken,
   type MentionCandidateGroups,
   type MentionOption,
   normalizeSlashCommandKey,
@@ -127,8 +128,26 @@ export function useComposerAutocomplete({
     if (!atTrigger) return;
     const before = value.slice(0, atTrigger.start);
     const after = value.slice(caretPos);
+
+    if (opt.kind === "session_ref" && opt.sessionId) {
+      const token = formatSessionReferenceToken(opt.name, opt.sessionId);
+      const trailingSpace = after.length === 0 || !/^\s/.test(after) ? " " : "";
+      const insertion = `${token}${trailingSpace}`;
+      const nextText = `${before}${insertion}${after}`;
+      const nextCaret = before.length + insertion.length;
+      onChange(nextText);
+      setCaretPos(nextCaret);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+      return;
+    }
+
     const nextText = `${before}${after}`;
     onChange(nextText);
+
+    if (opt.kind === "session_ref") return;
 
     const nextAttachment: PromptAttachment = {
       id: opt.id,

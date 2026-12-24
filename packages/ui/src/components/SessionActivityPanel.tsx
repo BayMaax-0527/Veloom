@@ -40,6 +40,7 @@ export function formatActivityDuration(ms: number): string {
 export interface SessionActivityToggleProps {
   runningJobs: number;
   activeSidechats: number;
+  runningSubagents?: number;
   open: boolean;
   onToggle: () => void;
 }
@@ -51,11 +52,12 @@ export interface SessionActivityToggleProps {
 export function SessionActivityToggle({
   runningJobs,
   activeSidechats,
+  runningSubagents = 0,
   open,
   onToggle,
 }: SessionActivityToggleProps) {
   const { t } = useT();
-  const activeCount = Math.max(0, runningJobs) + Math.max(0, activeSidechats);
+  const activeCount = Math.max(0, runningJobs) + Math.max(0, activeSidechats) + Math.max(0, runningSubagents);
   const isActive = activeCount > 0;
   const ariaLabel = isActive ? t("apt.island.activeAria", { count: activeCount }) : t("apt.island.idleAria");
 
@@ -109,6 +111,8 @@ export interface SessionActivityPanelProps {
   onCreateSidechat?: () => void;
   onCloseSidechat: (sidechatId: string) => Promise<{ ok: boolean } | void>;
   onClose: () => void;
+  /** Optional count of running subagents to reflect in the panel header badge. */
+  runningSubagentsCount?: number;
   /** Extensible slot ready for Phase 4 Subagents & Agent Team task sections. */
   extraSections?: React.ReactNode;
 }
@@ -151,6 +155,7 @@ export function SessionActivityPanel({
   onCreateSidechat,
   onCloseSidechat,
   onClose,
+  runningSubagentsCount = 0,
   extraSections,
 }: SessionActivityPanelProps) {
   const { t } = useT();
@@ -338,7 +343,9 @@ export function SessionActivityPanel({
   };
 
   const activeCount =
-    jobs.filter((j) => j.status === "running").length + sidechats.filter((s) => s.running).length;
+    jobs.filter((j) => j.status === "running").length +
+    sidechats.filter((s) => s.running).length +
+    Math.max(0, runningSubagentsCount);
   const isEmpty = jobs.length === 0 && sidechats.length === 0 && !extraSections;
 
   return (

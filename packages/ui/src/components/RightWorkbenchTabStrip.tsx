@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Bot,
   CheckSquare,
   ClipboardList,
   Eye,
@@ -51,6 +52,8 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
       return <ClipboardList size={13} />;
     case "sidechat":
       return <MessagesSquare size={13} />;
+    case "subagent":
+      return <Bot size={13} />;
     case "preview": {
       if (isMindMapFileName(tab.entry.name)) {
         return <GitBranch size={13} />;
@@ -166,7 +169,10 @@ export function RightWorkbenchTabStrip({
                   }
                 }}
                 title={
-                  tab.kind === "agent" || tab.kind === "plan_preview" || tab.kind === "sidechat"
+                  tab.kind === "agent" ||
+                  tab.kind === "plan_preview" ||
+                  tab.kind === "sidechat" ||
+                  tab.kind === "subagent"
                     ? tab.title
                     : tab.kind === "browser"
                       ? tab.currentUrl || t("dr.builtinBrowser")

@@ -18,6 +18,7 @@ import {
   Sparkles,
   SquareSlash,
   Terminal,
+  Users,
   X,
 } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
@@ -122,6 +123,7 @@ export function ComposerContextBar({
   }
 
   function handleToggleReference(opt: MentionOption) {
+    if (opt.kind === "session_ref") return;
     const exists = isReferenceSelected(opt);
     if (exists) {
       onChangeAttachments(attachments.filter((a) => attachmentDedupKey(a) !== attachmentDedupKey(opt)));
@@ -400,6 +402,7 @@ export function ComposerAutocompletePopover({
       { kind: "loom_note", label: t("cm.menu.loomNotes") },
       { kind: "rule", label: t("cm.common.rule") },
       { kind: "plugin", label: t("cm.menu.pluginsMcp") },
+      { kind: "session_ref", label: t("ac.sessionRef.sectionLabel") },
       { kind: "conversation", label: t("cm.common.chatHistory") },
       { kind: "file", label: t("cm.menu.workspace") },
     ];
@@ -437,7 +440,7 @@ export function ComposerAutocompletePopover({
     if (opt.kind === "loom_note") return <LoomGraphIcon size={14} />;
     if (opt.kind === "rule") return <ScrollText size={14} />;
     if (opt.kind === "plugin") return <Plug size={14} />;
-    if (opt.kind === "conversation") return <MessageSquare size={14} />;
+    if (opt.kind === "session_ref" || opt.kind === "conversation") return <MessageSquare size={14} />;
     if (opt.isDirectory) return <Folder size={14} />;
     if (isMindMapFileName(opt.name)) return <GitBranch size={14} />;
     if (isChartFileName(opt.name)) return <BarChart3 size={14} />;
@@ -539,6 +542,8 @@ export interface ComposerAddMenuProps {
   onTriggerShortcut: (prefix: "@" | "/") => void;
   planMode?: boolean;
   onTogglePlanMode?: () => void;
+  teamMode?: boolean;
+  onToggleTeamMode?: () => void;
 }
 
 export function ComposerAddMenu({
@@ -552,6 +557,8 @@ export function ComposerAddMenu({
   onTriggerShortcut,
   planMode = false,
   onTogglePlanMode,
+  teamMode = false,
+  onToggleTeamMode,
 }: ComposerAddMenuProps) {
   const { t } = useT();
   const addRef = useRef<HTMLDivElement>(null);
@@ -641,6 +648,21 @@ export function ComposerAddMenu({
               <Compass size={15} />
               <span>{t("aw.plan.modeToggleMenu")}</span>
               {planMode && <Check size={14} aria-hidden="true" />}
+            </button>
+          )}
+          {onToggleTeamMode && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={teamMode}
+              onClick={() => {
+                onOpenChange(false);
+                onToggleTeamMode();
+              }}
+            >
+              <Users size={15} />
+              <span>{t("ac.team.toggleMenu")}</span>
+              {teamMode && <Check size={14} aria-hidden="true" />}
             </button>
           )}
         </div>

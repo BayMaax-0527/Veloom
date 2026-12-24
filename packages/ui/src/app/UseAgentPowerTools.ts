@@ -21,8 +21,10 @@ export interface AgentPowerToolsHeaderState {
   toggleActivityPanel: () => void;
   runningJobsCount: number;
   activeSidechatsCount: number;
+  runningSubagentsCount: number;
   totalJobsCount: number;
   totalSidechatsCount: number;
+  totalSubagentsCount: number;
 }
 
 const NOOP = () => {};
@@ -36,8 +38,10 @@ const DEFAULT_HEADER_STATE: AgentPowerToolsHeaderState = {
   toggleActivityPanel: NOOP,
   runningJobsCount: 0,
   activeSidechatsCount: 0,
+  runningSubagentsCount: 0,
   totalJobsCount: 0,
   totalSidechatsCount: 0,
+  totalSubagentsCount: 0,
 };
 
 // Shared reactive bridge so AppTitlebar can coordinate with AppChatMainStage without modifying App.tsx
@@ -251,7 +255,15 @@ export interface AgentPowerToolsController {
   refreshTrajectory: () => Promise<void>;
 }
 
-export function useAgentPowerTools(activeSessionId: string | null): AgentPowerToolsController {
+export interface AgentPowerToolsExternalCounts {
+  runningSubagentsCount?: number;
+  totalSubagentsCount?: number;
+}
+
+export function useAgentPowerTools(
+  activeSessionId: string | null,
+  externalCounts?: AgentPowerToolsExternalCounts
+): AgentPowerToolsController {
   const client = useOptionalVeloomClient();
   const agent = client?.agent;
 
@@ -565,6 +577,9 @@ export function useAgentPowerTools(activeSessionId: string | null): AgentPowerTo
     };
   }, []);
 
+  const runningSubagentsCount = Math.max(0, externalCounts?.runningSubagentsCount ?? 0);
+  const totalSubagentsCount = Math.max(0, externalCounts?.totalSubagentsCount ?? 0);
+
   useEffect(() => {
     publishSharedHeaderState({
       activeSessionId,
@@ -575,8 +590,10 @@ export function useAgentPowerTools(activeSessionId: string | null): AgentPowerTo
       toggleActivityPanel,
       runningJobsCount,
       activeSidechatsCount,
+      runningSubagentsCount,
       totalJobsCount: jobs.length,
       totalSidechatsCount: sidechats.length,
+      totalSubagentsCount,
     });
   }, [
     activeSessionId,
@@ -587,8 +604,10 @@ export function useAgentPowerTools(activeSessionId: string | null): AgentPowerTo
     toggleActivityPanel,
     runningJobsCount,
     activeSidechatsCount,
+    runningSubagentsCount,
     jobs.length,
     sidechats.length,
+    totalSubagentsCount,
   ]);
 
   return useMemo<AgentPowerToolsController>(

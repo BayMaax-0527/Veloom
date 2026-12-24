@@ -21,6 +21,7 @@ import { EN_SCHEDULES } from "./en/Schedules.js";
 import { EN_DESKTOP_RUNTIME } from "./en/DesktopRuntime.js";
 import { EN_AGENT_WORKFLOW } from "./en/AgentWorkflow.js";
 import { EN_AGENT_POWER_TOOLS } from "./en/AgentPowerTools.js";
+import { EN_AGENT_COLLAB } from "./en/AgentCollab.js";
 
 type ExtractPlaceholders<S extends string> = S extends `${string}{${infer Param}}${infer Rest}`
   ? Param | ExtractPlaceholders<Rest>
@@ -60,6 +61,7 @@ export const EN_US_MESSAGES = {
   ...EN_DESKTOP_RUNTIME,
   ...EN_AGENT_WORKFLOW,
   ...EN_AGENT_POWER_TOOLS,
+  ...EN_AGENT_COLLAB,
 } as const;
 
 type VerifyNoExtraEnUsKeys =

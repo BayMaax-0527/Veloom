@@ -17,6 +17,7 @@ import type {
   PromptAttachment,
   ProviderMentionContext,
   SessionRecord,
+  SessionReferenceCandidate,
   SkillInfo,
 } from "../../../shared/src/Types.js";
 
@@ -37,7 +38,7 @@ export function hasChatPayload(
 export interface MentionOption {
   library?: PromptAttachment["library"];
   id: string;
-  kind: "file" | "loom_note" | "rule" | "conversation" | "plugin";
+  kind: "file" | "loom_note" | "rule" | "conversation" | "plugin" | "session_ref";
   name: string;
   subtitle: string;
   path?: string;
@@ -53,8 +54,40 @@ export interface MentionCandidateGroups {
   loom: MentionOption[];
   rules: MentionOption[];
   plugins: MentionOption[];
+  sessionRefs?: MentionOption[];
   conversations: MentionOption[];
   files: MentionOption[];
+}
+
+export function sanitizeSessionReferenceTitle(rawTitle: string, fallbackId: string): string {
+  const cleaned = rawTitle
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[[\]()]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.slice(0, 64) || fallbackId;
+}
+
+export function formatSessionReferenceToken(title: string, sessionId: string): string {
+  const safeTitle = sanitizeSessionReferenceTitle(title, sessionId);
+  return `@[${safeTitle}](veloom-session:${sessionId})`;
+}
+
+export function buildSessionReferenceCandidates(
+  candidates: readonly SessionReferenceCandidate[],
+  translateFn: typeof t = t
+): MentionOption[] {
+  return candidates.map((item) => {
+    const countLabel = translateFn("ac.sessionRef.messagesCount", { count: item.messageCount });
+    return {
+      id: `session_ref:${item.sessionId}`,
+      kind: "session_ref" as const,
+      name: item.title || translateFn("cc.composer.unnamedChat"),
+      subtitle: item.projectName ? `${item.projectName} · ${countLabel}` : countLabel,
+      sessionId: item.sessionId,
+      sourceLabel: item.projectName || undefined,
+    };
+  });
 }
 
 export interface SlashOption {
@@ -341,13 +374,32 @@ export function buildMentionOptions(rawQuery: string, groups: MentionCandidateGr
     if (key) seenRulePaths.add(key);
   }
 
+  const sessionRefLimit = isSearching ? 8 : 5;
+  const sessionRefOut: MentionOption[] = [];
+  const referencedSessionIds = new Set<string>();
+  for (const item of groups.sessionRefs ?? []) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    if (item.sessionId) referencedSessionIds.add(item.sessionId);
+    sessionRefOut.push(item);
+    if (sessionRefOut.length >= sessionRefLimit) break;
+  }
+
+  const dedupedConversations =
+    referencedSessionIds.size > 0
+      ? groups.conversations.filter((c) => !c.sessionId || !referencedSessionIds.has(c.sessionId))
+      : groups.conversations;
+
   const loomOut = pickFrom(groups.loom, isSearching ? 10 : 5);
   const ruleOut = pickFrom(groups.rules, isSearching ? 10 : 5);
   const pluginOut = pickFrom(groups.plugins, isSearching ? 12 : 6);
-  const convOut = pickFrom(groups.conversations, isSearching ? 8 : 4);
+  const convOut = pickFrom(dedupedConversations, isSearching ? 8 : 4);
   const fileOut = pickFrom(groups.files, isSearching ? 18 : 10, seenRulePaths);
 
-  return [...loomOut, ...ruleOut, ...pluginOut, ...convOut, ...fileOut].slice(0, isSearching ? 44 : 30);
+  return [...loomOut, ...ruleOut, ...pluginOut, ...sessionRefOut, ...convOut, ...fileOut].slice(
+    0,
+    isSearching ? 44 : 30
+  );
 }
 
 export function buildSlashOptions(
@@ -415,6 +467,18 @@ export function buildSlashOptions(
       name: "side",
       displayName: "side",
       description: t("apt.sidechat.slashDesc"),
+      category: "command",
+      source: "acp",
+      sourceLabel: t("cc.composer.builtinBadge"),
+    });
+  }
+
+  if (!dedup.has("goal")) {
+    dedup.set("goal", {
+      name: "goal",
+      displayName: "goal",
+      description: t("ac.goal.slashDesc"),
+      hint: t("ac.goal.slashHint"),
       category: "command",
       source: "acp",
       sourceLabel: t("cc.composer.builtinBadge"),
@@ -514,7 +578,9 @@ export function resolveDirectTemplateEnter(
   return { kind: "expand", template: matched, trailing: parsed.trailing };
 }
 
-export function attachmentDedupKey(att: PromptAttachment): string {
+export function attachmentDedupKey(
+  att: Pick<PromptAttachment, "id" | "path" | "sessionId" | "pluginId"> & { kind: string }
+): string {
   if (att.kind === "conversation" && att.sessionId) return `conversation:${att.sessionId}`;
   if (att.kind === "plugin" && att.pluginId) return `plugin:${att.pluginId}`;
   if (att.path) return `${att.kind}:${att.path}`;

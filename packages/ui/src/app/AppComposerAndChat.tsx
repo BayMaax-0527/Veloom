@@ -16,9 +16,11 @@ import {
   resolveComposerTakeoverKind,
 } from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
+import { GoalBar } from "../components/GoalBar.js";
 import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
+import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
 import { normalizeSettingsTarget } from "../components/SettingsSectionMeta.js";
 import { TaskMenuContext } from "../components/TaskAccessMenu.js";
 import { TrajectoryView } from "../components/TrajectoryView.js";
@@ -57,6 +59,7 @@ function AppChatComposerSeat({
     actions,
     chatMemory,
     agentWorkflow,
+    agentCollab,
     providers,
     activeProject,
     activeProjectId,
@@ -88,6 +91,19 @@ function AppChatComposerSeat({
   const pendingQuestion = workflow?.pendingQuestion ?? null;
   const pendingPlanReview = workflow?.pendingPlanReview ?? null;
   const planMode = Boolean(workflow?.planMode);
+  const teamMode = Boolean(agentCollab.teamBoard.enabled);
+
+  const handleToggleTeamMode = useCallback(() => {
+    if (!activeSessionId) return;
+    const nextEnabled = !teamMode;
+    void agentCollab.setTeamMode(activeSessionId, nextEnabled).then((res) => {
+      if (!res.ok) {
+        pushFloatingToast(res.error || tr("ac.team.toggleFailedToast"), { tone: "error" });
+        return;
+      }
+      pushFloatingToast(tr(nextEnabled ? "ac.team.enabledToast" : "ac.team.disabledToast"));
+    });
+  }, [activeSessionId, agentCollab, teamMode, tr]);
 
   const preferredBusyBehavior: "steer" | "queue" =
     prefs.preferences.agentRuntime?.busyEnterBehavior === "queue" ? "queue" : "steer";
@@ -199,9 +215,21 @@ function AppChatComposerSeat({
         pendingPlanReview,
       });
 
+  const goalSlot =
+    !inline && activeSessionId && agentCollab.goal ? (
+      <GoalBar
+        goal={agentCollab.goal}
+        onUpdate={agentCollab.updateGoal}
+        onPause={agentCollab.pauseGoal}
+        onResume={agentCollab.resumeGoal}
+        onClear={agentCollab.clearGoal}
+      />
+    ) : undefined;
+
   const dockSlot =
     !inline && activeSessionId ? (
       <ComposerDockStrip
+        goalSlot={goalSlot}
         todos={workflow?.todos ?? []}
         queue={agentWorkflow.queue}
         onRemoveQueued={(itemId) => void agentWorkflow.removeQueued(activeSessionId, itemId)}
@@ -357,6 +385,8 @@ function AppChatComposerSeat({
               ? () => void agentWorkflow.setPlanMode(activeSessionId, false)
               : undefined
           }
+          teamMode={!inline && teamMode}
+          onToggleTeamMode={!inline && activeSessionId ? handleToggleTeamMode : undefined}
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}
@@ -588,7 +618,8 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
 
 export function AppChatMainStage({ app }: { app: AppState }) {
   useT();
-  const { messages, isStreaming, loom, ext, nav, activeSessionId, agentPowerTools, scroll } = app;
+  const { messages, isStreaming, loom, ext, nav, activeSessionId, agentPowerTools, agentCollab, scroll } =
+    app;
   const openAuthTarget = (target: { kind: "plugins"; pluginKey: string } | { kind: "loom_connectors" }) => {
     if (target.kind === "plugins") {
       nav.openPluginView({ kind: "detail", itemKey: target.pluginKey });
@@ -600,11 +631,17 @@ export function AppChatMainStage({ app }: { app: AppState }) {
     }
   };
 
+  const hasCollabActivity =
+    agentCollab.subagents.length > 0 ||
+    agentCollab.teamBoard.enabled ||
+    agentCollab.teamBoard.tasks.length > 0;
+
   const dockedActivityPanel = (
     <SessionActivityPanel
       open={agentPowerTools.activityPanelOpen}
       jobs={agentPowerTools.jobs}
       sidechats={agentPowerTools.sidechats}
+      runningSubagentsCount={agentCollab.runningSubagentsCount}
       onGetJobOutput={agentPowerTools.getJobOutput}
       onKillJob={agentPowerTools.killJob}
       onOpenSidechat={(sidechatId) => {
@@ -614,6 +651,19 @@ export function AppChatMainStage({ app }: { app: AppState }) {
       onCreateSidechat={activeSessionId ? () => void app.handleStartSidechat() : undefined}
       onCloseSidechat={agentPowerTools.closeSidechat}
       onClose={() => agentPowerTools.setActivityPanelOpen(false)}
+      extraSections={
+        hasCollabActivity ? (
+          <SubagentActivitySection
+            subagents={agentCollab.subagents}
+            teamBoard={agentCollab.teamBoard}
+            onOpenSubagent={(subagentId) => {
+              const match = agentCollab.subagents.find((s) => s.id === subagentId);
+              app.handleOpenSubagentTab(subagentId, match?.name);
+            }}
+            onInterruptSubagent={agentCollab.interruptSubagent}
+          />
+        ) : undefined
+      }
     />
   );
 

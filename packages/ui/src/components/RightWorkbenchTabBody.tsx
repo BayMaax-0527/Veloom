@@ -22,7 +22,12 @@ import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import { SidechatTab } from "./SidechatTab.js";
-import { buildFileEntryFromPath, type RightTabItem } from "./RightWorkbenchTypes.js";
+import { SubagentTab } from "./SubagentTab.js";
+import {
+  buildFileEntryFromPath,
+  type RightTabItem,
+  type RightWorkbenchSubagentCollabProps,
+} from "./RightWorkbenchTypes.js";
 import { LoomiMattersPanel } from "./LoomiMattersPanel.js";
 import { WorkspaceFileTree } from "./WorkspaceFileTree.js";
 
@@ -93,6 +98,7 @@ interface RightWorkbenchTabBodyProps {
   onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
   onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertSidechatReply?: (text: string) => void;
+  subagentCollab?: RightWorkbenchSubagentCollabProps;
   onCloseTab?: (tabId: string) => void;
   onRegisterActiveTabSendAction: (fn: (() => Promise<boolean> | boolean) | null) => void;
 }
@@ -148,6 +154,7 @@ export function RightWorkbenchTabBody({
   onStopSidechat,
   onCloseSidechat,
   onInsertSidechatReply,
+  subagentCollab,
   onCloseTab,
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
@@ -356,6 +363,28 @@ export function RightWorkbenchTabBody({
               onStop={onStopSidechat ?? (async () => ({ ok: false, stopped: false }))}
               onCloseThread={onCloseSidechat}
               onInsertToComposer={onInsertSidechatReply ?? (() => {})}
+              onCloseTab={() => onCloseTab?.(tab.id)}
+              onOpenLocalFile={(filePath, line) => {
+                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                }
+              }}
+              onOpenWebUrl={(url) => onOpenBrowser(url)}
+            />
+          );
+        }
+
+        if (tab.kind === "subagent") {
+          const subagent = subagentCollab?.subagents?.find((item) => item.id === tab.subagentId) ?? null;
+          return (
+            <SubagentTab
+              key={tab.id}
+              subagent={subagent}
+              parentSessionTitle={subagentCollab?.parentSessionTitle}
+              active={isTabActive}
+              projectRoot={projectRoot}
+              onInterrupt={subagentCollab?.onInterruptSubagent ?? (async () => ({ ok: false }))}
+              onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
               onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {

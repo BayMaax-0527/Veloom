@@ -4,6 +4,7 @@ import type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
   SidechatTabRequest,
+  SubagentTabRequest,
   WorkbenchTabs,
 } from "../components/RightWorkbenchPane.js";
 import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
@@ -27,6 +28,7 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
   const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
+  const [requestedSubagent, setRequestedSubagent] = useState<SubagentTabRequest | null>(null);
   const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
 
   const saveRightTabs = useCallback(
@@ -61,6 +63,8 @@ export function useRightPaneState(activeProjectId: string | null) {
     setRequestedPlanReview,
     requestedSidechat,
     setRequestedSidechat,
+    requestedSubagent,
+    setRequestedSubagent,
     rightTabsByProject,
     saveRightTabs,
   };
@@ -77,6 +81,7 @@ export function useRightPaneHandlers(opts: {
   setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
   setRequestedPlanReview: React.Dispatch<React.SetStateAction<PlanPreviewRequest | null>>;
   setRequestedSidechat: React.Dispatch<React.SetStateAction<SidechatTabRequest | null>>;
+  setRequestedSubagent: React.Dispatch<React.SetStateAction<SubagentTabRequest | null>>;
 }) {
   const {
     activeProject,
@@ -89,6 +94,7 @@ export function useRightPaneHandlers(opts: {
     setRequestedArtifact,
     setRequestedPlanReview,
     setRequestedSidechat,
+    setRequestedSubagent,
   } = opts;
 
   const handleOpenLocalFile = useCallback(
@@ -164,6 +170,18 @@ export function useRightPaneHandlers(opts: {
     [setShowRightPane, setRequestedSidechat]
   );
 
+  const handleOpenSubagentTab = useCallback(
+    (subagentId: string, title?: string) => {
+      setShowRightPane(true);
+      setRequestedSubagent({
+        subagentId,
+        title,
+        seq: Date.now(),
+      });
+    },
+    [setShowRightPane, setRequestedSubagent]
+  );
+
   return {
     handleOpenLocalFile,
     handleOpenWebUrl,
@@ -171,5 +189,6 @@ export function useRightPaneHandlers(opts: {
     handleOpenArtifactInSpace,
     handlePreviewPlanReview,
     handleOpenSidechatTab,
+    handleOpenSubagentTab,
   };
 }

@@ -28,6 +28,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     setRequestedPlanReview,
     requestedSidechat,
     setRequestedSidechat,
+    requestedSubagent,
+    setRequestedSubagent,
     setShowRightPane,
     thisProjectDrafts,
     refreshDrafts,
@@ -37,7 +39,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
   } = app;
 
   const agentPage = app.navTab === "loom" || app.navTab === "todo";
-  const { agent, agentWorkflow, agentPowerTools } = app;
+  const { agent, agentWorkflow, agentPowerTools, agentCollab } = app;
   const loomiName = getLoomiDisplayName(app.prefs.preferences.loomiAppearance);
   const pendingPlanReview = agentWorkflow.workflow?.pendingPlanReview ?? null;
   const activePlanReview = pendingPlanReview
@@ -140,6 +142,14 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         requestAnimationFrame(() => {
           document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus();
         });
+      }}
+      subagentCollab={{
+        requestedSubagent,
+        onConsumeRequestedSubagent: () => setRequestedSubagent(null),
+        subagents: agentCollab.subagents,
+        parentSessionTitle: app.activeSession?.title,
+        onInterruptSubagent: agentCollab.interruptSubagent,
+        onSendSubagentMessage: agentCollab.sendSubagentMessage,
       }}
       fileChangedSignal={stream.fileChangedSignal}
       fullscreen={nav.rightbarFullscreen}

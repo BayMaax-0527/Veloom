@@ -39,14 +39,18 @@ import {
   createGuideTab,
   type PlanPreviewRequest,
   type RightTabItem,
+  type RightWorkbenchSubagentCollabProps,
   type SidechatTabRequest,
+  upsertSubagentTab,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 
 export type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
+  RightWorkbenchSubagentCollabProps,
   SidechatTabRequest,
+  SubagentTabRequest,
   WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 
@@ -86,6 +90,7 @@ interface RightWorkbenchPaneProps {
   onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
   onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertSidechatReply?: (text: string) => void;
+  subagentCollab?: RightWorkbenchSubagentCollabProps;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -143,6 +148,7 @@ export function RightWorkbenchPane({
   onStopSidechat,
   onCloseSidechat,
   onInsertSidechatReply,
+  subagentCollab,
   fileChangedSignal,
   fullscreen,
   onToggleFullscreen,
@@ -509,6 +515,15 @@ export function RightWorkbenchPane({
     onConsumeRequestedSidechat?.();
   }, [requestedSidechat, onConsumeRequestedSidechat]);
 
+  // Open native Subagent tab inside Right Workbench
+  useEffect(() => {
+    const req = subagentCollab?.requestedSubagent;
+    if (!req) return;
+    setTabs((prev) => upsertSubagentTab(prev, req).tabs);
+    setActiveTabId(`subagent:${req.subagentId}`);
+    subagentCollab?.onConsumeRequestedSubagent?.();
+  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent]);
+
   const lastActivePlanReviewRef = useRef<string | null>(null);
   useEffect(() => {
     const prevId = lastActivePlanReviewRef.current;
@@ -716,6 +731,10 @@ export function RightWorkbenchPane({
       const live = sidechats?.find((s) => s.id === tab.sidechatId);
       return live ? { ...tab, title: live.title.slice(0, 36) } : tab;
     }
+    if (tab.kind === "subagent") {
+      const live = subagentCollab?.subagents?.find((s) => s.id === tab.subagentId);
+      return live ? { ...tab, title: live.name.slice(0, 36) } : tab;
+    }
     if (tab.kind === "loom2_action")
       return {
         ...tab,
@@ -869,6 +888,7 @@ export function RightWorkbenchPane({
             onStopSidechat={onStopSidechat}
             onCloseSidechat={onCloseSidechat}
             onInsertSidechatReply={onInsertSidechatReply}
+            subagentCollab={subagentCollab}
             onCloseTab={(tabId) => void closeTab(tabId)}
             onRegisterActiveTabSendAction={registerActiveTabSendAction}
           />

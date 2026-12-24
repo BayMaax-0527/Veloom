@@ -55,9 +55,11 @@ export function SettingsChatAgentSection({
   const agentRuntime = preferences.agentRuntime ?? {
     busyEnterBehavior: "steer" as const,
     maxParallelToolCalls: 6,
+    subagentMaxConcurrent: 4,
   };
   const busyEnterBehavior = agentRuntime.busyEnterBehavior === "queue" ? "queue" : "steer";
   const maxParallelToolCalls = agentRuntime.maxParallelToolCalls ?? 6;
+  const subagentMaxConcurrent = agentRuntime.subagentMaxConcurrent ?? 4;
 
   const visibleProviders = providers.filter((p) => !p.hidden);
   const readyProviders = visibleProviders.filter((p) => p.ready);
@@ -424,6 +426,31 @@ export function SettingsChatAgentSection({
                   onClick={() => void onUpdatePreferences({ agentRuntime: { maxParallelToolCalls: count } })}
                 >
                   <span>{t("aw.settings.parallelCount", { count })}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="vl-settings-row">
+            <div>
+              <div className="vl-setting-label">{t("ac.settings.subagentMaxConcurrentLabel")}</div>
+              <p>{t("ac.settings.subagentMaxConcurrentDesc")}</p>
+            </div>
+            <div
+              className="vl-segmented"
+              role="tablist"
+              aria-label={t("ac.settings.subagentMaxConcurrentLabel")}
+            >
+              {([2, 4, 6, 8] as const).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  role="tab"
+                  aria-selected={subagentMaxConcurrent === count}
+                  className="vl-segmented-tab"
+                  onClick={() => void onUpdatePreferences({ agentRuntime: { subagentMaxConcurrent: count } })}
+                >
+                  <span>{t("ac.settings.subagentConcurrentCount", { count })}</span>
                 </button>
               ))}
             </div>

@@ -1,0 +1,212 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .barPanel {
+    border-radius: var(--vl-radius-lg);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    overflow: hidden;
+    transition:
+      border-color var(--vl-duration-fast) var(--vl-ease),
+      background-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .barPanel:hover {
+    border-color: var(--vl-border);
+  }
+
+  .barPanelDisarmed {
+    border-color: var(--vl-warn-border);
+    background: color-mix(in srgb, var(--vl-warn-soft) 55%, var(--vl-card-fill));
+  }
+
+  .barRow {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    min-height: 36px;
+    padding: var(--vl-space-1) var(--vl-space-2) var(--vl-space-1) var(--vl-space-3);
+    min-width: 0;
+  }
+
+  .leadGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex-shrink: 0;
+  }
+
+  .statusDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--vl-muted);
+  }
+
+  .dotActive {
+    background: var(--vl-accent);
+    animation: acGoalPulse 1.6s ease-in-out infinite;
+  }
+
+  .dotDisarmed {
+    background: var(--vl-warn);
+  }
+
+  .dotPaused {
+    background: var(--vl-muted);
+  }
+
+  .dotBlocked {
+    background: var(--vl-danger);
+  }
+
+  .dotComplete {
+    background: var(--vl-success);
+  }
+
+  @keyframes acGoalPulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.35;
+      transform: scale(0.8);
+    }
+  }
+
+  .leadIcon {
+    color: var(--vl-accent);
+    flex-shrink: 0;
+  }
+
+  .roundBadge {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .objectiveBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-1-5);
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink);
+    font-family: var(--sans);
+    font-size: var(--vl-text-xs);
+    font-weight: var(--vl-weight-medium);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .objectiveBtn:hover {
+    background: var(--vl-hover);
+  }
+
+  .objectiveBtn:active {
+    background: var(--vl-selected);
+  }
+
+  .objectiveBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -1px;
+  }
+
+  .objectiveText {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .editHintIcon {
+    color: var(--vl-muted);
+    opacity: 0;
+    flex-shrink: 0;
+    transition: opacity var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .objectiveBtn:hover .editHintIcon,
+  .objectiveBtn:focus-visible .editHintIcon {
+    opacity: 1;
+  }
+
+  .editGroup {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .editInput {
+    flex: 1;
+    min-width: 0;
+    height: var(--vl-control-sm);
+    padding: 0 var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border);
+    background: var(--vl-input-major);
+    color: var(--vl-ink);
+    font-family: var(--sans);
+    font-size: var(--vl-text-xs);
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .editInput:hover {
+    border-color: var(--vl-border-strong);
+  }
+
+  .editInput:active {
+    border-color: var(--vl-focus-ring);
+  }
+
+  .editInput:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: -1px;
+    border-color: var(--vl-focus-ring);
+  }
+
+  .actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    flex-shrink: 0;
+  }
+
+  .clearBtn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+  }
+
+  .errorLine {
+    padding: var(--vl-space-1) var(--vl-space-3) var(--vl-space-1-5);
+    border-top: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+    color: var(--vl-danger-ink);
+    font-size: var(--vl-text-2xs);
+    line-height: var(--vl-leading-snug);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .barPanel,
+    .dotActive,
+    .objectiveBtn,
+    .editHintIcon,
+    .editInput {
+      animation: none;
+      transition: none;
+    }
+  }
+}

@@ -1,0 +1,299 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+  }
+
+  .sectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-semibold);
+    color: var(--vl-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .sectionTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    min-width: 0;
+  }
+
+  .sectionCount {
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+  }
+
+  /* ── Subagent Card ── */
+  .subagentCard {
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .subagentCard:hover {
+    background: var(--vl-card-fill-hover);
+    border-color: var(--vl-border-strong);
+  }
+
+  .subagentRow {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-1-5) var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .subagentOpenBtn {
+    display: flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    flex: 1;
+    min-width: 0;
+    padding: var(--vl-space-1);
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-ink);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      color var(--vl-duration-fast) var(--vl-ease),
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      transform var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .subagentOpenBtn:hover {
+    color: var(--vl-accent);
+  }
+
+  .subagentOpenBtn:active {
+    transform: translateY(1px);
+  }
+
+  .subagentOpenBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  .statusDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--vl-muted);
+  }
+
+  .statusDotRunning {
+    background: var(--vl-accent);
+    animation: acSubagentPulse 1.5s ease-in-out infinite;
+  }
+
+  .statusDotCompleted {
+    background: var(--vl-success);
+  }
+
+  .statusDotFailed {
+    background: var(--vl-danger);
+  }
+
+  .statusDotInterrupted {
+    background: var(--vl-warn);
+  }
+
+  .statusDotIdle {
+    background: var(--vl-muted);
+  }
+
+  @keyframes acSubagentPulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.4;
+      transform: scale(0.8);
+    }
+  }
+
+  .subagentCopy {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-0-5);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .subagentTitleLine {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--vl-space-1-5);
+    min-width: 0;
+  }
+
+  .subagentName {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagentRole {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagentDepth {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-caption);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .subagentPreview {
+    font-size: var(--vl-text-2xs);
+    color: var(--vl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .subagentActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    flex-shrink: 0;
+  }
+
+  .inlineConfirm {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: var(--vl-space-0-5) var(--vl-space-1);
+    border-radius: var(--vl-radius-pill);
+    border: var(--vl-border-width) solid var(--vl-danger-border);
+    background: var(--vl-danger-soft);
+  }
+
+  .errorText {
+    padding: 0 var(--vl-space-3) var(--vl-space-2);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-danger-ink);
+  }
+
+  /* ── Agent Team DAG Task Board ── */
+  .teamEmptyHint {
+    margin: 0;
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) dashed var(--vl-border-l2);
+    background: var(--vl-subtle);
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: var(--vl-leading-snug);
+  }
+
+  .taskCard {
+    border-radius: var(--vl-radius-md);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-card-fill);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-1-5);
+    transition: border-color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .taskCard:hover {
+    border-color: var(--vl-border-strong);
+  }
+
+  .taskHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vl-space-2);
+    min-width: 0;
+  }
+
+  .taskTitle {
+    font-size: var(--vl-text-sm);
+    font-weight: var(--vl-weight-medium);
+    color: var(--vl-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .taskDesc {
+    margin: 0;
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    line-height: var(--vl-leading-snug);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .taskMetaRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--vl-space-1-5);
+  }
+
+  .scopeChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: var(--vl-space-0-5) var(--vl-space-1-5);
+    border-radius: var(--vl-radius-xs);
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-subtle);
+    color: var(--vl-ink-2);
+    font-family: var(--mono);
+    font-size: var(--vl-text-2xs);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .subagentCard,
+    .subagentOpenBtn,
+    .statusDotRunning,
+    .taskCard {
+      animation: none;
+      transition: none;
+    }
+  }
+}

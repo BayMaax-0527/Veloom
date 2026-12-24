@@ -15,8 +15,10 @@ import type {
   ProviderInfo,
   ProviderMentionContext,
   SessionRecord,
+  SessionReferenceCandidate,
   SkillInfo,
 } from "../../../shared/src/Types.js";
+import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 import {
   ChatDropOverlay,
   ComposerAttachmentRail,
@@ -37,6 +39,7 @@ import {
   buildFileMentionCandidates,
   buildLoomMentionCandidates,
   buildProviderMentionCandidates,
+  buildSessionReferenceCandidates,
   computeNextQuickBarExpanded,
   getVisionIncompatibleNotice,
   hasChatPayload,
@@ -107,6 +110,8 @@ interface ComposerProps {
   planMode?: boolean;
   onTogglePlanMode?: () => void;
   onExitPlanMode?: () => void;
+  teamMode?: boolean;
+  onToggleTeamMode?: () => void;
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
@@ -171,12 +176,15 @@ export function Composer({
   planMode = false,
   onTogglePlanMode,
   onExitPlanMode,
+  teamMode = false,
+  onToggleTeamMode,
   minimizedQuestion = false,
   onReopenQuestion,
   busySubmitMode,
   onBusySubmitModeChange,
 }: ComposerProps) {
   const { t } = useT();
+  const client = useOptionalVeloomClient();
   const floatingToast = useFloatingToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -245,6 +253,8 @@ export function Composer({
   }, [value, isQuickBar, quickBarExpanded]);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
+  const [sessionRefCandidates, setSessionRefCandidates] = useState<SessionReferenceCandidate[]>([]);
+  const sessionRefSeqRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
@@ -319,15 +329,28 @@ export function Composer({
     [scopedMentionContext, sessions, activeSessionId, t]
   );
 
+  const allSessionRefCandidates = useMemo(
+    () => buildSessionReferenceCandidates(sessionRefCandidates, t),
+    [sessionRefCandidates, t]
+  );
+
   const mentionCandidates = useMemo(
     () => ({
       loom: allLoomCandidates,
       rules: allRuleCandidates,
       plugins: allPluginCandidates,
+      sessionRefs: allSessionRefCandidates,
       conversations: allConversationCandidates,
       files: allFileCandidates,
     }),
-    [allLoomCandidates, allRuleCandidates, allPluginCandidates, allConversationCandidates, allFileCandidates]
+    [
+      allLoomCandidates,
+      allRuleCandidates,
+      allPluginCandidates,
+      allSessionRefCandidates,
+      allConversationCandidates,
+      allFileCandidates,
+    ]
   );
 
   const hasPayload = hasChatPayload(value, attachments, contextSources);
@@ -369,6 +392,36 @@ export function Composer({
       current = false;
     };
   }, [Boolean(autocomplete.atTrigger), refMenuOpen, projectRoot]);
+
+  const atQuery = autocomplete.atTrigger?.query;
+  const atTriggerOpen = autocomplete.atTrigger !== null;
+  useEffect(() => {
+    const seq = ++sessionRefSeqRef.current;
+    if (!atTriggerOpen) {
+      setSessionRefCandidates([]);
+      return;
+    }
+    const listFn = client?.agent?.listSessionCandidates;
+    if (typeof listFn !== "function") {
+      setSessionRefCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    void listFn(atQuery ?? "", activeSessionId ?? undefined)
+      .then((list) => {
+        if (!cancelled && sessionRefSeqRef.current === seq) {
+          setSessionRefCandidates(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && sessionRefSeqRef.current === seq) {
+          setSessionRefCandidates([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [atTriggerOpen, atQuery, activeSessionId, client]);
 
   const showToast = useCallback(
     (text: string) => {
@@ -579,6 +632,8 @@ export function Composer({
     planMode,
     onTogglePlanMode,
     onExitPlanMode,
+    teamMode,
+    onToggleTeamMode,
     minimizedQuestion,
     onReopenQuestion,
     busySubmitMode,

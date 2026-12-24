@@ -31,6 +31,7 @@ import { useChatActions } from "./UseChatActions.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
+import { useAgentCollab } from "./UseAgentCollab.js";
 import { useAgentPowerTools } from "./UseAgentPowerTools.js";
 import { useAgentWorkflow } from "./UseAgentWorkflow.js";
 import { useComputerUseMonitor } from "./UseComputerUseMonitor.js";
@@ -226,7 +227,11 @@ export function useAppState() {
   const agentWorkflow = useAgentWorkflow(activeSessionId, {
     isViewingChat: navTab === "chat",
   });
-  const agentPowerTools = useAgentPowerTools(activeSessionId);
+  const agentCollab = useAgentCollab(activeSessionId);
+  const agentPowerTools = useAgentPowerTools(activeSessionId, {
+    runningSubagentsCount: agentCollab.runningSubagentsCount,
+    totalSubagentsCount: agentCollab.subagents.length,
+  });
   const handleStartSidechat = useCallback(
     async (opts?: {
       initialPrompt?: string;
@@ -562,6 +567,7 @@ export function useAppState() {
     setRequestedArtifact: rightPane.setRequestedArtifact,
     setRequestedPlanReview: rightPane.setRequestedPlanReview,
     setRequestedSidechat: rightPane.setRequestedSidechat,
+    setRequestedSubagent: rightPane.setRequestedSubagent,
   });
 
   const { inlineAiStatusByFile, hasAnyInlineAiRunning } = useInlineAiStatusSummary(
@@ -689,6 +695,7 @@ export function useAppState() {
     cuaMonitor,
     taskMenu,
     agentWorkflow,
+    agentCollab,
     agentPowerTools,
     handleStartSidechat,
   };

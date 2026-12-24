@@ -1,6 +1,11 @@
 import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
-import type { FileEntry, PlanReviewStatus, SearchLocation } from "../../../shared/src/Types.js";
+import type {
+  FileEntry,
+  PlanReviewStatus,
+  SearchLocation,
+  SubagentSummary,
+} from "../../../shared/src/Types.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 
 export type ArtifactPreviewLang = "html" | "svg" | "veloom-chart" | "veloom-ui" | "veloom-app";
@@ -33,6 +38,21 @@ export interface SidechatTabRequest {
   sidechatId: string;
   title?: string;
   seq: number;
+}
+
+export interface SubagentTabRequest {
+  subagentId: string;
+  title?: string;
+  seq: number;
+}
+
+export interface RightWorkbenchSubagentCollabProps {
+  requestedSubagent?: SubagentTabRequest | null;
+  onConsumeRequestedSubagent?: () => void;
+  subagents?: SubagentSummary[];
+  parentSessionTitle?: string;
+  onInterruptSubagent?: (agentId: string) => Promise<{ ok: boolean; error?: string } | void>;
+  onSendSubagentMessage?: (agentId: string, text: string) => Promise<{ ok: boolean; error?: string } | void>;
 }
 
 export type RightTabItem =
@@ -99,6 +119,12 @@ export type RightTabItem =
       kind: "sidechat";
       sidechatId: string;
       title: string;
+    }
+  | {
+      id: string;
+      kind: "subagent";
+      subagentId: string;
+      title: string;
     };
 
 export interface WorkbenchTabs {
@@ -128,6 +154,22 @@ export function createBrowserTabItem(url = ""): Extract<RightTabItem, { kind: "b
     }
   }
   return { id, kind: "browser", title, initialUrl: url, currentUrl: url };
+}
+
+export function upsertSubagentTab(
+  prev: RightTabItem[],
+  req: SubagentTabRequest
+): { tabs: RightTabItem[]; activeTabId: string } {
+  const tabId = `subagent:${req.subagentId}`;
+  const title = (req.title?.trim() || t("ac.subagentTab.tabTitle")).slice(0, 36);
+  const nextTab: RightTabItem = { id: tabId, kind: "subagent", subagentId: req.subagentId, title };
+  if (prev.some((tab) => tab.id === tabId)) {
+    return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
+  }
+  if (prev.length === 1 && prev[0].kind === "guide") {
+    return { tabs: [nextTab], activeTabId: tabId };
+  }
+  return { tabs: [...prev, nextTab], activeTabId: tabId };
 }
 
 export function buildFileEntryFromPath(filePath: string, projectRoot: string): FileEntry {
