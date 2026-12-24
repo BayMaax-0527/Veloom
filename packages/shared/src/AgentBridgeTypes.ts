@@ -7,6 +7,13 @@ import type {
   SidechatThread,
 } from "./AgentPhase3Types.js";
 import type {
+  AgentTeamBoardState,
+  SessionGoalState,
+  SessionGoalUpdatePatch,
+  SessionReferenceCandidate,
+  SubagentSummary,
+} from "./AgentPhase4Types.js";
+import type {
   ActionCardItem,
   InterruptedSessionRecord,
   PlanReviewDecisionInput,
@@ -127,4 +134,40 @@ export interface VeloomAgentBridge {
   onSidechatEvent: (listener: (event: SidechatStreamEvent) => void) => () => void;
 
   getTrajectory: (sessionId: string) => Promise<SessionTrajectorySummary>;
+
+  listSubagents: (parentSessionId: string) => Promise<SubagentSummary[]>;
+  interruptSubagent: (agentId: string) => Promise<{ ok: boolean; agent?: SubagentSummary; error?: string }>;
+  sendSubagentMessage: (
+    agentId: string,
+    text: string
+  ) => Promise<{ ok: boolean; agent?: SubagentSummary; error?: string }>;
+  onSubagentsUpdated: (
+    listener: (payload: { parentSessionId: string; subagents: SubagentSummary[] }) => void
+  ) => () => void;
+
+  setTeamMode: (
+    sessionId: string,
+    enabled: boolean
+  ) => Promise<{ ok: boolean; board: AgentTeamBoardState; error?: string }>;
+  getTeamBoard: (sessionId: string) => Promise<AgentTeamBoardState>;
+  onTeamBoardUpdated: (listener: (board: AgentTeamBoardState) => void) => () => void;
+
+  listSessionCandidates: (query?: string, excludeSessionId?: string) => Promise<SessionReferenceCandidate[]>;
+
+  getGoal: (sessionId: string) => Promise<SessionGoalState | null>;
+  createGoal: (
+    sessionId: string,
+    objective: string,
+    maxRounds?: number
+  ) => Promise<{ ok: boolean; goal?: SessionGoalState; error?: string }>;
+  updateGoal: (
+    sessionId: string,
+    patch: SessionGoalUpdatePatch
+  ) => Promise<{ ok: boolean; goal?: SessionGoalState; error?: string }>;
+  pauseGoal: (sessionId: string) => Promise<{ ok: boolean; goal?: SessionGoalState; error?: string }>;
+  resumeGoal: (sessionId: string) => Promise<{ ok: boolean; goal?: SessionGoalState; error?: string }>;
+  clearGoal: (sessionId: string) => Promise<{ ok: boolean; cleared: boolean }>;
+  onGoalUpdated: (
+    listener: (payload: { sessionId: string; goal: SessionGoalState | null }) => void
+  ) => () => void;
 }

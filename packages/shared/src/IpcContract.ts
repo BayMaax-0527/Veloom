@@ -27,6 +27,9 @@ export interface VeloomPushEventMap {
   "veloom:agent:sessionStatusesUpdated": ListenerPayload<VeloomApi["agent"]["onSessionStatusesUpdated"]>;
   "veloom:agent:jobsUpdated": ListenerPayload<VeloomApi["agent"]["onJobsUpdated"]>;
   "veloom:agent:sidechatEvent": ListenerPayload<VeloomApi["agent"]["onSidechatEvent"]>;
+  "veloom:agent:subagentsUpdated": ListenerPayload<VeloomApi["agent"]["onSubagentsUpdated"]>;
+  "veloom:agent:teamBoardUpdated": ListenerPayload<VeloomApi["agent"]["onTeamBoardUpdated"]>;
+  "veloom:agent:goalUpdated": ListenerPayload<VeloomApi["agent"]["onGoalUpdated"]>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -94,6 +97,18 @@ export interface VeloomInvokeContractMap {
   "veloom:agent:listSidechats": FnContract<VeloomApi["agent"]["listSidechats"]>;
   "veloom:agent:closeSidechat": FnContract<VeloomApi["agent"]["closeSidechat"]>;
   "veloom:agent:getTrajectory": FnContract<VeloomApi["agent"]["getTrajectory"]>;
+  "veloom:agent:listSubagents": FnContract<VeloomApi["agent"]["listSubagents"]>;
+  "veloom:agent:interruptSubagent": FnContract<VeloomApi["agent"]["interruptSubagent"]>;
+  "veloom:agent:sendSubagentMessage": FnContract<VeloomApi["agent"]["sendSubagentMessage"]>;
+  "veloom:agent:setTeamMode": FnContract<VeloomApi["agent"]["setTeamMode"]>;
+  "veloom:agent:getTeamBoard": FnContract<VeloomApi["agent"]["getTeamBoard"]>;
+  "veloom:agent:listSessionCandidates": FnContract<VeloomApi["agent"]["listSessionCandidates"]>;
+  "veloom:agent:getGoal": FnContract<VeloomApi["agent"]["getGoal"]>;
+  "veloom:agent:createGoal": FnContract<VeloomApi["agent"]["createGoal"]>;
+  "veloom:agent:updateGoal": FnContract<VeloomApi["agent"]["updateGoal"]>;
+  "veloom:agent:pauseGoal": FnContract<VeloomApi["agent"]["pauseGoal"]>;
+  "veloom:agent:resumeGoal": FnContract<VeloomApi["agent"]["resumeGoal"]>;
+  "veloom:agent:clearGoal": FnContract<VeloomApi["agent"]["clearGoal"]>;
   "veloom:sessions:listBranches": FnContract<VeloomApi["sessions"]["listBranches"]>;
   "veloom:webSearch:getConfig": FnContract<VeloomApi["webSearch"]["getConfig"]>;
   "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;

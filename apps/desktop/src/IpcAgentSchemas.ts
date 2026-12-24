@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_COLLAB_IPC_SCHEMAS } from "./IpcAgentCollabSchemas.js";
 import { AGENT_POWER_IPC_SCHEMAS } from "./IpcAgentPowerSchemas.js";
 
 const boundedId = z.string().min(1).max(512);
@@ -28,6 +29,8 @@ export const agentRuntimePreferencesSchema = z
   .looseObject({
     busyEnterBehavior: z.enum(["steer", "queue"]).optional(),
     maxParallelToolCalls: z.number().int().min(1).max(16).optional(),
+    subagentMaxConcurrent: z.number().int().min(1).max(16).optional(),
+    subagentAllowedModels: z.array(z.string().max(256)).max(64).optional(),
   })
   .optional();
 
@@ -48,4 +51,5 @@ export const AGENT_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:agent:resolvePlanReview": z.tuple([boundedId, planReviewDecisionSchema]),
   "veloom:agent:resolveActionCard": z.tuple([boundedId, boundedId, actionCardResolutionSchema]),
   ...AGENT_POWER_IPC_SCHEMAS,
+  ...AGENT_COLLAB_IPC_SCHEMAS,
 };

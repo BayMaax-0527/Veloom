@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_LOOMI_APPEARANCE, normalizeLoomiAppearance } from "@veloom/shared";
 import {
+  filterAllowedModelIds,
   isBlockedApiBaseUrl,
   isBlockedCliCommand,
   isBlockedCliProviderId,
@@ -639,6 +640,21 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         const n = Number(raw?.agentRuntime?.maxParallelToolCalls);
         return Number.isFinite(n) ? Math.max(1, Math.min(16, Math.round(n))) : 6;
       })(),
+      ...(raw?.agentRuntime?.subagentMaxConcurrent !== undefined
+        ? {
+            subagentMaxConcurrent: (() => {
+              const n = Number(raw.agentRuntime.subagentMaxConcurrent);
+              return Number.isFinite(n) ? Math.max(1, Math.min(16, Math.round(n))) : 4;
+            })(),
+          }
+        : {}),
+      ...(raw?.agentRuntime?.subagentAllowedModels !== undefined
+        ? {
+            subagentAllowedModels: filterAllowedModelIds(
+              sanitizeStringList(raw.agentRuntime.subagentAllowedModels, 64)
+            ),
+          }
+        : {}),
     },
     runtimeEnv: {
       customVars: (() => {

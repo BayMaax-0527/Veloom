@@ -108,6 +108,10 @@ const status: Record<string, string> = {
   edit_project_file: "正在修改文件",
   write_project_file: "正在写入文件",
   veloom_read_skill: "正在查阅技能",
+  veloom_list_sessions: "正在查看会话列表",
+  veloom_session_search: "正在检索会话消息",
+  veloom_session_trace: "正在查看会话轨迹",
+  veloom_session_send_message: "正在向目标会话发送消息",
 };
 
 export async function executeLoomi(

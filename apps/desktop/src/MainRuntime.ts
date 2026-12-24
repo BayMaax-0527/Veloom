@@ -51,6 +51,9 @@ import { SessionRecoveryManager } from "./SessionRecovery.js";
 import { SessionWorkflowManager } from "./SessionWorkflowState.js";
 import { JobRegistry } from "./JobRegistry.js";
 import { SidechatService } from "./SidechatService.js";
+import { AgentTeamBoard } from "./AgentTeamBoard.js";
+import { GoalDriver } from "./GoalDriver.js";
+import { SubagentService } from "./SubagentService.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
@@ -156,11 +159,21 @@ export interface MainRuntime {
   readonly sessionWorkflows: SessionWorkflowManager;
   readonly jobRegistry: JobRegistry;
   readonly sidechatService: SidechatService;
+  readonly subagents: SubagentService;
+  readonly teamBoard: AgentTeamBoard;
+  readonly goalDriver: GoalDriver;
   readonly mcpLoadedTools: Map<string, Map<string, Set<string>>>;
   wakeIdleSessionFromJob?: (sessionId: string) => void;
+  dispatchIdleSessionTurn?: (sessionId: string) => void;
   runSidechatAcpPrompt?: (
     params: import("./SidechatService.js").SidechatAcpRunnerParams
   ) => Promise<{ stopReason: string }>;
+  runSubagentDirect?: (
+    params: import("./SubagentService.js").SubagentDirectRunParams
+  ) => Promise<{ text: string; stopReason: string }>;
+  runSubagentAcp?: (
+    params: import("./SubagentService.js").SubagentAcpRunParams
+  ) => Promise<{ text: string; stopReason: string; modelId?: string }>;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
@@ -241,6 +254,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     sessionWorkflows: undefined as unknown as SessionWorkflowManager,
     jobRegistry: undefined as unknown as JobRegistry,
     sidechatService: undefined as unknown as SidechatService,
+    subagents: undefined as unknown as SubagentService,
+    teamBoard: undefined as unknown as AgentTeamBoard,
+    goalDriver: undefined as unknown as GoalDriver,
     mcpLoadedTools: new Map<string, Map<string, Set<string>>>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
@@ -378,6 +394,62 @@ export function createMainRuntime(appRoot: string): MainRuntime {
         throw new Error("ACP sidechat runner is not initialized.");
       }
       return await rt.runSidechatAcpPrompt(params);
+    },
+  });
+  (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
+    onUpdated: (board) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);
+    },
+  });
+  (rt as { subagents: SubagentService }).subagents = new SubagentService({
+    getSession: (sessionId) => rt.db?.getSession(sessionId),
+    getProject: (projectId) => rt.db?.getProject(projectId),
+    listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
+    listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
+    getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    getMaxConcurrent: () => rt.cachedPreferences?.agentRuntime?.subagentMaxConcurrent ?? 4,
+    getAllowedModels: () => rt.cachedPreferences?.agentRuntime?.subagentAllowedModels,
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    onIdleSubagentSettled: (rootSessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(rootSessionId)) return;
+      if (rt.goalDriver?.hasArmedGoal(rootSessionId)) return;
+      rt.dispatchIdleSessionTurn?.(rootSessionId);
+    },
+    onSubagentsUpdated: (payload) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:subagentsUpdated", payload);
+    },
+    runDirectSubagent: async (params) => {
+      if (!rt.runSubagentDirect) {
+        throw new Error("Direct subagent runner is not initialized.");
+      }
+      return await rt.runSubagentDirect(params);
+    },
+    runAcpSubagent: async (params) => {
+      if (!rt.runSubagentAcp) {
+        throw new Error("ACP subagent runner is not initialized.");
+      }
+      return await rt.runSubagentAcp(params);
+    },
+    fetchImpl: electronFetch,
+    breaker: rt.llmCircuitBreaker,
+  });
+  (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
+    getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,
+    setPersistedGoal: (sessionId, goal) => {
+      rt.db?.setSessionActiveGoal?.(sessionId, goal);
+    },
+    sessionExists: (sessionId) => Boolean(rt.db?.getSession(sessionId)),
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    isQuitting: () => rt.isQuitting,
+    waitForTreeWork: (sessionId, signal) => rt.subagents.waitForTreeWork(sessionId, signal),
+    launchFullTurn: (sessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
+      rt.dispatchIdleSessionTurn?.(sessionId);
+    },
+    onGoalUpdated: (payload) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:goalUpdated", payload);
     },
   });
   return rt;

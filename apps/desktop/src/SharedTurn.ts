@@ -34,11 +34,13 @@ import {
   closeLiveSession,
   electronFetch,
   emitStage,
+  getOrCreateTurnInbox,
   markAppWritten,
   syncNewDraftsFromDisk,
   type MainRuntime,
   type LiveSessionEntry,
 } from "./MainRuntime.js";
+import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
 import { loadSkillContext } from "./SkillContext.js";
 import {
@@ -130,6 +132,28 @@ export async function openDirectWorkspace({
     current,
     ask,
   });
+  const isLoomiTurn = project.id.startsWith("loomi:");
+  const collab: WorkspaceCollabBindings = {
+    ...(rt.db
+      ? {
+          crossSession: {
+            callerSessionId: sessionId,
+            callerTitle: isLoomiTurn ? "Loomi" : rt.db.getSession(sessionId)?.title || "Chat",
+            currentProjectId: isLoomiTurn || managed ? undefined : project.id,
+            db: rt.db,
+            getInbox: (targetId) => getOrCreateTurnInbox(rt, targetId),
+            isSessionActive: (targetId) => rt.activeTurns.has(targetId),
+            isSubagentSession: (targetId) => rt.subagents?.isSubagentSessionId(targetId) ?? false,
+            dispatchIdleTurn: (targetId) => rt.dispatchIdleSessionTurn?.(targetId),
+          },
+        }
+      : {}),
+    ...(!isLoomiTurn && !managed && rt.subagents
+      ? { subagents: { sessionId, depth: 0, service: rt.subagents } }
+      : {}),
+    ...(!isLoomiTurn && !managed && rt.teamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
+    ...(!isLoomiTurn && !managed && rt.goalDriver ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
+  };
   const toolset = await buildApiWorkspaceToolset({
     access,
     current,
@@ -142,20 +166,18 @@ export async function openDirectWorkspace({
     documentScopes,
     authorizedLocalPaths: sessionAuthorizedPaths,
     dataDir: rt.dataDir,
-    canvasFile: project.id.startsWith("loomi:") ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
-    draftsDir: project.id.startsWith("loomi:") ? "" : rt.draftsDir,
+    canvasFile: isLoomiTurn ? "" : projectCanvasFile(rt.canvasRuntimeDir, project.path),
+    draftsDir: isLoomiTurn ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
     webSearch,
     workflow:
-      !project.id.startsWith("loomi:") && !managed && rt.sessionWorkflows
+      !isLoomiTurn && !managed && rt.sessionWorkflows
         ? { sessionId, manager: rt.sessionWorkflows }
         : undefined,
-    jobs:
-      !project.id.startsWith("loomi:") && !managed && rt.jobRegistry
-        ? { sessionId, registry: rt.jobRegistry }
-        : undefined,
+    jobs: !isLoomiTurn && !managed && rt.jobRegistry ? { sessionId, registry: rt.jobRegistry } : undefined,
+    collab,
     mcpLoadedTools: rt.mcpLoadedTools,
     review:
       access?.preset === "assist" && modelId
@@ -239,9 +261,10 @@ export async function openDirectWorkspace({
     const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
     if (planPrompt) systemParts.push(planPrompt);
   }
-  if (!project.id.startsWith("loomi:") && !managed && rt.jobRegistry) {
+  if (!isLoomiTurn && !managed && rt.jobRegistry) {
     systemParts.push(buildBackgroundJobsPrompt());
   }
+  systemParts.push(...buildCollabSystemPrompts(collab));
   if (toolset.mcpCatalogPrompt) {
     systemParts.push(toolset.mcpCatalogPrompt);
   }
