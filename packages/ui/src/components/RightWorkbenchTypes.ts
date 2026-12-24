@@ -177,13 +177,40 @@ export function filterTabsForSession(
   });
 }
 
+export function findSoleVisibleGuideTabId(
+  tabs: readonly RightTabItem[],
+  activeSessionId: string | null | undefined
+): string | null {
+  const visible = filterTabsForSession(tabs, activeSessionId);
+  return visible.length === 1 && visible[0]?.kind === "guide" ? visible[0].id : null;
+}
+
+export function appendOrReplaceSoleGuideTab(
+  prev: readonly RightTabItem[],
+  nextTab: RightTabItem,
+  activeSessionId: string | null | undefined
+): RightTabItem[] {
+  const soleGuideId = findSoleVisibleGuideTabId(prev, activeSessionId);
+  if (soleGuideId) {
+    return prev.map((tab) => (tab.id === soleGuideId ? nextTab : tab));
+  }
+  return [...prev, nextTab];
+}
+
 export function resolveActiveTabForSession(
   tabs: readonly RightTabItem[],
   activeSessionId: string | null | undefined,
   currentActiveId: string,
-  rememberedBySession: Map<string, string>
+  rememberedBySession: Map<string, string>,
+  sessionChanged = false
 ): { nextActiveId: string | null; needsGuide: boolean } {
   const scoped = filterTabsForSession(tabs, activeSessionId);
+  if (sessionChanged) {
+    const remembered = activeSessionId ? rememberedBySession.get(activeSessionId) : undefined;
+    if (remembered && scoped.some((tab) => tab.id === remembered)) {
+      return { nextActiveId: remembered, needsGuide: false };
+    }
+  }
   if (scoped.some((tab) => tab.id === currentActiveId)) {
     if (activeSessionId) rememberedBySession.set(activeSessionId, currentActiveId);
     return { nextActiveId: currentActiveId, needsGuide: false };
@@ -194,6 +221,7 @@ export function resolveActiveTabForSession(
   }
   if (scoped.length > 0) {
     const preferred = scoped.find((tab) => !isSessionScopedTab(tab)) ?? scoped[0]!;
+    if (activeSessionId) rememberedBySession.set(activeSessionId, preferred.id);
     return { nextActiveId: preferred.id, needsGuide: false };
   }
   return { nextActiveId: null, needsGuide: true };
@@ -219,8 +247,7 @@ export function upsertPlanPreviewTab(
   if (prev.some((tab) => tab.id === tabId)) {
     return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
   }
-  if (prev.length === 1 && prev[0].kind === "guide") return { tabs: [nextTab], activeTabId: tabId };
-  return { tabs: [...prev, nextTab], activeTabId: tabId };
+  return { tabs: appendOrReplaceSoleGuideTab(prev, nextTab, req.sessionId), activeTabId: tabId };
 }
 
 export function upsertSidechatTab(
@@ -230,18 +257,18 @@ export function upsertSidechatTab(
 ): { tabs: RightTabItem[]; activeTabId: string } {
   const tabId = `sidechat:${req.sidechatId}`;
   const title = (req.title?.trim() || t("apt.sidechat.tabTitle")).slice(0, 36);
+  const scopeSessionId = req.sessionId ?? fallbackSessionId ?? undefined;
   const nextTab: RightTabItem = {
     id: tabId,
     kind: "sidechat",
     sidechatId: req.sidechatId,
-    sessionId: req.sessionId ?? fallbackSessionId ?? undefined,
+    sessionId: scopeSessionId,
     title,
   };
   if (prev.some((tab) => tab.id === tabId)) {
     return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
   }
-  if (prev.length === 1 && prev[0].kind === "guide") return { tabs: [nextTab], activeTabId: tabId };
-  return { tabs: [...prev, nextTab], activeTabId: tabId };
+  return { tabs: appendOrReplaceSoleGuideTab(prev, nextTab, scopeSessionId), activeTabId: tabId };
 }
 
 export function upsertSubagentTab(
@@ -251,20 +278,18 @@ export function upsertSubagentTab(
 ): { tabs: RightTabItem[]; activeTabId: string } {
   const tabId = `subagent:${req.subagentId}`;
   const title = (req.title?.trim() || t("ac.subagentTab.tabTitle")).slice(0, 36);
+  const scopeSessionId = req.sessionId ?? fallbackSessionId ?? undefined;
   const nextTab: RightTabItem = {
     id: tabId,
     kind: "subagent",
     subagentId: req.subagentId,
-    sessionId: req.sessionId ?? fallbackSessionId ?? undefined,
+    sessionId: scopeSessionId,
     title,
   };
   if (prev.some((tab) => tab.id === tabId)) {
     return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
   }
-  if (prev.length === 1 && prev[0].kind === "guide") {
-    return { tabs: [nextTab], activeTabId: tabId };
-  }
-  return { tabs: [...prev, nextTab], activeTabId: tabId };
+  return { tabs: appendOrReplaceSoleGuideTab(prev, nextTab, scopeSessionId), activeTabId: tabId };
 }
 
 export function buildFileEntryFromPath(filePath: string, projectRoot: string): FileEntry {

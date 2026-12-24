@@ -33,6 +33,7 @@ export const ZH_APP_HOOKS = {
   "ah.chat.exportedDocx": "已导出 Word (.docx) 文档",
   "ah.chat.forkCreated": "已创建分支对话「{title}」",
   "ah.chat.retryModelBackup": "已自动备份原对话为独立分支，并切换至新模型重答",
+  "ah.chat.sessionNotFound": "未找到所引用的对话，可能已被删除或移除",
   "ah.chat.recordUnavailable": "该记录的来源权限已撤回或内容已清除",
   "ah.chat.permissionDecisionFailed": "提交审批结果失败，请重试",
 

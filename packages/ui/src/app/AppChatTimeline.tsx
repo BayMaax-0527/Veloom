@@ -77,7 +77,7 @@ export interface AppChatTimelineProps {
   surface?: import("../components/surface/SurfaceSession.js").SurfaceBridge;
   onRegenerate: (messageId: string) => void;
   onRetryWithModel?: (req: ModelRetryExecuteRequest) => Promise<boolean>;
-  onJumpToSessionMessage?: (sessionId: string, messageId: string | null) => void;
+  onJumpToSessionMessage?: (sessionId: string, messageId: string | null) => void | Promise<void>;
   sessionsCount?: number;
   onEditResend: (messageId: string, nextText: string) => Promise<boolean>;
   onForkFromMessage?: (messageId: string) => void;
@@ -445,7 +445,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                               type="button"
                               className="vl-user-session-ref-pill is-clickable"
                               title={`@${seg.title}`}
-                              onClick={() => onJumpToSessionMessage(seg.sessionId, null)}
+                              onClick={() => void onJumpToSessionMessage(seg.sessionId, null)}
                             >
                               <MessageSquare size={12} aria-hidden="true" />
                               <span>@{seg.title}</span>

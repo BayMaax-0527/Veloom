@@ -92,20 +92,20 @@ export function useAppAgentRuntime({
       if (cmd.kind === "plan_set") {
         if (!sid) {
           pushFloatingToast(t("aw.plan.noSessionToast"));
-          return true;
+          return false;
         }
         const res = await agentWorkflow.setPlanMode(sid, cmd.enabled);
         if (!res.ok) {
           pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
-        } else {
-          pushFloatingToast(t(cmd.enabled ? "aw.plan.enabledToast" : "aw.plan.disabledToast"));
+          return false;
         }
+        pushFloatingToast(t(cmd.enabled ? "aw.plan.enabledToast" : "aw.plan.disabledToast"));
         return true;
       }
 
       if (!sid) {
         pushFloatingToast(t("ac.goal.noSessionToast"));
-        return true;
+        return false;
       }
 
       if (cmd.kind === "goal_status") {
@@ -135,29 +135,41 @@ export function useAppAgentRuntime({
 
       if (cmd.kind === "goal_pause") {
         const res = await agentCollab.pauseGoal(sid);
-        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
-        else pushFloatingToast(t("ac.goal.pausedToast"));
+        if (!res.ok) {
+          pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+          return false;
+        }
+        pushFloatingToast(t("ac.goal.pausedToast"));
         return true;
       }
 
       if (cmd.kind === "goal_resume") {
         const res = await agentCollab.resumeGoal(sid);
-        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
-        else pushFloatingToast(t("ac.goal.resumedToast"));
+        if (!res.ok) {
+          pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+          return false;
+        }
+        pushFloatingToast(t("ac.goal.resumedToast"));
         return true;
       }
 
       if (cmd.kind === "goal_clear") {
         const res = await agentCollab.clearGoal(sid);
-        if (!res.ok) pushFloatingToast(t("ac.goal.actionFailed"), { tone: "error" });
-        else pushFloatingToast(t("ac.goal.clearedToast"));
+        if (!res.ok) {
+          pushFloatingToast(t("ac.goal.actionFailed"), { tone: "error" });
+          return false;
+        }
+        pushFloatingToast(t("ac.goal.clearedToast"));
         return true;
       }
 
       if (cmd.kind === "goal_create") {
         const res = await agentCollab.createGoal(sid, cmd.objective);
-        if (!res.ok) pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
-        else pushFloatingToast(t("ac.goal.createdToast"));
+        if (!res.ok) {
+          pushFloatingToast(res.error || t("ac.goal.actionFailed"), { tone: "error" });
+          return false;
+        }
+        pushFloatingToast(t("ac.goal.createdToast"));
         return true;
       }
 

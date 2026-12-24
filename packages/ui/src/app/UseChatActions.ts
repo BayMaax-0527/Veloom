@@ -517,27 +517,36 @@ export function useChatActions(params: UseChatActionsParams) {
     const sideMatch =
       !inline && sentAttachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(text) : null;
     if (sideMatch) {
-      changeInput("");
       if (!activeSessionId) {
         flashSessionToast(t("apt.sidechat.noSessionToast"));
         return;
       }
+      changeInput("");
       const initialPrompt = sideMatch[1]?.trim() || undefined;
       await params.onOpenSidechat?.({ initialPrompt });
       return;
     }
-    if (!inline && sentAttachments.length === 0 && parseControlSlashCommand(text)) {
-      changeInput("");
-      await params.onControlSlashCommand?.(text);
+    const controlCmd = !inline && sentAttachments.length === 0 ? parseControlSlashCommand(text) : null;
+    if (controlCmd && (activeSessionId || controlCmd.kind !== "goal_create")) {
+      if (!activeSessionId) {
+        flashSessionToast(
+          t(controlCmd.kind === "plan_set" ? "aw.plan.noSessionToast" : "ac.goal.noSessionToast")
+        );
+        return;
+      }
+      const handled = await params.onControlSlashCommand?.(text);
+      if (handled !== false) {
+        changeInput((previous) => (previous.trim() === text ? "" : previous));
+      }
       return;
     }
     if (/^\/compact$/i.test(text) && sentAttachments.length === 0 && !hasNativeCompactCommand) {
       if (isStreaming) return;
-      changeInput("");
       if (!activeSessionId) {
         flashSessionToast(t("ah.chat.nothingToCompact"));
         return;
       }
+      changeInput("");
       await handleCompactSession();
       return;
     }

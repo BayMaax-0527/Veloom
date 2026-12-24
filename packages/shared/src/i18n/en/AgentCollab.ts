@@ -52,6 +52,7 @@ export const EN_AGENT_COLLAB = {
   "ac.team.writeScopeAria": "Write scopes",
 
   "ac.sessionRef.sectionLabel": "Reference Sessions",
+  "ac.sessionRef.messagesCountOne": "{count} message",
   "ac.sessionRef.messagesCount": "{count} messages",
 
   "ac.goal.regionAria": "Continuous goal bar",

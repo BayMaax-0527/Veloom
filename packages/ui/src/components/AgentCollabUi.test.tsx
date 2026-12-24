@@ -258,12 +258,13 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
       />
     );
 
-    // Lineage breadcrumb: Parent Session > Name · Role · Depth, zero duplicate tab close button
+    // Lineage breadcrumb: Parent Session > Name · Role (depth === 1 hidden, tooltip keeps full lineage), zero duplicate close button
     const lineageNav = screen.getByRole("navigation", { name: "子代理谱系路径" });
     expect(lineageNav.textContent).toContain("Release Planning");
     expect(lineageNav.textContent).toContain("schema-auditor");
     expect(lineageNav.textContent).toContain("Schema Reviewer");
-    expect(lineageNav.textContent).toContain("深度 1");
+    expect(lineageNav.textContent).not.toContain("深度 1");
+    expect(lineageNav.getAttribute("title")).toBe("Release Planning · schema-auditor · Schema Reviewer");
     expect(screen.queryByRole("button", { name: "关闭子代理标签" })).toBeNull();
 
     // Full transcript (user bubble, system notice, Markdown assistant reply)
@@ -275,7 +276,7 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
     await waitFor(() => expect(onInterrupt).toHaveBeenCalledWith("sub-1"));
 
-    // Switch to completed subagent: Stop button hidden, cold-resume direct message works with IME guard
+    // Switch to completed subagent (depth === 2): Stop button hidden, depth badge rendered, cold-resume direct message works with IME guard
     rerender(
       <SubagentTab
         subagent={SAMPLE_SUBAGENT_DONE}
@@ -285,6 +286,12 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
         onSendMessage={onSendMessage}
         onCloseTab={onCloseTab}
       />
+    );
+
+    const doneLineageNav = screen.getByRole("navigation", { name: "子代理谱系路径" });
+    expect(doneLineageNav.textContent).toContain("深度 2");
+    expect(doneLineageNav.getAttribute("title")).toBe(
+      "Release Planning · fork-researcher · Codebase Analyst · 深度 2"
     );
 
     expect(screen.queryByRole("button", { name: "停止" })).toBeNull();

@@ -14,7 +14,7 @@ import type {
 } from "@veloom/shared/Types.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
 import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
-import { getVeloomClient } from "../services/VeloomClient.js";
+import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
 import type { AgentSelection, AgentTurnTarget } from "./UseProactiveAgent.js";
@@ -33,6 +33,7 @@ export interface UseChatSecondaryActionsParams {
   pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
   setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  sessions?: SessionRecord[];
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
   messages?: MessageRecord[];
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
@@ -82,6 +83,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     pendingJumpSessionIdRef,
     setActiveProjectId,
     setActiveSessionId,
+    sessions = [],
     setSessions,
     messages = [],
     setMessages,
@@ -303,9 +305,85 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     }
   }
 
-  function handleJumpToSessionMessage(targetSessionId: string, targetMessageId: string | null) {
+  async function resolveSessionProjectId(targetSessionId: string): Promise<string | null> {
+    const localMatch = sessions.find((s) => s.id === targetSessionId);
+    if (localMatch) return localMatch.projectId;
+
+    const client = tryGetVeloomClient();
+    if (!client) return activeProjectId;
+
+    if (typeof client.agent?.listSessionCandidates === "function") {
+      try {
+        const candidates = await client.agent.listSessionCandidates(targetSessionId);
+        const match = candidates.find((c) => c.sessionId === targetSessionId);
+        if (match?.projectId) return match.projectId;
+      } catch {
+        // Fall through to sessions/projects scan
+      }
+    }
+
+    if (activeProjectId && typeof client.sessions?.list === "function") {
+      try {
+        const currentList = await client.sessions.list(activeProjectId);
+        const match = currentList.find((s) => s.id === targetSessionId);
+        if (match) return match.projectId;
+      } catch {
+        // Fall through to cross-project scan
+      }
+    }
+
+    if (typeof client.projects?.list === "function" && typeof client.sessions?.list === "function") {
+      try {
+        const allProjects = await client.projects.list();
+        for (const project of allProjects) {
+          if (project.id === activeProjectId) continue;
+          const projectSessions = await client.sessions.list(project.id);
+          const match = projectSessions.find((s) => s.id === targetSessionId);
+          if (match) return match.projectId;
+        }
+      } catch {
+        // Missing or unreadable project list
+      }
+    }
+
+    return null;
+  }
+
+  async function handleJumpToSessionMessage(targetSessionId: string, targetMessageId: string | null) {
     if (!targetSessionId) return;
+    const localMatch = sessions.find((s) => s.id === targetSessionId);
+    const originSessionId = activeSessionRef.current;
+    const originProjectId = displayedProjectId.current;
+    const targetProjectId = localMatch
+      ? localMatch.projectId
+      : await resolveSessionProjectId(targetSessionId);
+
+    if (
+      !localMatch &&
+      (activeSessionRef.current !== originSessionId || displayedProjectId.current !== originProjectId)
+    ) {
+      return;
+    }
+
+    if (!targetProjectId) {
+      flashSessionToast(t("ah.chat.sessionNotFound"));
+      return;
+    }
+
+    if (targetProjectId !== activeProjectId) {
+      if (!(await setNavTab("chat", targetProjectId))) return;
+      if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
+      if (searchQuery) setSearchQuery("");
+      setMessageTarget(
+        targetMessageId ? { sessionId: targetSessionId, id: targetMessageId, query: "" } : null
+      );
+      pendingJumpSessionIdRef.current = targetSessionId;
+      setActiveProjectId(targetProjectId);
+      return;
+    }
+
     if (navTab === "chat" && targetSessionId !== activeSessionId) recordVisit();
+    if (!localMatch && searchQuery) setSearchQuery("");
     setMessageTarget(targetMessageId ? { sessionId: targetSessionId, id: targetMessageId, query: "" } : null);
     activeSessionRef.current = targetSessionId;
     setActiveSessionId(targetSessionId);

@@ -119,10 +119,20 @@ export function useComposerAutocomplete({
   }, [availableCommands, skills, providerPluginSkillNames]);
 
   const activePopoverMode: "at" | "slash" | null = atTrigger ? "at" : slashTrigger ? "slash" : null;
+  const activeListLen = activePopoverMode === "at" ? mentionOptions.length : slashOptions.length;
+  const clampedHighlightIdx = activeListLen > 0 ? Math.min(highlightIdx, activeListLen - 1) : 0;
 
   useEffect(() => {
     setHighlightIdx(0);
   }, [activePopoverMode, atTrigger?.query, slashTrigger?.query]);
+
+  useEffect(() => {
+    if (activeListLen === 0) {
+      if (highlightIdx !== 0) setHighlightIdx(0);
+    } else if (highlightIdx >= activeListLen) {
+      setHighlightIdx(activeListLen - 1);
+    }
+  }, [activeListLen, highlightIdx]);
 
   function handleSelectMention(opt: MentionOption) {
     if (!atTrigger) return;
@@ -268,21 +278,22 @@ export function useComposerAutocomplete({
       if (listLen > 0) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          setHighlightIdx((i) => (i + 1) % listLen);
+          setHighlightIdx((i) => (Math.min(i, listLen - 1) + 1) % listLen);
           return;
         }
         if (e.key === "ArrowUp") {
           e.preventDefault();
-          setHighlightIdx((i) => (i - 1 + listLen) % listLen);
+          setHighlightIdx((i) => (Math.min(i, listLen - 1) - 1 + listLen) % listLen);
           return;
         }
         if (e.key === "Enter" || e.key === "Tab") {
           e.preventDefault();
+          const safeIdx = Math.min(highlightIdx, listLen - 1);
           if (activePopoverMode === "at") {
-            const picked = mentionOptions[highlightIdx];
+            const picked = mentionOptions[safeIdx];
             if (picked) handleSelectMention(picked);
           } else {
-            const picked = slashOptions[highlightIdx];
+            const picked = slashOptions[safeIdx];
             if (picked) handleSelectSlash(picked);
           }
           return;
@@ -329,7 +340,7 @@ export function useComposerAutocomplete({
     activePopoverMode,
     mentionOptions,
     slashOptions,
-    highlightIdx,
+    highlightIdx: clampedHighlightIdx,
     setHighlightIdx,
     setCaretPos,
     setPopoverDismissed,

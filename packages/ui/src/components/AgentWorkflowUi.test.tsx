@@ -490,14 +490,19 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     expect(visibleB.map((t) => t.id)).toEqual(["files", "subagent:sub-b"]);
 
     const remembered = new Map<string, string>();
-    const stayA = resolveActiveTabForSession(tabs, "sess-a", "plan_preview:plan-a", remembered);
+    const stayA = resolveActiveTabForSession(tabs, "sess-a", "plan_preview:plan-a", remembered, false);
     expect(stayA.nextActiveId).toBe("plan_preview:plan-a");
 
-    const switchB = resolveActiveTabForSession(tabs, "sess-b", "plan_preview:plan-a", remembered);
+    const switchB = resolveActiveTabForSession(tabs, "sess-b", "plan_preview:plan-a", remembered, true);
     expect(switchB.nextActiveId).toBe("files");
 
-    const backA = resolveActiveTabForSession(tabs, "sess-a", "files", remembered);
-    expect(backA.nextActiveId).toBe("files");
+    // Switching back A -> B -> A restores Session A's remembered plan_preview tab
+    const backA = resolveActiveTabForSession(tabs, "sess-a", "files", remembered, true);
+    expect(backA.nextActiveId).toBe("plan_preview:plan-a");
+
+    // Staying inside Session A and manually selecting shared tab updates remembered tab to "files"
+    const manualFilesA = resolveActiveTabForSession(tabs, "sess-a", "files", remembered, false);
+    expect(manualFilesA.nextActiveId).toBe("files");
     expect(tabs[1]?.kind === "plan_preview" && tabs[1].status).toBe("pending");
   });
 

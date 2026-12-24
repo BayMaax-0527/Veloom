@@ -148,7 +148,12 @@ export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTur
                   <span className={styles.statValue}>{stats.totalToolCalls}</span>
                   {stats.totalErrors > 0 ? (
                     <Badge tone="danger" size="sm">
-                      {t("apt.trajectory.turnErrors", { count: stats.totalErrors })}
+                      {t(
+                        stats.totalErrors === 1
+                          ? "apt.trajectory.turnErrorsOne"
+                          : "apt.trajectory.turnErrors",
+                        { count: stats.totalErrors }
+                      )}
                     </Badge>
                   ) : null}
                 </div>
@@ -258,12 +263,22 @@ export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTur
                           </span>
                           {turn.toolCount > 0 ? (
                             <Badge tone="neutral" size="sm">
-                              {t("apt.trajectory.turnTools", { count: turn.toolCount })}
+                              {t(
+                                turn.toolCount === 1
+                                  ? "apt.trajectory.turnToolsOne"
+                                  : "apt.trajectory.turnTools",
+                                { count: turn.toolCount }
+                              )}
                             </Badge>
                           ) : null}
                           {turn.errorCount > 0 ? (
                             <Badge tone="danger" size="sm">
-                              {t("apt.trajectory.turnErrors", { count: turn.errorCount })}
+                              {t(
+                                turn.errorCount === 1
+                                  ? "apt.trajectory.turnErrorsOne"
+                                  : "apt.trajectory.turnErrors",
+                                { count: turn.errorCount }
+                              )}
                             </Badge>
                           ) : null}
                           {turn.tokens.total > 0 ? (

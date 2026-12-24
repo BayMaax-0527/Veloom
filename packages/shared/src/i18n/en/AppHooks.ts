@@ -33,6 +33,7 @@ export const EN_APP_HOOKS = {
   "ah.chat.exportedDocx": "Exported Word (.docx) document",
   "ah.chat.forkCreated": "Created branched chat “{title}”",
   "ah.chat.retryModelBackup": "Original conversation backed up as a branch; retrying with the new model",
+  "ah.chat.sessionNotFound": "Referenced conversation could not be found; it may have been deleted",
   "ah.chat.recordUnavailable": "This record's source permission was revoked or its content was removed",
   "ah.chat.permissionDecisionFailed": "Failed to submit approval decision. Please try again.",
 

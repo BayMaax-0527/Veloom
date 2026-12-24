@@ -22,6 +22,7 @@
     background: var(--vl-bg);
     flex-wrap: nowrap;
     gap: var(--vl-space-2);
+    container-type: inline-size;
   }
 
   .lineageNav {
@@ -37,7 +38,7 @@
   .lineageParent {
     font-size: var(--vl-text-xs);
     color: var(--vl-muted);
-    flex: 0 1 112px;
+    flex: 0 2 96px;
     min-width: 36px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -65,7 +66,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 80px;
   }
 
   .lineageDot {
@@ -74,13 +76,35 @@
     flex-shrink: 0;
   }
 
-  .lineageMeta {
+  .lineageRoleGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    min-width: 0;
+    flex: 0 6 auto;
+    overflow: hidden;
+  }
+
+  .lineageRole {
     font-size: var(--vl-text-xs);
     color: var(--vl-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .lineageDepth {
+    font-size: var(--vl-text-xs);
+    color: var(--vl-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  @container (max-width: 560px) {
+    .lineageRoleGroup {
+      display: none;
+    }
   }
 
   .badgeCluster {

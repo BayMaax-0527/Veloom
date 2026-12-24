@@ -76,35 +76,45 @@ export function SubagentHeaderLineage({
     }
   };
 
+  const depthText =
+    subagent && subagent.depth > 1 ? t("ac.subagent.depthLabel", { depth: subagent.depth }) : null;
+  const fullLineageTitle = subagent
+    ? [parentLabel, subagent.name, subagent.role, depthText].filter(Boolean).join(" · ")
+    : parentLabel;
+
   return (
     <div className={`rp-subtoolbar ${styles.subtoolbar}`}>
-      <nav className={styles.lineageNav} aria-label={t("ac.subagentTab.lineageAria")}>
+      <nav
+        className={styles.lineageNav}
+        aria-label={t("ac.subagentTab.lineageAria")}
+        title={fullLineageTitle}
+      >
         <span className={styles.lineageParent} title={parentLabel}>
           {parentLabel}
         </span>
         <ChevronRight size={12} className={styles.lineageSep} aria-hidden="true" />
-        <span className={styles.lineageCurrent}>
+        <span className={styles.lineageCurrent} title={fullLineageTitle}>
           {subagent ? (
             <>
-              <span className={styles.lineageName} title={subagent.name}>
+              <span className={styles.lineageName} title={fullLineageTitle}>
                 {subagent.name}
               </span>
               {subagent.role ? (
+                <span className={styles.lineageRoleGroup} title={subagent.role}>
+                  <span className={styles.lineageDot} aria-hidden="true">
+                    ·
+                  </span>
+                  <span className={styles.lineageRole}>{subagent.role}</span>
+                </span>
+              ) : null}
+              {depthText ? (
                 <>
                   <span className={styles.lineageDot} aria-hidden="true">
                     ·
                   </span>
-                  <span className={styles.lineageMeta} title={subagent.role}>
-                    {subagent.role}
-                  </span>
+                  <span className={styles.lineageDepth}>{depthText}</span>
                 </>
               ) : null}
-              <span className={styles.lineageDot} aria-hidden="true">
-                ·
-              </span>
-              <span className={styles.lineageMeta}>
-                {t("ac.subagent.depthLabel", { depth: subagent.depth })}
-              </span>
             </>
           ) : (
             <span className={styles.lineageName}>{t("ac.subagentTab.tabTitle")}</span>

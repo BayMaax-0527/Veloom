@@ -129,6 +129,18 @@ export function parseControlSlashCommand(rawText: string): ControlSlashCommand |
   return null;
 }
 
+/**
+ * Parses `/plan <prompt>` (non-control form, excluding bare `/plan`, `/plan on`, `/plan off`)
+ * so busy steer/queue submission can enable Plan Mode before delivering `<prompt>`.
+ */
+export function parsePlanPromptSlashCommand(rawText: string): { prompt: string } | null {
+  const trimmed = rawText.trim();
+  if (!/^\/plan\s+/i.test(trimmed)) return null;
+  if (parseControlSlashCommand(trimmed)) return null;
+  const prompt = trimmed.replace(/^\/plan\s+/i, "").trim();
+  return prompt ? { prompt } : null;
+}
+
 export function sanitizeSessionReferenceTitle(rawTitle: string, fallbackId: string): string {
   const cleaned = rawTitle
     .replace(/[\r\n\t]+/g, " ")
@@ -148,7 +160,10 @@ export function buildSessionReferenceCandidates(
   translateFn: typeof t = t
 ): MentionOption[] {
   return candidates.map((item) => {
-    const countLabel = translateFn("ac.sessionRef.messagesCount", { count: item.messageCount });
+    const countLabel = translateFn(
+      item.messageCount === 1 ? "ac.sessionRef.messagesCountOne" : "ac.sessionRef.messagesCount",
+      { count: item.messageCount }
+    );
     return {
       id: `session_ref:${item.sessionId}`,
       kind: "session_ref" as const,

@@ -50,6 +50,7 @@ export const ZH_AGENT_COLLAB = {
   "ac.team.writeScopeAria": "写入范围",
 
   "ac.sessionRef.sectionLabel": "引用对话",
+  "ac.sessionRef.messagesCountOne": "{count} 条消息",
   "ac.sessionRef.messagesCount": "{count} 条消息",
 
   "ac.goal.regionAria": "持续目标控制栏",

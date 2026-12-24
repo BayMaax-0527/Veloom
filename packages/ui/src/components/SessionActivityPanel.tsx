@@ -184,6 +184,9 @@ export function SessionActivityPanel({
   const mountedRef = useRef(true);
   const outputsRef = useRef(outputsByJob);
   outputsRef.current = outputsByJob;
+  const inFlightJobsRef = useRef<Set<string>>(new Set());
+  const validJobIdsRef = useRef<Set<string>>(new Set());
+  validJobIdsRef.current = new Set(jobs.map((job) => job.id));
 
   useEffect(() => {
     mountedRef.current = true;
@@ -191,6 +194,49 @@ export function SessionActivityPanel({
       mountedRef.current = false;
     };
   }, []);
+
+  // Prune stale job caches/expanded state whenever the active jobs list or session changes
+  useEffect(() => {
+    const validIds = validJobIdsRef.current;
+    setOutputsByJob((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((id) => validIds.has(id))) return prev;
+      const next: Record<string, JobOutputState> = {};
+      for (const id of keys) {
+        if (validIds.has(id)) next[id] = prev[id]!;
+      }
+      return next;
+    });
+    setExpandedJobIds((prev) => {
+      if (prev.size === 0) return prev;
+      let hasStale = false;
+      for (const id of prev) {
+        if (!validIds.has(id)) {
+          hasStale = true;
+          break;
+        }
+      }
+      if (!hasStale) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+    setKillErrorByJob((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((id) => validIds.has(id))) return prev;
+      const next: Record<string, string> = {};
+      for (const id of keys) {
+        if (validIds.has(id)) next[id] = prev[id]!;
+      }
+      return next;
+    });
+    setConfirmKillJobId((prev) => (prev && !validIds.has(prev) ? null : prev));
+    for (const id of inFlightJobsRef.current) {
+      if (!validIds.has(id)) inFlightJobsRef.current.delete(id);
+    }
+  }, [jobs]);
 
   const hasRunningJobs = jobs.some((job) => job.status === "running");
 
@@ -207,7 +253,9 @@ export function SessionActivityPanel({
   const fetchJobChunk = useCallback(
     async (jobId: string, resetOffset = false) => {
       const current = outputsRef.current[jobId];
+      if (!resetOffset && (current?.loading || inFlightJobsRef.current.has(jobId))) return;
       const offset = resetOffset ? 0 : (current?.offset ?? 0);
+      inFlightJobsRef.current.add(jobId);
       setOutputsByJob((prev) => ({
         ...prev,
         [jobId]: {
@@ -222,7 +270,7 @@ export function SessionActivityPanel({
       }));
       try {
         const res = await onGetJobOutput(jobId, offset);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || !validJobIdsRef.current.has(jobId)) return;
         if (!res) {
           setOutputsByJob((prev) => ({
             ...prev,
@@ -258,7 +306,7 @@ export function SessionActivityPanel({
           };
         });
       } catch {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || !validJobIdsRef.current.has(jobId)) return;
         setOutputsByJob((prev) => ({
           ...prev,
           [jobId]: {
@@ -273,6 +321,8 @@ export function SessionActivityPanel({
             loadedOnce: true,
           },
         }));
+      } finally {
+        inFlightJobsRef.current.delete(jobId);
       }
     },
     [onGetJobOutput]
@@ -585,7 +635,12 @@ export function SessionActivityPanel({
                           <span className={styles.sidechatMeta}>
                             {thread.quoteText
                               ? thread.quoteText
-                              : t("apt.sidechat.messagesCount", { count: thread.messages.length })}
+                              : t(
+                                  thread.messages.length === 1
+                                    ? "apt.sidechat.messagesCountOne"
+                                    : "apt.sidechat.messagesCount",
+                                  { count: thread.messages.length }
+                                )}
                           </span>
                         </span>
                         {thread.running ? (

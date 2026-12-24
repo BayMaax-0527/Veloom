@@ -8,7 +8,7 @@ import { ActionCardTail } from "../components/ActionCardTail.js";
 import { AuthAlertPill } from "../components/AuthAlertPill.js";
 import { ChatWelcomeHero } from "../components/ChatWelcomeHero.js";
 import { Composer } from "../components/Composer.js";
-import { parseControlSlashCommand } from "../components/ComposerHelpers.js";
+import { parseControlSlashCommand, parsePlanPromptSlashCommand } from "../components/ComposerHelpers.js";
 import { ComposerDockStrip } from "../components/ComposerDockStrip.js";
 import { ComposerFollowUpQueue } from "../components/ComposerFollowUpQueue.js";
 import {
@@ -158,19 +158,26 @@ function AppChatComposerSeat({
     const trimmed = input.trim();
     const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
     if (sideMatch && app.handleStartSidechat) {
-      setInput("");
-      if (activeSessionId) {
-        saveSessionDraft(activeProjectId, activeSessionId, "");
+      if (!activeSessionId) {
+        pushFloatingToast(tr("apt.sidechat.noSessionToast"));
+        return;
       }
+      setInput("");
+      saveSessionDraft(activeProjectId, activeSessionId, "");
       void app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined });
       return;
     }
     if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
-      setInput("");
-      if (activeSessionId) {
-        saveSessionDraft(activeProjectId, activeSessionId, "");
+      if (!activeSessionId) {
+        void app.handleControlSlashCommand(trimmed);
+        return;
       }
-      void app.handleControlSlashCommand(trimmed);
+      void app.handleControlSlashCommand(trimmed).then((handled) => {
+        if (handled) {
+          setInput((prev) => (prev.trim() === trimmed ? "" : prev));
+          saveSessionDraft(activeProjectId, activeSessionId, "");
+        }
+      });
       return;
     }
     const canRouteNativeInbox = Boolean(
@@ -182,10 +189,19 @@ function AppChatComposerSeat({
     }
     const sid = activeSessionId!;
     const mode = effectiveBusyMode;
+    const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
+    const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
     setInput("");
     saveSessionDraft(activeProjectId, sid, "");
-    const promise =
-      mode === "queue" ? agentWorkflow.queueFollowup(sid, trimmed) : agentWorkflow.steer(sid, trimmed);
+    const promise = (async () => {
+      if (planPromptCmd) {
+        const planRes = await agentWorkflow.setPlanMode(sid, true);
+        if (!planRes.ok) return planRes;
+      }
+      return mode === "queue"
+        ? agentWorkflow.queueFollowup(sid, outgoingText)
+        : agentWorkflow.steer(sid, outgoingText);
+    })();
     void promise.then((res) => {
       if (!res.ok) {
         pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
@@ -204,6 +220,7 @@ function AppChatComposerSeat({
     activeProjectId,
     agentWorkflow,
     app.handleStartSidechat,
+    app.handleControlSlashCommand,
     tr,
   ]);
 
@@ -401,7 +418,10 @@ function AppChatComposerSeat({
           onTogglePlanMode={!inline ? handleTogglePlanMode : undefined}
           onExitPlanMode={
             !inline && activeSessionId && agentWorkflow
-              ? () => void agentWorkflow.setPlanMode(activeSessionId, false)
+              ? () =>
+                  void agentWorkflow.setPlanMode(activeSessionId, false).then((res) => {
+                    if (!res.ok) pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
+                  })
               : undefined
           }
           teamMode={!inline && teamMode}
@@ -606,9 +626,13 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
                 const sid = activeSession.id;
                 if (isStreaming) {
                   const behavior = app.prefs.preferences.agentRuntime?.busyEnterBehavior ?? "steer";
-                  void (behavior === "queue"
-                    ? app.agentWorkflow.queueFollowup(sid, promptText)
-                    : app.agentWorkflow.steer(sid, promptText));
+                  void (
+                    behavior === "queue"
+                      ? app.agentWorkflow.queueFollowup(sid, promptText)
+                      : app.agentWorkflow.steer(sid, promptText)
+                  ).then((res) => {
+                    if (!res.ok) pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
+                  });
                   return;
                 }
                 void getVeloomClient()

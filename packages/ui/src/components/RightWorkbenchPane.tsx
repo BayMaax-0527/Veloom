@@ -33,11 +33,13 @@ import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
 import {
+  appendOrReplaceSoleGuideTab,
   type ArtifactPreviewRequest,
   buildFileEntryFromPath,
   createBrowserTabItem,
   createGuideTab,
   filterTabsForSession,
+  findSoleVisibleGuideTabId,
   type PlanPreviewRequest,
   resolveActiveTabForSession,
   type RightTabItem,
@@ -189,6 +191,8 @@ export function RightWorkbenchPane({
   tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
   React.useLayoutEffect(() => {
     onTabsChange({ tabs, activeTabId });
   }, [tabs, activeTabId, onTabsChange]);
@@ -394,8 +398,8 @@ export function RightWorkbenchPane({
           lineSeq,
           dirty: false,
         };
-        if (replaceActiveGuide && prev.length === 1 && prev[0].kind === "guide") {
-          return [nextTab];
+        if (replaceActiveGuide) {
+          return appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current);
         }
         return [...prev, nextTab];
       });
@@ -403,6 +407,32 @@ export function RightWorkbenchPane({
     },
     []
   );
+
+  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
+  const prevSessionIdRef = useRef<string | null | undefined>(activeSessionId);
+  useEffect(() => {
+    if (activeSessionId === undefined) return;
+    const sessionChanged = prevSessionIdRef.current !== activeSessionId;
+    prevSessionIdRef.current = activeSessionId;
+    const { nextActiveId, needsGuide } = resolveActiveTabForSession(
+      tabsRef.current,
+      activeSessionId,
+      activeTabIdRef.current,
+      activeTabBySessionRef.current,
+      sessionChanged
+    );
+    if (nextActiveId !== null) {
+      if (nextActiveId !== activeTabIdRef.current) setActiveTabId(nextActiveId);
+      return;
+    }
+    if (needsGuide && visible) {
+      const g = createGuideTab();
+      setTabs((prev) => (prev.some((tab) => tab.kind === "guide") ? prev : [...prev, g]));
+      setActiveTabId(g.id);
+    } else if (activeTabIdRef.current !== "") {
+      setActiveTabId("");
+    }
+  }, [activeSessionId, activeTabId, visible]);
 
   // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line)
   useEffect(() => {
@@ -455,8 +485,7 @@ export function RightWorkbenchPane({
       if (prev.some((t) => t.id === id)) {
         return prev.map((t) => (t.id === id ? nextTab : t));
       }
-      if (prev.length === 1 && prev[0].kind === "guide") return [nextTab];
-      return [...prev, nextTab];
+      return appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current);
     });
     setActiveTabId(id);
     onConsumeRequestedArtifact?.();
@@ -465,7 +494,7 @@ export function RightWorkbenchPane({
   // Open web URL requested externally (chat https:// link or webview popup)
   useEffect(() => {
     if (!requestedWebUrl) return;
-    const onlyGuideId = tabs.length === 1 && tabs[0].kind === "guide" ? tabs[0].id : undefined;
+    const onlyGuideId = findSoleVisibleGuideTabId(tabsRef.current, activeSessionIdRef.current) ?? undefined;
     openBrowserTab(requestedWebUrl, onlyGuideId);
     onConsumeRequestedWebUrl?.();
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
@@ -507,28 +536,6 @@ export function RightWorkbenchPane({
       )
     );
   }, [resolvedPlanReview]);
-
-  const activeTabBySessionRef = useRef<Map<string, string>>(new Map());
-  useEffect(() => {
-    if (activeSessionId === undefined) return;
-    const { nextActiveId, needsGuide } = resolveActiveTabForSession(
-      tabsRef.current,
-      activeSessionId,
-      activeTabIdRef.current,
-      activeTabBySessionRef.current
-    );
-    if (nextActiveId !== null) {
-      if (nextActiveId !== activeTabIdRef.current) setActiveTabId(nextActiveId);
-      return;
-    }
-    if (needsGuide && visible) {
-      const g = createGuideTab();
-      setTabs((prev) => (prev.some((tab) => tab.kind === "guide") ? prev : [...prev, g]));
-      setActiveTabId(g.id);
-    } else if (activeTabIdRef.current !== "") {
-      setActiveTabId("");
-    }
-  }, [activeSessionId, activeTabId, visible]);
 
   function setTabDirty(tabId: string, dirty: boolean) {
     setTabs((previous) => {
