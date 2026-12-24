@@ -452,14 +452,18 @@ async function requestOpenAi(options: ProviderRequest): Promise<ApiCompletion> {
   const assistantMsg: Record<string, unknown> = {
     role: "assistant",
     content: assistantText || null,
-    tool_calls: parsedTools.map(({ tc, parsed }) => ({
-      id: tc.id,
-      type: "function",
-      function: {
-        name: tc.name,
-        arguments: parsed.ok ? tc.argumentsText.trim() || "{}" : "{}",
-      },
-    })),
+    ...(parsedTools.length > 0
+      ? {
+          tool_calls: parsedTools.map(({ tc, parsed }) => ({
+            id: tc.id,
+            type: "function",
+            function: {
+              name: tc.name,
+              arguments: parsed.ok ? tc.argumentsText.trim() || "{}" : "{}",
+            },
+          })),
+        }
+      : {}),
   };
   if (reasoningDetails.length) {
     assistantMsg.reasoning_details = reasoningDetails;

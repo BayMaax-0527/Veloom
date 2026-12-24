@@ -6,8 +6,9 @@ import { app, type BrowserWindow, type Tray } from "electron";
 import {
   type AcpGatewaySession,
   EndpointCircuitBreaker,
+  TurnInbox,
   expandSearchBinDirs,
-} from "../../../packages/acp-gateway/src/Index.js";
+} from "@veloom/acp-gateway";
 import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "../../../packages/config-store/src/Store.js";
 import type { DocumentScope } from "../../../packages/shared/src/DocumentReader.js";
 import type {
@@ -46,6 +47,7 @@ import type { TaskScheduler } from "./Scheduler.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { validateCliProbeRequest } from "./SecurityRules.js";
 import { disposeAllSessionMcpPools } from "./SessionMcpPool.js";
+import { SessionRecoveryManager } from "./SessionRecovery.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
 import { WebSearchSessionGrantRegistry } from "./WebSearchPolicy.js";
@@ -146,6 +148,8 @@ export interface MainRuntime {
   readonly liveSessions: Map<string, LiveSessionEntry>;
   readonly loomiStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
   readonly activeTurns: Map<string, AbortController>;
+  readonly turnInboxes: Map<string, TurnInbox>;
+  readonly sessionRecovery: SessionRecoveryManager;
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
@@ -221,6 +225,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     liveSessions: new Map<string, LiveSessionEntry>(),
     loomiStreams: new Map(),
     activeTurns: new Map<string, AbortController>(),
+    turnInboxes: new Map<string, TurnInbox>(),
+    sessionRecovery: undefined as unknown as SessionRecoveryManager,
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
@@ -295,7 +301,24 @@ export function createMainRuntime(appRoot: string): MainRuntime {
       return detectDesktopAcpProviders(rt, { onlyInstalledOrAdded: false, includeAuthStatus: false });
     }
   );
+  (rt as { sessionRecovery: SessionRecoveryManager }).sessionRecovery = new SessionRecoveryManager({
+    getDb: () => rt.db,
+    onUpdated: (items) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:recoveryUpdated", { items });
+    },
+  });
   return rt;
+}
+
+export function getOrCreateTurnInbox(rt: MainRuntime, sessionId: string): TurnInbox {
+  let inbox = rt.turnInboxes.get(sessionId);
+  if (!inbox) {
+    inbox = new TurnInbox((snapshot) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:inboxUpdated", { sessionId, snapshot });
+    });
+    rt.turnInboxes.set(sessionId, inbox);
+  }
+  return inbox;
 }
 
 export function resolveElicitationByProtocolId(

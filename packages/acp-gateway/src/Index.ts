@@ -121,3 +121,41 @@ export {
   type DetectProvidersOptions,
   type ProviderDef,
 } from "./Registry.js";
+export {
+  TurnInbox,
+  formatTurnInboxItemsForModel,
+  type TurnInboxChangeListener,
+  type TurnInboxQueueTarget,
+} from "./TurnInbox.js";
+export {
+  DEFAULT_MAX_PARALLEL_TOOL_CALLS,
+  executeToolBatch,
+  isDefaultConcurrencySafeTool,
+  partitionToolBatch,
+  type ExecuteToolBatchOptions,
+  type ToolBatchEntry,
+  type ToolBatchGroup,
+} from "./ToolBatchScheduler.js";
+export {
+  DEFAULT_REPEAT_TOOL_THRESHOLDS,
+  RepeatToolTracker,
+  TOOL_TIMEOUT_CODE,
+  ToolTimeoutError,
+  buildLatestReminder,
+  canonicalizeJsonArgs,
+  withToolTimeout,
+  type RepeatToolObservation,
+  type RepeatToolReminder,
+  type RepeatToolTrackerOptions,
+} from "./TurnGuards.js";
+export {
+  TOOL_NOT_STARTED,
+  TOOL_OUTCOME_UNKNOWN,
+  buildSyntheticToolResultText,
+  repairDanglingTimelineBlocks,
+  repairDanglingWireToolCalls,
+  type RepairTimelineBlocksResult,
+  type RepairWireToolCallsOptions,
+  type RepairWireToolCallsResult,
+  type SyntheticToolRecoveryCode,
+} from "./ToolCallRecovery.js";

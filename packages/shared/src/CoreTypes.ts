@@ -142,6 +142,7 @@ export interface SessionRecord {
   parentMessageId?: string | null;
   branchOriginMessageId?: string | null;
   branchModelLabel?: string | null;
+  planMode?: boolean;
   sortOrder: number;
   messageCount?: number;
   createdAt: string;
@@ -554,6 +555,7 @@ export interface AppPreferences {
   quietHours?: QuietHoursConfig;
   networkProxy?: NetworkProxyConfig;
   agent?: AgentRuntimeConfig;
+  agentRuntime?: import("./AgentRuntimeTypes.js").AgentRuntimePreferences;
   runtimeEnv?: RuntimeEnvConfig;
   autoBackup?: AutoBackupConfig;
   budget?: UsageBudgetConfig;
@@ -576,6 +578,7 @@ export type AppPreferencesPatch = Partial<
     | "networkProxy"
     | "defaultModesByProvider"
     | "agent"
+    | "agentRuntime"
     | "runtimeEnv"
     | "autoBackup"
     | "budget"
@@ -590,6 +593,7 @@ export type AppPreferencesPatch = Partial<
   networkProxy?: Partial<NetworkProxyConfig>;
   defaultModesByProvider?: Record<string, string | null>;
   agent?: Partial<AgentRuntimeConfig>;
+  agentRuntime?: Partial<import("./AgentRuntimeTypes.js").AgentRuntimePreferences>;
   runtimeEnv?: Partial<RuntimeEnvConfig>;
   autoBackup?: Partial<AutoBackupConfig>;
   budget?: Partial<UsageBudgetConfig>;

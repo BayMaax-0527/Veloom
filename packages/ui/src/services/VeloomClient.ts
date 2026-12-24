@@ -386,6 +386,29 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.chat
     ),
+    agent: makeNamespaceProxy<VeloomApi["agent"]>(
+      {
+        steer: async (_sessionId, text) => ({
+          ok: true,
+          item: { id: "mock-steer", kind: "steer", text, createdAt: Date.now() },
+          snapshot: { nextStep: [], nextTurn: [] },
+        }),
+        queueFollowup: async (_sessionId, text) => ({
+          ok: true,
+          item: { id: "mock-followup", kind: "followup", text, createdAt: Date.now() },
+          snapshot: { nextStep: [], nextTurn: [] },
+        }),
+        removeQueued: async () => ({ ok: true, removed: false, snapshot: { nextStep: [], nextTurn: [] } }),
+        clearQueue: async () => ({ ok: true, snapshot: { nextStep: [], nextTurn: [] } }),
+        getQueue: async () => ({ nextStep: [], nextTurn: [] }),
+        listInterrupted: async () => [],
+        resumeInterrupted: async () => ({ ok: true }),
+        dismissInterrupted: async () => ({ ok: true, dismissed: false }),
+        onInboxUpdated: () => () => {},
+        onRecoveryUpdated: () => () => {},
+      },
+      overrides.agent
+    ),
     webSearch: makeNamespaceProxy<VeloomApi["webSearch"]>(
       {
         getConfig: async () => ({

@@ -22,17 +22,18 @@ import {
 import { ApiMaterials, type Payload } from "./ApiMaterials.js";
 import { chatMessage, toolMessages } from "./ApiWireMessages.js";
 import { isCuaToolName } from "./McpBridge.js";
+import {
+  DEFAULT_MAX_PARALLEL_TOOL_CALLS,
+  executeToolBatch,
+  isDefaultConcurrencySafeTool,
+} from "./ToolBatchScheduler.js";
+import { repairDanglingWireToolCalls } from "./ToolCallRecovery.js";
+import { buildLatestReminder, RepeatToolTracker, withToolTimeout } from "./TurnGuards.js";
+import { formatTurnInboxItemsForModel } from "./TurnInbox.js";
 
 type Wire = Record<string, unknown>;
 type ToolReply = { call: ApiToolRequest; error: boolean; payload: () => Payload };
 const reader = "veloom_read_document";
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-}
 
 function plainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -45,6 +46,52 @@ function rejectsTools(error: unknown) {
   );
 }
 
+function mergeConsecutiveGeminiUserTurns(wireMessages: readonly Wire[]): Wire[] {
+  const merged: Wire[] = [];
+  for (const msg of wireMessages) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.role === "user" &&
+      msg.role === "user" &&
+      Array.isArray(prev.parts) &&
+      Array.isArray(msg.parts)
+    ) {
+      merged[merged.length - 1] = {
+        ...prev,
+        parts: [...(prev.parts as unknown[]), ...(msg.parts as unknown[])],
+      };
+      continue;
+    }
+    merged.push(msg);
+  }
+  return merged;
+}
+
+function sanitizeTextOnlyAssistant(protocol: "openai-compatible" | "gemini", assistant?: Wire): Wire | null {
+  if (!assistant) return null;
+  if (protocol === "gemini") {
+    const parts = Array.isArray(assistant.parts) ? assistant.parts : [];
+    return parts.length > 0 ? assistant : null;
+  }
+  const next = { ...assistant };
+  if (Array.isArray(next.tool_calls) && next.tool_calls.length === 0) {
+    delete next.tool_calls;
+  }
+  const hasContent =
+    typeof next.content === "string" ? next.content.trim().length > 0 : Boolean(next.content);
+  return hasContent || Array.isArray(next.tool_calls) ? next : null;
+}
+
+async function runCheckpointSafely(fn: (() => void | Promise<void>) | undefined): Promise<void> {
+  if (!fn) return;
+  try {
+    await fn();
+  } catch {
+    // Checkpoint persistence errors must never break the active model turn.
+  }
+}
+
 async function execute(
   options: RunApiTurnOptions,
   call: ApiToolRequest,
@@ -52,7 +99,7 @@ async function execute(
 ): Promise<ToolReply> {
   const { callbacks, executeTool } = options;
   const { id, name, parsed } = call;
-  const definition = options.tools?.find((t) => t.name === name);
+  const definition = options.tools?.find((tool) => tool.name === name);
   const allowed = Boolean(definition && executeTool && parsed.ok);
   callbacks?.onStage?.("tooling", t("rt.stage.runningTool", { title: name }));
   callbacks?.onToolCall?.({
@@ -66,7 +113,10 @@ async function execute(
   let result: ApiToolExecResult;
   if (parsed.ok && executeTool && definition) {
     try {
-      result = await executeTool(name, parsed.args);
+      const effectiveTimeoutMs = definition.timeoutMs ?? options.defaultToolTimeoutMs;
+      result = await withToolTimeout(options.signal, effectiveTimeoutMs, (toolSignal) =>
+        executeTool(name, parsed.args, toolSignal)
+      );
     } catch (err) {
       if (options.signal?.aborted) {
         throw options.signal.reason instanceof Error
@@ -96,6 +146,20 @@ async function execute(
   return { call, error: Boolean(result.isError), payload: materials.tool(id, name, result) };
 }
 
+function attachReminderToReply(reply: ToolReply, reminderText: string): ToolReply {
+  const basePayload = reply.payload;
+  return {
+    ...reply,
+    payload: () => {
+      const data = basePayload();
+      return {
+        ...data,
+        text: data.text ? `${data.text}\n\n${reminderText}` : reminderText,
+      };
+    },
+  };
+}
+
 export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopReason: string }> {
   const { profile, callbacks, signal } = options;
   const model = options.modelId || profile.defaultModel || profile.models[0];
@@ -123,7 +187,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   let activeExecuteTool = options.executeTool;
   let activeNativeSearch = options.nativeSearch;
   let nativeSearchFallbackAttempted = false;
-  const definition = activeTools?.find((t) => t.name === reader);
+  const definition = activeTools?.find((tool) => tool.name === reader);
   // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
   // material selections share an explicit user budget, never an implicit file endpoint.
   const maxRounds = options.maxToolRounds ?? Number.POSITIVE_INFINITY;
@@ -133,8 +197,25 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   let toolBudget = baseToolBudget;
   let dispatched = 0;
   let round = 0;
-  const requested = new Set<string>();
   let paused = "";
+  const repeatTracker = new RepeatToolTracker(options.repeatToolOptions);
+  const dispatchedToolCallIds = new Set<string>();
+  const latestReminder = options.injectLatestReminder ? buildLatestReminder(new Date(), options.locale) : "";
+
+  function claimAndAppendStepInbox(): boolean {
+    const claimed = options.inbox?.claimStep() ?? [];
+    if (claimed.length === 0) return false;
+    if (claimed.some((item) => item.kind === "steer")) {
+      repeatTracker.resetOnUserInput();
+    }
+    options.onInboxClaimed?.(claimed);
+    const formatted = formatTurnInboxItemsForModel(claimed);
+    if (formatted) {
+      history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
+    }
+    return true;
+  }
+
   function finish(stopReason: string) {
     const gaps = materials.unavailable;
     if (materials.segmented && materials.hasRemaining) {
@@ -151,12 +232,20 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   }
 
   for (;;) {
-    if (signal?.aborted) return { stopReason: "cancelled" };
+    if (signal?.aborted) {
+      options.inbox?.returnClaims();
+      return { stopReason: "cancelled" };
+    }
+    // Pick up any pre-queued next-step items before opening step 0 (or after a retry).
+    if (round === 0 && options.inbox?.hasNextStep) {
+      claimAndAppendStepInbox();
+    }
     const canContinue = round < maxRounds && !paused;
     const canDispatch = canContinue && dispatched < toolBudget;
     const weak = Boolean(!native && definition && activeExecuteTool);
     const structured = weak || materials.segmented;
     const guidance = [
+      latestReminder,
       materials.instructions(),
       weak
         ? `当前模型不能调用原生工具。需要读取授权文档时，只回复 {"veloomDocument":{...}}，参数遵循 ${JSON.stringify(definition?.inputSchema)}。其余操作均不可用，请说明缺口。`
@@ -167,8 +256,9 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       .filter(Boolean)
       .join("\n");
     const wire: Wire[] = [];
-    if (protocol === "openai-compatible" && options.systemPrompt.trim())
+    if (protocol === "openai-compatible" && options.systemPrompt.trim()) {
       wire.push({ role: "system", content: options.systemPrompt });
+    }
     const latest = initial.findLastIndex((m) => m.role === "user");
     for (const [i, m] of initial.entries()) {
       const data = m.payload();
@@ -176,6 +266,15 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (data.text.trim() || data.images.length) wire.push(chatMessage(protocol, m.role, data));
     }
     for (const block of history) wire.push(...block());
+    const normalizedWire = protocol === "gemini" ? mergeConsecutiveGeminiUserTurns(wire) : wire;
+    const safeWire = repairDanglingWireToolCalls({
+      protocol,
+      wireMessages: normalizedWire,
+      dispatchedToolCallIds,
+    }).messages;
+
+    await runCheckpointSafely(() => options.onBeforeLlmStep?.({ round, model }));
+
     let raw = "";
     let emitted = false;
     callbacks?.onStage?.(
@@ -191,7 +290,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     try {
       step = await requestCompletion({
         ...options,
-        wireMessages: wire,
+        wireMessages: safeWire,
         features,
         tools: roundTools,
         executeTool: activeExecuteTool,
@@ -214,6 +313,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         },
       });
     } catch (error) {
+      if (!emitted) options.inbox?.returnClaims();
       if (signal?.aborted) return { stopReason: "cancelled" };
       if (emitted) {
         if (raw) callbacks?.onTextDelta?.(raw);
@@ -232,7 +332,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           protocol,
           baseUrl: profile.baseUrl,
           modelId: model,
-          toolNames: (roundTools ?? []).map((t) => t.name),
+          toolNames: (roundTools ?? []).map((tool) => tool.name),
         });
         const wildcardKey = buildNativeSearchCapabilityKey({
           protocol,
@@ -283,49 +383,75 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       callbacks?.onStage?.("waiting_response", t("rt.stage.reorganizingUndelivered"));
       continue;
     }
-    if (signal?.aborted || step.stopReason === "cancelled") return { stopReason: "cancelled" };
+    if (signal?.aborted || step.stopReason === "cancelled") {
+      if (!emitted) options.inbox?.returnClaims();
+      return { stopReason: "cancelled" };
+    }
+    options.inbox?.settleClaims();
     materials.accept();
+
     if (step.calls?.length) {
       if (raw) callbacks?.onTextDelta?.(raw);
       if (!native || !canDispatch || !activeExecuteTool || !step.assistant) {
         paused ||= canDispatch ? "模型请求的工具不可用" : "工具轮次已用完";
         return finish(step.stopReason);
       }
-      dispatched++;
-      const replies: ToolReply[] = [];
-      // A provider may issue parallel reads against the same input. Only a previous,
-      // acknowledged model round is evidence that a repeat made no progress.
-      const previous = new Set(requested);
-      requested.clear();
+      dispatched += 1;
+      if (cuaToolBudget > toolBudget && step.calls.some((call) => isCuaToolName(call.name))) {
+        toolBudget = cuaToolBudget;
+      }
       const roundExecOpts: RunApiTurnOptions = {
         ...options,
         tools: activeTools,
         executeTool: activeExecuteTool,
       };
-      for (const call of step.calls) {
+
+      await runCheckpointSafely(() =>
+        options.onBeforeToolExecute?.({
+          round,
+          calls: step.calls!.map((call) => ({ id: call.id, name: call.name })),
+        })
+      );
+
+      let replies: ToolReply[];
+      try {
+        replies = await executeToolBatch({
+          items: step.calls,
+          maxConcurrency: options.maxParallelToolCalls ?? DEFAULT_MAX_PARALLEL_TOOL_CALLS,
+          signal,
+          isConcurrencySafe: (call) =>
+            isDefaultConcurrencySafeTool(
+              call.name,
+              activeTools?.find((tool) => tool.name === call.name)
+            ),
+          execute: async (call) => {
+            dispatchedToolCallIds.add(call.id);
+            return execute(roundExecOpts, call, materials);
+          },
+        });
+      } catch (err) {
         if (signal?.aborted) return { stopReason: "cancelled" };
-        if (cuaToolBudget > toolBudget && isCuaToolName(call.name)) {
-          toolBudget = cuaToolBudget;
-        }
-        if (call.name === reader && call.parsed.ok) {
-          const key = canonicalJson(call.parsed.args);
-          if (previous.has(key)) {
-            paused = "相同文档请求未推进，已停止重复读取";
-            replies.push({ call, error: true, payload: () => ({ text: paused, images: [] }) });
-            continue;
-          }
-          requested.add(key);
-        } else {
-          requested.clear();
-          previous.clear();
-        }
-        replies.push(await execute(roundExecOpts, call, materials));
+        throw err;
       }
+
+      if (signal?.aborted) return { stopReason: "cancelled" };
+
+      const enrichedReplies = replies.map((reply) => {
+        const reminder = repeatTracker.observe({
+          toolName: reply.call.name,
+          args: reply.call.parsed.ok ? reply.call.parsed.args : reply.call.rawJson,
+          isError: reply.error,
+        });
+        return reminder ? attachReminderToReply(reply, reminder.reminderText) : reply;
+      });
+
       const assistant = step.assistant;
-      history.push(() => [assistant, ...toolMessages(protocol, model, replies)]);
-      round++;
+      history.push(() => [assistant, ...toolMessages(protocol, model, enrichedReplies)]);
+      claimAndAppendStepInbox();
+      round += 1;
       continue;
     }
+
     const json = structured ? safeJsonParse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")) : {};
     const selection = materials.segmented && plainObject(json.veloomRead) ? json.veloomRead : undefined;
     const doc = weak && plainObject(json.veloomDocument) ? json.veloomDocument : undefined;
@@ -340,34 +466,65 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           paused = "请求范围无效、不可用或已送达，已停止重复读取";
         }
       } else if (doc) {
-        const key = canonicalJson(doc);
-        if (requested.has(key)) paused = "相同文档请求未推进，已停止重复读取";
-        else {
-          requested.add(key);
-          dispatched++;
-          const reply = await execute(
-            options,
-            { id: randomUUID(), name: reader, parsed: { ok: true, args: doc }, rawJson: key },
-            materials
-          );
-          history.push(() => {
-            const payload = reply.payload();
-            return [
-              chatMessage(protocol, "assistant", { text: raw, images: [] }),
-              chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
-            ];
-          });
-        }
+        dispatched += 1;
+        const callId = randomUUID();
+        dispatchedToolCallIds.add(callId);
+        const reply = await execute(
+          options,
+          { id: callId, name: reader, parsed: { ok: true, args: doc }, rawJson: JSON.stringify(doc) },
+          materials
+        );
+        const reminder = repeatTracker.observe({
+          toolName: reader,
+          args: doc,
+          isError: reply.error,
+        });
+        const finalReply = reminder ? attachReminderToReply(reply, reminder.reminderText) : reply;
+        history.push(() => {
+          const payload = finalReply.payload();
+          return [
+            chatMessage(protocol, "assistant", { text: raw, images: [] }),
+            chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
+          ];
+        });
       }
-      round++;
+      claimAndAppendStepInbox();
+      round += 1;
       continue;
     }
     if (canContinue && materials.requiresMore && materials.autoSelect()) {
       if (raw) materials.notes = [materials.notes, raw].filter(Boolean).join("\n");
-      round++;
+      round += 1;
       continue;
     }
     if (raw) callbacks?.onTextDelta?.(raw);
+
+    // If a steer/inject arrived while the assistant was streaming its final answer,
+    // drain it cleanly at the step boundary and continue the loop without suppressing streaming.
+    if (options.inbox?.hasNextStep) {
+      const claimed = options.inbox.claimStep();
+      if (claimed.length > 0) {
+        if (canContinue) {
+          if (claimed.some((item) => item.kind === "steer")) {
+            repeatTracker.resetOnUserInput();
+          }
+          options.onInboxClaimed?.(claimed);
+          const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
+          const formatted = formatTurnInboxItemsForModel(claimed);
+          if (formatted) {
+            history.push(() => [
+              ...(assistantRecord ? [assistantRecord] : []),
+              chatMessage(protocol, "user", { text: formatted, images: [] }),
+            ]);
+            round += 1;
+            continue;
+          }
+        } else {
+          options.inbox.returnClaims(claimed, "nextTurn");
+        }
+      }
+    }
+
     return finish(step.stopReason);
   }
 }

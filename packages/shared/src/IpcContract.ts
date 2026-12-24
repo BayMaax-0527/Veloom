@@ -21,6 +21,8 @@ export interface VeloomPushEventMap {
     NonNullable<VeloomApi["loomiPopup"]["onExternalSelection"]>
   >;
   "veloom:settings:localeChanged": ListenerPayload<NonNullable<VeloomApi["settings"]["onLocaleChanged"]>>;
+  "veloom:agent:inboxUpdated": ListenerPayload<VeloomApi["agent"]["onInboxUpdated"]>;
+  "veloom:agent:recoveryUpdated": ListenerPayload<VeloomApi["agent"]["onRecoveryUpdated"]>;
 }
 
 export type VeloomPushChannel = keyof VeloomPushEventMap;
@@ -64,6 +66,14 @@ export interface VeloomInvokeContractMap {
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;
   "veloom:chat:previewModelRetry": FnContract<VeloomApi["chat"]["previewModelRetry"]>;
   "veloom:chat:retryWithModel": FnContract<VeloomApi["chat"]["retryWithModel"]>;
+  "veloom:agent:steer": FnContract<VeloomApi["agent"]["steer"]>;
+  "veloom:agent:queueFollowup": FnContract<VeloomApi["agent"]["queueFollowup"]>;
+  "veloom:agent:removeQueued": FnContract<VeloomApi["agent"]["removeQueued"]>;
+  "veloom:agent:clearQueue": FnContract<VeloomApi["agent"]["clearQueue"]>;
+  "veloom:agent:getQueue": FnContract<VeloomApi["agent"]["getQueue"]>;
+  "veloom:agent:listInterrupted": FnContract<VeloomApi["agent"]["listInterrupted"]>;
+  "veloom:agent:resumeInterrupted": FnContract<VeloomApi["agent"]["resumeInterrupted"]>;
+  "veloom:agent:dismissInterrupted": FnContract<VeloomApi["agent"]["dismissInterrupted"]>;
   "veloom:sessions:listBranches": FnContract<VeloomApi["sessions"]["listBranches"]>;
   "veloom:webSearch:getConfig": FnContract<VeloomApi["webSearch"]["getConfig"]>;
   "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;

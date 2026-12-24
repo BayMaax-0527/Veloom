@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { checkTaskAccess, type TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
@@ -39,7 +40,6 @@ import { createChatMentionResolver } from "./ChatMentionReferences.js";
 import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { captureApiRecipient } from "./ChatRecipient.js";
 import { prepareHandoff } from "./ChatHandoff.js";
-import { scopedHistory } from "./ConversationHistory.js";
 import type { MessageInput } from "./Database.js";
 import { FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
@@ -58,11 +58,13 @@ import {
   closeLiveSession,
   electronFetch,
   extractAcpPromptUsage,
+  getOrCreateTurnInbox,
   type LiveSessionEntry,
   type MainRuntime,
   sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { recoverContextOverflowHistory, scheduleQueuedFollowupTurn } from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
@@ -157,6 +159,7 @@ export async function executeChatTurn(
   } finally {
     try {
       clearTurnPermissions(rt, sessionId);
+      rt.sessionRecovery?.clearTurnRunning(sessionId);
       if (!succeeded || turnOutcome === "cancelled" || forceCloseLiveSession)
         await closeLiveSession(rt, sessionId);
     } finally {
@@ -164,7 +167,13 @@ export async function executeChatTurn(
       rt.onComputerUseTurnEnded?.(sessionId);
       sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
     }
-    if (shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
+    const drainedFollowup =
+      turnOutcome === "completed" && !controller.signal.aborted
+        ? scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
+            executeChatTurn(rt, sessionId, followupText)
+          )
+        : false;
+    if (!drainedFollowup && shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
       void compactSessionHistory(rt, sessionId, { automatic: true })
         .then((compRes) => {
           if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
@@ -412,6 +421,14 @@ async function executeReservedChatTurn(
     );
   }
   const turnStartedAt = Date.now();
+  const turnId = randomUUID();
+  rt.sessionRecovery?.markTurnRunning(sessionId, {
+    turnId,
+    startedAt: turnStartedAt,
+    providerId: sess.providerId,
+    modelId: sess.modelId,
+    phase: profile ? "llm" : "acp",
+  });
   retry?.onTurnStarted?.();
   sendEvent(rt, { type: "turn_started", sessionId, providerId: sess.providerId, startedAt: turnStartedAt });
 
@@ -583,6 +600,27 @@ async function executeReservedChatTurn(
           ),
           brief,
           signal,
+          inbox: !brief && rt.turnInboxes ? getOrCreateTurnInbox(rt, sessionId) : undefined,
+          onBeforeLlmStep: () => {
+            rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "llm" });
+          },
+          onBeforeToolExecute: ({ calls }) => {
+            rt.sessionRecovery?.checkpointTurn(sessionId, {
+              phase: "tool",
+              activeToolCallIds: calls.map((call) => call.id),
+              activeToolNames: calls.map((call) => call.name),
+            });
+          },
+          onInboxClaimed: (items) => {
+            if (items.some((item) => item.kind === "steer")) {
+              sendEvent(rt, {
+                type: "turn_stage",
+                sessionId,
+                stage: "waiting_response",
+                label: "正在结合你的补充继续回复…",
+              });
+            }
+          },
           fetchImpl: guardedFetch,
           callbacks: turnCallbacks,
         });
@@ -606,50 +644,18 @@ async function executeReservedChatTurn(
         ) {
           throw turnErr;
         }
-        sendEvent(rt, {
-          type: "turn_stage",
+        const reducedHistory = await recoverContextOverflowHistory({
+          rt,
           sessionId,
-          stage: "waiting_response",
-          label: t("rt.stage.autoCompactingOverflow"),
-        });
-        let compactedPrior = prior;
-        let compactDetail = t("rt.turn.autoCompactTrimmed");
-        if (!retry && prior.length >= 6) {
-          const compacted = await compactSessionHistory(rt, sessionId, {
-            allowActiveTurn: true,
-            signal,
-          }).catch(() => ({
-            ok: false,
-            compactedCount: 0,
-          }));
-          if (compacted.ok) {
-            sendEvent(rt, { type: "session_compacted", sessionId });
-            const latestList = rt.db.listMessages(sessionId);
-            compactedPrior = scopedHistory(latestList.slice(0, -1), rt.db.historyScope?.(sessionId));
-            compactDetail = t("rt.turn.autoCompactCount", { count: compacted.compactedCount });
-          }
-        }
-        const compactNotice: StreamEvent = {
-          type: "notice",
-          sessionId,
-          severity: "info",
-          title: t("rt.turn.autoCompactTitle"),
-          description: compactDetail,
-        };
-        emitTurnEvent(compactNotice);
-
-        const reducedHistory = await buildApiChatHistory(
-          compactedPrior,
-          (msg) => handoff.attachments(msg),
+          retry: Boolean(retry),
+          prior,
+          current,
+          signal,
+          getAttachments: (msg) => handoff.attachments(msg),
           imageAccess,
           resolveMentions,
-          {
-            maxMessages: 10,
-            maxTotalChars: 20_000,
-            maxOlderRefChars: 1_200,
-          }
-        );
-        reducedHistory.push(current);
+          emitTurnEvent,
+        });
         result = await executeDirectTurn(reducedHistory);
       }
 
@@ -766,6 +772,7 @@ async function executeReservedChatTurn(
     if (handoff.notice && handoff.restrictsHistory) {
       handoff.commit({ model: sess.modelId || entry.configState?.currentModelId || null });
     }
+    rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "acp" });
     const result = await executeNative({
       rt,
       sessionId,

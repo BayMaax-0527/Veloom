@@ -14,6 +14,8 @@ import {
 import { PHASE2_IPC_SCHEMAS, webSearchTurnRequestSchema } from "./IpcSchemasPhase2.js";
 import { PHASE3_IPC_SCHEMAS } from "./IpcSchemasPhase3.js";
 import { PHASE4_IPC_SCHEMAS } from "./IpcSchemasPhase4.js";
+import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
+import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
 
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
@@ -311,6 +313,7 @@ const appPreferencesPatchSchema = z.looseObject({
       defaultTodoDomain: domainScopeEnum.optional(),
     })
     .optional(),
+  agentRuntime: agentRuntimePreferencesSchema,
   runtimeEnv: z
     .looseObject({
       customVars: z.record(z.string(), z.string().max(8192)).optional(),
@@ -858,28 +861,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     boundedId.optional(),
   ]),
   "veloom:loomi:listProjectFiles": emptyTuple,
-  "veloom:cua:getStatus": emptyTuple,
-  "veloom:cua:installRuntime": emptyTuple,
-  "veloom:cua:openPermissionSettings": z.tuple([z.enum(["accessibility", "screen", "calendars"])]),
-  "veloom:cua:revealHelper": emptyTuple,
-  "veloom:cua:setRoutePolicy": z.tuple([z.enum(["auto", "direct_only", "force_inject"])]),
-  "veloom:cua:setAppRule": z.tuple([
-    z.string().trim().min(1).max(256),
-    z.enum(["always_allow", "always_deny"]),
-  ]),
-  "veloom:cua:removeAppRule": z.tuple([z.string().trim().min(1).max(256)]),
-  "veloom:cua:emergencyStop": emptyTuple,
-  "veloom:cua:getMonitorSnapshot": emptyTuple,
-  "veloom:cua:bringWindowToFront": z.tuple([
-    z.strictObject({
-      appId: z.string().max(1024).optional(),
-      appName: z.string().trim().min(1).max(256),
-      windowId: z.string().max(128).optional(),
-    }),
-  ]),
-  "veloom:cua:revokeSessionGrant": z.tuple([z.string().trim().min(1).max(256)]),
-  "veloom:cua:setOverlayVisible": z.tuple([z.boolean()]),
-  "veloom:cua:dismissMonitor": emptyTuple,
+  ...CUA_IPC_SCHEMAS,
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
@@ -926,4 +908,5 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   ...PHASE2_IPC_SCHEMAS,
   ...PHASE3_IPC_SCHEMAS,
   ...PHASE4_IPC_SCHEMAS,
+  ...AGENT_IPC_SCHEMAS,
 };

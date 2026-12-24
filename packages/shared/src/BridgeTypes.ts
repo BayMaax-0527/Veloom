@@ -335,6 +335,51 @@ export interface VeloomApi {
     ) => Promise<{ ok: boolean }>;
     onEvent: (listener: (event: StreamEvent) => void) => () => void;
   };
+  agent: {
+    steer: (
+      sessionId: string,
+      text: string
+    ) => Promise<{
+      ok: boolean;
+      item?: import("./AgentRuntimeTypes.js").TurnInboxItem;
+      snapshot: import("./AgentRuntimeTypes.js").TurnInboxSnapshot;
+      error?: string;
+    }>;
+    queueFollowup: (
+      sessionId: string,
+      text: string
+    ) => Promise<{
+      ok: boolean;
+      item?: import("./AgentRuntimeTypes.js").TurnInboxItem;
+      snapshot: import("./AgentRuntimeTypes.js").TurnInboxSnapshot;
+      error?: string;
+    }>;
+    removeQueued: (
+      sessionId: string,
+      itemId: string
+    ) => Promise<{
+      ok: boolean;
+      removed: boolean;
+      snapshot: import("./AgentRuntimeTypes.js").TurnInboxSnapshot;
+    }>;
+    clearQueue: (sessionId: string) => Promise<{
+      ok: boolean;
+      snapshot: import("./AgentRuntimeTypes.js").TurnInboxSnapshot;
+    }>;
+    getQueue: (sessionId: string) => Promise<import("./AgentRuntimeTypes.js").TurnInboxSnapshot>;
+    listInterrupted: () => Promise<import("./AgentRuntimeTypes.js").InterruptedSessionRecord[]>;
+    resumeInterrupted: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+    dismissInterrupted: (sessionId: string) => Promise<{ ok: boolean; dismissed: boolean }>;
+    onInboxUpdated: (
+      listener: (payload: {
+        sessionId: string;
+        snapshot: import("./AgentRuntimeTypes.js").TurnInboxSnapshot;
+      }) => void
+    ) => () => void;
+    onRecoveryUpdated: (
+      listener: (payload: { items: import("./AgentRuntimeTypes.js").InterruptedSessionRecord[] }) => void
+    ) => () => void;
+  };
   webSearch: {
     getConfig: () => Promise<import("./WebSearchTypes.js").WebSearchPublicConfig>;
     setConfig: (

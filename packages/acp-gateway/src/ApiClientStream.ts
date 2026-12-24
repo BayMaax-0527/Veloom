@@ -15,6 +15,8 @@ export interface ApiToolDefinition {
   description: string;
   inputSchema: Record<string, unknown>;
   kind?: string;
+  concurrencySafe?: boolean;
+  timeoutMs?: number;
 }
 
 export interface ApiMaterialText {
@@ -93,10 +95,26 @@ export interface RunApiTurnOptions {
   systemPrompt: string;
   messages: ApiChatTurnMessage[];
   tools?: ApiToolDefinition[];
-  executeTool?: (name: string, args: Record<string, unknown>) => Promise<ApiToolExecResult>;
+  executeTool?: (
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal
+  ) => Promise<ApiToolExecResult>;
   nativeSearch?: import("./ApiNativeSearch.js").ApiNativeSearchTurnOptions;
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
+  inbox?: import("./TurnInbox.js").TurnInbox;
+  maxParallelToolCalls?: number;
+  defaultToolTimeoutMs?: number;
+  repeatToolOptions?: import("./TurnGuards.js").RepeatToolTrackerOptions;
+  injectLatestReminder?: boolean;
+  locale?: string;
+  onBeforeLlmStep?: (info: { round: number; model: string }) => void | Promise<void>;
+  onBeforeToolExecute?: (info: {
+    round: number;
+    calls: ReadonlyArray<{ id: string; name: string }>;
+  }) => void | Promise<void>;
+  onInboxClaimed?: (items: readonly import("../../shared/src/Types.js").TurnInboxItem[]) => void;
   maxToolRounds?: number;
   /** Budget for external dispatches only. Local delivery of authorized bytes is not a tool call. */
   toolDispatchBudget?: number;

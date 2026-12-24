@@ -107,6 +107,26 @@ const usageMultiCurrencySchema = `
   );
 `;
 
+const SESSION_RUNTIME_STATE_SCHEMA_FP =
+  "session_runtime_state_v7:sessions(plan_mode,running_state,active_goal_json)";
+
+function applySessionRuntimeStateSchema(db: DatabaseSync): void {
+  const cols = new Set(
+    (db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name?: string }>).map((c) =>
+      String(c.name ?? "")
+    )
+  );
+  if (!cols.has("plan_mode")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN plan_mode INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!cols.has("running_state")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN running_state TEXT");
+  }
+  if (!cols.has("active_goal_json")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN active_goal_json TEXT");
+  }
+}
+
 export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
   {
     version: 1,
@@ -145,6 +165,12 @@ export const DESKTOP_MIGRATIONS: readonly DesktopMigrationStep[] = [
     up(db) {
       db.exec(usageMultiCurrencySchema);
     },
+  },
+  {
+    version: 7,
+    name: "session_runtime_state",
+    checksumSource: SESSION_RUNTIME_STATE_SCHEMA_FP,
+    up: applySessionRuntimeStateSchema,
   },
 ];
 

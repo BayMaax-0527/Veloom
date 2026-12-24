@@ -28,7 +28,9 @@ import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerPhase2Ipc } from "./MainIpcPhase2.js";
+import { registerAgentIpc } from "./MainIpcAgent.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
+import { clearSessionTurnState } from "./MainTurnHelpers.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
 import {
@@ -157,6 +159,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     async (_e, projectId: string) => {
       for (const sess of rt.db.listSessions(projectId)) {
         rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
+        clearSessionTurnState(rt, sess.id);
         clearTurnPermissions(rt, sess.id);
         rt.apiSessionApprovedPermissions.delete(sess.id);
         rt.webSearchGrants?.revokeSession(sess.id);
@@ -204,6 +207,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     async (_e, sessionId: string) => {
       const sess = rt.db.getSession(sessionId);
       rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
+      clearSessionTurnState(rt, sessionId);
       clearTurnPermissions(rt, sessionId);
       bumpSessionRevision(rt, sessionId);
       rt.apiSessionApprovedPermissions.delete(sessionId);
@@ -241,6 +245,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
     async (_e, sessionId: string, archived: boolean) => {
       if (archived) {
         rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
+        clearSessionTurnState(rt, sessionId);
         invalidateSessionApprovals(rt, sessionId);
         await closeLiveSession(rt, sessionId);
       }
@@ -662,4 +667,5 @@ export function registerCoreIpc(rt: MainRuntime): void {
   registerCoreSettingsIpc(rt);
   registerSearchAndUsageIpc(rt);
   registerPhase2Ipc(rt);
+  registerAgentIpc(rt);
 }

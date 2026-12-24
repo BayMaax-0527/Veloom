@@ -248,22 +248,37 @@ export function executeDirect(
     systemPrompt: string;
     messages: ApiChatTurnMessage[];
     tools?: ApiToolDefinition[];
-    executeTool?: (name: string, args: Record<string, unknown>) => Promise<ApiToolExecResult>;
+    executeTool?: (
+      name: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal
+    ) => Promise<ApiToolExecResult>;
     nativeSearch?: import("@veloom/acp-gateway").ApiNativeSearchTurnOptions;
     signal: AbortSignal;
     callbacks: ApiTurnCallbacks;
+    inbox?: import("@veloom/acp-gateway").TurnInbox;
+    onBeforeLlmStep?: (info: { round: number; model: string }) => void | Promise<void>;
+    onBeforeToolExecute?: (info: {
+      round: number;
+      calls: ReadonlyArray<{ id: string; name: string }>;
+    }) => void | Promise<void>;
+    onInboxClaimed?: (items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]) => void;
     fetchImpl?: typeof fetch;
     brief?: boolean;
   }
 ) {
   const { brief, ...options } = params;
   const baseRounds = brief ? 0 : (rt.cachedPreferences.agent?.maxToolRounds ?? 12);
+  const maxParallelToolCalls = rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6;
   return runApiTurn({
     profile,
     modelId: model.modelId,
     thoughtLevel: model.thoughtLevel,
     toolDispatchBudget: baseRounds,
     cuaToolDispatchBudget: brief ? 0 : Math.max(36, baseRounds),
+    maxParallelToolCalls,
+    injectLatestReminder: !brief,
+    locale: rt.cachedPreferences.locale,
     breaker: rt.llmCircuitBreaker,
     fetchImpl: electronFetch,
     ...options,

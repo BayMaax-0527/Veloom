@@ -241,6 +241,10 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
     loomAutoCycleEnabled: true,
     defaultTodoDomain: "work",
   },
+  agentRuntime: {
+    busyEnterBehavior: "steer",
+    maxParallelToolCalls: 6,
+  },
   runtimeEnv: {
     customVars: {},
     extraPathDirs: [],
@@ -628,6 +632,13 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
       postChatAutoDistill: raw?.agent?.postChatAutoDistill !== false,
       loomAutoCycleEnabled: raw?.agent?.loomAutoCycleEnabled !== false,
       defaultTodoDomain: raw?.agent?.defaultTodoDomain === "personal" ? "personal" : "work",
+    },
+    agentRuntime: {
+      busyEnterBehavior: raw?.agentRuntime?.busyEnterBehavior === "queue" ? "queue" : "steer",
+      maxParallelToolCalls: (() => {
+        const n = Number(raw?.agentRuntime?.maxParallelToolCalls);
+        return Number.isFinite(n) ? Math.max(1, Math.min(16, Math.round(n))) : 6;
+      })(),
     },
     runtimeEnv: {
       customVars: (() => {

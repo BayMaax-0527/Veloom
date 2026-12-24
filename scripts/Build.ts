@@ -38,6 +38,7 @@ await Promise.all([
     outfile: join(root, "dist/desktop/main.js"),
     bundle: true,
     minifySyntax: true,
+    minifyWhitespace: true,
     platform: "node",
     format: "esm",
     target: "node24",

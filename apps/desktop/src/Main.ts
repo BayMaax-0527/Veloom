@@ -110,6 +110,7 @@ async function start() {
       throw dbErr;
     }
   }
+  rt.sessionRecovery.reconcileInterruptedSessions();
   rt.loomCore = new DesktopLoom(rt);
   rt.configStore = new ConfigStore(
     join(rt.dataDir, "config"),

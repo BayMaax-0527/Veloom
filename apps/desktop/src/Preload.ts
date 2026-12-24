@@ -351,6 +351,18 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:chat:respondElicitation", requestId, decision, sessionId),
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
+  agent: {
+    steer: (sessionId, text) => invokeContract("veloom:agent:steer", sessionId, text),
+    queueFollowup: (sessionId, text) => invokeContract("veloom:agent:queueFollowup", sessionId, text),
+    removeQueued: (sessionId, itemId) => invokeContract("veloom:agent:removeQueued", sessionId, itemId),
+    clearQueue: (sessionId) => invokeContract("veloom:agent:clearQueue", sessionId),
+    getQueue: (sessionId) => invokeContract("veloom:agent:getQueue", sessionId),
+    listInterrupted: () => invokeContract("veloom:agent:listInterrupted"),
+    resumeInterrupted: (sessionId) => invokeContract("veloom:agent:resumeInterrupted", sessionId),
+    dismissInterrupted: (sessionId) => invokeContract("veloom:agent:dismissInterrupted", sessionId),
+    onInboxUpdated: (listener) => subscribePushEvent("veloom:agent:inboxUpdated", listener),
+    onRecoveryUpdated: (listener) => subscribePushEvent("veloom:agent:recoveryUpdated", listener),
+  },
   webSearch: {
     getConfig: () => invokeContract("veloom:webSearch:getConfig"),
     setConfig: (patch) => invokeContract("veloom:webSearch:setConfig", patch),

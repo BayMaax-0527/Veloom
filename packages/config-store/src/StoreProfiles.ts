@@ -198,6 +198,14 @@ export function setAppPreferencesOp(
           }
         : current.networkProxy,
       agent: patch.agent ? { ...current.agent!, ...patch.agent } : current.agent,
+      agentRuntime: patch.agentRuntime
+        ? {
+            busyEnterBehavior:
+              patch.agentRuntime.busyEnterBehavior ?? current.agentRuntime?.busyEnterBehavior ?? "steer",
+            maxParallelToolCalls:
+              patch.agentRuntime.maxParallelToolCalls ?? current.agentRuntime?.maxParallelToolCalls ?? 6,
+          }
+        : current.agentRuntime,
       runtimeEnv: patch.runtimeEnv
         ? {
             customVars:
