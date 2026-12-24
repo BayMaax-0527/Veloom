@@ -1,6 +1,6 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-23 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + 右栏顶栏/全格式悬浮修订卡与全局 V3 胶囊按钮收口 + 全量审计闭环`
+> **更新日期**：2026-12-24 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + 右栏顶栏/全格式悬浮修订卡与全局 V3 胶囊按钮收口 + 全量审计闭环`
 > **权威文档**：[架构与安全总纲](architecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
@@ -43,7 +43,38 @@
 
 ---
 
-## 三、已完成里程碑归档
+## 三、待排期清理与视觉打磨（待 Codex 16 项强体验补齐后集中处理）
+
+- [ ] **VEL-CLEANUP-LEGACY-LOOM · 右栏移除「内容索引」（改为 3 格）及全仓旧版脉络彻底清理**（2026-12-24 盘点定稿；待 Codex 16 项功能合入后再开独立分支执行）
+  - **保留红线（不动）**：Loomi 前端（`ProactiveAgentView`、`LoomiDialog`、全部 `Loomi*`、`LoomiMattersPanel`、`RightAgent*`、`SettingsLoomi*`、`CoreSettings*`、`AgentDelivery`）、Loom Lite v2 内核（`packages/context-loom/src/lite/*`、`loom-lite.sqlite`、`actions.sqlite`、`LoomTools`）、复用的多源采集/交付底座与 `QuickInbox`；暂保留被 `npm run test:loom-eval`（[HistoryRunner.ts](../scripts/loom-eval/HistoryRunner.ts)）依赖的 `packages/context-loom/src/core/` 59 个引擎文件与 `state.sqlite` `meta` 表，待 `loom-eval` 迁移至 Lite v2 后再拆。
+  - **1. 右栏方案 B（移除「内容索引」与空壳旧标签，改为 3 格）**：
+    - 删除 [RightContentCatalog.tsx](../packages/ui/src/components/RightContentCatalog.tsx)（536 行）及 `.rcat-*` 样式（[ThemeRightWorkbench.css](../packages/ui/src/styles/theme/ThemeRightWorkbench.css)）；移除全部 4 处触发入口（[RightWorkbenchGuide.tsx](../packages/ui/src/components/RightWorkbenchGuide.tsx) 新标签页卡片改为 3 格「本地文件 / 变更 / 终端」、[LoomiMattersPanel.tsx](../packages/ui/src/components/LoomiMattersPanel.tsx) 底栏「内容索引」、[DocumentPreviewHeader.tsx](../packages/ui/src/components/DocumentPreviewHeader.tsx) 菜单「项目内容索引」、[RightWorkbenchArtifacts.tsx](../packages/ui/src/components/RightWorkbenchArtifacts.tsx) `LoomNoteRightTab`）；
+    - 移除生产中已返回 `null` 或永远为空的 `loom_note`、`loom2_doc`、`loom2_action` 右栏标签、`RightWorkbenchGuide` 脉络磁贴/Omnibox 脉络分支、[LoomCatalog.ts](../packages/ui/src/components/LoomCatalog.ts)、[LoomRoleLabels.ts](../packages/ui/src/components/LoomRoleLabels.ts) 及 [ChatWelcomeHero.tsx](../packages/ui/src/components/ChatWelcomeHero.tsx) / [ChatWelcomeLaunchpadModel.ts](../packages/ui/src/components/ChatWelcomeLaunchpadModel.ts) 永远为空的脉络/待办卡片逻辑。
+  - **2. 前端彻底大扫除（0 运行时调用的旧脉络/旧待办代码）**：
+    - 删除 43 个已卸载的旧组件（约 14,820 行）：旧 `LoomWorkbenchV2*` / [RightLoomV2Tab.tsx](../packages/ui/src/components/RightLoomV2Tab.tsx) / 星图 `LoomStar*` / `LoomLibrary*`（19 文件）、旧 `TodoReviewHub*` / `TodoCatalog*` / `TodoManuscripts` / `TodoDeliveriesPanel`（11 文件）、旧 `CoreBriefPanel` / `BriefAsideLine` / `CoreProposalCard` / `CoreReprepare` / `CoreExport` / `CorePanorama*` / `CoreDraftRevisionBar` / `CorePlanReview` / `CoreDocumentConflict` / `CoreDocumentMerge`（13 文件）；拆分 `Timing`（`CoreDeliveryReview.tsx`）与 `useLearning`（`CoreLearning.tsx`）以释放 6 个传递死文件（`CoreDeliveryImpact`、`CoreEvidenceDialog`、`CorePreviewAccess`、`CoreDocumentAccess`、`CoreLearningMap` 等）；
+    - 清理 10 个未导入死 CSS 文件（2,068 行：`LoomStars.css`、`LoomReading.css`、`LoomLibrary.css`、`CoreBriefPanel.css`、`CorePanorama.css` 等）及活样式表内约 1,500 行死规则（`ThemeTodoAndSettings.css` `.vl-todo-*`、`ThemeRightDevWorkbenchPart2.css` `.vl-loom2-right-*`、`LoomCore.css` 39 个未用类等）；
+    - 清理 [UseLoomState.ts](../packages/ui/src/app/UseLoomState.ts) / [UseAppNavigation.ts](../packages/ui/src/app/UseAppNavigation.ts) / `PageVisit` / `AppTitlebarBreadcrumbs` 20+ 个死状态字段，以及 945 个仅服务死组件的中英 i18n 键（同步整理退场 33 个历史旧界面回归测试与 3 个 fixture）。
+  - **3. 后端、IPC、共享类型与主包瘦身（不影响 `loom-eval`）**：
+    - 将 [ActionJournal.ts](../packages/context-loom/src/lite/ActionJournal.ts) / [ActionMaterial.ts](../packages/context-loom/src/lite/ActionMaterial.ts) 改为直接导入 `DeliveryPrimitives.ts`（切断拖入 `main.js` 的 12 个旧 v1 模块），将 [LiteStateHost.ts](../apps/desktop/src/LiteStateHost.ts) 的 `publicEntry` 与 `core/Delivery.ts` 解耦（切断另外 4 个旧模块）；
+    - 删除 0 运行时且 0 `loom-eval` 依赖的死后端文件：`DesktopLoomLegacy.ts`、`CoreExport.ts`、`CorePlanHost/Work/Files/Output/Journal.ts`（5 文件）、`ChatLibrary.ts`、`core/Evidence.ts`、`ExtractionOrder.ts`、`SelfCommitments.ts`、`LibraryDraft.ts`、`DeliveryProjection.ts`，以及 [DesktopLoom.ts](../apps/desktop/src/DesktopLoom.ts) / [CoreSearch.ts](../apps/desktop/src/CoreSearch.ts) / [ChatMatterReferences.ts](../apps/desktop/src/ChatMatterReferences.ts) / [LoomGlossaryTerms.ts](../apps/desktop/src/LoomGlossaryTerms.ts) 内的不可达旧分支；评估同步退出未在生产启动的 [CoreWorker.ts](../apps/desktop/src/CoreWorker.ts)（`CoreWorker.cjs` ~1.3 MiB）默认构建打包；
+    - 清理 [CoreLoomIpc.ts](../apps/desktop/src/CoreLoomIpc.ts) / `Preload.ts` / `IpcContract.ts` / `IpcSchemas.ts` 中 11 个必抛错或无活调用的 `veloom:core:*` IPC 通道与 10 个死 `loom2.*` 手工待办包装；清理 [LoomTypes.ts](../packages/shared/src/LoomTypes.ts) 58 个全仓 0 引用导出、`config-store` 3 个死配置（`loomCadence`、`loomDecisionReady`、`loomAutoCycleEnabled`）及 [Server.ts](../packages/workspace-mcp/src/Server.ts) 死环境变量 `VELOOM_LOOM_PHASE`。
+  - **4. 活文案与剩余交互收口（已拍板）**：
+    - 将约 58 条仍在运行的中文/英文界面文案中的「脉络」/`Loom` 统一改为 `Loomi`（设置「Loomi 初筛 / 后台 Loomi 整理」、插件「Loomi 记忆」、定时任务「打开 Loomi」、预算提示等），替换 5 处旧 `<LoomGraphIcon>` 为 `<LoomiNavIcon>`；
+    - 普通对话与 Markdown 划词中的收集箱入口（「提炼到脉络 / 投入脉络」）保留能力，文案统一改为「发给 Loomi / 存入 Loomi」；`MatterCorrection` / `LibrarySuggestion` 同步对齐 Loomi 语义并剔除不可达的旧 `state.library` 分支。
+
+- [ ] **VEL-UI-SETTINGS-TAG-BUTTON-CONTRAST · 修复设置页「Tag 不像 Tag、按钮不像按钮」的视觉混淆**（2026-12-24 实测 5 张截图排查；待 Codex 16 项功能合入后一并收口）
+  - **现状问题与根因**：
+    1. **设置折叠行与状态 Tag 误用纯白控件底色，外观形同无边框幽灵按钮**：[ThemeModalsRefined.css](../packages/ui/src/styles/theme/ThemeModalsRefined.css) 中 `.vl-settings-panel .pill-tag` 使用了专为交互控件设计的纯白底色 `background: var(--vl-modal-control)` + 极浅描边 `--vl-modal-hair`，导致 [SettingsSecuritySection.tsx](../packages/ui/src/components/SettingsSecuritySection.tsx)（`拦截 7 · 放行 8`、`8 条规则`、`0 个目录`）、[SettingsNetworkEnvSection.tsx](../packages/ui/src/components/SettingsNetworkEnvSection.tsx)（`6 / 6 就绪`、`未配置`）、[SettingsChatAgentSection.tsx](../packages/ui/src/components/SettingsChatAgentSection.tsx)（`高级`）与 [SettingsGeneralSection.tsx](../packages/ui/src/components/SettingsGeneralSection.tsx)（`8 项`）右侧全部浮出纯白块，与相邻真实按钮（如 `重新打开`）视觉角色混淆。
+    2. **Computer Use 权限列表里只读状态 Tag 与操作按钮视觉完全撞脸**：[ComputerUsePanel.module.css](../packages/ui/src/components/ComputerUsePanel.module.css) 中 `.ruleBadge`（`已允许` 只读标签）与 `.ghostBtn`（`撤销` 操作按钮）采用了**完全相同的** `background: var(--vl-bg)` + 极淡 `border: 1px solid var(--vl-border-l2)` 胶囊样式，导致 `已允许` 没有状态语义色、而右侧 `撤销` 看起来毫无按钮触感与边界感。
+  - **统一整改方案**：
+    1. **明确「Tag（只读状态/计数）」与「Button（可点操作）」的视觉边界**：
+       - 折叠行右侧纯计数/元信息（`8 项`、`8 条规则`、`0 个目录`、`拦截 7 · 放行 8`、`未配置`、`高级`）：去掉纯白浮底，收敛为安静的**凹陷浅灰小胶囊（`--vl-subtle` 无硬白底）或 macOS 风格纯灰辅助文字**，与右侧 `>` 箭头自然贴合；
+       - 具明确正向/负向语义的状态 Tag（`已允许`、`6 / 6 就绪`、`已禁止`）：对齐离线语音包 `✓ 已就绪 · 263 MB` 范式，统一使用语义浅底深字胶囊（`--vl-success-soft`/`--vl-success-ink`、`--vl-danger-soft`/`--vl-danger` 等）；
+       - 操作按钮（`ComputerUsePanel` 的 `撤销` 及全设置页同类中低频操作按钮）：淘汰组件私有 `.ghostBtn` 弱边白块，统一复用 V3 规范按钮原语（次级实感按钮用 `.vl-modal-pill-btn` 带清晰 `--vl-border-l3` 描边与投影，或破坏性轻操作用对齐 `卸载` 的透明悬停 `.vl-modal-text-btn.is-danger`），同步全量扫描其余设置分区避免同类混淆。
+
+---
+
+## 四、已完成里程碑归档
 
 - [x] **VEL-UI-RIGHTPANE-CHROME & VEL-UI-BUTTON-AND-CARD-PARITY · 右栏多状态顶栏收束、全格式悬浮修订确认卡与全局 V3 按钮/卡片对齐（2026-12-23）**：
   - **顶栏骨架全格式统一与左空右挤治理**：保留全文档格式一致的顶栏骨架（不将 `编辑` / `···` 移入画布），在 `.right-pane` 隐藏重复文件名时通过 `.vl-right-header-meta` 为导图、Word、PPT、PDF、表格、Markdown、代码、图表与媒体/Artifact 补齐左侧轻量上下文或翻页控件；将 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx) 的 `DocumentAiStatusCapsule` 移回右侧并补齐 `hideAiBanner` / `browseAiSignal`；将 [ChartPreviewCanvas.tsx](../packages/ui/src/components/charts/ChartPreviewCanvas.tsx) 顶栏统一对齐 `.editor-header`；[RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx) 在当前标签已有待审草稿时自动隐藏全局 `.rp-draft-strip`。
