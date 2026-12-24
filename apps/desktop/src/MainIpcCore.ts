@@ -23,7 +23,7 @@ import type {
   ProviderConfigState,
   ProviderId,
 } from "../../../packages/shared/src/Types.js";
-import { applyAcpMode, probeProviderConfig } from "./MainAcpSession.js";
+import { applyAcpMode, isPermissiveAcpMode, probeProviderConfig } from "./MainAcpSession.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
@@ -32,7 +32,7 @@ import { registerAgentIpc } from "./MainIpcAgent.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
 import { clearSessionTurnState } from "./MainTurnHelpers.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
-import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
+import { ensureDefaultPersonalProject, isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
   assertInsideProject,
   buildCliSpawnEnv,
@@ -160,7 +160,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       for (const sess of rt.db.listSessions(projectId)) {
         rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
         clearSessionTurnState(rt, sess.id);
-        clearTurnPermissions(rt, sess.id);
+        clearTurnPermissions(rt, sess.id, { includeLifecycleOwned: true });
         rt.apiSessionApprovedPermissions.delete(sess.id);
         rt.webSearchGrants?.revokeSession(sess.id);
         rt.autoTitleEligibleSessions.delete(sess.id);
@@ -208,7 +208,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const sess = rt.db.getSession(sessionId);
       rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
       clearSessionTurnState(rt, sessionId);
-      clearTurnPermissions(rt, sessionId);
+      clearTurnPermissions(rt, sessionId, { includeLifecycleOwned: true });
       bumpSessionRevision(rt, sessionId);
       rt.apiSessionApprovedPermissions.delete(sessionId);
       rt.webSearchGrants?.revokeSession(sessionId);
@@ -316,6 +316,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
       runSessionConfigUpdate(rt, sessionId, async () => {
         const current = rt.db.getSession(sessionId);
         if (!current) throw new Error("会话不存在");
+        if (
+          patch.modeId &&
+          isPermissiveAcpMode(patch.modeId) &&
+          !isLoomiSessionId(sessionId) &&
+          rt.sessionWorkflows?.getPlanMode(sessionId)
+        ) {
+          throw new Error("计划模式下禁止切换到自动或完全访问模式，请先关闭计划模式。");
+        }
         const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
         const changesTarget =
           providerChanged ||
@@ -521,6 +529,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         return { ok: false, error: "请从主窗口重新选择脉络资料与对话模型" };
       }
       rt.jobRegistry?.resetWakeCounter(sessionId);
+      rt.crossSessionGuard?.onHumanTurn(sessionId);
       return executeChatTurn(rt, sessionId, text, attachments, undefined, expected, webSearch, access);
     },
     { onDeny: () => ({ ok: false, error: "请从主窗口重新选择脉络资料与对话模型" }) }

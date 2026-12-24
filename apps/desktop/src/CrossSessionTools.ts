@@ -105,10 +105,182 @@ function buildExcerpt(content: string, query: string, maxLen = 220): string {
   return `${prefix}${flat.slice(start, end)}${suffix}`;
 }
 
+export const MAX_CROSS_SESSION_HOP_DEPTH = 2;
+export const MAX_CONSECUTIVE_CROSS_SESSION_WAKES = 4;
+export const MAX_CROSS_SESSION_SENDS_PER_WINDOW = 6;
+export const CROSS_SESSION_RATE_WINDOW_MS = 60_000;
+
+export interface CrossSessionDispatchGuardOptions {
+  maxHopDepth?: number;
+  maxConsecutiveWakes?: number;
+  maxSendsPerWindow?: number;
+  rateWindowMs?: number;
+  now?: () => number;
+}
+
+export type CrossSessionDispatchDecision =
+  | { ok: true; nextHopDepth: number; consecutiveWakes: number }
+  | {
+      ok: false;
+      errorCode: "hop_limit_exceeded" | "consecutive_wakeup_limit_exceeded" | "rate_limit_exceeded";
+      error: string;
+      details: Record<string, number>;
+    };
+
+export class CrossSessionDispatchGuard {
+  readonly maxHopDepth: number;
+  readonly maxConsecutiveWakes: number;
+  readonly maxSendsPerWindow: number;
+  readonly rateWindowMs: number;
+  private readonly now: () => number;
+  private readonly activeHopBySession = new Map<string, number>();
+  private readonly pendingHopBySession = new Map<string, number>();
+  private readonly consecutiveWakesBySession = new Map<string, number>();
+  private readonly sendTimestampsByCaller = new Map<string, number[]>();
+
+  constructor(options: CrossSessionDispatchGuardOptions = {}) {
+    this.maxHopDepth = Math.max(1, Math.trunc(options.maxHopDepth ?? MAX_CROSS_SESSION_HOP_DEPTH));
+    this.maxConsecutiveWakes = Math.max(
+      1,
+      Math.trunc(options.maxConsecutiveWakes ?? MAX_CONSECUTIVE_CROSS_SESSION_WAKES)
+    );
+    this.maxSendsPerWindow = Math.max(
+      1,
+      Math.trunc(options.maxSendsPerWindow ?? MAX_CROSS_SESSION_SENDS_PER_WINDOW)
+    );
+    this.rateWindowMs = Math.max(1000, Math.trunc(options.rateWindowMs ?? CROSS_SESSION_RATE_WINDOW_MS));
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  onHumanTurn(sessionId: string): void {
+    this.consecutiveWakesBySession.delete(sessionId);
+    this.activeHopBySession.delete(sessionId);
+    this.pendingHopBySession.delete(sessionId);
+  }
+
+  beginTurn(sessionId: string, text?: string): number {
+    const pending = this.pendingHopBySession.get(sessionId) ?? 0;
+    this.pendingHopBySession.delete(sessionId);
+    const parsed = text ? extractCrossSessionHopDepth(text) : 0;
+    const hop = Math.max(pending, parsed);
+    if (hop > 0) this.activeHopBySession.set(sessionId, hop);
+    else this.activeHopBySession.delete(sessionId);
+    return hop;
+  }
+
+  endTurn(sessionId: string): void {
+    this.activeHopBySession.delete(sessionId);
+  }
+
+  getActiveHopDepth(sessionId: string): number {
+    return this.activeHopBySession.get(sessionId) ?? this.pendingHopBySession.get(sessionId) ?? 0;
+  }
+
+  getConsecutiveWakeCount(sessionId: string): number {
+    return this.consecutiveWakesBySession.get(sessionId) ?? 0;
+  }
+
+  disposeSession(sessionId: string): void {
+    this.activeHopBySession.delete(sessionId);
+    this.pendingHopBySession.delete(sessionId);
+    this.consecutiveWakesBySession.delete(sessionId);
+    this.sendTimestampsByCaller.delete(sessionId);
+  }
+
+  tryRecordDispatch(params: {
+    callerSessionId: string;
+    targetSessionId: string;
+    callerHopDepth?: number;
+    targetActive?: boolean;
+  }): CrossSessionDispatchDecision {
+    const currentHop = Math.max(
+      0,
+      Math.trunc(params.callerHopDepth ?? this.getActiveHopDepth(params.callerSessionId))
+    );
+    const nextHopDepth = currentHop + 1;
+    if (nextHopDepth > this.maxHopDepth) {
+      return {
+        ok: false,
+        errorCode: "hop_limit_exceeded",
+        error: `Rejected: cross-session hop depth ${nextHopDepth} exceeds maximum allowed depth (${this.maxHopDepth}). A human turn is required to continue further hops.`,
+        details: { currentHopDepth: currentHop, nextHopDepth, maxHopDepth: this.maxHopDepth },
+      };
+    }
+
+    const consecutiveWakes = this.consecutiveWakesBySession.get(params.targetSessionId) ?? 0;
+    if (consecutiveWakes >= this.maxConsecutiveWakes) {
+      return {
+        ok: false,
+        errorCode: "consecutive_wakeup_limit_exceeded",
+        error: `Rejected: target session "${params.targetSessionId}" reached the maximum consecutive autonomous cross-session wakeups (${consecutiveWakes}/${this.maxConsecutiveWakes}). A human message resets this limit.`,
+        details: { consecutiveWakes, maxConsecutiveWakes: this.maxConsecutiveWakes },
+      };
+    }
+
+    const nowMs = this.now();
+    const cutoff = nowMs - this.rateWindowMs;
+    const recent = (this.sendTimestampsByCaller.get(params.callerSessionId) ?? []).filter(
+      (ts) => ts > cutoff
+    );
+    if (recent.length >= this.maxSendsPerWindow) {
+      const oldest = recent[0] ?? nowMs;
+      const retryAfterMs = Math.max(1, oldest + this.rateWindowMs - nowMs);
+      this.sendTimestampsByCaller.set(params.callerSessionId, recent);
+      return {
+        ok: false,
+        errorCode: "rate_limit_exceeded",
+        error: `Rejected: cross-session send rate limit exceeded (${recent.length}/${this.maxSendsPerWindow} within ${Math.round(this.rateWindowMs / 1000)}s). Retry after ${Math.ceil(retryAfterMs / 1000)}s.`,
+        details: {
+          recentSends: recent.length,
+          maxSendsPerWindow: this.maxSendsPerWindow,
+          windowMs: this.rateWindowMs,
+          retryAfterMs,
+        },
+      };
+    }
+
+    recent.push(nowMs);
+    this.sendTimestampsByCaller.set(params.callerSessionId, recent);
+    const nextWakes = consecutiveWakes + 1;
+    this.consecutiveWakesBySession.set(params.targetSessionId, nextWakes);
+    const prevPending = this.pendingHopBySession.get(params.targetSessionId) ?? 0;
+    this.pendingHopBySession.set(params.targetSessionId, Math.max(prevPending, nextHopDepth));
+    if (params.targetActive) {
+      const prevActive = this.activeHopBySession.get(params.targetSessionId) ?? 0;
+      this.activeHopBySession.set(params.targetSessionId, Math.max(prevActive, nextHopDepth));
+    }
+    return { ok: true, nextHopDepth, consecutiveWakes: nextWakes };
+  }
+}
+
+const defaultGuardsByDb = new WeakMap<object, CrossSessionDispatchGuard>();
+
+function getGuardForBinding(binding: WorkspaceCrossSessionBinding): CrossSessionDispatchGuard {
+  if (binding.guard) return binding.guard;
+  let guard = defaultGuardsByDb.get(binding.db);
+  if (!guard) {
+    guard = new CrossSessionDispatchGuard();
+    defaultGuardsByDb.set(binding.db, guard);
+  }
+  return guard;
+}
+
+export function extractCrossSessionHopDepth(text: string): number {
+  let maxDepth = 0;
+  const re = /<cross_session_message\b[^>]*\bhop_depth="(\d+)"/gi;
+  for (const match of text.matchAll(re)) {
+    const parsed = Number.parseInt(match[1] ?? "0", 10);
+    if (Number.isFinite(parsed) && parsed > maxDepth) maxDepth = parsed;
+  }
+  return maxDepth;
+}
+
 export interface WorkspaceCrossSessionBinding {
   callerSessionId: string;
   callerTitle: string;
   currentProjectId?: string;
+  currentHopDepth?: number;
+  guard?: CrossSessionDispatchGuard;
   db: Pick<
     VeloomDatabase,
     | "listProjects"
@@ -129,9 +301,14 @@ export function formatCrossSessionMessage(params: {
   fromSessionId: string;
   fromTitle: string;
   message: string;
+  hopDepth?: number;
 }): string {
+  const hopAttr =
+    typeof params.hopDepth === "number" && Number.isFinite(params.hopDepth) && params.hopDepth > 0
+      ? ` hop_depth="${Math.trunc(params.hopDepth)}"`
+      : "";
   return [
-    `<cross_session_message from_session="${escapeXmlAttr(params.fromSessionId)}" from_title="${escapeXmlAttr(params.fromTitle)}">`,
+    `<cross_session_message from_session="${escapeXmlAttr(params.fromSessionId)}" from_title="${escapeXmlAttr(params.fromTitle)}"${hopAttr}>`,
     params.message.trim(),
     "</cross_session_message>",
   ].join("\n");
@@ -155,9 +332,14 @@ export function executeCrossSessionTool(
       )
     );
 
-    const projects = projectIdFilter
-      ? [db.getProject(projectIdFilter)].filter((p): p is NonNullable<typeof p> => Boolean(p))
-      : db.listProjects();
+    const scopedProjectId = binding.currentProjectId?.trim() || "";
+    const projects = scopedProjectId
+      ? projectIdFilter && projectIdFilter !== scopedProjectId
+        ? []
+        : [db.getProject(scopedProjectId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
+      : projectIdFilter
+        ? [db.getProject(projectIdFilter)].filter((p): p is NonNullable<typeof p> => Boolean(p))
+        : db.listProjects();
 
     const rows: Array<{
       sessionId: string;
@@ -233,6 +415,12 @@ export function executeCrossSessionTool(
       if (!sess || sess.archived) {
         return { isError: true, outputText: `Session "${targetSessionId}" not found or archived.` };
       }
+      if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) {
+        return {
+          isError: true,
+          outputText: `Rejected: session "${targetSessionId}" belongs to another project.`,
+        };
+      }
       const proj = db.getProject(sess.projectId);
       const qLower = query.toLowerCase();
       const hits = db
@@ -258,7 +446,9 @@ export function executeCrossSessionTool(
       .filter((hit) => {
         if (binding.isSubagentSession?.(hit.sessionId)) return false;
         const sess = db.getSession(hit.sessionId);
-        return Boolean(sess && !sess.archived);
+        if (!sess || sess.archived) return false;
+        if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) return false;
+        return true;
       })
       .slice(0, limit);
     return {
@@ -277,6 +467,12 @@ export function executeCrossSessionTool(
     const sess = db.getSession(targetSessionId);
     if (!sess || sess.archived) {
       return { isError: true, outputText: `Session "${targetSessionId}" not found or archived.` };
+    }
+    if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) {
+      return {
+        isError: true,
+        outputText: `Rejected: session "${targetSessionId}" belongs to another project.`,
+      };
     }
     const limit = Math.max(
       1,
@@ -351,14 +547,45 @@ export function executeCrossSessionTool(
         outputText: `Rejected: target session "${targetSessionId}" is archived and cannot receive messages.`,
       };
     }
+    if (binding.currentProjectId && target.projectId !== binding.currentProjectId) {
+      return {
+        isError: true,
+        outputText: `Rejected: target session "${targetSessionId}" belongs to another project.`,
+      };
+    }
+
+    const targetActive = binding.isSessionActive(targetSessionId);
+    const guard = getGuardForBinding(binding);
+    const decision = guard.tryRecordDispatch({
+      callerSessionId,
+      targetSessionId,
+      callerHopDepth: binding.currentHopDepth,
+      targetActive,
+    });
+    if (!decision.ok) {
+      return {
+        isError: true,
+        outputText: JSON.stringify(
+          {
+            ok: false,
+            errorCode: decision.errorCode,
+            error: decision.error,
+            ...decision.details,
+          },
+          null,
+          2
+        ),
+      };
+    }
 
     const attributed = formatCrossSessionMessage({
       fromSessionId: callerSessionId,
       fromTitle: callerTitle || callerSessionId,
       message,
+      hopDepth: decision.nextHopDepth,
     });
     const inbox = binding.getInbox(targetSessionId);
-    if (binding.isSessionActive(targetSessionId)) {
+    if (targetActive) {
       const item = inbox.steer(attributed, "cross-session");
       return {
         outputText: JSON.stringify(
@@ -367,6 +594,8 @@ export function executeCrossSessionTool(
             targetSessionId: target.id,
             targetTitle: target.title,
             deliveryMode: "steer",
+            hopDepth: decision.nextHopDepth,
+            consecutiveWakes: decision.consecutiveWakes,
             inboxItemId: item.id,
           },
           null,
@@ -384,6 +613,8 @@ export function executeCrossSessionTool(
           targetSessionId: target.id,
           targetTitle: target.title,
           deliveryMode: "followup_dispatched",
+          hopDepth: decision.nextHopDepth,
+          consecutiveWakes: decision.consecutiveWakes,
           inboxItemId: item.id,
         },
         null,

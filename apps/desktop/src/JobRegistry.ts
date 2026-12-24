@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { TurnInbox } from "@veloom/acp-gateway";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -50,6 +51,7 @@ interface InternalJob {
   spilled: boolean;
   spillPath?: string;
   spillStream?: WriteStream;
+  spillClosePromise?: Promise<void>;
   spillBytes: number;
   child?: ChildProcess;
   abortController?: AbortController;
@@ -322,25 +324,61 @@ export class JobRegistry {
     return { ok: true, job: this.toSummary(job) };
   }
 
-  disposeSession(sessionId: string): void {
+  disposeSession(sessionId: string): Promise<void> {
     const toRemove = [...this.jobs.values()].filter((job) => job.sessionId === sessionId);
+    const cleanups: Promise<void>[] = [];
     for (const job of toRemove) {
       if (job.status === "running") {
         if (job.child) killProcessTree(job.child);
         if (job.abortController) job.abortController.abort(new Error("Session disposed"));
         this.settleJob(job, "killed", { error: "Session disposed" }, false);
       }
-      this.closeSpillStream(job);
-      if (job.spillPath) void moveToSystemTrash(job.spillPath).catch(() => {});
+      const closePromise = job.spillClosePromise ?? this.closeSpillStream(job);
+      const spillPath = job.spillPath;
+      if (spillPath) {
+        cleanups.push(
+          closePromise
+            .catch(() => {})
+            .then(() => moveToSystemTrash(spillPath))
+            .then(() => undefined)
+            .catch(() => undefined)
+        );
+      }
       this.jobs.delete(job.id);
     }
     this.consecutiveWakesBySession.delete(sessionId);
     if (toRemove.length > 0) this.emitJobsUpdated(sessionId, true);
+    return cleanups.length > 0 ? Promise.all(cleanups).then(() => undefined) : Promise.resolve();
   }
 
-  disposeAll(): void {
+  disposeAll(): Promise<void> {
     const sessions = new Set([...this.jobs.values()].map((j) => j.sessionId));
-    for (const sessionId of sessions) this.disposeSession(sessionId);
+    const tasks = [...sessions].map((sessionId) => this.disposeSession(sessionId));
+    return tasks.length > 0 ? Promise.all(tasks).then(() => undefined) : Promise.resolve();
+  }
+
+  async sweepStaleSpillFiles(): Promise<number> {
+    if (!this.spillDir) return 0;
+    let entries: string[];
+    try {
+      entries = await readdir(this.spillDir);
+    } catch {
+      return 0;
+    }
+    const activePaths = new Set(
+      [...this.jobs.values()].map((job) => job.spillPath).filter((p): p is string => Boolean(p))
+    );
+    let trashed = 0;
+    for (const name of entries) {
+      if (!/^job_[A-Za-z0-9_-]+\.log$/.test(name)) continue;
+      const fullPath = join(this.spillDir, name);
+      if (activePaths.has(fullPath)) continue;
+      const ok = await moveToSystemTrash(fullPath)
+        .then(() => true)
+        .catch(() => false);
+      if (ok) trashed += 1;
+    }
+    return trashed;
   }
 
   private appendChunk(
@@ -388,14 +426,34 @@ export class JobRegistry {
     }
   }
 
-  private closeSpillStream(job: InternalJob): void {
-    if (!job.spillStream) return;
-    try {
-      job.spillStream.end();
-    } catch {
-      // ignore
-    }
+  private closeSpillStream(job: InternalJob): Promise<void> {
+    if (job.spillClosePromise) return job.spillClosePromise;
+    const stream = job.spillStream;
+    if (!stream) return Promise.resolve();
     job.spillStream = undefined;
+    if (stream.closed || stream.destroyed) {
+      job.spillClosePromise = Promise.resolve();
+      return job.spillClosePromise;
+    }
+    job.spillClosePromise = new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 1500);
+      timer.unref?.();
+      stream.once("close", done);
+      stream.once("error", done);
+      try {
+        stream.end();
+      } catch {
+        done();
+      }
+    });
+    return job.spillClosePromise;
   }
 
   private settleJob(

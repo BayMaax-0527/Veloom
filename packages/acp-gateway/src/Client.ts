@@ -680,24 +680,37 @@ export class AcpGatewaySession {
     options: acp.NewSessionResponse["configOptions"],
     modes?: acp.NewSessionResponse["modes"]
   ): Promise<ProviderConfigState> {
-    if (prefs.modelId && isBlockedModelId(prefs.modelId)) {
+    const rawRequestedModel = typeof prefs.modelId === "string" ? prefs.modelId.trim() : "";
+    const normalizedModelId = rawRequestedModel && rawRequestedModel !== "default" ? rawRequestedModel : null;
+    if (normalizedModelId && isBlockedModelId(normalizedModelId)) {
       throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
     }
+    const readRawModelValue = (opts?: acp.SessionConfigOption[] | null): string | null => {
+      if (!Array.isArray(opts)) return null;
+      const opt = opts.find((o) => o.type === "select" && (o.category === "model" || o.id === "model"));
+      return opt && opt.type === "select" && typeof opt.currentValue === "string" ? opt.currentValue : null;
+    };
     let config = extractProviderConfigState(prefs.providerId, options, modes);
-    const rawModelOpt = Array.isArray(options)
-      ? options.find((o) => o.type === "select" && (o.category === "model" || o.id === "model"))
-      : undefined;
-    const bootedWithBlockedModel = Boolean(
-      rawModelOpt && rawModelOpt.type === "select" && isBlockedModelId(rawModelOpt.currentValue)
-    );
+    const rawInitialModel = readRawModelValue(options);
+    const bootedWithBlockedModel = Boolean(rawInitialModel && isBlockedModelId(rawInitialModel));
     const targetModelId =
-      prefs.modelId || (bootedWithBlockedModel ? (config.models[0]?.value ?? null) : null);
-    if (bootedWithBlockedModel && !targetModelId) {
+      normalizedModelId || (bootedWithBlockedModel ? (config.models[0]?.value ?? null) : null);
+    if (bootedWithBlockedModel && (!targetModelId || !config.modelConfigId)) {
       throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
     }
     if (targetModelId && config.modelConfigId && targetModelId !== config.currentModelId) {
       const updated = await this.setConfigOption(config.modelConfigId, targetModelId);
+      const rawUpdatedModel = readRawModelValue(updated.configOptions);
+      if (rawUpdatedModel && isBlockedModelId(rawUpdatedModel)) {
+        throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+      }
       config = extractProviderConfigState(prefs.providerId, updated.configOptions, undefined, config);
+      if (bootedWithBlockedModel && config.currentModelId !== targetModelId) {
+        throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
+      }
+    }
+    if (bootedWithBlockedModel && (!config.modelConfigId || config.currentModelId !== targetModelId)) {
+      throw new Error(BLOCKED_CLAUDE_POLICY_REASON);
     }
     if (prefs.thoughtLevel && config.thoughtConfigId && prefs.thoughtLevel !== config.currentThoughtLevel) {
       const updated = await this.setConfigOption(config.thoughtConfigId, prefs.thoughtLevel);

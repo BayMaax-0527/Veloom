@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import type { ApiMaterialImage, ApiToolExecResult } from "@veloom/acp-gateway";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import {
@@ -472,9 +473,17 @@ export async function executeOfficeDocumentTool(
         outDir: workDir,
         signal: ctx.signal,
       });
-      const stagePath = join(dirname(target.path), `.veloom-recalc-${Date.now()}-${basename(target.path)}`);
-      await copyFile(converted.outputPath, stagePath);
-      await rename(stagePath, target.path);
+      const stagePath = join(
+        dirname(target.path),
+        `.veloom-recalc-${Date.now()}-${randomUUID().slice(0, 8)}-${basename(target.path)}`
+      );
+      try {
+        await copyFile(converted.outputPath, stagePath);
+        await rename(stagePath, target.path);
+      } catch (stageErr) {
+        await moveToSystemTrash(stagePath).catch(() => {});
+        throw stageErr;
+      }
       const outStat = await stat(target.path);
       const formulaErrors = await scanXlsxCachedFormulaErrors(target.path);
       ctx.onWrite(target.path);

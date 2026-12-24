@@ -52,6 +52,7 @@ import type { SessionWorkflowManager } from "./SessionWorkflowState.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import type { SidechatService } from "./SidechatService.js";
 import type { AgentTeamBoard } from "./AgentTeamBoard.js";
+import type { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import type { GoalDriver } from "./GoalDriver.js";
 import type { SubagentService } from "./SubagentService.js";
 import { getOrCreateTurnInbox, initAgentRuntimeServices } from "./MainRuntimeAgent.js";
@@ -164,6 +165,7 @@ export interface MainRuntime {
   readonly subagents: SubagentService;
   readonly teamBoard: AgentTeamBoard;
   readonly goalDriver: GoalDriver;
+  readonly crossSessionGuard: CrossSessionDispatchGuard;
   readonly mcpLoadedTools: Map<string, Map<string, Set<string>>>;
   wakeIdleSessionFromJob?: (sessionId: string) => void;
   dispatchIdleSessionTurn?: (sessionId: string) => void;
@@ -179,7 +181,10 @@ export interface MainRuntime {
   readonly apiSessionApprovedPermissions: Map<string, Set<string>>;
   readonly webSearchGrants: WebSearchSessionGrantRegistry;
   readonly mailOAuth: MailOAuthCredentialManager;
-  readonly pendingPermissions: Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>;
+  readonly pendingPermissions: Map<
+    string,
+    { sessionId: string; lifecycleOwned?: boolean; resolve: (optionId: string | null) => void }
+  >;
   readonly pendingElicitations: Map<
     string,
     { sessionId: string; elicitationId?: string; resolve: (decision: ElicitationDecisionPayload) => void }
@@ -259,11 +264,15 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     subagents: undefined as unknown as SubagentService,
     teamBoard: undefined as unknown as AgentTeamBoard,
     goalDriver: undefined as unknown as GoalDriver,
+    crossSessionGuard: undefined as unknown as CrossSessionDispatchGuard,
     mcpLoadedTools: new Map<string, Map<string, Set<string>>>(),
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
-    pendingPermissions: new Map<string, { sessionId: string; resolve: (optionId: string | null) => void }>(),
+    pendingPermissions: new Map<
+      string,
+      { sessionId: string; lifecycleOwned?: boolean; resolve: (optionId: string | null) => void }
+    >(),
     pendingElicitations: new Map<
       string,
       { sessionId: string; elicitationId?: string; resolve: (decision: ElicitationDecisionPayload) => void }
@@ -404,7 +413,7 @@ export function invalidateTaskApprovals(rt: MainRuntime, preserveDirect = false)
   for (const entry of rt.liveSessions.values()) entry.approvedPermissionKeys?.clear();
   const waiting = new Set(Array.from(rt.pendingPermissions?.values() ?? [], (p) => p.sessionId));
   for (const item of rt.pendingElicitations?.values() ?? []) waiting.add(item.sessionId);
-  for (const id of waiting) clearTurnPermissions(rt, id);
+  for (const id of waiting) clearTurnPermissions(rt, id, { includeLifecycleOwned: true });
 }
 
 export function invalidateSessionApprovals(rt: MainRuntime, sessionId: string): void {
@@ -412,7 +421,7 @@ export function invalidateSessionApprovals(rt: MainRuntime, sessionId: string): 
   rt.webSearchGrants?.revokeSession(sessionId);
   rt.apiSessionApprovedPermissions.delete(sessionId);
   rt.liveSessions.get(sessionId)?.approvedPermissionKeys.clear();
-  clearTurnPermissions(rt, sessionId);
+  clearTurnPermissions(rt, sessionId, { includeLifecycleOwned: true });
 }
 
 export async function closeAllLiveSessions(

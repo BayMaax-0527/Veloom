@@ -27,14 +27,20 @@ export async function runDesktopAcpSidechatPrompt(
   params: SidechatAcpPromptParams
 ): Promise<{ stopReason: string }> {
   assertAllowedCliProvider({ providerId: params.providerId });
-  if (params.modelId) {
-    assertAllowedApiRequest({ modelId: params.modelId });
+  const normalizedModelId =
+    typeof params.modelId === "string" && params.modelId.trim() && params.modelId.trim() !== "default"
+      ? params.modelId.trim()
+      : null;
+  if (normalizedModelId) {
+    assertAllowedApiRequest({ modelId: normalizedModelId });
   }
+  params.signal.throwIfAborted();
 
   const providers = await detectDesktopAcpProviders(rt, {
     onlyInstalledOrAdded: false,
     includeAuthStatus: true,
   });
+  params.signal.throwIfAborted();
   const provider = providers.find((p) => p.id === params.providerId);
   if (provider) {
     assertAllowedCliProvider({
@@ -48,12 +54,14 @@ export async function runDesktopAcpSidechatPrompt(
   }
 
   const baseEnv = await engineSpawnEnv(rt, provider);
+  params.signal.throwIfAborted();
   const preparedLaunch = await prepareInteractiveProviderLaunch({
     provider,
     baseEnv,
     projectPath: params.projectPath,
     extraSearchDirs: rt.cachedPreferences?.runtimeEnv?.extraPathDirs ?? [],
   });
+  params.signal.throwIfAborted();
 
   const client = new AcpGatewaySession({
     command: provider.launchCommand,
@@ -72,8 +80,13 @@ export async function runDesktopAcpSidechatPrompt(
     onElicitation: async () => ({ action: "cancel" }),
   });
 
+  let inPrompt = false;
   const onAbort = () => {
-    void client.cancel().catch(() => {});
+    if (inPrompt && client.sessionId) {
+      void client.cancel().catch(() => {});
+    } else {
+      void client.close().catch(() => {});
+    }
   };
   params.signal.addEventListener("abort", onAbort, { once: true });
 
@@ -86,21 +99,24 @@ export async function runDesktopAcpSidechatPrompt(
       mcpServers: [],
       timeoutMs: 30_000,
     });
+    params.signal.throwIfAborted();
     await client.applySessionPreferences(
       {
         providerId: params.providerId,
-        modelId: params.modelId ?? null,
+        modelId: normalizedModelId,
       },
       created.configOptions,
       created.modes
     );
     params.signal.throwIfAborted();
     const combinedPrompt = [params.systemPrompt, params.promptText].filter(Boolean).join("\n\n");
+    inPrompt = true;
     const response = await client.prompt(combinedPrompt, params.signal);
     return {
       stopReason: params.signal.aborted ? "cancelled" : (response.stopReason ?? "end_turn"),
     };
   } finally {
+    inPrompt = false;
     params.signal.removeEventListener("abort", onAbort);
     await client.close().catch(() => {});
   }

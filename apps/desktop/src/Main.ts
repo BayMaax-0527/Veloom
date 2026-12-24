@@ -226,6 +226,7 @@ async function openInteractive() {
       dataDir: rt.dataDir,
       codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
     }).catch(() => {});
+    void rt.jobRegistry?.sweepStaleSpillFiles().catch(() => {});
   }
   stopBackgroundLoops = () => {
     stopStartupProviderScan();
@@ -464,9 +465,15 @@ async function shutDown(): Promise<void> {
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();
     rt.sessionWorkflows?.disposeAll();
-    rt.jobRegistry?.disposeAll();
-    rt.sidechatService?.disposeAll();
-    rt.subagents?.disposeAll();
+    const disposeJobs = rt.jobRegistry
+      ? settle(rt.jobRegistry.disposeAll(), "清理后台任务溢出日志")
+      : Promise.resolve();
+    const disposeSidechats = rt.sidechatService
+      ? settle(rt.sidechatService.disposeAll(), "关闭侧边问答 ACP 会话")
+      : Promise.resolve();
+    const disposeSubagents = rt.subagents
+      ? settle(rt.subagents.disposeAll(), "关闭子代理 ACP 会话")
+      : Promise.resolve();
     rt.goalDriver?.disposeAll();
     stopActiveFileWatcher(rt);
     if (rt.tray && !rt.tray.isDestroyed()) {
@@ -476,7 +483,7 @@ async function shutDown(): Promise<void> {
     rt.extensionConnections.abort(new Error("应用正在退出"));
     for (const [id, controller] of rt.activeTurns) {
       controller.abort(new Error("应用正在退出"));
-      clearTurnPermissions(rt, id);
+      clearTurnPermissions(rt, id, { includeLifecycleOwned: true });
       rt.sessionRecovery?.clearTurnRunning(id);
     }
     for (const [reqId, pending] of Array.from(rt.pendingPermissions.entries())) {
@@ -511,6 +518,9 @@ async function shutDown(): Promise<void> {
       closeMatterStore,
       stopScheduler,
       closeSessions,
+      disposeJobs,
+      disposeSidechats,
+      disposeSubagents,
       disposePools,
       closeCuaBridge,
       disposeAuth,

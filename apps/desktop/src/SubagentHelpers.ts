@@ -88,6 +88,7 @@ export interface LaunchSubagentInput {
   name?: string;
   role?: string;
   providerKind?: SubagentProviderKind;
+  providerId?: ProviderId;
   modelId?: string;
 }
 

@@ -70,6 +70,7 @@ import {
   handleTurnSlashCommands,
   recordTurnToolBatchStep,
   recoverContextOverflowHistory,
+  scheduleQueuedFollowupTurn,
   validateDirectProfileForTurn,
 } from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
@@ -112,10 +113,15 @@ export async function executeChatTurn(
     Boolean(Array.isArray(attachments) && attachments.length > 0),
     Boolean(retry)
   );
-  if (slash.handled) return { ok: true };
+  if (slash.planSyncPromise) await slash.planSyncPromise;
+  if (slash.handled) {
+    scheduleQueuedFollowupTurn(rt, sessionId, (followupText) => executeChatTurn(rt, sessionId, followupText));
+    return { ok: true };
+  }
   const effectiveText = slash.text;
   const controller = new AbortController();
   rt.activeTurns.set(sessionId, controller);
+  rt.crossSessionGuard?.beginTurn(sessionId, effectiveText);
   let succeeded = false;
   let turnOutcome: "completed" | "cancelled" | "error" = "error";
   let turnErrorMessage: string | undefined;
@@ -187,6 +193,7 @@ export async function executeChatTurn(
         await closeLiveSession(rt, sessionId);
     } finally {
       rt.activeTurns.delete(sessionId);
+      rt.crossSessionGuard?.endTurn(sessionId);
       rt.onComputerUseTurnEnded?.(sessionId);
       if (turnEnteredRunning) {
         rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);

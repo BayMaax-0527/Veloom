@@ -8,9 +8,24 @@ import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
 import { scopedTools } from "./LiteTools.js";
-import { applyAcpMode, buildMcpServersForSession, probeProviderConfig } from "./MainAcpConfig.js";
+import { isLoomiSessionId } from "./LoomiSessionPool.js";
+import {
+  applyAcpMode,
+  buildMcpServersForSession,
+  isPermissiveAcpMode,
+  probeProviderConfig,
+  selectPlanSafeAcpMode,
+  syncLiveAcpSessionForPlanMode,
+} from "./MainAcpConfig.js";
 
-export { applyAcpMode, buildMcpServersForSession, probeProviderConfig };
+export {
+  applyAcpMode,
+  buildMcpServersForSession,
+  isPermissiveAcpMode,
+  probeProviderConfig,
+  selectPlanSafeAcpMode,
+  syncLiveAcpSessionForPlanMode,
+};
 import { createAcpMcpApprovalTracker } from "./AcpInteractions.js";
 import {
   invalidateProviderLaunchCache,
@@ -107,13 +122,17 @@ export async function ensureLiveSession(
   }
   const existing = rt.liveSessions.get(sessionId);
   const deferredReload = rt.deferredSessionReloads.has(sessionId);
+  const planModeActive =
+    !foreground && !isLoomiSessionId(sessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(sessionId));
+  const effectiveWantedMode = planModeActive && isPermissiveAcpMode(sess.modeId) ? null : sess.modeId;
   const baseMatch = Boolean(
     existing &&
       !deferredReload &&
       existing.providerId === sess.providerId &&
       (!sess.modelId || sess.modelId === "default" || existing.configState.currentModelId === sess.modelId) &&
       (!foreground || (existing.requestedForegroundMode ?? null) === (sess.modeId ?? null)) &&
-      (!sess.modeId || existing.configState.currentModeId === sess.modeId) &&
+      (!effectiveWantedMode || existing.configState.currentModeId === effectiveWantedMode) &&
+      !(planModeActive && isPermissiveAcpMode(existing.configState.currentModeId)) &&
       existing.client.isConnected &&
       existing.mcpHeaderKey === mcpHeaderKey &&
       (!existing.mcpRelayAlive || existing.mcpRelayAlive())
@@ -561,6 +580,9 @@ export async function ensureLiveSession(
     const approval = await openOfficeWriteApproval(
       async (target, disconnected, summary) => {
         const eventSessionId = entry.activeEventSessionId ?? sessionId;
+        if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+          return false;
+        }
         const turn = rt.activeTurns.get(eventSessionId) ?? rt.activeTurns.get(sessionId);
         if (!turn || !entry.inTurn || turn.signal.aborted) return false;
         const path = await resolveProjectPath(project.path, target, true);
@@ -665,6 +687,7 @@ export async function ensureLiveSession(
     // Sync persisted model, thinking level, and official ACP authorization mode into the newly launched session
     if (
       sess.modelId &&
+      sess.modelId !== "default" &&
       entry.configState.modelConfigId &&
       sess.modelId !== entry.configState.currentModelId
     ) {
@@ -700,7 +723,20 @@ export async function ensureLiveSession(
     const desiredModeId = foreground
       ? (sess.modeId ?? null)
       : (sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null);
-    if (
+    if (planModeActive) {
+      const safeMode = selectPlanSafeAcpMode(entry.configState.modes, entry.configState.currentModeId);
+      const candidateMode = desiredModeId && !isPermissiveAcpMode(desiredModeId) ? desiredModeId : safeMode;
+      if (
+        candidateMode &&
+        candidateMode !== entry.configState.currentModeId &&
+        entry.configState.modes?.some((option) => option.value === candidateMode)
+      ) {
+        await applyAcpMode(entry, candidateMode);
+      }
+      if (isPermissiveAcpMode(entry.configState.currentModeId)) {
+        throw new Error("计划模式下禁止使用自动或完全访问授权模式，请先关闭计划模式或切换为只读/询问模式。");
+      }
+    } else if (
       desiredModeId &&
       (sess.modeId || entry.configState.modes?.some((option) => option.value === desiredModeId))
     ) {

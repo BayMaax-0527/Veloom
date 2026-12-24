@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { isApiProviderId, TurnInbox, type ApiChatTurnMessage } from "@veloom/acp-gateway";
+import {
+  getCuratedCliRecipe,
+  isApiProviderId,
+  TurnInbox,
+  type ApiChatTurnMessage,
+} from "@veloom/acp-gateway";
 import {
   assertAllowedApiRequest,
   assertAllowedCliProvider,
@@ -47,6 +52,10 @@ export {
 export class SubagentService {
   private readonly agents = new Map<string, InternalSubagent>();
   private readonly settleListeners = new Set<(agent: InternalSubagent) => void>();
+  private readonly sessionGenerations = new Map<string, number>();
+  private readonly activeExecutions = new Set<Promise<void>>();
+  private globalDisposeGeneration = 0;
+  private pendingLaunchCount = 0;
   private readonly opts: SubagentServiceOptions;
   readonly maxDepth: number;
 
@@ -111,7 +120,7 @@ export class SubagentService {
     }
 
     const maxConcurrent = this.getMaxConcurrent();
-    const running = this.getRunningCount();
+    const running = this.getRunningCount() + this.pendingLaunchCount;
     if (running >= maxConcurrent) {
       return {
         ok: false,
@@ -119,7 +128,17 @@ export class SubagentService {
       };
     }
 
-    const requestedModel = input.modelId?.trim() || undefined;
+    const requestedProviderId = input.providerId?.trim() || undefined;
+    const rawRequestedModel = input.modelId?.trim() || undefined;
+    const requestedModel =
+      rawRequestedModel && rawRequestedModel !== "default" ? rawRequestedModel : undefined;
+    if (requestedProviderId && isBlockedCliProviderId(requestedProviderId)) {
+      try {
+        assertAllowedCliProvider({ providerId: requestedProviderId });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
     if (requestedModel && (isBlockedModelId(requestedModel) || isBlockedCliProviderId(requestedModel))) {
       try {
         assertAllowedApiRequest({ modelId: requestedModel });
@@ -130,6 +149,8 @@ export class SubagentService {
     }
 
     const rootSessionId = parentAgent ? parentAgent.rootSessionId : input.parentSessionId;
+    const rootGen = this.sessionGenerations.get(rootSessionId) ?? 0;
+    const globalGen = this.globalDisposeGeneration;
     const rootSession = this.opts.getSession(rootSessionId);
     const project = rootSession ? this.opts.getProject(rootSession.projectId) : null;
     const projectRoot = parentAgent?.projectRoot ?? project?.path ?? process.cwd();
@@ -140,107 +161,149 @@ export class SubagentService {
     let resolvedModelId: string | undefined = requestedModel;
 
     const allowedModels = filterAllowedModelIds(this.opts.getAllowedModels?.());
-    if (requestedModel && allowedModels.length > 0 && !allowedModels.includes(requestedModel)) {
-      return {
-        ok: false,
-        error: `Requested subagent model "${requestedModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
-      };
-    }
 
-    if (providerKind === "acp") {
-      const candidateAcp =
-        requestedModel && !isApiProviderId(requestedModel)
-          ? (requestedModel as ProviderId)
-          : rootSession && !isApiProviderId(rootSession.providerId)
-            ? rootSession.providerId
-            : undefined;
-      if (candidateAcp) {
-        try {
-          assertAllowedCliProvider({ providerId: candidateAcp });
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    this.pendingLaunchCount += 1;
+    try {
+      if (providerKind === "acp") {
+        if (!this.opts.runAcpSubagent) {
+          return { ok: false, error: "ACP subagent runner is not available in this runtime." };
         }
-      }
-      if (!this.opts.runAcpSubagent) {
-        return { ok: false, error: "ACP subagent runner is not available in this runtime." };
-      }
-      resolvedProviderId = candidateAcp;
-      const fallbackAcpModel = requestedModel ?? rootSession?.modelId ?? undefined;
-      if (allowedModels.length > 0) {
-        resolvedModelId =
-          fallbackAcpModel && allowedModels.includes(fallbackAcpModel) ? fallbackAcpModel : allowedModels[0];
+        const rootAcpProvider =
+          rootSession && !isApiProviderId(rootSession.providerId) ? rootSession.providerId : undefined;
+        const rootAcpModel =
+          rootAcpProvider && rootSession?.modelId && rootSession.modelId !== "default"
+            ? rootSession.modelId
+            : undefined;
+        let candidateAcp: ProviderId | undefined;
+        let candidateModel: string | undefined;
+
+        if (requestedProviderId) {
+          if (isApiProviderId(requestedProviderId)) {
+            return {
+              ok: false,
+              error: `Invalid ACP providerId "${requestedProviderId}": expected a CLI ACP provider ID, not a Direct API provider.`,
+            };
+          }
+          candidateAcp = requestedProviderId as ProviderId;
+          candidateModel = requestedModel ?? (rootAcpProvider === candidateAcp ? rootAcpModel : undefined);
+        } else if (requestedModel && getCuratedCliRecipe(requestedModel)) {
+          // Legacy shorthand: modelId passed a known ACP provider ID (e.g. "codex") without providerId
+          candidateAcp = requestedModel as ProviderId;
+          candidateModel = rootAcpProvider === candidateAcp ? rootAcpModel : undefined;
+        } else {
+          candidateAcp = rootAcpProvider;
+          candidateModel = requestedModel ?? rootAcpModel;
+        }
+
+        if (candidateAcp) {
+          try {
+            assertAllowedCliProvider({ providerId: candidateAcp });
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }
+        if (candidateModel && allowedModels.length > 0 && !allowedModels.includes(candidateModel)) {
+          return {
+            ok: false,
+            error: `Requested subagent model "${candidateModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
+          };
+        }
+        resolvedProviderId = candidateAcp;
+        resolvedModelId = allowedModels.length > 0 ? (candidateModel ?? allowedModels[0]) : candidateModel;
       } else {
-        resolvedModelId = fallbackAcpModel;
+        if (requestedModel && allowedModels.length > 0 && !allowedModels.includes(requestedModel)) {
+          return {
+            ok: false,
+            error: `Requested subagent model "${requestedModel}" is not in subagentAllowedModels (${allowedModels.join(", ")}).`,
+          };
+        }
+        const resolved = await resolveDirectSubagentProfile({
+          listApiProfiles: this.opts.listApiProfiles,
+          getDefaultProviderId: this.opts.getDefaultProviderId,
+          rootSession,
+          parentAgent,
+          requestedModel,
+          allowedModels,
+        });
+        if (!resolved.ok) return { ok: false, error: resolved.error };
+        resolvedProviderId = resolved.providerId;
+        resolvedProfile = resolved.profile;
+        resolvedModelId = resolved.modelId;
       }
-    } else {
-      const resolved = await resolveDirectSubagentProfile({
-        listApiProfiles: this.opts.listApiProfiles,
-        getDefaultProviderId: this.opts.getDefaultProviderId,
-        rootSession,
-        parentAgent,
-        requestedModel,
-        allowedModels,
-      });
-      if (!resolved.ok) return { ok: false, error: resolved.error };
-      resolvedProviderId = resolved.providerId;
-      resolvedProfile = resolved.profile;
-      resolvedModelId = resolved.modelId;
+
+      if (
+        globalGen !== this.globalDisposeGeneration ||
+        rootGen !== (this.sessionGenerations.get(rootSessionId) ?? 0) ||
+        (parentAgent && (this.agents.get(parentAgent.id) !== parentAgent || parentAgent.status !== "running"))
+      ) {
+        return { ok: false, error: "Parent session or subagent was disposed during launch." };
+      }
+
+      const prefixMessages: ApiChatTurnMessage[] =
+        providerKind === "fork"
+          ? parentAgent
+            ? [
+                ...parentAgent.prefixMessages,
+                ...parentAgent.transcript
+                  .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
+                  .map((m) => ({ role: m.role, content: m.text })),
+              ]
+            : buildForkPrefixFromSessionMessages(this.opts.listMessages(rootSessionId))
+          : [];
+
+      const now = Date.now();
+      const id = `sub_${randomUUID().slice(0, 10)}`;
+      const role = input.role?.trim() || "worker";
+      const name =
+        input.name?.trim().slice(0, 80) ||
+        `${role}-${[...this.agents.values()].filter((a) => a.rootSessionId === rootSessionId).length + 1}`;
+
+      const agent: InternalSubagent = {
+        id,
+        name,
+        parentSessionId: input.parentSessionId,
+        rootSessionId,
+        providerKind,
+        role,
+        providerId: resolvedProviderId,
+        profile: resolvedProfile,
+        modelId: resolvedModelId,
+        projectRoot,
+        projectName,
+        status: "running",
+        depth: childDepth,
+        createdAt: now,
+        updatedAt: now,
+        lastMessagePreview: makeSubagentPreview(prompt),
+        prefixMessages,
+        transcript: [{ id: `sm_${randomUUID().slice(0, 8)}`, role: "user", text: prompt, createdAt: now }],
+        inbox: new TurnInbox(),
+        activeAbort: null,
+      };
+
+      this.agents.set(id, agent);
+      this.emitUpdated(rootSessionId);
+      this.startBackgroundExecution(agent);
+      return { ok: true, agent: toSubagentSummary(agent) };
+    } finally {
+      this.pendingLaunchCount = Math.max(0, this.pendingLaunchCount - 1);
     }
+  }
 
-    const prefixMessages: ApiChatTurnMessage[] =
-      providerKind === "fork"
-        ? parentAgent
-          ? [
-              ...parentAgent.prefixMessages,
-              ...parentAgent.transcript
-                .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
-                .map((m) => ({ role: m.role, content: m.text })),
-            ]
-          : buildForkPrefixFromSessionMessages(this.opts.listMessages(rootSessionId))
-        : [];
-
-    const now = Date.now();
-    const id = `sub_${randomUUID().slice(0, 10)}`;
-    const role = input.role?.trim() || "worker";
-    const name =
-      input.name?.trim().slice(0, 80) ||
-      `${role}-${[...this.agents.values()].filter((a) => a.rootSessionId === rootSessionId).length + 1}`;
-
-    const agent: InternalSubagent = {
-      id,
-      name,
-      parentSessionId: input.parentSessionId,
-      rootSessionId,
-      providerKind,
-      role,
-      providerId: resolvedProviderId,
-      profile: resolvedProfile,
-      modelId: resolvedModelId,
-      projectRoot,
-      projectName,
-      status: "running",
-      depth: childDepth,
-      createdAt: now,
-      updatedAt: now,
-      lastMessagePreview: makeSubagentPreview(prompt),
-      prefixMessages,
-      transcript: [{ id: `sm_${randomUUID().slice(0, 8)}`, role: "user", text: prompt, createdAt: now }],
-      inbox: new TurnInbox(),
-      activeAbort: null,
-    };
-
-    this.agents.set(id, agent);
-    this.emitUpdated(rootSessionId);
-    this.startBackgroundExecution(agent);
-    return { ok: true, agent: toSubagentSummary(agent) };
+  private isOwnedByCaller(agent: InternalSubagent, callerSessionId?: string): boolean {
+    if (!callerSessionId) return true;
+    return agent.parentSessionId === callerSessionId || agent.rootSessionId === callerSessionId;
   }
 
   async sendSubagentMessage(
     agentId: string,
-    rawMessage: string
+    rawMessage: string,
+    callerSessionId?: string
   ): Promise<{ ok: boolean; agent?: SubagentSummary; error?: string }> {
     const agent = this.agents.get(agentId);
-    if (!agent) return { ok: false, error: `Subagent "${agentId}" not found.` };
+    if (!agent || !this.isOwnedByCaller(agent, callerSessionId)) {
+      return { ok: false, error: `Subagent "${agentId}" not found.` };
+    }
     const text = rawMessage.trim();
     if (!text) return { ok: false, agent: toSubagentSummary(agent), error: "Message must not be empty." };
 
@@ -261,7 +324,7 @@ export class SubagentService {
     }
 
     const maxConcurrent = this.getMaxConcurrent();
-    const running = this.getRunningCount();
+    const running = this.getRunningCount() + this.pendingLaunchCount;
     if (running >= maxConcurrent) {
       return {
         ok: false,
@@ -279,9 +342,14 @@ export class SubagentService {
     return { ok: true, agent: toSubagentSummary(agent) };
   }
 
-  interruptSubagent(agentId: string): { ok: boolean; agent?: SubagentSummary; error?: string } {
+  interruptSubagent(
+    agentId: string,
+    callerSessionId?: string
+  ): { ok: boolean; agent?: SubagentSummary; error?: string } {
     const agent = this.agents.get(agentId);
-    if (!agent) return { ok: false, error: `Subagent "${agentId}" not found.` };
+    if (!agent || !this.isOwnedByCaller(agent, callerSessionId)) {
+      return { ok: false, error: `Subagent "${agentId}" not found.` };
+    }
 
     for (const child of this.agents.values()) {
       if (child.parentSessionId === agentId && child.status === "running") {
@@ -365,6 +433,7 @@ export class SubagentService {
   }
 
   disposeSession(rootSessionId: string): void {
+    this.sessionGenerations.set(rootSessionId, (this.sessionGenerations.get(rootSessionId) ?? 0) + 1);
     const matching = [...this.agents.values()].filter(
       (a) => a.rootSessionId === rootSessionId || a.parentSessionId === rootSessionId
     );
@@ -380,16 +449,20 @@ export class SubagentService {
     if (matching.length > 0) this.emitUpdated(rootSessionId);
   }
 
-  disposeAll(): void {
+  async disposeAll(): Promise<void> {
+    this.globalDisposeGeneration += 1;
     const roots = new Set([...this.agents.values()].map((a) => a.rootSessionId));
     for (const rootId of roots) this.disposeSession(rootId);
+    if (this.activeExecutions.size > 0) {
+      await Promise.allSettled([...this.activeExecutions]);
+    }
   }
 
   private startBackgroundExecution(agent: InternalSubagent): void {
     const controller = new AbortController();
     agent.activeAbort = controller;
 
-    void (async () => {
+    const run = (async () => {
       try {
         const res = await executeSubagentTurn({
           agent,
@@ -416,6 +489,10 @@ export class SubagentService {
         }
       }
     })();
+    this.activeExecutions.add(run);
+    void run.finally(() => {
+      this.activeExecutions.delete(run);
+    });
   }
 
   private settleAgent(

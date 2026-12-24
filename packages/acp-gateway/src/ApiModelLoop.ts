@@ -355,6 +355,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       });
     } catch (error) {
       if (!emitted) rollbackUnsettledInbox();
+      else {
+        options.inbox?.settleClaims();
+        unsettledInboxHistoryCount = 0;
+      }
       if (signal?.aborted) return { stopReason: "cancelled" };
       if (emitted) {
         if (raw) callbacks?.onTextDelta?.(raw);
@@ -427,6 +431,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     }
     if (signal?.aborted || step.stopReason === "cancelled") {
       if (!emitted) rollbackUnsettledInbox();
+      else {
+        options.inbox?.settleClaims();
+        unsettledInboxHistoryCount = 0;
+      }
       return { stopReason: "cancelled" };
     }
     options.inbox?.settleClaims();
@@ -600,6 +608,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
             round += 1;
             continue;
           }
+          options.inbox.settleClaims();
         } else {
           options.inbox.returnClaims(claimed, "nextTurn");
         }
