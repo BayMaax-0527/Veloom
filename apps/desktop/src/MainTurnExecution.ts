@@ -101,8 +101,7 @@ export async function executeChatTurn(
   retry?: RetryTurn,
   expected?: MatterTurnTarget,
   webSearchRequest?: WebSearchTurnRequest,
-  access?: TaskAccess,
-  onMarkStarted?: () => void
+  access?: TaskAccess
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
   rt.goalDriver?.cancelPendingRound(sessionId);

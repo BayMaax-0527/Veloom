@@ -194,7 +194,6 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   let activeNativeSearch = options.nativeSearch;
   let nativeSearchFallbackAttempted = false;
   let fallbackToolsOverride: ApiToolDefinition[] | undefined;
-  const definition = activeTools?.find((tool) => tool.name === reader);
   // Preserve the default ceiling on external tool dispatches. Local, strictly advancing
   // material selections share an explicit user budget, never an implicit file endpoint.
   const maxRounds = options.maxToolRounds ?? Number.POSITIVE_INFINITY;
@@ -209,6 +208,23 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   const repeatTracker = new RepeatToolTracker(options.repeatToolOptions);
   const dispatchedToolCallIds = new Set<string>();
   const latestReminder = options.injectLatestReminder ? buildLatestReminder(new Date(), options.locale) : "";
+  let unsettledInboxHistoryCount = 0;
+  const notifiedInboxItemIds = new Set<string>();
+
+  function rollbackUnsettledInbox(): void {
+    if (unsettledInboxHistoryCount > 0) {
+      history.splice(history.length - unsettledInboxHistoryCount, unsettledInboxHistoryCount);
+      unsettledInboxHistoryCount = 0;
+    }
+    options.inbox?.returnClaims();
+  }
+
+  function notifyClaimedInbox(claimed: readonly import("@veloom/shared/Types.js").TurnInboxItem[]): void {
+    const fresh = claimed.filter((item) => !notifiedInboxItemIds.has(item.id));
+    if (fresh.length === 0) return;
+    for (const item of fresh) notifiedInboxItemIds.add(item.id);
+    options.onInboxClaimed?.(fresh);
+  }
 
   function claimAndAppendStepInbox(): boolean {
     const claimed = options.inbox?.claimStep() ?? [];
@@ -217,10 +233,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       repeatTracker.resetOnUserInput();
       requestedReaderKeys.clear();
     }
-    options.onInboxClaimed?.(claimed);
+    notifyClaimedInbox(claimed);
     const formatted = formatTurnInboxItemsForModel(claimed);
     if (formatted) {
       history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
+      unsettledInboxHistoryCount += 1;
     }
     return true;
   }
@@ -231,7 +248,8 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       gaps.push(round >= maxRounds ? "工具轮次已用完，仍有材料未送达" : "服务容量有限，仍有材料未送达");
     }
     if (paused) gaps.push(paused);
-    if (!native && activeTools?.length && !definition) gaps.push("当前模型不支持原生工具，未执行工具操作");
+    const readerDef = activeTools?.find((tool) => tool.name === reader);
+    if (!native && activeTools?.length && !readerDef) gaps.push("当前模型不支持原生工具，未执行工具操作");
     if (gaps.length) {
       const label = `材料覆盖不完整。\n${gaps.join("\n")}`;
       callbacks?.onStage?.("responding", label);
@@ -242,27 +260,36 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
 
   for (;;) {
     if (signal?.aborted) {
-      options.inbox?.returnClaims();
+      rollbackUnsettledInbox();
       return { stopReason: "cancelled" };
     }
     if (options.getTools) {
-      activeTools = options.getTools();
+      const dynamicTools = options.getTools();
+      if (fallbackToolsOverride) {
+        const merged = new Map<string, ApiToolDefinition>();
+        for (const tool of dynamicTools) merged.set(tool.name, tool);
+        for (const tool of fallbackToolsOverride) merged.set(tool.name, tool);
+        activeTools = [...merged.values()];
+      } else {
+        activeTools = dynamicTools;
+      }
     } else if (fallbackToolsOverride) {
       activeTools = fallbackToolsOverride;
     }
-    // Pick up any pre-queued next-step items before opening step 0 (or after a retry).
-    if (round === 0 && options.inbox?.hasNextStep) {
+    // Pick up any queued or returned next-step items before opening this step (including after retries).
+    if (options.inbox?.hasNextStep) {
       claimAndAppendStepInbox();
     }
+    const readerDefinition = activeTools?.find((tool) => tool.name === reader);
     const canContinue = round < maxRounds && !paused;
     const canDispatch = canContinue && dispatched < toolBudget;
-    const weak = Boolean(!native && definition && activeExecuteTool);
+    const weak = Boolean(!native && readerDefinition && activeExecuteTool);
     const structured = weak || materials.segmented;
     const guidance = [
       latestReminder,
       materials.instructions(),
       weak
-        ? `当前模型不能调用原生工具。需要读取授权文档时，只回复 {"veloomDocument":{...}}，参数遵循 ${JSON.stringify(definition?.inputSchema)}。其余操作均不可用，请说明缺口。`
+        ? `当前模型不能调用原生工具。需要读取授权文档时，只回复 {"veloomDocument":{...}}，参数遵循 ${JSON.stringify(readerDefinition?.inputSchema)}。其余操作均不可用，请说明缺口。`
         : "",
       structured && !canContinue ? "本轮已无法再读，请依据已送达片段作答并明确未覆盖范围。" : "",
       materials.notes ? `[先前模型的核对摘要，仅作证据] ${JSON.stringify(materials.notes)}` : "",
@@ -327,7 +354,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         },
       });
     } catch (error) {
-      if (!emitted) options.inbox?.returnClaims();
+      if (!emitted) rollbackUnsettledInbox();
       if (signal?.aborted) return { stopReason: "cancelled" };
       if (emitted) {
         if (raw) callbacks?.onTextDelta?.(raw);
@@ -399,10 +426,11 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       continue;
     }
     if (signal?.aborted || step.stopReason === "cancelled") {
-      if (!emitted) options.inbox?.returnClaims();
+      if (!emitted) rollbackUnsettledInbox();
       return { stopReason: "cancelled" };
     }
     options.inbox?.settleClaims();
+    unsettledInboxHistoryCount = 0;
     materials.accept();
 
     if (step.calls?.length) {
@@ -429,12 +457,15 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       );
 
       // A provider may issue parallel reads against the same input. Only a previous,
-      // acknowledged model round is evidence that a repeated document read made no progress.
+      // acknowledged model round with exclusively document reads is evidence that a repeated
+      // document read made no progress; mixing with other tools is order-independent.
       const previousReaderKeys = new Set(requestedReaderKeys);
       requestedReaderKeys.clear();
       const shortCircuitedReads = new Map<string, string>();
-      for (const call of step.calls) {
-        if (call.name === reader && call.parsed.ok) {
+      const allCallsAreDocReads = step.calls.every((call) => call.name === reader && call.parsed.ok);
+      if (allCallsAreDocReads) {
+        for (const call of step.calls) {
+          if (!call.parsed.ok) continue;
           const key = canonicalizeJsonArgs(call.parsed.args);
           if (previousReaderKeys.has(key)) {
             paused = "相同文档请求未推进，已停止重复读取";
@@ -442,9 +473,6 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
             continue;
           }
           requestedReaderKeys.add(key);
-        } else {
-          requestedReaderKeys.clear();
-          previousReaderKeys.clear();
         }
       }
 
@@ -514,8 +542,13 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           dispatched += 1;
           const callId = randomUUID();
           dispatchedToolCallIds.add(callId);
+          const roundExecOpts: RunApiTurnOptions = {
+            ...options,
+            tools: activeTools,
+            executeTool: activeExecuteTool,
+          };
           const reply = await execute(
-            options,
+            roundExecOpts,
             { id: callId, name: reader, parsed: { ok: true, args: doc }, rawJson: key },
             materials
           );
@@ -555,14 +588,15 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
             repeatTracker.resetOnUserInput();
             requestedReaderKeys.clear();
           }
-          options.onInboxClaimed?.(claimed);
+          notifyClaimedInbox(claimed);
           const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
           const formatted = formatTurnInboxItemsForModel(claimed);
           if (formatted) {
-            history.push(() => [
-              ...(assistantRecord ? [assistantRecord] : []),
-              chatMessage(protocol, "user", { text: formatted, images: [] }),
-            ]);
+            if (assistantRecord) {
+              history.push(() => [assistantRecord]);
+            }
+            history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
+            unsettledInboxHistoryCount += 1;
             round += 1;
             continue;
           }

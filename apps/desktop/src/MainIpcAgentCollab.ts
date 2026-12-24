@@ -60,6 +60,9 @@ export function registerAgentCollabIpc(rt: MainRuntime): void {
     "veloom:agent:createGoal",
     (_event, sessionId: string, objective: string, maxRounds?: number) => {
       const res = rt.goalDriver.createGoal(sessionId, objective, maxRounds);
+      if (res.ok && res.goal && !rt.activeTurns.has(sessionId)) {
+        rt.goalDriver.onTurnSettled(sessionId, "completed");
+      }
       return {
         ok: res.ok,
         ...(res.goal ? { goal: res.goal } : {}),

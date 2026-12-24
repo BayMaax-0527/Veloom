@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -764,6 +765,161 @@ test("End-to-end buildApiWorkspaceToolset: plan mode blocks writes until veloom_
     } finally {
       await toolset.dispose();
     }
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BE-P0-4 / BE-P1-3 / BE-P1-5: Plan mode default-deny, ACP permission blocking & nextStep drain, and error/cancelled workflow cleanup", async () => {
+  const h = createTestHarness();
+  try {
+    // 1. BE-P1-3: Default-deny non-read/search tools except explicit safe allowlist
+    assert.equal(isPlanModeBlockedMutation("mcp__github__create_issue", { kind: "other" }), true);
+    assert.equal(isPlanModeBlockedMutation("veloom_subagent", { kind: "other" }), true);
+    assert.equal(isPlanModeBlockedMutation("veloom_subagent_fork", { kind: "other" }), true);
+    assert.equal(isPlanModeBlockedMutation("veloom_session_send_message", { kind: "other" }), true);
+    assert.equal(isPlanModeBlockedMutation("veloom_create_goal", { kind: "other" }), true);
+    assert.equal(isPlanModeBlockedMutation("veloom_team_task_create", { kind: "other" }), true);
+    for (const safeName of [
+      "veloom_todo_write",
+      "veloom_ask_user",
+      "veloom_exit_plan_mode",
+      "veloom_load_mcp_tools",
+      "veloom_list_sessions",
+      "veloom_session_search",
+      "veloom_session_trace",
+      "veloom_get_goal",
+      "veloom_job_list",
+      "veloom_job_output",
+      "veloom_list_agents",
+      "veloom_team_task_list",
+      "veloom_team_task_get",
+      "veloom_document_render",
+    ]) {
+      assert.equal(
+        isPlanModeBlockedMutation(safeName, { kind: "other" }),
+        false,
+        `${safeName} must be allowed`
+      );
+    }
+
+    // 2. BE-P1-5: onTurnFinished clears timed-out pendingQuestion on cancelled AND clears question/planReview on error
+    h.manager.onTurnStarted(h.session.id);
+    const timedOutcome = await h.manager.askUser(h.session.id, {
+      question: "Pick deployment target?",
+      mode: "timed",
+      timeoutMs: 15,
+    });
+    assert.equal(timedOutcome.kind, "pending");
+    assert.equal(h.manager.getSnapshot(h.session.id).pendingQuestion?.timedOut, true);
+    h.manager.onTurnFinished(h.session.id, "cancelled");
+    assert.equal(h.manager.getSnapshot(h.session.id).pendingQuestion, null);
+    assert.equal(h.manager.getStatus(h.session.id).kind, "idle");
+
+    h.manager.onTurnStarted(h.session.id);
+    const planPromise = h.manager.requestPlanReview(h.session.id, { planMarkdown: "# Plan\n- Step 1" });
+    h.manager.onTurnFinished(h.session.id, "error", "Upstream 500");
+    assert.deepEqual(await planPromise, { action: "dismiss" });
+    assert.equal(h.manager.getSnapshot(h.session.id).pendingPlanReview, null);
+    assert.equal(h.manager.getStatus(h.session.id).kind, "error");
+
+    // disposeAll clears active waiters cleanly
+    h.manager.onTurnStarted(h.session.id);
+    const qPromise = h.manager.askUser(h.session.id, { question: "Quit test?", mode: "blocking" });
+    h.manager.disposeAll();
+    assert.equal((await qPromise).kind, "skipped");
+
+    // 3. BE-P0-4: ACP handleAcpPermissionRequest rejects edit/execute/delete/move while planMode is true
+    const electronStubUrl =
+      "data:text/javascript," +
+      encodeURIComponent(
+        "export const net={},app={getPath:()=>'/tmp'},BrowserWindow={},Menu={},Tray={},ipcMain={},shell={},dialog={},globalShortcut={},nativeTheme={},session={},safeStorage={},screen={},nativeImage={},protocol={},Notification={isSupported:()=>false};"
+      );
+    const electronHook = registerHooks({
+      resolve(specifier, context, next) {
+        return specifier === "electron"
+          ? { shortCircuit: true, url: electronStubUrl }
+          : next(specifier, context);
+      },
+    });
+    const [{ handleAcpPermissionRequest }, { scheduleQueuedFollowupTurn }] = await Promise.all([
+      import("../apps/desktop/src/MainAcpPrompts.js"),
+      import("../apps/desktop/src/MainTurnHelpers.js"),
+    ]).finally(() => electronHook.deregister());
+    h.manager.setPlanMode(h.session.id, true);
+    const fakeTurn = new AbortController();
+    const fakeRt = {
+      db: h.db,
+      configStore: {
+        getPermissionPolicy: async () => ({
+          autoApproveProjectReads: false,
+          autoApproveProjectWrites: false,
+          requireConfirmForShell: true,
+          shellAllowPatterns: [],
+          protectedFilePatterns: [],
+          trustedExternalReadDirs: [],
+          rememberSessionApprovals: false,
+        }),
+      },
+      activeTurns: new Map([[h.session.id, fakeTurn]]),
+      turnInboxes: new Map<string, TurnInbox>(),
+      liveSessionRevision: 1,
+      sessionRevisions: new Map([[h.session.id, 1]]),
+      pendingPermissions: new Map(),
+      pendingElicitations: new Map(),
+      sessionWorkflows: h.manager,
+      isQuitting: false,
+    } as unknown as import("../apps/desktop/src/MainRuntime.js").MainRuntime;
+
+    for (const mutatingKind of ["edit", "execute", "delete", "move"] as const) {
+      const resp = await handleAcpPermissionRequest(
+        {
+          rt: fakeRt,
+          sessionId: h.session.id,
+          providerId: "codex",
+          projectPath: h.projectDir,
+          foreground: true,
+          entry: {
+            inTurn: true,
+            configState: { currentModelId: "gpt-5", currentModeId: null },
+            approvedPermissionKeys: new Set(),
+          } as unknown as import("../apps/desktop/src/MainRuntime.js").LiveSessionEntry,
+          getClientSessionId: () => "acp-sess-1",
+          officeGuard: {
+            permission: () => undefined,
+          } as unknown as ReturnType<
+            typeof import("../apps/desktop/src/ScheduledAcpRelay.js").createScheduledAcpRelayGuard
+          >,
+          mcpTracker: {
+            resolveMcpApproval: () => null,
+            getToolMeta: () => null,
+          } as unknown as ReturnType<
+            typeof import("../apps/desktop/src/AcpInteractions.js").createAcpMcpApprovalTracker
+          >,
+        },
+        {
+          sessionId: "acp-sess-1",
+          toolCall: { toolCallId: `tc-${mutatingKind}`, title: `Mutate ${mutatingKind}`, kind: mutatingKind },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        }
+      );
+      assert.equal(resp.outcome.outcome, "cancelled", `ACP ${mutatingKind} must be blocked in plan mode`);
+    }
+
+    // 4. BE-P0-4: scheduleQueuedFollowupTurn drains leftover nextStep steers after an ACP turn settles
+    fakeRt.activeTurns.clear();
+    const acpInbox = new TurnInbox();
+    acpInbox.steer("Mid-turn steer sent during ACP prompt", "user");
+    fakeRt.turnInboxes.set(h.session.id, acpInbox);
+    const dispatched: string[] = [];
+    const scheduled = scheduleQueuedFollowupTurn(fakeRt, h.session.id, async (text) => {
+      dispatched.push(text);
+      return { ok: true };
+    });
+    assert.equal(scheduled, true);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(dispatched, ["Mid-turn steer sent during ACP prompt"]);
+    assert.equal(acpInbox.hasNextStep, false);
   } finally {
     await h.cleanup();
   }

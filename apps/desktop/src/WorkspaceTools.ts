@@ -267,7 +267,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       definition: tool,
     });
   }
-  mcpLoader.reconcile(offeredMcpEntries);
+  mcpLoader.reconcile(offeredMcpEntries, {
+    sessionId: mcpSessionId,
+    skipPrune: Boolean(skipMcp || (task && (task.dingtalk || !task.permissions.externalMcp))),
+  });
   const mcpCatalogPrompt =
     !task && mcpLoader.shouldDefer() ? mcpLoader.buildSystemPromptCatalog(mcpSessionId) : "";
   if (!task && mcpLoader.shouldDefer()) {
@@ -422,9 +425,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return { isError: true, outputText: "AUTO_REVIEW_FAILED · " + t("rt.perm.reviewFailed") };
         reviewed = await input.review(tool, args);
         if (!reviewed || input.current?.() === false) return denied();
-        signal?.throwIfAborted();
+        activeSignal?.throwIfAborted();
       }
-      const permit = (request: ToolPermission, active = signal) =>
+      const permit = (request: ToolPermission, active = activeSignal) =>
         input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
       if (loomTools.some((t) => t.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
@@ -466,7 +469,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           proxyActive,
           fetchImpl: proxyActive ? input.mcpFetch : undefined,
           lookupImpl: input.webSearch.lookupImpl,
-          signal,
+          signal: activeSignal,
           onGrounding: input.webSearch.onGrounding,
         });
       }
@@ -499,12 +502,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
               onceOnly: true,
             });
             if (!approved) return denied();
-            signal?.throwIfAborted();
+            activeSignal?.throwIfAborted();
             if (input.webSearch?.isGrantStillValid && !input.webSearch.isGrantStillValid()) {
               return { outputText: "本会话的网页搜索许可已撤回或失效，已停止执行查询", isError: true };
             }
           }
         }
+        const mcpCallSignal =
+          input.mcpSignal && activeSignal
+            ? AbortSignal.any([input.mcpSignal, activeSignal])
+            : (connectorSignal ?? activeSignal);
         const mcpResult = await callExternalTool(mcpBridge, name, args, {
           scheduled: Boolean(task),
           managedComputerUse,
@@ -514,7 +521,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
             : isSearchMcp && activeWebSearchPlan?.approvalMode === "per_call"
               ? async () => input.webSearch?.isGrantStillValid?.() !== false && input.current?.() !== false
               : permit,
-          signal: connectorSignal,
+          signal: mcpCallSignal,
         });
         if (isSearchMcp && route && !mcpResult.isError) {
           input.webSearch?.onGrounding?.(
@@ -551,7 +558,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           onceOnly: canvasRead || name === "web_fetch",
         });
         if (!approved) return denied();
-        signal?.throwIfAborted();
+        activeSignal?.throwIfAborted();
       }
       if (isOfficeDocumentTool(name)) {
         return await executeOfficeDocumentTool(name, args, {
@@ -573,7 +580,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         proxyEnabled: input.proxyEnabled,
         verifyProxyDns: !task,
         fetchImpl: input.mcpFetch,
-        signal,
+        signal: activeSignal,
         permit,
         denied,
         onWrite: input.onWrite,
@@ -615,7 +622,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return { outputText: "仅授权所选导图分支，请使用 veloom_read_document", isError: true };
         const rawContent = (await readEditableText(targetPath)).content;
         if (bound) {
-          const current = await documentIdentity(targetPath, signal);
+          const current = await documentIdentity(targetPath, activeSignal);
           if ((bound.sourceId && current.sourceId !== bound.sourceId) || current.revision !== bound.revision)
             return { outputText: "附件已变化，请重新选择", isError: true };
         }
@@ -676,7 +683,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }))
         )
           return denied();
-        signal?.throwIfAborted();
+        activeSignal?.throwIfAborted();
         if (previous) {
           await saveEditableText(projectRoot, path, args.content, previous.revision);
         } else {
@@ -705,7 +712,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           args,
           projectRoot,
           permissionPolicy: input.permissionPolicy,
-          signal,
+          signal: activeSignal,
           resolveProjectTarget,
           permit,
           denied,
@@ -722,7 +729,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           permissionPolicy: input.permissionPolicy,
           runtimeEnv: input.runtimeEnv,
           jobs: input.jobs,
-          signal,
+          signal: activeSignal,
           connectorSignal,
           resolveProjectTarget,
           permit,
@@ -787,7 +794,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
       return { outputText: `未知工具：${name}`, isError: true };
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (activeSignal?.aborted) throw error;
       return {
         outputText: `工具执行失败：${error instanceof Error ? error.message : String(error)}`,
         isError: true,

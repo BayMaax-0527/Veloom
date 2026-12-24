@@ -70,6 +70,7 @@ export interface SidechatServiceOptions {
   fetchImpl?: typeof fetch;
   breaker?: EndpointCircuitBreaker;
   onEvent?: (event: SidechatStreamEvent) => void;
+  isAcpProviderReady?: (providerId: ProviderId) => Promise<boolean>;
   runDirectPrompt?: (params: SidechatDirectRunnerParams) => Promise<{ stopReason: string }>;
   runAcpPrompt?: (params: SidechatAcpRunnerParams) => Promise<{ stopReason: string }>;
 }
@@ -343,16 +344,29 @@ export class SidechatService {
     );
     const parentProviderId = parentSession?.providerId ?? thread.providerId;
 
-    if (parentProviderId && isApiProviderId(parentProviderId)) {
-      const targetId = extractApiProfileId(parentProviderId);
-      const exact = profiles.find((p) => p.id === targetId);
-      if (exact) {
-        return {
-          kind: "direct",
-          profile: exact,
-          providerId: parentProviderId,
-          modelId: parentSession?.modelId || exact.defaultModel || exact.models[0] || null,
-        };
+    if (parentProviderId) {
+      if (isApiProviderId(parentProviderId)) {
+        const targetId = extractApiProfileId(parentProviderId);
+        const exact = profiles.find((p) => p.id === targetId);
+        if (exact) {
+          return {
+            kind: "direct",
+            profile: exact,
+            providerId: parentProviderId,
+            modelId: parentSession?.modelId || exact.defaultModel || exact.models[0] || null,
+          };
+        }
+      } else if (this.opts.runAcpPrompt) {
+        const acpReady = this.opts.isAcpProviderReady
+          ? await this.opts.isAcpProviderReady(parentProviderId).catch(() => false)
+          : true;
+        if (acpReady) {
+          return {
+            kind: "acp",
+            providerId: parentProviderId,
+            modelId: parentSession?.modelId ?? null,
+          };
+        }
       }
     }
 
@@ -379,13 +393,6 @@ export class SidechatService {
       };
     }
 
-    if (parentProviderId && !isApiProviderId(parentProviderId) && this.opts.runAcpPrompt) {
-      return {
-        kind: "acp",
-        providerId: parentProviderId,
-        modelId: parentSession?.modelId ?? null,
-      };
-    }
     return null;
   }
 

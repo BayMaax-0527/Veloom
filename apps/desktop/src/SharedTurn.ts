@@ -132,7 +132,8 @@ export async function openDirectWorkspace({
     current,
     ask,
   });
-  const isLoomiTurn = project.id.startsWith("loomi:");
+  const isLoomiTurn =
+    project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
   const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
   const collab: WorkspaceCollabBindings = {
     ...(hasSessionDb
@@ -257,7 +258,7 @@ export async function openDirectWorkspace({
     systemParts.push(webSearch.plan.localOnlyGuidance);
   }
   systemParts.push(buildDeliverableReferencePrompt());
-  if (!project.id.startsWith("loomi:") && !managed && rt.sessionWorkflows) {
+  if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
     systemParts.push(buildWorkflowToolsPrompt());
     const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
     if (planPrompt) systemParts.push(planPrompt);
@@ -354,6 +355,7 @@ export async function executeNative({
   verifyAcp,
   onMaterialProgress,
   instructions,
+  strictProjectFiles,
 }: TurnInput & {
   entry: LiveSessionEntry;
   safeAttachments: PromptAttachment[];
@@ -363,6 +365,7 @@ export async function executeNative({
   verifyAcp?: () => void | Promise<void>;
   onMaterialProgress?: import("@veloom/acp-gateway").ApiTurnCallbacks["onMaterialProgress"];
   instructions?: string;
+  strictProjectFiles?: boolean;
 }) {
   entry.inTurn = false;
   const connectorTurn = new AbortController();
@@ -385,17 +388,28 @@ export async function executeNative({
         providerId: entry.providerId,
         native: true,
       });
+  const isLoomiSession =
+    project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
+  const planPrompt =
+    !nativeCommand && !isLoomiSession && rt.sessionWorkflows
+      ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId))
+      : "";
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   const customPrefix =
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
-  const injectedLead = [customPrefix, skillContext?.prompt ?? "", surfaceGuide(skillContext?.skills ?? [])]
+  const injectedLead = [
+    planPrompt,
+    customPrefix,
+    skillContext?.prompt ?? "",
+    surfaceGuide(skillContext?.skills ?? []),
+  ]
     .filter(Boolean)
     .join("\n\n");
   const contentBlocks = await buildPromptBlocks(rt, {
     text: trimmed,
-    assertInsideProject: instructions ? (path, root) => resolveProjectPath(root, path) : undefined,
+    assertInsideProject: strictProjectFiles ? (path, root) => resolveProjectPath(root, path) : undefined,
     attachments: safeAttachments,
     matters,
     projectRoot: project.path,

@@ -12,8 +12,11 @@ import { FAILED_USER_TURN_BLOCK_ID } from "./ConversationHistory.js";
 const PROMPT_PREVIEW_MAX_LEN = 160;
 const REPLY_PREVIEW_MAX_LEN = 200;
 
+const SESSION_MENTION_RE = /@\[([^\]]+)\]\(veloom-session:[A-Za-z0-9_:-]+\)/g;
+
 function collapsePreview(raw: string, maxLen: number): string {
-  const flat = raw.replace(/\s+/g, " ").trim();
+  const formatted = raw.replace(SESSION_MENTION_RE, "@$1");
+  const flat = formatted.replace(/\s+/g, " ").trim();
   if (!flat) return "";
   return flat.length > maxLen ? `${flat.slice(0, maxLen)}…` : flat;
 }
@@ -154,10 +157,14 @@ export function buildSessionTrajectory(
   const turnUsageBuckets: SessionUsageEventRow[][] = rawTurns.map(() => []);
   const unmatchedEvents: SessionUsageEventRow[] = [];
 
+  const firstTurnStartMs = rawTurns.length > 0 ? rawTurns[0]!.startedMs : Number.NaN;
   for (const ev of usageEvents) {
     const evMs = Date.parse(ev.createdAt);
     let assignedIndex = -1;
     if (Number.isFinite(evMs) && rawTurns.length > 0) {
+      if (Number.isFinite(firstTurnStartMs) && firstTurnStartMs > 0 && evMs < firstTurnStartMs) {
+        continue;
+      }
       for (let i = 0; i < rawTurns.length; i += 1) {
         const turn = rawTurns[i]!;
         if (evMs >= turn.startedMs && evMs < turn.nextUserMs) {

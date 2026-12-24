@@ -24,6 +24,7 @@ export interface SessionRecoveryManagerOptions {
 export class SessionRecoveryManager {
   private readonly records = new Map<string, InterruptedSessionRecord>();
   private readonly crashHistory = new Map<string, number[]>();
+  private readonly runGenerations = new Map<string, number>();
 
   constructor(private readonly options: SessionRecoveryManagerOptions) {}
 
@@ -37,6 +38,7 @@ export class SessionRecoveryManager {
       phase?: SessionRunningState["phase"];
     }
   ): void {
+    this.runGenerations.set(sessionId, (this.runGenerations.get(sessionId) ?? 0) + 1);
     const db = this.options.getDb();
     if (!db) return;
     const now = input.startedAt ?? Date.now();
@@ -217,6 +219,9 @@ export class SessionRecoveryManager {
       this.dismiss(sessionId);
       return { ok: false, error: "会话不存在" };
     }
+    if (session.archived) {
+      return { ok: false, error: "会话已归档，无法恢复中断运行" };
+    }
     const existingRecord = this.records.get(sessionId);
     const dbRunningState = db.getSessionRunningState(sessionId);
     if (!existingRecord && !dbRunningState) {
@@ -228,6 +233,7 @@ export class SessionRecoveryManager {
       );
       this.crashHistory.set(sessionId, merged);
     }
+    const genBefore = this.runGenerations.get(sessionId) ?? 0;
     this.records.delete(sessionId);
     try {
       db.clearSessionRunningState(sessionId);
@@ -235,7 +241,32 @@ export class SessionRecoveryManager {
       // ignore before markTurnRunning overwrites it
     }
     this.notify();
-    return dispatchContinuation(INTERRUPTED_RESUME_PROMPT);
+
+    const restoreBeforeTurnEntry = () => {
+      if ((this.runGenerations.get(sessionId) ?? 0) !== genBefore) return;
+      if (existingRecord) {
+        this.records.set(sessionId, existingRecord);
+      }
+      if (dbRunningState) {
+        try {
+          db.setSessionRunningState(sessionId, dbRunningState);
+        } catch {
+          // ignore restore failure
+        }
+      }
+      this.notify();
+    };
+
+    try {
+      const result = await dispatchContinuation(INTERRUPTED_RESUME_PROMPT);
+      if (!result.ok) {
+        restoreBeforeTurnEntry();
+      }
+      return result;
+    } catch (error) {
+      restoreBeforeTurnEntry();
+      throw error;
+    }
   }
 
   private repairLatestAssistantMessage(

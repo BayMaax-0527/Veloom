@@ -105,6 +105,12 @@ export async function handleAcpPermissionRequest(
     return { outcome: { outcome: "cancelled" } };
   }
   if (!current()) return { outcome: { outcome: "cancelled" } };
+  if (!isLoomiSessionId(eventSessionId) && rt.sessionWorkflows?.getPlanMode(eventSessionId)) {
+    const toolKind = params.toolCall.kind ?? "other";
+    if (toolKind === "edit" || toolKind === "execute" || toolKind === "delete" || toolKind === "move") {
+      return { outcome: { outcome: "cancelled" } };
+    }
+  }
   if (params._meta?.is_mcp_tool_approval === true || providerId !== "codex") {
     const delegated = officeGuard.permission(params);
     if (delegated?.outcome.outcome === "selected") return delegated;
