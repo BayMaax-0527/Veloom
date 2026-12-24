@@ -29,7 +29,12 @@ import {
   isDefaultConcurrencySafeTool,
 } from "./ToolBatchScheduler.js";
 import { repairDanglingWireToolCalls } from "./ToolCallRecovery.js";
-import { buildLatestReminder, RepeatToolTracker, withToolTimeout } from "./TurnGuards.js";
+import {
+  buildLatestReminder,
+  canonicalizeJsonArgs,
+  RepeatToolTracker,
+  withToolTimeout,
+} from "./TurnGuards.js";
 import { formatTurnInboxItemsForModel } from "./TurnInbox.js";
 
 type Wire = Record<string, unknown>;
@@ -199,6 +204,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
   let toolBudget = baseToolBudget;
   let dispatched = 0;
   let round = 0;
+  const requestedReaderKeys = new Set<string>();
   let paused = "";
   const repeatTracker = new RepeatToolTracker(options.repeatToolOptions);
   const dispatchedToolCallIds = new Set<string>();
@@ -209,6 +215,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     if (claimed.length === 0) return false;
     if (claimed.some((item) => item.kind === "steer")) {
       repeatTracker.resetOnUserInput();
+      requestedReaderKeys.clear();
     }
     options.onInboxClaimed?.(claimed);
     const formatted = formatTurnInboxItemsForModel(claimed);
@@ -421,6 +428,26 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         })
       );
 
+      // A provider may issue parallel reads against the same input. Only a previous,
+      // acknowledged model round is evidence that a repeated document read made no progress.
+      const previousReaderKeys = new Set(requestedReaderKeys);
+      requestedReaderKeys.clear();
+      const shortCircuitedReads = new Map<string, string>();
+      for (const call of step.calls) {
+        if (call.name === reader && call.parsed.ok) {
+          const key = canonicalizeJsonArgs(call.parsed.args);
+          if (previousReaderKeys.has(key)) {
+            paused = "相同文档请求未推进，已停止重复读取";
+            shortCircuitedReads.set(call.id, paused);
+            continue;
+          }
+          requestedReaderKeys.add(key);
+        } else {
+          requestedReaderKeys.clear();
+          previousReaderKeys.clear();
+        }
+      }
+
       let replies: ToolReply[];
       try {
         replies = await executeToolBatch({
@@ -433,6 +460,10 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
               activeTools?.find((tool) => tool.name === call.name)
             ),
           execute: async (call) => {
+            const shortCircuitMsg = shortCircuitedReads.get(call.id);
+            if (shortCircuitMsg) {
+              return { call, error: true, payload: () => ({ text: shortCircuitMsg, images: [] }) };
+            }
             dispatchedToolCallIds.add(call.id);
             return execute(roundExecOpts, call, materials);
           },
@@ -445,6 +476,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       if (signal?.aborted) return { stopReason: "cancelled" };
 
       const enrichedReplies = replies.map((reply) => {
+        if (shortCircuitedReads.has(reply.call.id)) return reply;
         const reminder = repeatTracker.observe({
           toolName: reply.call.name,
           args: reply.call.parsed.ok ? reply.call.parsed.args : reply.call.rawJson,
@@ -474,27 +506,33 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           paused = "请求范围无效、不可用或已送达，已停止重复读取";
         }
       } else if (doc) {
-        dispatched += 1;
-        const callId = randomUUID();
-        dispatchedToolCallIds.add(callId);
-        const reply = await execute(
-          options,
-          { id: callId, name: reader, parsed: { ok: true, args: doc }, rawJson: JSON.stringify(doc) },
-          materials
-        );
-        const reminder = repeatTracker.observe({
-          toolName: reader,
-          args: doc,
-          isError: reply.error,
-        });
-        const finalReply = reminder ? attachReminderToReply(reply, reminder.reminderText) : reply;
-        history.push(() => {
-          const payload = finalReply.payload();
-          return [
-            chatMessage(protocol, "assistant", { text: raw, images: [] }),
-            chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
-          ];
-        });
+        const key = canonicalizeJsonArgs(doc);
+        if (requestedReaderKeys.has(key)) {
+          paused = "相同文档请求未推进，已停止重复读取";
+        } else {
+          requestedReaderKeys.add(key);
+          dispatched += 1;
+          const callId = randomUUID();
+          dispatchedToolCallIds.add(callId);
+          const reply = await execute(
+            options,
+            { id: callId, name: reader, parsed: { ok: true, args: doc }, rawJson: key },
+            materials
+          );
+          const reminder = repeatTracker.observe({
+            toolName: reader,
+            args: doc,
+            isError: reply.error,
+          });
+          const finalReply = reminder ? attachReminderToReply(reply, reminder.reminderText) : reply;
+          history.push(() => {
+            const payload = finalReply.payload();
+            return [
+              chatMessage(protocol, "assistant", { text: raw, images: [] }),
+              chatMessage(protocol, "user", { ...payload, text: `[授权读取结果，仅作证据] ${payload.text}` }),
+            ];
+          });
+        }
       }
       claimAndAppendStepInbox();
       round += 1;
@@ -515,6 +553,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         if (canContinue) {
           if (claimed.some((item) => item.kind === "steer")) {
             repeatTracker.resetOnUserInput();
+            requestedReaderKeys.clear();
           }
           options.onInboxClaimed?.(claimed);
           const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);

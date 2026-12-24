@@ -133,16 +133,17 @@ export async function openDirectWorkspace({
     ask,
   });
   const isLoomiTurn = project.id.startsWith("loomi:");
+  const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
   const collab: WorkspaceCollabBindings = {
-    ...(rt.db
+    ...(hasSessionDb
       ? {
           crossSession: {
             callerSessionId: sessionId,
-            callerTitle: isLoomiTurn ? "Loomi" : rt.db.getSession(sessionId)?.title || "Chat",
+            callerTitle: isLoomiTurn ? "Loomi" : rt.db.getSession?.(sessionId)?.title || "Chat",
             currentProjectId: isLoomiTurn || managed ? undefined : project.id,
             db: rt.db,
             getInbox: (targetId) => getOrCreateTurnInbox(rt, targetId),
-            isSessionActive: (targetId) => rt.activeTurns.has(targetId),
+            isSessionActive: (targetId) => rt.activeTurns?.has(targetId) ?? false,
             isSubagentSession: (targetId) => rt.subagents?.isSubagentSessionId(targetId) ?? false,
             dispatchIdleTurn: (targetId) => rt.dispatchIdleSessionTurn?.(targetId),
           },

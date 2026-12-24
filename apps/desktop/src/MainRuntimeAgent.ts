@@ -1,0 +1,146 @@
+import { join } from "node:path";
+import { TurnInbox } from "@veloom/acp-gateway";
+import { AgentTeamBoard } from "./AgentTeamBoard.js";
+import { GoalDriver } from "./GoalDriver.js";
+import { JobRegistry } from "./JobRegistry.js";
+import type { MainRuntime } from "./MainRuntime.js";
+import { electronFetch } from "./MainRuntimeEnv.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { SessionRecoveryManager } from "./SessionRecovery.js";
+import { SessionWorkflowManager } from "./SessionWorkflowState.js";
+import { SidechatService } from "./SidechatService.js";
+import { SubagentService } from "./SubagentService.js";
+
+export function getOrCreateTurnInbox(rt: MainRuntime, sessionId: string): TurnInbox {
+  let inbox = rt.turnInboxes.get(sessionId);
+  if (!inbox) {
+    inbox = new TurnInbox((snapshot) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:inboxUpdated", { sessionId, snapshot });
+    });
+    rt.turnInboxes.set(sessionId, inbox);
+  }
+  return inbox;
+}
+
+export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void {
+  (rt as { sessionRecovery: SessionRecoveryManager }).sessionRecovery = new SessionRecoveryManager({
+    getDb: () => rt.db,
+    onUpdated: (items) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:recoveryUpdated", { items });
+    },
+  });
+  (rt as { sessionWorkflows: SessionWorkflowManager }).sessionWorkflows = new SessionWorkflowManager({
+    getPlanMode: (sessionId) => rt.db?.getSessionPlanMode?.(sessionId) ?? false,
+    setPlanMode: (sessionId, enabled) => {
+      rt.db?.setSessionPlanMode?.(sessionId, enabled);
+    },
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    deliverLateAnswer: (sessionId, mode, text) => {
+      const inbox = getOrCreateTurnInbox(rt, sessionId);
+      if (mode === "steer") {
+        inbox.steer(text, "question_answer");
+      } else {
+        inbox.followup(text, "question_answer");
+      }
+    },
+    onWorkflowUpdated: (snapshot) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:workflowUpdated", snapshot);
+    },
+    onSessionStatusesUpdated: (statuses) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sessionStatusesUpdated", statuses, {
+        coalesceMs: 30,
+      });
+    },
+  });
+  (rt as { jobRegistry: JobRegistry }).jobRegistry = new JobRegistry({
+    spillDir: join(dataDir, "job-spills"),
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    onIdleWakeup: (sessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
+      rt.wakeIdleSessionFromJob?.(sessionId);
+    },
+    onJobsUpdated: (sessionId, jobs, urgent) => {
+      sendTypedRendererEvent(
+        rt.mainWindow,
+        "veloom:agent:jobsUpdated",
+        { sessionId, jobs },
+        urgent ? undefined : { coalesceMs: 120 }
+      );
+    },
+  });
+  (rt as { sidechatService: SidechatService }).sidechatService = new SidechatService({
+    getSession: (sessionId) => rt.db?.getSession(sessionId),
+    getProjectPath: (projectId) => rt.db?.getProject(projectId)?.path,
+    listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
+    listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
+    getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    fetchImpl: electronFetch,
+    breaker: rt.llmCircuitBreaker,
+    onEvent: (event) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:sidechatEvent", event);
+    },
+    runAcpPrompt: async (params) => {
+      if (!rt.runSidechatAcpPrompt) {
+        throw new Error("ACP sidechat runner is not initialized.");
+      }
+      return await rt.runSidechatAcpPrompt(params);
+    },
+  });
+  (rt as { teamBoard: AgentTeamBoard }).teamBoard = new AgentTeamBoard({
+    onUpdated: (board) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:teamBoardUpdated", board);
+    },
+  });
+  (rt as { subagents: SubagentService }).subagents = new SubagentService({
+    getSession: (sessionId) => rt.db?.getSession(sessionId),
+    getProject: (projectId) => rt.db?.getProject(projectId),
+    listMessages: (sessionId) => rt.db?.listMessages(sessionId) ?? [],
+    listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
+    getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    getMaxConcurrent: () => rt.cachedPreferences?.agentRuntime?.subagentMaxConcurrent ?? 4,
+    getAllowedModels: () => rt.cachedPreferences?.agentRuntime?.subagentAllowedModels,
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    onIdleSubagentSettled: (rootSessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(rootSessionId)) return;
+      if (rt.goalDriver?.hasArmedGoal(rootSessionId)) return;
+      rt.dispatchIdleSessionTurn?.(rootSessionId);
+    },
+    onSubagentsUpdated: (payload) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:subagentsUpdated", payload);
+    },
+    runDirectSubagent: async (params) => {
+      if (!rt.runSubagentDirect) {
+        throw new Error("Direct subagent runner is not initialized.");
+      }
+      return await rt.runSubagentDirect(params);
+    },
+    runAcpSubagent: async (params) => {
+      if (!rt.runSubagentAcp) {
+        throw new Error("ACP subagent runner is not initialized.");
+      }
+      return await rt.runSubagentAcp(params);
+    },
+    fetchImpl: electronFetch,
+    breaker: rt.llmCircuitBreaker,
+  });
+  (rt as { goalDriver: GoalDriver }).goalDriver = new GoalDriver({
+    getPersistedGoal: (sessionId) => rt.db?.getSessionActiveGoal?.(sessionId) ?? null,
+    setPersistedGoal: (sessionId, goal) => {
+      rt.db?.setSessionActiveGoal?.(sessionId, goal);
+    },
+    sessionExists: (sessionId) => Boolean(rt.db?.getSession(sessionId)),
+    getInbox: (sessionId) => getOrCreateTurnInbox(rt, sessionId),
+    isTurnActive: (sessionId) => rt.activeTurns.has(sessionId),
+    isQuitting: () => rt.isQuitting,
+    waitForTreeWork: (sessionId, signal) => rt.subagents.waitForTreeWork(sessionId, signal),
+    launchFullTurn: (sessionId) => {
+      if (rt.isQuitting || rt.activeTurns.has(sessionId)) return;
+      rt.dispatchIdleSessionTurn?.(sessionId);
+    },
+    onGoalUpdated: (payload) => {
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:goalUpdated", payload);
+    },
+  });
+}

@@ -44,8 +44,9 @@ test("Welcome cards and greeting use the visible document title and its pinned h
   const [row] = rows(state);
   assert.equal(row.title, doc.title);
   assert.deepEqual(row.target, { kind: "loom_doc", docId: doc.id });
-  assert.deepEqual(welcomeReference(row), libraryAttachment(doc));
-  assert.deepEqual(verifiedWelcomeReference(row, state), libraryAttachment(doc));
+  const expectedWelcomeAttachment = { ...libraryAttachment(doc), sourceLabel: "Loomi 文档" };
+  assert.deepEqual(welcomeReference(row), expectedWelcomeAttachment);
+  assert.deepEqual(verifiedWelcomeReference(row, state), expectedWelcomeAttachment);
   assert.doesNotMatch(row.chatPrompt!, /差旅|旧判断/);
   assert.doesNotMatch(JSON.stringify([docs, context, row]), /旧判断|私有定位|原件路径|候补|东楼/);
   doc.title = "住宿标准修订版";

@@ -6,7 +6,6 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "@veloom/shared";
-import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { pushFloatingToast } from "../components/FloatingToast.js";
@@ -31,15 +30,11 @@ import { useChatActions } from "./UseChatActions.js";
 import { useChatScroll } from "./UseChatScroll.js";
 import { useChatSessionMemory, useChatText } from "./UseChatSessionMemory.js";
 import { useChatStreamEvents } from "./UseChatStreamEvents.js";
-import { useAgentCollab } from "./UseAgentCollab.js";
-import { useAgentPowerTools } from "./UseAgentPowerTools.js";
-import { useAgentWorkflow } from "./UseAgentWorkflow.js";
-import { useComputerUseMonitor } from "./UseComputerUseMonitor.js";
+import { useAppAgentRuntime } from "./UseAppAgentRuntime.js";
 import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
 import { useChatInputBindings, useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
-import { useProactiveAgent } from "./UseProactiveAgent.js";
 import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
 import { useComposerAccess } from "../components/TaskAccessMenu.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
@@ -73,22 +68,7 @@ export function useAppState() {
     null
   );
 
-  const {
-    draftProviderId,
-    setDraftProviderId,
-    draftModelId,
-    setDraftModelId,
-    draftThoughtLevel,
-    setDraftThoughtLevel,
-    draftModeId,
-    setDraftModeId,
-    draftLoomRef,
-    setDraftLoomRef,
-    providerConfigs,
-    setProviderConfigs,
-    loadingConfig,
-    setLoadingConfig,
-  } = useDraftProviderDefaults(prefs.preferences);
+  const draft = useDraftProviderDefaults(prefs.preferences);
 
   const {
     input,
@@ -124,11 +104,13 @@ export function useAppState() {
   activeProjectPathRef.current = activeProjectPath;
 
   const activeSession = useWorkspaceSessionSync(navTab, activeProjectId, activeSessionId, sessions);
-  const currentProviderId: ProviderId = activeSession?.providerId ?? draftProviderId;
-  const currentModelId: string | null = activeSession ? activeSession.modelId : draftModelId;
-  const currentThoughtLevel: string | null = activeSession ? activeSession.thoughtLevel : draftThoughtLevel;
-  const currentModeId: string | null = activeSession ? (activeSession.modeId ?? null) : draftModeId;
-  const currentProviderConfig = providerConfigs[currentProviderId] ?? null;
+  const currentProviderId: ProviderId = activeSession?.providerId ?? draft.draftProviderId;
+  const currentModelId: string | null = activeSession ? activeSession.modelId : draft.draftModelId;
+  const currentThoughtLevel: string | null = activeSession
+    ? activeSession.thoughtLevel
+    : draft.draftThoughtLevel;
+  const currentModeId: string | null = activeSession ? (activeSession.modeId ?? null) : draft.draftModeId;
+  const currentProviderConfig = draft.providerConfigs[currentProviderId] ?? null;
   // Match EnginePicker even when the session follows its provider's default.
   const visibleModelId = currentModelId ?? currentProviderConfig?.currentModelId ?? null;
 
@@ -210,7 +192,7 @@ export function useAppState() {
     setDrafts,
     setShowRightPane: rightPane.setShowRightPane,
     setSystemTheme: prefs.setSystemTheme,
-    setProviderConfigs,
+    setProviderConfigs: draft.setProviderConfigs,
     setSessions,
     setMessages,
     setRequestedWebUrl: rightPane.setRequestedWebUrl,
@@ -219,60 +201,17 @@ export function useAppState() {
     setErrorText,
   });
 
-  const agent = useProactiveAgent(
-    navTab === "loom" || navTab === "todo",
-    loom.loom2RefreshSignal,
-    activeProjectId
-  );
-  const agentWorkflow = useAgentWorkflow(activeSessionId, {
-    isViewingChat: navTab === "chat",
+  const agentRuntime = useAppAgentRuntime({
+    navTab,
+    activeProjectId,
+    activeSessionId,
+    activeSessionRef,
+    loom2RefreshSignal: loom.loom2RefreshSignal,
+    setShowRightPane: rightPane.setShowRightPane,
+    setRequestedSidechat: rightPane.setRequestedSidechat,
   });
-  const agentCollab = useAgentCollab(activeSessionId);
-  const agentPowerTools = useAgentPowerTools(activeSessionId, {
-    runningSubagentsCount: agentCollab.runningSubagentsCount,
-    totalSubagentsCount: agentCollab.subagents.length,
-  });
-  const handleStartSidechat = useCallback(
-    async (opts?: {
-      initialPrompt?: string;
-      quoteText?: string;
-      sourceMessageId?: string;
-      title?: string;
-    }) => {
-      const sid = activeSessionRef.current;
-      if (!sid) {
-        pushFloatingToast(t("apt.sidechat.noSessionToast"));
-        return;
-      }
-      const res = await agentPowerTools.createSidechat({
-        parentSessionId: sid,
-        title: opts?.title,
-        quoteText: opts?.quoteText,
-        sourceMessageId: opts?.sourceMessageId,
-      });
-      if (!res.ok || !res.thread) {
-        pushFloatingToast(res.error || t("apt.sidechat.createFailedToast"), { tone: "error" });
-        return;
-      }
-      rightPane.setShowRightPane(true);
-      rightPane.setRequestedSidechat({
-        sidechatId: res.thread.id,
-        title: res.thread.title,
-        seq: Date.now(),
-      });
-      if (opts?.initialPrompt?.trim()) {
-        void agentPowerTools.sendSidechatMessage(res.thread.id, opts.initialPrompt.trim()).then((sendRes) => {
-          if (!sendRes.ok && sendRes.error) {
-            pushFloatingToast(sendRes.error, { tone: "error" });
-          }
-        });
-      }
-    },
-    [agentPowerTools, rightPane.setShowRightPane, rightPane.setRequestedSidechat]
-  );
-  const cuaMonitor = useComputerUseMonitor();
   const nav = useAppNavigation({
-    agent,
+    agent: agentRuntime.agent,
     navTab,
     selectTab,
     projects,
@@ -385,9 +324,9 @@ export function useAppState() {
     refreshDrafts,
     setPreferences: prefs.setPreferences,
     setProviders,
-    setDraftProviderId,
-    setDraftModelId,
-    setDraftThoughtLevel,
+    setDraftProviderId: draft.setDraftProviderId,
+    setDraftModelId: draft.setDraftModelId,
+    setDraftThoughtLevel: draft.setDraftThoughtLevel,
     setProjects,
     setLoomRegistry: loom.setLoomRegistry,
     setActiveProjectId,
@@ -395,8 +334,8 @@ export function useAppState() {
     setSelectedScheduleTaskId: rightPane.setSelectedScheduleTaskId,
     setDrafts,
     setErrorText,
-    setProviderConfigs,
-    setLoadingConfig,
+    setProviderConfigs: draft.setProviderConfigs,
+    setLoadingConfig: draft.setLoadingConfig,
     setSessions,
     setOrganization,
     setActiveSessionId,
@@ -458,18 +397,7 @@ export function useAppState() {
     currentModelId,
     currentThoughtLevel,
     currentModeId,
-    draftProviderId,
-    setDraftProviderId,
-    draftModelId,
-    setDraftModelId,
-    draftThoughtLevel,
-    setDraftThoughtLevel,
-    draftModeId,
-    setDraftModeId,
-    draftLoomRef,
-    setDraftLoomRef,
-    setProviderConfigs,
-    setLoadingConfig,
+    ...draft,
     hasNativeCompactCommand: stream.hasNativeCompactCommand,
     isStreaming: stream.isStreaming,
     input,
@@ -510,14 +438,14 @@ export function useAppState() {
     openInboxDate: (date) => overlays.openSettings("data", { loomDate: date }),
     setLoomSubView: loom.setLoomSubView,
     setSelectedTodoActionId: loom.setSelectedTodoActionId,
-    focusTodoAction: agent.focusWork,
-    focusLoomSelection: agent.focus,
-    focusLoomTurn: agent.jumpToTurn,
+    focusTodoAction: agentRuntime.agent.focusWork,
+    focusLoomSelection: agentRuntime.agent.focus,
+    focusLoomTurn: agentRuntime.agent.jumpToTurn,
     setTodoFilter: loom.setTodoFilter,
     rightTabsByProject: rightPane.rightTabsByProject,
     spacesByProject: nav.spacesByProject,
     forgetProjectDrafts,
-    onOpenSidechat: handleStartSidechat,
+    onOpenSidechat: agentRuntime.handleStartSidechat,
   });
 
   const { unsentDraftTitle, discardUnsentDraft } = useEmptySessionGuard({
@@ -597,13 +525,13 @@ export function useAppState() {
     onToggleLoomiRightPane: () => {
       nav.setRightFullscreen(false);
       if (nav.rightbarVisible) {
-        agent.focus();
+        agentRuntime.agent.focus();
         rightPane.setShowRightPane(false);
       } else {
         rightPane.setShowRightPane(true);
       }
     },
-    onOpenSidechat: () => handleStartSidechat(),
+    onOpenSidechat: () => agentRuntime.handleStartSidechat(),
     handleNewSession: actions.handleNewSession,
     openPaletteWith: overlays.openPaletteWith,
   });
@@ -611,7 +539,7 @@ export function useAppState() {
   const publicOverlays = pickPublicOverlays(overlays);
 
   return {
-    agent,
+    ...agentRuntime,
     navTab,
     ...publicOverlays,
     prefs,
@@ -658,8 +586,8 @@ export function useAppState() {
     currentThoughtLevel,
     currentModeId,
     currentProviderConfig,
-    draftLoomRef,
-    loadingConfig,
+    draftLoomRef: draft.draftLoomRef,
+    loadingConfig: draft.loadingConfig,
     activeEngineLabel,
     activeLiveTurn: stream.activeLiveTurn,
     isStreaming: stream.isStreaming,
@@ -692,12 +620,7 @@ export function useAppState() {
     handleDropFilesToQuick,
     getProviderLabel,
     shellStyle,
-    cuaMonitor,
     taskMenu,
-    agentWorkflow,
-    agentCollab,
-    agentPowerTools,
-    handleStartSidechat,
   };
 }
 

@@ -119,7 +119,7 @@ test("Only local, deliberately selected, visible current paragraphs can become c
     attachments: [{ ...libraryAttachment(doc), previewText: doc.body }],
   } as MessageRecord);
   assert.deepEqual(historical.attachments, [
-    { id: selected.id, kind: "loom_note", name: "脉络文档", sourceLabel: "可能含敏感信息" },
+    { id: selected.id, kind: "loom_note", name: "Loomi 文档", sourceLabel: "可能含敏感信息" },
   ]);
 });
 

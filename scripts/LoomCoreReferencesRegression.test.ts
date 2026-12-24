@@ -126,6 +126,29 @@ async function turns() {
         client: { prompt: async blocks => { requests.push(JSON.stringify(blocks)); return { stopReason: "stop" }; } } };
     };
     export const extractAcpPromptUsage = () => ({});
+    export const getOrCreateTurnInbox = (rt, sessionId) => {
+      if (!rt.turnInboxes) rt.turnInboxes = new Map();
+      let inbox = rt.turnInboxes.get(sessionId);
+      if (!inbox) {
+        inbox = {
+          hasNextStep: false,
+          hasNextTurn: false,
+          hasPending: false,
+          snapshot: () => ({ nextStep: [], nextTurn: [] }),
+          claimStep: () => [],
+          claimTurn: () => null,
+          returnClaims: () => [],
+          settleClaims: () => {},
+          steer: () => {},
+          inject: () => {},
+          followup: () => {},
+          remove: () => false,
+          clear: () => {},
+        };
+        rt.turnInboxes.set(sessionId, inbox);
+      }
+      return inbox;
+    };
   `);
   const mocks = new Set([
     "./MainRuntime.js",
@@ -163,6 +186,7 @@ async function turns() {
         db,
         sessionConfigUpdates: new Map(),
         activeTurns: new Map(),
+        turnInboxes: new Map(),
         autoTitleEligibleSessions: new Set(),
         extensionConnections: new AbortController(),
         canvasRuntimeDir: "/sample",

@@ -52,7 +52,7 @@ test("buildSlashOptions separates CLI built-in commands from skills and deduplic
   // Built-in commands appear first in CLI order, skills follow with zero duplicates
   assert.deepEqual(
     options.filter((o) => o.category === "command").map((o) => o.displayName),
-    ["plan", "mcp", "compact"]
+    ["plan", "mcp", "compact", "side", "goal"]
   );
   assert.equal(options.find((o) => o.displayName === "mcp")?.hint, "[reconnect]");
 

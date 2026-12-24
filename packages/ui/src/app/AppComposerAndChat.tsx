@@ -87,14 +87,14 @@ function AppChatComposerSeat({
     navTab,
   } = app;
 
-  const workflow = agentWorkflow.workflow;
+  const workflow = agentWorkflow?.workflow;
   const pendingQuestion = workflow?.pendingQuestion ?? null;
   const pendingPlanReview = workflow?.pendingPlanReview ?? null;
   const planMode = Boolean(workflow?.planMode);
-  const teamMode = Boolean(agentCollab.teamBoard.enabled);
+  const teamMode = Boolean(agentCollab?.teamBoard?.enabled);
 
   const handleToggleTeamMode = useCallback(() => {
-    if (!activeSessionId) return;
+    if (!activeSessionId || !agentCollab) return;
     const nextEnabled = !teamMode;
     void agentCollab.setTeamMode(activeSessionId, nextEnabled).then((res) => {
       if (!res.ok) {
@@ -139,7 +139,7 @@ function AppChatComposerSeat({
   }, [inline, navTab, pendingPlanReview, app.handlePreviewPlanReview]);
 
   const handleTogglePlanMode = useCallback(() => {
-    if (activeSessionId) {
+    if (activeSessionId && agentWorkflow) {
       void agentWorkflow.setPlanMode(activeSessionId, !planMode).then((res) => {
         if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
       });
@@ -156,7 +156,7 @@ function AppChatComposerSeat({
     if (inline) return;
     const trimmed = input.trim();
     const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
-    if (sideMatch) {
+    if (sideMatch && app.handleStartSidechat) {
       setInput("");
       if (activeSessionId) {
         saveSessionDraft(activeProjectId, activeSessionId, "");
@@ -164,8 +164,10 @@ function AppChatComposerSeat({
       void app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined });
       return;
     }
-    const canRouteNativeInbox = Boolean(activeSessionId && trimmed.length > 0 && attachments.length === 0);
-    if (!canRouteNativeInbox) {
+    const canRouteNativeInbox = Boolean(
+      activeSessionId && agentWorkflow && trimmed.length > 0 && attachments.length === 0
+    );
+    if (!canRouteNativeInbox || !agentWorkflow) {
       chatMemory.enqueueFollowUp();
       return;
     }
@@ -216,7 +218,7 @@ function AppChatComposerSeat({
       });
 
   const goalSlot =
-    !inline && activeSessionId && agentCollab.goal ? (
+    !inline && activeSessionId && agentCollab?.goal ? (
       <GoalBar
         goal={agentCollab.goal}
         onUpdate={agentCollab.updateGoal}
@@ -227,7 +229,7 @@ function AppChatComposerSeat({
     ) : undefined;
 
   const dockSlot =
-    !inline && activeSessionId ? (
+    !inline && activeSessionId && agentWorkflow ? (
       <ComposerDockStrip
         goalSlot={goalSlot}
         todos={workflow?.todos ?? []}
@@ -238,7 +240,7 @@ function AppChatComposerSeat({
     ) : undefined;
 
   const recoveryBanner =
-    !inline && !isStreaming && agentWorkflow.activeInterrupted ? (
+    !inline && !isStreaming && agentWorkflow?.activeInterrupted ? (
       <RecoveryBannerCard
         record={agentWorkflow.activeInterrupted}
         onResume={async (sid) => {
@@ -250,7 +252,7 @@ function AppChatComposerSeat({
       />
     ) : null;
 
-  if (takeoverKind !== "none" && activeSessionId) {
+  if (takeoverKind !== "none" && activeSessionId && agentWorkflow) {
     return (
       <ErrorBoundary variant="inline" resetKey={activeSessionId} title={tr("ah.err.composer")}>
         {recoveryBanner}
@@ -381,12 +383,12 @@ function AppChatComposerSeat({
           planMode={!inline && planMode}
           onTogglePlanMode={!inline ? handleTogglePlanMode : undefined}
           onExitPlanMode={
-            !inline && activeSessionId
+            !inline && activeSessionId && agentWorkflow
               ? () => void agentWorkflow.setPlanMode(activeSessionId, false)
               : undefined
           }
           teamMode={!inline && teamMode}
-          onToggleTeamMode={!inline && activeSessionId ? handleToggleTeamMode : undefined}
+          onToggleTeamMode={!inline && activeSessionId && agentCollab ? handleToggleTeamMode : undefined}
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}

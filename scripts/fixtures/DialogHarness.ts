@@ -40,6 +40,29 @@ const fixture =
       return entry;
     };
     export const extractAcpPromptUsage = () => ({});
+    export const getOrCreateTurnInbox = (rt, sessionId) => {
+      if (!rt.turnInboxes) rt.turnInboxes = new Map();
+      let inbox = rt.turnInboxes.get(sessionId);
+      if (!inbox) {
+        inbox = {
+          hasNextStep: false,
+          hasNextTurn: false,
+          hasPending: false,
+          snapshot: () => ({ nextStep: [], nextTurn: [] }),
+          claimStep: () => [],
+          claimTurn: () => null,
+          returnClaims: () => [],
+          settleClaims: () => {},
+          steer: () => {},
+          inject: () => {},
+          followup: () => {},
+          remove: () => false,
+          clear: () => {},
+        };
+        rt.turnInboxes.set(sessionId, inbox);
+      }
+      return inbox;
+    };
 `);
 const mocks = new Set([
   "./MainRuntime.js",
@@ -130,6 +153,7 @@ function setup(t: TestContext, useAcp = false, modelId: string | null = "chosen"
       | ((event: import("../../packages/shared/src/Types.js").HistoryPreviewEvent) => string | null)
       | undefined,
     activeTurns: new Map(),
+    turnInboxes: new Map(),
     sessionConfigUpdates: new Map<string, Promise<unknown>>(),
     liveSessions: new Map<string, typeof entry>(),
     liveSessionRevision: 0,
