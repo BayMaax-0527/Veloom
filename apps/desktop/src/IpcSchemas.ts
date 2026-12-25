@@ -828,6 +828,12 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),
   "veloom:speech:startSession": z.tuple([speechStartSessionSchema]),
 
+  // --- PortableRuntimeIpc ---
+  "veloom:runtime:getStatus": emptyTuple,
+  "veloom:runtime:install": z.tuple([z.enum(["auto", "official", "mirror"]).nullish()]),
+  "veloom:runtime:cancelInstall": emptyTuple,
+  "veloom:runtime:uninstall": emptyTuple,
+
   // --- Diagnostics / Renderer Error Telemetry ---
   "veloom:diagnostics:reportRendererError": z.tuple([
     z.object({

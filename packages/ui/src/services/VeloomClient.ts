@@ -565,6 +565,43 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.speech
     ),
+    portableRuntime: makeNamespaceProxy<VeloomApi["portableRuntime"]>(
+      {
+        getStatus: async () => ({
+          state: "not_installed",
+          platformSupported: true,
+          platformLabel: "macOS (arm64)",
+          uvVersion: "0.7.12",
+          pythonVersion: "3.12",
+          installDir: "/tmp/veloom-portable-py",
+          installedBytes: 0,
+          expectedTotalBytes: 165 * 1024 * 1024,
+          activeSourceLabel: null,
+          corePackages: [
+            "duckdb",
+            "pandas",
+            "openpyxl",
+            "xlrd",
+            "numpy",
+            "scipy",
+            "pdfplumber",
+            "pypdf",
+            "python-docx",
+            "python-pptx",
+            "pillow",
+            "matplotlib",
+          ],
+          installedPackages: [],
+          progress: null,
+          error: null,
+        }),
+        install: async () => ({ ok: true }),
+        cancelInstall: async () => ({ ok: true }),
+        uninstall: async () => ({ ok: true, freedBytes: 0 }),
+        onInstallProgress: () => () => {},
+      },
+      overrides.portableRuntime
+    ),
     computerUse: makeNamespaceProxy<VeloomApi["computerUse"]>(
       {
         getStatus: async () => ({

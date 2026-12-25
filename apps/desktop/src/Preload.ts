@@ -670,6 +670,13 @@ const api: VeloomApi = {
       return () => ipcRenderer.off("veloom:speech:event", wrapped);
     },
   },
+  portableRuntime: {
+    getStatus: () => invokeContract("veloom:runtime:getStatus"),
+    install: (source) => invokeContract("veloom:runtime:install", source),
+    cancelInstall: () => invokeContract("veloom:runtime:cancelInstall"),
+    uninstall: () => invokeContract("veloom:runtime:uninstall"),
+    onInstallProgress: (listener) => subscribePushEvent("veloom:runtime:installProgress", listener),
+  },
   computerUse: {
     getStatus: () => invokeContract("veloom:cua:getStatus"),
     installRuntime: () => invokeContract("veloom:cua:installRuntime"),

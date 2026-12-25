@@ -19,6 +19,7 @@ import type {
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
+import { SettingsPortableRuntimeCard } from "./SettingsPortableRuntimeCard.js";
 import { SettingsWebSearchSection } from "./SettingsWebSearchSection.js";
 
 interface SettingsNetworkEnvSectionProps {
@@ -238,6 +239,7 @@ export function SettingsNetworkEnvSection({
           <h3>{t("sc.net.envHeading")}</h3>
         </header>
         <div className="vl-settings-list">
+          <SettingsPortableRuntimeCard onNotice={onNotice} />
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">

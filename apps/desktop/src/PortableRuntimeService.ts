@@ -1,0 +1,257 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
+import type {
+  PortableRuntimeProgress,
+  PortableRuntimeSource,
+  PortableRuntimeStatus,
+} from "@veloom/shared/Types.js";
+import type { JobRegistry } from "./JobRegistry.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
+import { PortableRuntimeInstaller } from "./PortableRuntimeInstaller.js";
+import {
+  buildIsolatedPythonEnv,
+  PORTABLE_CORE_PACKAGES,
+  PORTABLE_PYTHON_VERSION,
+} from "./PortableRuntimeManifest.js";
+
+const DEFAULT_TIMEOUT_MS = 60_000;
+const MAX_TIMEOUT_MS = 300_000;
+const BACKGROUND_HANDOFF_MS = 2_000;
+const MAX_OUTPUT_CHARS = 32_000;
+
+export interface PortableRuntimeServiceHost {
+  dataDir: string;
+  fetchImpl: typeof fetch;
+  emitInstallProgress: (progress: PortableRuntimeProgress) => void;
+}
+
+export interface RunPortablePythonInput {
+  projectRoot: string;
+  code?: string;
+  scriptPath?: string;
+  args?: string[];
+  timeoutMs?: number;
+  sessionId?: string;
+  jobRegistry?: JobRegistry;
+  signal?: AbortSignal;
+  label?: string;
+}
+
+export interface RunPortablePythonResult {
+  ok: boolean;
+  ready: boolean;
+  exitCode?: number | null;
+  stdout?: string;
+  stderr?: string;
+  backgrounded?: boolean;
+  jobId?: string;
+  error?: string;
+}
+
+export class PortableRuntimeService {
+  private readonly host: PortableRuntimeServiceHost;
+  readonly installer: PortableRuntimeInstaller;
+
+  constructor(host: PortableRuntimeServiceHost) {
+    this.host = host;
+    this.installer = new PortableRuntimeInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
+  }
+
+  async getStatus(): Promise<PortableRuntimeStatus> {
+    return this.installer.inspectStatus();
+  }
+
+  async isReady(): Promise<boolean> {
+    return this.installer.isReady();
+  }
+
+  async install(source: PortableRuntimeSource = "auto") {
+    const res = await this.installer.install(source, (progress) => {
+      this.host.emitInstallProgress(progress);
+    });
+    const status = await this.getStatus();
+    return { ...res, status };
+  }
+
+  cancelInstall(): void {
+    this.installer.cancel();
+  }
+
+  async uninstall() {
+    const res = await this.installer.uninstall();
+    const status = await this.getStatus();
+    return { ...res, status };
+  }
+
+  async installPackages(
+    packages: readonly string[],
+    source: PortableRuntimeSource = "auto",
+    signal?: AbortSignal
+  ) {
+    return this.installer.installExtraPackages(packages, source, signal);
+  }
+
+  async buildSystemPromptHint(): Promise<string | null> {
+    if (!(await this.isReady())) return null;
+    const status = await this.getStatus();
+    const pkgs = status.installedPackages.length > 0 ? status.installedPackages : [...PORTABLE_CORE_PACKAGES];
+    return [
+      `本机便携隔离 Python ${PORTABLE_PYTHON_VERSION} 分析运行时已就绪（工具：veloom_run_python，隔离 venv，预装：${pkgs.join("、")}）。`,
+      `需要大表清洗/多表对账/统计绘图、复杂 PDF 跨页抽表、图片批量脱敏压缩或批量文件整理时，优先调用 veloom_run_python 现场编写一次性脚本执行，产物保存到新文件或「${SPACE_INBOX_DIR_NAME}/」后用 veloom_present_files 交付。`,
+    ].join("\n");
+  }
+
+  async runPython(input: RunPortablePythonInput): Promise<RunPortablePythonResult> {
+    if (!(await this.isReady())) {
+      return {
+        ok: false,
+        ready: false,
+        error:
+          "便携数据分析运行时尚未启用。请引导用户前往「设置 → 数据与环境 → 网络与环境」点击一键启用便携 Python 运行时。",
+      };
+    }
+
+    const paths = this.installer.getPaths();
+    const env = buildIsolatedPythonEnv(paths);
+    const timeoutMs = Math.max(
+      2_000,
+      Math.min(MAX_TIMEOUT_MS, Math.floor(Number(input.timeoutMs) || DEFAULT_TIMEOUT_MS))
+    );
+    const extraArgs = Array.isArray(input.args)
+      ? input.args.filter((a): a is string => typeof a === "string").slice(0, 64)
+      : [];
+
+    let scriptFile: string;
+    let tempScriptPath: string | null = null;
+    if (input.scriptPath?.trim()) {
+      scriptFile = await resolveProjectPath(input.projectRoot, input.scriptPath.trim(), false);
+    } else if (input.code?.trim()) {
+      await mkdir(paths.tmpDir, { recursive: true });
+      tempScriptPath = join(paths.tmpDir, `run-${randomUUID()}.py`);
+      await writeFile(tempScriptPath, input.code, "utf8");
+      scriptFile = tempScriptPath;
+    } else {
+      return { ok: false, ready: true, error: "Either 'code' or 'scriptPath' is required." };
+    }
+
+    const cleanupTemp = () => {
+      if (tempScriptPath) {
+        const p = tempScriptPath;
+        tempScriptPath = null;
+        void rm(p, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+      }
+    };
+
+    return await new Promise<RunPortablePythonResult>((resolvePromise) => {
+      const child = spawn(paths.venvPythonPath, ["-u", scriptFile, ...extraArgs], {
+        cwd: input.projectRoot,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      let handedToJob = false;
+
+      const trimAppend = (cur: string, chunk: string): string => {
+        const next = cur + chunk;
+        return next.length > MAX_OUTPUT_CHARS ? next.slice(next.length - MAX_OUTPUT_CHARS) : next;
+      };
+
+      const onStdout = (chunk: Buffer) => {
+        if (handedToJob) return;
+        stdout = trimAppend(stdout, chunk.toString("utf8"));
+      };
+      const onStderr = (chunk: Buffer) => {
+        if (handedToJob) return;
+        stderr = trimAppend(stderr, chunk.toString("utf8"));
+      };
+      child.stdout?.on("data", onStdout);
+      child.stderr?.on("data", onStderr);
+
+      const finish = (result: RunPortablePythonResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutTimer);
+        if (handoffTimer) clearTimeout(handoffTimer);
+        input.signal?.removeEventListener("abort", onAbort);
+        if (!handedToJob) cleanupTemp();
+        resolvePromise(result);
+      };
+
+      const onAbort = () => {
+        killProcessTree(child);
+        finish({ ok: false, ready: true, error: "Python execution aborted by user." });
+      };
+      input.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const timeoutTimer = setTimeout(() => {
+        if (handedToJob || settled) return;
+        killProcessTree(child);
+        finish({
+          ok: false,
+          ready: true,
+          stdout,
+          stderr,
+          error: `Python execution timed out after ${Math.round(timeoutMs / 1000)}s.`,
+        });
+      }, timeoutMs);
+
+      const handoffTimer =
+        input.jobRegistry && input.sessionId
+          ? setTimeout(() => {
+              if (settled || child.exitCode !== null || child.killed) return;
+              handedToJob = true;
+              child.stdout?.off("data", onStdout);
+              child.stderr?.off("data", onStderr);
+              const job = input.jobRegistry!.attachProcessJob({
+                sessionId: input.sessionId!,
+                label: input.label || "Python 数据分析脚本",
+                command: `python ${input.scriptPath?.trim() || "<inline-script>"}`,
+                cwd: input.projectRoot,
+                child,
+                initialStdout: stdout,
+                initialStderr: stderr,
+              });
+              child.once("close", cleanupTemp);
+              finish({
+                ok: true,
+                ready: true,
+                backgrounded: true,
+                jobId: job.id,
+                stdout,
+                stderr,
+              });
+            }, BACKGROUND_HANDOFF_MS)
+          : null;
+
+      child.once("error", (err) => {
+        finish({ ok: false, ready: true, stdout, stderr, error: err.message });
+      });
+
+      child.once("close", (code) => {
+        if (handedToJob) {
+          cleanupTemp();
+          return;
+        }
+        finish({
+          ok: code === 0,
+          ready: true,
+          exitCode: code,
+          stdout,
+          stderr,
+          ...(code !== 0 ? { error: stderr.trim() || `Python exited with code ${code ?? "unknown"}` } : {}),
+        });
+      });
+    });
+  }
+
+  dispose(): void {
+    this.installer.cancel();
+  }
+}

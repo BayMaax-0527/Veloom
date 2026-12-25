@@ -187,6 +187,9 @@ export async function openDirectWorkspace({
     jobs: !isLoomiTurn && !managed && rt.jobRegistry ? { sessionId, registry: rt.jobRegistry } : undefined,
     collab,
     capabilities: {
+      sessionId: !isLoomiTurn && !managed ? sessionId : undefined,
+      jobRegistry: !isLoomiTurn && !managed ? rt.jobRegistry : undefined,
+      portableRuntime: !isLoomiTurn && !managed ? rt.portableRuntimeService : undefined,
       transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
     },
     mcpLoadedTools: rt.mcpLoadedTools,
@@ -274,6 +277,10 @@ export async function openDirectWorkspace({
   }
   if (!isLoomiTurn && !managed && rt.jobRegistry) {
     systemParts.push(buildBackgroundJobsPrompt());
+  }
+  if (!isLoomiTurn && !managed && rt.portableRuntimeService) {
+    const pyHint = await rt.portableRuntimeService.buildSystemPromptHint().catch(() => null);
+    if (pyHint) systemParts.push(pyHint);
   }
   systemParts.push(...buildCollabSystemPrompts(collab));
   if (toolset.mcpCatalogPrompt) {

@@ -68,6 +68,7 @@ export const PLAN_MODE_SAFE_TOOL_ALLOWLIST: ReadonlySet<string> = new Set([
   "veloom_team_task_get",
   "veloom_document_render",
   "veloom_read_pdf",
+  "veloom_transcribe_audio",
 ]);
 
 export function isPlanModeBlockedMutation(name: string, tool?: Pick<ApiToolDefinition, "kind">): boolean {

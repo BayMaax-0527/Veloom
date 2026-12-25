@@ -45,6 +45,7 @@ import { TaskScheduler } from "./Scheduler.js";
 import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
 import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
+import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
 import { flushVeloomLogger, initVeloomLogger, veloomLogger } from "./VeloomLogger.js";
 import { registerSurfaceIpc } from "./SurfaceIpc.js";
 import { registerLoomiPopup, toggleLoomiPopup } from "./LoomiPopup.js";
@@ -77,6 +78,7 @@ function registerIpcHandlers(): void {
   registerLoomSchedulesIpc(rt);
   registerSettingsSystemIpc(rt);
   registerSpeechIpc(rt);
+  registerPortableRuntimeIpc(rt);
   const setPopupReply = registerSurfaceIpc(rt);
   registerLoomiPopup(rt, setPopupReply);
 }
@@ -173,6 +175,7 @@ async function start() {
 
 async function openInteractive() {
   rt.speechService = createSpeechService(rt);
+  rt.portableRuntimeService = createPortableRuntimeService(rt);
   rt.toggleLoomiPopup = () => toggleLoomiPopup(rt);
   setLoomiShortcutHandler(() => {
     toggleLoomiPopup(rt);
@@ -477,6 +480,7 @@ async function shutDown(): Promise<void> {
     unregisterGlobalShortcuts();
     rt.loomiPopup?.destroy();
     rt.speechService?.dispose();
+    rt.portableRuntimeService?.dispose();
     rt.pluginAuthManager?.dispose();
     rt.cliAgentInstaller.disposeAll();
     rt.terminalManager.disposeAll();

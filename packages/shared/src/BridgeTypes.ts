@@ -717,6 +717,25 @@ export interface VeloomApi {
     ) => () => void;
     onSessionEvent: (listener: (event: import("./SpeechTypes.js").SpeechSessionEvent) => void) => () => void;
   };
+  portableRuntime: {
+    getStatus: () => Promise<import("./PortableRuntimeTypes.js").PortableRuntimeStatus>;
+    install: (source?: import("./PortableRuntimeTypes.js").PortableRuntimeSource) => Promise<{
+      ok: boolean;
+      status?: import("./PortableRuntimeTypes.js").PortableRuntimeStatus;
+      error?: string;
+      canceled?: boolean;
+    }>;
+    cancelInstall: () => Promise<{ ok: boolean }>;
+    uninstall: () => Promise<{
+      ok: boolean;
+      freedBytes?: number;
+      status?: import("./PortableRuntimeTypes.js").PortableRuntimeStatus;
+      error?: string;
+    }>;
+    onInstallProgress: (
+      listener: (progress: import("./PortableRuntimeTypes.js").PortableRuntimeProgress) => void
+    ) => () => void;
+  };
   computerUse: {
     getStatus: () => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     installRuntime: () => Promise<{

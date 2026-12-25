@@ -6,6 +6,13 @@ import {
   executeAudioTranscribeTool,
 } from "./AudioTranscribeTool.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
+import type { JobRegistry } from "./JobRegistry.js";
+import type { PortableRuntimeService } from "./PortableRuntimeService.js";
+import {
+  executePortablePythonTool,
+  PORTABLE_PYTHON_TOOL_DEFINITION,
+  PORTABLE_PYTHON_TOOL_NAME,
+} from "./PortableRuntimeTools.js";
 
 /**
  * Shared dispatch bridge for Veloom's thin foundational capability tools
@@ -13,6 +20,9 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
  * so WorkspaceTools.ts remains compact and modular under the 950-line rule.
  */
 export interface BaseCapabilityBindings {
+  sessionId?: string;
+  jobRegistry?: JobRegistry;
+  portableRuntime?: PortableRuntimeService;
   transcribeAudioFile?: (
     filePath: string,
     opts?: { language?: SpeechLanguage }
@@ -35,6 +45,9 @@ export function getBaseCapabilityToolDefinitions(bindings?: BaseCapabilityBindin
   if (bindings?.transcribeAudioFile) {
     defs.push(AUDIO_TRANSCRIBE_TOOL_DEFINITION);
   }
+  if (bindings?.portableRuntime) {
+    defs.push(PORTABLE_PYTHON_TOOL_DEFINITION);
+  }
   return defs;
 }
 
@@ -49,6 +62,17 @@ export async function executeBaseCapabilityTool(
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       permissionPolicy: ctx.permissionPolicy,
       transcribeAudioFile: ctx.bindings?.transcribeAudioFile,
+    });
+  }
+  if (name === PORTABLE_PYTHON_TOOL_NAME) {
+    return executePortablePythonTool(args, {
+      projectRoot: ctx.projectRoot,
+      sessionId: ctx.bindings?.sessionId,
+      jobRegistry: ctx.bindings?.jobRegistry,
+      runtimeService: ctx.bindings?.portableRuntime,
+      signal: ctx.signal,
+      permit: ctx.permit,
+      denied: ctx.denied,
     });
   }
   return null;

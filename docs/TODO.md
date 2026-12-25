@@ -98,7 +98,7 @@
 - [x] **VEL-BASE-DOC-VOICE-ASR · Markdown 文档内「边录边写」与本地离线语音模型升级（已定方案 A）**（2026-12-25 已合入 `main`）
   - **产品形态（不单开独立听记模块）**：直接在 Markdown 文档编辑器内增加「录音听写」能力——完全本地运行，实时流式写入带时间戳转写文本到当前 `.md`（用户可同步在文档内手动记重点），本地录音同步存于当前文档同级**隐藏附件目录（如 `.assets/`）不打扰空间列表**，并在文档顶部挂载轻量播放条（点时间戳跳听原声、支持打开/导出音频）；录完后用户可随时将 `.md` 初稿或原始录音文件交给任意在线大模型做纠错、会议纪要提炼与待办提取。
   - **识别率升级（定案：方案 A + 默认高精中英双语档）**：继续复用现成跨平台按需下载基建（[SpeechInstaller.ts](../apps/desktop/src/SpeechInstaller.ts) / `sherpa-onnx-node`），默认推荐下载**高精中文/中英双语档（Paraformer / FireRedASR）**，`SenseVoiceSmall` 保留为设置中可选的轻量多语种档，并同步调优 [SpeechWorkerProcess.ts](../apps/desktop/src/SpeechWorkerProcess.ts) Silero VAD 参数（放宽 `threshold`、`minSilenceDuration` 与句首句尾留白，避免半句被硬切）。
-- [ ] **VEL-BASE-PORTABLE-RUNTIME · 按需启用的 `uv` 轻量便携脚本运行时（彻底替代重型 BI/清洗界面）**
+- [x] **VEL-BASE-PORTABLE-RUNTIME · 按需启用的 `uv` 轻量便携脚本运行时（彻底替代重型 BI/清洗界面）**（2026-12-25 已合入 `main`）
   - **安装与隔离架构**：完全复用离线语音包的按需下载体验（零安装包增重，内置清华/阿里 PyPI 国内镜像 + 官方源回退 + SHA-256 校验，一键卸载移入废纸篓），拉取单文件 `uv`（~15 MB）托管独立 `python-build-standalone` 隔离 venv（`PYTHONNOUSERSITE=1`，不碰系统 Python / Xcode CLT / 宿主 PATH）。
   - **通用瑞士军刀基础包（~150 MB）**：预装 `duckdb`、`pandas`、`openpyxl`、`xlrd`、`numpy`、`scipy`、`pdfplumber`、`pypdf`、`python-docx`、`python-pptx`、`pillow`、`matplotlib`，并允许按需经用户审批后在隔离 venv 内增装包。
   - **薄接线与安全护栏**：绝不造数据清洗工作台/公式目录/指标库 UI；仅透传隔离运行时给 AI 现场写一次性脚本完成大表清洗、对账、统计、复杂 PDF 抽表、图片脱敏压图与批量文件整理；长耗时任务复用 `JobRegistry`/`OutputRing` 后台进度，目录权限与废纸篓保护复用既有边界，产物通过 `veloom_present_files` 直接交付预览。
