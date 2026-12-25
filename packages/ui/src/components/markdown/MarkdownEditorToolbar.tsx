@@ -88,7 +88,6 @@ export interface MarkdownEditorHeaderProps {
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
   onTriggerAskHere?: () => void;
-  isBlankDoc?: boolean;
   dictation?: DocDictationController;
   onToggleDictation?: () => void;
   hasLinkedAudio?: boolean;
@@ -144,7 +143,6 @@ export function MarkdownEditorHeader({
   rewriteDocumentLabel,
   rewriteDocumentActive = false,
   onTriggerAskHere,
-  isBlankDoc = false,
   dictation,
   onToggleDictation,
   hasLinkedAudio = false,
@@ -206,10 +204,7 @@ export function MarkdownEditorHeader({
           },
         ]
       : []),
-    ...(dictation?.available &&
-    dictation.phase === "idle" &&
-    onToggleDictation &&
-    (mode !== "preview" || isBlankDoc)
+    ...(dictation?.available && dictation.phase === "idle" && onToggleDictation && mode !== "preview"
       ? [
           {
             id: "doc-dictation",
@@ -363,6 +358,11 @@ export function MarkdownEditorHeader({
           className="vl-capsule-pill vl-capsule-neutral"
           title={manualSave ? t("mr.header.previewChanges") : t("mr.header.doneAutoSaved")}
           onClick={() => {
+            if (dictation && (dictation.phase === "recording" || dictation.phase === "paused")) {
+              void dictation.stop();
+            } else if (dictation && dictation.phase === "starting") {
+              void dictation.cancel();
+            }
             if (dirty && !manualSave) onSave();
             onSetMode("preview");
           }}

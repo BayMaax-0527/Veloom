@@ -23,7 +23,6 @@ export interface UseMarkdownEditorDictationOptions {
   bodyHostRef: React.RefObject<HTMLDivElement | null>;
   richRef: React.RefObject<RichMarkdownSurfaceHandle | null>;
   audioBarRef: React.RefObject<MarkdownDocAudioBarHandle | null>;
-  setMode: React.Dispatch<React.SetStateAction<MarkdownEditorMode>>;
   setLocalDraft: (next: string) => void;
   flashToast: (msg: string, duration?: number) => void;
 }
@@ -41,7 +40,6 @@ export function useMarkdownEditorDictation({
   bodyHostRef,
   richRef,
   audioBarRef,
-  setMode,
   setLocalDraft,
   flashToast,
 }: UseMarkdownEditorDictationOptions) {
@@ -156,17 +154,24 @@ export function useMarkdownEditorDictation({
     onNotice: (msg) => flashToast(msg, 3200),
   });
 
+  // Automatically stop (or cancel if still starting) voice transcription upon exiting edit mode.
+  useEffect(() => {
+    if (mode !== "preview") return;
+    if (dictation.phase === "recording" || dictation.phase === "paused") {
+      void dictation.stop();
+    } else if (dictation.phase === "starting") {
+      void dictation.cancel();
+    }
+  }, [mode, dictation]);
+
   const handleToggleDictation = useCallback(() => {
     if (dictation.phase === "idle") {
-      // Blank docs opened in preview mode automatically enter editing mode before live transcription starts
-      if (modeRef.current === "preview") {
-        setMode(isMarkdown ? "rich" : "edit");
-      }
+      if (modeRef.current === "preview") return;
       void dictation.start();
     } else {
       void dictation.stop();
     }
-  }, [dictation, isMarkdown, setMode]);
+  }, [dictation]);
 
   const handleTimestampClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {

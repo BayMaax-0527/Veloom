@@ -536,7 +536,6 @@ function MarkdownEditorDocument({
 
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
-  const isBlankDoc = isMarkdown && body.trim().length === 0;
   const [audioPlayerState, setAudioPlayerState] = useState<MarkdownDocAudioPlayerState>({
     playing: false,
     viewMode: "closed",
@@ -555,7 +554,6 @@ function MarkdownEditorDocument({
       bodyHostRef,
       richRef,
       audioBarRef,
-      setMode,
       setLocalDraft,
       flashToast,
     });
@@ -639,7 +637,6 @@ function MarkdownEditorDocument({
         onTriggerRewriteDocument={onRewriteDocument}
         rewriteDocumentLabel={rewriteDocumentLabel}
         rewriteDocumentActive={rewriteDocumentActive}
-        isBlankDoc={isBlankDoc}
         dictation={dictation}
         onToggleDictation={handleToggleDictation}
         hasLinkedAudio={linkedAudioPaths.length > 0}

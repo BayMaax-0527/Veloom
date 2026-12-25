@@ -21,7 +21,6 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
     isMarkdown: true,
     isRichMode: false,
     isSourceEditing: false,
-    isBlankDoc: false,
     mode: "preview" as const,
     dirty: false,
     saving: false,
@@ -72,15 +71,15 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
     onToggleAudioCard: vi.fn(),
   };
 
-  it("hides voice transcribe in non-blank preview, shows it in blank preview & edit mode, and shows capsule while recording", () => {
+  it("shows voice transcribe only in edit mode, hides it in preview mode, and shows capsule while recording", () => {
     const { rerender } = render(<MarkdownEditorHeader {...baseToolbarProps} />);
     expect(screen.queryByRole("button", { name: /语音转写|Voice Transcribe/i })).toBeNull();
     expect(screen.getAllByRole("button", { name: /录音|Recording/i }).length).toBeGreaterThan(0);
 
-    rerender(<MarkdownEditorHeader {...baseToolbarProps} isBlankDoc />);
+    rerender(<MarkdownEditorHeader {...baseToolbarProps} mode="rich" isRichMode />);
     expect(screen.getAllByRole("button", { name: /语音转写|Voice Transcribe/i }).length).toBeGreaterThan(0);
 
-    rerender(<MarkdownEditorHeader {...baseToolbarProps} isBlankDoc={false} mode="rich" isRichMode />);
+    rerender(<MarkdownEditorHeader {...baseToolbarProps} mode="edit" isRichMode={false} isSourceEditing />);
     expect(screen.getAllByRole("button", { name: /语音转写|Voice Transcribe/i }).length).toBeGreaterThan(0);
 
     const { container } = render(
@@ -93,6 +92,37 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
       />
     );
     expect(container.querySelector(".vl-speech-capsule.vl-doc-dictation-capsule")).toBeTruthy();
+  });
+
+  it("automatically stops recording or cancels starting dictation when exiting edit mode", () => {
+    const stop = vi.fn(async () => {});
+    const cancel = vi.fn(async () => {});
+    const onSetMode = vi.fn();
+
+    const { rerender } = render(
+      <MarkdownEditorHeader
+        {...baseToolbarProps}
+        mode="rich"
+        isRichMode
+        onSetMode={onSetMode}
+        dictation={{ ...baseToolbarProps.dictation, phase: "recording", stop, cancel }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /完成|Done/i }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(onSetMode).toHaveBeenCalledWith("preview");
+
+    rerender(
+      <MarkdownEditorHeader
+        {...baseToolbarProps}
+        mode="rich"
+        isRichMode
+        onSetMode={onSetMode}
+        dictation={{ ...baseToolbarProps.dictation, phase: "starting", stop, cancel }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /完成|Done/i }));
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("renders nothing in preview by default, pops compact wave pill on timestamp seek, and opens custom card from top button", () => {
