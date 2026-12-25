@@ -17,7 +17,7 @@ export const ZH_SPACE = {
   "sf.common.clearSearch": "清空搜索",
   "sf.common.clearAnchor": "清除锚点",
   "sf.common.askHere": "发给 AI",
-  "sf.common.askAiTargetedEdit": "定点让 AI 修改",
+  "sf.common.askAiTargetedEdit": "发给 AI",
   "sf.common.backToFiles": "返回文件列表",
   "sf.common.readOnlyPreview": "只读预览",
   "sf.common.saving": "保存中…",
@@ -275,7 +275,7 @@ export const ZH_SPACE = {
   "sf.office.slideTargetWhole": "第 {page} 页整页幻灯片（标题：{title}）",
   "sf.office.pptAskPrompt":
     "针对演示文稿 `{path}` 的 {target}：\n> {excerpt}\n\n请帮我优化文案结构或修改原 PPT 对应页面：",
-  "sf.office.optimizeSlide": "定点优化该页",
+  "sf.office.optimizeSlide": "发给 AI",
   "sf.office.pptStatus": "演示文稿 · 第 {current} / {total} 页",
   "sf.office.pptCompactStatus": "演示文稿 · 共 {total} 页",
 
@@ -310,13 +310,13 @@ export const ZH_SPACE = {
   "sf.pdf.askSearchHitTitle": "引用该搜索命中位置向 AI 提问",
   "sf.pdf.askSearchHitPrompt":
     "针对 PDF 文件 `{path}` 第 {page} 页中匹配「{query}」的片段：\n> {snippet}\n\n请结合上下文帮我解析或提炼要点：",
-  "sf.pdf.sendToAi": "带入 AI",
+  "sf.pdf.sendToAi": "发给 AI",
   "sf.pdf.anchorRegion": "第 {page} 页 · 区域 {rect}",
   "sf.pdf.anchorFull": "第 {page} 页（整页）",
   "sf.pdf.locRegion": "第 {page} 页的框选区域 {rect}",
   "sf.pdf.askAnchorPrompt":
     "针对文件 `{path}` 的 {location}：{snippet}\n请帮我分析、提炼或针对该位置给出修改建议：",
-  "sf.pdf.askAnchorBtn": "定点问 AI",
+  "sf.pdf.askAnchorBtn": "发给 AI",
   "sf.pdf.editBtn": "编辑",
   "sf.pdf.doneEditBtn": "完成",
   "sf.pdf.editBtnTitle": "开启 PDF 交互编辑（标注、页面整理、表单、水印）",

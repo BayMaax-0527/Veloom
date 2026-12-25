@@ -39,6 +39,11 @@ import { useT } from "../app/UseLocale.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { useEditorDraft, type DraftEditMode } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import {
+  getWindowSelectionAnchor,
+  rectToFloatingAnchor,
+  type FloatingSelectionAnchor,
+} from "./FloatingSelectionBar.js";
 import { WorkspaceAttachmentPicker, type PickedAttachmentItem } from "./WorkspaceAttachmentPicker.js";
 
 export type { MarkdownEditorMode };
@@ -535,6 +540,7 @@ function MarkdownEditorDocument({
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
   const editorRootRef = useRef<HTMLDivElement | null>(null);
+  const selectionAnchorRectRef = useRef<FloatingSelectionAnchor | null>(null);
   const [audioPlayerState, setAudioPlayerState] = useState<MarkdownDocAudioPlayerState>({
     playing: false,
     viewMode: "closed",
@@ -813,7 +819,15 @@ function MarkdownEditorDocument({
             onChange={(e) => sourceOps.changeSource(e.target.value)}
             onKeyDown={sourceOps.handleEditorKeyDown}
             onSelect={sourceOps.handleEditorSelect}
-            onMouseUp={sourceOps.handleEditorSelect}
+            onMouseUp={(e) => {
+              selectionAnchorRectRef.current = {
+                top: e.clientY - 12,
+                bottom: e.clientY + 12,
+                left: e.clientX,
+                right: e.clientX,
+              };
+              sourceOps.handleEditorSelect();
+            }}
           />
         )}
 
@@ -822,8 +836,14 @@ function MarkdownEditorDocument({
             ref={previewRef}
             className="mde-preview"
             tabIndex={0}
-            onMouseUp={sourceOps.syncPreviewSelection}
-            onKeyUp={sourceOps.syncPreviewSelection}
+            onMouseUp={() => {
+              selectionAnchorRectRef.current = getWindowSelectionAnchor();
+              sourceOps.syncPreviewSelection();
+            }}
+            onKeyUp={() => {
+              selectionAnchorRectRef.current = getWindowSelectionAnchor();
+              sourceOps.syncPreviewSelection();
+            }}
           >
             {managed ? (
               managed.preview(body)
@@ -847,6 +867,18 @@ function MarkdownEditorDocument({
       {selectedText && !isRichMode && !managed && (
         <MarkdownSelectionBar
           selectedLength={selectedText.length}
+          repositionKey={`${mode}:${selectedText.length}`}
+          boundaryRef={mode === "preview" ? previewRef : bodyHostRef}
+          getAnchor={() =>
+            mode === "preview"
+              ? (getWindowSelectionAnchor() ?? selectionAnchorRectRef.current)
+              : (selectionAnchorRectRef.current ??
+                rectToFloatingAnchor(textareaRef.current?.getBoundingClientRect()))
+          }
+          onClear={() => {
+            window.getSelection()?.removeAllRanges();
+            updateSelection("");
+          }}
           onSaveAsTodo={() => {
             const text = mode === "preview" ? sourceOps.currentPreviewSelection(selectedText) : selectedText;
             void captureSelectedTextAsTodo(text, effectiveDocumentTitle);

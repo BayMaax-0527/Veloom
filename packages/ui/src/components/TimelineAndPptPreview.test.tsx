@@ -304,7 +304,9 @@ describe("OfficeDocPreview built-in styled PPTX canvas", () => {
     expect(onAnchorChange).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "ppt", slideNumber: 1, slideBlockId: "s1-b1" })
     );
-    expect(screen.getByRole("button", { name: "定点优化该页" })).toBeTruthy();
+    const floatBar = document.body.querySelector(".vl-doc-selection-float") as HTMLElement | null;
+    expect(floatBar).toBeTruthy();
+    expect(screen.getByRole("button", { name: "发给 AI" })).toBeTruthy();
 
     // Toggle to structured outline and back to styled canvas
     fireEvent.click(screen.getByRole("button", { name: "结构" }));

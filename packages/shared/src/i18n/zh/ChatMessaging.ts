@@ -220,7 +220,7 @@ export const ZH_CHAT_MESSAGING = {
   "cm.elicit.targetDomain": "目标域名",
 
   // SpreadsheetPreview
-  "cm.sheet.askAi": "询问 AI",
+  "cm.sheet.askAi": "发给 AI",
   "cm.sheet.askHere": "发给 AI",
   "cm.sheet.askRangePrompt":
     "针对表格 `{path}` 的选区 `{range}`：\n```\n{preview}\n```\n\n请帮我分析或修改该区域数据：",

@@ -781,6 +781,20 @@ export function PdfPreview({
         <PdfAnchorSelectionBar
           relativePath={relativePath}
           anchor={anchor}
+          boundaryRef={stageRef}
+          getAnchor={() => {
+            const box = canvasBoxRef.current?.getBoundingClientRect();
+            if (!box || box.width <= 0 || box.height <= 0) return null;
+            if (anchor.regionRect) {
+              return {
+                left: box.left + anchor.regionRect.x * box.width,
+                right: box.left + (anchor.regionRect.x + anchor.regionRect.w) * box.width,
+                top: box.top + anchor.regionRect.y * box.height,
+                bottom: box.top + (anchor.regionRect.y + anchor.regionRect.h) * box.height,
+              };
+            }
+            return { left: box.left, right: box.right, top: box.top + 8, bottom: box.top + 40 };
+          }}
           editMode={isEditable && workbench.editMode}
           saving={workbench.saving}
           onHighlight={(rect, note) =>

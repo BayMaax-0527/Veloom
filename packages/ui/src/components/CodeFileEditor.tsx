@@ -16,6 +16,7 @@ import {
   Search,
   Sparkles,
   WrapText,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -36,6 +37,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
 import { useEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
+import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import {
   bracketMatching,
@@ -854,10 +856,29 @@ export function CodeFileEditor({
         )}
       </div>
 
-      {/* Line-range local revision selection bar */}
+      {/* Line-range local revision floating selection capsule */}
       {viewKind === "source" && selectionAnchor && onAskAiForSelection && (
-        <div className="selection-bar">
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <FloatingSelectionBar
+          className="is-input-open"
+          boundaryRef={hostRef}
+          repositionKey={`${selectionAnchor.startLine}-${selectionAnchor.endLine}`}
+          getAnchor={() => {
+            const view = viewRef.current;
+            const sel = view?.state.selection.main;
+            const a = view && sel ? view.coordsAtPos(sel.from) : null;
+            const b = view && sel ? view.coordsAtPos(sel.to) : null;
+            if (a && b) {
+              return {
+                top: Math.min(a.top, b.top),
+                bottom: Math.max(a.bottom, b.bottom),
+                left: Math.min(a.left, b.left),
+                right: Math.max(a.right, b.right),
+              };
+            }
+            return rectToFloatingAnchor(hostRef.current?.getBoundingClientRect());
+          }}
+        >
+          <span className="vl-doc-selection-float-label">
             {selectionAnchor.endLine > selectionAnchor.startLine
               ? t("sf.code.selectedLineRange", {
                   start: selectionAnchor.startLine,
@@ -868,8 +889,7 @@ export function CodeFileEditor({
           </span>
           <input
             type="text"
-            className="text-input"
-            style={{ flex: 1, minWidth: 140, height: "var(--vl-control-md)", padding: "0 var(--vl-space-2)" }}
+            className="vl-doc-selection-float-input"
             value={selectionInstruction}
             onChange={(e) => setSelectionInstruction(e.target.value)}
             placeholder={t("sf.code.selectionInputPlaceholder")}
@@ -878,6 +898,8 @@ export function CodeFileEditor({
               if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 submitSelectionPrompt();
+              } else if (e.key === "Escape") {
+                setSelectionAnchor(null);
               }
             }}
           />
@@ -885,7 +907,16 @@ export function CodeFileEditor({
             <Sparkles size={12} />
             <span>{t("sf.common.askAiTargetedEdit")}</span>
           </button>
-        </div>
+          <button
+            type="button"
+            className="icon-btn-sm"
+            onClick={() => setSelectionAnchor(null)}
+            title={t("sf.common.clearAnchor")}
+            aria-label={t("sf.common.clearAnchor")}
+          >
+            <X size={13} />
+          </button>
+        </FloatingSelectionBar>
       )}
 
       <div className="mde-statusbar">

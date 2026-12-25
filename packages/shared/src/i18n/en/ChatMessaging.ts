@@ -222,7 +222,7 @@ export const EN_CHAT_MESSAGING = {
   "cm.elicit.targetDomain": "Target domain",
 
   // SpreadsheetPreview
-  "cm.sheet.askAi": "Ask AI",
+  "cm.sheet.askAi": "Send to AI",
   "cm.sheet.askHere": "Send to AI",
   "cm.sheet.askRangePrompt":
     "For range `{range}` in spreadsheet `{path}`:\n```\n{preview}\n```\n\nPlease help analyze or update the data in this range:",

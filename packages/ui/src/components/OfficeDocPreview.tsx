@@ -20,6 +20,11 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import {
+  FloatingSelectionBar,
+  getWindowSelectionAnchor,
+  rectToFloatingAnchor,
+} from "./FloatingSelectionBar.js";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { useT } from "../app/UseLocale.js";
@@ -104,6 +109,8 @@ export function OfficeDocPreview({
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
 
   const selectedElement = useRef<HTMLDivElement>(null);
+  const wordScrollRef = useRef<HTMLDivElement>(null);
+  const pptStageRef = useRef<HTMLDivElement>(null);
   const notifyAnchor = useEffectEvent(onAnchorChange);
   useEffect(() => {
     const word =
@@ -361,7 +368,7 @@ export function OfficeDocPreview({
           <div className="draft-feedback">{data.warnings.join(" ")}</div>
         )}
 
-        <div className="word-scroll" onMouseUp={handleWordMouseUp}>
+        <div className="word-scroll" ref={wordScrollRef} onMouseUp={handleWordMouseUp}>
           <div className={`word-sheet ${compact ? "compact" : ""}`}>
             {blocks.length === 0 ? (
               <div className="space-empty">{t("sf.office.wordEmpty")}</div>
@@ -407,11 +414,19 @@ export function OfficeDocPreview({
         </div>
 
         {activeText && (
-          <div className="selection-bar">
-            <span className="pdf-anchor-summary">
-              <strong>{anchorLabel}</strong>
+          <FloatingSelectionBar
+            boundaryRef={wordScrollRef}
+            repositionKey={`${selectedWordBlock?.id ?? ""}:${wordPhrase.length}`}
+            getAnchor={() =>
+              (wordPhrase ? getWindowSelectionAnchor() : null) ??
+              rectToFloatingAnchor(selectedElement.current?.getBoundingClientRect())
+            }
+          >
+            <span className="vl-doc-selection-float-label" title={anchorLabel}>
+              {anchorLabel}
             </span>
-            <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+            <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+            <div className="vl-doc-selection-float-actions">
               <button
                 type="button"
                 className="btn-primary mm-tool-btn"
@@ -446,7 +461,7 @@ export function OfficeDocPreview({
                 <X size={13} />
               </button>
             </div>
-          </div>
+          </FloatingSelectionBar>
         )}
 
         <footer className="vl-viewer-statusbar">
@@ -723,7 +738,7 @@ export function OfficeDocPreview({
         </div>
       )}
 
-      <div className="ppt-stage-scroll">
+      <div className="ppt-stage-scroll" ref={pptStageRef}>
         {!currentSlide ? (
           <div className="space-empty">{t("sf.office.pptEmpty")}</div>
         ) : (
@@ -807,18 +822,26 @@ export function OfficeDocPreview({
       </div>
 
       {currentSlide && (selectedSlideBlock || anchorWholeSlide) && (
-        <div className="selection-bar">
-          <span className="pdf-anchor-summary">
-            <strong>
-              {selectedSlideBlock
-                ? t("sf.office.slideAnchorBlock", {
-                    page: currentSlide.slideNumber,
-                    blockId: selectedSlideBlock.id,
-                  })
-                : t("sf.office.slideAnchorWhole", { page: currentSlide.slideNumber })}
-            </strong>
+        <FloatingSelectionBar
+          boundaryRef={pptStageRef}
+          repositionKey={`${currentSlide.slideNumber}:${selectedSlideBlock?.id ?? "whole"}`}
+          getAnchor={() =>
+            rectToFloatingAnchor(
+              selectedElement.current?.getBoundingClientRect() ??
+                pptStageRef.current?.firstElementChild?.getBoundingClientRect()
+            )
+          }
+        >
+          <span className="vl-doc-selection-float-label">
+            {selectedSlideBlock
+              ? t("sf.office.slideAnchorBlock", {
+                  page: currentSlide.slideNumber,
+                  blockId: selectedSlideBlock.id,
+                })
+              : t("sf.office.slideAnchorWhole", { page: currentSlide.slideNumber })}
           </span>
-          <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+          <div className="vl-doc-selection-float-actions">
             <button
               type="button"
               className="btn-primary mm-tool-btn"
@@ -865,7 +888,7 @@ export function OfficeDocPreview({
               <X size={13} />
             </button>
           </div>
-        </div>
+        </FloatingSelectionBar>
       )}
 
       <footer className="vl-viewer-statusbar">

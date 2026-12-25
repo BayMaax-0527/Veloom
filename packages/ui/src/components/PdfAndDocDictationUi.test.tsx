@@ -1,7 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.js";
+import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
+import { MarkdownSelectionBar } from "./markdown/MarkdownEditorOverlays.js";
 import { fileQuestion } from "./SpaceViewHelpers.js";
 import {
   MarkdownDocAudioOverlay,
@@ -380,5 +382,75 @@ describe("PDF Bidirectional Editing Workbench UI", () => {
     expect(textarea.style.height).toBe("28px");
 
     scrollHeightSpy.mockRestore();
+  });
+
+  it("renders floating nearby selection capsules via portal without bottom selection-bar strip", () => {
+    render(
+      <FloatingSelectionBar anchor={{ top: 240, bottom: 268, left: 320, right: 480 }} ariaLabel="test-float">
+        <span>浮层测试</span>
+      </FloatingSelectionBar>
+    );
+    const floatEl = document.body.querySelector(".vl-doc-selection-float") as HTMLDivElement | null;
+    expect(floatEl).toBeTruthy();
+    expect(document.body.querySelector(".selection-bar")).toBeNull();
+    // Positioned above the anchor (240 - ~38 - 8 = ~194)
+    expect(Number.parseInt(floatEl!.style.top, 10)).toBeLessThan(240);
+
+    cleanup();
+    render(<MarkdownSelectionBar selectedLength={42} onAskHere={vi.fn()} onAskAiForSelection={vi.fn()} />);
+    expect(document.body.querySelector(".vl-doc-selection-float")).toBeTruthy();
+    expect(document.body.querySelector(".selection-bar")).toBeNull();
+  });
+
+  it("hides portaled FloatingSelectionBar immediately when a preserved ancestor tab is hidden", async () => {
+    const { rerender } = render(
+      <div className="vl-preserved-page" hidden={false}>
+        <div className="stage">
+          <FloatingSelectionBar
+            anchor={{ top: 240, bottom: 268, left: 320, right: 480 }}
+            ariaLabel="preserved-float"
+          >
+            <span>空间选区浮条</span>
+          </FloatingSelectionBar>
+        </div>
+      </div>
+    );
+    const floatEl = document.body.querySelector(".vl-doc-selection-float") as HTMLDivElement | null;
+    expect(floatEl).toBeTruthy();
+    expect(floatEl!.classList.contains("is-hidden")).toBe(false);
+
+    // Switch away from Space -> .vl-preserved-page gets hidden={true}
+    rerender(
+      <div className="vl-preserved-page" hidden={true}>
+        <div className="stage">
+          <FloatingSelectionBar
+            anchor={{ top: 240, bottom: 268, left: 320, right: 480 }}
+            ariaLabel="preserved-float"
+          >
+            <span>空间选区浮条</span>
+          </FloatingSelectionBar>
+        </div>
+      </div>
+    );
+    await waitFor(() => {
+      expect(floatEl!.classList.contains("is-hidden")).toBe(true);
+    });
+
+    // Switch back to Space -> hidden={false} restores visibility
+    rerender(
+      <div className="vl-preserved-page" hidden={false}>
+        <div className="stage">
+          <FloatingSelectionBar
+            anchor={{ top: 240, bottom: 268, left: 320, right: 480 }}
+            ariaLabel="preserved-float"
+          >
+            <span>空间选区浮条</span>
+          </FloatingSelectionBar>
+        </div>
+      </div>
+    );
+    await waitFor(() => {
+      expect(floatEl!.classList.contains("is-hidden")).toBe(false);
+    });
   });
 });

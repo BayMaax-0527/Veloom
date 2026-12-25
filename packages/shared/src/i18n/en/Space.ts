@@ -17,7 +17,7 @@ export const EN_SPACE = {
   "sf.common.clearSearch": "Clear search",
   "sf.common.clearAnchor": "Clear anchor",
   "sf.common.askHere": "Send to AI",
-  "sf.common.askAiTargetedEdit": "Ask AI to edit",
+  "sf.common.askAiTargetedEdit": "Send to AI",
   "sf.common.backToFiles": "Back to files",
   "sf.common.readOnlyPreview": "Read-only preview",
   "sf.common.saving": "Saving…",
@@ -278,7 +278,7 @@ export const EN_SPACE = {
   "sf.office.slideTargetWhole": "full slide {page} (title: {title})",
   "sf.office.pptAskPrompt":
     "For {target} in presentation `{path}`:\n> {excerpt}\n\nPlease refine the copy and structure or update this slide:",
-  "sf.office.optimizeSlide": "Optimize This Slide",
+  "sf.office.optimizeSlide": "Send to AI",
   "sf.office.pptStatus": "Presentation · Slide {current} / {total}",
   "sf.office.pptCompactStatus": "Presentation · {total} slides",
 
@@ -313,13 +313,13 @@ export const EN_SPACE = {
   "sf.pdf.askSearchHitTitle": "Ask AI about this search match",
   "sf.pdf.askSearchHitPrompt":
     "For the match “{query}” on page {page} of PDF `{path}`:\n> {snippet}\n\nPlease explain or summarize the key points in context:",
-  "sf.pdf.sendToAi": "Ask AI",
+  "sf.pdf.sendToAi": "Send to AI",
   "sf.pdf.anchorRegion": "Page {page} · Region {rect}",
   "sf.pdf.anchorFull": "Page {page} (Full Page)",
   "sf.pdf.locRegion": "selected region {rect} on page {page}",
   "sf.pdf.askAnchorPrompt":
     "For {location} in `{path}`:{snippet}\nPlease analyze, summarize, or suggest edits for this section:",
-  "sf.pdf.askAnchorBtn": "Ask AI",
+  "sf.pdf.askAnchorBtn": "Send to AI",
   "sf.pdf.editBtn": "Edit",
   "sf.pdf.doneEditBtn": "Done",
   "sf.pdf.editBtnTitle": "Enable interactive PDF editing (annotations, pages, forms, watermark)",

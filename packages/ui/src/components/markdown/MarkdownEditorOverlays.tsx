@@ -1,3 +1,4 @@
+import type React from "react";
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
 import {
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../../app/UseLocale.js";
+import { FloatingSelectionBar, type FloatingSelectionAnchor } from "../FloatingSelectionBar.js";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 
 export interface MarkdownDraftRecoveryBannerProps {
@@ -238,55 +240,54 @@ export function MarkdownRevisionExitModal({
 
 export interface MarkdownSelectionBarProps {
   selectedLength: number;
+  getAnchor?: () => FloatingSelectionAnchor | null;
+  boundaryRef?: React.RefObject<HTMLElement | null>;
+  repositionKey?: string | number;
   onSaveAsTodo?: () => void;
   onSendToLoom?: () => void;
   onAskHere?: () => void;
   onAskAiForSelection?: () => void;
+  onClear?: () => void;
 }
 
 export function MarkdownSelectionBar({
   selectedLength,
+  getAnchor,
+  boundaryRef,
+  repositionKey,
   onSaveAsTodo,
   onSendToLoom,
   onAskHere,
   onAskAiForSelection,
+  onClear,
 }: MarkdownSelectionBarProps) {
   const { t } = useT();
   return (
-    <div className="selection-bar">
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+    <FloatingSelectionBar
+      getAnchor={getAnchor}
+      boundaryRef={boundaryRef}
+      repositionKey={repositionKey ?? selectedLength}
+      ariaLabel={t("mr.selection.toolbarAria")}
+    >
+      <span className="vl-doc-selection-float-label">
         {t("mr.overlay.selectedChars", { count: selectedLength })}
       </span>
-      <div className="selection-bar-actions">
+      <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+      <div className="vl-doc-selection-float-actions">
         {onSaveAsTodo && (
-          <button
-            type="button"
-            className="btn-ghost mm-tool-btn"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onSaveAsTodo}
-          >
+          <button type="button" className="btn-ghost mm-tool-btn" onClick={onSaveAsTodo}>
             <ListTodo size={12} />
             <span>{t("mr.selection.saveAsTodo")}</span>
           </button>
         )}
         {onSendToLoom && (
-          <button
-            type="button"
-            className="btn-ghost mm-tool-btn"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onSendToLoom}
-          >
+          <button type="button" className="btn-ghost mm-tool-btn" onClick={onSendToLoom}>
             <Inbox size={12} />
             <span>{t("mr.selection.sendToLoom")}</span>
           </button>
         )}
         {onAskHere && (
-          <button
-            type="button"
-            className="btn-ghost mm-tool-btn"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onAskHere}
-          >
+          <button type="button" className="btn-ghost mm-tool-btn" onClick={onAskHere}>
             <MessageCircle size={12} />
             {t("mr.header.askHere")}
           </button>
@@ -297,8 +298,19 @@ export function MarkdownSelectionBar({
             <span>{t("mr.overlay.targetedAiEdit")}</span>
           </button>
         )}
+        {onClear && (
+          <button
+            type="button"
+            className="icon-btn-sm"
+            onClick={onClear}
+            title={t("sf.common.clearAnchor")}
+            aria-label={t("sf.common.clearAnchor")}
+          >
+            <X size={13} />
+          </button>
+        )}
       </div>
-    </div>
+    </FloatingSelectionBar>
   );
 }
 

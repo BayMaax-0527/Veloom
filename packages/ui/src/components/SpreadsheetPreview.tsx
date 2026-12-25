@@ -15,6 +15,7 @@ import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../..
 import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
 
 interface Props {
   relativePath: string;
@@ -185,6 +186,7 @@ function SpreadsheetGrid({
   const sheet = data.sheets[sheetIdx] ?? data.sheets[0];
   const rowOffset = sheet?.rowOffset ?? 0;
   const columnOffset = sheet?.columnOffset ?? 0;
+  const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const grid = useRef<HTMLTableElement>(null);
   const notifyRange = useRef(onRangeSelected);
   useEffect(() => {
@@ -418,7 +420,7 @@ function SpreadsheetGrid({
         </div>
       </header>
 
-      <div className="sheet-scroll">
+      <div className="sheet-scroll" ref={sheetScrollRef}>
         <table className="sheet-table" ref={grid}>
           <thead>
             <tr>
@@ -470,9 +472,34 @@ function SpreadsheetGrid({
       </div>
 
       {selection && (
-        <div className="selection-bar">
-          <span className="sheet-sel-label">{t("cm.sheet.selectedRange", { range: selection.range })}</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+        <FloatingSelectionBar
+          boundaryRef={sheetScrollRef}
+          repositionKey={`${sheetIdx}:${selection.range}`}
+          getAnchor={() => {
+            const table = grid.current;
+            if (!table) return null;
+            const c1 = table.querySelector<HTMLElement>(
+              `td[data-row="${selection.r1}"][data-col="${selection.c1}"]`
+            );
+            const c2 = table.querySelector<HTMLElement>(
+              `td[data-row="${selection.r2}"][data-col="${selection.c2}"]`
+            );
+            const r1 = c1?.getBoundingClientRect();
+            const r2 = c2?.getBoundingClientRect() ?? r1;
+            if (!r1 || !r2) return null;
+            return {
+              top: Math.min(r1.top, r2.top),
+              bottom: Math.max(r1.bottom, r2.bottom),
+              left: Math.min(r1.left, r2.left),
+              right: Math.max(r1.right, r2.right),
+            };
+          }}
+        >
+          <span className="vl-doc-selection-float-label" title={selection.range}>
+            {selection.range}
+          </span>
+          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+          <div className="vl-doc-selection-float-actions">
             <button
               type="button"
               className="btn-primary mm-tool-btn"
@@ -499,7 +526,7 @@ function SpreadsheetGrid({
               <X size={13} />
             </button>
           </div>
-        </div>
+        </FloatingSelectionBar>
       )}
 
       <footer className="sheet-footer">

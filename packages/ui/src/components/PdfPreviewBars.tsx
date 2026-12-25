@@ -22,6 +22,7 @@ import {
 import type { PdfRegionRect } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import type { ToolbarActionItem } from "./EditorTools.js";
+import { FloatingSelectionBar, type FloatingSelectionAnchor } from "./FloatingSelectionBar.js";
 import type { PdfEditPanel } from "./UsePdfWorkbench.js";
 
 export interface PdfSearchHitItem {
@@ -151,6 +152,8 @@ export function PdfSearchBar({
 export interface PdfAnchorSelectionBarProps {
   relativePath: string;
   anchor: PdfAnchorBarItem;
+  getAnchor?: () => FloatingSelectionAnchor | null;
+  boundaryRef?: React.RefObject<HTMLElement | null>;
   editMode?: boolean;
   saving?: boolean;
   onHighlight?: (rect: PdfRegionRect, note?: string) => Promise<boolean>;
@@ -213,6 +216,8 @@ export function PdfQuoteAnchorBar({
 export function PdfAnchorSelectionBar({
   relativePath,
   anchor,
+  getAnchor,
+  boundaryRef,
   editMode = false,
   saving = false,
   onHighlight,
@@ -236,8 +241,16 @@ export function PdfAnchorSelectionBar({
     }
   }
 
+  const repoKey = `${anchor.pageNumber}:${noteOpen}:${regionRect ? `${regionRect.x.toFixed(3)},${regionRect.y.toFixed(3)},${regionRect.w.toFixed(3)},${regionRect.h.toFixed(3)}` : "full"}`;
+
   return (
-    <div className="selection-bar">
+    <FloatingSelectionBar
+      getAnchor={getAnchor}
+      boundaryRef={boundaryRef}
+      repositionKey={repoKey}
+      className={noteOpen ? "is-input-open" : ""}
+      ariaLabel={t("sf.pdf.toolbarAria")}
+    >
       {noteOpen && regionRect ? (
         <div className="vl-pdf-note-inline-row">
           <input
@@ -279,17 +292,16 @@ export function PdfAnchorSelectionBar({
         </div>
       ) : (
         <>
-          <div className="pdf-anchor-summary">
-            <strong>
-              {regionRect
-                ? t("sf.pdf.anchorRegion", { page: anchor.pageNumber, rect: formatRectPct(regionRect) })
-                : t("sf.pdf.anchorFull", { page: anchor.pageNumber })}
-            </strong>
-            {anchor.extractedText && (
-              <span className="pdf-anchor-excerpt">{anchor.extractedText.slice(0, 120)}</span>
-            )}
-          </div>
-          <div className="vl-pdf-anchor-actions">
+          <span
+            className="vl-doc-selection-float-label"
+            title={anchor.extractedText || t("sf.pdf.pageTag", { page: anchor.pageNumber })}
+          >
+            {regionRect
+              ? t("sf.pdf.pageTag", { page: anchor.pageNumber })
+              : t("sf.pdf.anchorFull", { page: anchor.pageNumber })}
+          </span>
+          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+          <div className="vl-doc-selection-float-actions">
             {editMode && regionRect && onHighlight && (
               <button
                 type="button"
@@ -343,7 +355,7 @@ export function PdfAnchorSelectionBar({
           </div>
         </>
       )}
-    </div>
+    </FloatingSelectionBar>
   );
 }
 
