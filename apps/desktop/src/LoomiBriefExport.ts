@@ -64,6 +64,14 @@ export interface BriefExportExecutionDeps {
   renderPdf?: (html: string) => Promise<Buffer>;
 }
 
+function formatLocalDateYmd(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function localDayBounds(dateStr: string): { start: number; end: number } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   if (!m) return null;
@@ -356,7 +364,7 @@ export function resolveBriefExportBundle(
   const title = isCompiledDaily
     ? `${dateLabel} 汇编日报`
     : scope.mode === "brief"
-      ? `${new Date(turnRows[0]!.created_at).toISOString().slice(0, 10)} 每日简报`
+      ? `${formatLocalDateYmd(turnRows[0]!.created_at)} 每日简报`
       : bodies[0]?.title || tables[0]?.title || artifacts[0]?.title || "Loomi 成果导出";
 
   const versionDigest = createHash("sha256")

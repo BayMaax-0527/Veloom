@@ -3,11 +3,12 @@ import { extname } from "node:path";
 import { OfficeWorkbookPackage } from "./OfficeWorkbookPackage.js";
 import { WorksheetCells } from "./OfficeWorksheetCells.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
+import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
 import type { DocxEditOp, XlsxEditOp, PptxEditOp } from "./OfficeInPlaceEditor.js";
 
 const clip = (v: unknown) => {
   const s = String(v ?? "");
-  return s.length > 120 ? s.slice(0, 120) + "…" : s;
+  return s.length > 120 ? safeSliceUtf16(s, 0, 120) + "…" : s;
 };
 function scalar(value: unknown, type?: string) {
   if (type === "formula") return "公式 " + clip(value);
@@ -176,6 +177,35 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
       case "append_paragraph":
         line = "追加段落 " + clip(op.text);
         break;
+      case "replace_block_text": {
+        const occ = op.occurrence ? `（第 ${op.occurrence + 1} 处）` : "";
+        const lvl =
+          op.headingLevel === undefined
+            ? ""
+            : op.headingLevel === 0
+              ? "（转为正文）"
+              : `（转为 H${op.headingLevel}）`;
+        line = `替换段落${occ}　${JSON.stringify(clip(op.matchText))} → ${JSON.stringify(clip(op.newText))}${lvl}`;
+        break;
+      }
+      case "insert_paragraph_after": {
+        const anchor = op.atStart
+          ? "文首"
+          : typeof op.afterTableIndex === "number"
+            ? `表格 #${op.afterTableIndex + 1} 后`
+            : `「${clip(op.afterMatchText)}」后${op.occurrence ? `（第 ${op.occurrence + 1} 处）` : ""}`;
+        const heading = op.headingLevel ? `[H${op.headingLevel}] ` : "";
+        line = `插入段落（${anchor}） ${heading}${clip(op.text)}`;
+        break;
+      }
+      case "delete_paragraph": {
+        const occ = op.occurrence ? `（第 ${op.occurrence + 1} 处）` : "";
+        line = `删除段落${occ}　${JSON.stringify(clip(op.matchText))}`;
+        break;
+      }
+      case "update_table_cell":
+        line = `修改表格 #${Number(op.tableIndex) + 1}（第 ${Number(op.rowIndex) + 1} 行第 ${Number(op.colIndex) + 1} 列） → ${JSON.stringify(clip(op.text))}`;
+        break;
       case "update_slide": {
         const parts: string[] = [];
         if (op.title != null) parts.push("标题 " + clip(op.title));
@@ -196,6 +226,20 @@ export async function officeEditPreview(path: string, ops: (XlsxEditOp | DocxEdi
       }
       case "delete_slide":
         line = "删除第 " + op.slideNumber + " 页";
+        break;
+      case "update_shape_text": {
+        const occ = op.occurrence ? `（第 ${op.occurrence + 1} 处）` : "";
+        line = `修改第 ${op.slideNumber} 页文本框${occ}　${JSON.stringify(clip(op.matchText))} → ${JSON.stringify(clip(op.newText))}`;
+        break;
+      }
+      case "update_notes":
+        line = `修改第 ${op.slideNumber} 页演讲备注　${clip(op.notes) || "（清空备注）"}`;
+        break;
+      case "move_slide":
+        line = `移动幻灯片　第 ${op.fromSlide} 页 → 第 ${op.toSlide} 页`;
+        break;
+      case "duplicate_slide":
+        line = `复制第 ${op.slideNumber} 页幻灯片`;
         break;
     }
     if (line) {

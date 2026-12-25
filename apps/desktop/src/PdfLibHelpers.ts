@@ -458,6 +458,51 @@ export function extractPdfAnnotations(doc: PDFDocument): PdfAnnotationItem[] {
   return items;
 }
 
+export const DELETABLE_PDF_ANNOTATION_SUBTYPES: ReadonlySet<string> = new Set([
+  "Text",
+  "FreeText",
+  "Highlight",
+  "Underline",
+  "Squiggly",
+  "StrikeOut",
+  "Line",
+  "Square",
+  "Circle",
+  "Polygon",
+  "PolyLine",
+  "Stamp",
+  "Caret",
+  "Ink",
+  "Redact",
+]);
+
+/**
+ * Validates that the annotation at `indexOnPage` exists and is a user markup/review
+ * annotation (never a form `Widget`, hyperlink `Link`, `Popup`, or non-markup entry).
+ */
+export function validateDeletablePdfAnnotation(
+  page: PDFPage,
+  indexOnPage: number
+): { ok: true; annots: PDFArray; subtype: string } | { ok: false; error: string } {
+  const annots = page.node.Annots();
+  if (!annots || !Number.isInteger(indexOnPage) || indexOnPage < 0 || indexOnPage >= annots.size()) {
+    return { ok: false, error: "Annotation index not found on page." };
+  }
+  const entry = annots.lookup(indexOnPage);
+  if (!(entry instanceof PDFDict)) {
+    return { ok: false, error: "Target PDF annotation entry is invalid or missing." };
+  }
+  const subtypeObj = entry.lookup(PDFName.of("Subtype"));
+  const subtype = subtypeObj instanceof PDFName ? subtypeObj.decodeText() : "";
+  if (!DELETABLE_PDF_ANNOTATION_SUBTYPES.has(subtype)) {
+    return {
+      ok: false,
+      error: `Refusing to delete protected or non-markup PDF annotation subtype "${subtype || "unknown"}".`,
+    };
+  }
+  return { ok: true, annots, subtype };
+}
+
 export function appendStandardPdfAnnotation(
   doc: PDFDocument,
   page: PDFPage,
@@ -567,11 +612,13 @@ export async function applyPdfWatermarkHeaderFooter(
 export async function applyPdfFormFields(
   doc: PDFDocument,
   fieldsArg: Record<string, unknown>,
-  flatten = false
+  flatten = false,
+  options?: EmbedFontOptions
 ): Promise<{ filled: string[]; missing: string[] }> {
   const form = doc.getForm();
   const filled: string[] = [];
   const missing: string[] = [];
+  const planned: Array<{ field: ReturnType<typeof form.getField>; name: string; val: unknown }> = [];
   let allTextValues = "";
 
   for (const [name, val] of Object.entries(fieldsArg)) {
@@ -583,9 +630,27 @@ export async function applyPdfFormFields(
       continue;
     }
     if (field instanceof PDFTextField) {
-      const textVal = String(val ?? "");
-      allTextValues += textVal;
-      field.setText(textVal);
+      allTextValues += String(val ?? "");
+    } else if (field instanceof PDFDropdown || field instanceof PDFOptionList) {
+      allTextValues += Array.isArray(val) ? val.map(String).join(" ") : String(val ?? "");
+    } else if (field instanceof PDFRadioGroup) {
+      allTextValues += String(val ?? "");
+    }
+    planned.push({ field, name, val });
+  }
+
+  let unicodeFont: PDFFont | null = null;
+  if (/[^\x20-\x7e\r\n\t]/.test(allTextValues)) {
+    const { font, unicodeFallbackUsed } = await embedFontForText(doc, allTextValues, options);
+    if (unicodeFallbackUsed) {
+      throw new Error(CJK_FONT_EMBED_UNAVAILABLE_ERROR);
+    }
+    unicodeFont = font;
+  }
+
+  for (const { field, name, val } of planned) {
+    if (field instanceof PDFTextField) {
+      field.setText(String(val ?? ""));
       filled.push(name);
     } else if (field instanceof PDFCheckBox) {
       if (parseCheckboxValue(val)) field.check();
@@ -593,22 +658,15 @@ export async function applyPdfFormFields(
       filled.push(name);
     } else if (field instanceof PDFDropdown || field instanceof PDFOptionList) {
       const sel = Array.isArray(val) ? val.map(String) : String(val ?? "");
-      allTextValues += Array.isArray(sel) ? sel.join(" ") : sel;
       field.select(sel);
       filled.push(name);
     } else if (field instanceof PDFRadioGroup) {
-      const sel = String(val ?? "");
-      allTextValues += sel;
-      field.select(sel);
+      field.select(String(val ?? ""));
       filled.push(name);
     }
   }
-  if (/[^\x20-\x7e\r\n\t]/.test(allTextValues)) {
-    const { font, unicodeFallbackUsed } = await embedFontForText(doc, allTextValues);
-    if (unicodeFallbackUsed) {
-      throw new Error(CJK_FONT_EMBED_UNAVAILABLE_ERROR);
-    }
-    form.updateFieldAppearances(font);
+  if (unicodeFont) {
+    form.updateFieldAppearances(unicodeFont);
   }
   if (flatten) form.flatten();
   return { filled, missing };

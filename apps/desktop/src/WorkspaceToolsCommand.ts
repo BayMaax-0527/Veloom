@@ -5,6 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
@@ -125,6 +126,7 @@ export async function executeWorkspaceOfficeGenerate(
       format === "xlsx"
         ? {
             title: typeof args.title === "string" ? args.title : undefined,
+            creator: typeof args.creator === "string" ? args.creator : undefined,
             sheets: Array.isArray(args.sheets) ? (args.sheets as never) : [],
           }
         : undefined,
@@ -252,7 +254,7 @@ export async function executeWorkspaceRunCommand(
     if (
       !(await permit({
         kind: "execute",
-        title: t("rt.perm.runCmdTitle", { cmd: command.slice(0, 72) }),
+        title: t("rt.perm.runCmdTitle", { cmd: safeSliceUtf16(command, 0, 72) }),
         summary: t("rt.perm.runCmdSummary", { cwd: relative(projectRoot, runCwd) || ".", cmd: command }),
         ...(requiresExplicitConfirm ? { onceOnly: true } : {}),
         rememberKey:
@@ -272,7 +274,7 @@ export async function executeWorkspaceRunCommand(
     if (runInBackground && ctx.jobs) {
       const summary = ctx.jobs.registry.launchShellJob({
         sessionId: ctx.jobs.sessionId,
-        label: command.slice(0, 80),
+        label: safeSliceUtf16(command, 0, 80),
         command,
         cwd: runCwd,
         shellBin,
@@ -368,20 +370,20 @@ export async function executeWorkspaceRunCommand(
           child.stderr?.off("data", onStderr);
           const detachedJob = ctx.jobs.registry.attachProcessJob({
             sessionId: ctx.jobs.sessionId,
-            label: command.slice(0, 80),
+            label: safeSliceUtf16(command, 0, 80),
             command,
             cwd: runCwd,
             child,
             initialStdout,
             initialStderr,
           });
-          const partial = [
+          const partialJoined = [
             initialStdout.trim(),
             initialStderr.trim() ? `[stderr]\n${initialStderr.trim()}` : "",
           ]
             .filter(Boolean)
-            .join("\n\n")
-            .slice(-4000);
+            .join("\n\n");
+          const partial = safeSliceUtf16(partialJoined, -4000);
           resolveRun({
             outputText: JSON.stringify(
               {
@@ -408,7 +410,7 @@ export async function executeWorkspaceRunCommand(
         ]
           .filter(Boolean)
           .join("\n\n");
-        resolveRun({ outputText: combined.slice(0, 16_000), isError: true });
+        resolveRun({ outputText: safeSliceUtf16(combined, 0, 16_000), isError: true });
       }, timeoutMs);
       timer.unref?.();
 
@@ -431,7 +433,7 @@ export async function executeWorkspaceRunCommand(
             .join("\n\n");
           const clipped =
             merged.length > 20_000
-              ? `${merged.slice(0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
+              ? `${safeSliceUtf16(merged, 0, 20_000)}\n…（输出已截断，共 ${merged.length} 字符）`
               : merged;
           resolveRun({ outputText: clipped || "（命令执行成功，无输出）" });
           return;
@@ -443,7 +445,7 @@ export async function executeWorkspaceRunCommand(
         ]
           .filter(Boolean)
           .join("\n\n");
-        resolveRun({ outputText: combined.slice(0, 16_000), isError: true });
+        resolveRun({ outputText: safeSliceUtf16(combined, 0, 16_000), isError: true });
       });
     });
     return result;
@@ -458,7 +460,7 @@ export async function executeWorkspaceRunCommand(
     ]
       .filter(Boolean)
       .join("\n\n");
-    return { outputText: combined.slice(0, 16_000), isError: true };
+    return { outputText: safeSliceUtf16(combined, 0, 16_000), isError: true };
   }
 }
 

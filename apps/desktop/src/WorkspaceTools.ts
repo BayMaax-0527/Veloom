@@ -9,6 +9,7 @@ import {
   type DocumentScope,
 } from "@veloom/shared/DocumentReader.js";
 import { loomTools, type LoomToolCall } from "@veloom/shared/LoomTools";
+import { safeSliceUtf16, snapUtf16StartOffset } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
   createTextFile,
   isMissingFile,
@@ -337,7 +338,8 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const resolveProjectTarget = (path: string, allowMissing = false) =>
     resolveProjectPath(projectRoot, path, allowMissing);
   const denied = () => ({ outputText: "操作未获用户授权", isError: true });
-  const clipped = (text: string) => (text.length > 24_000 ? `${text.slice(0, 24_000)}\n…（已截断）` : text);
+  const clipped = (text: string) =>
+    text.length > 24_000 ? `${safeSliceUtf16(text, 0, 24_000)}\n…（已截断）` : text;
 
   const executeTool = async (
     name: string,
@@ -656,9 +658,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           if ((bound.sourceId && current.sourceId !== bound.sourceId) || current.revision !== bound.revision)
             return { outputText: "附件已变化，请重新选择", isError: true };
         }
-        const startOffset = Math.max(0, Math.min(rawContent.length, Math.floor(Number(args.offset) || 0)));
+        const startOffset = snapUtf16StartOffset(rawContent, Number(args.offset) || 0);
         const limit = Math.max(1, Math.floor(Number(args.maxChars) || rawContent.length));
-        const chunk = rawContent.slice(startOffset, startOffset + limit);
+        const chunk = safeSliceUtf16(rawContent, startOffset, startOffset + limit);
         const nextOffset = startOffset + chunk.length < rawContent.length ? startOffset + chunk.length : null;
         const outputText =
           nextOffset !== null
@@ -672,7 +674,12 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
 
       if (name === "read_external_reference" && task) {
         return {
-          outputText: clipped(await readExternalReference(task.externalPaths, String(args.path ?? ""))),
+          outputText: clipped(
+            await readExternalReference(task.externalPaths, String(args.path ?? ""), {
+              protectedFilePatterns: input.permissionPolicy?.protectedFilePatterns,
+              dataDir: input.dataDir,
+            })
+          ),
         };
       }
 
@@ -727,7 +734,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           outputText: JSON.stringify({ ok: true, path, bytes: Buffer.byteLength(args.content) }),
           locations: [{ path }],
           diffs: [
-            { path, oldText: previous?.content.slice(0, 3000) ?? null, newText: args.content.slice(0, 3000) },
+            {
+              path,
+              oldText: previous ? safeSliceUtf16(previous.content, 0, 3000) : null,
+              newText: safeSliceUtf16(args.content, 0, 3000),
+            },
           ],
         };
       }

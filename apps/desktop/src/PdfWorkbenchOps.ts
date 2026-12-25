@@ -13,6 +13,7 @@ import {
   MAX_PDF_READ_BYTES,
   normalizedRectToPdfRect,
   readValidatedPdfBytes,
+  validateDeletablePdfAnnotation,
   withPdfWriteLock,
   writePdfBytesAtomicallyWithTrash,
 } from "./PdfLibHelpers.js";
@@ -189,11 +190,11 @@ export async function editPdfFromUi(
             return { ok: false, error: `Page ${del.page} is out of range.` };
           }
           const page = pages[del.page - 1]!;
-          const annots = page.node.Annots();
-          if (!annots || del.indexOnPage < 0 || del.indexOnPage >= annots.size()) {
-            return { ok: false, error: "Annotation index not found on page." };
+          const targetAnnot = validateDeletablePdfAnnotation(page, del.indexOnPage);
+          if (!targetAnnot.ok) {
+            return { ok: false, error: targetAnnot.error };
           }
-          annots.remove(del.indexOnPage);
+          targetAnnot.annots.remove(del.indexOnPage);
           const outBytes = await doc.save();
           await writePdfBytesAtomicallyWithTrash(targetPath, outBytes, writeOptions);
           ctx.onSaved?.(targetPath);

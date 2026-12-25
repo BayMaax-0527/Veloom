@@ -113,7 +113,8 @@ export const BASE_WORKSPACE_TOOLS: readonly ApiToolDefinition[] = [
           description:
             "Output relative path inside the project (default under 待整理文件/, e.g. 待整理文件/预算对比.xlsx)",
         },
-        creator: { type: "string", description: "Optional author name" },
+        title: { type: "string", description: "Optional workbook title" },
+        creator: { type: "string", description: "Optional author/creator name" },
         sheets: {
           type: "array",
           description: "Workbook sheets (at least one)",

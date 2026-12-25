@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -8,6 +8,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import mammoth from "mammoth";
+import { decodeXmlEntities, normalizeOfficePartPath } from "@veloom/shared/OfficeXmlHelpers.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import {
   loadBoundedOfficeZip,
@@ -21,35 +22,143 @@ import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@velo
 import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
+export { decodeXmlEntities };
+export const normalizePptxTargetPath = normalizeOfficePartPath;
+
 const execFileAsync = promisify(execFile);
 const MAX_PDF_BYTES = 40 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_BYTES = 200 * 1024 * 1024;
 const MAX_PREVIEW_CACHE_FILES = 60;
+const SOFFICE_KILL_GRACE_MS = 1500;
 
-async function prunePreviewCache(cacheDir: string): Promise<void> {
+const activePreviewCacheKeyCounts = new Map<string, number>();
+const inflightPdfConversions = new Map<string, Promise<string | null>>();
+const activePruneByDir = new Map<string, Promise<void>>();
+
+function retainPreviewCacheKey(cacheFileName: string): () => void {
+  activePreviewCacheKeyCounts.set(cacheFileName, (activePreviewCacheKeyCounts.get(cacheFileName) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (activePreviewCacheKeyCounts.get(cacheFileName) ?? 1) - 1;
+    if (next <= 0) activePreviewCacheKeyCounts.delete(cacheFileName);
+    else activePreviewCacheKeyCounts.set(cacheFileName, next);
+  };
+}
+
+function killPreviewProcessTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (!pid || child.exitCode !== null) return;
+  if (process.platform === "win32") {
+    try {
+      spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore", windowsHide: true }).unref();
+    } catch {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* exited */
+      }
+    }
+    return;
+  }
+  const signalGroup = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      try {
+        child.kill(sig);
+      } catch {
+        /* exited */
+      }
+    }
+  };
+  signalGroup("SIGTERM");
+  const timer = setTimeout(() => {
+    if (child.exitCode === null) signalGroup("SIGKILL");
+  }, SOFFICE_KILL_GRACE_MS);
+  timer.unref?.();
+}
+
+async function runSofficeIsolatedProcess(
+  soffice: string,
+  args: readonly string[],
+  options: { timeoutMs: number; env?: NodeJS.ProcessEnv }
+): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(soffice, [...args], {
+      env: options.env ?? process.env,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let timedOut = false;
+    let settled = false;
+    let stderrText = "";
+    child.stdout?.resume();
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrText.length < 1024) stderrText += chunk.toString("utf8").slice(0, 1024 - stderrText.length);
+    });
+    const timer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      killPreviewProcessTree(child);
+    }, options.timeoutMs);
+    timer.unref?.();
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      err ? reject(err) : resolve();
+    };
+    child.once("error", finish);
+    child.once("close", (code) => {
+      if (timedOut) finish(new Error(`LibreOffice preview timed out after ${options.timeoutMs}ms`));
+      else if (code !== 0) finish(new Error(`LibreOffice exit ${code}: ${stderrText.trim()}`));
+      else finish();
+    });
+  });
+}
+
+export async function prunePreviewCache(
+  cacheDir: string,
+  protectedFileNames?: ReadonlySet<string>
+): Promise<void> {
+  const prev = activePruneByDir.get(cacheDir) ?? Promise.resolve();
+  const run = prev
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const names = await readdir(cacheDir);
+        const pdfs: Array<{ name: string; path: string; mtimeMs: number; size: number }> = [];
+        let total = 0;
+        for (const name of names) {
+          if (!name.endsWith(".pdf")) continue;
+          const p = join(cacheDir, name);
+          const info = await stat(p).catch(() => null);
+          if (!info || !info.isFile()) continue;
+          total += info.size;
+          pdfs.push({ name, path: p, mtimeMs: info.mtimeMs, size: info.size });
+        }
+        if (total <= MAX_PREVIEW_CACHE_BYTES && pdfs.length <= MAX_PREVIEW_CACHE_FILES) return;
+        pdfs.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        let remainingCount = pdfs.length;
+        for (const item of pdfs) {
+          if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && remainingCount <= MAX_PREVIEW_CACHE_FILES) break;
+          if (activePreviewCacheKeyCounts.has(item.name) || protectedFileNames?.has(item.name)) continue;
+          await moveToSystemTrash(item.path).catch(() => {});
+          total -= item.size;
+          remainingCount -= 1;
+        }
+      } catch {
+        // best-effort cache hygiene
+      }
+    });
+  activePruneByDir.set(cacheDir, run);
   try {
-    const names = await readdir(cacheDir);
-    const pdfs: Array<{ path: string; mtimeMs: number; size: number }> = [];
-    let total = 0;
-    for (const name of names) {
-      if (!name.endsWith(".pdf")) continue;
-      const p = join(cacheDir, name);
-      const info = await stat(p).catch(() => null);
-      if (!info || !info.isFile()) continue;
-      total += info.size;
-      pdfs.push({ path: p, mtimeMs: info.mtimeMs, size: info.size });
-    }
-    if (total <= MAX_PREVIEW_CACHE_BYTES && pdfs.length <= MAX_PREVIEW_CACHE_FILES) return;
-    pdfs.sort((a, b) => a.mtimeMs - b.mtimeMs);
-    let remainingCount = pdfs.length;
-    for (const item of pdfs) {
-      if (total <= MAX_PREVIEW_CACHE_BYTES * 0.8 && remainingCount <= MAX_PREVIEW_CACHE_FILES) break;
-      await moveToSystemTrash(item.path).catch(() => {});
-      total -= item.size;
-      remainingCount -= 1;
-    }
-  } catch {
-    // best-effort cache hygiene
+    await run;
+  } finally {
+    if (activePruneByDir.get(cacheDir) === run) activePruneByDir.delete(cacheDir);
   }
 }
 
@@ -252,86 +361,108 @@ export async function officeFontEnvironment(workDir: string) {
   return { ...process.env, FONTCONFIG_FILE: config };
 }
 
-async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): Promise<string | null> {
-  const soffice = await findSofficeBinary();
+export interface OfficePreviewConvertOptions {
+  sofficeOverride?: string | null;
+  timeoutMs?: number;
+  runConvert?: (params: {
+    soffice: string;
+    filePath: string;
+    workDir: string;
+    profileDir: string;
+    timeoutMs: number;
+    env?: NodeJS.ProcessEnv;
+  }) => Promise<void>;
+}
+
+export async function tryConvertOfficeToPdfBase64(
+  filePath: string,
+  cacheDir: string,
+  options?: OfficePreviewConvertOptions
+): Promise<string | null> {
+  const soffice =
+    options?.sofficeOverride !== undefined ? options.sofficeOverride : await findSofficeBinary();
   if (!soffice) return null;
   try {
     const info = await stat(filePath);
     const key = createHash("sha1")
       .update(`fonts-v2:${soffice}:${filePath}:${info.mtimeMs}:${info.size}`)
       .digest("hex");
-    await mkdir(cacheDir, { recursive: true });
-    const cachedPdf = join(cacheDir, `${key}.pdf`);
-    try {
-      const cachedStat = await stat(cachedPdf);
-      if (cachedStat.size > MAX_PDF_BYTES) return null;
-      const buf = await readFile(cachedPdf);
-      return buf.toString("base64");
-    } catch {
-      // cache miss
-    }
+    const cacheFileName = `${key}.pdf`;
+    const flightKey = `${cacheDir}\0${cacheFileName}`;
+    const existingFlight = inflightPdfConversions.get(flightKey);
+    if (existingFlight) return await existingFlight;
 
-    const workDir = join(cacheDir, `tmp-${key}-${randomUUID().slice(0, 8)}`);
-    const profileDir = join(workDir, "lo-profile");
-    await mkdir(profileDir, { recursive: true });
+    const releaseKey = retainPreviewCacheKey(cacheFileName);
+    const task = (async (): Promise<string | null> => {
+      try {
+        await mkdir(cacheDir, { recursive: true });
+        const cachedPdf = join(cacheDir, cacheFileName);
+        try {
+          const cachedStat = await stat(cachedPdf);
+          if (cachedStat.size > MAX_PDF_BYTES) return null;
+          const buf = await readFile(cachedPdf);
+          return buf.toString("base64");
+        } catch {
+          // cache miss
+        }
+
+        const workDir = join(cacheDir, `tmp-${key}-${randomUUID().slice(0, 8)}`);
+        const profileDir = join(workDir, "lo-profile");
+        await mkdir(profileDir, { recursive: true });
+        try {
+          const timeoutMs = options?.timeoutMs ?? 30_000;
+          const env = await officeFontEnvironment(workDir);
+          if (options?.runConvert) {
+            await options.runConvert({ soffice, filePath, workDir, profileDir, timeoutMs, env });
+          } else {
+            await runSofficeIsolatedProcess(
+              soffice,
+              [
+                "--headless",
+                "--nologo",
+                "--nodefault",
+                "--nolockcheck",
+                "--norestore",
+                `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                workDir,
+                filePath,
+              ],
+              { timeoutMs, env }
+            );
+          }
+          const stem = basename(filePath, extname(filePath));
+          const generated = join(workDir, `${stem}.pdf`);
+          const genStat = await stat(generated);
+          if (genStat.size > MAX_PDF_BYTES) return null;
+          // Read bytes BEFORE moving into shared cache so cache eviction/rename races never lose the result.
+          const buf = await readFile(generated);
+          await renameWithWinRetry(generated, cachedPdf).catch(() => {});
+          void prunePreviewCache(cacheDir);
+          return buf.toString("base64");
+        } finally {
+          await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        }
+      } catch {
+        return null;
+      } finally {
+        releaseKey();
+      }
+    })();
+
+    inflightPdfConversions.set(flightKey, task);
     try {
-      await execFileAsync(
-        soffice,
-        [
-          "--headless",
-          `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-          "--convert-to",
-          "pdf",
-          "--outdir",
-          workDir,
-          filePath,
-        ],
-        { timeout: 30_000, env: await officeFontEnvironment(workDir), windowsHide: true }
-      );
-      const stem = basename(filePath, extname(filePath));
-      const generated = join(workDir, `${stem}.pdf`);
-      const genStat = await stat(generated);
-      if (genStat.size > MAX_PDF_BYTES) return null;
-      await renameWithWinRetry(generated, cachedPdf);
-      const buf = await readFile(cachedPdf);
-      void prunePreviewCache(cacheDir);
-      return buf.toString("base64");
+      return await task;
     } finally {
-      await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+      if (inflightPdfConversions.get(flightKey) === task) {
+        inflightPdfConversions.delete(flightKey);
+      }
     }
   } catch {
     return null;
   }
-}
-
-function safeFromCodePoint(code: number, fallback: string): string {
-  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
-  return String.fromCodePoint(code);
-}
-
-export function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex) => safeFromCodePoint(parseInt(hex, 16), m))
-    .replace(/&#(\d+);/g, (m, dec) => safeFromCodePoint(parseInt(dec, 10), m))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&");
-}
-
-export function normalizePptxTargetPath(rawTarget: string, baseDir = "ppt"): string {
-  const trimmed = rawTarget.trim().replace(/\\/g, "/");
-  if (!trimmed) return "";
-  if (trimmed.startsWith("/")) {
-    return trimmed.replace(/^\/+/, "");
-  }
-  const stripped = trimmed.replace(/^\.\//, "");
-  if (stripped.startsWith("ppt/")) return stripped;
-  if (stripped.startsWith("../")) {
-    return `ppt/${stripped.replace(/^(?:\.\.\/)+/, "")}`;
-  }
-  return `${baseDir.replace(/\/+$/, "")}/${stripped}`;
 }
 
 function stripHtmlTags(html: string): string {
@@ -594,11 +725,11 @@ export async function extractLegacyDocBlocksViaSoffice(
     const env = await officeFontEnvironment(workDir);
     // Prefer converting to .docx so headings, lists, and tables are preserved cleanly.
     try {
-      await execFileAsync(soffice, [...commonArgs, "--convert-to", "docx", "--outdir", workDir, filePath], {
-        timeout: 25_000,
-        env,
-        windowsHide: true,
-      });
+      await runSofficeIsolatedProcess(
+        soffice,
+        [...commonArgs, "--convert-to", "docx", "--outdir", workDir, filePath],
+        { timeoutMs: 25_000, env }
+      );
       const convertedDocx = join(workDir, `${stem}.docx`);
       await access(convertedDocx);
       const parsed = await readDocxBlocksFromPath(convertedDocx);
@@ -608,11 +739,11 @@ export async function extractLegacyDocBlocksViaSoffice(
     }
     for (const format of ["txt:Text (encoded):UTF8", "txt"]) {
       try {
-        await execFileAsync(soffice, [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath], {
-          timeout: 25_000,
-          env,
-          windowsHide: true,
-        });
+        await runSofficeIsolatedProcess(
+          soffice,
+          [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath],
+          { timeoutMs: 25_000, env }
+        );
         const convertedTxt = join(workDir, `${stem}.txt`);
         const rawText = (await readFile(convertedTxt, "utf8")).replace(/^\uFEFF/, "");
         const paras = rawText
@@ -800,76 +931,4 @@ export async function* readPdfPages(filePath: string, maxPages = Infinity) {
   } finally {
     await task.destroy();
   }
-}
-
-async function extractPdfPlainText(filePath: string, maxChars: number): Promise<string | null> {
-  const pages: string[] = [];
-  let total = 0;
-  let totalPages = 0;
-  for await (const page of readPdfPages(filePath, 20)) {
-    totalPages = page.totalPages;
-    if (!page.text) continue;
-    const chunk = `[第 ${page.number} 页] ${page.text}`;
-    if (total + chunk.length > maxChars) {
-      const remain = maxChars - total;
-      if (remain > 60) pages.push(`${chunk.slice(0, remain)}…`);
-      break;
-    }
-    pages.push(chunk);
-    total += chunk.length + 1;
-  }
-  if (!pages.length) return null;
-  const suffix = totalPages > 20 ? `\n…（共 ${totalPages} 页，已摘录前 20 页）` : "";
-  return pages.join("\n") + suffix;
-}
-
-/**
- * Lightweight, fast in-process text extraction for PDF / Word / PPT attachments
- * (never launches LibreOffice), bounded cleanly for prompt compilation.
- */
-export async function extractOfficePlainText(
-  filePath: string,
-  maxChars = 2800
-): Promise<{ kind: "pdf" | "word" | "ppt"; text: string } | null> {
-  const ext = extname(filePath).toLowerCase();
-  try {
-    if (ext === ".pdf") {
-      const text = await extractPdfPlainText(filePath, maxChars);
-      return text ? { kind: "pdf", text } : null;
-    }
-    if (ext === ".docx" || ext === ".doc") {
-      const { blocks } = await readWordBlocks(filePath);
-      if (blocks.length === 0) return null;
-      const lines = blocks.map((b) =>
-        b.type === "heading" ? `${"#".repeat(Math.min(4, Math.max(1, b.level ?? 2)))} ${b.text}` : b.text
-      );
-      const joined = lines.join("\n").trim();
-      if (!joined) return null;
-      return {
-        kind: "word",
-        text: joined.length > maxChars ? `${joined.slice(0, maxChars)}\n…（正文已截断）` : joined,
-      };
-    }
-    if (ext === ".pptx") {
-      const { slides } = await readPptxSlides(filePath);
-      if (slides.length === 0) return null;
-      const parts = slides.map((slide) => {
-        const body = slide.blocks
-          .map((b) => b.text)
-          .filter(Boolean)
-          .join("\n");
-        const noteLine = slide.notes ? `\n演讲备注：${slide.notes}` : "";
-        return `### 第 ${slide.slideNumber} 页：${slide.title}${body ? `\n${body}` : ""}${noteLine}`;
-      });
-      const joined = parts.join("\n\n").trim();
-      if (!joined) return null;
-      return {
-        kind: "ppt",
-        text: joined.length > maxChars ? `${joined.slice(0, maxChars)}\n…（其余幻灯片已截断）` : joined,
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }

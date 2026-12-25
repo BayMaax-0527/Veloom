@@ -4,12 +4,9 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { resolveProjectPath } from "./ProjectFiles.js";
 
 // The desktop host and ACP MCP servers run in separate processes. SQLite releases
 // this advisory writer lock on process exit, including after an interrupted write.
-export const directoryWriteLockFilename = ".veloom-write-lock.sqlite";
-
 async function runWithLockFile<T>(lockPath: string, write: () => Promise<T>): Promise<T> {
   const lock = new DatabaseSync(lockPath);
   try {
@@ -30,8 +27,22 @@ async function runWithLockFile<T>(lockPath: string, write: () => Promise<T>): Pr
   }
 }
 
-export async function withDirectoryWriteLock<T>(dir: string, write: () => Promise<T>): Promise<T> {
-  return runWithLockFile(await resolveProjectPath(dir, directoryWriteLockFilename, true), write);
+export function normalizeWriteLockPathKey(
+  canonicalPath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  let normalized = canonicalPath.normalize("NFC");
+  if (platform === "win32") {
+    normalized = normalized.replace(/\//g, "\\");
+    if (normalized.length > 3 && normalized.endsWith("\\")) {
+      normalized = normalized.replace(/\\+$/, "");
+    }
+    return normalized.toLowerCase();
+  }
+  if (normalized.length > 1 && normalized.endsWith("/")) {
+    normalized = normalized.replace(/\/+$/, "");
+  }
+  return platform === "darwin" ? normalized.toLowerCase() : normalized;
 }
 
 function resolveFallbackLockDir(): string {
@@ -113,6 +124,9 @@ export async function withPathWriteLock<T>(canonicalPath: string, write: () => P
     }
   }
   if (lastErr) throw lastErr;
-  const key = createHash("sha256").update(canonicalPath).digest("hex").slice(0, 24);
+  const key = createHash("sha256")
+    .update(normalizeWriteLockPathKey(canonicalPath))
+    .digest("hex")
+    .slice(0, 24);
   return runWithLockFile(join(lockDir, `${key}.sqlite`), write);
 }

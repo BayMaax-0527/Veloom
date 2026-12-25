@@ -231,16 +231,9 @@ async function stageAndReplaceWorkspaceFile(params: {
   allowMissing: boolean;
   protectedFilePatterns?: string[];
   stagePrefix: string;
+  lockHeld?: boolean;
 }): Promise<string> {
-  const initial = await verifyOfficeWriteTarget({
-    projectRoot: params.projectRoot,
-    targetPath: params.targetPath,
-    allowMissing: params.allowMissing,
-    createDirs: params.allowMissing,
-    protectedFilePatterns: params.protectedFilePatterns,
-  });
-
-  return withPathWriteLock(initial.realTargetPath, async () => {
+  const commit = async (): Promise<string> => {
     const verified = await verifyOfficeWriteTarget({
       projectRoot: params.projectRoot,
       targetPath: params.targetPath,
@@ -277,7 +270,19 @@ async function stageAndReplaceWorkspaceFile(params: {
       await moveToSystemTrash(stagePath).catch(() => {});
       throw stageErr;
     }
+  };
+
+  if (params.lockHeld) {
+    return await commit();
+  }
+  const initial = await verifyOfficeWriteTarget({
+    projectRoot: params.projectRoot,
+    targetPath: params.targetPath,
+    allowMissing: params.allowMissing,
+    createDirs: params.allowMissing,
+    protectedFilePatterns: params.protectedFilePatterns,
   });
+  return withPathWriteLock(initial.realTargetPath, commit);
 }
 
 export async function executeOfficeDocumentTool(
@@ -698,30 +703,44 @@ export async function executeOfficeDocumentTool(
     const format = ext.slice(1);
     const workDir = await mkdtemp(join(tmpdir(), "veloom-doc-recalc-"));
     try {
-      const verifiedBeforeConvert = await verifyOfficeWriteTarget({
+      const initialTarget = await verifyOfficeWriteTarget({
         projectRoot: ctx.projectRoot,
         targetPath: target.path,
         allowMissing: false,
         createDirs: false,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       });
-      const converted = await convertDoc({
-        sofficePath: soffice,
-        inputPath: verifiedBeforeConvert.realTargetPath,
-        convertTo: format,
-        outDir: workDir,
-        signal: ctx.signal,
-      });
-      const writtenPath = await stageAndReplaceWorkspaceFile({
-        projectRoot: ctx.projectRoot,
-        targetPath: target.path,
-        sourceTempPath: converted.outputPath,
-        allowMissing: false,
-        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
-        stagePrefix: ".veloom-recalc",
-      });
-      const outStat = await stat(writtenPath);
-      const formulaErrors = await scanXlsxCachedFormulaErrors(writtenPath);
+      const { writtenPath, outStat, formulaErrors } = await withPathWriteLock(
+        initialTarget.realTargetPath,
+        async () => {
+          const verifiedBeforeConvert = await verifyOfficeWriteTarget({
+            projectRoot: ctx.projectRoot,
+            targetPath: target.path,
+            allowMissing: false,
+            createDirs: false,
+            protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+          });
+          const converted = await convertDoc({
+            sofficePath: soffice,
+            inputPath: verifiedBeforeConvert.realTargetPath,
+            convertTo: format,
+            outDir: workDir,
+            signal: ctx.signal,
+          });
+          const replacedPath = await stageAndReplaceWorkspaceFile({
+            projectRoot: ctx.projectRoot,
+            targetPath: target.path,
+            sourceTempPath: converted.outputPath,
+            allowMissing: false,
+            protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+            stagePrefix: ".veloom-recalc",
+            lockHeld: true,
+          });
+          const fileStat = await stat(replacedPath);
+          const errors = await scanXlsxCachedFormulaErrors(replacedPath);
+          return { writtenPath: replacedPath, outStat: fileStat, formulaErrors: errors };
+        }
+      );
       ctx.onWrite(writtenPath);
       return {
         outputText: JSON.stringify(

@@ -335,7 +335,7 @@ export async function scanXlsxCachedFormulaErrors(
     const sheetNames = Object.keys(zip.files)
       .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n))
       .sort();
-    const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    const cellRe = /<c\b([^>]*?)(?<!\/)>([\s\S]*?)<\/c>/g;
     for (const sheetFile of sheetNames) {
       const entry = zip.file(sheetFile);
       if (!entry || entry.dir) continue;
@@ -344,13 +344,13 @@ export async function scanXlsxCachedFormulaErrors(
       while (match !== null) {
         const attrs = match[1] ?? "";
         const inner = match[2] ?? "";
-        const valMatch = /<v>([^<]+)<\/v>/.exec(inner);
+        const valMatch = /<v(?:\s[^>]*)?(?<!\/)>([^<]+)<\/v>/.exec(inner);
         const val = valMatch?.[1]?.trim() ?? "";
         if (val && (EXCEL_ERROR_TOKENS.has(val) || val.startsWith("Err:"))) {
-          const refMatch = /\br="([A-Z]+\d+)"/.exec(attrs);
+          const refMatch = /\br=(?:"([A-Z]+\d+)"|'([A-Z]+\d+)')/.exec(attrs);
           findings.push({
             sheet: basename(sheetFile, ".xml"),
-            cell: refMatch?.[1] ?? "unknown",
+            cell: refMatch?.[1] ?? refMatch?.[2] ?? "unknown",
             value: val,
           });
           if (findings.length >= 25) return findings;

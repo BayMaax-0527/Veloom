@@ -1,4 +1,5 @@
 import { emptyAppendResult, officeEditPreview } from "@veloom/shared/OfficeEditPreview.js";
+import { decodeHtmlEntities, safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { guardDocumentEdit } from "@veloom/shared/DocumentReader.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -167,7 +168,7 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
     name: "veloom_edit_docx",
     kind: "edit",
     description:
-      "Edit an existing Word (.docx) document in place inside the current project while preserving original layout, styles, tables, headers, and footers (supports cross-run text replacement and appending paragraphs).",
+      "Edit an existing Word (.docx) document in place inside the current project while preserving original layout, styles, tables, headers, and footers (supports replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell).",
     inputSchema: {
       type: "object",
       properties: {
@@ -177,11 +178,22 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         },
         ops: {
           type: "array",
-          description: "Ordered edit operations: replace_text or append_paragraph",
+          description:
+            "Ordered edit operations: replace_text, append_paragraph, replace_block_text, insert_paragraph_after, delete_paragraph, update_table_cell",
           items: {
             type: "object",
             properties: {
-              op: { type: "string", enum: ["replace_text", "append_paragraph"] },
+              op: {
+                type: "string",
+                enum: [
+                  "replace_text",
+                  "append_paragraph",
+                  "replace_block_text",
+                  "insert_paragraph_after",
+                  "delete_paragraph",
+                  "update_table_cell",
+                ],
+              },
               find: {
                 type: "string",
                 description: "Exact text or placeholder to replace (for replace_text)",
@@ -192,9 +204,40 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
                 type: "boolean",
                 description: "Also replace in headers/footers (default true)",
               },
-              text: { type: "string", description: "Paragraph text to append (for append_paragraph)" },
-              headingLevel: { type: "integer", description: "Optional heading level (1, 2, or 3)" },
+              text: {
+                type: "string",
+                description:
+                  "Paragraph or cell text (for append_paragraph, insert_paragraph_after, update_table_cell)",
+              },
+              headingLevel: {
+                type: "integer",
+                description: "Optional heading level (0 for body paragraph, or 1, 2, 3)",
+              },
               heading: { type: "string", description: "Optional heading alias (e.g. h1, h2, h3, Heading1)" },
+              matchText: {
+                type: "string",
+                description: "Existing paragraph text to match (for replace_block_text, delete_paragraph)",
+              },
+              newText: { type: "string", description: "Replacement paragraph text (for replace_block_text)" },
+              afterMatchText: {
+                type: "string",
+                description: "Anchor paragraph text after which to insert (for insert_paragraph_after)",
+              },
+              afterTableIndex: {
+                type: "integer",
+                description: "0-based table index after which to insert (for insert_paragraph_after)",
+              },
+              atStart: {
+                type: "boolean",
+                description: "Insert at the beginning of the document body (for insert_paragraph_after)",
+              },
+              occurrence: {
+                type: "integer",
+                description: "0-based occurrence index when multiple paragraphs match",
+              },
+              tableIndex: { type: "integer", description: "0-based table index (for update_table_cell)" },
+              rowIndex: { type: "integer", description: "0-based row index (for update_table_cell)" },
+              colIndex: { type: "integer", description: "0-based column index (for update_table_cell)" },
             },
             required: ["op"],
           },
@@ -243,8 +286,7 @@ export function resolveWebSearchProbeUrl(
   }
 }
 
-async function detectElectronSystemProxy(targetUrl: string): Promise<boolean> {
-  if (!process.versions.electron) return false;
+async function detectElectronSystemProxy(targetUrl: string): Promise<boolean | null> {
   let parsed: URL;
   try {
     parsed = new URL(targetUrl.trim());
@@ -254,8 +296,10 @@ async function detectElectronSystemProxy(targetUrl: string): Promise<boolean> {
   }
   try {
     const electronMod = await import("electron");
-    if (typeof electronMod.app?.isReady === "function" && !electronMod.app.isReady()) return false;
-    const pac = await electronMod.session?.defaultSession?.resolveProxy(parsed.href);
+    if (typeof electronMod.app?.isReady === "function" && !electronMod.app.isReady()) return null;
+    const resolveProxy = electronMod.session?.defaultSession?.resolveProxy;
+    if (typeof resolveProxy !== "function") return null;
+    const pac = await resolveProxy(parsed.href);
     if (typeof pac !== "string") return false;
     const firstDirective = pac
       .split(";")
@@ -263,7 +307,7 @@ async function detectElectronSystemProxy(targetUrl: string): Promise<boolean> {
       .find(Boolean);
     return Boolean(firstDirective && !/^DIRECT(?:\s|$)/i.test(firstDirective));
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -271,14 +315,27 @@ export async function resolveEffectiveProxyActive(params: {
   targetUrl: string;
   proxyEnabled?: boolean;
   resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
+  allowEnvFallback?: boolean;
 }): Promise<boolean> {
-  if (params.proxyEnabled || hasProxyEnvVars()) return true;
+  if (params.proxyEnabled) return true;
   const trimmed = params.targetUrl.trim();
   if (!trimmed) return false;
+  const electronProxy = await detectElectronSystemProxy(trimmed);
+  if (electronProxy !== null) {
+    if (electronProxy) return true;
+    // Never let stale shell HTTP_PROXY env vars override Electron's DIRECT route and disable SSRF IP pinning.
+    if (params.resolveProxyActive && !hasProxyEnvVars()) {
+      return Boolean(await params.resolveProxyActive(trimmed).catch(() => false));
+    }
+    return false;
+  }
   if (params.resolveProxyActive) {
+    if (hasProxyEnvVars() && !params.allowEnvFallback) {
+      return false;
+    }
     return Boolean(await params.resolveProxyActive(trimmed).catch(() => false));
   }
-  return await detectElectronSystemProxy(trimmed);
+  return Boolean(params.allowEnvFallback && hasProxyEnvVars());
 }
 
 const defaultLookup: LookupAddressesFn = async (hostname) => {
@@ -411,38 +468,6 @@ async function pinnedDirectHttpGet(
     req.on("error", reject);
     req.end();
   });
-}
-
-function decodeHtmlEntities(input: string): string {
-  return input.replace(
-    /&(?:#x([0-9a-fA-F]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/gi,
-    (match, hex, dec, named) => {
-      if (hex) {
-        const code = parseInt(hex, 16);
-        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-      }
-      if (dec) {
-        const code = parseInt(dec, 10);
-        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-      }
-      switch (String(named).toLowerCase()) {
-        case "nbsp":
-          return " ";
-        case "amp":
-          return "&";
-        case "lt":
-          return "<";
-        case "gt":
-          return ">";
-        case "quot":
-          return '"';
-        case "apos":
-          return "'";
-        default:
-          return match;
-      }
-    }
-  );
 }
 
 export function extractReadableTextFromHtml(html: string): { title: string; text: string } {
@@ -664,7 +689,7 @@ export async function fetchPublicWebPage(params: {
     }
 
     const truncated = readable.length > maxChars;
-    const finalText = truncated ? `${readable.slice(0, maxChars)}\n…（网页正文已截断）` : readable;
+    const finalText = truncated ? `${safeSliceUtf16(readable, 0, maxChars)}\n…（网页正文已截断）` : readable;
 
     return {
       url: params.url,
@@ -761,7 +786,13 @@ export async function executeExtraWorkspaceTool(
         replacements: applied.replacements,
       }),
       locations: [{ path: targetPath }],
-      diffs: [{ path: targetPath, oldText: oldText.slice(0, 3000), newText: newText.slice(0, 3000) }],
+      diffs: [
+        {
+          path: targetPath,
+          oldText: safeSliceUtf16(oldText, 0, 3000),
+          newText: safeSliceUtf16(newText, 0, 3000),
+        },
+      ],
     };
   }
 
@@ -810,19 +841,20 @@ export async function executeExtraWorkspaceTool(
   if (name === "web_fetch") {
     const url = typeof args.url === "string" ? args.url.trim() : "";
     if (!url) return { outputText: "请提供有效的 http/https URL", isError: true };
-    const proxyActive = await resolveEffectiveProxyActive({
-      targetUrl: url,
-      proxyEnabled: ctx.proxyEnabled,
-      resolveProxyActive: ctx.resolveProxyActive,
-    });
+    const resolveHopProxyActive = (targetUrl: string) =>
+      resolveEffectiveProxyActive({
+        targetUrl,
+        proxyEnabled: ctx.proxyEnabled,
+        resolveProxyActive: ctx.resolveProxyActive,
+      });
     const result = await fetchPublicWebPage({
       url,
       maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
       fetchImpl: ctx.fetchImpl,
-      pinResolvedIp: !proxyActive,
+      pinResolvedIp: true,
       verifyProxyDns: ctx.verifyProxyDns,
-      allowProxyDnsFallback: proxyActive,
-      resolveProxyActive: ctx.resolveProxyActive,
+      allowProxyDnsFallback: false,
+      resolveProxyActive: resolveHopProxyActive,
       signal: ctx.signal,
     });
     return {

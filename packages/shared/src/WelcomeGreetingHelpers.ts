@@ -9,9 +9,6 @@ import type {
   WelcomeTimePeriod,
 } from "./LoomTypes.js";
 
-export const WELCOME_GREETING_CURSOR_KEY = "system:welcome_greeting_v1";
-export const WELCOME_PIGGYBACK_MARKER = "VELOOM_GREETING_JSON:";
-
 const OPEN_ACTION_STATUSES = new Set<LoomActionStatus>([
   "pending",
   "draft_saved",
@@ -80,7 +77,7 @@ export interface WelcomeContextSnapshot {
   contextDigest: string;
 }
 
-export function getWelcomeTimePeriod(date: Date): WelcomeTimePeriod {
+function getWelcomeTimePeriod(date: Date): WelcomeTimePeriod {
   const hour = date.getHours();
   const minute = date.getMinutes();
   const hm = hour * 60 + minute;
@@ -92,7 +89,7 @@ export function getWelcomeTimePeriod(date: Date): WelcomeTimePeriod {
   return "late_night";
 }
 
-export function formatLocalDayKey(date: Date): string {
+function formatLocalDayKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
@@ -273,27 +270,6 @@ export function buildWelcomeContextSnapshot(params: {
   };
 }
 
-const MAX_CACHE_AGE_MS = 3.5 * 60 * 60 * 1000;
-const MIN_DIGEST_CHANGE_REFRESH_MS = 15 * 60 * 1000;
-
-export function shouldRefreshWelcomeGreeting(
-  cache: LoomWelcomeGreetingCache | null | undefined,
-  snapshot: WelcomeContextSnapshot,
-  nowMs = Date.now()
-): boolean {
-  if (!cache || cache.source !== "llm" || cache.candidates.length === 0) return true;
-  const generatedMs = Date.parse(cache.generatedAt);
-  if (!Number.isFinite(generatedMs)) return true;
-  const ageMs = nowMs - generatedMs;
-  if (ageMs >= MAX_CACHE_AGE_MS) return true;
-  const cachedDayKey = formatLocalDayKey(new Date(generatedMs));
-  if (cachedDayKey !== snapshot.dayKey || cache.period !== snapshot.period) return true;
-  if (cache.contextDigest !== snapshot.contextDigest && ageMs >= MIN_DIGEST_CHANGE_REFRESH_MS) {
-    return true;
-  }
-  return false;
-}
-
 /** Put the subject first on narrow surfaces. The original title remains the accessible
  * name, hover text and reference target. Leave free-form titles intact. */
 function matterTitleParts(title: string) {
@@ -327,7 +303,7 @@ function containsHanChar(text: string): boolean {
   return false;
 }
 
-export function sanitizeWelcomeGreetingLine(raw: string): string | null {
+function sanitizeWelcomeGreetingLine(raw: string): string | null {
   let s = raw
     .replace(EMOJI_OR_HYPE_RE, "")
     .replace(/^[-*•\d.)、\s]+/, "")
@@ -339,50 +315,6 @@ export function sanitizeWelcomeGreetingLine(raw: string): string | null {
   const maxLen = containsHanChar(s) ? 32 : 68;
   if (s.length < 6 || s.length > maxLen) return null;
   return s;
-}
-
-export function parseWelcomeGreetingCandidates(rawText: string): string[] {
-  const trimmed = rawText.trim();
-  if (!trimmed) return [];
-
-  const jsonCandidates: string[] = [];
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fencedMatch?.[1]) jsonCandidates.push(fencedMatch[1].trim());
-  const firstBrace = trimmed.indexOf("{");
-  const lastBrace = trimmed.lastIndexOf("}");
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    jsonCandidates.push(trimmed.slice(firstBrace, lastBrace + 1));
-  }
-
-  for (const candidate of jsonCandidates) {
-    try {
-      const parsed = JSON.parse(candidate) as { candidates?: unknown; greetings?: unknown };
-      const list = Array.isArray(parsed.candidates)
-        ? parsed.candidates
-        : Array.isArray(parsed.greetings)
-          ? parsed.greetings
-          : [];
-      const cleaned: string[] = [];
-      for (const item of list) {
-        if (typeof item !== "string") continue;
-        const line = sanitizeWelcomeGreetingLine(item);
-        if (line && !cleaned.includes(line)) cleaned.push(line);
-        if (cleaned.length >= 3) break;
-      }
-      if (cleaned.length > 0) return cleaned;
-    } catch {
-      // try next JSON slice
-    }
-  }
-  return [];
-}
-
-export function extractPiggybackWelcomeGreetings(summaryText: string): string[] {
-  if (!summaryText) return [];
-  const idx = summaryText.lastIndexOf(WELCOME_PIGGYBACK_MARKER);
-  if (idx < 0) return [];
-  const tail = summaryText.slice(idx + WELCOME_PIGGYBACK_MARKER.length).trim();
-  return parseWelcomeGreetingCandidates(tail);
 }
 
 export function buildWelcomeGreetingPrompt(

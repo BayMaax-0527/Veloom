@@ -59,35 +59,67 @@ function delimitedValue(text: string, index: number): Cell {
   return { col: index + 1, text, numeric };
 }
 
+const MAX_AGGREGATE_SAMPLE = 200;
+
+class MidStreamEncodingFallbackError extends Error {
+  constructor() {
+    super("MID_STREAM_GB18030_FALLBACK");
+  }
+}
+
+export function sniffDelimitedEncoding(firstChunk: Uint8Array): "utf-16le" | "utf-16be" | "utf-8" | null {
+  if (firstChunk.length >= 2) {
+    if (firstChunk[0] === 0xff && firstChunk[1] === 0xfe) return "utf-16le";
+    if (firstChunk[0] === 0xfe && firstChunk[1] === 0xff) return "utf-16be";
+  }
+  if (firstChunk.length >= 3 && firstChunk[0] === 0xef && firstChunk[1] === 0xbb && firstChunk[2] === 0xbf) {
+    return "utf-8";
+  }
+  if (firstChunk.length >= 4) {
+    const sampleLen = Math.min(firstChunk.length - (firstChunk.length % 2), 512);
+    let evenNuls = 0;
+    let oddNuls = 0;
+    const pairs = sampleLen / 2;
+    for (let i = 0; i < sampleLen; i += 2) {
+      if (firstChunk[i] === 0) evenNuls += 1;
+      if (firstChunk[i + 1] === 0) oddNuls += 1;
+    }
+    if (oddNuls >= Math.max(2, pairs * 0.35) && evenNuls < pairs * 0.1) return "utf-16le";
+    if (evenNuls >= Math.max(2, pairs * 0.35) && oddNuls < pairs * 0.1) return "utf-16be";
+  }
+  return null;
+}
+
 // Consume logical rows rather than physical lines, including quoted newlines and escaped
-// quotes split across chunks. Determine encoding before emitting any rows to avoid double counts.
+// quotes split across chunks. Sniff BOM/UTF-16/UTF-8 on chunk 0 for single-pass streaming,
+// falling back to gb18030 cleanly if invalid UTF-8 appears.
 async function parseDelimited(
   opts: DocumentReadOptions,
   delimiter: string,
-  onRow: (row: number, cells: Cell[]) => void
+  onRow: (row: number, cells: Cell[]) => void,
+  forcedEncoding?: "gb18030"
 ) {
-  const chunks = () => createReadStream(opts.filePath, { signal: opts.signal });
-  let decoder = new TextDecoder("utf8", { fatal: true });
-  try {
-    for await (const chunk of chunks()) decoder.decode(chunk, { stream: true });
-    decoder.decode();
-  } catch (e) {
-    if (!(e instanceof TypeError)) throw e;
-    decoder = new TextDecoder("gb18030", { fatal: true });
-  }
   let row = 0;
   let fields: string[] = [];
   let field = "";
   let quoted = false,
     closing = false,
     cr = false;
+  let sawAnyText = false;
+  let emittedAny = false;
   function emit() {
     fields.push(field);
+    emittedAny = true;
     onRow(++row, fields.map(delimitedValue));
     field = "";
     fields = [];
   }
-  function parse(text: string) {
+  function parse(rawText: string) {
+    let text = rawText;
+    if (!sawAnyText && text.length > 0) {
+      sawAnyText = true;
+      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    }
     for (const ch of text) {
       if (cr) {
         cr = false;
@@ -114,8 +146,55 @@ async function parseDelimited(
       } else field += ch;
     }
   }
-  for await (const chunk of chunks()) parse(decoder.decode(chunk, { stream: true }));
-  parse(decoder.decode());
+
+  let decoder: TextDecoder | null = forcedEncoding ? new TextDecoder(forcedEncoding, { fatal: true }) : null;
+  let optimisticUtf8 = false;
+  let processedFirst = false;
+
+  for await (const rawChunk of createReadStream(opts.filePath, { signal: opts.signal })) {
+    const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+    if (!decoder) {
+      const sniffed = sniffDelimitedEncoding(chunk);
+      if (sniffed === "utf-16le" || sniffed === "utf-16be") {
+        decoder = new TextDecoder(sniffed, { fatal: false, ignoreBOM: false });
+      } else if (sniffed === "utf-8") {
+        decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+      } else {
+        decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+        optimisticUtf8 = true;
+      }
+    }
+    let decoded: string;
+    try {
+      decoded = decoder.decode(chunk, { stream: true });
+    } catch (e) {
+      if (e instanceof TypeError && optimisticUtf8) {
+        if (!processedFirst && !emittedAny) {
+          optimisticUtf8 = false;
+          decoder = new TextDecoder("gb18030", { fatal: true });
+          decoded = decoder.decode(chunk, { stream: true });
+        } else {
+          throw new MidStreamEncodingFallbackError();
+        }
+      } else {
+        throw e;
+      }
+    }
+    processedFirst = true;
+    parse(decoded);
+  }
+  if (decoder) {
+    let tail: string;
+    try {
+      tail = decoder.decode();
+    } catch (e) {
+      if (e instanceof TypeError && optimisticUtf8) {
+        throw new MidStreamEncodingFallbackError();
+      }
+      throw e;
+    }
+    parse(tail);
+  }
   if (quoted && !closing) throw new Error("表格存在未闭合的引号");
   if (field || fields.length || closing) emit();
 }
@@ -133,7 +212,7 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
   const { sheet, r1, r2, c1, c2 } = selection(opts);
   const filter = opts.filter;
   const filterColumn = filter ? columnIndex(filter.column) : undefined;
-  const output = new DocumentTextWindow(opts);
+  let output = new DocumentTextWindow(opts);
   const locations: string[] = [];
   const aggregate = opts.mode === "aggregate";
   function visit(name: string) {
@@ -143,7 +222,9 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
       count = 0,
       sum = 0,
       correction = 0,
-      cached = 0;
+      cached = 0,
+      excludedTotal = 0,
+      formulasTotal = 0;
     if (opts.mode === "read" && opts.layer !== "image")
       output.write((output.length ? "\n\n" : "") + `### 工作表：${name}（按源坐标列出所选单元格）`);
     const excluded: string[] = [];
@@ -167,11 +248,15 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
         if (cell.issue) out.unavailable.push(`${name}!${address}: ${cell.issue}`);
         if (aggregate) {
           if (cell.formula) {
-            formulas.push(address);
+            formulasTotal += 1;
+            if (formulas.length < MAX_AGGREGATE_SAMPLE) formulas.push(address);
             if (!cell.issue) cached++;
           }
           if (cell.numeric === undefined || !Number.isFinite(cell.numeric)) {
-            if (cell.text || cell.issue) excluded.push(address);
+            if (cell.text || cell.issue) {
+              excludedTotal += 1;
+              if (excluded.length < MAX_AGGREGATE_SAMPLE) excluded.push(address);
+            }
             continue;
           }
           const next = sum + cell.numeric;
@@ -216,7 +301,11 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
             basis: "非空行中数值单元格之和，公式仅使用缓存值，未重算，非数值不计入",
             cached,
             formulas,
+            formulasTotal,
+            ...(formulasTotal > formulas.length ? { formulasTruncated: true } : {}),
             excluded,
+            excludedTotal,
+            ...(excludedTotal > excluded.length ? { excludedTruncated: true } : {}),
           })
         );
       }
@@ -310,8 +399,17 @@ export async function readSpreadsheet(opts: DocumentReadOptions, ext: string): P
     const name = ext === ".tsv" ? "TSV" : "CSV";
     out.sheets = [name];
     if (!sheet || sheet.toUpperCase() === name) {
-      const table = visit(name);
-      await parseDelimited(opts, ext === ".tsv" ? "\t" : ",", table.row);
+      const delim = ext === ".tsv" ? "\t" : ",";
+      let table = visit(name);
+      try {
+        await parseDelimited(opts, delim, table.row);
+      } catch (err) {
+        if (!(err instanceof MidStreamEncodingFallbackError)) throw err;
+        output = new DocumentTextWindow(opts);
+        out.unavailable.length = 0;
+        table = visit(name);
+        await parseDelimited(opts, delim, table.row, "gb18030");
+      }
       table.finish();
     }
   }

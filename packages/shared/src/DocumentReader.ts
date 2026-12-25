@@ -15,6 +15,7 @@ import { readSpreadsheet } from "./DocumentSpreadsheet.js";
 import { isChartFileName } from "./AttachmentTypes.js";
 import { readChart, readMap, readText } from "./DocumentText.js";
 import { loadImageFile, readPdf, selectImages } from "./DocumentVisual.js";
+import { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
 import { MAX_OFFICE_ARCHIVE_BYTES } from "./SafeOfficeZip.js";
 import { resolveProjectPath } from "./ProjectFiles.js";
 import {
@@ -30,7 +31,10 @@ import {
 } from "./WinFsHelpers.js";
 
 export { documentIdentity, guardDocumentEdit } from "./DocumentIdentity.js";
+export { safeSliceUtf16 } from "./OfficeXmlHelpers.js";
 export const MAX_WHOLE_DOCUMENT_BYTES = 40 * 1024 * 1024;
+export const MAX_DELIMITED_DOCUMENT_BYTES = 100 * 1024 * 1024;
+export const MAX_PDF_DOCUMENT_BYTES = 120 * 1024 * 1024;
 export {
   documentReadSchema,
   documentToolDescription,
@@ -241,6 +245,10 @@ export async function readStructuredDocument(
     throw new Error("Office 文档超出安全解压范围");
   if ((map || chart || ext === ".doc") && info.size > MAX_WHOLE_DOCUMENT_BYTES)
     throw new Error("当前格式需要整体解码，超出安全装载范围");
+  if ([".csv", ".tsv"].includes(ext) && info.size > MAX_DELIMITED_DOCUMENT_BYTES)
+    throw new Error("CSV/TSV 表格文件超出安全读取上限（100 MB）");
+  if (ext === ".pdf" && info.size > MAX_PDF_DOCUMENT_BYTES)
+    throw new Error("PDF 文档超出安全读取上限（120 MB）");
   const { stamp } = await documentStamp(path);
   const identity = await documentIdentity(path, signal);
   if (opts.revision && opts.revision !== identity.revision)
@@ -281,9 +289,8 @@ export async function readStructuredDocument(
     const offset = opts.offset ?? 0;
     if (offset > totalChars) throw new Error(`偏移超出所选内容范围（共 ${totalChars} 字符）`);
     const start = offset - (content.offset ?? 0);
-    let end = Math.min(body.length, start + (opts.maxChars ?? Infinity));
-    if (end < body.length && /[\uD800-\uDBFF]/.test(body[end - 1])) end += end - start === 1 ? 1 : -1;
-    const text = body.slice(start, end);
+    const requestedEnd = Math.min(body.length, start + (opts.maxChars ?? Infinity));
+    const text = safeSliceUtf16(body, start, requestedEnd);
     const after = offset + text.length;
     const nextOffset = after < totalChars ? after : null;
     const nextCursor = nextOffset === null ? null : `${key}.${nextOffset}`;

@@ -25,13 +25,23 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
         },
         ops: {
           type: "array",
-          description: "Ordered operations: replace_text, update_slide, add_slide, delete_slide",
+          description:
+            "Ordered operations: replace_text, update_slide, add_slide, delete_slide, update_shape_text, update_notes, move_slide, duplicate_slide",
           items: {
             type: "object",
             properties: {
               op: {
                 type: "string",
-                enum: ["replace_text", "update_slide", "add_slide", "delete_slide"],
+                enum: [
+                  "replace_text",
+                  "update_slide",
+                  "add_slide",
+                  "delete_slide",
+                  "update_shape_text",
+                  "update_notes",
+                  "move_slide",
+                  "duplicate_slide",
+                ],
               },
               find: { type: "string" },
               replace: { type: "string" },
@@ -39,10 +49,32 @@ export const OFFICE_EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
               includeNotes: { type: "boolean" },
               slideNumbers: { type: "array", items: { type: "number" } },
               slideNumber: { type: "number" },
+              afterSlide: { type: "number" },
               afterSlideNumber: { type: "number" },
               title: { type: "string" },
+              subtitle: { type: "string" },
               bullets: { type: "array", items: { type: "string" } },
               notes: { type: "string" },
+              matchText: {
+                type: "string",
+                description: "Existing shape text to match (for update_shape_text)",
+              },
+              newText: {
+                type: "string",
+                description: "Replacement shape text (for update_shape_text)",
+              },
+              occurrence: {
+                type: "integer",
+                description: "0-based occurrence index when multiple shapes match (for update_shape_text)",
+              },
+              fromSlide: {
+                type: "number",
+                description: "1-based source slide number (for move_slide)",
+              },
+              toSlide: {
+                type: "number",
+                description: "1-based destination slide number (for move_slide)",
+              },
             },
             required: ["op"],
           },

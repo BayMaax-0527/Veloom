@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import type JSZip from "jszip";
+import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
   loadBoundedOfficeZip,
   MAX_OFFICE_ARCHIVE_BYTES,
@@ -285,8 +286,9 @@ async function extractSpTreeBlocks(opts: {
         opts.seq.n += 1;
         opts.out.push({
           id: `${idPrefix}-b${opts.seq.n}`,
-          kind: "text",
+          kind: "shape",
           text: label,
+          decorative: true,
           box: xfrmRes.box,
           shapeKind: "roundRect",
           fill: chartFill,
@@ -609,9 +611,11 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
     }
 
     const firstTextBlock = blocks.find((b) => !b.decorative && b.text.trim());
+    const fallbackTitle = firstTextBlock?.text.split("\n")[0];
     slides.push({
       slideNumber: i + 1,
-      title: slideTitle || firstTextBlock?.text.split("\n")[0]?.slice(0, 48) || `第 ${i + 1} 页幻灯片`,
+      title:
+        slideTitle || (fallbackTitle ? safeSliceUtf16(fallbackTitle, 0, 48) : "") || `第 ${i + 1} 页幻灯片`,
       blocks,
       notes,
       background,

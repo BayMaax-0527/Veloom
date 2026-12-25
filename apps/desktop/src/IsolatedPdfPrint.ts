@@ -69,6 +69,7 @@ async function withIsolatedStaticWindow<T>(
         partition: EXPORT_PARTITION_NAME,
       },
     });
+    let cleanupLoad: (() => void) | undefined;
     try {
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (event, url) => {
@@ -81,6 +82,7 @@ async function withIsolatedStaticWindow<T>(
           cleanup();
           rejectLoad(new Error("导出渲染超时"));
         }, LOAD_TIMEOUT_MS);
+        timer.unref?.();
         const cleanup = () => {
           clearTimeout(timer);
           if (!win.isDestroyed()) {
@@ -89,6 +91,7 @@ async function withIsolatedStaticWindow<T>(
             win.webContents.off("render-process-gone", onGone);
           }
         };
+        cleanupLoad = cleanup;
         const onFinish = () => {
           cleanup();
           resolveLoad();
@@ -113,12 +116,15 @@ async function withIsolatedStaticWindow<T>(
         win.webContents.once("render-process-gone", onGone);
       });
 
-      await win.loadURL(docUrl);
-      await loaded;
+      const loadUrlPromise = win.loadURL(docUrl);
+      loaded.catch(() => {});
+      loadUrlPromise.catch(() => {});
+      await Promise.all([loadUrlPromise, loaded]);
       // Allow Chromium compositor one frame to decode inline data: images & embedded fonts.
       await new Promise((resolve) => setTimeout(resolve, 60));
       return await fn(win);
     } finally {
+      cleanupLoad?.();
       pendingExportDocs.delete(docUrl);
       if (!win.isDestroyed()) win.destroy();
       await exportSession.clearStorageData().catch(() => {});

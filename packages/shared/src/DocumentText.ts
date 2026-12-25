@@ -132,12 +132,34 @@ export class DocumentTextWindow {
   }
 }
 
-// Keep physical endings, including a CRLF split across chunks. Plain text streams even when
-// there are no line breaks. Markdown needs an entire logical line to resolve its inline links.
-export async function readText(opts: DocumentReadOptions, markdown: boolean) {
+class MidStreamTextEncodingFallbackError extends Error {
+  constructor() {
+    super("MID_STREAM_TEXT_GB18030_FALLBACK");
+  }
+}
+
+function sniffBomEncoding(chunk: Uint8Array): "utf-16le" | "utf-16be" | "utf-8" | null {
+  if (chunk.length >= 2) {
+    if (chunk[0] === 0xff && chunk[1] === 0xfe) return "utf-16le";
+    if (chunk[0] === 0xfe && chunk[1] === 0xff) return "utf-16be";
+  }
+  if (chunk.length >= 3 && chunk[0] === 0xef && chunk[1] === 0xbb && chunk[2] === 0xbf) {
+    return "utf-8";
+  }
+  return null;
+}
+
+async function readTextWithEncoding(
+  opts: DocumentReadOptions,
+  markdown: boolean,
+  forcedEncoding?: "gb18030"
+) {
   const content = empty("text");
   const scan = markdown ? markdownScanner(opts, content) : undefined;
-  const decode = new TextDecoder("utf8", { fatal: true, ignoreBOM: true });
+  let decode: TextDecoder | null = forcedEncoding ? new TextDecoder(forcedEncoding, { fatal: true }) : null;
+  let optimisticUtf8 = false;
+  let processedFirst = false;
+  let sawAnyText = false;
   const output = new DocumentTextWindow(opts);
   const start = opts.startLine ?? 1;
   const isRead = opts.mode === "read" && opts.layer !== "image";
@@ -178,7 +200,12 @@ export async function readText(opts: DocumentReadOptions, markdown: boolean) {
     }
     chars += part.length;
   }
-  function processText(text: string, final = false) {
+  function processText(rawText: string, final = false) {
+    let text = rawText;
+    if (!sawAnyText && text.length > 0) {
+      sawAnyText = true;
+      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    }
     if (text.includes("\0")) throw new Error("暂不支持按文本解析二进制内容");
     if (pendingCr) text = "\r" + text;
     pendingCr = !final && text.endsWith("\r");
@@ -191,9 +218,50 @@ export async function readText(opts: DocumentReadOptions, markdown: boolean) {
     }
     if (begin < text.length || (final && partial)) consume(text.slice(begin), final);
   }
-  for await (const chunk of createReadStream(opts.filePath, { signal: opts.signal }))
-    processText(decode.decode(chunk, { stream: true }));
-  processText(decode.decode(), true);
+  for await (const rawChunk of createReadStream(opts.filePath, { signal: opts.signal })) {
+    const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+    if (!decode) {
+      const sniffed = sniffBomEncoding(chunk);
+      if (sniffed === "utf-16le" || sniffed === "utf-16be") {
+        decode = new TextDecoder(sniffed, { fatal: false, ignoreBOM: false });
+      } else if (sniffed === "utf-8") {
+        decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+      } else {
+        decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+        optimisticUtf8 = true;
+      }
+    }
+    let decoded: string;
+    try {
+      decoded = decode.decode(chunk, { stream: true });
+    } catch (e) {
+      if (e instanceof TypeError && optimisticUtf8) {
+        if (!processedFirst) {
+          optimisticUtf8 = false;
+          decode = new TextDecoder("gb18030", { fatal: true });
+          decoded = decode.decode(chunk, { stream: true });
+        } else {
+          throw new MidStreamTextEncodingFallbackError();
+        }
+      } else {
+        throw e;
+      }
+    }
+    processedFirst = true;
+    processText(decoded);
+  }
+  if (decode) {
+    let tailText: string;
+    try {
+      tailText = decode.decode();
+    } catch (e) {
+      if (e instanceof TypeError && optimisticUtf8) {
+        throw new MidStreamTextEncodingFallbackError();
+      }
+      throw e;
+    }
+    processText(tailText, true);
+  }
   if ((opts.startLine && start > n) || (opts.endLine && (opts.endLine < start || opts.endLine > n)))
     throw new Error(`超出原文范围（共 ${n} 行）`);
   content.totalLines = n;
@@ -201,6 +269,19 @@ export async function readText(opts: DocumentReadOptions, markdown: boolean) {
   content.catalog.unshift(`${n} lines, selection: ${chars} UTF-16 characters`);
   if (isRead || opts.mode === "search") output.finish(content);
   return content;
+}
+
+// Keep physical endings, including a CRLF split across chunks. Plain text streams even when
+// there are no line breaks. Markdown needs an entire logical line to resolve its inline links.
+export async function readText(opts: DocumentReadOptions, markdown: boolean) {
+  try {
+    return await readTextWithEncoding(opts, markdown);
+  } catch (err) {
+    if (err instanceof MidStreamTextEncodingFallbackError) {
+      return await readTextWithEncoding(opts, markdown, "gb18030");
+    }
+    throw err;
+  }
 }
 
 export async function readChart(opts: DocumentReadOptions) {

@@ -38,7 +38,10 @@ export class WorksheetCells {
   constructor(private readonly root: Element) {
     const mergeList = children(root, "mergeCells")[0];
     this.merges = mergeList
-      ? children(mergeList, "mergeCell").map((m) => m.getAttribute("ref")!.split(":").map(address))
+      ? children(mergeList, "mergeCell")
+          .map((m) => m.getAttribute("ref"))
+          .filter((r): r is string => Boolean(r))
+          .map((r) => r.split(":").map(address))
       : [];
     this.data = children(root, "sheetData")[0];
     if (!this.data) throw new Error("Excel 工作表缺少 sheetData");
@@ -130,21 +133,22 @@ export class WorksheetCells {
     return cell;
   }
 
-  private resolveTargetPoint(ref: string): { row: number; column: number } {
-    let point = address(ref);
+  private findMergeContaining(
+    rowNum: number,
+    colNum: number
+  ): { start: ReturnType<typeof address>; end: ReturnType<typeof address> } | null {
     for (const [start, end] of this.merges) {
-      if (
-        end &&
-        point.row >= start.row &&
-        point.row <= end.row &&
-        point.column >= start.column &&
-        point.column <= end.column
-      ) {
-        point = start;
-        break;
+      if (end && rowNum >= start.row && rowNum <= end.row && colNum >= start.column && colNum <= end.column) {
+        return { start, end };
       }
     }
-    return point;
+    return null;
+  }
+
+  private resolveTargetPoint(ref: string): { row: number; column: number } {
+    const point = address(ref);
+    const merge = this.findMergeContaining(point.row, point.column);
+    return merge ? merge.start : point;
   }
 
   private target(ref: string) {
@@ -267,11 +271,30 @@ export class WorksheetCells {
     }
     for (let rIdx = 0; rIdx < rows.length; rIdx += 1) {
       const values = rows[rIdx] ?? [];
-      const row = this.row(startRow + rIdx);
+      const rowNum = startRow + rIdx;
+      const row = this.row(rowNum);
       for (const [index, value] of values.entries()) {
-        const cell = this.cell(row, index + 1);
+        const colNum = index + 1;
+        const merge = this.findMergeContaining(rowNum, colNum);
+        const isMergedSlave = Boolean(merge && (merge.start.row !== rowNum || merge.start.column !== colNum));
+        if (isMergedSlave && merge) {
+          if (value !== null && value !== undefined && value !== "") {
+            const cellRef = letters(colNum) + rowNum;
+            const rangeRef = `${letters(merge.start.column)}${merge.start.row}:${letters(merge.end.column)}${merge.end.row}`;
+            throw new Error(
+              `单元格 ${cellRef} 属于合并区域 ${rangeRef} 的从属格，不能直接写入值（请留空该格或通过 set_cell 修改主格）`
+            );
+          }
+          const source = templateStyles.get(colNum);
+          if (source && source !== "0") {
+            const style = await styles.inherit(source);
+            if (style !== "0") this.cell(row, colNum).setAttribute("s", style);
+          }
+          continue;
+        }
+        const cell = this.cell(row, colNum);
         assign(cell, value);
-        const source = templateStyles.get(index + 1);
+        const source = templateStyles.get(colNum);
         if (source && source !== "0") {
           const style = await styles.inherit(source);
           if (style !== "0") cell.setAttribute("s", style);
@@ -293,11 +316,25 @@ export class WorksheetCells {
       }
     }
     for (const values of rows) {
-      const row = this.row(this.lastRow + 1);
+      const rowNum = this.lastRow + 1;
+      const row = this.row(rowNum);
       for (const [index, value] of values.entries()) {
-        const cell = this.cell(row, index + 1);
+        const colNum = index + 1;
+        const merge = this.findMergeContaining(rowNum, colNum);
+        const isMergedSlave = Boolean(merge && (merge.start.row !== rowNum || merge.start.column !== colNum));
+        if (isMergedSlave && merge) {
+          if (value !== null && value !== undefined && value !== "") {
+            const cellRef = letters(colNum) + rowNum;
+            const rangeRef = `${letters(merge.start.column)}${merge.start.row}:${letters(merge.end.column)}${merge.end.row}`;
+            throw new Error(
+              `单元格 ${cellRef} 属于合并区域 ${rangeRef} 的从属格，不能直接写入值（请留空该格或通过 set_cell 修改主格）`
+            );
+          }
+          continue;
+        }
+        const cell = this.cell(row, colNum);
         assign(cell, value);
-        const source = templateStyles.get(index + 1);
+        const source = templateStyles.get(colNum);
         if (source && source !== "0") {
           const style = await styles.inherit(source);
           if (style !== "0") cell.setAttribute("s", style);

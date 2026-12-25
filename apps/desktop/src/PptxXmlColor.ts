@@ -1,11 +1,14 @@
 import { posix } from "node:path";
 import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
+import { normalizeOfficePartPath } from "@veloom/shared/OfficeXmlHelpers.js";
 import {
   readBoundedZipBuffer,
   readBoundedZipText,
   type ZipByteTracker,
 } from "../../../packages/shared/src/SafeOfficeZip.js";
+
+export { normalizeOfficePartPath as normalizePptxPartPath };
 
 export const EMU_PER_PX = 9525;
 export const EMU_PER_PT = 12700;
@@ -76,20 +79,6 @@ export interface ThemeInfo {
 export interface ImageBudget {
   totalBytes: number;
   cache: Map<string, string | null>;
-}
-
-export function normalizePptxPartPath(target: string, baseDir = "ppt"): string {
-  const cleaned = target.trim().replace(/\\/g, "/");
-  if (!cleaned) return "";
-  if (cleaned.startsWith("/")) return cleaned.replace(/^\/+/, "");
-  const joined = baseDir ? `${baseDir}/${cleaned}` : cleaned;
-  const parts: string[] = [];
-  for (const seg of joined.split("/")) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") parts.pop();
-    else parts.push(seg);
-  }
-  return parts.join("/");
 }
 
 export function findZipEntry(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
@@ -415,7 +404,7 @@ export async function readPartRelations(
     const type = attrLocal(rel, "Type") ?? "";
     const mode = attrLocal(rel, "TargetMode");
     if (!id || !target || mode === "External") continue;
-    const normalized = normalizePptxPartPath(target, dir === "." ? "" : dir);
+    const normalized = normalizeOfficePartPath(target, dir === "." ? "" : dir);
     if (normalized) map.set(id, { target: normalized, type });
   }
   return map;

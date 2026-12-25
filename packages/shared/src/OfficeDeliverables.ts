@@ -1,5 +1,4 @@
 import {
-  AlignmentType,
   BorderStyle,
   Document,
   HeadingLevel,
@@ -66,6 +65,7 @@ export interface XlsxSheetSpec {
 
 export interface XlsxGenerationInput {
   title?: string;
+  creator?: string;
   sheets: XlsxSheetSpec[];
 }
 
@@ -127,8 +127,17 @@ function parseInlineRuns(text: string, baseColor = "1F2937"): TextRun[] {
   return runs.length > 0 ? runs : [new TextRun({ text, color: baseColor, size: 22 })];
 }
 
+export function maxColumnCount(headersLength: number, rows: readonly (readonly unknown[])[]): number {
+  let maxCols = Math.max(headersLength, 1);
+  for (let i = 0; i < rows.length; i += 1) {
+    const len = rows[i]?.length ?? 0;
+    if (len > maxCols) maxCols = len;
+  }
+  return maxCols;
+}
+
 function buildDocxTable(headers: string[], rows: string[][]): Table {
-  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1);
+  const colCount = maxColumnCount(headers.length, rows);
   const border = { style: BorderStyle.SINGLE, size: 4, color: "D1D5DB" };
   const borders = { top: border, bottom: border, left: border, right: border };
 
@@ -338,7 +347,7 @@ function estimateDisplayWidth(value: unknown): number {
 
 export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Veloom";
+  workbook.creator = input.creator?.trim() || "Veloom";
   workbook.created = new Date();
   if (input.title) workbook.title = input.title;
 
@@ -364,7 +373,7 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
 
     const ws = workbook.addWorksheet(uniqueName);
     const headers = spec.columns?.map((c) => c.header) ?? spec.headers ?? [];
-    const colCount = Math.max(headers.length, ...spec.rows.map((r) => r.length), 1);
+    const colCount = maxColumnCount(headers.length, spec.rows);
 
     if (headers.length > 0) {
       const headerRow = ws.addRow(headers);
@@ -390,8 +399,16 @@ export async function generateXlsxBuffer(input: XlsxGenerationInput): Promise<Bu
             .trim();
           return cleanFormula ? { formula: cleanFormula, result: val.result } : "";
         }
-        if (typeof val === "string" && val.trim().startsWith("=") && val.trim().length > 1) {
-          return { formula: val.trim().slice(1) };
+        if (typeof val === "string") {
+          const trimmed = val.trim();
+          if (
+            trimmed.length > 1 &&
+            trimmed[0] === "=" &&
+            trimmed[1] !== "=" &&
+            trimmed.slice(1).trim().length > 0
+          ) {
+            return { formula: trimmed.slice(1).trim() };
+          }
         }
         return val ?? "";
       });
@@ -499,7 +516,7 @@ function buildTextShapeXml(opts: {
 }
 
 function buildPptTableXml(id: number, headers: string[], rows: string[][], accentHex: string): string {
-  const colCount = Math.max(headers.length, ...rows.map((r) => r.length), 1);
+  const colCount = maxColumnCount(headers.length, rows);
   const totalWidth = 10900000;
   const colWidth = Math.floor(totalWidth / colCount);
   const gridCols = Array.from({ length: colCount }, () => `<a:gridCol w="${colWidth}"/>`).join("");
@@ -881,6 +898,3 @@ export async function generatePptxBuffer(input: PptxGenerationInput): Promise<Bu
   const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   return Buffer.from(buf);
 }
-
-// Keep unused imports guard happy while exposing AlignmentType if needed by callers
-export const OFFICE_DELIVERABLE_ALIGNMENT = AlignmentType.LEFT;

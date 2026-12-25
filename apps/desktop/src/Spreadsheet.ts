@@ -1,6 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import ExcelJS from "exceljs";
+import type JSZip from "jszip";
+import { sniffDelimitedEncoding } from "@veloom/shared/DocumentSpreadsheet.js";
 import type {
   SpreadsheetPreviewData,
   SpreadsheetSearchLocation,
@@ -14,6 +16,7 @@ import {
 } from "../../../packages/shared/src/SpreadsheetOoxml.js";
 import {
   loadBoundedOfficeZip,
+  MAX_OFFICE_SINGLE_XML_BYTES,
   MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
   readBoundedZipBuffer,
   readBoundedZipText,
@@ -91,9 +94,13 @@ function formatFallbackPreviewCell(cell?: ParsedSpreadsheetCell): string {
   return cell.issue ?? "";
 }
 
-function decodeDelimitedBuffer(buf: Buffer): string {
+export function decodeDelimitedBuffer(buf: Buffer): string {
+  const sniffed = sniffDelimitedEncoding(buf);
+  if (sniffed === "utf-16le" || sniffed === "utf-16be") {
+    return new TextDecoder(sniffed, { fatal: false, ignoreBOM: false }).decode(buf);
+  }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buf);
   } catch {
     try {
       return new TextDecoder("gb18030", { fatal: false }).decode(buf);
@@ -109,18 +116,30 @@ async function readDelimitedSheet(filePath: string, ext: string) {
   return { name: ext === ".tsv" ? "TSV" : "CSV", rows };
 }
 
+const LARGE_XLSX_OOXML_FASTPATH_BYTES = 8 * 1024 * 1024;
+
 async function readWorkbook(filePath: string): Promise<LoadedWorkbook> {
   const rawBuf = await readFile(filePath);
-  const zip = await loadBoundedOfficeZip(rawBuf);
+  let zip: JSZip | null = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   for (const entry of Object.values(zip.files)) {
     if (entry.dir) continue;
     if (/\.(xml|rels)$/i.test(entry.name)) {
-      await readBoundedZipText(entry, tracker);
+      const xml = await readBoundedZipText(entry, tracker, MAX_OFFICE_SINGLE_XML_BYTES);
+      if (/<!(?:DOCTYPE|ENTITY)/i.test(xml)) {
+        throw new Error(`Office XML 含不安全的 DOCTYPE/ENTITY 声明（${entry.name}）`);
+      }
     } else {
       await readBoundedZipBuffer(entry, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
     }
   }
+  // For large workbooks, parse directly from the already-opened zip without double-inflating via ExcelJS.
+  if (rawBuf.byteLength >= LARGE_XLSX_OOXML_FASTPATH_BYTES) {
+    const sheets = await parseXlsxOoxmlFallback(zip, { includeImages: false });
+    return { kind: "ooxml", sheets };
+  }
+  // Release JSZip structure before handing rawBuf to ExcelJS to avoid holding both full archives simultaneously.
+  zip = null;
   try {
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(rawBuf as unknown as ExcelJS.Buffer);
@@ -130,7 +149,8 @@ async function readWorkbook(filePath: string): Promise<LoadedWorkbook> {
   } catch {
     // Fall back to resilient OOXML parser when ExcelJS crashes on real-world drawings/shared formulas
   }
-  const sheets = await parseXlsxOoxmlFallback(zip, { includeImages: false });
+  const fallbackZip = await loadBoundedOfficeZip(rawBuf);
+  const sheets = await parseXlsxOoxmlFallback(fallbackZip, { includeImages: false });
   return { kind: "ooxml", sheets };
 }
 

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { resolveOfficePdfJsAssetOptions } from "./OfficePreview.js";
@@ -57,7 +58,7 @@ export function assessPdfTextLayer(pages: PdfTextPageSample[], maxChars = 12_000
           formatted.push(chunk);
           collectedChars += chunk.length + 1;
         } else if (remain > 60) {
-          formatted.push(`${chunk.slice(0, remain)}…`);
+          formatted.push(`${safeSliceUtf16(chunk, 0, remain)}…`);
           collectedChars = maxChars;
         }
       }
@@ -615,7 +616,7 @@ export async function extractScannedPdfFallback(
         }
 
         const totalPages = parsed.totalPages || options?.totalPagesHint || pages.length;
-        const ocrText = ocrChunks.length > 0 ? ocrChunks.join("\n\n").slice(0, 14_000) : null;
+        const ocrText = ocrChunks.length > 0 ? safeSliceUtf16(ocrChunks.join("\n\n"), 0, 14_000) : null;
         if (images.length > 0 || ocrText) {
           await persistManifest({ method: "swift_vision", totalPages, ocrText, imageFiles });
           return {

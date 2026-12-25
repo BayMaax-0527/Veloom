@@ -106,7 +106,8 @@ async function adjustTables(
   for (const tablePart of elements(root, "tablePart")) {
     const path = await book.relatedPart(sheet.path, tablePart);
     const table = await book.xml(path);
-    const oldRef = table.getAttribute("ref")!;
+    const oldRef = table.getAttribute("ref");
+    if (!oldRef) continue;
     const newRef = remainingRange(oldRef, deletion);
     if (oldRef === newRef) continue;
     if (!newRef) {
@@ -153,7 +154,12 @@ export async function deleteRows(
     adjustRanges(root, name, "sqref", deletion);
   }
   for (const node of elements(root, "mergeCell")) {
-    const [first, last] = node.getAttribute("ref")!.split(":");
+    const refAttr = node.getAttribute("ref");
+    if (!refAttr) {
+      remove(node);
+      continue;
+    }
+    const [first, last] = refAttr.split(":");
     if (!last || first === last) remove(node);
   }
   for (const [group, item, hasCount] of [
@@ -174,8 +180,8 @@ export async function deleteRows(
     }
   }
   const dimension = children(root, "dimension")[0];
-  if (dimension)
-    dimension.setAttribute("ref", remainingRange(dimension.getAttribute("ref")!, deletion) ?? "A1");
+  const dimRef = dimension?.getAttribute("ref");
+  if (dimension && dimRef) dimension.setAttribute("ref", remainingRange(dimRef, deletion) ?? "A1");
   let runningRow = 0;
   for (const row of children(children(root, "sheetData")[0], "row")) {
     const number = Number(row.getAttribute("r") || runningRow + 1);

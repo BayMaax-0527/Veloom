@@ -5,12 +5,14 @@ import { dirname, extname, join } from "node:path";
 import { renameWithWinRetry } from "./WinFsHelpers.js";
 
 function safeFromCodePoint(code: number, fallback: string): string {
-  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
+  if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    return fallback;
+  }
   return String.fromCodePoint(code);
 }
 
 /**
- * Single-pass XML entity decoder (prevents double-decoding `&amp;lt;` into `<`).
+ * Single-pass XML entity decoder (prevents double-decoding `&amp;lt;` or `&#38;lt;` into `<`).
  */
 export function decodeXmlEntities(text: string): string {
   return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(lt|gt|quot|apos|amp));/g, (match, hex, dec, named) => {
@@ -31,6 +33,194 @@ export function decodeXmlEntities(text: string): string {
         return match;
     }
   });
+}
+
+/**
+ * Single-pass HTML entity decoder (named + decimal + hex numeric references, no double-decoding).
+ */
+export function decodeHtmlEntities(input: string): string {
+  return input.replace(
+    /&(?:#x([0-9a-fA-F]+)|#(\d+)|(nbsp|amp|lt|gt|quot|apos));/gi,
+    (match, hex, dec, named) => {
+      if (hex) return safeFromCodePoint(parseInt(hex, 16), "");
+      if (dec) return safeFromCodePoint(parseInt(dec, 10), "");
+      switch (String(named).toLowerCase()) {
+        case "nbsp":
+          return " ";
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        default:
+          return match;
+      }
+    }
+  );
+}
+
+/**
+ * Stack-based OPC/OOXML part path resolver. Resolves relative targets (including
+ * multi-level `../` segments) against `baseDir` without forcing a `ppt/` prefix.
+ */
+export function normalizeOfficePartPath(target: string, baseDir = "ppt"): string {
+  const cleaned = target.trim().replace(/\\/g, "/");
+  if (!cleaned) return "";
+  let raw: string;
+  if (cleaned.startsWith("/")) {
+    raw = cleaned.replace(/^\/+/, "");
+  } else {
+    const cleanBase = baseDir.replace(/^\/+|\/+$/g, "");
+    const stripped = cleaned.replace(/^\.\//, "");
+    raw = cleanBase && !stripped.startsWith(`${cleanBase}/`) ? `${cleanBase}/${stripped}` : stripped;
+  }
+  const parts: string[] = [];
+  for (const seg of raw.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join("/");
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/**
+ * Adjusts a non-negative UTF-16 start offset so it never lands on the trailing low surrogate
+ * of a surrogate pair (advancing by +1 past the split pair).
+ */
+export function snapUtf16StartOffset(str: string, offset: number): number {
+  const len = str.length;
+  let s = Math.max(0, Math.min(len, Math.trunc(offset)));
+  if (s > 0 && s < len && isLowSurrogate(str.charCodeAt(s)) && isHighSurrogate(str.charCodeAt(s - 1))) {
+    s += 1;
+  }
+  return s;
+}
+
+/**
+ * UTF-16 surrogate-pair-safe slice: never splits a high/low surrogate pair at either edge.
+ * Supports negative indices (same as `String.prototype.slice`). When a 1-unit slice lands
+ * directly on a high surrogate, extends end by +1 so pagination always makes forward progress.
+ */
+export function safeSliceUtf16(str: string, start = 0, end = str.length): string {
+  const len = str.length;
+  let s = start < 0 ? Math.max(0, len + Math.trunc(start)) : Math.min(len, Math.trunc(start));
+  let e = end < 0 ? Math.max(0, len + Math.trunc(end)) : Math.min(len, Math.trunc(end));
+  if (e <= s) return "";
+  if (s > 0 && s < len && isLowSurrogate(str.charCodeAt(s)) && isHighSurrogate(str.charCodeAt(s - 1))) {
+    s += 1;
+  }
+  if (e <= s) return "";
+  if (e < len && isHighSurrogate(str.charCodeAt(e - 1)) && isLowSurrogate(str.charCodeAt(e))) {
+    if (e - s === 1 && e + 1 <= len) {
+      e += 1;
+    } else {
+      e -= 1;
+    }
+  }
+  return str.slice(s, e);
+}
+
+/**
+ * Extracts speaker notes body text from a PPTX `notesSlide*.xml`, strictly targeting
+ * the `<p:ph type="body">` shape, stripping `<a:fld>` fields (such as slide numbers),
+ * and preserving paragraph line breaks.
+ */
+export function extractSlideNotesBodyText(noteXml: string): string {
+  const shapes = Array.from(noteXml.matchAll(/<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g), (m) => m[0]);
+  const bodyShape =
+    shapes.find((sp) => /<p:ph\b[^>]*\btype=["']body["']/i.test(sp)) ??
+    shapes.find((sp) => !/<p:ph\b[^>]*\btype=["'](?:sldNum|sldImg|hdr|ftr|dt)["']/i.test(sp));
+  const scope = bodyShape ?? noteXml;
+  const txBody = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/.exec(scope)?.[1] ?? scope;
+  const lines: string[] = [];
+  for (const pm of txBody.matchAll(/<a:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:p>/g)) {
+    const cleanedPara = pm[1]!.replace(/<a:fld\b[^>]*>[\s\S]*?<\/a:fld>/g, "");
+    const parts: string[] = [];
+    const tokenRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/>/g;
+    let tm: RegExpExecArray | null;
+    while ((tm = tokenRe.exec(cleanedPara)) !== null) {
+      parts.push(tm[1] !== undefined ? decodeXmlEntities(tm[1]) : "\n");
+    }
+    lines.push(parts.join(""));
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.join("\n");
+}
+
+/** Encodes multi-line speaker notes into one `<a:p>` paragraph per line. */
+export function buildNotesParagraphsXml(notesText: string): string {
+  return notesText
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line.length > 0
+        ? `<a:p><a:r><a:rPr lang="zh-CN"/><a:t>${encodeXmlText(line)}</a:t></a:r></a:p>`
+        : '<a:p><a:endParaRPr lang="zh-CN"/></a:p>'
+    )
+    .join("");
+}
+
+const CLONEABLE_SINGLE_OWNER_REL_SUFFIXES = new Set([
+  "/chart",
+  "/comments",
+  "/chartstyle",
+  "/chartcolorstyle",
+  "/chartusershapes",
+]);
+
+const UNCLONEABLE_SINGLE_OWNER_REL_SUFFIXES = new Set([
+  "/diagramdata",
+  "/diagramlayout",
+  "/diagramquickstyle",
+  "/diagramcolors",
+  "/diagramdrawing",
+  "/oleobject",
+  "/package",
+  "/vmldrawing",
+  "/control",
+  "/customxml",
+  "/tags",
+  "/slideupdateinfo",
+  "/handoutmaster",
+]);
+
+export function classifySlideRelOwnership(relType: string): {
+  kind: "notes" | "cloneable" | "uncloneable" | "shared";
+  shortName: string;
+} {
+  const clean = relType.trim().toLowerCase().replace(/\/+$/, "");
+  const slash = clean.lastIndexOf("/");
+  const suffix = slash >= 0 ? clean.slice(slash) : `/${clean}`;
+  const shortName = suffix.slice(1);
+  if (suffix === "/notesslide") return { kind: "notes", shortName };
+  if (CLONEABLE_SINGLE_OWNER_REL_SUFFIXES.has(suffix)) return { kind: "cloneable", shortName };
+  if (UNCLONEABLE_SINGLE_OWNER_REL_SUFFIXES.has(suffix)) return { kind: "uncloneable", shortName };
+  return { kind: "shared", shortName };
+}
+
+export function stripSlideElementsReferencingRIds(slideXml: string, rIds: ReadonlySet<string>): string {
+  if (rIds.size === 0) return slideXml;
+  const escaped = [...rIds].map((id) => id.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")).join("|");
+  const refRe = new RegExp(`=["'](?:${escaped})["']`);
+  return slideXml
+    .replace(/<mc:AlternateContent\b[^>]*>[\s\S]*?<\/mc:AlternateContent>/g, (blk) =>
+      refRe.test(blk) ? "" : blk
+    )
+    .replace(/<p:graphicFrame\b[^>]*>[\s\S]*?<\/p:graphicFrame>/g, (blk) => (refRe.test(blk) ? "" : blk))
+    .replace(/<p:tags\b[^>]*?(?:\/>|>[\s\S]*?<\/p:tags>)/g, (blk) => (refRe.test(blk) ? "" : blk));
 }
 
 export function encodeXmlText(text: string): string {

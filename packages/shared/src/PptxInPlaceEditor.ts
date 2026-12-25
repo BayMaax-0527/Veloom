@@ -1,12 +1,17 @@
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename, extname, posix } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
 import type { PptxEditOp } from "./OfficeEditTypes.js";
 import {
   appendXmlRelationship,
+  buildNotesParagraphsXml,
+  classifySlideRelOwnership,
   decodeXmlEntities,
   encodeXmlText,
+  extractSlideNotesBodyText,
+  normalizeOfficePartPath,
   replaceRunText,
+  stripSlideElementsReferencingRIds,
   type OfficeWrite,
   writeBufferAtomically,
 } from "./OfficeXmlHelpers.js";
@@ -34,18 +39,6 @@ function readXmlAttr(tagText: string, attrName: string): string | null {
   const escaped = attrName.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
   const m = new RegExp(`(?:^|\\s)${escaped}=(?:"([^"]*)"|'([^']*)')`, "i").exec(tagText);
   return m ? decodeXmlEntities(m[1] ?? m[2] ?? "") : null;
-}
-
-function normalizePptRelTarget(rawTarget: string, baseDir = "ppt"): string {
-  const trimmed = rawTarget.trim().replace(/\\/g, "/");
-  if (!trimmed) return "";
-  if (trimmed.startsWith("/")) return trimmed.replace(/^\/+/, "");
-  const stripped = trimmed.replace(/^\.\//, "");
-  if (stripped.startsWith("ppt/")) return stripped;
-  if (stripped.startsWith("../")) {
-    return "ppt/" + stripped.replace(/^(?:\.\.\/)+/, "");
-  }
-  return baseDir.replace(/\/+$/, "") + "/" + stripped;
 }
 
 export function replaceTextInDrawingXml(
@@ -333,7 +326,7 @@ export async function editPptxBuffer(
       const sldId = Number(readXmlAttr(sm[1]!, "id") || 256);
       const target = rId ? relMap.get(rId) : undefined;
       if (rId && target) {
-        list.push({ rId, sldId, slidePath: normalizePptRelTarget(target, "ppt") });
+        list.push({ rId, sldId, slidePath: normalizeOfficePartPath(target, "ppt") });
       }
     }
     return list;
@@ -387,7 +380,7 @@ export async function editPptxBuffer(
         encodeXmlText(defaultLayoutTarget) +
         '"/></Relationships>';
     const existingNote = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(slideRels);
-    let notePath = existingNote?.[1] ? normalizePptRelTarget(existingNote[1], "ppt/slides") : "";
+    let notePath = existingNote?.[1] ? normalizeOfficePartPath(existingNote[1], "ppt/slides") : "";
     if (!notePath) {
       let maxNote = 0;
       for (const k of Object.keys(zip.files)) {
@@ -425,10 +418,69 @@ export async function editPptxBuffer(
     }
     writeZipXml(
       notePath,
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN"/><a:t>' +
-        encodeXmlText(notesText) +
-        "</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>' +
+        buildNotesParagraphsXml(notesText) +
+        "</p:txBody></p:sp></p:spTree></p:cSld></p:notes>"
     );
+  };
+
+  const cloneSingleOwnerPart = async (partPath: string, depth = 0): Promise<string | null> => {
+    if (depth > 3) return null;
+    const srcEntry = zip.file(partPath);
+    if (!srcEntry || srcEntry.dir) return null;
+    const dir = posix.dirname(partPath);
+    const base = posix.basename(partPath);
+    const numMatch = /^(.+?)(\d+)(\.[^.]+)$/.exec(base);
+    const stem = numMatch ? numMatch[1]! : base.slice(0, base.length - posix.extname(base).length);
+    const ext = numMatch ? numMatch[3]! : posix.extname(base);
+    let maxNum = 0;
+    const nameRe = new RegExp(
+      `^${stem.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")}(\\d+)${ext.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&")}$`,
+      "i"
+    );
+    for (const k of Object.keys(zip.files)) {
+      if (posix.dirname(k) !== dir) continue;
+      const m = nameRe.exec(posix.basename(k));
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    }
+    const nextPath = `${dir}/${stem}${maxNum + 1}${ext}`;
+    if (xmlCache.has(partPath)) writeZipXml(nextPath, xmlCache.get(partPath)!);
+    else zip.file(nextPath, await srcEntry.async("nodebuffer"));
+    const origPartEsc = `/${partPath}`.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
+    const overrideMatch = new RegExp(
+      `<Override\\b[^>]*PartName="${origPartEsc}"[^>]*ContentType="([^"]+)"|<Override\\b[^>]*ContentType="([^"]+)"[^>]*PartName="${origPartEsc}"`,
+      "i"
+    ).exec(contentTypesXml!);
+    const ct = overrideMatch?.[1] ?? overrideMatch?.[2];
+    if (ct && !contentTypesXml!.includes(`PartName="/${nextPath}"`)) {
+      contentTypesXml = contentTypesXml!.replace(
+        /<\/Types>/,
+        () => `<Override PartName="/${nextPath}" ContentType="${ct}"/></Types>`
+      );
+    }
+    const childRels = await readZipXml(`${dir}/_rels/${base}.rels`);
+    if (childRels) {
+      let nextChildRels = childRels;
+      for (const rm of childRels.matchAll(/<Relationship\b[^>]*?(?:\/>|>\s*<\/Relationship>)/g)) {
+        const tag = rm[0];
+        if (readXmlAttr(tag, "TargetMode")?.toLowerCase() === "external") continue;
+        const target = readXmlAttr(tag, "Target");
+        const { kind, shortName } = classifySlideRelOwnership(readXmlAttr(tag, "Type") ?? "");
+        if (!target || (kind !== "cloneable" && shortName !== "package" && shortName !== "oleobject"))
+          continue;
+        const clonedChild = await cloneSingleOwnerPart(normalizeOfficePartPath(target, dir), depth + 1);
+        if (clonedChild) {
+          const relTarget = posix.relative(dir, clonedChild);
+          const replaced = tag.replace(
+            /\bTarget=(?:"[^"]*"|'[^']*')/,
+            () => `Target="${encodeXmlText(relTarget)}"`
+          );
+          nextChildRels = nextChildRels.replace(tag, () => replaced);
+        }
+      }
+      writeZipXml(`${dir}/_rels/${posix.basename(nextPath)}.rels`, nextChildRels);
+    }
+    return nextPath;
   };
 
   for (const rawOp of ops) {
@@ -470,7 +522,7 @@ export async function editPptxBuffer(
           const rels = await readZipXml("ppt/slides/_rels/" + slideName + ".rels");
           const noteMatch = rels ? /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(rels) : null;
           if (noteMatch?.[1]) {
-            const notePath = normalizePptRelTarget(noteMatch[1], "ppt/slides");
+            const notePath = normalizeOfficePartPath(noteMatch[1], "ppt/slides");
             const noteXml = await readZipXml(notePath);
             if (noteXml) {
               const nRes = replaceTextInDrawingXml(noteXml, find, replace, replaceAll);
@@ -601,7 +653,7 @@ export async function editPptxBuffer(
         if (removedSlideRels) {
           const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(removedSlideRels);
           if (noteMatch?.[1]) {
-            const notePath = normalizePptRelTarget(noteMatch[1], "ppt/slides");
+            const notePath = normalizeOfficePartPath(noteMatch[1], "ppt/slides");
             let noteStillUsed = false;
             for (const sl of orderedSlides) {
               const otherRels = await readZipXml("ppt/slides/_rels/" + basename(sl.slidePath) + ".rels");
@@ -763,24 +815,57 @@ export async function editPptxBuffer(
       const maxSldId = orderedSlides.reduce((mx, s) => Math.max(mx, s.sldId), 255);
       const newSldId = maxSldId + 1;
 
-      writeZipXml(newSlidePath, srcXml);
+      let dupSlideXml = srcXml;
       const srcRelsPath = "ppt/slides/_rels/" + basename(source.slidePath) + ".rels";
       const srcRels = await readZipXml(srcRelsPath);
       let clonedNotesText: string | null = null;
       if (srcRels) {
         const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(srcRels);
         if (noteMatch?.[1]) {
-          const noteXml = await readZipXml(normalizePptRelTarget(noteMatch[1], "ppt/slides"));
-          if (noteXml) {
-            clonedNotesText = Array.from(noteXml.matchAll(/<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>/g))
-              .map((m) => decodeXmlEntities(m[1]!))
-              .join("");
+          const noteXml = await readZipXml(normalizeOfficePartPath(noteMatch[1], "ppt/slides"));
+          if (noteXml) clonedNotesText = extractSlideNotesBodyText(noteXml);
+        }
+        let cleanedRels = srcRels;
+        const strippedRIds = new Set<string>();
+        const skippedRelNames = new Set<string>();
+        for (const rm of srcRels.matchAll(/<Relationship\b[^>]*?(?:\/>|>\s*<\/Relationship>)/g)) {
+          const tag = rm[0];
+          const rId = readXmlAttr(tag, "Id");
+          const target = readXmlAttr(tag, "Target");
+          const { kind, shortName } = classifySlideRelOwnership(readXmlAttr(tag, "Type") ?? "");
+          if (kind === "notes") {
+            cleanedRels = cleanedRels.replace(tag, "");
+            continue;
+          }
+          if (readXmlAttr(tag, "TargetMode")?.toLowerCase() === "external" || !target) continue;
+          if (kind === "cloneable") {
+            const clonedPart = await cloneSingleOwnerPart(normalizeOfficePartPath(target, "ppt/slides"));
+            if (clonedPart) {
+              const relTarget = posix.relative("ppt/slides", clonedPart);
+              const replaced = tag.replace(
+                /\bTarget=(?:"[^"]*"|'[^']*')/,
+                () => `Target="${encodeXmlText(relTarget)}"`
+              );
+              cleanedRels = cleanedRels.replace(tag, () => replaced);
+              continue;
+            }
+            cleanedRels = cleanedRels.replace(tag, "");
+            if (rId) strippedRIds.add(rId);
+            skippedRelNames.add(shortName);
+            continue;
+          }
+          if (kind === "uncloneable") {
+            cleanedRels = cleanedRels.replace(tag, "");
+            if (rId) strippedRIds.add(rId);
+            skippedRelNames.add(shortName);
           }
         }
-        const cleanedRels = srcRels.replace(
-          /<Relationship\b[^>]*Type="[^"]*\/notesSlide"[^>]*?(?:\/>|>\s*<\/Relationship>)/g,
-          ""
-        );
+        if (strippedRIds.size > 0) {
+          dupSlideXml = stripSlideElementsReferencingRIds(dupSlideXml, strippedRIds);
+          warnings.push(
+            `复制第 ${slideNo} 页时已跳过不支持直接复制的单归属部件（${[...skippedRelNames].join("、")}），避免共享 OPC 关系损坏文件`
+          );
+        }
         writeZipXml("ppt/slides/_rels/slide" + nextFileNum + ".xml.rels", cleanedRels);
       } else {
         const defaultLayoutTarget = await resolveDefaultSlideLayoutRelTarget();
@@ -791,6 +876,7 @@ export async function editPptxBuffer(
             '"/></Relationships>'
         );
       }
+      writeZipXml(newSlidePath, dupSlideXml);
       if (clonedNotesText && clonedNotesText.trim()) {
         await ensureSlideNotes(newSlidePath, clonedNotesText);
       }

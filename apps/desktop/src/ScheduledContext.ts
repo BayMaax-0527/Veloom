@@ -9,6 +9,7 @@ import { isDirectCanonicalMatchAsync, pathsEqual } from "@veloom/shared/WinFsHel
 import { redactSensitiveText } from "./BackupConfig.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
+import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 function isMissingFileError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -50,7 +51,45 @@ export async function approvedExternalPath(path: string): Promise<{ path: string
   return { path: resolved, isDirectory: info.isDirectory() };
 }
 
-export async function readExternalReference(approvedPaths: string[], requestedPath: string): Promise<string> {
+export interface ReadExternalReferenceOptions {
+  protectedFilePatterns?: string[];
+  dataDir?: string | null;
+}
+
+function assertExternalReferenceSafe(
+  targetPath: string,
+  options?: ReadExternalReferenceOptions,
+  relativeInsideDir?: string
+): void {
+  const prot = isProtectedSensitiveFile(targetPath, options?.protectedFilePatterns);
+  if (prot.protected) {
+    throw new Error(`拒绝读取受保护敏感文件（命中保护规则「${prot.matchedRule}」）`);
+  }
+  if (relativeInsideDir) {
+    const relProt = isProtectedSensitiveFile(relativeInsideDir, options?.protectedFilePatterns);
+    if (relProt.protected) {
+      throw new Error(`拒绝读取受保护敏感文件（命中保护规则「${relProt.matchedRule}」）`);
+    }
+  }
+  const hostBlocked = isBlockedSensitiveHostPath({
+    realTargetPath: targetPath,
+    dataDir: options?.dataDir,
+    protectedFilePatterns: options?.protectedFilePatterns,
+  });
+  if (hostBlocked.blocked) {
+    throw new Error(`拒绝读取受保护路径（${hostBlocked.reason}）`);
+  }
+}
+
+export async function readExternalReference(
+  approvedPaths: string[],
+  requestedPath: string,
+  options?: ReadExternalReferenceOptions
+): Promise<string> {
+  const rawProt = isProtectedSensitiveFile(requestedPath, options?.protectedFilePatterns);
+  if (rawProt.protected) {
+    throw new Error(`拒绝读取受保护敏感文件（命中保护规则「${rawProt.matchedRule}」）`);
+  }
   if (!isAbsolute(requestedPath)) throw new Error("请使用已授权参考资料的绝对路径");
   const requestedResolved = resolve(requestedPath);
   const requestedReal = await realpath(requestedResolved).catch(() => null);
@@ -60,11 +99,16 @@ export async function readExternalReference(approvedPaths: string[], requestedPa
   for (const selected of approvedPaths) {
     const entry = await approvedExternalPath(selected).catch(() => null);
     if (!entry) continue;
-    if (!entry.isDirectory && pathsEqual(entry.path, requestedReal))
+    if (!entry.isDirectory && pathsEqual(entry.path, requestedReal)) {
+      assertExternalReferenceSafe(entry.path, options);
       return (await readEditableText(entry.path)).content;
+    }
     if (entry.isDirectory) {
       const candidate = await resolveProjectPath(entry.path, requestedReal).catch(() => null);
-      if (candidate && !pathsEqual(candidate, entry.path)) return (await readEditableText(candidate)).content;
+      if (candidate && !pathsEqual(candidate, entry.path)) {
+        assertExternalReferenceSafe(candidate, options, relative(entry.path, candidate));
+        return (await readEditableText(candidate)).content;
+      }
     }
   }
   throw new Error("路径超出该定时任务授权的外部参考范围");
