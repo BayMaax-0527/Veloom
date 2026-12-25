@@ -216,7 +216,10 @@ export function MarkdownEditorHeader({
           },
         ]
       : []),
-    ...(hasLinkedAudio && (!dictation || dictation.phase === "idle") && onToggleAudioCard
+    ...(mode === "preview" &&
+    hasLinkedAudio &&
+    (!dictation || dictation.phase === "idle") &&
+    onToggleAudioCard
       ? [
           {
             id: "doc-audio-card",

@@ -536,9 +536,11 @@ function MarkdownEditorDocument({
 
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
+  const editorRootRef = useRef<HTMLDivElement | null>(null);
   const [audioPlayerState, setAudioPlayerState] = useState<MarkdownDocAudioPlayerState>({
     playing: false,
     viewMode: "closed",
+    currentTime: 0,
   });
   const { dictation, linkedAudioPaths, handleToggleDictation, handleTimestampClick, handleBodyBlurCapture } =
     useMarkdownEditorDictation({
@@ -551,9 +553,11 @@ function MarkdownEditorDocument({
       projectRoot,
       currentDraftRef: currentDraft,
       textareaRef,
+      previewRef,
       bodyHostRef,
       richRef,
       audioBarRef,
+      audioPlayerState,
       setLocalDraft,
       flashToast,
     });
@@ -564,6 +568,7 @@ function MarkdownEditorDocument({
 
   return (
     <div
+      ref={editorRootRef}
       className={`mde-root ${compact ? "compact" : ""}`}
       onKeyDownCapture={(event) => {
         if (
@@ -640,7 +645,7 @@ function MarkdownEditorDocument({
         dictation={dictation}
         onToggleDictation={handleToggleDictation}
         hasLinkedAudio={linkedAudioPaths.length > 0}
-        audioCardActive={audioPlayerState.viewMode !== "closed" || audioPlayerState.playing}
+        audioCardActive={audioPlayerState.viewMode === "card"}
         onToggleAudioCard={() => audioBarRef.current?.toggleFullCard()}
         onTriggerAskHere={
           onAskHere
@@ -671,6 +676,7 @@ function MarkdownEditorDocument({
         linkedAudioPaths={linkedAudioPaths}
         documentFilePath={documentFilePath}
         projectRoot={projectRoot}
+        editorRootRef={editorRootRef}
         isDictating={dictation.phase !== "idle"}
         activeAudioRelPath={dictation.activeAudioRelPath}
         onPlayerStateChange={setAudioPlayerState}

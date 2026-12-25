@@ -125,8 +125,11 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it("renders nothing in preview by default, pops compact wave pill on timestamp seek, and opens custom card from top button", () => {
+  it("enforces Option A audio playback: closing card stops playback completely, preview timestamps play in card, edit timestamps pop nearby mini bar without auto-play", () => {
     const ref = createRef<MarkdownDocAudioBarHandle>();
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
     const { container } = render(
       <MarkdownDocAudioOverlay
         ref={ref}
@@ -140,20 +143,53 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
     expect(container.querySelector(".vl-doc-audio-mini")).toBeNull();
     expect(container.querySelector(".vl-doc-audio-card")).toBeNull();
 
-    // Timestamp click opens compact wave capsule (no native range input)
-    act(() => {
-      ref.current?.seekTo(75);
-    });
-    expect(container.querySelector(".vl-speech-capsule.vl-doc-audio-mini")).toBeTruthy();
-    expect(container.querySelector('input[type="range"]')).toBeNull();
-
-    // Full card opens with sleek custom progress track
+    // 1. Preview mode: clicking top Headphones button opens full card & starts playing
     act(() => {
       ref.current?.toggleFullCard();
     });
     expect(container.querySelector(".vl-doc-audio-card")).toBeTruthy();
     expect(container.querySelector(".vl-doc-audio-progress-track")).toBeTruthy();
     expect(container.querySelector('input[type="range"]')).toBeNull();
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Closing via toggleFullCard() stops audio & closes completely (NO leftover mini bar!)
+    act(() => {
+      ref.current?.toggleFullCard();
+    });
+    expect(container.querySelector(".vl-doc-audio-card")).toBeNull();
+    expect(container.querySelector(".vl-doc-audio-mini")).toBeNull();
+    expect(pauseSpy).toHaveBeenCalled();
+
+    // 3. Preview mode: clicking timestamp plays inside full card & X button stops+closes completely
+    act(() => {
+      ref.current?.playInCardAt(42);
+    });
+    expect(container.querySelector(".vl-doc-audio-card")).toBeTruthy();
+    expect(playSpy).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: /关闭|Close/i }));
+    expect(container.querySelector(".vl-doc-audio-card")).toBeNull();
+    expect(container.querySelector(".vl-doc-audio-mini")).toBeNull();
+
+    // 4. Edit mode: clicking timestamp pops compact mini bar at 01:15 WITHOUT auto-playing
+    const playCountBeforeEdit = playSpy.mock.calls.length;
+    act(() => {
+      ref.current?.openMiniAt(75);
+    });
+    const mini = container.querySelector(".vl-speech-capsule.vl-doc-audio-mini");
+    expect(mini).toBeTruthy();
+    expect(mini?.textContent).toContain("01:15");
+    expect(playSpy.mock.calls.length).toBe(playCountBeforeEdit);
+
+    // User manually clicks Play on the mini bar -> starts playback
+    fireEvent.click(screen.getByRole("button", { name: /播放录音|Play/i }));
+    expect(playSpy.mock.calls.length).toBe(playCountBeforeEdit + 1);
+
+    // User clicks Stop -> stops & closes
+    fireEvent.click(screen.getByRole("button", { name: /停止播放|Stop/i }));
+    expect(container.querySelector(".vl-doc-audio-mini")).toBeNull();
+
+    playSpy.mockRestore();
+    pauseSpy.mockRestore();
   });
 });
 

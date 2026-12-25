@@ -509,13 +509,17 @@
   position: absolute;
   top: 52px;
   right: 16px;
-  z-index: var(--vl-z-above);
+  z-index: var(--vl-z-raised);
   width: auto;
-  min-width: 196px;
-  max-width: 260px;
+  min-width: 176px;
+  max-width: 224px;
   margin: 0;
   padding: 0 6px 0 12px;
   gap: 8px;
+}
+
+.vl-doc-audio-mini.is-anchored {
+  right: auto;
 }
 
 .vl-doc-mini-wave {
@@ -562,19 +566,12 @@
 }
 
 .vl-doc-mini-time {
-  border: 0;
   padding: 2px 4px;
-  border-radius: var(--vl-radius-xs);
-  background: transparent;
   color: var(--vl-ink);
   font-family: var(--mono);
   font-size: var(--vl-text-2xs);
-  cursor: pointer;
   white-space: nowrap;
-}
-
-.vl-doc-mini-time:hover {
-  background: var(--vl-hover);
+  user-select: none;
 }
 
 .vl-doc-audio-card {
@@ -763,6 +760,16 @@
 
 .md-doc-ts-btn:hover {
   background: var(--vl-hover);
+}
+
+.vl-doc-ts-row-active {
+  border-radius: var(--vl-radius-xs);
+  background: var(--vl-selected);
+  box-shadow:
+    -6px 0 0 0 var(--vl-selected),
+    6px 0 0 0 var(--vl-selected),
+    -8px 0 0 0 var(--vl-accent);
+  transition: background-color 160ms ease;
 }
 
 /* Schedules Loom Link & Run Footer */

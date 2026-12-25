@@ -4,7 +4,6 @@ import {
   Check,
   FolderOpen,
   Loader2,
-  Maximize2,
   Pause,
   Play,
   RotateCcw,
@@ -20,8 +19,19 @@ import { Select } from "../../primitives/Select.js";
 import { SPEECH_WAVE_BAR_COUNT } from "../UseSpeechRecorder.js";
 import type { DocDictationController } from "./UseDocDictation.js";
 
+export interface AudioAnchorRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 export interface MarkdownDocAudioBarHandle {
-  seekTo: (seconds: number) => void;
+  /** Preview mode: jump to timestamp inside the full operation card and start playing. */
+  playInCardAt: (seconds: number) => void;
+  /** Edit mode: open nearby mini capsule at timestamp WITHOUT auto-playing. */
+  openMiniAt: (seconds: number, anchorRect?: AudioAnchorRect | null) => void;
+  /** Preview mode top toolbar button: open & play from 0:00, or stop & close when already open. */
   toggleFullCard: () => void;
   closePlayer: () => void;
 }
@@ -29,6 +39,7 @@ export interface MarkdownDocAudioBarHandle {
 export interface MarkdownDocAudioPlayerState {
   playing: boolean;
   viewMode: "closed" | "mini" | "card";
+  currentTime: number;
 }
 
 interface MarkdownDocDictationCapsuleProps {
@@ -146,6 +157,7 @@ interface MarkdownDocAudioOverlayProps {
   linkedAudioPaths: string[];
   documentFilePath?: string;
   projectRoot?: string;
+  editorRootRef?: React.RefObject<HTMLDivElement | null>;
   isDictating: boolean;
   activeAudioRelPath?: string | null;
   onSendToAi?: () => void;
@@ -166,6 +178,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       linkedAudioPaths,
       documentFilePath,
       projectRoot,
+      editorRootRef,
       isDictating,
       activeAudioRelPath,
       onSendToAi,
@@ -177,8 +190,10 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const cardRef = useRef<HTMLDivElement | null>(null);
     const progressTrackRef = useRef<HTMLDivElement | null>(null);
+    const pendingSeekRef = useRef<number | null>(null);
     const [selectedRel, setSelectedRel] = useState<string>(linkedAudioPaths[0] ?? "");
     const [viewMode, setViewMode] = useState<"closed" | "mini" | "card">("closed");
+    const [miniPos, setMiniPos] = useState<{ top: number; left: number } | null>(null);
     const [playing, setPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -218,15 +233,36 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     }, [mediaSrc, isDictating]);
 
     useEffect(() => {
-      onPlayerStateChange?.({ playing, viewMode });
-    }, [playing, viewMode, onPlayerStateChange]);
+      onPlayerStateChange?.({ playing, viewMode, currentTime });
+    }, [playing, viewMode, currentTime, onPlayerStateChange]);
 
     useEffect(() => {
       const el = audioRef.current;
       if (el) el.playbackRate = PLAYBACK_RATES[rateIdx] ?? 1;
     }, [rateIdx, mediaSrc, reloadSeq]);
 
+    const applySeek = (seconds: number) => {
+      const target = Math.max(0, seconds);
+      pendingSeekRef.current = target;
+      setCurrentTime(target);
+      const el = audioRef.current;
+      if (el && el.readyState >= 1) {
+        el.currentTime = target;
+        pendingSeekRef.current = null;
+      }
+    };
+
+    const flushPendingSeek = (el: HTMLAudioElement) => {
+      if (pendingSeekRef.current === null) return;
+      const target = pendingSeekRef.current;
+      const maxD = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : target;
+      el.currentTime = Math.max(0, Math.min(maxD, target));
+      setCurrentTime(el.currentTime);
+      pendingSeekRef.current = null;
+    };
+
     const stopAndClose = () => {
+      pendingSeekRef.current = null;
       const el = audioRef.current;
       if (el) {
         el.pause();
@@ -234,6 +270,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       }
       setPlaying(false);
       setCurrentTime(0);
+      setMiniPos(null);
       setViewMode("closed");
     };
 
@@ -241,6 +278,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       const el = audioRef.current;
       if (!el) return;
       if (el.paused) {
+        flushPendingSeek(el);
         void el.play().catch(() => {});
       } else {
         el.pause();
@@ -285,31 +323,56 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       window.addEventListener("pointerup", onUp);
     };
 
+    const computeAnchoredMiniPos = (anchorRect?: AudioAnchorRect | null) => {
+      if (!anchorRect) return null;
+      const host = editorRootRef?.current;
+      if (!host) return null;
+      const hostRect = host.getBoundingClientRect();
+      if (hostRect.width <= 0 || hostRect.height <= 0) return null;
+      const capsuleW = 204;
+      const capsuleH = 38;
+      const gap = 8;
+      const aboveTop = anchorRect.top - hostRect.top - capsuleH - gap;
+      const belowTop = anchorRect.bottom - hostRect.top + gap;
+      const rawTop = aboveTop >= 52 ? aboveTop : belowTop;
+      const top = Math.max(52, Math.min(Math.max(52, hostRect.height - capsuleH - 12), Math.round(rawTop)));
+      const rawLeft = anchorRect.left - hostRect.left;
+      const left = Math.max(12, Math.min(Math.max(12, hostRect.width - capsuleW - 12), Math.round(rawLeft)));
+      return { top, left };
+    };
+
     useImperativeHandle(
       ref,
       () => ({
-        seekTo(seconds: number) {
+        playInCardAt(seconds: number) {
           const el = audioRef.current;
           if (!el || isDictating) return;
-          el.currentTime = Math.max(0, seconds);
-          setCurrentTime(Math.max(0, seconds));
-          setViewMode("mini");
+          setMiniPos(null);
+          setViewMode("card");
+          applySeek(seconds);
           void el.play().catch(() => {});
+        },
+        openMiniAt(seconds: number, anchorRect?: AudioAnchorRect | null) {
+          const el = audioRef.current;
+          if (!el || isDictating) return;
+          // Edit mode: jump to timestamp nearby WITHOUT auto-playing
+          el.pause();
+          setPlaying(false);
+          applySeek(seconds);
+          setMiniPos(computeAnchoredMiniPos(anchorRect));
+          setViewMode("mini");
         },
         toggleFullCard() {
           if (isDictating) return;
           if (viewMode === "card") {
-            setViewMode(playing ? "mini" : "closed");
+            stopAndClose();
             return;
           }
+          setMiniPos(null);
           setViewMode("card");
           const el = audioRef.current;
-          if (el && el.paused) {
-            // Opening from top bar starts cleanly from the beginning when idle
-            if (viewMode === "closed") {
-              el.currentTime = 0;
-              setCurrentTime(0);
-            }
+          if (el) {
+            applySeek(0);
             void el.play().catch(() => {});
           }
         },
@@ -317,7 +380,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
           stopAndClose();
         },
       }),
-      [isDictating, viewMode, playing]
+      [isDictating, viewMode]
     );
 
     if (isDictating || linkedAudioPaths.length === 0 || !mediaSrc) return null;
@@ -343,6 +406,10 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
           onLoadedMetadata={(e) => {
             const d = e.currentTarget.duration;
             setDuration(Number.isFinite(d) && d > 0 ? d : 0);
+            flushPendingSeek(e.currentTarget);
+          }}
+          onCanPlay={(e) => {
+            flushPendingSeek(e.currentTarget);
           }}
           onDurationChange={(e) => {
             const d = e.currentTarget.duration;
@@ -353,7 +420,8 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
 
         {viewMode === "mini" && (
           <div
-            className={`vl-speech-capsule vl-doc-audio-mini${playing ? " is-playing" : ""}`}
+            className={`vl-speech-capsule vl-doc-audio-mini${playing ? " is-playing" : ""}${miniPos ? " is-anchored" : ""}`}
+            style={miniPos ? { top: miniPos.top, left: miniPos.left } : undefined}
             role="region"
             aria-label={t("mr.dictation.audioCardAria")}
           >
@@ -371,14 +439,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
                 />
               ))}
             </div>
-            <button
-              type="button"
-              className="vl-doc-mini-time"
-              title={t("mr.dictation.expandPlayer")}
-              onClick={() => setViewMode("card")}
-            >
-              {formatDocTimestamp(currentTime)}
-            </button>
+            <span className="vl-doc-mini-time">{formatDocTimestamp(currentTime)}</span>
             <div className="vl-speech-capsule-actions">
               <button
                 type="button"
@@ -397,15 +458,6 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
                 onClick={stopAndClose}
               >
                 <Square size={10} />
-              </button>
-              <button
-                type="button"
-                className="vl-speech-capsule-btn vl-doc-capsule-expand"
-                title={t("mr.dictation.expandPlayer")}
-                aria-label={t("mr.dictation.expandPlayer")}
-                onClick={() => setViewMode("card")}
-              >
-                <Maximize2 size={10} />
               </button>
             </div>
           </div>
@@ -448,7 +500,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
                 className="icon-btn-sm"
                 title={t("common.close")}
                 aria-label={t("common.close")}
-                onClick={() => setViewMode(playing ? "mini" : "closed")}
+                onClick={stopAndClose}
               >
                 <X size={13} />
               </button>
