@@ -136,7 +136,7 @@ export function App() {
       } else if (workId) {
         agent.focusWork(workId);
       }
-      setShowRightPane(true);
+      app.setRightPaneOpenForScope("loomi", true);
     } else if (payload.tab === "loom" && payload.runCycle) {
       void loom.handleRunLoom2FastCycle();
     } else if (payload.tab === "schedules" && payload.scheduleTaskId) {
@@ -209,6 +209,7 @@ export function App() {
               onOpenSettings={() => app.openSettings(app.settingsSection)}
               setSessions={setSessions}
               setActiveSessionId={setActiveSessionId}
+              onClearSessionRightPane={app.clearSessionRightPane}
               setOrganization={setOrganization}
               refreshSessions={actions.refreshSessions}
             />
@@ -305,7 +306,7 @@ export function App() {
                     agent.setFilter("all");
                     if (id && id !== "SUMMARY.md") {
                       agent.focusWork(id);
-                      setShowRightPane(true);
+                      app.setRightPaneOpenForScope("loomi", true);
                     } else {
                       agent.focus(undefined);
                     }

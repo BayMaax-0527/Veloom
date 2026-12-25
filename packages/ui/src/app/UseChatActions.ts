@@ -122,6 +122,12 @@ export interface UseChatActionsParams {
   setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRightPaneOpenForScope?: (
+    scopeKey: import("./UseRightPaneState.js").RightPaneScopeKey | null,
+    next: React.SetStateAction<boolean>
+  ) => void;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
+  promoteDraftRightPane?: (projectId: string | null, sessionId: string) => void;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setNavTab: (tab: AppNavTab, projectId?: string | null) => Promise<boolean>;
   saveBeforeProjectChange: (removingId?: string) => Promise<boolean>;
@@ -598,6 +604,9 @@ export function useChatActions(params: UseChatActionsParams) {
         }
         if (!brief && !activeSessionId && currentProviderId.startsWith("api:"))
           params.taskMenu?.bindDraft(finalSession.id, projectId);
+        if (!brief && !activeSessionId) {
+          params.promoteDraftRightPane?.(projectId, finalSession.id);
+        }
         setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
         setActiveSessionId(finalSession.id);
         activeSessionRef.current = finalSession.id;
@@ -712,6 +721,7 @@ export function useChatActions(params: UseChatActionsParams) {
         activeSessionRef,
         setSessions,
         setActiveSessionId,
+        promoteDraftRightPane: params.promoteDraftRightPane,
         setMessages,
         setInlineAiTasksByFile,
         flashSessionToast,

@@ -24,6 +24,7 @@ export interface InlineAiRewriteContext {
   activeSessionRef: React.MutableRefObject<string | null>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  promoteDraftRightPane?: (projectId: string | null, sessionId: string) => void;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
   flashSessionToast: (msg: string) => void;
@@ -74,6 +75,7 @@ export async function runInlineAiRewriteAction(
       if (ctx.displayedProjectId.current !== projectId || ctx.activeSessionRef.current !== null) return null;
       ctx.setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
       saveSessionDraft(projectId, null, "");
+      ctx.promoteDraftRightPane?.(projectId, finalSession.id);
       ctx.setActiveSessionId(finalSession.id);
       ctx.activeSessionRef.current = finalSession.id;
       sessionId = finalSession.id;

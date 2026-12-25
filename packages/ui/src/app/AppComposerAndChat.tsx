@@ -526,7 +526,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
             } else {
               app.agent.focus(undefined);
             }
-            app.setShowRightPane(true);
+            app.setRightPaneOpenForScope("loomi", true);
           });
         }}
         onCreateTodoFromMessage={(content, title, domain) =>

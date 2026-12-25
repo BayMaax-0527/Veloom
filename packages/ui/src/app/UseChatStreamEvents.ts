@@ -32,7 +32,9 @@ export interface UseChatStreamEventsParams {
   reloadExtensions: () => Promise<void>;
   onAppStateRestored?: () => void;
   setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
+  navTabRef?: React.RefObject<AppNavTab>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
   setSystemTheme: React.Dispatch<React.SetStateAction<"light" | "dark">>;
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
@@ -58,7 +60,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     reloadExtensions,
     onAppStateRestored,
     setDrafts,
+    navTabRef,
     setShowRightPane,
+    setChatRightPaneOpen,
     setSystemTheme,
     setProviderConfigs,
     setSessions,
@@ -128,7 +132,10 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "draft_proposed") {
         if (ev.draft.projectRoot !== activeProjectPathRef.current) return;
         setDrafts((prev) => [ev.draft, ...prev.filter((d) => d.draftId !== ev.draft.draftId)]);
-        setShowRightPane(true);
+        if (!navTabRef || navTabRef.current === "chat") {
+          if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+          else setShowRightPane(true);
+        }
         return;
       }
 
@@ -182,7 +189,8 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "browser_open_url") {
         navigateRef.current("chat");
-        setShowRightPane(true);
+        if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+        else setShowRightPane(true);
         enqueueWebUrl(ev.url);
         return;
       }

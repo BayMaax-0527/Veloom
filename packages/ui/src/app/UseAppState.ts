@@ -35,13 +35,13 @@ import { useExtensionsState } from "./UseExtensionsState.js";
 import { useLoomState } from "./UseLoomState.js";
 import { useChatInputBindings, useMatterDrafts } from "./UseMatterDrafts.js";
 import { useOverlayModals, useQuickChatDropHandler } from "./UseOverlayModals.js";
-import { useRightPaneHandlers, useRightPaneState } from "./UseRightPaneState.js";
+import { useRightPaneHandlers, useRightPaneState, useSyncedState } from "./UseRightPaneState.js";
 import { useComposerAccess } from "../components/TaskAccessMenu.js";
 import { useWorkspaceBootstrap } from "./UseWorkspaceBootstrap.js";
 import { loadPersistedWorkspace } from "./WorkspaceSessionStorage.js";
 
 export function useAppState() {
-  const [navTab, selectTab] = useState<AppNavTab>(() => {
+  const [navTab, selectTab, navTabRef] = useSyncedState<AppNavTab>(() => {
     const saved = loadPersistedWorkspace().navTab;
     return saved === "todo" ? "loom" : (saved ?? "chat");
   });
@@ -53,11 +53,11 @@ export function useAppState() {
 
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeProjectId, setActiveProjectId, activeProjectIdRef] = useSyncedState<string | null>(null);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [organization, setOrganization] = useState<ConversationOrganization>(DEFAULT_ORG);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId, activeSessionRef] = useSyncedState<string | null>(null);
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const setSessionToast = useCallback<React.Dispatch<React.SetStateAction<string | null>>>((next) => {
     const resolved = typeof next === "function" ? next(null) : next;
@@ -86,12 +86,17 @@ export function useAppState() {
     readByScope: readQuickScopedDraft,
     writeByScope: writeQuickScopedDraft,
   } = useChatText(activeProjectId, activeSessionId, true);
-  const rightPane = useRightPaneState(activeProjectId);
+  const rightPane = useRightPaneState({
+    navTab,
+    activeProjectId,
+    activeSessionId,
+    navTabRef,
+    activeProjectIdRef,
+    activeSessionRef,
+  });
 
   const pendingJumpSessionIdRef = useRef<string | null>(null);
   const pendingJumpScheduleTaskIdRef = useRef<string | null>(null);
-  const activeSessionRef = useRef<string | null>(null);
-  activeSessionRef.current = activeSessionId;
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
 
@@ -190,7 +195,9 @@ export function useAppState() {
     reloadExtensions: ext.reloadExtensions,
     onAppStateRestored: () => handleAppStateRestoredRef.current(),
     setDrafts,
+    navTabRef,
     setShowRightPane: rightPane.setShowRightPane,
+    setChatRightPaneOpen: rightPane.setChatRightPaneOpen,
     setSystemTheme: prefs.setSystemTheme,
     setProviderConfigs: draft.setProviderConfigs,
     setSessions,
@@ -208,6 +215,7 @@ export function useAppState() {
     activeSessionRef,
     loom2RefreshSignal: loom.loom2RefreshSignal,
     setShowRightPane: rightPane.setShowRightPane,
+    setChatRightPaneOpen: rightPane.setChatRightPaneOpen,
     setRequestedSidechat: rightPane.setRequestedSidechat,
   });
   const nav = useAppNavigation({
@@ -235,6 +243,8 @@ export function useAppState() {
     marketplaceQuery: ext.marketplace.query,
     showRightPane: rightPane.showRightPane,
     setShowRightPane: rightPane.setShowRightPane,
+    setRightPaneOpenForScope: rightPane.setRightPaneOpenForScope,
+    setChatRightPaneOpen: rightPane.setChatRightPaneOpen,
     setRequestedFilePath: rightPane.setRequestedFilePath,
     clearRequestedWebUrls: rightPane.clearRequestedWebUrls,
     input,
@@ -400,6 +410,9 @@ export function useAppState() {
     setShowJumpBottom: scroll.setShowJumpBottom,
     stickToBottomRef: scroll.stickToBottomRef,
     setShowRightPane: rightPane.setShowRightPane,
+    setRightPaneOpenForScope: rightPane.setRightPaneOpenForScope,
+    setChatRightPaneOpen: rightPane.setChatRightPaneOpen,
+    promoteDraftRightPane: rightPane.promoteDraftRightPane,
     setRequestedFilePath: rightPane.setRequestedFilePath,
     setNavTab: nav.setNavTab,
     saveBeforeProjectChange: nav.saveBeforeProjectChange,
@@ -416,7 +429,7 @@ export function useAppState() {
     onControlSlashCommand: agentRuntime.handleControlSlashCommand,
   });
 
-  const { unsentDraftTitle, discardUnsentDraft } = useEmptySessionGuard({
+  const { unsentDraftTitle, discardUnsentDraft: discardUnsentDraftBase } = useEmptySessionGuard({
     activeProjectId,
     activeSessionId,
     navTab,
@@ -430,6 +443,11 @@ export function useAppState() {
     clearDraftAttachments,
     streamingSessionIds: stream.streamingSessionIds,
   });
+
+  const discardUnsentDraft = useCallback(() => {
+    rightPane.clearDraftRightPane(activeProjectId);
+    discardUnsentDraftBase();
+  }, [rightPane.clearDraftRightPane, activeProjectId, discardUnsentDraftBase]);
 
   handleAppStateRestoredRef.current = () => {
     void syncAppStateAfterRestore({
@@ -456,6 +474,7 @@ export function useAppState() {
     setNavTab: nav.setNavTab,
     openSpaceFile: nav.openSpaceFile,
     setShowRightPane: rightPane.setShowRightPane,
+    setChatRightPaneOpen: rightPane.setChatRightPaneOpen,
     setRequestedFilePath: rightPane.setRequestedFilePath,
     setRequestedFileLine: rightPane.setRequestedFileLine,
     setRequestedFileLocation: rightPane.setRequestedFileLocation,

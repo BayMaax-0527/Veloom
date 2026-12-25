@@ -77,6 +77,7 @@ export interface AppUnifiedSidebarProps {
   onOpenSettings: () => void;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
+  onClearSessionRightPane?: (sessionId: string) => void;
   setOrganization: React.Dispatch<React.SetStateAction<ConversationOrganization>>;
   refreshSessions: () => Promise<void>;
 }
@@ -115,6 +116,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     onOpenSettings,
     setSessions,
     setActiveSessionId,
+    onClearSessionRightPane,
     setOrganization,
     refreshSessions,
   } = props;
@@ -196,6 +198,7 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
       onDeleteSession={async (id) => {
         try {
           await window.veloom.sessions.delete(id);
+          onClearSessionRightPane?.(id);
           const fallbackId = sessions.find((s) => s.id !== id)?.id ?? null;
           setSessions((prev) => prev.filter((s) => s.id !== id));
           if (activeSessionId === id) setActiveSessionId(fallbackId);

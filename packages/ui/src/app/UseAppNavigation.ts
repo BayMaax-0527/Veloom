@@ -25,6 +25,7 @@ import {
   type SpaceLocation,
 } from "./AppTypes.js";
 import { movedPath, movedRelative, useProjectPathChange } from "./ProjectPathChanges.js";
+import type { RightPaneScopeKey } from "./UseRightPaneState.js";
 import { loadPersistedLayout, savePersistedLayout } from "./WorkspaceSessionStorage.js";
 
 export interface UseAppNavigationParams {
@@ -57,6 +58,11 @@ export interface UseAppNavigationParams {
   marketplaceQuery: string;
   showRightPane: boolean;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRightPaneOpenForScope?: (
+    scopeKey: RightPaneScopeKey | null,
+    next: React.SetStateAction<boolean>
+  ) => void;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   clearRequestedWebUrls: () => void;
   input: string;
@@ -104,6 +110,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     marketplaceQuery,
     showRightPane,
     setShowRightPane,
+    setRightPaneOpenForScope,
+    setChatRightPaneOpen,
     setRequestedFilePath,
     clearRequestedWebUrls,
     input,
@@ -153,6 +161,10 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     () => loadPersistedLayout().rightPreference
   );
   const [rightFullscreen, setRightFullscreen] = useState(false);
+
+  useEffect(() => {
+    setRightFullscreen(false);
+  }, [navTab, activeProjectId, activeSessionId]);
 
   useEffect(() => {
     savePersistedLayout({ sidebarCollapsed, sidebarWidth, rightPreference });
@@ -364,7 +376,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       tab = "loom";
       params.agent.setFilter("owner_todo");
       params.agent.focus();
-      setShowRightPane(true);
+      if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+      else setShowRightPane(true);
     }
     if (tab === displayedTab.current) return true;
     recordVisit();
@@ -608,7 +621,8 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       }, previous)
     );
     if (filePath) {
-      setShowRightPane(true);
+      if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+      else setShowRightPane(true);
       setRequestedFilePath(filePath);
     }
     return true;

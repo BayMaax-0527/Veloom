@@ -18,6 +18,7 @@ export interface UseAppAgentRuntimeParams {
   activeSessionRef: React.RefObject<string | null>;
   loom2RefreshSignal: number;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
   setRequestedSidechat: React.Dispatch<React.SetStateAction<SidechatTabRequest | null>>;
 }
 
@@ -28,6 +29,7 @@ export function useAppAgentRuntime({
   activeSessionRef,
   loom2RefreshSignal,
   setShowRightPane,
+  setChatRightPaneOpen,
   setRequestedSidechat,
 }: UseAppAgentRuntimeParams) {
   const agent = useProactiveAgent(
@@ -64,7 +66,8 @@ export function useAppAgentRuntime({
           (item) => item.parentSessionId === sid && item.messages.length === 0 && !item.running
         );
         if (reusable) {
-          setShowRightPane(true);
+          if (setChatRightPaneOpen) setChatRightPaneOpen(true, sid);
+          else setShowRightPane(true);
           setRequestedSidechat({
             sidechatId: reusable.id,
             sessionId: sid,
@@ -88,7 +91,8 @@ export function useAppAgentRuntime({
         });
         return;
       }
-      setShowRightPane(true);
+      if (setChatRightPaneOpen) setChatRightPaneOpen(true, sid);
+      else setShowRightPane(true);
       setRequestedSidechat({
         sidechatId: res.thread.id,
         sessionId: sid,
@@ -104,7 +108,7 @@ export function useAppAgentRuntime({
         });
       }
     },
-    [activeSessionRef, agentPowerTools, setShowRightPane, setRequestedSidechat]
+    [activeSessionRef, agentPowerTools, setChatRightPaneOpen, setShowRightPane, setRequestedSidechat]
   );
   const handleControlSlashCommand = useCallback(
     async (rawText: string): Promise<boolean> => {

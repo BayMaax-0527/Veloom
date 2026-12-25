@@ -196,10 +196,11 @@ export function RightWorkbenchPane({
   }, []);
 
   const loomiMode = Boolean(loomiAgent);
-  const wasLoomiModeRef = useRef(false);
+  const loomiVisible = loomiMode && visible;
+  const wasLoomiVisibleRef = useRef(false);
   useEffect(() => {
-    const enteredLoomi = loomiMode && !wasLoomiModeRef.current;
-    wasLoomiModeRef.current = loomiMode;
+    const enteredLoomi = loomiVisible && !wasLoomiVisibleRef.current;
+    wasLoomiVisibleRef.current = loomiVisible;
     if (!enteredLoomi) return;
     if (requestedFilePath || requestedWebUrl || requestedArtifact) return;
     const existingGuide = tabsRef.current.find((t) => t.kind === "guide");
@@ -210,7 +211,7 @@ export function RightWorkbenchPane({
       setTabs((prev) => [g, ...prev]);
       setActiveTabId(g.id);
     }
-  }, [loomiMode, requestedFilePath, requestedWebUrl, requestedArtifact]);
+  }, [loomiVisible, requestedFilePath, requestedWebUrl, requestedArtifact]);
 
   // Expanding an empty rightbar installs the default Start Page (Guide) automatically
   useEffect(() => {

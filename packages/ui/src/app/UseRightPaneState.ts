@@ -1,3 +1,4 @@
+import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PlanReviewRequest,
@@ -20,7 +21,61 @@ export interface WebUrlRequest {
   seq: number;
 }
 
-export function useRightPaneState(activeProjectId: string | null) {
+export function useSyncedState<T>(
+  initial: T | (() => T)
+): [T, React.Dispatch<React.SetStateAction<T>>, React.MutableRefObject<T>] {
+  const [value, setValueState] = useState<T>(initial);
+  const valueRef = useRef<T>(value);
+  valueRef.current = value;
+  const setValue = useCallback<React.Dispatch<React.SetStateAction<T>>>((next) => {
+    if (typeof next !== "function") {
+      valueRef.current = next;
+    }
+    setValueState((prev) => {
+      const resolved = typeof next === "function" ? (next as (cur: T) => T)(prev) : next;
+      valueRef.current = resolved;
+      return resolved;
+    });
+  }, []);
+  return [value, setValue, valueRef];
+}
+
+export type RightPaneScopeKey = `chat:session:${string}` | `chat:draft:${string}` | "loomi";
+
+export function resolveChatRightPaneScopeKey(
+  activeProjectId: string | null,
+  activeSessionId: string | null
+): `chat:session:${string}` | `chat:draft:${string}` {
+  return activeSessionId ? `chat:session:${activeSessionId}` : `chat:draft:${activeProjectId ?? "__none__"}`;
+}
+
+export function resolveRightPaneScopeKey(
+  navTab: AppNavTab,
+  activeProjectId: string | null,
+  activeSessionId: string | null
+): RightPaneScopeKey | null {
+  if (navTab === "loom" || navTab === "todo") return "loomi";
+  if (navTab === "chat") return resolveChatRightPaneScopeKey(activeProjectId, activeSessionId);
+  return null;
+}
+
+export interface UseRightPaneStateOptions {
+  navTab: AppNavTab;
+  activeProjectId: string | null;
+  activeSessionId: string | null;
+  navTabRef: React.RefObject<AppNavTab>;
+  activeProjectIdRef: React.RefObject<string | null>;
+  activeSessionRef: React.RefObject<string | null>;
+}
+
+export function useRightPaneState({
+  navTab,
+  activeProjectId,
+  activeSessionId,
+  navTabRef,
+  activeProjectIdRef,
+  activeSessionRef,
+}: UseRightPaneStateOptions) {
   const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
   const [selectedScheduleTaskId, setSelectedScheduleTaskId] = useState<string | null>(null);
@@ -31,7 +86,82 @@ export function useRightPaneState(activeProjectId: string | null) {
     setSelectedScheduleRunId(null);
   }, [activeProjectId]);
 
-  const [showRightPane, setShowRightPane] = useState(false);
+  const [rightPaneOpenByScope, setRightPaneOpenByScope] = useState<Record<string, boolean>>({});
+  const currentRightPaneScope = resolveRightPaneScopeKey(navTab, activeProjectId, activeSessionId);
+  const showRightPane = currentRightPaneScope ? Boolean(rightPaneOpenByScope[currentRightPaneScope]) : false;
+
+  const setRightPaneOpenForScope = useCallback(
+    (scopeKey: RightPaneScopeKey | null, next: React.SetStateAction<boolean>) => {
+      if (!scopeKey) return;
+      setRightPaneOpenByScope((prev) => {
+        const current = Boolean(prev[scopeKey]);
+        const resolved = typeof next === "function" ? next(current) : next;
+        if (resolved === current) return prev;
+        if (!resolved) {
+          const copy = { ...prev };
+          delete copy[scopeKey];
+          return copy;
+        }
+        return { ...prev, [scopeKey]: true };
+      });
+    },
+    []
+  );
+
+  const setShowRightPane = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+    (next) => {
+      const liveScope = resolveRightPaneScopeKey(
+        navTabRef.current,
+        activeProjectIdRef.current,
+        activeSessionRef.current
+      );
+      setRightPaneOpenForScope(liveScope, next);
+    },
+    [navTabRef, activeProjectIdRef, activeSessionRef, setRightPaneOpenForScope]
+  );
+
+  const setChatRightPaneOpen = useCallback(
+    (next: React.SetStateAction<boolean>, sessionId?: string | null) => {
+      const targetSessionId = sessionId !== undefined ? sessionId : activeSessionRef.current;
+      const scopeKey = resolveChatRightPaneScopeKey(activeProjectIdRef.current, targetSessionId);
+      setRightPaneOpenForScope(scopeKey, next);
+    },
+    [activeProjectIdRef, activeSessionRef, setRightPaneOpenForScope]
+  );
+
+  const promoteDraftRightPane = useCallback((projectId: string | null, sessionId: string) => {
+    const draftKey = resolveChatRightPaneScopeKey(projectId, null);
+    const sessionKey = resolveChatRightPaneScopeKey(projectId, sessionId);
+    setRightPaneOpenByScope((prev) => {
+      const wasOpen = Boolean(prev[draftKey]);
+      if (!wasOpen && !(draftKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[draftKey];
+      if (wasOpen) next[sessionKey] = true;
+      return next;
+    });
+  }, []);
+
+  const clearDraftRightPane = useCallback((projectId: string | null) => {
+    const draftKey = resolveChatRightPaneScopeKey(projectId, null);
+    setRightPaneOpenByScope((prev) => {
+      if (!(draftKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
+  }, []);
+
+  const clearSessionRightPane = useCallback((sessionId: string) => {
+    const sessionKey = resolveChatRightPaneScopeKey(null, sessionId);
+    setRightPaneOpenByScope((prev) => {
+      if (!(sessionKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionKey];
+      return next;
+    });
+  }, []);
+
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedFileLocation, setRequestedFileLocation] = useState<SearchLocation | null>(null);
@@ -80,6 +210,11 @@ export function useRightPaneState(activeProjectId: string | null) {
     setScheduleCreateSignal,
     showRightPane,
     setShowRightPane,
+    setRightPaneOpenForScope,
+    setChatRightPaneOpen,
+    promoteDraftRightPane,
+    clearDraftRightPane,
+    clearSessionRightPane,
     requestedFilePath,
     setRequestedFilePath,
     requestedFileLine,
@@ -109,6 +244,7 @@ export function useRightPaneHandlers(opts: {
   setNavTab: (tab: AppNavTab) => Promise<boolean>;
   openSpaceFile: (absPath: string) => void;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedFileLine: React.Dispatch<React.SetStateAction<number | null>>;
   setRequestedFileLocation: React.Dispatch<React.SetStateAction<SearchLocation | null>>;
@@ -123,6 +259,7 @@ export function useRightPaneHandlers(opts: {
     setNavTab,
     openSpaceFile,
     setShowRightPane,
+    setChatRightPaneOpen,
     setRequestedFilePath,
     setRequestedFileLine,
     setRequestedFileLocation,
@@ -133,24 +270,32 @@ export function useRightPaneHandlers(opts: {
     setRequestedSubagent,
   } = opts;
 
+  const openChatRightPane = useCallback(
+    (sessionId?: string | null) => {
+      if (setChatRightPaneOpen) setChatRightPaneOpen(true, sessionId);
+      else setShowRightPane(true);
+    },
+    [setChatRightPaneOpen, setShowRightPane]
+  );
+
   const handleOpenLocalFile = useCallback(
     async (filePath: string, line?: number, location?: SearchLocation) => {
       if (!(await setNavTab("chat"))) return;
-      setShowRightPane(true);
+      openChatRightPane();
       setRequestedFilePath(filePath);
       setRequestedFileLine(line ?? null);
       setRequestedFileLocation(location ?? null);
     },
-    [setNavTab, setShowRightPane, setRequestedFilePath, setRequestedFileLine, setRequestedFileLocation]
+    [setNavTab, openChatRightPane, setRequestedFilePath, setRequestedFileLine, setRequestedFileLocation]
   );
 
   const handleOpenWebUrl = useCallback(
     async (url: string) => {
       if (!(await setNavTab("chat"))) return;
-      setShowRightPane(true);
+      openChatRightPane();
       enqueueWebUrl(url);
     },
-    [setNavTab, setShowRightPane, enqueueWebUrl]
+    [setNavTab, openChatRightPane, enqueueWebUrl]
   );
 
   useEffect(() => {
@@ -173,10 +318,10 @@ export function useRightPaneHandlers(opts: {
     ) => {
       if (!(await setNavTab("chat"))) return;
       const normalizedLocation = location ? { owner: location.owner, slot: location.slot } : undefined;
-      setShowRightPane(true);
+      openChatRightPane();
       setRequestedArtifact({ lang, code, title, location: normalizedLocation, seq: Date.now() });
     },
-    [setNavTab, setShowRightPane, setRequestedArtifact]
+    [setNavTab, openChatRightPane, setRequestedArtifact]
   );
 
   const handleOpenArtifactInSpace = useCallback(
@@ -193,7 +338,7 @@ export function useRightPaneHandlers(opts: {
 
   const handlePreviewPlanReview = useCallback(
     (review: PlanReviewRequest) => {
-      setShowRightPane(true);
+      openChatRightPane(review.sessionId);
       setRequestedPlanReview({
         reviewId: review.id,
         sessionId: review.sessionId,
@@ -203,12 +348,12 @@ export function useRightPaneHandlers(opts: {
         seq: Date.now(),
       });
     },
-    [setShowRightPane, setRequestedPlanReview]
+    [openChatRightPane, setRequestedPlanReview]
   );
 
   const handleOpenSidechatTab = useCallback(
     (sidechatId: string, title?: string, sessionId?: string) => {
-      setShowRightPane(true);
+      openChatRightPane(sessionId);
       setRequestedSidechat({
         sidechatId,
         sessionId,
@@ -216,12 +361,12 @@ export function useRightPaneHandlers(opts: {
         seq: Date.now(),
       });
     },
-    [setShowRightPane, setRequestedSidechat]
+    [openChatRightPane, setRequestedSidechat]
   );
 
   const handleOpenSubagentTab = useCallback(
     (subagentId: string, title?: string, sessionId?: string) => {
-      setShowRightPane(true);
+      openChatRightPane(sessionId);
       setRequestedSubagent({
         subagentId,
         sessionId,
@@ -229,7 +374,7 @@ export function useRightPaneHandlers(opts: {
         seq: Date.now(),
       });
     },
-    [setShowRightPane, setRequestedSubagent]
+    [openChatRightPane, setRequestedSubagent]
   );
 
   return {

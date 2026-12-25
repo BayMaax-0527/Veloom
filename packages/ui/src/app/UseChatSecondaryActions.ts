@@ -51,6 +51,11 @@ export interface UseChatSecondaryActionsParams {
   >;
   stickToBottomRef: React.MutableRefObject<boolean>;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
+  setRightPaneOpenForScope?: (
+    scopeKey: import("./UseRightPaneState.js").RightPaneScopeKey | null,
+    next: React.SetStateAction<boolean>
+  ) => void;
+  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setNavTab: (tab: AppNavTab, projectId?: string | null) => Promise<boolean>;
   recordVisit: () => void;
@@ -91,6 +96,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setMessageTarget,
     stickToBottomRef,
     setShowRightPane,
+    setRightPaneOpenForScope,
+    setChatRightPaneOpen,
     setRequestedFilePath,
     setNavTab,
     recordVisit,
@@ -238,9 +245,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       activeProject &&
       res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
     ) {
-      void setNavTab("chat");
-      setShowRightPane(true);
-      setRequestedFilePath(res.savedPath);
+      if (await setNavTab("chat")) {
+        if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+        else setShowRightPane(true);
+        setRequestedFilePath(res.savedPath);
+      }
       flashSessionToast(messageId ? t("ah.chat.savedReplyToSpace") : t("ah.chat.archivedChatToSpace"));
     } else if (res.savedPath) {
       flashSessionToast(t("ah.chat.exportedMd"));
@@ -265,7 +274,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
       res.savedPath.startsWith(`${activeProject.path.replace(/\/$/, "")}/`)
     ) {
       if (await setNavTab("chat")) {
-        setShowRightPane(true);
+        if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+        else setShowRightPane(true);
         setRequestedFilePath(res.savedPath);
       }
       flashSessionToast(t("ah.chat.exportedDocxToSpace"));
@@ -467,7 +477,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (item.kind === "todo") {
       if (!(await setNavTab("loom"))) return;
       focusTodoAction(item.targetId);
-      setShowRightPane(true);
+      if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+      else setShowRightPane(true);
       return;
     }
     if (item.kind === "quick_inbox") {
@@ -492,7 +503,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             return;
           }
           if (item.cardId || item.productId || item.workId) {
-            setShowRightPane(true);
+            if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+            else setShowRightPane(true);
           }
           return;
         }
@@ -501,10 +513,12 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             cardId: item.targetId.slice("card:".length),
             productId: item.productId,
           });
-          setShowRightPane(true);
+          if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+          else setShowRightPane(true);
         } else if (!item.targetId.startsWith("fact:") && !item.targetId.startsWith("turn:")) {
           focusTodoAction(item.targetId);
-          setShowRightPane(true);
+          if (setRightPaneOpenForScope) setRightPaneOpenForScope("loomi", true);
+          else setShowRightPane(true);
         } else {
           params.focusLoomSelection?.(undefined);
         }
@@ -588,9 +602,11 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
             },
           ]
     );
-    void setNavTab("chat");
-    setShowRightPane(true);
-    setRequestedFilePath(entry.path);
+    if (await setNavTab("chat")) {
+      if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+      else setShowRightPane(true);
+      setRequestedFilePath(entry.path);
+    }
   }
 
   return {
