@@ -6,7 +6,7 @@ import {
   readBoundedZipText,
   type ZipByteTracker,
 } from "@veloom/shared/SafeOfficeZip.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
 
 export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
 export const DOCUMENT_CONVERT_TOOL_NAME = "veloom_document_convert";
@@ -135,8 +135,18 @@ export function isOfficeDocumentTool(name: string): boolean {
   return OFFICE_DOCUMENT_TOOL_NAMES.has(name);
 }
 
-function isEscapingRelative(relPath: string): boolean {
-  return relPath === ".." || relPath.startsWith(`..${sep}`) || isAbsolute(relPath);
+function assertNotSensitivePath(targetPath: string, patterns?: string[]): void {
+  const blocked = isBlockedSensitiveHostPath({
+    realTargetPath: targetPath,
+    protectedFilePatterns: patterns,
+  });
+  if (blocked.blocked) {
+    throw new Error(`Access blocked for protected sensitive file (${blocked.reason}).`);
+  }
+  const prot = isProtectedSensitiveFile(targetPath, patterns);
+  if (prot.protected) {
+    throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
+  }
 }
 
 /**
@@ -159,7 +169,12 @@ export async function resolveAuthorizedOfficePath(params: {
   const realRoot = await realpath(resolvedRoot);
   const candidate = isAbsolute(cleaned) ? resolve(cleaned) : resolve(realRoot, cleaned);
 
-  if (params.mode === "read" && params.authorizedLocalPaths?.size) {
+  const insideByResolved = isContainedPath(candidate, resolvedRoot);
+  const insideByReal = isContainedPath(candidate, realRoot);
+
+  // Check explicitly authorized external attachments ONLY when the path is outside the project
+  // (or when containment check fails), so workspace files always report `insideProject: true`.
+  if (!insideByResolved && !insideByReal && params.mode === "read" && params.authorizedLocalPaths?.size) {
     const resolvedAuthSet = new Set<string>();
     for (const allowed of params.authorizedLocalPaths) {
       resolvedAuthSet.add(resolve(allowed));
@@ -171,17 +186,12 @@ export async function resolveAuthorizedOfficePath(params: {
       const target = candidateReal ?? candidate;
       const info = await stat(target);
       if (!info.isFile()) throw new Error(`Target is not a regular file: ${cleaned}`);
-      const prot = isProtectedSensitiveFile(target, params.protectedFilePatterns);
-      if (prot.protected) {
-        throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
-      }
+      assertNotSensitivePath(target, params.protectedFilePatterns);
       return { path: target, relativePath: basename(target), insideProject: false };
     }
   }
 
-  const relFromResolved = relative(resolvedRoot, candidate);
-  const relFromReal = relative(realRoot, candidate);
-  if (isEscapingRelative(relFromResolved) && isEscapingRelative(relFromReal)) {
+  if (!insideByResolved && !insideByReal) {
     throw new Error(`Path "${cleaned}" escapes the authorized project workspace.`);
   }
 
@@ -198,20 +208,16 @@ export async function resolveAuthorizedOfficePath(params: {
       while (true) {
         try {
           const realAncestor = await realpath(ancestor);
-          const ancestorRel = relative(realRoot, realAncestor);
-          if (ancestorRel && isEscapingRelative(ancestorRel)) {
+          if (!isContainedPath(realAncestor, realRoot)) {
             throw new Error(`Path "${cleaned}" escapes the workspace via symlinked parent directory.`);
           }
           const finalPath = join(realAncestor, relative(ancestor, candidate));
-          const finalRel = relative(realRoot, finalPath);
-          if (!finalRel || isEscapingRelative(finalRel)) {
+          if (!isContainedPath(finalPath, realRoot) || finalPath === realRoot) {
             throw new Error(`Path "${cleaned}" escapes the authorized project workspace.`);
           }
-          const normalizedRel = finalRel.split(sep).join("/");
-          const prot = isProtectedSensitiveFile(normalizedRel, params.protectedFilePatterns);
-          if (prot.protected) {
-            throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
-          }
+          const normalizedRel = relative(realRoot, finalPath).split(sep).join("/");
+          assertNotSensitivePath(finalPath, params.protectedFilePatterns);
+          assertNotSensitivePath(normalizedRel, params.protectedFilePatterns);
           return { path: finalPath, relativePath: normalizedRel, insideProject: true };
         } catch (err) {
           if (err instanceof Error && /escapes|protected/i.test(err.message)) throw err;
@@ -239,8 +245,7 @@ export async function resolveAuthorizedOfficePath(params: {
     throw new Error(`Document target cannot be resolved: ${cleaned}`);
   }
 
-  const canonicalRel = relative(realRoot, realTarget);
-  if (!canonicalRel || isEscapingRelative(canonicalRel)) {
+  if (!isContainedPath(realTarget, realRoot) || realTarget === realRoot) {
     throw new Error(
       lstatInfo.isSymbolicLink()
         ? `Symlink "${cleaned}" escapes the authorized project workspace.`
@@ -253,11 +258,9 @@ export async function resolveAuthorizedOfficePath(params: {
     throw new Error(`Target "${cleaned}" is not a regular file.`);
   }
 
-  const normalizedRel = canonicalRel.split(sep).join("/");
-  const prot = isProtectedSensitiveFile(normalizedRel, params.protectedFilePatterns);
-  if (prot.protected) {
-    throw new Error(`Access blocked for protected sensitive file (${prot.matchedRule}).`);
-  }
+  const normalizedRel = relative(realRoot, realTarget).split(sep).join("/");
+  assertNotSensitivePath(realTarget, params.protectedFilePatterns);
+  assertNotSensitivePath(normalizedRel, params.protectedFilePatterns);
 
   return { path: realTarget, relativePath: normalizedRel, insideProject: true };
 }

@@ -1,4 +1,5 @@
 import { getActiveLocale, t } from "@veloom/shared/I18n.js";
+import { stripDocAudioComments } from "@veloom/shared/DocDictationHelpers.js";
 import type {
   Nodes,
   Table as MdastTable,
@@ -200,7 +201,7 @@ function renderBlockHtml(nodes: Nodes[]): string {
 }
 
 export function renderRichMarkdownToHtml(markdown: string): string {
-  const root = parseRichMarkdownAst(markdown);
+  const root = parseRichMarkdownAst(stripDocAudioComments(markdown));
   return renderBlockHtml(root.children as Nodes[]);
 }
 

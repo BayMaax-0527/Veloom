@@ -1,5 +1,5 @@
-import { mkdir, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdirSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { DownloadItem, WebContents } from "electron";
 import type {
   BrowserBridgeActionResult,
@@ -9,28 +9,27 @@ import type {
 } from "@veloom/shared/BrowserBridgeTypes.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import {
+  captureAxSnapshotOnGuest,
+  dispatchGuestDomAction,
+  extractGuestContent,
+  inspectLiveDomElement,
+  type ManagedGuestRecord,
+  safeOrigin,
+  safeWcMeta,
+} from "./BrowserBridgeDomOps.js";
+import {
   ALLOWED_BROWSER_BRIDGE_PARTITION,
   assertSafeBrowserNavigationUrl,
-  buildCompactAxSnapshot,
   buildInboxDownloadTarget,
-  type RawCdpAxNode,
 } from "./BrowserBridgePolicy.js";
 
-interface ManagedGuestRecord {
-  webContents: WebContents;
-  partition: string;
-  attached: boolean;
-  dispatchingCdpInput: boolean;
-  refMap: Map<string, BrowserSnapshotElement>;
-  consoleErrors: string[];
-  recentDownloads: string[];
-}
-
 interface PendingOpenRequest {
+  sessionId: string;
   url: string;
+  origin: string;
   resolve: (guestId: number) => void;
   reject: (err: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  cleanup: () => void;
 }
 
 interface PendingHumanHandoff {
@@ -56,52 +55,23 @@ const IDLE_STATE: BrowserBridgeControlState = {
   updatedAt: 0,
 };
 
-const EXTRACT_PAGE_SCRIPT = `(() => {
-  const mode = __MODE__;
-  if (mode === "tables") {
-    const tables = Array.from(document.querySelectorAll("table")).slice(0, 12);
-    const results = tables.map((tbl, idx) => {
-      const rows = Array.from(tbl.querySelectorAll("tr")).slice(0, 80).map((tr) =>
-        Array.from(tr.querySelectorAll("th,td")).slice(0, 24).map((cell) =>
-          (cell.innerText || cell.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 120)
-        )
-      ).filter((r) => r.some(Boolean));
-      return { index: idx + 1, rowCount: rows.length, rows };
-    });
-    return { title: document.title || "", url: location.href, tables: results };
-  }
-  const source =
-    document.querySelector("main") ||
-    document.querySelector("article") ||
-    document.querySelector('[role="main"]') ||
-    document.body;
-  const clone = source ? source.cloneNode(true) : null;
-  if (clone && clone.querySelectorAll) {
-    clone.querySelectorAll("script,style,noscript,svg,iframe").forEach((el) => el.remove());
-  }
-  const text = clone
-    ? (clone.innerText || clone.textContent || "")
-        .replace(/\\r/g, "")
-        .replace(/[ \\t]+/g, " ")
-        .replace(/\\n{3,}/g, "\\n\\n")
-        .trim()
-        .slice(0, 16000)
-    : "";
-  return {
-    title: document.title || "",
-    url: location.href,
-    scrollY: Math.round(window.scrollY || 0),
-    scrollHeight: Math.round(document.documentElement?.scrollHeight || document.body?.scrollHeight || 0),
-    viewportHeight: Math.round(window.innerHeight || 0),
-    text,
-  };
-})()`;
+const USER_TAKEOVER_INPUT_TYPES = new Set([
+  "mouseDown",
+  "pointerDown",
+  "touchStart",
+  "keyDown",
+  "rawKeyDown",
+  "mouseWheel",
+]);
 
 export class BrowserBridge {
   private readonly host: BrowserBridgeHost;
   private readonly guests = new Map<number, ManagedGuestRecord>();
   private readonly sessionTabs = new Map<string, number>();
+  private readonly tabOwners = new Map<number, string>();
   private readonly sessionProjectRoots = new Map<string, string>();
+  private readonly reservedDownloadPaths = new Set<string>();
+  private readonly cancelledSessions = new Set<string>();
   private readonly pendingOpens: PendingOpenRequest[] = [];
   private state: BrowserBridgeControlState = { ...IDLE_STATE };
   private pendingHuman: PendingHumanHandoff | null = null;
@@ -124,6 +94,29 @@ export class BrowserBridge {
     this.host.emitState(this.getState());
   }
 
+  private bindSessionTab(sessionId: string, tabId: number): void {
+    const prevOwner = this.tabOwners.get(tabId);
+    if (prevOwner && prevOwner !== sessionId && this.sessionTabs.get(prevOwner) === tabId) {
+      this.sessionTabs.delete(prevOwner);
+    }
+    const prevTab = this.sessionTabs.get(sessionId);
+    if (prevTab !== undefined && prevTab !== tabId && this.tabOwners.get(prevTab) === sessionId) {
+      this.tabOwners.delete(prevTab);
+    }
+    this.sessionTabs.set(sessionId, tabId);
+    this.tabOwners.set(tabId, sessionId);
+  }
+
+  private assertSessionOwnership(sessionId: string): string | null {
+    if (this.cancelledSessions.has(sessionId)) {
+      return "用户已停止本轮浏览器操控，请等下一轮再试或由用户手动操作。";
+    }
+    if (this.state.phase !== "idle" && this.state.sessionId && this.state.sessionId !== sessionId) {
+      return "另一会话正在操控右栏浏览器，请稍候其完成后再试。";
+    }
+    return null;
+  }
+
   /**
    * Registers a right-pane `<webview>` guest strictly limited to `persist:veloom-browser`.
    * Rejects any non-browser partition, main window, or `veloom-app://` sandbox.
@@ -140,85 +133,131 @@ export class BrowserBridge {
       attached: false,
       dispatchingCdpInput: false,
       refMap: new Map(),
+      snapshotUrl: "",
       consoleErrors: [],
       recentDownloads: [],
     };
     this.guests.set(id, record);
 
-    guest.on("console-message", (_event, level, message) => {
-      if (level >= 2 && typeof message === "string" && message.trim()) {
-        record.consoleErrors.push(message.trim().slice(0, 300));
+    guest.on("console-message", (...args: unknown[]) => {
+      let isWarnOrErr = false;
+      let msg = "";
+      const first = args[0] as { level?: string | number; message?: string } | undefined;
+      if (first && typeof first === "object" && typeof first.message === "string") {
+        msg = first.message;
+        isWarnOrErr =
+          first.level === "warning" ||
+          first.level === "error" ||
+          (typeof first.level === "number" && first.level >= 2);
+      } else if (typeof args[1] === "number" && typeof args[2] === "string") {
+        isWarnOrErr = args[1] >= 2;
+        msg = args[2];
+      }
+      if (isWarnOrErr && msg.trim()) {
+        record.consoleErrors.push(msg.trim().slice(0, 300));
         if (record.consoleErrors.length > 40) record.consoleErrors.shift();
       }
     });
 
-    // User direct interaction inside an AI-controlled tab immediately triggers pause/takeover
-    guest.on("before-input-event", (_event, input) => {
+    guest.on("did-navigate", () => {
+      record.refMap.clear();
+      record.snapshotUrl = "";
+    });
+
+    const onPhysicalInput = (inputType?: string) => {
       if (record.dispatchingCdpInput) return;
       if (
         this.state.phase === "controlling" &&
         this.state.tabWebContentsId === id &&
-        (input.type === "keyDown" || input.type === "rawKeyDown")
+        inputType &&
+        USER_TAKEOVER_INPUT_TYPES.has(inputType)
       ) {
         this.pauseByUser("你在页面内进行了手动操作，已暂停 AI 操控");
       }
+    };
+    guest.on("input-event", (_event, inputEvent) => {
+      onPhysicalInput((inputEvent as { type?: string } | undefined)?.type);
+    });
+    guest.on("before-input-event", (_event, input) => {
+      onPhysicalInput(input?.type);
     });
 
     guest.once("destroyed", () => {
       this.guests.delete(id);
-      for (const [sid, tid] of this.sessionTabs.entries()) {
-        if (tid === id) this.sessionTabs.delete(sid);
+      const owner = this.tabOwners.get(id);
+      if (owner) {
+        this.tabOwners.delete(id);
+        if (this.sessionTabs.get(owner) === id) this.sessionTabs.delete(owner);
       }
       if (this.state.tabWebContentsId === id) {
-        this.resetToIdle();
+        this.resetToIdle("cancelled");
       }
     });
 
-    // Resolve any pending AI open-tab request waiting for this new guest
-    const pending = this.pendingOpens.shift();
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.resolve(id);
+    const guestUrl = safeWcMeta(guest).url;
+    const guestOrigin = safeOrigin(guestUrl);
+    let matchIdx = this.pendingOpens.findIndex(
+      (p) => guestUrl && (p.url === guestUrl || (guestOrigin && p.origin === guestOrigin))
+    );
+    if (matchIdx === -1 && (!guestUrl || guestUrl === "about:blank") && this.pendingOpens.length > 0) {
+      matchIdx = 0;
+    }
+    if (matchIdx >= 0) {
+      const [pending] = this.pendingOpens.splice(matchIdx, 1);
+      if (pending) {
+        pending.cleanup();
+        pending.resolve(id);
+      }
     }
     return true;
   }
 
   /**
-   * Routes downloads triggered by an AI-managed browser tab straight into the active
-   * project's `待整理文件/` directory and records the saved path for the AI tool response.
+   * SYNCHRONOUSLY routes downloads triggered by an actively AI-managed browser tab straight
+   * into the owning project's `待整理文件/` directory (Electron requires `item.setSavePath()`
+   * before the `will-download` listener returns).
    */
-  async handleManagedDownload(
+  handleManagedDownload(
     guestWebContentsId: number,
     item: DownloadItem
-  ): Promise<{ managed: boolean; savePath?: string; relativePath?: string }> {
+  ): { managed: boolean; savePath?: string; relativePath?: string } {
     const guestRec = this.guests.get(guestWebContentsId);
     if (!guestRec) return { managed: false };
 
-    let ownerSessionId: string | null = null;
-    for (const [sid, tid] of this.sessionTabs.entries()) {
-      if (tid === guestWebContentsId) {
-        ownerSessionId = sid;
-        break;
-      }
-    }
+    const activeOwner =
+      this.state.phase !== "idle" && this.state.tabWebContentsId === guestWebContentsId
+        ? this.state.sessionId
+        : null;
+    const ownerSessionId = activeOwner ?? this.tabOwners.get(guestWebContentsId) ?? null;
     if (!ownerSessionId) return { managed: false };
+    if (!activeOwner && this.state.sessionId !== ownerSessionId) return { managed: false };
+
     const projectRoot = this.sessionProjectRoots.get(ownerSessionId);
     if (!projectRoot) return { managed: false };
 
-    const inboxDir = join(projectRoot, SPACE_INBOX_DIR_NAME);
-    await mkdir(inboxDir, { recursive: true });
-    const existing = new Set((await readdir(inboxDir).catch(() => [])).map((name) => name.toLowerCase()));
-    const target = buildInboxDownloadTarget(projectRoot, item.getFilename(), existing);
-    item.setSavePath(target.absPath);
-    item.once("done", (_event, state) => {
-      if (state === "completed") {
-        guestRec.recentDownloads.push(target.relativePath);
-        if (guestRec.recentDownloads.length > 20) guestRec.recentDownloads.shift();
-        this.updateState({ lastDownloadRelativePath: target.relativePath });
-        this.host.onDownloadSaved?.(target.absPath, target.relativePath);
+    try {
+      const inboxDir = join(projectRoot, SPACE_INBOX_DIR_NAME);
+      mkdirSync(inboxDir, { recursive: true });
+      const diskNames = new Set(readdirSync(inboxDir).map((name) => name.toLowerCase()));
+      for (const reserved of this.reservedDownloadPaths) {
+        if (reserved.startsWith(inboxDir)) diskNames.add(basename(reserved).toLowerCase());
       }
-    });
-    return { managed: true, savePath: target.absPath, relativePath: target.relativePath };
+      const target = buildInboxDownloadTarget(projectRoot, item.getFilename(), diskNames);
+      this.reservedDownloadPaths.add(target.absPath);
+      item.setSavePath(target.absPath);
+      item.once("done", (_event, state) => {
+        this.reservedDownloadPaths.delete(target.absPath);
+        if (state === "completed") {
+          guestRec.recentDownloads.push(target.relativePath);
+          if (guestRec.recentDownloads.length > 20) guestRec.recentDownloads.shift();
+          this.updateState({ lastDownloadRelativePath: target.relativePath });
+          this.host.onDownloadSaved?.(target.absPath, target.relativePath);
+        }
+      });
+      return { managed: true, savePath: target.absPath, relativePath: target.relativePath };
+    } catch {
+      return { managed: false };
+    }
   }
 
   pauseByUser(reason = "你已暂停 AI 操控，可直接在页面操作"): BrowserBridgeControlState {
@@ -228,11 +267,10 @@ export class BrowserBridge {
   }
 
   resumeByUser(): BrowserBridgeControlState {
+    if (this.state.sessionId) this.cancelledSessions.delete(this.state.sessionId);
     const human = this.pendingHuman;
     this.pendingHuman = null;
-    if (human) {
-      human.resolve("resumed");
-    }
+    if (human) human.resolve("resumed");
     const waiters = this.pauseResumeWaiters.splice(0);
     for (const w of waiters) w("resumed");
     if (this.state.phase === "paused_by_user" || this.state.phase === "awaiting_human") {
@@ -242,30 +280,54 @@ export class BrowserBridge {
   }
 
   cancelControl(): BrowserBridgeControlState {
-    const human = this.pendingHuman;
-    this.pendingHuman = null;
-    if (human) {
-      human.resolve("cancelled");
+    const activeSid = this.state.sessionId;
+    if (activeSid) {
+      this.cancelledSessions.add(activeSid);
+      for (let i = this.pendingOpens.length - 1; i >= 0; i -= 1) {
+        if (this.pendingOpens[i]?.sessionId === activeSid) {
+          const [p] = this.pendingOpens.splice(i, 1);
+          if (p) {
+            p.cleanup();
+            p.reject(new Error("用户已取消浏览器操控。"));
+          }
+        }
+      }
     }
-    const waiters = this.pauseResumeWaiters.splice(0);
-    for (const w of waiters) w("cancelled");
-    this.resetToIdle();
+    this.resetToIdle("cancelled");
     return this.getState();
   }
 
   endSessionControl(sessionId: string): void {
+    this.cancelledSessions.delete(sessionId);
     if (this.state.sessionId === sessionId) {
-      this.resetToIdle();
+      this.resetToIdle("cancelled");
     }
   }
 
-  private resetToIdle(): void {
+  clearSession(sessionId: string): void {
+    this.endSessionControl(sessionId);
+    this.sessionProjectRoots.delete(sessionId);
+    const tabId = this.sessionTabs.get(sessionId);
+    if (tabId !== undefined) {
+      this.sessionTabs.delete(sessionId);
+      if (this.tabOwners.get(tabId) === sessionId) this.tabOwners.delete(tabId);
+    }
+  }
+
+  private resetToIdle(decision: "cancelled" = "cancelled"): void {
+    const human = this.pendingHuman;
+    this.pendingHuman = null;
+    if (human) human.resolve(decision);
+    const waiters = this.pauseResumeWaiters.splice(0);
+    for (const w of waiters) w(decision);
     this.state = { ...IDLE_STATE, updatedAt: Date.now() };
     this.host.emitState(this.getState());
   }
 
-  private async waitIfPaused(signal?: AbortSignal): Promise<boolean> {
-    if (this.state.phase !== "paused_by_user") return true;
+  private async waitIfPaused(sessionId: string, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted || this.cancelledSessions.has(sessionId)) return false;
+    if (this.state.phase !== "paused_by_user" && this.state.phase !== "awaiting_human") return true;
+    if (this.state.sessionId && this.state.sessionId !== sessionId) return false;
     return await new Promise<boolean>((resolve) => {
       const onDecision = (d: "resumed" | "cancelled") => {
         signal?.removeEventListener("abort", onAbort);
@@ -287,37 +349,44 @@ export class BrowserBridge {
       const bound = this.guests.get(boundId);
       if (bound && !bound.webContents.isDestroyed()) return bound;
       this.sessionTabs.delete(sessionId);
+      if (this.tabOwners.get(boundId) === sessionId) this.tabOwners.delete(boundId);
     }
-    // Fall back to most recently registered alive right-pane browser guest if user already opened one
-    const alive = [...this.guests.values()].filter((g) => !g.webContents.isDestroyed());
-    return alive[alive.length - 1] ?? null;
+    const candidates = [...this.guests.values()].filter((g) => {
+      if (g.webContents.isDestroyed()) return false;
+      const owner = this.tabOwners.get(g.webContents.id);
+      return !owner || owner === sessionId;
+    });
+    return candidates[candidates.length - 1] ?? null;
   }
 
-  private async ensureDebugger(rec: ManagedGuestRecord): Promise<void> {
-    if (rec.webContents.isDestroyed()) {
-      throw new Error("目标浏览器标签页已关闭。");
-    }
-    if (!rec.webContents.debugger.isAttached()) {
-      rec.webContents.debugger.attach("1.3");
-      rec.attached = true;
-      rec.webContents.debugger.once("detach", () => {
-        rec.attached = false;
-      });
-    }
-  }
-
-  private async waitForLoadSettle(wc: WebContents, timeoutMs = 15_000): Promise<void> {
-    if (!wc.isLoadingMainFrame()) return;
+  private async waitForLoadSettle(wc: WebContents, timeoutMs = 15_000, signal?: AbortSignal): Promise<void> {
+    if (wc.isDestroyed() || signal?.aborted) return;
+    const initialUrl = safeWcMeta(wc).url;
+    if (!wc.isLoadingMainFrame() && initialUrl && initialUrl !== "about:blank") return;
     await new Promise<void>((resolve) => {
+      let settled = false;
       const done = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        wc.off("did-stop-loading", done);
-        wc.off("did-fail-load", done);
+        clearTimeout(blankWaitTimer);
+        signal?.removeEventListener("abort", done);
+        if (!wc.isDestroyed()) {
+          wc.off("did-stop-loading", done);
+          wc.off("did-fail-load", done);
+          wc.off("did-start-loading", onStart);
+        }
         resolve();
       };
+      const onStart = () => clearTimeout(blankWaitTimer);
       const timer = setTimeout(done, timeoutMs);
+      const blankWaitTimer = setTimeout(() => {
+        if (!wc.isDestroyed() && !wc.isLoadingMainFrame()) done();
+      }, 1500);
       wc.once("did-stop-loading", done);
       wc.once("did-fail-load", done);
+      wc.once("did-start-loading", onStart);
+      signal?.addEventListener("abort", done, { once: true });
     });
   }
 
@@ -327,9 +396,12 @@ export class BrowserBridge {
     rawUrl: string,
     opts?: { newTab?: boolean; signal?: AbortSignal }
   ): Promise<BrowserBridgeActionResult> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
+
     const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
     this.sessionProjectRoots.set(sessionId, projectRoot);
-    if (!(await this.waitIfPaused(opts?.signal))) {
+    if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
 
@@ -338,57 +410,86 @@ export class BrowserBridge {
     const shouldOpenNew = Boolean(opts?.newTab) || !existing || existing.webContents.isDestroyed();
 
     let rec: ManagedGuestRecord;
-    if (shouldOpenNew) {
-      const openedId = await new Promise<number>((resolve, reject) => {
-        const entry: PendingOpenRequest = {
-          url: safeUrl,
-          resolve,
-          reject,
-          timer: setTimeout(() => {
+    try {
+      if (shouldOpenNew) {
+        const openedId = await new Promise<number>((resolve, reject) => {
+          if (opts?.signal?.aborted) {
+            reject(new Error("导航已中止。"));
+            return;
+          }
+          const onAbort = () => {
             const idx = this.pendingOpens.indexOf(entry);
             if (idx >= 0) this.pendingOpens.splice(idx, 1);
+            entry.cleanup();
+            reject(new Error("等待浏览器标签页已中止。"));
+          };
+          const timer = setTimeout(() => {
+            const idx = this.pendingOpens.indexOf(entry);
+            if (idx >= 0) this.pendingOpens.splice(idx, 1);
+            entry.cleanup();
             reject(new Error("等待右栏新浏览器标签页就绪超时，请确认主窗口处于打开状态。"));
-          }, 12_000),
-        };
-        this.pendingOpens.push(entry);
-        this.host.openBrowserTab(safeUrl);
-      });
-      const found = this.guests.get(openedId);
-      if (!found) return { ok: false, error: "新建浏览器标签页未注册成功。" };
-      rec = found;
-      this.sessionTabs.set(sessionId, openedId);
-    } else {
-      rec = existing!;
+          }, 12_000);
+          const entry: PendingOpenRequest = {
+            sessionId,
+            url: safeUrl,
+            origin: safeOrigin(safeUrl),
+            resolve,
+            reject,
+            cleanup: () => {
+              clearTimeout(timer);
+              opts?.signal?.removeEventListener("abort", onAbort);
+            },
+          };
+          opts?.signal?.addEventListener("abort", onAbort, { once: true });
+          this.pendingOpens.push(entry);
+          this.host.openBrowserTab(safeUrl);
+        });
+        const found = this.guests.get(openedId);
+        if (!found) return { ok: false, error: "新建浏览器标签页未注册成功。" };
+        rec = found;
+        this.bindSessionTab(sessionId, openedId);
+      } else {
+        rec = existing!;
+        rec.refMap.clear();
+        rec.snapshotUrl = "";
+        this.updateState({
+          phase: "controlling",
+          sessionId,
+          tabWebContentsId: rec.webContents.id,
+          url: safeUrl,
+          activeAction: "正在打开页面",
+          reason: null,
+        });
+        try {
+          await rec.webContents.loadURL(safeUrl);
+        } catch (err) {
+          const code = (err as { errno?: number })?.errno;
+          if (code !== -3 && !String(err).includes("ERR_ABORTED")) throw err;
+        }
+      }
+
       this.updateState({
         phase: "controlling",
         sessionId,
         tabWebContentsId: rec.webContents.id,
         url: safeUrl,
-        activeAction: "正在打开页面",
+        activeAction: "等待页面加载",
         reason: null,
       });
-      await rec.webContents.loadURL(safeUrl);
+      await this.waitForLoadSettle(rec.webContents, 15_000, opts?.signal);
+      const { url, title } = safeWcMeta(rec.webContents);
+      this.updateState({ url, title, activeAction: null });
+      return {
+        ok: true,
+        tabId: rec.webContents.id,
+        url,
+        title,
+        recentDownloads: [...rec.recentDownloads],
+      };
+    } catch (err) {
+      this.updateState({ activeAction: null });
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-
-    this.updateState({
-      phase: "controlling",
-      sessionId,
-      tabWebContentsId: rec.webContents.id,
-      url: safeUrl,
-      activeAction: "等待页面加载",
-      reason: null,
-    });
-    await this.waitForLoadSettle(rec.webContents, 15_000);
-    const url = rec.webContents.getURL();
-    const title = rec.webContents.getTitle();
-    this.updateState({ url, title, activeAction: null });
-    return {
-      ok: true,
-      tabId: rec.webContents.id,
-      url,
-      title,
-      recentDownloads: [...rec.recentDownloads],
-    };
   }
 
   async snapshot(
@@ -396,8 +497,11 @@ export class BrowserBridge {
     projectRoot: string,
     opts?: { maxElements?: number; signal?: AbortSignal }
   ): Promise<BrowserSnapshotResult> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, error: ownerErr };
+
     this.sessionProjectRoots.set(sessionId, projectRoot);
-    if (!(await this.waitIfPaused(opts?.signal))) {
+    if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, error: "浏览器操控已由用户取消或暂停。" };
     }
     const rec = this.resolveActiveGuest(sessionId);
@@ -407,84 +511,54 @@ export class BrowserBridge {
         error: "当前没有已打开的右栏浏览器标签页，请先调用 veloom_browser_navigate 打开网址。",
       };
     }
-    this.sessionTabs.set(sessionId, rec.webContents.id);
+    this.bindSessionTab(sessionId, rec.webContents.id);
+    const metaStart = safeWcMeta(rec.webContents);
     this.updateState({
       phase: "controlling",
       sessionId,
       tabWebContentsId: rec.webContents.id,
-      url: rec.webContents.getURL(),
-      title: rec.webContents.getTitle(),
+      url: metaStart.url,
+      title: metaStart.title,
       activeAction: "读取页面交互结构",
     });
 
-    await this.ensureDebugger(rec);
-    await rec.webContents.debugger.sendCommand("Accessibility.enable").catch(() => {});
-    const axRes = (await rec.webContents.debugger.sendCommand("Accessibility.getFullAXTree")) as {
-      nodes?: RawCdpAxNode[];
-    };
-    const { elements, summaryText } = buildCompactAxSnapshot(axRes.nodes ?? [], opts?.maxElements ?? 120);
-
-    // Enrich textbox elements with actual inputType where possible via DOM.describeNode
-    rec.refMap.clear();
-    for (const el of elements) {
-      if (el.role === "textbox" || el.role === "searchbox" || el.role === "button") {
-        try {
-          const desc = (await rec.webContents.debugger.sendCommand("DOM.describeNode", {
-            backendNodeId: el.backendDOMNodeId,
-          })) as { node?: { attributes?: string[] } };
-          const attrs = desc?.node?.attributes ?? [];
-          for (let i = 0; i + 1 < attrs.length; i += 2) {
-            if (attrs[i]?.toLowerCase() === "type" && attrs[i + 1]) {
-              el.inputType = attrs[i + 1]!.toLowerCase();
-              break;
-            }
-          }
-        } catch {
-          // ignore per-node describe failure
-        }
-      }
-      rec.refMap.set(el.ref, el);
+    try {
+      const { elements, summaryText, metrics } = await captureAxSnapshotOnGuest(rec, opts);
+      const { url, title } = safeWcMeta(rec.webContents);
+      rec.snapshotUrl = url;
+      this.updateState({ url, title, activeAction: null });
+      return {
+        ok: true,
+        tabId: rec.webContents.id,
+        url,
+        title,
+        scrollY: metrics.scrollY,
+        scrollHeight: metrics.scrollHeight,
+        viewportHeight: metrics.viewportHeight,
+        elements,
+        summaryText,
+        recentDownloads: [...rec.recentDownloads],
+      };
+    } catch (err) {
+      this.updateState({ activeAction: null });
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-
-    const metrics = (await rec.webContents
-      .executeJavaScript(
-        `({scrollY:Math.round(window.scrollY||0),scrollHeight:Math.round(document.documentElement?.scrollHeight||0),viewportHeight:Math.round(window.innerHeight||0)})`
-      )
-      .catch(() => ({ scrollY: 0, scrollHeight: 0, viewportHeight: 0 }))) as {
-      scrollY: number;
-      scrollHeight: number;
-      viewportHeight: number;
-    };
-
-    const url = rec.webContents.getURL();
-    const title = rec.webContents.getTitle();
-    this.updateState({ url, title, activeAction: null });
-    return {
-      ok: true,
-      tabId: rec.webContents.id,
-      url,
-      title,
-      scrollY: metrics.scrollY,
-      scrollHeight: metrics.scrollHeight,
-      viewportHeight: metrics.viewportHeight,
-      elements,
-      summaryText,
-      recentDownloads: [...rec.recentDownloads],
-    };
   }
 
-  getCachedElement(
-    sessionId: string,
-    ref: string
-  ): {
-    url: string;
-    element: BrowserSnapshotElement;
-  } | null {
+  getCachedElement(sessionId: string, ref: string): { url: string; element: BrowserSnapshotElement } | null {
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return null;
     const el = rec.refMap.get(ref.trim());
     if (!el) return null;
-    return { url: rec.webContents.getURL(), element: el };
+    return { url: safeWcMeta(rec.webContents).url, element: el };
+  }
+
+  async inspectElementForAct(sessionId: string, ref: string) {
+    const rec = this.resolveActiveGuest(sessionId);
+    if (!rec) return null;
+    const el = rec.refMap.get(ref.trim());
+    if (!el) return null;
+    return inspectLiveDomElement(rec, ref, el);
   }
 
   async act(
@@ -497,8 +571,11 @@ export class BrowserBridge {
       signal?: AbortSignal;
     }
   ): Promise<BrowserBridgeActionResult> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
+
     this.sessionProjectRoots.set(sessionId, projectRoot);
-    if (!(await this.waitIfPaused(params.signal))) {
+    if (!(await this.waitIfPaused(sessionId, params.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
     const rec = this.resolveActiveGuest(sessionId);
@@ -523,96 +600,23 @@ export class BrowserBridge {
             : `选择 ${el.name || el.ref}`,
     });
 
-    await this.ensureDebugger(rec);
-    const dbg = rec.webContents.debugger;
-    await dbg.sendCommand("DOM.enable").catch(() => {});
-    await dbg
-      .sendCommand("DOM.scrollIntoViewIfNeeded", { backendNodeId: el.backendDOMNodeId })
-      .catch(() => {});
-
-    rec.dispatchingCdpInput = true;
     try {
-      if (params.action === "click") {
-        const box = (await dbg.sendCommand("DOM.getBoxModel", {
-          backendNodeId: el.backendDOMNodeId,
-        })) as { model?: { content?: number[] } };
-        const quad = box?.model?.content;
-        if (!quad || quad.length < 8) {
-          throw new Error(`元素 ${params.ref} 当前不可见或无几何坐标，请重新快照。`);
-        }
-        const x = Math.round((quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4);
-        const y = Math.round((quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4);
-        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left" });
-        await dbg.sendCommand("Input.dispatchMouseEvent", {
-          type: "mousePressed",
-          x,
-          y,
-          button: "left",
-          clickCount: 1,
-        });
-        await dbg.sendCommand("Input.dispatchMouseEvent", {
-          type: "mouseReleased",
-          x,
-          y,
-          button: "left",
-          clickCount: 1,
-        });
-        await new Promise((r) => setTimeout(r, 350));
-      } else if (params.action === "fill") {
-        const text = params.value ?? "";
-        await dbg.sendCommand("DOM.focus", { backendNodeId: el.backendDOMNodeId });
-        const resolved = (await dbg.sendCommand("DOM.resolveNode", {
-          backendNodeId: el.backendDOMNodeId,
-        })) as { object?: { objectId?: string } };
-        if (resolved?.object?.objectId) {
-          await dbg.sendCommand("Runtime.callFunctionOn", {
-            objectId: resolved.object.objectId,
-            functionDeclaration: `function() {
-              if (this && typeof this.select === "function") this.select();
-              else if (this && "value" in this) this.value = "";
-            }`,
-          });
-        }
-        await dbg.sendCommand("Input.insertText", { text });
-      } else if (params.action === "select") {
-        const val = params.value ?? "";
-        const resolved = (await dbg.sendCommand("DOM.resolveNode", {
-          backendNodeId: el.backendDOMNodeId,
-        })) as { object?: { objectId?: string } };
-        if (!resolved?.object?.objectId) {
-          throw new Error(`无法定位下拉控件 ${params.ref}。`);
-        }
-        await dbg.sendCommand("Runtime.callFunctionOn", {
-          objectId: resolved.object.objectId,
-          arguments: [{ value: val }],
-          functionDeclaration: `function(targetVal) {
-            if (this && this.tagName === "SELECT") {
-              const opt = Array.from(this.options).find(o => o.value === targetVal || o.text.trim() === targetVal);
-              if (opt) {
-                this.value = opt.value;
-                this.dispatchEvent(new Event("input", { bubbles: true }));
-                this.dispatchEvent(new Event("change", { bubbles: true }));
-              }
-            }
-          }`,
-        });
-      }
-    } finally {
+      await dispatchGuestDomAction(rec, el, params);
+      const { url, title } = safeWcMeta(rec.webContents);
+      this.updateState({ url, title, activeAction: null });
+      return {
+        ok: true,
+        tabId: rec.webContents.id,
+        url,
+        title,
+        recentDownloads: [...rec.recentDownloads],
+      };
+    } catch (err) {
       rec.dispatchingCdpInput = false;
-      this.updateState({
-        url: rec.webContents.getURL(),
-        title: rec.webContents.getTitle(),
-        activeAction: null,
-      });
+      const { url, title } = safeWcMeta(rec.webContents);
+      this.updateState({ url, title, activeAction: null });
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-
-    return {
-      ok: true,
-      tabId: rec.webContents.id,
-      url: rec.webContents.getURL(),
-      title: rec.webContents.getTitle(),
-      recentDownloads: [...rec.recentDownloads],
-    };
   }
 
   async scrollOrWait(
@@ -626,8 +630,11 @@ export class BrowserBridge {
       signal?: AbortSignal;
     }
   ): Promise<BrowserBridgeActionResult> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
+
     this.sessionProjectRoots.set(sessionId, projectRoot);
-    if (!(await this.waitIfPaused(params.signal))) {
+    if (!(await this.waitIfPaused(sessionId, params.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
     const rec = this.resolveActiveGuest(sessionId);
@@ -643,7 +650,10 @@ export class BrowserBridge {
       const needle = params.waitForText.trim();
       const deadline = Date.now() + Math.min(15_000, Math.max(1000, params.waitMs ?? 8000));
       while (Date.now() < deadline) {
-        if (params.signal?.aborted) return { ok: false, error: "等待已中止。" };
+        if (params.signal?.aborted || this.cancelledSessions.has(sessionId)) {
+          return { ok: false, paused: true, error: "等待已中止。" };
+        }
+        if (rec.webContents.isDestroyed()) return { ok: false, error: "浏览器标签页已关闭。" };
         const found = await rec.webContents
           .executeJavaScript(`(document.body?.innerText || "").includes(${JSON.stringify(needle)})`)
           .catch(() => false);
@@ -651,59 +661,87 @@ export class BrowserBridge {
         await new Promise((r) => setTimeout(r, 300));
       }
     } else if (params.waitMs && params.waitMs > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(10_000, params.waitMs!)));
+      const sleepMs = Math.min(10_000, params.waitMs);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          params.signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, sleepMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        params.signal?.addEventListener("abort", onAbort, { once: true });
+      });
     }
 
+    const { url, title } = safeWcMeta(rec.webContents);
     return {
       ok: true,
       tabId: rec.webContents.id,
-      url: rec.webContents.getURL(),
-      title: rec.webContents.getTitle(),
+      url,
+      title,
       recentDownloads: [...rec.recentDownloads],
     };
   }
 
   async extract(
     sessionId: string,
-    mode: "text" | "tables" | "console"
+    mode: "text" | "tables" | "console",
+    signal?: AbortSignal
   ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, error: ownerErr };
+    if (!(await this.waitIfPaused(sessionId, signal))) {
+      return { ok: false, error: "浏览器操控已由用户暂停或取消，已阻止读取页面内容。" };
+    }
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
+    const { url, title } = safeWcMeta(rec.webContents);
     if (mode === "console") {
       return {
         ok: true,
         data: {
-          url: rec.webContents.getURL(),
-          title: rec.webContents.getTitle(),
+          url,
+          title,
           errors: [...rec.consoleErrors],
           recentDownloads: [...rec.recentDownloads],
         },
       };
     }
-    const script = EXTRACT_PAGE_SCRIPT.replace("__MODE__", JSON.stringify(mode));
-    const data = await rec.webContents.executeJavaScript(script);
-    return {
-      ok: true,
-      data: {
-        ...(typeof data === "object" && data ? data : { value: data }),
-        recentDownloads: [...rec.recentDownloads],
-      },
-    };
+    try {
+      const data = await extractGuestContent(rec, mode);
+      return {
+        ok: true,
+        data: {
+          ...(typeof data === "object" && data ? data : { value: data }),
+          recentDownloads: [...rec.recentDownloads],
+        },
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   async screenshot(
-    sessionId: string
+    sessionId: string,
+    signal?: AbortSignal
   ): Promise<{ ok: boolean; dataBase64?: string; url?: string; title?: string; error?: string }> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, error: ownerErr };
+    if (!(await this.waitIfPaused(sessionId, signal))) {
+      return { ok: false, error: "浏览器操控已由用户暂停或取消，已阻止截取页面画面。" };
+    }
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
-    const image = await rec.webContents.capturePage();
-    const png = image.toPNG();
-    return {
-      ok: true,
-      dataBase64: png.toString("base64"),
-      url: rec.webContents.getURL(),
-      title: rec.webContents.getTitle(),
-    };
+    try {
+      const image = await rec.webContents.capturePage();
+      const png = image.toPNG();
+      const { url, title } = safeWcMeta(rec.webContents);
+      return { ok: true, dataBase64: png.toString("base64"), url, title };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   async requestHuman(
@@ -711,9 +749,17 @@ export class BrowserBridge {
     reason: string,
     signal?: AbortSignal
   ): Promise<{ ok: boolean; resumed: boolean; url?: string; title?: string; error?: string }> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, resumed: false, error: ownerErr };
+    if (signal?.aborted) {
+      return { ok: false, resumed: false, error: "等待人工接管已中止。" };
+    }
+    if (this.pendingHuman && this.pendingHuman.sessionId !== sessionId) {
+      return { ok: false, resumed: false, error: "另一会话正在等待人工接管浏览器。" };
+    }
+
     const rec = this.resolveActiveGuest(sessionId);
-    const url = rec?.webContents.getURL() ?? "";
-    const title = rec?.webContents.getTitle() ?? "";
+    const { url, title } = rec ? safeWcMeta(rec.webContents) : { url: "", title: "" };
     this.updateState({
       phase: "awaiting_human",
       sessionId,
@@ -727,6 +773,9 @@ export class BrowserBridge {
     const decision = await new Promise<"resumed" | "cancelled">((resolve) => {
       const onAbort = () => {
         if (this.pendingHuman?.resolve === finish) this.pendingHuman = null;
+        if (this.state.sessionId === sessionId && this.state.phase === "awaiting_human") {
+          this.resetToIdle("cancelled");
+        }
         resolve("cancelled");
       };
       const finish = (d: "resumed" | "cancelled") => {
@@ -738,19 +787,20 @@ export class BrowserBridge {
     });
 
     const latestRec = this.resolveActiveGuest(sessionId);
+    const latestMeta = latestRec ? safeWcMeta(latestRec.webContents) : { url, title };
     return {
       ok: decision === "resumed",
       resumed: decision === "resumed",
-      url: latestRec?.webContents.getURL() ?? url,
-      title: latestRec?.webContents.getTitle() ?? title,
+      url: latestMeta.url,
+      title: latestMeta.title,
       ...(decision !== "resumed" ? { error: "用户取消了人工接管续跑。" } : {}),
     };
   }
 
   dispose(): void {
-    this.cancelControl();
+    this.resetToIdle("cancelled");
     for (const p of this.pendingOpens.splice(0)) {
-      clearTimeout(p.timer);
+      p.cleanup();
       p.reject(new Error("应用正在退出"));
     }
     for (const rec of this.guests.values()) {
@@ -763,5 +813,8 @@ export class BrowserBridge {
       }
     }
     this.guests.clear();
+    this.sessionTabs.clear();
+    this.tabOwners.clear();
+    this.reservedDownloadPaths.clear();
   }
 }

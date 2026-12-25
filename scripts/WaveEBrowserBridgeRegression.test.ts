@@ -16,11 +16,13 @@ import {
 } from "../apps/desktop/src/BrowserBridgePolicy.js";
 import {
   BROWSER_ACT_TOOL,
+  BROWSER_EXTRACT_TOOL,
   BROWSER_NAVIGATE_TOOL,
   BROWSER_REQUEST_HUMAN_TOOL,
   BROWSER_SNAPSHOT_TOOL,
   executeBrowserBridgeTool,
 } from "../apps/desktop/src/BrowserBridgeTools.js";
+import { taskAuthorization } from "../apps/desktop/src/TaskAuthorization.js";
 
 test("Wave E: URL protocol allowlist, tiered high-risk classifier, AXTree compact snapshot, and inbox download path", () => {
   // 1. Strict http/https only
@@ -104,6 +106,34 @@ test("Wave E: URL protocol allowlist, tiered high-risk classifier, AXTree compac
     }).category,
     "upload"
   );
+  // Audit P1 fixes: standalone publish/delete verbs & /login URL classification
+  assert.equal(
+    classifyHighRiskBrowserAction({
+      action: "click",
+      url: "https://mail.example.com/compose",
+      elementRole: "button",
+      elementName: "发送",
+    }).category,
+    "publish"
+  );
+  assert.equal(
+    classifyHighRiskBrowserAction({
+      action: "click",
+      url: "https://app.example.com/items",
+      elementRole: "button",
+      elementName: "Remove",
+    }).category,
+    "delete"
+  );
+  assert.equal(
+    classifyHighRiskBrowserAction({
+      action: "fill",
+      url: "https://sso.example.com/login",
+      elementRole: "textbox",
+      elementName: "Account",
+    }).category,
+    "credential"
+  );
 
   // 3. AXTree compact snapshot filters noise and assigns stable [eN] refs
   const snap = buildCompactAxSnapshot([
@@ -168,7 +198,30 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
             };
           }
           if (cmd === "DOM.describeNode") {
-            return { node: { attributes: ["type", "button"] } };
+            const bid = params?.backendNodeId;
+            return {
+              node: {
+                nodeName: "BUTTON",
+                attributes: ["type", "button", "aria-label", bid === 202 ? "清空全部数据" : "导出月度账单"],
+              },
+            };
+          }
+          if (cmd === "DOM.resolveNode") {
+            const bid = params?.backendNodeId;
+            return { object: { objectId: `obj-${String(bid)}` } };
+          }
+          if (cmd === "Runtime.callFunctionOn") {
+            const objId = String(params?.objectId ?? "");
+            return {
+              result: {
+                value: {
+                  connected: true,
+                  tagName: "button",
+                  inputType: "button",
+                  label: objId === "obj-202" ? "清空全部数据" : "导出月度账单",
+                },
+              },
+            };
           }
           if (cmd === "DOM.getBoxModel") {
             return { model: { content: [100, 200, 180, 200, 180, 240, 100, 240] } };
@@ -266,7 +319,7 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
     assert.equal(highRiskDenied.outputText, "denied");
     assert.equal(permCalls[permCalls.length - 1]?.onceOnly, true);
 
-    // 5. Managed download routes directly into project 待整理文件/ and attaches to AI results
+    // 5. Audit P0 fix: managed download is SYNCHRONOUS (valid for Electron will-download) and deduplicates concurrent names
     let savedPath = "";
     const mockDownload = Object.assign(new EventEmitter(), {
       getFilename: () => "billing_dec.xlsx",
@@ -275,13 +328,45 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
       },
       getSavePath: () => savedPath,
     });
-    const dlRes = await bridge.handleManagedDownload(77, mockDownload as unknown as DownloadItem);
+    const dlRes = bridge.handleManagedDownload(77, mockDownload as unknown as DownloadItem);
+    assert.equal(dlRes instanceof Promise, false, "handleManagedDownload must be synchronous");
     assert.equal(dlRes.managed, true);
     assert.equal(dlRes.relativePath, "待整理文件/billing_dec.xlsx");
-    mockDownload.emit("done", {}, "completed");
-    assert.deepEqual(savedDownloads, ["待整理文件/billing_dec.xlsx"]);
+    assert.equal(savedPath, join(projDir, "待整理文件", "billing_dec.xlsx"));
 
-    // 6. Human handoff pauses cleanly and resumes when user clicks Continue
+    let savedPath2 = "";
+    const mockDownload2 = Object.assign(new EventEmitter(), {
+      getFilename: () => "billing_dec.xlsx",
+      setSavePath: (p: string) => {
+        savedPath2 = p;
+      },
+      getSavePath: () => savedPath2,
+    });
+    const dlRes2 = bridge.handleManagedDownload(77, mockDownload2 as unknown as DownloadItem);
+    assert.equal(dlRes2.managed, true);
+    assert.equal(dlRes2.relativePath, "待整理文件/billing_dec_2.xlsx");
+
+    mockDownload.emit("done", {}, "completed");
+    mockDownload2.emit("done", {}, "completed");
+    assert.deepEqual(savedDownloads, ["待整理文件/billing_dec.xlsx", "待整理文件/billing_dec_2.xlsx"]);
+
+    // 6. Audit P0 fix: physical mouseDown input-event triggers user takeover and pauses subsequent extract until resumed
+    mockGuest.emit("input-event", {}, { type: "mouseDown" });
+    assert.equal(bridge.getState().phase, "paused_by_user");
+    let extractDone = false;
+    const extractPromise = executeBrowserBridgeTool(BROWSER_EXTRACT_TOOL, { mode: "page" }, ctx).then(
+      (res) => {
+        extractDone = true;
+        return res;
+      }
+    );
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(extractDone, false, "extract must wait while paused by user");
+    bridge.resumeByUser();
+    const extractRes = await extractPromise;
+    assert.ok(!extractRes.isError, extractRes.outputText);
+
+    // 7. Human handoff pauses cleanly and resumes when user clicks Continue
     const handoffPromise = executeBrowserBridgeTool(
       BROWSER_REQUEST_HUMAN_TOOL,
       { reason: "请扫码登录 ERP" },
@@ -294,6 +379,83 @@ test("Wave E: BrowserBridge enforces partition isolation, tiered approvals, huma
     assert.ok(!handoffRes.isError, handoffRes.outputText);
     assert.equal(JSON.parse(handoffRes.outputText).resumed, true);
     assert.ok(states.includes("awaiting_human"));
+
+    // 8. Audit P0 fixes: TaskAuthorization honors allowSessionRemember (Tier 1 in ask) and requireLiveConfirm (Tier 2 in full)
+    let askCountAskPreset = 0;
+    const authAsk = taskAuthorization({
+      root: projDir,
+      access: {
+        providerId: "api:test",
+        modelId: "test-model",
+        preset: "ask",
+        readOnly: false,
+        noCommands: false,
+        noNetwork: false,
+        noExtensions: false,
+        noDesktop: false,
+      },
+      policy: {
+        autoApproveProjectReads: true,
+        autoApproveProjectWrites: false,
+        requireConfirmForShell: true,
+        rememberSessionApprovals: true,
+      },
+      ask: async (p) => {
+        askCountAskPreset += 1;
+        assert.equal(p.onceOnly, false, "allowSessionRemember must clear onceOnly in ask preset");
+        return true;
+      },
+      current: () => true,
+    });
+    assert.equal(
+      await authAsk.authorize({
+        kind: "execute",
+        title: "浏览器导航",
+        summary: "打开 ERP",
+        permKey: "browser-session",
+        allowSessionRemember: true,
+      }),
+      true
+    );
+    assert.equal(askCountAskPreset, 1);
+
+    let fullPresetLiveAsked = false;
+    const authFull = taskAuthorization({
+      root: projDir,
+      access: {
+        providerId: "api:test",
+        modelId: "test-model",
+        preset: "full",
+        readOnly: false,
+        noCommands: false,
+        noNetwork: false,
+        noExtensions: false,
+        noDesktop: false,
+      },
+      policy: {
+        autoApproveProjectReads: true,
+        autoApproveProjectWrites: false,
+        requireConfirmForShell: true,
+        rememberSessionApprovals: true,
+      },
+      ask: async () => {
+        fullPresetLiveAsked = true;
+        return false;
+      },
+      current: () => true,
+    });
+    assert.equal(
+      await authFull.authorize({
+        kind: "execute",
+        title: "高风险浏览器操作",
+        summary: "确认付款",
+        permKey: "browser-highrisk-1",
+        onceOnly: true,
+        requireLiveConfirm: true,
+      }),
+      false
+    );
+    assert.equal(fullPresetLiveAsked, true, "requireLiveConfirm must still ask even under full preset");
 
     bridge.dispose();
   } finally {

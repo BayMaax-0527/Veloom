@@ -239,7 +239,7 @@ export function SettingsNetworkEnvSection({
           <h3>{t("sc.net.envHeading")}</h3>
         </header>
         <div className="vl-settings-list">
-          <SettingsPortableRuntimeCard onNotice={onNotice} />
+          <SettingsPortableRuntimeCard onNotice={onNotice} onRuntimeChanged={() => void runEnvProbe()} />
           <details className="vl-settings-disclosure">
             <summary>
               <div className="vl-disclosure-summary-copy">

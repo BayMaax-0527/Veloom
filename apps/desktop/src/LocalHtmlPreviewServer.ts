@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { dirname, extname, relative, resolve, sep } from "node:path";
+import { dirname, extname, relative, resolve } from "node:path";
+import { isBlockedSensitiveHostPath, isContainedPath } from "@veloom/shared/SecurityRules.js";
 
 interface PreviewGrant {
   projectRoot: string;
   baseDir: string;
   entryFile: string;
+  expiresAt: number;
 }
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -33,81 +35,142 @@ const MIME_BY_EXT: Record<string, string> = {
 
 const MAX_SERVED_BYTES = 16 * 1024 * 1024;
 const MAX_GRANTS = 24;
+const GRANT_TTL_MS = 30 * 60 * 1000;
 
 let server: Server | null = null;
 let boundPort = 0;
+let serverStartPromise: Promise<number> | null = null;
 const grants = new Map<string, PreviewGrant>();
 
-function isPathInside(target: string, root: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep));
+function pruneExpiredGrants(now = Date.now()): void {
+  for (const [token, grant] of grants.entries()) {
+    if (grant.expiresAt <= now) grants.delete(token);
+  }
+}
+
+function isSafeRelativeSegment(seg: string): boolean {
+  if (!seg || seg === "." || seg === "..") return false;
+  if (seg.startsWith(".")) return false; // block dotfiles (.env, .git, .npmrc, etc.)
+  if (seg.includes("/") || seg.includes("\\") || seg.includes("\0") || seg.includes(":")) return false;
+  return true;
 }
 
 async function ensureServer(): Promise<number> {
   if (server && boundPort > 0) return boundPort;
-  const s = createServer(async (req, res) => {
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      res.writeHead(405).end();
-      return;
-    }
-    try {
-      const parsed = new URL(req.url || "/", "http://127.0.0.1");
-      const segments = parsed.pathname.split("/").filter(Boolean);
-      const token = segments[0] ?? "";
-      const grant = grants.get(token);
-      if (!grant) {
-        res.writeHead(404).end("Not Found");
+  if (serverStartPromise) return serverStartPromise;
+
+  serverStartPromise = (async () => {
+    const s = createServer(async (req, res) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.writeHead(405).end();
         return;
       }
-      const relParts = segments.slice(1).map((seg) => decodeURIComponent(seg));
-      const requested = relParts.length > 0 ? resolve(grant.baseDir, ...relParts) : grant.entryFile;
-      const realTarget = await realpath(requested);
-      if (!isPathInside(realTarget, grant.projectRoot)) {
+      const hostHeader = (req.headers.host ?? "").trim().toLowerCase();
+      if (hostHeader !== `127.0.0.1:${boundPort}`) {
         res.writeHead(403).end("Forbidden");
         return;
       }
-      const st = await stat(realTarget);
-      if (!st.isFile() || st.size > MAX_SERVED_BYTES) {
-        res.writeHead(404).end("Not Found");
-        return;
-      }
-      const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()] ?? "application/octet-stream";
-      res.writeHead(200, {
-        "Content-Type": mime,
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      });
-      if (req.method === "HEAD") {
-        res.end();
-        return;
-      }
-      const buf = await readFile(realTarget);
-      res.end(buf);
-    } catch {
-      res.writeHead(404).end("Not Found");
-    }
-  });
+      try {
+        pruneExpiredGrants();
+        const parsed = new URL(req.url || "/", `http://127.0.0.1:${boundPort}`);
+        const segments = parsed.pathname.split("/").filter(Boolean);
+        const token = segments[0] ?? "";
+        const grant = grants.get(token);
+        if (!grant) {
+          res.writeHead(404).end("Not Found");
+          return;
+        }
+        grant.expiresAt = Date.now() + GRANT_TTL_MS;
 
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    s.once("error", rejectPromise);
-    s.listen(0, "127.0.0.1", () => {
-      const addr = s.address();
-      if (addr && typeof addr === "object") {
-        boundPort = addr.port;
-        server = s;
-        resolvePromise();
-      } else {
-        rejectPromise(new Error("Failed to bind local HTML preview server"));
+        let requested: string;
+        if (segments.length <= 1) {
+          requested = grant.entryFile;
+        } else {
+          const decodedParts: string[] = [];
+          for (const rawSeg of segments.slice(1)) {
+            let dec: string;
+            try {
+              dec = decodeURIComponent(rawSeg);
+            } catch {
+              res.writeHead(404).end("Not Found");
+              return;
+            }
+            if (!isSafeRelativeSegment(dec)) {
+              res.writeHead(404).end("Not Found");
+              return;
+            }
+            decodedParts.push(dec);
+          }
+          requested = resolve(grant.baseDir, ...decodedParts);
+          if (!isContainedPath(requested, grant.baseDir)) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+        }
+
+        const realTarget = await realpath(requested);
+        if (!isContainedPath(realTarget, grant.baseDir) || !isContainedPath(realTarget, grant.projectRoot)) {
+          res.writeHead(404).end("Not Found");
+          return;
+        }
+        const sensitive = isBlockedSensitiveHostPath({ realTargetPath: realTarget });
+        if (sensitive.blocked) {
+          res.writeHead(404).end("Not Found");
+          return;
+        }
+        const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()];
+        if (!mime) {
+          res.writeHead(403).end("Forbidden");
+          return;
+        }
+        const st = await stat(realTarget);
+        if (!st.isFile() || st.size > MAX_SERVED_BYTES) {
+          res.writeHead(404).end("Not Found");
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": mime,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        if (req.method === "HEAD") {
+          res.end();
+          return;
+        }
+        const buf = await readFile(realTarget);
+        res.end(buf);
+      } catch {
+        res.writeHead(404).end("Not Found");
       }
     });
-  });
-  return boundPort;
+
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      s.once("error", rejectPromise);
+      s.listen(0, "127.0.0.1", () => {
+        const addr = s.address();
+        if (addr && typeof addr === "object") {
+          boundPort = addr.port;
+          server = s;
+          resolvePromise();
+        } else {
+          rejectPromise(new Error("Failed to bind local HTML preview server"));
+        }
+      });
+    });
+    return boundPort;
+  })();
+
+  try {
+    return await serverStartPromise;
+  } finally {
+    serverStartPromise = null;
+  }
 }
 
 /**
  * Serves a verified workspace HTML file on an ephemeral 127.0.0.1 loopback URL
- * guarded by a 128-bit random token and realpath boundary check so the right-pane
- * browser can render pages that intentionally depend on external CDNs or DevTools.
+ * guarded by a 128-bit random token, baseDir + realpath boundary checks, allowlisted
+ * web asset MIME types, dotfile/sensitive-file blocking, and sliding TTL expiry.
  */
 export async function serveLocalHtmlPreview(
   verifiedFilePath: string,
@@ -115,7 +178,7 @@ export async function serveLocalHtmlPreview(
 ): Promise<{ url: string }> {
   const realRoot = await realpath(verifiedProjectRoot);
   const realFile = await realpath(verifiedFilePath);
-  if (!isPathInside(realFile, realRoot)) {
+  if (!isContainedPath(realFile, realRoot)) {
     throw new Error("文件路径超出当前项目范围");
   }
   const ext = extname(realFile).toLowerCase();
@@ -124,9 +187,11 @@ export async function serveLocalHtmlPreview(
   }
   const port = await ensureServer();
   const baseDir = dirname(realFile);
+  pruneExpiredGrants();
   let token = "";
   for (const [existingToken, g] of grants) {
     if (g.entryFile === realFile && g.projectRoot === realRoot) {
+      g.expiresAt = Date.now() + GRANT_TTL_MS;
       token = existingToken;
       break;
     }
@@ -137,17 +202,32 @@ export async function serveLocalHtmlPreview(
       if (oldest) grants.delete(oldest);
     }
     token = randomBytes(16).toString("hex");
-    grants.set(token, { projectRoot: realRoot, baseDir, entryFile: realFile });
+    grants.set(token, {
+      projectRoot: realRoot,
+      baseDir,
+      entryFile: realFile,
+      expiresAt: Date.now() + GRANT_TTL_MS,
+    });
   }
   const fileName = encodeURIComponent(relative(baseDir, realFile));
   return { url: `http://127.0.0.1:${port}/${token}/${fileName}` };
 }
 
+export function revokeProjectHtmlPreviewGrants(projectRoot: string): void {
+  for (const [token, grant] of grants.entries()) {
+    if (isContainedPath(grant.projectRoot, projectRoot)) {
+      grants.delete(token);
+    }
+  }
+}
+
 export function closeLocalHtmlPreviewServer(): void {
   grants.clear();
   boundPort = 0;
+  serverStartPromise = null;
   if (server) {
     try {
+      server.closeAllConnections?.();
       server.close();
     } catch {
       // ignore

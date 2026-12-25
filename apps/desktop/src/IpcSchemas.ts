@@ -492,7 +492,7 @@ const scheduledTaskInputSchema = z.looseObject({
 const speechStartSessionSchema = z
   .looseObject({
     engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
-    language: z.string().max(32).optional(),
+    language: z.enum(["auto", "zh", "en", "yue", "ja", "ko"]).optional(),
     projectId: z.string().max(256).nullish(),
     projectRoot: z.string().max(2048).nullish(),
     recordAudioPath: z.string().max(2048).nullish(),
@@ -707,13 +707,13 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:exportHtmlToPdf": z.tuple([
     z.looseObject({
       defaultFileName: nonEmptyStr,
-      html: z.string(),
+      html: z.string().max(12_000_000),
     }),
   ]),
   "veloom:files:exportHtmlToPng": z.tuple([
     z.strictObject({
       defaultFileName: nonEmptyStr,
-      html: z.string(),
+      html: z.string().max(12_000_000),
       width: finiteNum.optional(),
     }),
   ]),
@@ -822,7 +822,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:speech:uninstall": emptyTuple,
   "veloom:speech:openSettings": emptyTuple,
   "veloom:speech:install": z.tuple([
-    z.string().nullish(),
+    z.enum(["auto", "official", "mirror"]).nullish(),
     z.enum(["paraformer_zh_en", "sensevoice_small"]).nullish(),
   ]),
   "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),

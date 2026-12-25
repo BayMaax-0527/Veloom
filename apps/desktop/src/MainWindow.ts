@@ -93,20 +93,18 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
         state,
       });
     };
-    const managePromise =
+    const managedRes =
       guestId !== null && rt.browserBridge
-        ? rt.browserBridge.handleManagedDownload(guestId, item).catch(() => ({ managed: false }))
-        : Promise.resolve({ managed: false });
-    void managePromise.then((res) => {
-      if (!res.managed && typeof item.setSaveDialogOptions === "function") {
-        try {
-          item.setSaveDialogOptions({ defaultPath: safeFileName });
-        } catch {
-          // ignore if save path is already configured
-        }
+        ? rt.browserBridge.handleManagedDownload(guestId, item)
+        : { managed: false };
+    if (!managedRes.managed && typeof item.setSaveDialogOptions === "function") {
+      try {
+        item.setSaveDialogOptions({ defaultPath: safeFileName });
+      } catch {
+        // ignore if save path is already configured
       }
-      emit("progressing");
-    });
+    }
+    emit("progressing");
     item.on("updated", (_e, state) => {
       emit(state === "interrupted" ? "interrupted" : "progressing");
     });

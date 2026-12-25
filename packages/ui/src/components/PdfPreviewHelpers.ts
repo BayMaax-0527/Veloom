@@ -178,9 +178,25 @@ export function parsePdfAnchorHash(rawHash: string): { page: number; quote?: str
   let quote: string | undefined;
   const rest = pageMatch[2];
   if (rest) {
-    const params = new URLSearchParams(rest);
-    const q = (params.get("quote") ?? params.get("q") ?? "").trim();
-    if (q) quote = q.slice(0, 240);
+    // Parse manually with decodeURIComponent (not URLSearchParams) so literal '+' in quotes is preserved.
+    for (const part of rest.split("&")) {
+      const eq = part.indexOf("=");
+      if (eq < 0) continue;
+      const key = part.slice(0, eq).trim().toLowerCase();
+      if (key !== "quote" && key !== "q") continue;
+      const rawVal = part.slice(eq + 1);
+      let decoded = rawVal;
+      try {
+        decoded = decodeURIComponent(rawVal);
+      } catch {
+        // keep raw if malformed percent-encoding
+      }
+      const q = decoded.trim();
+      if (q) {
+        quote = q.slice(0, 240);
+        break;
+      }
+    }
   }
   return quote ? { page, quote } : { page };
 }

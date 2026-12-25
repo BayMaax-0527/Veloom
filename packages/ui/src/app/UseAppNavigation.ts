@@ -58,7 +58,7 @@ export interface UseAppNavigationParams {
   showRightPane: boolean;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
-  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  clearRequestedWebUrls: () => void;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   attachments: PromptAttachment[];
@@ -105,7 +105,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     showRightPane,
     setShowRightPane,
     setRequestedFilePath,
-    setRequestedWebUrl,
+    clearRequestedWebUrls,
     input,
     setInput,
     attachments,
@@ -251,7 +251,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
       setRequestedSpaceFilePath(null);
     }
     setRequestedFilePath(null);
-    setRequestedWebUrl(null);
+    clearRequestedWebUrls();
     setQuickOpen(false);
     setQuickShowTranscript(false);
     setQuickPinned(false);

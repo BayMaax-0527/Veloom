@@ -212,6 +212,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
       bumpSessionRevision(rt, sessionId);
       rt.apiSessionApprovedPermissions.delete(sessionId);
       rt.webSearchGrants?.revokeSession(sessionId);
+      rt.browserBridge?.clearSession(sessionId);
       rt.autoTitleEligibleSessions.delete(sessionId);
       await disposeSessionMcpPool(sessionId).catch(() => {});
       await closeLiveSession(rt, sessionId);
@@ -248,6 +249,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
         clearSessionTurnState(rt, sessionId);
         invalidateSessionApprovals(rt, sessionId);
+        rt.browserBridge?.clearSession(sessionId);
         await disposeSessionMcpPool(sessionId).catch(() => {});
         await closeLiveSession(rt, sessionId);
       }

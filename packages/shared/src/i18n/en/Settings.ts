@@ -71,7 +71,7 @@ export const EN_SETTINGS = {
   "settings.search.chatDefaultModel": "Default Engine, Model, Reasoning Level & ACP Mode",
   "settings.search.chatInstructions": "Global Custom Instructions & Presets",
   "settings.search.chatTemplates": "Prompt Templates (/trigger Expansion & Variable Slots)",
-  "settings.search.chatSpeech": "Voice Input (Offline SenseVoice / Cloud Transcription)",
+  "settings.search.chatSpeech": "Voice Input (Offline Paraformer / SenseVoice · Cloud Transcription)",
   "settings.search.chatCompact": "Auto Context Compaction, Summary Model & Max Tool Rounds",
   "settings.search.providersChannels": "Local CLI (ACP) & Direct API Channels",
   "settings.search.providersUsage": "Token Usage Breakdown & USD Budget Limits",

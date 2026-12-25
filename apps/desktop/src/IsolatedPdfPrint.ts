@@ -4,59 +4,135 @@ import { buildIsolatedPdfHtml, ISOLATED_PDF_CSP } from "@veloom/shared/HtmlPrevi
 
 export { buildIsolatedPdfHtml, ISOLATED_PDF_CSP };
 
+const EXPORT_PARTITION_NAME = "veloom-isolated-export";
+const EXPORT_SCHEME = "veloom-export";
+const EXPORT_URL_PREFIX = `${EXPORT_SCHEME}://render/`;
+const LOAD_TIMEOUT_MS = 30_000;
+const MAX_PNG_TEXTURE_DIM = 16_000;
+
+let exportSessionConfigured = false;
+const pendingExportDocs = new Map<string, string>();
+let exportQueue: Promise<unknown> = Promise.resolve();
+
+function ensureExportSession(): Electron.Session {
+  const exportSession = session.fromPartition(EXPORT_PARTITION_NAME);
+  if (!exportSessionConfigured) {
+    exportSessionConfigured = true;
+    exportSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    exportSession.setPermissionCheckHandler(() => false);
+    exportSession.webRequest.onBeforeRequest((details, callback) => {
+      const url = details.url || "";
+      const allowed = url.startsWith(EXPORT_URL_PREFIX) || url.startsWith("data:") || url === "about:blank";
+      callback({ cancel: !allowed });
+    });
+    exportSession.protocol.handle(EXPORT_SCHEME, (request) => {
+      if (request.method !== "GET") return new Response(null, { status: 405 });
+      const html = pendingExportDocs.get(request.url);
+      if (html === undefined) return new Response(null, { status: 404 });
+      pendingExportDocs.delete(request.url);
+      return new Response(html, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": ISOLATED_PDF_CSP,
+          "Cache-Control": "no-store",
+        },
+      });
+    });
+  }
+  return exportSession;
+}
+
 async function withIsolatedStaticWindow<T>(
   rawHtml: string,
   width: number,
   height: number,
   fn: (win: BrowserWindow) => Promise<T>
 ): Promise<T> {
-  const partitionName = `veloom-pdf-export-${randomUUID()}`;
-  const pdfSession = session.fromPartition(partitionName);
-  pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  pdfSession.setPermissionCheckHandler(() => false);
-  pdfSession.webRequest.onBeforeRequest((details, callback) => {
-    const url = details.url || "";
-    callback({ cancel: !(url.startsWith("data:") || url === "about:blank") });
-  });
-  const win = new BrowserWindow({
-    show: false,
-    width,
-    height,
-    backgroundColor: "#ffffff",
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      javascript: false,
-      webSecurity: true,
-      allowRunningInsecureContent: false,
-      partition: partitionName,
-    },
-  });
-  try {
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("will-navigate", (event) => event.preventDefault());
-    win.webContents.on("will-redirect", (event) => event.preventDefault());
+  const run = async (): Promise<T> => {
+    const exportSession = ensureExportSession();
+    const docUrl = `${EXPORT_URL_PREFIX}${randomUUID()}`;
     const finalHtml = buildIsolatedPdfHtml(rawHtml);
-    const loaded = new Promise<void>((resolve) => {
-      win.webContents.once("did-finish-load", () => resolve());
+    pendingExportDocs.set(docUrl, finalHtml);
+
+    const win = new BrowserWindow({
+      show: false,
+      width,
+      height,
+      backgroundColor: "#ffffff",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        partition: EXPORT_PARTITION_NAME,
+      },
     });
-    await win.loadURL(
-      `data:text/html;charset=utf-8;base64,${Buffer.from(finalHtml, "utf8").toString("base64")}`
-    );
-    await loaded;
-    // Allow Chromium compositor one frame to decode inline data: images & embedded fonts.
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    return await fn(win);
-  } finally {
-    if (!win.isDestroyed()) win.destroy();
-    await pdfSession.clearStorageData().catch(() => {});
-  }
+    try {
+      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      win.webContents.on("will-navigate", (event, url) => {
+        if (url !== docUrl) event.preventDefault();
+      });
+      win.webContents.on("will-redirect", (event) => event.preventDefault());
+
+      const loaded = new Promise<void>((resolveLoad, rejectLoad) => {
+        const timer = setTimeout(() => {
+          cleanup();
+          rejectLoad(new Error("导出渲染超时"));
+        }, LOAD_TIMEOUT_MS);
+        const cleanup = () => {
+          clearTimeout(timer);
+          if (!win.isDestroyed()) {
+            win.webContents.off("did-finish-load", onFinish);
+            win.webContents.off("did-fail-load", onFail);
+            win.webContents.off("render-process-gone", onGone);
+          }
+        };
+        const onFinish = () => {
+          cleanup();
+          resolveLoad();
+        };
+        const onFail = (
+          _e: Electron.Event,
+          code: number,
+          desc: string,
+          _url: string,
+          isMainFrame: boolean
+        ) => {
+          if (!isMainFrame) return;
+          cleanup();
+          rejectLoad(new Error(`导出页面加载失败 (${code}: ${desc})`));
+        };
+        const onGone = () => {
+          cleanup();
+          rejectLoad(new Error("导出渲染进程异常退出"));
+        };
+        win.webContents.once("did-finish-load", onFinish);
+        win.webContents.on("did-fail-load", onFail);
+        win.webContents.once("render-process-gone", onGone);
+      });
+
+      await win.loadURL(docUrl);
+      await loaded;
+      // Allow Chromium compositor one frame to decode inline data: images & embedded fonts.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return await fn(win);
+    } finally {
+      pendingExportDocs.delete(docUrl);
+      if (!win.isDestroyed()) win.destroy();
+      await exportSession.clearStorageData().catch(() => {});
+    }
+  };
+
+  const next = exportQueue.then(run, run);
+  exportQueue = next.catch(() => {});
+  return next;
 }
 
 /**
  * Renders self-contained HTML to PDF bytes inside a zero-JS, zero-network ephemeral
- * BrowserWindow partition. Waits for load and inline data-URI asset decode before printing.
+ * BrowserWindow on a shared non-persistent export partition.
  */
 export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
   return withIsolatedStaticWindow(rawHtml, 960, 1200, async (win) => {
@@ -71,8 +147,8 @@ export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
 
 /**
  * Renders self-contained HTML to a crisp full-length PNG image inside the exact same
- * zero-JS, zero-network ephemeral BrowserWindow. Uses CDP captureBeyondViewport so tall
- * Markdown / HTML documents capture cleanly without running page JavaScript.
+ * zero-JS, zero-network ephemeral BrowserWindow. Automatically scales DPR to keep
+ * output strictly under Chromium's 16,384 px GPU texture limit.
  */
 export async function captureHtmlToPngBuffer(
   rawHtml: string,
@@ -91,11 +167,12 @@ export async function captureHtmlToPngBuffer(
       const content = metrics.cssContentSize ?? metrics.contentSize;
       const clipWidth = Math.max(width, Math.min(1600, Math.ceil(content?.width ?? width)));
       const clipHeight = Math.max(240, Math.min(maxHeight, Math.ceil(content?.height ?? 1200)));
+      const scale = clipHeight * 2 <= MAX_PNG_TEXTURE_DIM && clipWidth * 2 <= MAX_PNG_TEXTURE_DIM ? 2 : 1;
       const shot = (await dbg.sendCommand("Page.captureScreenshot", {
         format: "png",
         fromSurface: true,
         captureBeyondViewport: true,
-        clip: { x: 0, y: 0, width: clipWidth, height: clipHeight, scale: 2 },
+        clip: { x: 0, y: 0, width: clipWidth, height: clipHeight, scale },
       })) as { data: string };
       return Buffer.from(shot.data, "base64");
     } catch {

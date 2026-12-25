@@ -148,7 +148,7 @@ export function buildUvDownloadCandidates(
   source: PortableRuntimeSource,
   customOfficialBase?: string,
   customMirrorBase?: string
-): Array<{ url: string; sourceLabel: string }> {
+): Array<{ url: string; sourceLabel: string; expectedBase?: string }> {
   const officialUrl = `${(customOfficialBase ?? UV_GITHUB_RELEASE_BASE).replace(/\/+$/, "")}/${artifact.archiveName}`;
   const mirrorUrl = customMirrorBase
     ? `${customMirrorBase.replace(/\/+$/, "")}/${artifact.archiveName}`
@@ -156,13 +156,13 @@ export function buildUvDownloadCandidates(
 
   if (source === "official") {
     return [
-      { url: officialUrl, sourceLabel: "GitHub Releases 官方源" },
-      { url: mirrorUrl, sourceLabel: "国内加速镜像" },
+      { url: officialUrl, sourceLabel: "GitHub Releases 官方源", expectedBase: customOfficialBase },
+      { url: mirrorUrl, sourceLabel: "国内加速镜像", expectedBase: customMirrorBase },
     ];
   }
   return [
-    { url: mirrorUrl, sourceLabel: "国内加速镜像" },
-    { url: officialUrl, sourceLabel: "GitHub Releases 官方源" },
+    { url: mirrorUrl, sourceLabel: "国内加速镜像", expectedBase: customMirrorBase },
+    { url: officialUrl, sourceLabel: "GitHub Releases 官方源", expectedBase: customOfficialBase },
   ];
 }
 
@@ -189,23 +189,42 @@ export function isSafePythonPackageSpec(raw: string): boolean {
 
 /**
  * Constructs a strictly isolated environment for portable Python / uv subprocesses:
- * sets VIRTUAL_ENV + PYTHONNOUSERSITE=1 + PYTHONUTF8=1 and strips host PYTHONPATH/PYTHONHOME.
+ * sets VIRTUAL_ENV + PYTHONNOUSERSITE=1 + PYTHONUTF8=1 and strips host PYTHONPATH/PYTHONHOME
+ * and Electron/Veloom internal env vars.
  */
 export function buildIsolatedPythonEnv(
   paths: PortableRuntimePaths,
   baseEnv: NodeJS.ProcessEnv = process.env,
-  extraEnv?: Record<string, string>
+  extraEnv?: Record<string, string>,
+  platform: NodeJS.Platform = process.platform
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (v === undefined) continue;
+    if (
+      k.startsWith("VELOOM_") ||
+      k.startsWith("ELECTRON_") ||
+      k.startsWith("CHROME_") ||
+      k === "NODE_OPTIONS"
+    ) {
+      continue;
+    }
+    env[k] = v;
+  }
   delete env.PYTHONHOME;
   delete env.PYTHONPATH;
+  delete env.PYTHONSTARTUP;
+  delete env.PYTHONUSERBASE;
+  delete env.PYTHONEXECUTABLE;
+  delete env.PYTHONCASEOK;
   delete env.CONDA_PREFIX;
   delete env.CONDA_DEFAULT_ENV;
 
+  const pathDelim = platform === "win32" ? ";" : delimiter;
   const existingPath = env.PATH ?? env.Path ?? "";
-  const nextPath = [paths.venvBinDir, paths.uvBinDir, existingPath].filter(Boolean).join(delimiter);
+  const nextPath = [paths.venvBinDir, paths.uvBinDir, existingPath].filter(Boolean).join(pathDelim);
   env.PATH = nextPath;
-  if (process.platform === "win32") env.Path = nextPath;
+  if (platform === "win32") env.Path = nextPath;
 
   env.VIRTUAL_ENV = paths.venvDir;
   env.PYTHONNOUSERSITE = "1";

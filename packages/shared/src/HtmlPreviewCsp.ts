@@ -14,7 +14,7 @@ export interface SurfaceAppOptions {
 }
 
 const EXISTING_CSP_META_RE = /<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi;
-const DOCTYPE_RE = /^\s*<!doctype\b[^>]*>/i;
+const DOCTYPE_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype\b[^>]*>/i;
 const COMPLETE_HTML_DOC_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html(?:\s|>))/i;
 const HTML_TITLE_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
 
@@ -76,19 +76,21 @@ export const ISOLATED_PDF_CSP =
 /**
  * Injects strict offline CSP into HTML so isolated PDF/PNG rendering can never fetch
  * remote stylesheets, scripts, fonts, or images.
+ * Prepends immediately after any leading DOCTYPE (never inside a regex-matched <head>,
+ * which can be tricked by HTML attributes containing "<head>").
  */
 export function buildIsolatedPdfHtml(rawHtml: string): string {
   const cspTag = `<meta http-equiv="Content-Security-Policy" content="${ISOLATED_PDF_CSP}">`;
   const source = stripAuthorCspMeta(rawHtml);
-  let injectedHead = false;
-  const isolatedHtml = source.replace(/<!--[\s\S]*?-->|<head\b[^>]*>/gi, (match) => {
-    if (injectedHead || match.startsWith("<!--")) return match;
-    injectedHead = true;
-    return `${match}${cspTag}`;
-  });
-  return injectedHead
-    ? isolatedHtml
-    : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${source}</body></html>`;
+  const doctypeMatch = DOCTYPE_RE.exec(source);
+  if (doctypeMatch) {
+    const idx = doctypeMatch.index + doctypeMatch[0].length;
+    return `${source.slice(0, idx)}${cspTag}${source.slice(idx)}`;
+  }
+  if (/^\s*(?:<!--[\s\S]*?-->\s*)*<html(?:\s|>)/i.test(source)) {
+    return `${cspTag}${source}`;
+  }
+  return `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${source}</body></html>`;
 }
 
 // Sandboxed pages have opaque origins. A message can only propose a draft or a copy;
@@ -100,13 +102,21 @@ export const SURFACE_APP_BOOTSTRAP = `<!doctype html><meta charset="UTF-8"><meta
 const send=(type,text)=>parent.postMessage({type,text},"*");
 window.veloomApp=Object.freeze({ask:text=>send("ask",text),copy:text=>send("copy",text),openWorkbench:()=>send("expand","")});
 let currentZoom=1;
+let measuring=false;
 const applyZoom=(z)=>{
   const next=typeof z==="number"&&Number.isFinite(z)?Math.max(0.75,Math.min(1,z)):1;
   currentZoom=next;
+  measuring=true;
   document.documentElement.style.zoom=String(next);
-  document.documentElement.style.overflow="auto";
+  if(next<1){
+    document.documentElement.style.overflow="auto";
+  }else{
+    document.documentElement.style.removeProperty("overflow");
+  }
+  requestAnimationFrame(()=>{measuring=false;});
 };
 const measureNatural=()=>{
+  measuring=true;
   const prev=document.documentElement.style.zoom;
   document.documentElement.style.zoom="1";
   const de=document.documentElement;
@@ -114,6 +124,7 @@ const measureNatural=()=>{
   const w=Math.ceil(Math.max(de?de.scrollWidth:0,b?b.scrollWidth:0,b?b.getBoundingClientRect().width:0));
   const h=Math.ceil(Math.max(de?de.scrollHeight:0,b?b.scrollHeight:0,b?b.getBoundingClientRect().height+24:0));
   document.documentElement.style.zoom=prev||String(currentZoom);
+  requestAnimationFrame(()=>{measuring=false;});
   return {width:w,height:h};
 };
 addEventListener("message",e=>{
@@ -128,6 +139,7 @@ addEventListener("message",e=>{
 addEventListener("DOMContentLoaded",()=>{
   let timer;
   const report=()=>{
+    if(measuring)return;
     clearTimeout(timer);
     timer=setTimeout(()=>{
       const m=measureNatural();
@@ -146,13 +158,24 @@ addEventListener("DOMContentLoaded",()=>{
 const RAW_INLINE_STAGE_SCRIPT = `<script>
 (()=>{
 let currentZoom=1;
+let measuring=false;
 const applyZoom=(z)=>{
   const next=typeof z==="number"&&Number.isFinite(z)?Math.max(0.75,Math.min(1,z)):1;
   currentZoom=next;
+  measuring=true;
   document.documentElement.style.zoom=String(next);
-  document.documentElement.style.overflow="auto";
+  const de=document.documentElement;
+  const overflowsX=de&&de.scrollWidth*next>window.innerWidth+1;
+  const overflowsY=de&&de.scrollHeight*next>window.innerHeight+1;
+  if(next<1||overflowsX||overflowsY){
+    document.documentElement.style.overflow="auto";
+  }else{
+    document.documentElement.style.removeProperty("overflow");
+  }
+  requestAnimationFrame(()=>{measuring=false;});
 };
 const measureNatural=()=>{
+  measuring=true;
   const prev=document.documentElement.style.zoom;
   document.documentElement.style.zoom="1";
   const de=document.documentElement;
@@ -160,6 +183,7 @@ const measureNatural=()=>{
   const w=Math.ceil(Math.max(de?de.scrollWidth:0,b?b.scrollWidth:0));
   const h=Math.ceil(Math.max(de?de.scrollHeight:0,b?b.scrollHeight:0));
   document.documentElement.style.zoom=prev||String(currentZoom);
+  requestAnimationFrame(()=>{measuring=false;});
   return {width:w,height:h};
 };
 addEventListener("message",e=>{
@@ -169,6 +193,7 @@ addEventListener("message",e=>{
 const schedule=()=>{
   let timer;
   const report=()=>{
+    if(measuring)return;
     clearTimeout(timer);
     timer=setTimeout(()=>{
       const m=measureNatural();
@@ -191,8 +216,10 @@ export function buildSandboxHtmlDocument(entry: {
   const cleaned = stripAuthorCspMeta(entry.html);
   if (entry.mode === "raw") {
     if (!entry.inlineStage) return cleaned;
-    if (/<\/body>/i.test(cleaned)) {
-      return cleaned.replace(/<\/body>/i, `${RAW_INLINE_STAGE_SCRIPT}</body>`);
+    const lower = cleaned.toLowerCase();
+    const lastBodyClose = lower.lastIndexOf("</body>");
+    if (lastBodyClose !== -1) {
+      return `${cleaned.slice(0, lastBodyClose)}${RAW_INLINE_STAGE_SCRIPT}${cleaned.slice(lastBodyClose)}`;
     }
     return `${cleaned}${RAW_INLINE_STAGE_SCRIPT}`;
   }

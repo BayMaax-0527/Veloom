@@ -114,6 +114,7 @@ const PAYMENT_TERMS = [
 
 const DELETE_TERMS = [
   "delete",
+  "remove",
   "remove all",
   "clear all",
   "destroy",
@@ -126,7 +127,10 @@ const DELETE_TERMS = [
   "清空",
   "注销",
   "销毁",
+  "移除",
   "移除全部",
+  "作废",
+  "撤回",
   "撤销授权",
 ];
 
@@ -148,6 +152,20 @@ const PUBLISH_TERMS = [
   "对外发布",
 ];
 
+const PUBLISH_CLICK_WORDS = new Set([
+  "send",
+  "submit",
+  "post",
+  "reply",
+  "发送",
+  "提交",
+  "回复",
+  "发帖",
+  "评论",
+]);
+
+const AUTH_URL_RE = /\/(?:login|signin|sign-in|log-in|auth|oauth|sso|passport|verify|2fa|otp)(?:[/?#]|$)/i;
+
 const UPLOAD_TERMS = ["upload", "choose file", "select file", "attach file", "上传", "选择文件", "上传附件"];
 
 function includesAnyTerm(haystack: string, terms: readonly string[]): boolean {
@@ -155,6 +173,14 @@ function includesAnyTerm(haystack: string, terms: readonly string[]): boolean {
     if (haystack.includes(term)) return true;
   }
   return false;
+}
+
+function matchesStandaloneClickPublish(elementName: string, intent: string): boolean {
+  const tokens = `${elementName} ${intent}`
+    .toLowerCase()
+    .split(/[\s,.;:!?()[\]{}<>"'/|、，。！？；：]+/)
+    .filter(Boolean);
+  return tokens.some((tok) => PUBLISH_CLICK_WORDS.has(tok));
 }
 
 /**
@@ -176,7 +202,11 @@ export function classifyHighRiskBrowserAction(input: {
     .toLowerCase();
   const urlLower = (input.url ?? "").toLowerCase();
 
-  if (inputType === "password" || includesAnyTerm(combined, CREDENTIAL_TERMS)) {
+  if (
+    inputType === "password" ||
+    includesAnyTerm(combined, CREDENTIAL_TERMS) ||
+    (AUTH_URL_RE.test(urlLower) && (input.action === "fill" || input.action === "click"))
+  ) {
     return {
       highRisk: true,
       category: "credential",
@@ -212,7 +242,10 @@ export function classifyHighRiskBrowserAction(input: {
       reason: "涉及删除、清空或注销等不可逆操作",
     };
   }
-  if (includesAnyTerm(combined, PUBLISH_TERMS)) {
+  if (
+    includesAnyTerm(combined, PUBLISH_TERMS) ||
+    (input.action === "click" && matchesStandaloneClickPublish(input.elementName ?? "", input.intent ?? ""))
+  ) {
     return {
       highRisk: true,
       category: "publish",

@@ -37,7 +37,7 @@ export interface UseChatStreamEventsParams {
   setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
-  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  enqueueWebUrl: (url: string) => void;
   setPluginAuthProbes: React.Dispatch<React.SetStateAction<Record<string, PluginAuthProbeResult>>>;
   setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
@@ -63,7 +63,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
     setProviderConfigs,
     setSessions,
     setMessages,
-    setRequestedWebUrl,
+    enqueueWebUrl,
     setPluginAuthProbes,
     setInlineAiTasksByFile,
     setErrorText,
@@ -183,7 +183,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "browser_open_url") {
         navigateRef.current("chat");
         setShowRightPane(true);
-        setRequestedWebUrl(ev.url);
+        enqueueWebUrl(ev.url);
         return;
       }
 

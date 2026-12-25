@@ -366,6 +366,7 @@
 .rb-bridge-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
   border-bottom: var(--vl-border-width) solid var(--vl-border);
@@ -399,7 +400,7 @@
 
 .rb-bridge-copy {
   flex: 1;
-  min-width: 0;
+  min-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

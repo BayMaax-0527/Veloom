@@ -178,8 +178,12 @@ export function parsePdfPageSelection(raw: unknown, totalPages: number): number[
       if (!token) continue;
       const range = /^(\d+)\s*[-–—~]\s*(\d+)$/.exec(token);
       if (range) {
-        const a = Number(range[1]);
-        const b = Number(range[2]);
+        const rawA = Number(range[1]);
+        const rawB = Number(range[2]);
+        if (!Number.isSafeInteger(rawA) || !Number.isSafeInteger(rawB)) continue;
+        const a = Math.max(1, Math.min(totalPages, rawA));
+        const b = Math.max(1, Math.min(totalPages, rawB));
+        if ((rawA < 1 && rawB < 1) || (rawA > totalPages && rawB > totalPages)) continue;
         const step = a <= b ? 1 : -1;
         for (let p = a; step > 0 ? p <= b : p >= b; p += step) add(p);
       } else if (/^\d+$/.test(token)) {

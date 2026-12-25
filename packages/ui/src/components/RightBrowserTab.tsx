@@ -149,12 +149,19 @@ export function RightBrowserTab({
     initialUrl ? (normalizeBrowserAddress(initialUrl) ?? "") : ""
   );
   const [addressInput, setAddressInput] = useState<string>(committedUrl);
+  const [webContentsId, setWebContentsId] = useState<number | null>(null);
   const [latestDownload, setLatestDownload] = useState<BrowserDownloadState | null>(null);
   const [bridgeState, setBridgeState] = useState<BrowserBridgeControlState | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const onDl = (ev: Event) => {
       const detail = (ev as CustomEvent<BrowserDownloadState>).detail;
-      if (detail) setLatestDownload(detail);
+      if (!detail) return;
+      setLatestDownload((prev) => {
+        if (activeRef.current || prev?.id === detail.id) return detail;
+        return prev;
+      });
     };
     window.addEventListener("veloom:browser-download", onDl);
     return () => window.removeEventListener("veloom:browser-download", onDl);
@@ -243,7 +250,20 @@ export function RightBrowserTab({
 
   useEffect(() => {
     const wv = webviewRef.current;
-    if (!wv || !committedUrl) return;
+    if (!wv || !committedUrl) {
+      setWebContentsId(null);
+      return;
+    }
+
+    const syncWebContentsId = () => {
+      try {
+        const id = wv.getWebContentsId();
+        if (typeof id === "number" && id > 0) setWebContentsId(id);
+      } catch {
+        // webview guest not attached yet
+      }
+    };
+    syncWebContentsId();
 
     const syncHistory = () => {
       try {
@@ -316,6 +336,7 @@ export function RightBrowserTab({
       );
     };
 
+    wv.addEventListener("dom-ready", syncWebContentsId);
     wv.addEventListener("did-start-loading", handleStartLoading);
     wv.addEventListener("did-stop-loading", handleStopLoading);
     wv.addEventListener("page-title-updated", handleTitleUpdated);
@@ -324,6 +345,7 @@ export function RightBrowserTab({
     wv.addEventListener("did-fail-load", handleFailLoad);
 
     return () => {
+      wv.removeEventListener("dom-ready", syncWebContentsId);
       wv.removeEventListener("did-start-loading", handleStartLoading);
       wv.removeEventListener("did-stop-loading", handleStopLoading);
       wv.removeEventListener("page-title-updated", handleTitleUpdated);
@@ -596,64 +618,68 @@ export function RightBrowserTab({
         </div>
       </div>
 
-      {bridgeState && bridgeState.phase !== "idle" && (
-        <div
-          className={`rb-bridge-bar${bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          <span
-            className={`rb-bridge-dot${bridgeState.phase === "paused_by_user" ? " is-paused" : bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
-            aria-hidden="true"
-          />
-          <span className="rb-bridge-copy">
-            {bridgeState.phase === "awaiting_human"
-              ? t("dr.browser.bridgeAwaitingHuman", {
-                  reason: bridgeState.reason || t("dr.browser.bridgeDefaultHumanReason"),
-                })
-              : bridgeState.phase === "paused_by_user"
-                ? t("dr.browser.bridgePaused")
-                : bridgeState.activeAction
-                  ? t("dr.browser.bridgeControllingAction", { action: bridgeState.activeAction })
-                  : t("dr.browser.bridgeControlling")}
-          </span>
-          <div className="rb-bridge-actions">
-            {bridgeState.phase === "controlling" ? (
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                onClick={() => void window.veloom?.browserBridge?.pause?.()}
-              >
-                <Hand size={12} />
-                <span>{t("dr.browser.bridgeTakeover")}</span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="vl-capsule-pill vl-capsule-primary"
-                  onClick={() => void window.veloom?.browserBridge?.resume?.()}
-                >
-                  <Play size={11} />
-                  <span>
-                    {bridgeState.phase === "awaiting_human"
-                      ? t("dr.browser.bridgeDoneContinue")
-                      : t("dr.browser.bridgeResume")}
-                  </span>
-                </button>
+      {bridgeState &&
+        bridgeState.phase !== "idle" &&
+        (bridgeState.tabWebContentsId !== null
+          ? webContentsId === bridgeState.tabWebContentsId
+          : Boolean(committedUrl && active)) && (
+          <div
+            className={`rb-bridge-bar${bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span
+              className={`rb-bridge-dot${bridgeState.phase === "paused_by_user" ? " is-paused" : bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
+              aria-hidden="true"
+            />
+            <span className="rb-bridge-copy">
+              {bridgeState.phase === "awaiting_human"
+                ? t("dr.browser.bridgeAwaitingHuman", {
+                    reason: bridgeState.reason || t("dr.browser.bridgeDefaultHumanReason"),
+                  })
+                : bridgeState.phase === "paused_by_user"
+                  ? t("dr.browser.bridgePaused")
+                  : bridgeState.activeAction
+                    ? t("dr.browser.bridgeControllingAction", { action: bridgeState.activeAction })
+                    : t("dr.browser.bridgeControlling")}
+            </span>
+            <div className="rb-bridge-actions">
+              {bridgeState.phase === "controlling" ? (
                 <button
                   type="button"
                   className="vl-capsule-pill vl-capsule-neutral"
-                  onClick={() => void window.veloom?.browserBridge?.cancel?.()}
+                  onClick={() => void window.veloom?.browserBridge?.pause?.()}
                 >
-                  <X size={12} />
-                  <span>{t("common.stop")}</span>
+                  <Hand size={12} />
+                  <span>{t("dr.browser.bridgeTakeover")}</span>
                 </button>
-              </>
-            )}
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-primary"
+                    onClick={() => void window.veloom?.browserBridge?.resume?.()}
+                  >
+                    <Play size={11} />
+                    <span>
+                      {bridgeState.phase === "awaiting_human"
+                        ? t("dr.browser.bridgeDoneContinue")
+                        : t("dr.browser.bridgeResume")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="vl-capsule-pill vl-capsule-neutral"
+                    onClick={() => void window.veloom?.browserBridge?.cancel?.()}
+                  >
+                    <X size={12} />
+                    <span>{t("common.stop")}</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {errorMsg && (
         <div className="disk-conflict-banner">

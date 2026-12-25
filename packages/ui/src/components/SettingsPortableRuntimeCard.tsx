@@ -11,9 +11,13 @@ import { formatSpeechBytes } from "./SpeechVoiceBar.js";
 
 interface SettingsPortableRuntimeCardProps {
   onNotice?: (message: string | null) => void;
+  onRuntimeChanged?: () => void;
 }
 
-export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntimeCardProps) {
+export function SettingsPortableRuntimeCard({
+  onNotice,
+  onRuntimeChanged,
+}: SettingsPortableRuntimeCardProps) {
   const { t } = useT();
   const [status, setStatus] = useState<PortableRuntimeStatus | null>(null);
   const [progress, setProgress] = useState<PortableRuntimeProgress | null>(null);
@@ -47,9 +51,12 @@ export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntim
       setProgress(evt);
       if (evt.state === "ready" || evt.state === "error" || evt.state === "not_installed") {
         void loadStatus();
+        if (evt.state === "ready" || evt.state === "not_installed") {
+          onRuntimeChanged?.();
+        }
       }
     });
-  }, [loadStatus]);
+  }, [loadStatus, onRuntimeChanged]);
 
   async function handleInstall() {
     if (busy || typeof window.veloom?.portableRuntime?.install !== "function") return;
@@ -60,6 +67,7 @@ export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntim
       if (res.ok) {
         setProgress(null);
         onNotice?.(t("sc.net.pyInstallOk"));
+        onRuntimeChanged?.();
       } else if (res.canceled) {
         setProgress(null);
         onNotice?.(t("sc.net.pyInstallCanceled"));
@@ -82,6 +90,7 @@ export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntim
       setProgress(null);
       if (res.ok) {
         onNotice?.(t("sc.net.pyUninstallOk"));
+        onRuntimeChanged?.();
       } else {
         onNotice?.(res.error || t("sc.net.pyUninstallFailed"));
       }
@@ -99,7 +108,7 @@ export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntim
     progress?.state === "installing_packages" ||
     progress?.state === "verifying";
   const isReady = status?.state === "ready";
-  const pkgs = status?.installedPackages.length ? status.installedPackages : (status?.corePackages ?? []);
+  const pkgs = status?.installedPackages?.length ? status.installedPackages : (status?.corePackages ?? []);
 
   return (
     <>
@@ -144,6 +153,12 @@ export function SettingsPortableRuntimeCard({ onNotice }: SettingsPortableRuntim
                   style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
                 />
               </div>
+            </div>
+          )}
+
+          {!isInstalling && status?.state === "error" && status.error && (
+            <div role="alert" className="vl-settings-status-line is-err">
+              {status.error}
             </div>
           )}
         </div>

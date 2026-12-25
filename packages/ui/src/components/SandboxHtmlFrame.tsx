@@ -106,6 +106,7 @@ export function SandboxHtmlFrame({
   if (sandboxUrl) {
     return (
       <iframe
+        key={sandboxUrl}
         ref={frameRef}
         className={className}
         title={title}

@@ -23,7 +23,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     requestedFileLocation,
     setRequestedFileLocation,
     requestedWebUrl,
-    setRequestedWebUrl,
+    consumeRequestedWebUrl,
     requestedArtifact,
     setRequestedArtifact,
     requestedPlanReview,
@@ -124,7 +124,7 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
         setRequestedFileLocation(null);
       }}
       requestedWebUrl={requestedWebUrl}
-      onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}
+      onConsumeRequestedWebUrl={(seq) => consumeRequestedWebUrl(seq)}
       requestedArtifact={requestedArtifact}
       onConsumeRequestedArtifact={() => setRequestedArtifact(null)}
       requestedPlanReview={requestedPlanReview}

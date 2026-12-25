@@ -148,11 +148,72 @@ function Panel({
         : t("ms.surface.panelTitle");
 
   const exportSurfaceSnapshot = (format: "pdf" | "png") => {
-    const bodyHtml = panelBodyRef.current?.innerHTML ?? "";
+    const bodyEl = panelBodyRef.current;
+    if (!bodyEl) return;
+    const clone = bodyEl.cloneNode(true) as HTMLDivElement;
+    const srcInputs = bodyEl.querySelectorAll("input");
+    const dstInputs = clone.querySelectorAll("input");
+    srcInputs.forEach((src, i) => {
+      const dst = dstInputs[i];
+      if (!dst) return;
+      if (src.type === "checkbox" || src.type === "radio") {
+        if (src.checked) dst.setAttribute("checked", "");
+        else dst.removeAttribute("checked");
+      } else {
+        dst.setAttribute("value", src.value);
+      }
+    });
+    const srcTextareas = bodyEl.querySelectorAll("textarea");
+    const dstTextareas = clone.querySelectorAll("textarea");
+    srcTextareas.forEach((src, i) => {
+      const dst = dstTextareas[i];
+      if (dst) dst.textContent = src.value;
+    });
+    const srcSelects = bodyEl.querySelectorAll("select");
+    const dstSelects = clone.querySelectorAll("select");
+    srcSelects.forEach((src, i) => {
+      const dst = dstSelects[i];
+      if (!dst) return;
+      for (let j = 0; j < src.options.length && j < dst.options.length; j += 1) {
+        if (src.options[j]!.selected) dst.options[j]!.setAttribute("selected", "");
+        else dst.options[j]!.removeAttribute("selected");
+      }
+    });
+
+    const rootEl = document.documentElement;
+    const computed = getComputedStyle(rootEl);
+    const tokenDecls: string[] = [];
+    for (let i = 0; i < computed.length; i += 1) {
+      const prop = computed[i]!;
+      if (prop.startsWith("--vl-") || prop === "--mono" || prop.startsWith("--font-")) {
+        const val = computed.getPropertyValue(prop).trim();
+        if (val) tokenDecls.push(`${prop}:${val};`);
+      }
+    }
+    const collectedCss: string[] = [];
+    let cssLen = 0;
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      for (const rule of Array.from(rules)) {
+        const text = rule.cssText;
+        if (!text || text.startsWith("@import")) continue;
+        if (cssLen + text.length > 400_000) break;
+        collectedCss.push(text);
+        cssLen += text.length;
+      }
+      if (cssLen >= 400_000) break;
+    }
+    const themeAttr = rootEl.dataset.theme === "dark" ? "dark" : "light";
     const safeTitle = displayTitle.replace(/[<>&"]/g, (ch) =>
       ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === "&" ? "&amp;" : "&quot;"
     );
-    const snapshotHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#ffffff;margin:24px;line-height:1.55;font-size:14px}h1{font-size:18px;margin:0 0 12px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left}button,input,select{font:inherit}</style></head><body><h1>${safeTitle}</h1>${bodyHtml}</body></html>`;
+    const safeCss = collectedCss.join("\n").replace(/<\/style>/gi, "<\\/style>");
+    const snapshotHtml = `<!doctype html><html data-theme="${themeAttr}"><head><meta charset="utf-8"><title>${safeTitle}</title><style>:root{${tokenDecls.join("")}}${safeCss}\nbody{margin:24px;background:var(--vl-bg);color:var(--vl-ink);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;font-size:14px}h1.vl-export-title{font-size:18px;font-weight:600;margin:0 0 12px;color:var(--vl-ink)}</style></head><body><h1 class="vl-export-title">${safeTitle}</h1><section class="${styles.panel}" data-veloom-surface="ui" data-embedded="true"><div class="${styles.panelBody}">${clone.innerHTML}</div></section></body></html>`;
     void exportHtmlDocument(snapshotHtml, displayTitle, format, (msg) => setNotice(msg));
   };
 

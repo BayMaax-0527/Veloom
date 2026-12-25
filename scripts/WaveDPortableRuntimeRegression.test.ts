@@ -24,6 +24,8 @@ import {
   executePortablePythonTool,
   PORTABLE_PYTHON_TOOL_NAME,
 } from "../apps/desktop/src/PortableRuntimeTools.js";
+import { checkSearchOffBypass } from "../apps/desktop/src/WorkspaceWebSearch.js";
+import { isSearchEngineSerpUrl } from "../apps/desktop/src/WebSearchPolicy.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -61,18 +63,42 @@ test("Wave D: PortableRuntimeManifest SHA-256 digests, package validation, and i
   assert.equal(isSafePythonPackageSpec("git+https://evil.com/repo.git"), false);
   assert.equal(isSafePythonPackageSpec("numpy; rm -rf /"), false);
 
-  // Isolated env strips host PYTHONPATH/PYTHONHOME and pins VIRTUAL_ENV + PYTHONNOUSERSITE
+  // Isolated env strips host PYTHONPATH/PYTHONHOME & sensitive Veloom/Electron/Node vars
   const paths = resolvePortableRuntimePaths("/tmp/veloom-data", "darwin");
   const env = buildIsolatedPythonEnv(paths, {
     PATH: "/usr/bin",
     PYTHONHOME: "/bad/home",
     PYTHONPATH: "/bad/site",
+    PYTHONSTARTUP: "/bad/startup.py",
+    VELOOM_INTERNAL_TOKEN: "secret",
+    ELECTRON_RUN_AS_NODE: "1",
+    NODE_OPTIONS: "--require /evil.js",
   });
   assert.equal(env.PYTHONHOME, undefined);
   assert.equal(env.PYTHONPATH, undefined);
+  assert.equal(env.PYTHONSTARTUP, undefined);
+  assert.equal(env.VELOOM_INTERNAL_TOKEN, undefined);
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(env.NODE_OPTIONS, undefined);
   assert.equal(env.VIRTUAL_ENV, paths.venvDir);
   assert.equal(env.PYTHONNOUSERSITE, "1");
   assert.ok(env.PATH?.startsWith(paths.venvBinDir));
+
+  // Audit P1 fix: search-off bypass blocks SERP access through browser navigate & portable python
+  assert.ok(
+    checkSearchOffBypass(
+      "veloom_browser_navigate",
+      { url: "https://www.google.com/search?q=veloom" },
+      isSearchEngineSerpUrl
+    )
+  );
+  assert.ok(
+    checkSearchOffBypass(
+      "veloom_run_python",
+      { code: 'import urllib.request; urllib.request.urlopen("https://www.bing.com/search?q=test")' },
+      isSearchEngineSerpUrl
+    )
+  );
 });
 
 test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv archive, installs, runs isolated Python, and uninstalls cleanly", async () => {
@@ -192,17 +218,39 @@ test("Wave D: PortableRuntimeInstaller verifies SHA-256, rejects tampered uv arc
     );
     assert.equal(unsafePkgRes.isError, true);
 
+    let installPermLiveConfirm: boolean | undefined;
     const deniedPkgRes = await executePortablePythonTool(
       { action: "install_packages", packages: ["polars"] },
       {
         projectRoot: projDir,
         runtimeService: service,
-        permit: async () => false,
+        permit: async (p) => {
+          installPermLiveConfirm = p.requireLiveConfirm;
+          return false;
+        },
         denied: () => ({ isError: true, outputText: "denied" }),
       }
     );
     assert.equal(deniedPkgRes.isError, true);
     assert.equal(deniedPkgRes.outputText, "denied");
+    assert.equal(installPermLiveConfirm, true);
+
+    // Audit P1 fix: out-of-workspace scriptPath rejected BEFORE calling permit()
+    let permitCalledForEscape = false;
+    const escapeScriptRes = await executePortablePythonTool(
+      { scriptPath: "../../etc/passwd" },
+      {
+        projectRoot: projDir,
+        runtimeService: service,
+        permit: async () => {
+          permitCalledForEscape = true;
+          return true;
+        },
+        denied: () => ({ isError: true, outputText: "denied" }),
+      }
+    );
+    assert.equal(escapeScriptRes.isError, true);
+    assert.equal(permitCalledForEscape, false);
     assert.equal(PORTABLE_PYTHON_TOOL_NAME, "veloom_run_python");
 
     // 5. Uninstall moves runtime dir to Trash / clears ready state

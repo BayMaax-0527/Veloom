@@ -97,6 +97,7 @@ export function PdfPreview({
     quote: string;
     rects: PdfRegionRect[];
   } | null>(null);
+  const [renderedPage, setRenderedPage] = useState(0);
   const firstQuoteRectRef = useRef<HTMLDivElement | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -123,6 +124,8 @@ export function PdfPreview({
     setError(null);
     setAnchor(null);
     setDraftRect(null);
+    setQuoteAnchor(null);
+    setRenderedPage(0);
     setSearchHits([]);
     setActiveHitIdx(0);
     pageTextCacheRef.current.clear();
@@ -164,7 +167,11 @@ export function PdfPreview({
   }, [pdfBase64]);
 
   useEffect(() => {
-    if (!pdfDoc || !location) return;
+    if (!pdfDoc) return;
+    if (!location) {
+      setQuoteAnchor(null);
+      return;
+    }
     const targetPage = Math.min(pdfDoc.numPages, Math.max(1, location.page));
     setPageNumber(targetPage);
     const rawQuote = location.quote?.trim();
@@ -182,16 +189,19 @@ export function PdfPreview({
       if (cancelled) return;
       const rects = findQuoteMatchRects(cached, rawQuote);
       setQuoteAnchor({ page: targetPage, quote: rawQuote, rects });
-      if (rects.length > 0) {
-        requestAnimationFrame(() => {
-          firstQuoteRectRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-        });
-      }
     })();
     return () => {
       cancelled = true;
     };
   }, [pdfDoc, location]);
+
+  useEffect(() => {
+    if (!quoteAnchor || quoteAnchor.rects.length === 0 || renderedPage !== quoteAnchor.page) return;
+    const raf = requestAnimationFrame(() => {
+      firstQuoteRectRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [quoteAnchor, renderedPage]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -264,7 +274,10 @@ export function PdfPreview({
         const task = page.render({ canvasContext: ctx, viewport: renderViewport, canvas });
         renderTaskRef.current = task;
         await task.promise;
-        if (!cancelled && renderTaskRef.current === task) canvas.dataset.renderedPage = String(pageNumber);
+        if (!cancelled && renderTaskRef.current === task) {
+          canvas.dataset.renderedPage = String(pageNumber);
+          setRenderedPage(pageNumber);
+        }
         if (renderTaskRef.current === task) renderTaskRef.current = null;
       } catch (err) {
         if (!cancelled && !(err instanceof Error && err.name === "RenderingCancelledException")) {
@@ -769,8 +782,10 @@ export function PdfPreview({
       {quoteAnchor && (
         <PdfQuoteAnchorBar
           pageNumber={quoteAnchor.page}
+          currentPage={pageNumber}
           quote={quoteAnchor.quote}
           matchedCount={quoteAnchor.rects.length}
+          onJumpToPage={() => goPage(quoteAnchor.page)}
           onClear={() => setQuoteAnchor(null)}
         />
       )}

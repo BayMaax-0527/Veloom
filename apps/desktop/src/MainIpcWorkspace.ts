@@ -429,11 +429,10 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   );
 
   handle("veloom:files:exportHtmlToPdf", async (_e, params: { defaultFileName: string; html: string }) => {
+    const safeName = basename(params.defaultFileName || "document.pdf") || "document.pdf";
     const res = await dialog.showSaveDialog({
       title: "导出 PDF 文档",
-      defaultPath: params.defaultFileName.endsWith(".pdf")
-        ? params.defaultFileName
-        : `${params.defaultFileName}.pdf`,
+      defaultPath: safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`,
       filters: [{ name: "PDF 文档", extensions: ["pdf"] }],
     });
     if (res.canceled || !res.filePath) {
@@ -452,11 +451,10 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:exportHtmlToPng",
     async (_e, params: { defaultFileName: string; html: string; width?: number }) => {
+      const safeName = basename(params.defaultFileName || "document.png") || "document.png";
       const res = await dialog.showSaveDialog({
         title: "导出高清长图 (PNG)",
-        defaultPath: params.defaultFileName.endsWith(".png")
-          ? params.defaultFileName
-          : `${params.defaultFileName}.png`,
+        defaultPath: safeName.toLowerCase().endsWith(".png") ? safeName : `${safeName}.png`,
         filters: [{ name: "PNG 图片", extensions: ["png"] }],
       });
       if (res.canceled || !res.filePath) {

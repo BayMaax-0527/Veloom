@@ -41,7 +41,7 @@ interface DocumentPreviewTabProps {
   active: boolean;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   onDirtyChange?: (dirty: boolean) => void;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFileTree?: () => void;
   onOpenInSpace?: (filePath: string) => void;

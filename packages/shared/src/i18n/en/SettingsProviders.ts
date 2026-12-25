@@ -394,7 +394,7 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.speech.mktInstalling": "Installing {percent}%",
   "sp.speech.mktNotInstalled": "Offline Pack Not Installed",
   "sp.speech.mktLocalModel": "Local Model",
-  "sp.speech.mktModelSpec": "SenseVoice INT8 (ZH / EN / YUE / JA / KO · ~160 MB)",
+  "sp.speech.mktModelSpec": "Paraformer INT8 Bilingual / SenseVoice Multi (~240 MB)",
   "sp.speech.mktCurrentMode": "Current Mode",
   "sp.speech.mktModeCloud": "Cloud API Transcription",
   "sp.speech.mktModeLocal": "Local Offline (Default)",

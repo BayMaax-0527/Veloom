@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type {
   PortableRuntimeProgress,
@@ -27,6 +29,7 @@ export interface PortableRuntimeServiceHost {
   dataDir: string;
   fetchImpl: typeof fetch;
   emitInstallProgress: (progress: PortableRuntimeProgress) => void;
+  resolveProxyEnv?: (targetUrl: string) => Promise<Record<string, string>>;
 }
 
 export interface RunPortablePythonInput {
@@ -39,6 +42,8 @@ export interface RunPortablePythonInput {
   jobRegistry?: JobRegistry;
   signal?: AbortSignal;
   label?: string;
+  protectedFilePatterns?: string[];
+  onComplete?: () => void;
 }
 
 export interface RunPortablePythonResult {
@@ -58,7 +63,10 @@ export class PortableRuntimeService {
 
   constructor(host: PortableRuntimeServiceHost) {
     this.host = host;
-    this.installer = new PortableRuntimeInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
+    this.installer = new PortableRuntimeInstaller(host.dataDir, {
+      fetchImpl: host.fetchImpl,
+      resolveProxyEnv: host.resolveProxyEnv,
+    });
   }
 
   async getStatus(): Promise<PortableRuntimeStatus> {
@@ -106,6 +114,9 @@ export class PortableRuntimeService {
   }
 
   async runPython(input: RunPortablePythonInput): Promise<RunPortablePythonResult> {
+    if (input.signal?.aborted) {
+      return { ok: false, ready: true, error: "Python execution aborted by user." };
+    }
     if (!(await this.isReady())) {
       return {
         ok: false,
@@ -116,7 +127,10 @@ export class PortableRuntimeService {
     }
 
     const paths = this.installer.getPaths();
-    const env = buildIsolatedPythonEnv(paths);
+    const proxyEnv = this.host.resolveProxyEnv
+      ? await this.host.resolveProxyEnv("https://pypi.org/simple").catch(() => ({}))
+      : {};
+    const env = buildIsolatedPythonEnv(paths, process.env, proxyEnv);
     const timeoutMs = Math.max(
       2_000,
       Math.min(MAX_TIMEOUT_MS, Math.floor(Number(input.timeoutMs) || DEFAULT_TIMEOUT_MS))
@@ -129,6 +143,17 @@ export class PortableRuntimeService {
     let tempScriptPath: string | null = null;
     if (input.scriptPath?.trim()) {
       scriptFile = await resolveProjectPath(input.projectRoot, input.scriptPath.trim(), false);
+      const info = await stat(scriptFile);
+      if (!info.isFile()) {
+        return { ok: false, ready: true, error: `Script path is not a regular file: ${input.scriptPath}` };
+      }
+      const blocked = isBlockedSensitiveHostPath({
+        realTargetPath: scriptFile,
+        protectedFilePatterns: input.protectedFilePatterns,
+      });
+      if (blocked.blocked) {
+        return { ok: false, ready: true, error: `Access blocked for protected file (${blocked.reason}).` };
+      }
     } else if (input.code?.trim()) {
       await mkdir(paths.tmpDir, { recursive: true });
       tempScriptPath = join(paths.tmpDir, `run-${randomUUID()}.py`);
@@ -146,17 +171,27 @@ export class PortableRuntimeService {
       }
     };
 
+    if (input.signal?.aborted) {
+      cleanupTemp();
+      return { ok: false, ready: true, error: "Python execution aborted by user." };
+    }
+
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
       const child = spawn(paths.venvPythonPath, ["-u", scriptFile, ...extraArgs], {
         cwd: input.projectRoot,
         env,
+        detached: process.platform !== "win32",
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
 
+      const stdoutDecoder = new StringDecoder("utf8");
+      const stderrDecoder = new StringDecoder("utf8");
       let stdout = "";
       let stderr = "";
       let settled = false;
       let handedToJob = false;
+      let attachedJobId: string | null = null;
 
       const trimAppend = (cur: string, chunk: string): string => {
         const next = cur + chunk;
@@ -165,22 +200,39 @@ export class PortableRuntimeService {
 
       const onStdout = (chunk: Buffer) => {
         if (handedToJob) return;
-        stdout = trimAppend(stdout, chunk.toString("utf8"));
+        stdout = trimAppend(stdout, stdoutDecoder.write(chunk));
       };
       const onStderr = (chunk: Buffer) => {
         if (handedToJob) return;
-        stderr = trimAppend(stderr, chunk.toString("utf8"));
+        stderr = trimAppend(stderr, stderrDecoder.write(chunk));
       };
       child.stdout?.on("data", onStdout);
       child.stderr?.on("data", onStderr);
 
+      // Keep hard execution timeout alive even after background JobRegistry handoff
+      const hardTimeoutTimer = setTimeout(() => {
+        if (handedToJob && attachedJobId && input.jobRegistry) {
+          input.jobRegistry.killJob(attachedJobId);
+          return;
+        }
+        if (settled) return;
+        killProcessTree(child);
+        finish({
+          ok: false,
+          ready: true,
+          stdout: trimAppend(stdout, stdoutDecoder.end()),
+          stderr: trimAppend(stderr, stderrDecoder.end()),
+          error: `Python execution timed out after ${Math.round(timeoutMs / 1000)}s.`,
+        });
+      }, timeoutMs);
+      hardTimeoutTimer.unref();
+
       const finish = (result: RunPortablePythonResult) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timeoutTimer);
+        if (!handedToJob) clearTimeout(hardTimeoutTimer);
         if (handoffTimer) clearTimeout(handoffTimer);
         input.signal?.removeEventListener("abort", onAbort);
-        if (!handedToJob) cleanupTemp();
         resolvePromise(result);
       };
 
@@ -190,62 +242,56 @@ export class PortableRuntimeService {
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
 
-      const timeoutTimer = setTimeout(() => {
-        if (handedToJob || settled) return;
-        killProcessTree(child);
-        finish({
-          ok: false,
-          ready: true,
-          stdout,
-          stderr,
-          error: `Python execution timed out after ${Math.round(timeoutMs / 1000)}s.`,
-        });
-      }, timeoutMs);
-
       const handoffTimer =
-        input.jobRegistry && input.sessionId
+        input.jobRegistry && input.sessionId && timeoutMs > BACKGROUND_HANDOFF_MS
           ? setTimeout(() => {
               if (settled || child.exitCode !== null || child.killed) return;
               handedToJob = true;
               child.stdout?.off("data", onStdout);
               child.stderr?.off("data", onStderr);
+              const initOut = trimAppend(stdout, stdoutDecoder.end());
+              const initErr = trimAppend(stderr, stderrDecoder.end());
               const job = input.jobRegistry!.attachProcessJob({
                 sessionId: input.sessionId!,
                 label: input.label || "Python 数据分析脚本",
                 command: `python ${input.scriptPath?.trim() || "<inline-script>"}`,
                 cwd: input.projectRoot,
                 child,
-                initialStdout: stdout,
-                initialStderr: stderr,
+                initialStdout: initOut,
+                initialStderr: initErr,
               });
-              child.once("close", cleanupTemp);
+              attachedJobId = job.id;
               finish({
                 ok: true,
                 ready: true,
                 backgrounded: true,
                 jobId: job.id,
-                stdout,
-                stderr,
+                stdout: initOut,
+                stderr: initErr,
               });
             }, BACKGROUND_HANDOFF_MS)
           : null;
 
       child.once("error", (err) => {
+        clearTimeout(hardTimeoutTimer);
+        cleanupTemp();
         finish({ ok: false, ready: true, stdout, stderr, error: err.message });
       });
 
       child.once("close", (code) => {
-        if (handedToJob) {
-          cleanupTemp();
-          return;
-        }
+        clearTimeout(hardTimeoutTimer);
+        cleanupTemp();
+        input.onComplete?.();
+        if (handedToJob) return;
+        const finalOut = trimAppend(stdout, stdoutDecoder.end());
+        const finalErr = trimAppend(stderr, stderrDecoder.end());
         finish({
           ok: code === 0,
           ready: true,
           exitCode: code,
-          stdout,
-          stderr,
-          ...(code !== 0 ? { error: stderr.trim() || `Python exited with code ${code ?? "unknown"}` } : {}),
+          stdout: finalOut,
+          stderr: finalErr,
+          ...(code !== 0 ? { error: finalErr.trim() || `Python exited with code ${code ?? "unknown"}` } : {}),
         });
       });
     });

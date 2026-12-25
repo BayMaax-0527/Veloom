@@ -207,7 +207,7 @@ export const ZH_SETTINGS_CORE = {
   "sc.net.pyUnsupported": "当前平台（{platform}）暂不支持内置便携 Python 运行时",
   "sc.net.pyInstalledDesc": "独立隔离 venv（Python {python} · uv {uv}），不触碰系统 Python 与全局 PATH",
   "sc.net.pyNotInstalledDesc":
-    "按需启用（预计约 {size}）· 预装 duckdb/pandas/openpyxl/pdfplumber/pillow/matplotlib 等，供 AI 直接完成大表清洗、复杂 PDF 抽表与图片批处理",
+    "按需启用（约 {size}）· 预装 duckdb、pandas、openpyxl、pdfplumber、pillow 等分析包，供 AI 处理大表清洗、复杂 PDF 抽表与图片批处理",
   "sc.net.pyEnable": "一键启用",
   "sc.net.pyUninstall": "卸载",
   "sc.net.pyInstallOk": "便携 Python 数据分析运行时已安装并自检通过",

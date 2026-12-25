@@ -13,6 +13,10 @@ export interface ToolPermission {
   rememberKey?: string;
   isReadOnly?: boolean;
   onceOnly?: boolean;
+  /** Allows session-level remembering even for kind="execute" (e.g. Tier 1 browser bridge grant). */
+  allowSessionRemember?: boolean;
+  /** Forces live interactive confirmation even in elevated ("full"/"assist") presets (e.g. Tier 2 high-risk browser actions or package installs). */
+  requireLiveConfirm?: boolean;
   readTrustKey?: string;
   cua?: {
     targetApp?: string;

@@ -60,17 +60,45 @@ const PRE_ROLL_SAMPLES = 3200; // 200ms pre-roll ring buffer prevents clipping c
 const POST_ROLL_SAMPLES = 3200; // 200ms silence tail ensures complete word ending decode
 const MAX_PARTIAL_SAMPLES = SAMPLE_RATE * 20;
 
+let sherpaMod: SherpaModule | null = null;
+let loadedVadModelPath = "";
 let recognizer: SherpaOfflineRecognizer | null = null;
 let vad: SherpaVad | null = null;
 let activeModelKind: WorkerModelKind = "sensevoice";
 let activeSessionId: string | null = null;
+let sessionSamplesReceived = 0;
 let vadRemainder = new Float32Array(0);
 let preRollRing = new Float32Array(0);
 let liveSpeechBuffer: Float32Array[] = [];
 let liveSpeechSamples = 0;
 let lastPartialDecodeAt = 0;
 let decodingPartial = false;
+let pendingAudioChunks = 0;
+let pendingFinishCount = 0;
 let queue: Promise<void> = Promise.resolve();
+
+function createSileroVadInstance(): SherpaVad {
+  if (!sherpaMod || !loadedVadModelPath) {
+    throw new Error("Speech worker VAD not initialized");
+  }
+  return new sherpaMod.Vad(
+    {
+      sileroVad: {
+        model: loadedVadModelPath,
+        threshold: 0.35,
+        minSilenceDuration: 0.8,
+        minSpeechDuration: 0.25,
+        maxSpeechDuration: 24,
+        windowSize: VAD_WINDOW,
+      },
+      sampleRate: SAMPLE_RATE,
+      numThreads: 1,
+      provider: "cpu",
+      debug: 0,
+    },
+    90
+  );
+}
 
 function send(msg: Record<string, unknown>): void {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -194,6 +222,8 @@ async function handleInit(req: Extract<WorkerRequest, { type: "init" }>): Promis
           provider: "cpu",
         };
 
+  sherpaMod = sherpa;
+  loadedVadModelPath = req.vadModelPath;
   recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: {
       sampleRate: SAMPLE_RATE,
@@ -201,23 +231,7 @@ async function handleInit(req: Extract<WorkerRequest, { type: "init" }>): Promis
     },
     modelConfig,
   });
-  vad = new sherpa.Vad(
-    {
-      sileroVad: {
-        model: req.vadModelPath,
-        threshold: 0.35,
-        minSilenceDuration: 0.8,
-        minSpeechDuration: 0.25,
-        maxSpeechDuration: 24,
-        windowSize: VAD_WINDOW,
-      },
-      sampleRate: SAMPLE_RATE,
-      numThreads: 1,
-      provider: "cpu",
-      debug: 0,
-    },
-    90
-  );
+  vad = createSileroVadInstance();
   send({ type: "response", id: req.id, ok: true, modelKind: kind });
 }
 
@@ -225,6 +239,7 @@ async function handleAudioChunk(req: Extract<WorkerRequest, { type: "audio_chunk
   if (!vad || !recognizer || activeSessionId !== req.sessionId) return;
   const incoming = pcm16BufferToFloat32(Buffer.from(req.pcm16Base64, "base64"));
   if (incoming.length === 0) return;
+  sessionSamplesReceived += incoming.length;
 
   const combined = new Float32Array(vadRemainder.length + incoming.length);
   combined.set(vadRemainder, 0);
@@ -261,6 +276,8 @@ async function handleAudioChunk(req: Extract<WorkerRequest, { type: "audio_chunk
   if (
     activeSessionId === req.sessionId &&
     !decodingPartial &&
+    pendingFinishCount === 0 &&
+    pendingAudioChunks <= 3 &&
     liveSpeechSamples >= SAMPLE_RATE * 0.75 &&
     now - lastPartialDecodeAt >= 1050
   ) {
@@ -280,7 +297,7 @@ async function handleAudioChunk(req: Extract<WorkerRequest, { type: "audio_chunk
 
 async function handleFinish(req: Extract<WorkerRequest, { type: "finish_session" }>): Promise<void> {
   if (!vad || !recognizer || activeSessionId !== req.sessionId) {
-    send({ type: "response", id: req.id, ok: true, text: "" });
+    send({ type: "response", id: req.id, ok: true, text: "", emittedSegments: true });
     return;
   }
   if (vadRemainder.length > 0) {
@@ -290,16 +307,22 @@ async function handleFinish(req: Extract<WorkerRequest, { type: "finish_session"
     vadRemainder = new Float32Array(0);
   }
   vad.flush();
-  const flushedSegments = await drainVadSegments(req.sessionId, false);
+  const flushedSegments = await drainVadSegments(req.sessionId, true);
   let tailText = "";
   if (flushedSegments.length === 0 && liveSpeechSamples >= SAMPLE_RATE * 0.16) {
     const merged = concatFloat32(liveSpeechBuffer, liveSpeechSamples);
     if (computeRms(merged) > 0.008) {
       tailText = await decodeSamples(padSpeechSegment(merged));
+      if (tailText && activeSessionId === req.sessionId) {
+        const tailStartSamples = Math.max(0, sessionSamplesReceived - liveSpeechSamples);
+        const offsetSec = Math.max(0, Math.round((tailStartSamples / SAMPLE_RATE) * 10) / 10);
+        send({ type: "segment", sessionId: req.sessionId, text: tailText, offsetSec });
+      }
     }
   }
   const finalSegments = [...flushedSegments.map((s) => s.text), ...(tailText ? [tailText] : [])];
   activeSessionId = null;
+  sessionSamplesReceived = 0;
   liveSpeechBuffer = [];
   liveSpeechSamples = 0;
   preRollRing = new Float32Array(0);
@@ -312,11 +335,12 @@ async function handleFinish(req: Extract<WorkerRequest, { type: "finish_session"
     segments: finalSegments,
     timedSegments: flushedSegments,
     text: tailText,
+    emittedSegments: true,
   });
 }
 
 async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcribe_pcm" }>): Promise<void> {
-  if (!vad || !recognizer) {
+  if (!sherpaMod || !recognizer) {
     send({ type: "response", id: req.id, ok: false, error: "Speech worker not initialized" });
     return;
   }
@@ -325,17 +349,18 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
     send({ type: "response", id: req.id, ok: true, text: "", segments: [] });
     return;
   }
-  vad.reset();
+  // Use a dedicated isolated VAD instance so file transcription NEVER resets an active live dictation session.
+  const fileVad = createSileroVadInstance();
   const segments: Array<{ startSec: number; endSec: number; text: string }> = [];
   let offset = 0;
   while (offset + VAD_WINDOW <= samples.length) {
-    vad.acceptWaveform(samples.subarray(offset, offset + VAD_WINDOW));
+    fileVad.acceptWaveform(samples.subarray(offset, offset + VAD_WINDOW));
     offset += VAD_WINDOW;
-    while (!vad.isEmpty()) {
-      const seg = vad.front(false);
+    while (!fileVad.isEmpty()) {
+      const seg = fileVad.front(false);
       const segSamples = seg?.samples ? new Float32Array(seg.samples) : new Float32Array(0);
       const startSample = typeof seg?.start === "number" ? seg.start : 0;
-      vad.pop();
+      fileVad.pop();
       if (segSamples.length < SAMPLE_RATE * 0.15) continue;
       const preStart = Math.max(0, startSample - PRE_ROLL_SAMPLES);
       const preSlice = preStart < startSample ? samples.subarray(preStart, startSample) : undefined;
@@ -350,14 +375,14 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
   if (offset < samples.length) {
     const tail = new Float32Array(VAD_WINDOW);
     tail.set(samples.subarray(offset), 0);
-    vad.acceptWaveform(tail);
+    fileVad.acceptWaveform(tail);
   }
-  vad.flush();
-  while (!vad.isEmpty()) {
-    const seg = vad.front(false);
+  fileVad.flush();
+  while (!fileVad.isEmpty()) {
+    const seg = fileVad.front(false);
     const segSamples = seg?.samples ? new Float32Array(seg.samples) : new Float32Array(0);
     const startSample = typeof seg?.start === "number" ? seg.start : 0;
-    vad.pop();
+    fileVad.pop();
     if (segSamples.length < SAMPLE_RATE * 0.15) continue;
     const preStart = Math.max(0, startSample - PRE_ROLL_SAMPLES);
     const preSlice = preStart < startSample ? samples.subarray(preStart, startSample) : undefined;
@@ -378,7 +403,7 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
       });
     }
   }
-  vad.reset();
+  fileVad.reset();
   send({
     type: "response",
     id: req.id,
@@ -394,6 +419,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
       await handleInit(req);
     } else if (req.type === "start_session") {
       activeSessionId = req.sessionId;
+      sessionSamplesReceived = 0;
       vadRemainder = new Float32Array(0);
       preRollRing = new Float32Array(0);
       liveSpeechBuffer = [];
@@ -408,6 +434,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
     } else if (req.type === "cancel_session") {
       if (activeSessionId === req.sessionId) {
         activeSessionId = null;
+        sessionSamplesReceived = 0;
         vadRemainder = new Float32Array(0);
         preRollRing = new Float32Array(0);
         liveSpeechBuffer = [];
@@ -428,6 +455,9 @@ async function dispatch(req: WorkerRequest): Promise<void> {
     } else if ("sessionId" in req) {
       send({ type: "error", sessionId: req.sessionId, error: message });
     }
+  } finally {
+    if (req.type === "audio_chunk") pendingAudioChunks = Math.max(0, pendingAudioChunks - 1);
+    if (req.type === "finish_session") pendingFinishCount = Math.max(0, pendingFinishCount - 1);
   }
 }
 
@@ -441,6 +471,8 @@ rl.on("line", (line) => {
   } catch {
     return;
   }
+  if (parsed.type === "audio_chunk") pendingAudioChunks += 1;
+  if (parsed.type === "finish_session") pendingFinishCount += 1;
   queue = queue.then(() => dispatch(parsed));
 });
 rl.on("close", () => {

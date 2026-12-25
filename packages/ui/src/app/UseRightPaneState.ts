@@ -15,6 +15,11 @@ import type {
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { AppNavTab } from "./AppTypes.js";
 
+export interface WebUrlRequest {
+  url: string;
+  seq: number;
+}
+
 export function useRightPaneState(activeProjectId: string | null) {
   const [scheduleView, setScheduleView] = useState<ScheduleSidebarView>("all");
   const [scheduleTasks, setScheduleTasks] = useState<ScheduledTaskRecord[]>([]);
@@ -30,7 +35,23 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
   const [requestedFileLocation, setRequestedFileLocation] = useState<SearchLocation | null>(null);
-  const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
+  const [requestedWebUrlQueue, setRequestedWebUrlQueue] = useState<WebUrlRequest[]>([]);
+  const webUrlSeqRef = useRef(0);
+  const requestedWebUrl = requestedWebUrlQueue[0] ?? null;
+  const enqueueWebUrl = useCallback((url: string) => {
+    const seq = ++webUrlSeqRef.current;
+    setRequestedWebUrlQueue((prev) => [...prev, { url, seq }]);
+  }, []);
+  const consumeRequestedWebUrl = useCallback((seq?: number) => {
+    setRequestedWebUrlQueue((prev) => {
+      if (prev.length === 0) return prev;
+      if (seq !== undefined) return prev.filter((item) => item.seq !== seq);
+      return prev.slice(1);
+    });
+  }, []);
+  const clearRequestedWebUrls = useCallback(() => {
+    setRequestedWebUrlQueue([]);
+  }, []);
   const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
   const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
@@ -66,7 +87,9 @@ export function useRightPaneState(activeProjectId: string | null) {
     requestedFileLocation,
     setRequestedFileLocation,
     requestedWebUrl,
-    setRequestedWebUrl,
+    enqueueWebUrl,
+    consumeRequestedWebUrl,
+    clearRequestedWebUrls,
     requestedArtifact,
     setRequestedArtifact,
     requestedPlanReview,
@@ -89,7 +112,7 @@ export function useRightPaneHandlers(opts: {
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedFileLine: React.Dispatch<React.SetStateAction<number | null>>;
   setRequestedFileLocation: React.Dispatch<React.SetStateAction<SearchLocation | null>>;
-  setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
+  enqueueWebUrl: (url: string) => void;
   setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
   setRequestedPlanReview: React.Dispatch<React.SetStateAction<PlanPreviewRequest | null>>;
   setRequestedSidechat: React.Dispatch<React.SetStateAction<SidechatTabRequest | null>>;
@@ -103,7 +126,7 @@ export function useRightPaneHandlers(opts: {
     setRequestedFilePath,
     setRequestedFileLine,
     setRequestedFileLocation,
-    setRequestedWebUrl,
+    enqueueWebUrl,
     setRequestedArtifact,
     setRequestedPlanReview,
     setRequestedSidechat,
@@ -125,9 +148,9 @@ export function useRightPaneHandlers(opts: {
     async (url: string) => {
       if (!(await setNavTab("chat"))) return;
       setShowRightPane(true);
-      setRequestedWebUrl(url);
+      enqueueWebUrl(url);
     },
-    [setNavTab, setShowRightPane, setRequestedWebUrl]
+    [setNavTab, setShowRightPane, enqueueWebUrl]
   );
 
   useEffect(() => {

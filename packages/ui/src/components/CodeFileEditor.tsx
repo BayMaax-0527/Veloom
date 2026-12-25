@@ -585,14 +585,20 @@ export function CodeFileEditor({
             icon: <Download size={14} />,
             menuOnly: true,
             dividerBefore: true,
-            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "pdf", (m) => flashToast(m)),
+            onSelect: () =>
+              void exportHtmlDocument(draftRef.current, fileName, "pdf", (m, tone) =>
+                tone === "error" ? toast.error(m) : flashToast(m)
+              ),
           },
           {
             id: "export-html-png",
             label: t("ms.app.exportPng"),
             icon: <ImageIcon size={14} />,
             menuOnly: true,
-            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "png", (m) => flashToast(m)),
+            onSelect: () =>
+              void exportHtmlDocument(draftRef.current, fileName, "png", (m, tone) =>
+                tone === "error" ? toast.error(m) : flashToast(m)
+              ),
           },
           ...(filePath && projectRoot
             ? [
@@ -602,7 +608,9 @@ export function CodeFileEditor({
                   icon: <Globe size={14} />,
                   menuOnly: true,
                   onSelect: () =>
-                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, (m) => flashToast(m)),
+                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, (m, tone) =>
+                      tone === "error" ? toast.error(m) : flashToast(m)
+                    ),
                 },
               ]
             : []),

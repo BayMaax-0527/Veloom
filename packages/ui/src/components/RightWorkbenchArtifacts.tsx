@@ -3,6 +3,8 @@ import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import { useEffect, useId, useMemo, useState } from "react";
 import { BarChart3, Download, Eye, Image as ImageIcon } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
+import { exportHtmlDocument } from "./CodeFileHtmlActions.js";
+import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
@@ -61,21 +63,30 @@ export function ArtifactPreviewTab({
 
   const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
   const canExportHtml = lang === "html" || lang === "veloom-app";
-  const handleExportHtml = async (format: "pdf" | "png") => {
-    const files = window.veloom?.files;
-    if (!files) return;
-    const base = (title || "VeloomPreview").replace(/\.[^.]+$/, "");
-    const res =
-      format === "pdf"
-        ? await files.exportHtmlToPdf({ defaultFileName: `${base}.pdf`, html: code })
-        : await files.exportHtmlToPng({ defaultFileName: `${base}.png`, html: code });
-    if (res.canceled) return;
-    if (res.ok && res.savedPath) {
-      pushFloatingToast(t("ms.app.exportSuccess", { path: res.savedPath }), { tone: "info" });
-    } else if (res.error) {
-      pushFloatingToast(t("ms.app.exportFailed", { error: res.error }), { tone: "error" });
-    }
-  };
+  const exportToolbarItems: ToolbarActionItem[] = canExportHtml
+    ? [
+        {
+          id: "export-pdf",
+          label: t("ms.app.exportPdf"),
+          icon: <Download size={13} />,
+          priority: 20,
+          onSelect: () =>
+            void exportHtmlDocument(code, title, "pdf", (msg, tone) =>
+              pushFloatingToast(msg, { scope: "right", tone: tone === "error" ? "error" : "info" })
+            ),
+        },
+        {
+          id: "export-png",
+          label: t("ms.app.exportPng"),
+          icon: <ImageIcon size={13} />,
+          priority: 10,
+          onSelect: () =>
+            void exportHtmlDocument(code, title, "png", (msg, tone) =>
+              pushFloatingToast(msg, { scope: "right", tone: tone === "error" ? "error" : "info" })
+            ),
+        },
+      ]
+    : [];
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
@@ -92,27 +103,12 @@ export function ArtifactPreviewTab({
           </span>
         </div>
         <div className="rp-subtoolbar-actions">
-          {canExportHtml && (
-            <>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                title={t("ms.app.exportPdf")}
-                onClick={() => void handleExportHtml("pdf")}
-              >
-                <Download size={13} />
-                <span>{t("ms.app.exportPdf")}</span>
-              </button>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                title={t("ms.app.exportPng")}
-                onClick={() => void handleExportHtml("png")}
-              >
-                <ImageIcon size={13} />
-                <span>{t("ms.app.exportPng")}</span>
-              </button>
-            </>
+          {exportToolbarItems.length > 0 && (
+            <ResponsiveToolbarActions
+              items={exportToolbarItems}
+              menuLabel={t("dr.browser.moreActions")}
+              minStartReserve={180}
+            />
           )}
           <ViewFilterStrip
             ariaLabel={t("dr.art.modeSwitchAria")}

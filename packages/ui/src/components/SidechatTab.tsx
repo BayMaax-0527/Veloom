@@ -1,4 +1,4 @@
-import type { SidechatThread } from "@veloom/shared";
+import type { SearchLocation, SidechatThread } from "@veloom/shared";
 import { ArrowUp, Check, Copy, CornerDownLeft, MessagesSquare, Quote, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
@@ -16,7 +16,7 @@ export interface SidechatTabProps {
   onCloseThread?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertToComposer: (text: string) => void;
   onCloseTab?: () => void;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
 }
 

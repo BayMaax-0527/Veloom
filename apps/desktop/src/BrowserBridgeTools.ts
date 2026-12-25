@@ -154,6 +154,7 @@ export async function executeBrowserBridgeTool(
     summary:
       "常规浏览、提取与导出流畅运行（右栏随时可点「暂停 / 我来接管」）；支付、删除、外发、凭据与上传等高危操作仍会逐次弹窗确认。",
     permKey: `browser:session:${ctx.sessionId}`,
+    allowSessionRemember: true,
   });
   if (!sessionGranted) return ctx.denied();
 
@@ -187,37 +188,43 @@ export async function executeBrowserBridgeTool(
     const intent = typeof args.intent === "string" ? args.intent.trim() : undefined;
     if (!ref) return { isError: true, outputText: "veloom_browser_act requires 'ref'." };
 
-    // Tier 2: High-risk action classifier forces mandatory one-time native approval card
-    const cached = ctx.bridge.getCachedElement(ctx.sessionId, ref);
-    if (cached) {
+    // Tier 2: Re-inspect the live DOM node right before acting (prevents SPA mutation TOCTOU)
+    // and force mandatory one-time live approval even in elevated presets.
+    const inspected = await ctx.bridge.inspectElementForAct(ctx.sessionId, ref);
+    if (inspected) {
+      if (inspected.staleReason) {
+        return { isError: true, outputText: inspected.staleReason };
+      }
       const risk = classifyHighRiskBrowserAction({
         action,
-        url: cached.url,
-        elementRole: cached.element.role,
-        elementName: cached.element.name,
-        inputType: cached.element.inputType,
+        url: inspected.url,
+        elementRole: inspected.element.role,
+        elementName: inspected.liveName || inspected.element.name,
+        inputType: inspected.liveInputType || inspected.element.inputType,
         intent,
       });
       if (risk.highRisk) {
-        let host = cached.url;
+        let host = inspected.url;
         try {
-          host = new URL(cached.url).hostname || cached.url;
+          host = new URL(inspected.url).hostname || inspected.url;
         } catch {
           // keep raw
         }
         const safeValuePreview =
           risk.category === "credential" ? "••••••••（已脱敏）" : value ? value.slice(0, 80) : "";
+        const displayName = inspected.liveName || inspected.element.name || "";
         const approved = await ctx.permit({
           title: `高危网页操作确认（${host}）`,
           kind: "execute",
           summary: [
             `风险分类：${risk.reason}`,
-            `目标元素：[${ref}] ${cached.element.role} "${cached.element.name || ""}"`,
+            `目标元素：[${ref}] ${inspected.element.role} "${displayName}"`,
             `执行动作：${action}${safeValuePreview ? ` · 内容：${safeValuePreview}` : ""}`,
             ...(intent ? [`操作意图：${intent}`] : []),
           ].join("\n"),
           permKey: `browser:highrisk:${Date.now()}:${ref}`,
           onceOnly: true,
+          requireLiveConfirm: true,
         });
         if (!approved) return ctx.denied();
       }
@@ -245,12 +252,12 @@ export async function executeBrowserBridgeTool(
 
   if (name === BROWSER_EXTRACT_TOOL) {
     const mode = args.mode === "tables" || args.mode === "console" ? args.mode : "text";
-    const res = await ctx.bridge.extract(ctx.sessionId, mode);
+    const res = await ctx.bridge.extract(ctx.sessionId, mode, ctx.signal);
     return { isError: !res.ok, outputText: JSON.stringify(res, null, 2) };
   }
 
   if (name === BROWSER_SCREENSHOT_TOOL) {
-    const res = await ctx.bridge.screenshot(ctx.sessionId);
+    const res = await ctx.bridge.screenshot(ctx.sessionId, ctx.signal);
     if (!res.ok || !res.dataBase64) {
       return { isError: true, outputText: res.error || "Screenshot failed." };
     }

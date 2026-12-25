@@ -279,9 +279,9 @@ export function RightWorkbenchTabBody({
               projectRoot={projectRoot}
               onApprove={onApprovePlanReview}
               onClose={() => onCloseTab?.(tab.id)}
-              onOpenLocalFile={(filePath, line) => {
+              onOpenLocalFile={(filePath, line, location) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
               onOpenWebUrl={(url) => onOpenBrowser(url)}
@@ -302,9 +302,9 @@ export function RightWorkbenchTabBody({
               onCloseThread={onCloseSidechat}
               onInsertToComposer={onInsertSidechatReply ?? (() => {})}
               onCloseTab={() => onCloseTab?.(tab.id)}
-              onOpenLocalFile={(filePath, line) => {
+              onOpenLocalFile={(filePath, line, location) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
               onOpenWebUrl={(url) => onOpenBrowser(url)}
@@ -324,9 +324,9 @@ export function RightWorkbenchTabBody({
               onInterrupt={subagentCollab?.onInterruptSubagent ?? (async () => ({ ok: false }))}
               onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
               onCloseTab={() => onCloseTab?.(tab.id)}
-              onOpenLocalFile={(filePath, line) => {
+              onOpenLocalFile={(filePath, line, location) => {
                 if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
+                  onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
               onOpenWebUrl={(url) => onOpenBrowser(url)}
@@ -358,9 +358,9 @@ export function RightWorkbenchTabBody({
                 onInlineAiRewrite={onInlineAiRewrite}
                 onOpenInlineAiReply={onOpenInlineAiReply}
                 onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
-                onOpenLocalFile={(p) => {
+                onOpenLocalFile={(p, line, location) => {
                   if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
-                    onOpenFile(buildFileEntryFromPath(p, projectRoot));
+                    onOpenFile(buildFileEntryFromPath(p, projectRoot), "preview", false, line, location);
                   }
                 }}
                 onOpenWebUrl={(url) => onOpenBrowser(url)}

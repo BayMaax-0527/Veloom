@@ -10,7 +10,7 @@ export const AUDIO_TRANSCRIBE_TOOL_NAME = "veloom_transcribe_audio";
 export const AUDIO_TRANSCRIBE_TOOL_DEFINITION: ApiToolDefinition = {
   name: AUDIO_TRANSCRIBE_TOOL_NAME,
   kind: "read",
-  concurrencySafe: true,
+  concurrencySafe: false,
   timeoutMs: 180_000,
   description:
     "Transcribe a local audio recording (.wav, .m4a, .mp3, .ogg, .aac, .flac) inside the authorized project workspace into timestamped text using Veloom's offline ASR engine (or configured cloud speech engine).",

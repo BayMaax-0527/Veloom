@@ -325,8 +325,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.modeLocalDesc":
     "本机 sherpa-onnx 离线识别（可选 Paraformer 高精双语 / SenseVoice 轻量多语），语音数据不离机",
   "sp.speech.tierLabel": "离线识别模型档位",
-  "sp.speech.tierDesc":
-    "高精双语（Paraformer）针对中文与中英混说准确率更高；轻量多语（SenseVoice）额外支持粤语、日语与韩语",
+  "sp.speech.tierDesc": "Paraformer 对中文与中英混说准确率更高；SenseVoice 额外支持粤、日、韩多语",
   "sp.speech.tierTabsAria": "离线语音模型档位",
   "sp.speech.tierParaformer": "高精双语（推荐）",
   "sp.speech.tierSenseVoice": "轻量多语",
@@ -379,7 +378,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.mktInstalling": "安装中 {percent}%",
   "sp.speech.mktNotInstalled": "未安装离线包",
   "sp.speech.mktLocalModel": "本地模型",
-  "sp.speech.mktModelSpec": "SenseVoice INT8（中 / 英 / 粤 / 日 / 韩 · 约 160 MB）",
+  "sp.speech.mktModelSpec": "Paraformer INT8 高精双语 / SenseVoice 多语（约 240 MB）",
   "sp.speech.mktCurrentMode": "当前识别模式",
   "sp.speech.mktModeCloud": "云端 API 转写",
   "sp.speech.mktModeLocal": "本地离线转写（默认）",

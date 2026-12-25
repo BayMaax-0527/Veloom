@@ -1,4 +1,4 @@
-import type { SubagentProviderKind, SubagentStatus, SubagentSummary } from "@veloom/shared";
+import type { SearchLocation, SubagentProviderKind, SubagentStatus, SubagentSummary } from "@veloom/shared";
 import { ArrowUp, Bot, ChevronRight, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
@@ -152,7 +152,7 @@ export interface SubagentTabProps {
   onInterrupt: (agentId: string) => Promise<{ ok: boolean; error?: string } | void>;
   onSendMessage: (agentId: string, text: string) => Promise<{ ok: boolean; error?: string } | void>;
   onCloseTab?: () => void;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
 }
 

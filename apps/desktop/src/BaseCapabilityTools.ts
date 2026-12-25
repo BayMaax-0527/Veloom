@@ -47,6 +47,14 @@ export interface BaseCapabilityExecContext {
   bindings?: BaseCapabilityBindings;
 }
 
+export function isBaseCapabilityPythonTool(name: string): boolean {
+  return name === PORTABLE_PYTHON_TOOL_NAME;
+}
+
+export function isBaseCapabilityBrowserTool(name: string): boolean {
+  return isBrowserBridgeTool(name);
+}
+
 export function getBaseCapabilityToolDefinitions(bindings?: BaseCapabilityBindings): ApiToolDefinition[] {
   const defs: ApiToolDefinition[] = [];
   if (bindings?.transcribeAudioFile) {
@@ -80,9 +88,11 @@ export async function executeBaseCapabilityTool(
       sessionId: ctx.bindings?.sessionId,
       jobRegistry: ctx.bindings?.jobRegistry,
       runtimeService: ctx.bindings?.portableRuntime,
+      permissionPolicy: ctx.permissionPolicy,
       signal: ctx.signal,
       permit: ctx.permit,
       denied: ctx.denied,
+      onWrite: ctx.onWrite,
     });
   }
   if (isBrowserBridgeTool(name) && ctx.bindings?.browserBridge && ctx.bindings.sessionId) {

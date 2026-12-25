@@ -422,6 +422,7 @@ export default function AppBlock({
             </div>
             <div ref={stageBoxRef} className={embedded ? styles.stageFrameFluid : styles.stageFrameFixed}>
               <iframe
+                key={url}
                 ref={frame}
                 title={t("ms.app.previewTitle")}
                 src={url}

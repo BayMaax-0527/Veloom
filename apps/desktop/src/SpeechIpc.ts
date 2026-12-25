@@ -1,7 +1,9 @@
+import { extname } from "node:path";
 import type { VeloomPushEventMap } from "../../../packages/shared/src/IpcContract.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { session, systemPreferences } from "electron";
 import { z } from "zod";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
@@ -10,7 +12,7 @@ import type {
   SpeechSessionEvent,
   SpeechStartSessionInput,
 } from "../../../packages/shared/src/Types.js";
-import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { SpeechService } from "./SpeechService.js";
@@ -77,14 +79,24 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   };
   const ALLOWED_HOST_PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write"]);
 
-  // Grant microphone ("media") & clipboard permissions strictly to Veloom's trusted host windows (never webview guests)
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission));
+  // Grant microphone ("media") & clipboard permissions strictly to Veloom's trusted host main frames (never subframes/webviews)
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const isMainFrame = details?.isMainFrame !== false;
+    callback(
+      isMainFrame && isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission)
+    );
   });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-    return isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission);
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _origin, details) => {
+    const isMainFrame = details?.isMainFrame !== false;
+    return isMainFrame && isTrustedHostWebContents(webContents) && ALLOWED_HOST_PERMISSIONS.has(permission);
   });
   session.defaultSession.setDevicePermissionHandler(() => false);
+
+  let activeLoomiSessionId: string | null = null;
+  let loomiPromptingMic = false;
+  const syncLoomiRecordingFlag = () => {
+    rt.loomiPopupRecording = Boolean(activeLoomiSessionId || loomiPromptingMic);
+  };
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
   const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
@@ -105,23 +117,72 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared("veloom:speech:checkMicPermission", async (event, request = false) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
-    if (popup && request) rt.loomiPopupRecording = true;
+    if (popup && request) {
+      loomiPromptingMic = true;
+      syncLoomiRecordingFlag();
+    }
     try {
       return await resolveMicPermission(Boolean(request));
     } finally {
-      if (popup && request) rt.loomiPopupRecording = false;
+      if (popup && request) {
+        loomiPromptingMic = false;
+        syncLoomiRecordingFlag();
+      }
     }
   });
 
-  handleShared("veloom:speech:startSession", async (event, input?: SpeechStartSessionInput) => {
+  handleShared("veloom:speech:startSession", async (event, rawInput?: SpeechStartSessionInput) => {
     const popup = rt.loomiPopup?.webContents === event.sender;
-    if (popup) rt.loomiPopupRecording = true;
+    let validatedInput: SpeechStartSessionInput | undefined = rawInput ? { ...rawInput } : undefined;
+
+    if (rawInput?.recordAudioPath) {
+      if (popup) {
+        return { ok: false, error: "悬浮窗口不支持直接落盘录音文件。" };
+      }
+      if (!rawInput.projectRoot) {
+        return { ok: false, error: "保存录音文件需要指定已注册的项目根目录。" };
+      }
+      const verifiedRoot = registeredRoot(rt, rawInput.projectRoot);
+      const safeTarget = await assertInsideProject(rt, rawInput.recordAudioPath, verifiedRoot, true);
+      if (extname(safeTarget).toLowerCase() !== ".wav") {
+        return { ok: false, error: "录音落盘文件仅允许使用 .wav 扩展名。" };
+      }
+      const permissionPolicy = await rt.configStore.getPermissionPolicy().catch(() => null);
+      const blocked = isBlockedSensitiveHostPath({
+        realTargetPath: safeTarget,
+        dataDir: rt.dataDir,
+        protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+      });
+      if (blocked.blocked) {
+        return { ok: false, error: `禁止向受保护路径写入录音文件（${blocked.reason}）。` };
+      }
+      validatedInput = {
+        ...rawInput,
+        projectRoot: verifiedRoot,
+        recordAudioPath: safeTarget,
+      };
+    }
+
+    if (popup) {
+      rt.loomiPopupRecording = true;
+    } else if (activeLoomiSessionId) {
+      // Main window preempting popup session
+      activeLoomiSessionId = null;
+      syncLoomiRecordingFlag();
+    }
+
     try {
-      const res = await rt.speechService.startSession(input);
-      if (popup && !res.ok) rt.loomiPopupRecording = false;
+      const res = await rt.speechService.startSession(validatedInput);
+      if (popup) {
+        activeLoomiSessionId = res.ok && res.sessionId ? res.sessionId : null;
+        syncLoomiRecordingFlag();
+      }
       return res;
     } catch (err) {
-      if (popup) rt.loomiPopupRecording = false;
+      if (popup) {
+        activeLoomiSessionId = null;
+        syncLoomiRecordingFlag();
+      }
       throw err;
     }
   });
@@ -134,11 +195,14 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:stopSession",
-    async (event, sessionId: string) => {
+    async (_event, sessionId: string) => {
       try {
         return await rt.speechService.stopSession(sessionId);
       } finally {
-        if (rt.loomiPopup?.webContents === event.sender) rt.loomiPopupRecording = false;
+        if (activeLoomiSessionId === sessionId) {
+          activeLoomiSessionId = null;
+          syncLoomiRecordingFlag();
+        }
       }
     },
     { argsSchema: sessionIdArg }
@@ -146,11 +210,14 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared(
     "veloom:speech:cancelSession",
-    async (event, sessionId: string) => {
+    async (_event, sessionId: string) => {
       try {
         return await rt.speechService.cancelSession(sessionId);
       } finally {
-        if (rt.loomiPopup?.webContents === event.sender) rt.loomiPopupRecording = false;
+        if (activeLoomiSessionId === sessionId) {
+          activeLoomiSessionId = null;
+          syncLoomiRecordingFlag();
+        }
       }
     },
     { argsSchema: sessionIdArg }

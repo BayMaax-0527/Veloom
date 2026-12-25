@@ -1,10 +1,39 @@
+import { createHash } from "node:crypto";
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
+import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import { isSafePythonPackageSpec } from "./PortableRuntimeManifest.js";
 import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 
 export const PORTABLE_PYTHON_TOOL_NAME = "veloom_run_python";
+
+const SKIP_SCAN_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "release"]);
+
+async function snapshotProjectFiles(rootDir: string, maxFiles = 2000): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const walk = async (dir: string, depth: number) => {
+    if (depth > 4 || out.size >= maxFiles) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (out.size >= maxFiles) break;
+      if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        const info = await stat(full).catch(() => null);
+        if (info) out.set(full, info.mtimeMs);
+      }
+    }
+  };
+  await walk(rootDir, 0);
+  return out;
+}
 
 export const PORTABLE_PYTHON_TOOL_DEFINITION: ApiToolDefinition = {
   name: PORTABLE_PYTHON_TOOL_NAME,
@@ -57,9 +86,11 @@ export interface PortablePythonToolContext {
   sessionId?: string;
   jobRegistry?: JobRegistry;
   runtimeService?: PortableRuntimeService;
+  permissionPolicy?: PermissionPolicy;
   signal?: AbortSignal;
   permit: (permission: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
+  onWrite?: (absPath: string) => void;
 }
 
 export async function executePortablePythonTool(
@@ -110,6 +141,7 @@ export async function executePortablePythonTool(
       summary: `uv pip install ${rawPkgs.join(" ")}（仅安装在 Veloom 独立 venv 内，不触碰系统 Python）`,
       permKey: `portable-py:pip:${rawPkgs.join(",")}`,
       onceOnly: true,
+      requireLiveConfirm: true,
     });
     if (!approved) return ctx.denied();
     const res = await svc.installPackages(rawPkgs, "auto", ctx.signal);
@@ -127,6 +159,34 @@ export async function executePortablePythonTool(
     return { isError: true, outputText: "veloom_run_python requires 'code' or 'scriptPath'." };
   }
 
+  // Validate scriptPath containment & sensitive file protection BEFORE prompting user approval.
+  if (scriptPath) {
+    try {
+      const resolvedScript = await resolveProjectPath(ctx.projectRoot, scriptPath, false);
+      const info = await stat(resolvedScript);
+      if (!info.isFile()) {
+        return { isError: true, outputText: `Script path is not a regular file: ${scriptPath}` };
+      }
+      const blocked = isBlockedSensitiveHostPath({
+        realTargetPath: resolvedScript,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      });
+      if (blocked.blocked) {
+        return { isError: true, outputText: `Access blocked for protected file (${blocked.reason}).` };
+      }
+    } catch (err) {
+      return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  const cleanArgs = Array.isArray(args.args)
+    ? args.args.filter((a): a is string => typeof a === "string")
+    : [];
+  const invocationDigest = createHash("sha256")
+    .update(JSON.stringify([scriptPath ?? "", code ?? "", cleanArgs]))
+    .digest("hex")
+    .slice(0, 16);
+
   const preview = scriptPath
     ? `python ${scriptPath}`
     : code!.split(/\r?\n/).slice(0, 6).join("\n").slice(0, 320);
@@ -135,20 +195,36 @@ export async function executePortablePythonTool(
     title: scriptPath ? `运行便携 Python 脚本：${scriptPath}` : "运行便携 Python 分析脚本",
     kind: "execute",
     summary: `工作目录：${ctx.projectRoot}\n${preview}`,
-    permKey: `portable-py:run:${ctx.projectRoot}:${scriptPath || "inline"}`,
+    permKey: `portable-py:run:${ctx.projectRoot}:${invocationDigest}`,
+    onceOnly: true,
   });
   if (!approved) return ctx.denied();
+
+  const beforeFiles = ctx.onWrite ? await snapshotProjectFiles(ctx.projectRoot) : null;
+  const notifyWrittenFiles = () => {
+    if (!ctx.onWrite || !beforeFiles) return;
+    void snapshotProjectFiles(ctx.projectRoot).then((afterFiles) => {
+      for (const [absPath, mtime] of afterFiles.entries()) {
+        const prevMtime = beforeFiles.get(absPath);
+        if (prevMtime === undefined || mtime > prevMtime) {
+          ctx.onWrite?.(absPath);
+        }
+      }
+    });
+  };
 
   const res = await svc.runPython({
     projectRoot: ctx.projectRoot,
     code,
     scriptPath,
-    args: Array.isArray(args.args) ? args.args.filter((a): a is string => typeof a === "string") : undefined,
+    args: cleanArgs.length > 0 ? cleanArgs : undefined,
     timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
     sessionId: ctx.sessionId,
     jobRegistry: ctx.jobRegistry,
     signal: ctx.signal,
     label: typeof args.label === "string" ? args.label.trim().slice(0, 80) : undefined,
+    protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    onComplete: notifyWrittenFiles,
   });
 
   if (res.backgrounded && res.jobId) {

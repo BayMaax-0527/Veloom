@@ -7,12 +7,43 @@ export const DOC_AUDIO_COMMENT_RE = /<!--\s*veloom-audio:\s*([^\s>]+)\s*-->/gi;
 export const DOC_TIMESTAMP_TOKEN_RE = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
 
 const FRONTMATTER_BLOCK_RE = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+const LEADING_AUDIO_COMMENTS_RE = /^(?:[ \t]*<!--\s*veloom-audio:\s*[^\s>]+\s*-->[ \t]*(?:\r?\n|$))+/i;
+const DOC_AUDIO_LINE_RE = /^[ \t]*<!--\s*veloom-audio:\s*[^\s>]+\s*-->[ \t]*(?:\r?\n)?/gim;
 
-function hasTranscriptSection(markdown: string): boolean {
-  return markdown.split(/\r?\n/).some((line) => {
-    const trimmed = line.trim();
-    return trimmed === "## 实时转写" || trimmed === "## Live Transcript";
-  });
+function isTranscriptHeading(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed === "## 实时转写" || trimmed === "## Live Transcript";
+}
+
+export function stripDocAudioComments(markdown: string): string {
+  if (!markdown || !markdown.includes("veloom-audio:")) return markdown;
+  return markdown.replace(DOC_AUDIO_LINE_RE, "").replace(/^\r?\n/, "");
+}
+
+/**
+ * Splits leading metadata (optional YAML frontmatter + leading `<!-- veloom-audio: ... -->`
+ * comments) from the editable body so WYSIWYG editors never render or escape audio links.
+ */
+export function splitLeadingDocMetaPrefix(
+  markdown: string,
+  includeFrontmatter: boolean
+): { prefix: string; body: string } {
+  let offset = 0;
+  if (includeFrontmatter) {
+    const fm = FRONTMATTER_BLOCK_RE.exec(markdown);
+    if (fm) offset = fm[0].length;
+  }
+  const restAfterFm = markdown.slice(offset);
+  const leadingComments = LEADING_AUDIO_COMMENTS_RE.exec(restAfterFm);
+  if (leadingComments) {
+    offset += leadingComments[0].length;
+    const afterBlank = /^\r?\n/.exec(markdown.slice(offset));
+    if (afterBlank) offset += afterBlank[0].length;
+  }
+  return {
+    prefix: markdown.slice(0, offset),
+    body: markdown.slice(offset),
+  };
 }
 
 export function formatDocTimestamp(totalSeconds: number): string {
@@ -49,6 +80,7 @@ export function parseLinkedAudioPaths(markdown: string): string[] {
   const add = (candidate: string) => {
     const cleaned = candidate.trim().replace(/^["']|["']$/g, "");
     if (!cleaned || cleaned.includes("..")) return;
+    if (/^(?:\/|\\|[A-Za-z]:[\\/])/.test(cleaned)) return;
     if (!/\.(?:wav|m4a|mp3|ogg|aac|flac|webm)$/i.test(cleaned)) return;
     if (seen.has(cleaned)) return;
     seen.add(cleaned);
@@ -94,11 +126,32 @@ export function appendDictationSegmentToMarkdown(
   const clean = segmentText.trim();
   if (!clean) return markdown;
   const line = `- [${formatDocTimestamp(offsetSec)}] ${clean}`;
-  const trimmedEnd = markdown.replace(/[ \t]+$/, "");
-  if (hasTranscriptSection(trimmedEnd)) {
+  const lines = markdown.split(/\r?\n/);
+  const headingIdx = lines.findIndex((l) => isTranscriptHeading(l));
+  if (headingIdx >= 0) {
+    // Insert at the end of the transcript section (before any subsequent ## heading),
+    // preserving user notes placed below the transcript section.
+    let nextSectionIdx = -1;
+    for (let i = headingIdx + 1; i < lines.length; i += 1) {
+      if (/^#{1,2}\s+/.test(lines[i]!.trim())) {
+        nextSectionIdx = i;
+        break;
+      }
+    }
+    if (nextSectionIdx >= 0) {
+      let insertAt = nextSectionIdx;
+      while (insertAt > headingIdx + 1 && lines[insertAt - 1]!.trim() === "") {
+        insertAt -= 1;
+      }
+      lines.splice(insertAt, 0, line);
+      const joined = lines.join("\n");
+      return joined.endsWith("\n") ? joined : `${joined}\n`;
+    }
+    const trimmedEnd = markdown.replace(/[ \t]+$/, "");
     const sep = trimmedEnd.endsWith("\n") ? "" : "\n";
     return `${trimmedEnd}${sep}${line}\n`;
   }
+  const trimmedEnd = markdown.replace(/[ \t]+$/, "");
   const lead =
     trimmedEnd.length === 0
       ? ""
@@ -121,7 +174,8 @@ export function buildDocAudioRelativePath(documentFilePath: string, now = new Da
       .slice(0, 48) || "note";
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `.assets/${stem}_${stamp}.wav`;
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `.assets/${stem}_${stamp}_${rand}.wav`;
 }
 
 export function resolveRelativeAudioPath(documentFilePath: string, relAudioPath: string): string {

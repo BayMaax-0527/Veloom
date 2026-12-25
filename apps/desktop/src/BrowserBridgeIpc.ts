@@ -14,7 +14,7 @@ export function createBrowserBridge(rt: MainRuntime): BrowserBridge {
     },
     onDownloadSaved: (absPath: string) => {
       markAppWritten(rt, absPath);
-      sendEvent(rt, { type: "file_changed", filePath: absPath });
+      rt.loomCore?.workspaceSaved?.(absPath);
     },
   });
 }

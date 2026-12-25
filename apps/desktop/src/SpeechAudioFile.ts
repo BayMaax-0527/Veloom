@@ -1,11 +1,14 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, type FileHandle } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ApiProviderProfile, SpeechLanguage } from "@veloom/shared/Types.js";
 import { decodeWavToPcm16Mono16k, encodePcm16Wav } from "./SpeechManifest.js";
+
+const MAX_AUDIO_FILE_BYTES = 150 * 1024 * 1024;
+const MAX_AUDIO_DURATION_SEC = 3600;
 
 export interface CloudTranscribeRequest {
   profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "defaultModel">;
@@ -50,7 +53,8 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
       /\/+$/,
       ""
     );
-    const model = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-3.8-flash";
+    const rawModel = req.modelOverride?.trim() || req.profile.defaultModel || "gemini-3.8-flash";
+    const model = rawModel.replace(/^models\//i, "");
     const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent`;
     const langHint =
       req.language && req.language !== "auto" ? `目标语言偏好：${req.language}。` : "支持中英混合自然识别。";
@@ -106,10 +110,21 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
 
 const execFileAsync = promisify(execFile);
 
+async function writeAllAt(handle: FileHandle, buf: Buffer, startPos: number): Promise<void> {
+  let written = 0;
+  while (written < buf.byteLength) {
+    const res = await handle.write(buf, written, buf.byteLength - written, startPos + written);
+    if (res.bytesWritten <= 0) {
+      throw new Error("Short write while flushing WAV recording");
+    }
+    written += res.bytesWritten;
+  }
+}
+
 /**
  * Crash-safe incremental WAV writer for Markdown live dictation.
- * Keeps RIFF/data chunk sizes patched periodically so even unexpected process exit
- * leaves a playable local WAV recording inside `.assets/`.
+ * Opens exclusively ("wx+") so existing user files can never be truncated/overwritten,
+ * and keeps RIFF/data chunk sizes patched periodically for crash resilience.
  */
 export class IncrementalWavRecorder {
   readonly filePath: string;
@@ -117,6 +132,7 @@ export class IncrementalWavRecorder {
   private dataBytes = 0;
   private lastHeaderSyncBytes = 0;
   private closed = false;
+  private writeError: Error | null = null;
   private writeChain: Promise<void> = Promise.resolve();
 
   private constructor(filePath: string, handle: FileHandle) {
@@ -126,45 +142,74 @@ export class IncrementalWavRecorder {
 
   static async create(filePath: string): Promise<IncrementalWavRecorder> {
     await mkdir(dirname(filePath), { recursive: true });
-    const handle = await open(filePath, "w+");
-    const emptyHeader = encodePcm16Wav(Buffer.alloc(0), 16000, 1);
-    await handle.write(emptyHeader, 0, 44, 0);
-    return new IncrementalWavRecorder(filePath, handle);
+    let target = filePath;
+    let handle: FileHandle | null = null;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      try {
+        handle = await open(target, "wx+");
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+        const ext = extname(filePath) || ".wav";
+        const stem = basename(filePath, ext);
+        target = join(dirname(filePath), `${stem}_${attempt + 2}${ext}`);
+      }
+    }
+    if (!handle) {
+      throw new Error("Unable to allocate a unique WAV recording path.");
+    }
+    try {
+      const emptyHeader = encodePcm16Wav(Buffer.alloc(0), 16000, 1);
+      await writeAllAt(handle, emptyHeader, 0);
+      return new IncrementalWavRecorder(target, handle);
+    } catch (err) {
+      await handle.close().catch(() => {});
+      throw err;
+    }
   }
 
   appendPcm16(pcmBuf: Buffer): void {
-    if (this.closed || pcmBuf.byteLength === 0) return;
+    if (this.closed || this.writeError || pcmBuf.byteLength === 0) return;
     const copy = Buffer.from(pcmBuf);
     this.writeChain = this.writeChain
       .then(async () => {
-        if (this.closed || !this.handle) return;
+        if (!this.handle || this.writeError) return;
         const pos = 44 + this.dataBytes;
-        await this.handle.write(copy, 0, copy.byteLength, pos);
+        await writeAllAt(this.handle, copy, pos);
         this.dataBytes += copy.byteLength;
         // Patch WAV header every ~64 KB (~2 seconds of 16kHz PCM16) for crash resilience
         if (this.dataBytes - this.lastHeaderSyncBytes >= 64_000) {
           await this.syncHeader();
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        this.writeError = err instanceof Error ? err : new Error(String(err));
+      });
   }
 
   private async syncHeader(): Promise<void> {
     if (!this.handle) return;
     const sizes = Buffer.alloc(4);
     sizes.writeUInt32LE(36 + this.dataBytes, 0);
-    await this.handle.write(sizes, 0, 4, 4);
+    await writeAllAt(this.handle, sizes, 4);
     sizes.writeUInt32LE(this.dataBytes, 0);
-    await this.handle.write(sizes, 0, 4, 40);
+    await writeAllAt(this.handle, sizes, 40);
     this.lastHeaderSyncBytes = this.dataBytes;
   }
 
-  async finalize(): Promise<{ filePath: string; bytesWritten: number; durationSec: number }> {
-    await this.writeChain;
+  async finalize(): Promise<{
+    filePath: string;
+    bytesWritten: number;
+    durationSec: number;
+    writeError?: string;
+  }> {
     this.closed = true;
+    await this.writeChain;
     if (this.handle) {
       try {
-        await this.syncHeader();
+        if (!this.writeError) await this.syncHeader();
+      } catch (err) {
+        this.writeError = err instanceof Error ? err : new Error(String(err));
       } finally {
         await this.handle.close().catch(() => {});
         this.handle = null;
@@ -174,6 +219,7 @@ export class IncrementalWavRecorder {
       filePath: this.filePath,
       bytesWritten: this.dataBytes,
       durationSec: Math.round((this.dataBytes / (16000 * 2)) * 10) / 10,
+      ...(this.writeError ? { writeError: this.writeError.message } : {}),
     };
   }
 }
@@ -197,12 +243,20 @@ export const TRANSCRIBABLE_AUDIO_EXTS = new Set([
 export async function loadAudioFileAsPcm16Mono16k(
   audioPath: string
 ): Promise<{ pcm16: Int16Array; durationSec: number }> {
+  const info = await stat(audioPath);
+  if (info.size > MAX_AUDIO_FILE_BYTES) {
+    throw new Error(
+      `音频文件超过 150 MB 转写上限（当前 ${Math.round(info.size / (1024 * 1024))} MB），请分段后重试。`
+    );
+  }
   const ext = extname(audioPath).toLowerCase();
   if (ext === ".wav") {
     const raw = await readFile(audioPath);
     const decoded = decodeWavToPcm16Mono16k(raw);
     if (decoded) {
-      return { pcm16: decoded.pcm16, durationSec: decoded.durationSec };
+      const maxSamples = MAX_AUDIO_DURATION_SEC * 16000;
+      const pcm16 = decoded.pcm16.length > maxSamples ? decoded.pcm16.subarray(0, maxSamples) : decoded.pcm16;
+      return { pcm16, durationSec: Math.min(decoded.durationSec, MAX_AUDIO_DURATION_SEC) };
     }
   }
 
@@ -225,7 +279,22 @@ export async function loadAudioFileAsPcm16Mono16k(
       try {
         await execFileAsync(
           "ffmpeg",
-          ["-y", "-i", audioPath, "-ac", "1", "-ar", "16000", "-f", "wav", "-acodec", "pcm_s16le", tmpOut],
+          [
+            "-y",
+            "-i",
+            audioPath,
+            "-t",
+            String(MAX_AUDIO_DURATION_SEC),
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "wav",
+            "-acodec",
+            "pcm_s16le",
+            tmpOut,
+          ],
           { timeout: 90_000 }
         );
         converted = true;
@@ -243,7 +312,9 @@ export async function loadAudioFileAsPcm16Mono16k(
     if (!decoded) {
       throw new Error("转换后的 WAV 音频格式异常，无法解析 PCM 数据。");
     }
-    return { pcm16: decoded.pcm16, durationSec: decoded.durationSec };
+    const maxSamples = MAX_AUDIO_DURATION_SEC * 16000;
+    const pcm16 = decoded.pcm16.length > maxSamples ? decoded.pcm16.subarray(0, maxSamples) : decoded.pcm16;
+    return { pcm16, durationSec: Math.min(decoded.durationSec, MAX_AUDIO_DURATION_SEC) };
   } finally {
     await rm(tmpOut, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
   }

@@ -1,0 +1,345 @@
+import type { WebContents } from "electron";
+import type { BrowserSnapshotElement } from "@veloom/shared/BrowserBridgeTypes.js";
+import { buildCompactAxSnapshot, type RawCdpAxNode } from "./BrowserBridgePolicy.js";
+
+export interface ManagedGuestRecord {
+  webContents: WebContents;
+  partition: string;
+  attached: boolean;
+  dispatchingCdpInput: boolean;
+  refMap: Map<string, BrowserSnapshotElement>;
+  snapshotUrl: string;
+  consoleErrors: string[];
+  recentDownloads: string[];
+}
+
+const EXTRACT_PAGE_SCRIPT = `(() => {
+  const mode = __MODE__;
+  if (mode === "tables") {
+    const tables = Array.from(document.querySelectorAll("table")).slice(0, 12);
+    const results = tables.map((tbl, idx) => {
+      const rows = Array.from(tbl.querySelectorAll("tr")).slice(0, 80).map((tr) =>
+        Array.from(tr.querySelectorAll("th,td")).slice(0, 24).map((cell) =>
+          (cell.innerText || cell.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 120)
+        )
+      ).filter((r) => r.some(Boolean));
+      return { index: idx + 1, rowCount: rows.length, rows };
+    });
+    return { title: document.title || "", url: location.href, tables: results };
+  }
+  const source =
+    document.querySelector("main") ||
+    document.querySelector("article") ||
+    document.querySelector('[role="main"]') ||
+    document.body;
+  const clone = source ? source.cloneNode(true) : null;
+  if (clone && clone.querySelectorAll) {
+    clone.querySelectorAll("script,style,noscript,svg,iframe").forEach((el) => el.remove());
+  }
+  const text = clone
+    ? (clone.innerText || clone.textContent || "")
+        .replace(/\\r/g, "")
+        .replace(/[ \\t]+/g, " ")
+        .replace(/\\n{3,}/g, "\\n\\n")
+        .trim()
+        .slice(0, 16000)
+    : "";
+  return {
+    title: document.title || "",
+    url: location.href,
+    scrollY: Math.round(window.scrollY || 0),
+    scrollHeight: Math.round(document.documentElement?.scrollHeight || document.body?.scrollHeight || 0),
+    viewportHeight: Math.round(window.innerHeight || 0),
+    text,
+  };
+})()`;
+
+export function safeOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
+export function safeWcMeta(wc: WebContents): { url: string; title: string } {
+  if (wc.isDestroyed()) return { url: "", title: "" };
+  try {
+    return { url: wc.getURL(), title: wc.getTitle() };
+  } catch {
+    return { url: "", title: "" };
+  }
+}
+
+export async function ensureGuestDebugger(rec: ManagedGuestRecord): Promise<void> {
+  if (rec.webContents.isDestroyed()) {
+    throw new Error("目标浏览器标签页已关闭。");
+  }
+  if (!rec.webContents.debugger.isAttached()) {
+    rec.webContents.debugger.attach("1.3");
+    rec.attached = true;
+    rec.webContents.debugger.once("detach", () => {
+      rec.attached = false;
+    });
+  }
+}
+
+export async function captureAxSnapshotOnGuest(
+  rec: ManagedGuestRecord,
+  opts?: { maxElements?: number; signal?: AbortSignal }
+): Promise<{
+  elements: BrowserSnapshotElement[];
+  summaryText: string;
+  metrics: { scrollY: number; scrollHeight: number; viewportHeight: number };
+}> {
+  await ensureGuestDebugger(rec);
+  await rec.webContents.debugger.sendCommand("Accessibility.enable").catch(() => {});
+  const axRes = (await rec.webContents.debugger.sendCommand("Accessibility.getFullAXTree")) as {
+    nodes?: RawCdpAxNode[];
+  };
+  const { elements, summaryText } = buildCompactAxSnapshot(axRes.nodes ?? [], opts?.maxElements ?? 120);
+
+  // Batch DOM.describeNode only for textbox/searchbox inputs (parallelism=16) to keep snapshot fast
+  rec.refMap.clear();
+  const inputEls = elements.filter((el) => el.role === "textbox" || el.role === "searchbox");
+  const BATCH_SIZE = 16;
+  for (let i = 0; i < inputEls.length; i += BATCH_SIZE) {
+    if (opts?.signal?.aborted || rec.webContents.isDestroyed()) break;
+    const batch = inputEls.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (el) => {
+        try {
+          const desc = (await rec.webContents.debugger.sendCommand("DOM.describeNode", {
+            backendNodeId: el.backendDOMNodeId,
+          })) as { node?: { attributes?: string[] } };
+          const attrs = desc?.node?.attributes ?? [];
+          for (let k = 0; k + 1 < attrs.length; k += 2) {
+            if (attrs[k]?.toLowerCase() === "type" && attrs[k + 1]) {
+              el.inputType = attrs[k + 1]!.toLowerCase();
+              break;
+            }
+          }
+        } catch {
+          // live inspection before act() will re-check attributes
+        }
+      })
+    );
+  }
+  for (const el of elements) {
+    rec.refMap.set(el.ref, el);
+  }
+
+  const metrics = (await rec.webContents
+    .executeJavaScript(
+      `({scrollY:Math.round(window.scrollY||0),scrollHeight:Math.round(document.documentElement?.scrollHeight||0),viewportHeight:Math.round(window.innerHeight||0)})`
+    )
+    .catch(() => ({ scrollY: 0, scrollHeight: 0, viewportHeight: 0 }))) as {
+    scrollY: number;
+    scrollHeight: number;
+    viewportHeight: number;
+  };
+  return { elements, summaryText, metrics };
+}
+
+export async function inspectLiveDomElement(
+  rec: ManagedGuestRecord,
+  ref: string,
+  el: BrowserSnapshotElement
+): Promise<{
+  url: string;
+  element: BrowserSnapshotElement;
+  liveName?: string;
+  liveInputType?: string;
+  staleReason?: string;
+}> {
+  const currentUrl = safeWcMeta(rec.webContents).url;
+  if (rec.snapshotUrl && currentUrl && safeOrigin(rec.snapshotUrl) !== safeOrigin(currentUrl)) {
+    rec.refMap.clear();
+    return {
+      url: currentUrl,
+      element: el,
+      staleReason: "页面已跳转至新站点，元素引用已失效，请重新调用 veloom_browser_snapshot。",
+    };
+  }
+  try {
+    await ensureGuestDebugger(rec);
+    const dbg = rec.webContents.debugger;
+    const resolved = (await dbg.sendCommand("DOM.resolveNode", {
+      backendNodeId: el.backendDOMNodeId,
+    })) as { object?: { objectId?: string } };
+    const objectId = resolved?.object?.objectId;
+    if (!objectId) {
+      return {
+        url: currentUrl,
+        element: el,
+        staleReason: `元素 [${ref}] 已从当前页面移除，请重新调用 veloom_browser_snapshot。`,
+      };
+    }
+    try {
+      const res = (await dbg.sendCommand("Runtime.callFunctionOn", {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function() {
+          const type = (this.getAttribute && this.getAttribute("type")) || this.type || "";
+          const label =
+            (this.getAttribute && (this.getAttribute("aria-label") || this.getAttribute("title") || this.getAttribute("placeholder"))) ||
+            this.innerText ||
+            this.textContent ||
+            this.value ||
+            "";
+          return {
+            type: String(type).toLowerCase(),
+            name: String(label).replace(/\\s+/g, " ").trim().slice(0, 140),
+          };
+        }`,
+      })) as { result?: { value?: { type?: string; name?: string } } };
+      const live = res?.result?.value;
+      return {
+        url: currentUrl,
+        element: el,
+        liveName: live?.name || el.name,
+        liveInputType: live?.type || el.inputType,
+      };
+    } finally {
+      await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  } catch {
+    return { url: currentUrl, element: el };
+  }
+}
+
+export async function dispatchGuestDomAction(
+  rec: ManagedGuestRecord,
+  el: BrowserSnapshotElement,
+  params: { action: "click" | "fill" | "select"; ref: string; value?: string }
+): Promise<void> {
+  await ensureGuestDebugger(rec);
+  const dbg = rec.webContents.debugger;
+  await dbg.sendCommand("DOM.enable").catch(() => {});
+  await dbg.sendCommand("DOM.scrollIntoViewIfNeeded", { backendNodeId: el.backendDOMNodeId }).catch(() => {});
+
+  if (params.action === "click") {
+    const box = (await dbg.sendCommand("DOM.getBoxModel", {
+      backendNodeId: el.backendDOMNodeId,
+    })) as { model?: { content?: number[] } };
+    const quad = box?.model?.content;
+    if (!quad || quad.length < 8) {
+      throw new Error(`元素 ${params.ref} 当前不可见或无几何坐标，请重新快照。`);
+    }
+    const x = Math.round((quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4);
+    const y = Math.round((quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4);
+    rec.dispatchingCdpInput = true;
+    try {
+      await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "left" });
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+      await dbg.sendCommand("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        clickCount: 1,
+      });
+    } finally {
+      // Clear immediately after CDP dispatch BEFORE the settle sleep so user clicks aren't swallowed
+      rec.dispatchingCdpInput = false;
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    return;
+  }
+
+  if (params.action === "fill") {
+    const text = params.value ?? "";
+    await dbg.sendCommand("DOM.focus", { backendNodeId: el.backendDOMNodeId });
+    const resolved = (await dbg.sendCommand("DOM.resolveNode", {
+      backendNodeId: el.backendDOMNodeId,
+    })) as { object?: { objectId?: string } };
+    const objectId = resolved?.object?.objectId;
+    rec.dispatchingCdpInput = true;
+    try {
+      if (objectId) {
+        try {
+          await dbg.sendCommand("Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: `function() {
+              this.focus && this.focus();
+              if (this.isContentEditable) {
+                const sel = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(this);
+                sel && (sel.removeAllRanges(), sel.addRange(range));
+                document.execCommand("delete");
+                return;
+              }
+              const proto = this.tagName === "TEXTAREA"
+                ? HTMLTextAreaElement.prototype
+                : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(this, "");
+              else if ("value" in this) this.value = "";
+              this.dispatchEvent(new Event("input", { bubbles: true }));
+            }`,
+          });
+        } finally {
+          await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
+        }
+      }
+      if (text.length > 0) {
+        await dbg.sendCommand("Input.insertText", { text });
+      }
+    } finally {
+      rec.dispatchingCdpInput = false;
+    }
+    return;
+  }
+
+  // action === "select"
+  const val = params.value ?? "";
+  const resolved = (await dbg.sendCommand("DOM.resolveNode", {
+    backendNodeId: el.backendDOMNodeId,
+  })) as { object?: { objectId?: string } };
+  const objectId = resolved?.object?.objectId;
+  if (!objectId) {
+    throw new Error(`无法定位下拉控件 ${params.ref}。`);
+  }
+  try {
+    const selectRes = (await dbg.sendCommand("Runtime.callFunctionOn", {
+      objectId,
+      returnByValue: true,
+      arguments: [{ value: val }],
+      functionDeclaration: `function(targetVal) {
+        if (!this || this.tagName !== "SELECT") {
+          return { ok: false, error: "目标元素不是原生 <select> 下拉框，请改用 click 打开选项后点击对应项。" };
+        }
+        const opt = Array.from(this.options).find(o => o.value === targetVal || o.text.trim() === targetVal);
+        if (!opt) {
+          return { ok: false, error: "未在下拉列表中找到匹配选项：" + targetVal };
+        }
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+        if (setter) setter.call(this, opt.value);
+        else this.value = opt.value;
+        this.dispatchEvent(new Event("input", { bubbles: true }));
+        this.dispatchEvent(new Event("change", { bubbles: true }));
+        return { ok: true };
+      }`,
+    })) as { result?: { value?: { ok?: boolean; error?: string } } };
+    if (selectRes?.result?.value && !selectRes.result.value.ok) {
+      throw new Error(selectRes.result.value.error || `选择下拉项失败：${val}`);
+    }
+  } finally {
+    await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
+  }
+}
+
+export async function extractGuestContent(
+  rec: ManagedGuestRecord,
+  mode: "text" | "tables"
+): Promise<unknown> {
+  const script = EXTRACT_PAGE_SCRIPT.replace("__MODE__", JSON.stringify(mode));
+  return rec.webContents.executeJavaScript(script);
+}

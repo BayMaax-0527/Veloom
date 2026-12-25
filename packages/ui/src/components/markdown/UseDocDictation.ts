@@ -53,7 +53,9 @@ export interface UseDocDictationOptions {
   documentFilePath?: string;
   projectRoot?: string;
   getDraft: () => string;
-  applyDraftUpdate: (next: string) => void;
+  applyDraftUpdate: (next: string, source?: "dictation") => void;
+  onSegment?: (segment: { text: string; offsetSec: number }) => void;
+  onPauseOrStop?: () => void;
   onNotice: (msg: string) => void;
 }
 
@@ -74,6 +76,8 @@ export function useDocDictation({
   projectRoot,
   getDraft,
   applyDraftUpdate,
+  onSegment,
+  onPauseOrStop,
   onNotice,
 }: UseDocDictationOptions): DocDictationController {
   const { t } = useT();
@@ -88,6 +92,8 @@ export function useDocDictation({
   const [partialText, setPartialText] = useState("");
   const [activeAudioRelPath, setActiveAudioRelPath] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const startEpochRef = useRef(0);
   const phaseRef = useRef<DocDictationPhase>("idle");
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -102,6 +108,10 @@ export function useDocDictation({
   getDraftRef.current = getDraft;
   const applyDraftRef = useRef(applyDraftUpdate);
   applyDraftRef.current = applyDraftUpdate;
+  const onSegmentRef = useRef(onSegment);
+  onSegmentRef.current = onSegment;
+  const onPauseOrStopRef = useRef(onPauseOrStop);
+  onPauseOrStopRef.current = onPauseOrStop;
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
   const tRef = useRef(t);
@@ -109,7 +119,7 @@ export function useDocDictation({
 
   const setPhaseSafe = useCallback((next: DocDictationPhase) => {
     phaseRef.current = next;
-    setPhase(next);
+    if (mountedRef.current) setPhase(next);
   }, []);
 
   const teardownAudio = useCallback(() => {
@@ -152,6 +162,21 @@ export function useDocDictation({
     }
   }, []);
 
+  const commitSegment = useCallback((text: string, offsetSec: number) => {
+    if (!text.trim()) return;
+    if (onSegmentRef.current) {
+      onSegmentRef.current({ text, offsetSec });
+      return;
+    }
+    const next = appendDictationSegmentToMarkdown(
+      getDraftRef.current(),
+      text,
+      offsetSec,
+      tRef.current("mr.dictation.sectionTitle")
+    );
+    applyDraftRef.current(next, "dictation");
+  }, []);
+
   useEffect(() => {
     if (!available || typeof window.veloom?.speech?.onSessionEvent !== "function") return;
     return window.veloom.speech.onSessionEvent((evt: SpeechSessionEvent) => {
@@ -165,21 +190,18 @@ export function useDocDictation({
           typeof evt.offsetSec === "number" && Number.isFinite(evt.offsetSec)
             ? evt.offsetSec
             : activeSecondsRef.current;
-        const next = appendDictationSegmentToMarkdown(
-          getDraftRef.current(),
-          evt.text,
-          offset,
-          tRef.current("mr.dictation.sectionTitle")
-        );
-        applyDraftRef.current(next);
+        commitSegment(evt.text, offset);
       } else if (evt.type === "error") {
         onNoticeRef.current(evt.error);
       }
     });
-  }, [available]);
+  }, [available, commitSegment]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      startEpochRef.current += 1;
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
       teardownAudio();
@@ -191,23 +213,27 @@ export function useDocDictation({
 
   const start = useCallback(async () => {
     if (!available || !documentFilePath || !projectRoot || phaseRef.current !== "idle") return;
+    const epoch = ++startEpochRef.current;
     setPhaseSafe("starting");
     setPartialText("");
+    let startedSessionId: string | null = null;
     try {
       const status = await window.veloom.speech.getStatus();
+      if (!mountedRef.current || startEpochRef.current !== epoch) return;
       if (status.preferences.engine === "local_sensevoice" && status.state !== "ready") {
         setPhaseSafe("idle");
         onNoticeRef.current(tRef.current("mr.dictation.needInstall"));
         return;
       }
       const perm = await window.veloom.speech.checkMicPermission(true);
+      if (!mountedRef.current || startEpochRef.current !== epoch) return;
       if (!perm.granted) {
         setPhaseSafe("idle");
         onNoticeRef.current(tRef.current("cc.speech.noMicPermission"));
         return;
       }
-      const relAudioPath = buildDocAudioRelativePath(documentFilePath);
-      const absRecordPath = resolveRelativeAudioPath(documentFilePath, relAudioPath);
+      const requestedRelAudioPath = buildDocAudioRelativePath(documentFilePath);
+      const absRecordPath = resolveRelativeAudioPath(documentFilePath, requestedRelAudioPath);
       const res = await window.veloom.speech.startSession({
         projectRoot,
         recordAudioPath: absRecordPath,
@@ -219,6 +245,11 @@ export function useDocDictation({
             ? tRef.current("mr.dictation.needInstall")
             : res.error || tRef.current("cc.speech.startRecognitionFailed")
         );
+        return;
+      }
+      startedSessionId = res.sessionId;
+      if (!mountedRef.current || startEpochRef.current !== epoch) {
+        void window.veloom.speech.cancelSession(startedSessionId).catch(() => {});
         return;
       }
 
@@ -233,6 +264,12 @@ export function useDocDictation({
         audio: deviceId ? { ...baseAudio, deviceId: { ideal: deviceId } } : baseAudio,
         video: false,
       });
+      if (!mountedRef.current || startEpochRef.current !== epoch) {
+        for (const track of stream.getTracks()) track.stop();
+        void window.veloom.speech.cancelSession(startedSessionId).catch(() => {});
+        return;
+      }
+
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -246,7 +283,13 @@ export function useDocDictation({
       processor.connect(silentGain);
       silentGain.connect(audioCtx.destination);
 
-      sessionIdRef.current = res.sessionId;
+      const finalRelAudioPath = res.recordedAudioPath
+        ? res.recordedAudioPath.replaceAll("\\", "/").endsWith(requestedRelAudioPath)
+          ? requestedRelAudioPath
+          : `.assets/${res.recordedAudioPath.replaceAll("\\", "/").split("/").pop() ?? requestedRelAudioPath.split("/").pop()}`
+        : requestedRelAudioPath;
+
+      sessionIdRef.current = startedSessionId;
       streamRef.current = stream;
       audioCtxRef.current = audioCtx;
       processorRef.current = processor;
@@ -254,12 +297,12 @@ export function useDocDictation({
       activeSecondsRef.current = 0;
       segmentCountRef.current = 0;
       setElapsedSec(0);
-      setActiveAudioRelPath(relAudioPath);
+      setActiveAudioRelPath(finalRelAudioPath);
 
       // Link the sibling .assets WAV immediately so notes & audio stay paired even on unexpected reload
-      applyDraftRef.current(upsertLinkedAudioComment(getDraftRef.current(), relAudioPath));
+      applyDraftRef.current(upsertLinkedAudioComment(getDraftRef.current(), finalRelAudioPath), "dictation");
 
-      const sid = res.sessionId;
+      const sid = startedSessionId;
       processor.onaudioprocess = (event: AudioProcessingEvent) => {
         if (phaseRef.current !== "recording" || sessionIdRef.current !== sid) return;
         const input = event.inputBuffer.getChannelData(0);
@@ -278,6 +321,9 @@ export function useDocDictation({
       }, 1000);
     } catch (err) {
       teardownAudio();
+      if (startedSessionId) {
+        void window.veloom?.speech?.cancelSession(startedSessionId).catch(() => {});
+      }
       sessionIdRef.current = null;
       setPhaseSafe("idle");
       onNoticeRef.current(err instanceof Error ? err.message : tRef.current("cc.speech.micOpenFailed"));
@@ -285,12 +331,27 @@ export function useDocDictation({
   }, [available, documentFilePath, projectRoot, flushPcm, setPhaseSafe, teardownAudio]);
 
   const togglePause = useCallback(() => {
+    const sid = sessionIdRef.current;
     if (phaseRef.current === "recording") {
       setPhaseSafe("paused");
+      if (sid) {
+        flushPcm(sid, true);
+        // Send 900ms silence pad on pause so VAD cleanly finalizes the pre-pause clause
+        const silence = new Int16Array(Math.round(TARGET_SAMPLE_RATE * 0.9));
+        void window.veloom.speech.pushAudioChunk(sid, int16ToBase64(silence)).catch(() => {});
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state === "running") {
+        void audioCtxRef.current.suspend().catch(() => {});
+      }
+      onPauseOrStopRef.current?.();
     } else if (phaseRef.current === "paused") {
+      pcmQueueRef.current = [];
+      if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
       setPhaseSafe("recording");
     }
-  }, [setPhaseSafe]);
+  }, [flushPcm, setPhaseSafe]);
 
   const stop = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -301,23 +362,18 @@ export function useDocDictation({
     try {
       const res = await window.veloom.speech.stopSession(sid);
       if (res.text && segmentCountRef.current === 0) {
-        const next = appendDictationSegmentToMarkdown(
-          getDraftRef.current(),
-          res.text,
-          0,
-          tRef.current("mr.dictation.sectionTitle")
-        );
-        applyDraftRef.current(next);
+        commitSegment(res.text, 0);
       }
+      onPauseOrStopRef.current?.();
       if (activeAudioRelPath) {
         onNoticeRef.current(tRef.current("mr.dictation.savedNotice", { path: activeAudioRelPath }));
       }
     } finally {
       sessionIdRef.current = null;
-      setPartialText("");
+      if (mountedRef.current) setPartialText("");
       setPhaseSafe("idle");
     }
-  }, [activeAudioRelPath, flushPcm, setPhaseSafe, teardownAudio]);
+  }, [activeAudioRelPath, commitSegment, flushPcm, setPhaseSafe, teardownAudio]);
 
   return {
     available,

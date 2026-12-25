@@ -27,6 +27,8 @@ import type {
 import {
   executeBaseCapabilityTool,
   getBaseCapabilityToolDefinitions,
+  isBaseCapabilityBrowserTool,
+  isBaseCapabilityPythonTool,
   type BaseCapabilityBindings,
 } from "./BaseCapabilityTools.js";
 import { bindChartWorkspace } from "./ChartWorkspace.js";
@@ -349,8 +351,12 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           return false;
         if (
           (noNetwork || access?.noCommands || access?.noExtensions || access?.noDesktop) &&
-          (tool.name === "veloom_run_command" || tool.name === "veloom_job_kill")
+          (tool.name === "veloom_run_command" ||
+            tool.name === "veloom_job_kill" ||
+            isBaseCapabilityPythonTool(tool.name))
         )
+          return false;
+        if ((noNetwork || access?.readOnly || access?.noCommands) && isBaseCapabilityBrowserTool(tool.name))
           return false;
         if (noNetwork && (tool.name === "web_fetch" || tool.name === WEB_SEARCH_TOOL_NAME)) return false;
         return true;
@@ -553,7 +559,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const canvasRead = name === "veloom_get_canvas_selection";
       const canvas = canvasRead ? await readActiveCanvas(canvasFile) : null;
-      if (!task && (tool.kind === "read" || tool.kind === "search")) {
+      if (!task && (tool.kind === "read" || tool.kind === "search") && !isBaseCapabilityBrowserTool(name)) {
         let source = projectRoot;
         if (canvas) source = await resolveProjectTarget(canvas.filePath);
         else if (name === "web_fetch") {

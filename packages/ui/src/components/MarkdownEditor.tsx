@@ -1,12 +1,12 @@
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { parseLinkedAudioPaths, parseTimestampToSeconds } from "../../../shared/src/DocDictationHelpers.js";
+import { splitLeadingDocMetaPrefix } from "../../../shared/src/DocDictationHelpers.js";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
 import { MarkdownDocAudioBar, type MarkdownDocAudioBarHandle } from "./markdown/MarkdownDocAudioBar.js";
-import { useDocDictation } from "./markdown/UseDocDictation.js";
+import { useMarkdownEditorDictation } from "./markdown/UseMarkdownEditorDictation.js";
 import type { MarkdownExportFormat } from "./markdown/Export.js";
 import { computeManualRevisions, replaceRevisionText, type ManualRevision } from "./markdown/Revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
@@ -82,7 +82,7 @@ interface Props {
   onRewriteDocument?: () => void;
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
-  onOpenLocalFile?: (filePath: string) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
   aiDrafts?: CanvasDraftRecord[];
   inlineAiStatus?: DocumentAiStatus | null;
@@ -255,12 +255,11 @@ function MarkdownEditorDocument({
     onContentChange?.(draft);
   }, [draft, onContentChange]);
 
-  // Slice the original file header verbatim, including custom YAML, comments, BOM and CRLFs.
-  const header =
-    separateFrontmatter && isMarkdown
-      ? (/^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(draft)?.[0] ?? "")
-      : "";
-  const body = draft.slice(header.length);
+  // Slice leading frontmatter (optional) + leading veloom-audio comments so WYSIWYG never renders/escapes them.
+  const { prefix: header, body } = useMemo(
+    () => (isMarkdown ? splitLeadingDocMetaPrefix(draft, separateFrontmatter) : { prefix: "", body: draft }),
+    [draft, isMarkdown, separateFrontmatter]
+  );
   const headings = useMemo(
     () =>
       isMarkdown
@@ -531,40 +530,28 @@ function MarkdownEditorDocument({
     );
   }
 
-  const linkedAudioPaths = useMemo(
-    () => (isMarkdown ? parseLinkedAudioPaths(draft) : []),
-    [isMarkdown, draft]
-  );
-
-  const dictation = useDocDictation({
-    enabled: Boolean(isMarkdown && !managed && documentFilePath && projectRoot),
-    documentFilePath,
-    projectRoot,
-    getDraft: () => currentDraft.current,
-    applyDraftUpdate: (next) => setLocalDraft(next),
-    onNotice: (msg) => flashToast(msg, 3200),
-  });
-
-  const handleTimestampClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (linkedAudioPaths.length === 0 || dictation.phase !== "idle") return;
-      const target = event.target as HTMLElement | null;
-      if (!target || target.closest("a, button, input, textarea")) return;
-      const text = target.textContent ?? "";
-      const match = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/.exec(text);
-      if (!match?.[1]) return;
-      const sec = parseTimestampToSeconds(match[1]);
-      if (sec !== null) {
-        audioBarRef.current?.seekTo(sec);
-      }
-    },
-    [linkedAudioPaths.length, dictation.phase]
-  );
+  const isSourceEditing = mode === "edit" || mode === "split";
+  const isRichMode = isMarkdown && mode === "rich";
+  const { dictation, linkedAudioPaths, bufferedSegmentPreview, handleTimestampClick, handleBodyBlurCapture } =
+    useMarkdownEditorDictation({
+      isMarkdown,
+      managed: Boolean(managed),
+      mode,
+      isRichMode,
+      draft,
+      documentFilePath,
+      projectRoot,
+      currentDraftRef: currentDraft,
+      textareaRef,
+      bodyHostRef,
+      richRef,
+      audioBarRef,
+      setLocalDraft,
+      flashToast,
+    });
 
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
   const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
-  const isSourceEditing = mode === "edit" || mode === "split";
-  const isRichMode = isMarkdown && mode === "rich";
   const revisionActive = revisionBase !== null;
 
   return (
@@ -678,6 +665,7 @@ function MarkdownEditorDocument({
         documentFilePath={documentFilePath}
         projectRoot={projectRoot}
         dictation={dictation}
+        bufferedSegmentPreview={bufferedSegmentPreview}
         onSendToAi={
           onAskHere
             ? () => onAskHere(t("mr.dictation.sendToAiPrompt"))
@@ -769,6 +757,7 @@ function MarkdownEditorDocument({
         ref={bodyHostRef}
         className={`mde-body mode-${mode} ${showOutline ? "with-outline" : ""} ${revisionActive ? "in-revision" : ""}`}
         onClick={handleTimestampClick}
+        onBlurCapture={handleBodyBlurCapture}
       >
         {showOutline && (
           <MarkdownOutlineSidebar
@@ -839,6 +828,7 @@ function MarkdownEditorDocument({
             ) : isMarkdown ? (
               <MarkdownView
                 trackSourcePositions={Boolean(onAskAiForSelection)}
+                enableTimestampLinks={linkedAudioPaths.length > 0 && dictation.phase === "idle"}
                 content={body || t("cc.mdEditor.emptyDoc")}
                 documentFilePath={documentFilePath}
                 projectRoot={projectRoot}

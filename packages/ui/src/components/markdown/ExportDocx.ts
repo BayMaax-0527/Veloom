@@ -1,4 +1,5 @@
 import { t } from "@veloom/shared/I18n.js";
+import { stripDocAudioComments } from "@veloom/shared/DocDictationHelpers.js";
 import {
   AlignmentType,
   BorderStyle,
@@ -390,7 +391,7 @@ function astBlocksToDocx(
 }
 
 export async function renderMarkdownDocxBase64(title: string, markdown: string): Promise<string> {
-  const root = parseRichMarkdownAst(markdown);
+  const root = parseRichMarkdownAst(stripDocAudioComments(markdown));
   const blocks = astBlocksToDocx(root.children as Nodes[]);
   const docTitle = title || t("mr.doc.untitled");
   const doc = new Document({

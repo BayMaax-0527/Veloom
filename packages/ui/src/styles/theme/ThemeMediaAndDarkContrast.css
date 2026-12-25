@@ -133,7 +133,7 @@
   position: absolute;
   pointer-events: none;
   border-radius: var(--vl-radius-xs);
-  background: var(--vl-warn-soft);
+  background: color-mix(in srgb, var(--vl-warn) 28%, transparent);
   border: 1.5px solid var(--vl-warning-ink);
   box-shadow: 0 0 0 1px var(--vl-warn-border);
 }
@@ -149,6 +149,36 @@
   color: var(--vl-ink-2);
 }
 
+.pdf-quote-page-pill {
+  display: inline-flex;
+  align-items: center;
+  height: var(--vl-control-xs);
+  padding: 0 8px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  border: var(--vl-border-width) solid var(--vl-border-strong);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  font-family: var(--mono);
+  font-size: var(--vl-text-2xs);
+  font-weight: var(--vl-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pdf-quote-page-pill.is-clickable {
+  cursor: pointer;
+}
+
+.pdf-quote-page-pill.is-clickable:hover {
+  background: var(--vl-hover);
+}
+
+.pdf-quote-page-pill.is-clickable:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+}
+
 .pdf-quote-bar-label {
   font-weight: var(--vl-weight-medium);
   color: var(--vl-ink);
@@ -156,16 +186,18 @@
 }
 
 .pdf-quote-bar-match {
-  padding: 0 6px;
-  height: 18px;
+  padding: 0 8px;
+  height: var(--vl-control-xs);
   display: inline-flex;
   align-items: center;
   border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   background: var(--vl-warn-soft);
   color: var(--vl-warning-ink);
   font-size: var(--vl-text-2xs);
   font-weight: var(--vl-weight-medium);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* =========================================================
@@ -452,6 +484,7 @@
 .vl-doc-audio-player {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
   min-width: 0;
@@ -461,6 +494,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   background: var(--vl-danger);
   flex-shrink: 0;
 }
@@ -485,7 +519,7 @@
 
 .vl-doc-rec-partial {
   flex: 1;
-  min-width: 0;
+  min-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -508,6 +542,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink);
@@ -518,6 +553,14 @@
 .vl-doc-audio-play-btn:hover,
 .vl-doc-audio-icon-btn:hover {
   background: var(--vl-hover);
+}
+
+.vl-doc-audio-play-btn:focus-visible,
+.vl-doc-audio-icon-btn:focus-visible,
+.vl-doc-audio-rate:focus-visible,
+.md-doc-ts-btn:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
 }
 
 .vl-doc-audio-icon {
@@ -536,6 +579,7 @@
   height: 24px;
   padding: 0 8px;
   border-radius: var(--vl-radius-pill);
+  corner-shape: round;
   border: var(--vl-border-width) solid var(--vl-border);
   background: var(--vl-subtle);
   color: var(--vl-ink);
@@ -545,15 +589,31 @@
   flex-shrink: 0;
 }
 
+.vl-doc-audio-rate:hover {
+  background: var(--vl-hover);
+}
+
 .vl-doc-audio-select {
-  max-width: 160px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--vl-radius-sm);
-  border: var(--vl-border-width) solid var(--vl-border);
+  max-width: 184px;
+  flex-shrink: 0;
+}
+
+.md-doc-ts-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--vl-radius-xs);
   background: var(--vl-subtle);
-  color: var(--vl-ink);
-  font-size: var(--vl-text-2xs);
+  color: var(--vl-accent);
+  font-family: var(--mono);
+  font-size: 0.9em;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+.md-doc-ts-btn:hover {
+  background: var(--vl-hover);
 }
 
 /* Schedules Loom Link & Run Footer */

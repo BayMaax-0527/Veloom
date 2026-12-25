@@ -154,10 +154,11 @@ export const CURATED_LOCAL_RUNTIME_CATALOG: ReadonlyArray<CuratedPluginSeed> = [
     id: SPEECH_MARKETPLACE_ITEM_ID,
     name: "offline-speech-sensevoice",
     displayName: "本地离线语音输入",
-    shortDescription: "免上传音频的本地实时语音转文字（SenseVoice），支持对话、Loomi 与 ⌥Space 快捷窗",
+    shortDescription:
+      "免上传音频的本地实时语音转文字（Paraformer 高精双语 / SenseVoice 轻量多语），支持文档边录边写、对话与 ⌥Space 快捷窗",
     longDescription:
-      "内置开源 SenseVoice INT8 本地语音转文字运行时（约 160 MB，主安装包 0 体积增量），全链路在你的电脑本地完成中/英/粤/日/韩实时语音识别，零音频上传。支持在插件市场直接下载与卸载依赖；安装完成后请前往「设置 → 语音输入」完成麦克风设备、识别语言、云端/本地引擎切换及脉络热词配置。",
-    developer: "Veloom 内置运行时 · SenseVoice (MIT)",
+      "内置开源 sherpa-onnx 本地语音转文字运行时（默认 Paraformer INT8 高精中英双语约 240 MB，可选 SenseVoice 多语种；主安装包 0 体积增量），全链路在你的电脑本地完成实时语音识别与文档边录边写，零音频上传。支持在插件市场直接下载与卸载依赖；安装完成后请前往「设置 → 对话与输入 → 语音输入」完成模型档位、麦克风设备、识别语言及 Loomi 热词配置。",
+    developer: "Veloom 内置运行时 · sherpa-onnx (Apache-2.0 / MIT)",
     category: "设计与媒体",
     engineScope: "all",
     capabilities: ["cli"],

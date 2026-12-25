@@ -136,24 +136,42 @@ export interface PdfAnchorSelectionBarProps {
 
 export function PdfQuoteAnchorBar({
   pageNumber,
+  currentPage,
   quote,
   matchedCount,
+  onJumpToPage,
   onClear,
 }: {
   pageNumber: number;
+  currentPage?: number;
   quote: string;
   matchedCount: number;
+  onJumpToPage?: () => void;
   onClear: () => void;
 }) {
   const { t } = useT();
+  const onAnchorPage = currentPage === undefined || currentPage === pageNumber;
   return (
     <div className="pdf-quote-bar" role="status">
-      <span className="pdf-search-page-tag">{t("sf.pdf.pageTag", { page: pageNumber })}</span>
+      {onJumpToPage && !onAnchorPage ? (
+        <button
+          type="button"
+          className="pdf-quote-page-pill is-clickable"
+          onClick={onJumpToPage}
+          title={t("sf.pdf.pageTag", { page: pageNumber })}
+        >
+          {t("sf.pdf.pageTag", { page: pageNumber })}
+        </button>
+      ) : (
+        <span className="pdf-quote-page-pill">{t("sf.pdf.pageTag", { page: pageNumber })}</span>
+      )}
       <span className="pdf-quote-bar-label">{t("sf.pdf.reviewQuoteAnchor")}</span>
       <span className="pdf-search-snippet" title={quote}>
         “{quote}”
       </span>
-      {matchedCount > 0 && <span className="pdf-quote-bar-match">{t("sf.pdf.quoteHighlighted")}</span>}
+      {matchedCount > 0 && onAnchorPage && (
+        <span className="pdf-quote-bar-match">{t("sf.pdf.quoteHighlighted")}</span>
+      )}
       <button
         type="button"
         className="icon-btn-sm"

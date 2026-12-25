@@ -297,7 +297,7 @@ export function DeliverableIcon({ ext, name }: { ext: string; name?: string }) {
   }
   if (ext === ".xlsx" || ext === ".xlsm" || ext === ".xls" || ext === ".csv" || ext === ".tsv")
     return <FileSpreadsheet size={18} />;
-  if ([".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".html", ".py", ".sh"].includes(ext)) {
+  if ([".ts", ".tsx", ".js", ".jsx", ".json", ".css", ".html", ".htm", ".py", ".sh"].includes(ext)) {
     return <FileCode2 size={18} />;
   }
   return <FileText size={18} />;

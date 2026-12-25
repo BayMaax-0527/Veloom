@@ -184,16 +184,23 @@ export function taskAuthorization({
       if (
         elevated &&
         !p.cua &&
+        !p.requireLiveConfirm &&
         (p.kind !== "other" ||
           p.isReadOnly ||
           reviewed === "confirmed" ||
           policy.requireConfirmForExternalWrites === false)
       )
         return true;
+      const forceOnce =
+        network ||
+        p.onceOnly ||
+        p.requireLiveConfirm ||
+        (p.kind === "execute" && !p.allowSessionRemember) ||
+        (preset === "ask" && p.kind === "other");
       const granted = await ask(
         {
           ...p,
-          onceOnly: network || p.onceOnly || p.kind === "execute" || (preset === "ask" && p.kind === "other"),
+          onceOnly: forceOnce,
         },
         signal
       );

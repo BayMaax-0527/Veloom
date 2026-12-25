@@ -5,6 +5,11 @@ import type { SearchLocation } from "@veloom/shared/Types.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Check, Copy, Eye, Play, Square } from "lucide-react";
+import {
+  DOC_TIMESTAMP_TOKEN_RE,
+  parseTimestampToSeconds,
+  stripDocAudioComments,
+} from "../../../shared/src/DocDictationHelpers.js";
 import { isCompleteHtmlDocument } from "../../../shared/src/HtmlPreviewCsp.js";
 import { parsePdfAnchorHash } from "./PdfPreviewHelpers.js";
 import { useT } from "../app/UseLocale.js";
@@ -61,6 +66,7 @@ interface RenderContext {
   passive?: boolean;
   isStreaming?: boolean;
   trackSourcePositions?: boolean;
+  enableTimestampLinks?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
   onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
@@ -164,7 +170,6 @@ function CodeBlock({
               title={tr("ms.app.htmlDocumentTitle")}
               html={code}
               mode="raw"
-              inlineStage
             />
           </Suspense>
         </div>
@@ -255,7 +260,9 @@ function parseFileHref(
   if (trimmed.startsWith("file://")) {
     try {
       const withoutScheme = trimmed.replace(/^file:\/\//, "");
-      const [rawPath, rawHash] = withoutScheme.split("#");
+      const hashIdx = withoutScheme.indexOf("#");
+      const rawPath = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+      const rawHash = hashIdx >= 0 ? withoutScheme.slice(hashIdx + 1) : undefined;
       let decoded = decodeURIComponent(rawPath);
       const anchor = parseAnchorForPath(decoded, rawHash);
       let line = anchor.line;
@@ -275,7 +282,9 @@ function parseFileHref(
   // Skip web URLs, mailto, anchors, javascript, data
   if (/^(?:https?:|mailto:|javascript:|data:|#)/i.test(trimmed)) return null;
 
-  const [rawPath, rawHash] = trimmed.split("#");
+  const hashIdx = trimmed.indexOf("#");
+  const rawPath = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+  const rawHash = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : undefined;
   const cleanRel = rawPath.split("?")[0] || "";
   if (!cleanRel) return null;
 
@@ -321,15 +330,45 @@ function renderInlineNodes(
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
     switch (node.type) {
-      case "text":
+      case "text": {
+        const renderTextWithTimestamps = (rawText: string): React.ReactNode => {
+          if (!ctx.enableTimestampLinks || !rawText.includes("[")) return rawText;
+          const parts: React.ReactNode[] = [];
+          let last = 0;
+          DOC_TIMESTAMP_TOKEN_RE.lastIndex = 0;
+          let m: RegExpExecArray | null = null;
+          while ((m = DOC_TIMESTAMP_TOKEN_RE.exec(rawText)) !== null) {
+            const label = m[1]!;
+            const sec = parseTimestampToSeconds(label);
+            if (sec === null) continue;
+            if (m.index > last) parts.push(rawText.slice(last, m.index));
+            parts.push(
+              <button
+                key={`${key}-ts-${m.index}`}
+                type="button"
+                className="md-doc-ts-btn"
+                data-doc-ts-sec={sec}
+                title={t("mr.dictation.seekHint", { time: label })}
+              >
+                [{label}]
+              </button>
+            );
+            last = m.index + m[0].length;
+          }
+          if (parts.length === 0) return rawText;
+          if (last < rawText.length) parts.push(rawText.slice(last));
+          return parts;
+        };
+        const rendered = renderTextWithTimestamps(node.value);
         if (ctx.trackSourcePositions && node.position) {
           return (
             <span key={key} data-md-start={node.position.start.offset} data-md-end={node.position.end.offset}>
-              {node.value}
+              {rendered}
             </span>
           );
         }
-        return <React.Fragment key={key}>{node.value}</React.Fragment>;
+        return <React.Fragment key={key}>{rendered}</React.Fragment>;
+      }
       case "break":
         return <br key={key} />;
       case "strong":
@@ -726,7 +765,7 @@ export function MarkdownBlocks({ content, ...ctx }: RenderContext & { content: s
   const hasSurface = !!ctx.surface;
   const nodes = useMemo(() => {
     try {
-      const raw = content || "";
+      const raw = stripDocAudioComments(content || "");
       const prepared = ctx.trackSourcePositions ? raw : separateCompactTables(raw);
       return {
         blocks: parseRichMarkdownAst(prepared).children as Nodes[],

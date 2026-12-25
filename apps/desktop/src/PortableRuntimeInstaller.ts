@@ -41,6 +41,7 @@ export interface PortableRuntimeManifestRecord {
   sourceLabel: string;
   packages: string[];
   installedAt: string;
+  installedBytes?: number;
 }
 
 export interface PortableRuntimeInstallerDeps {
@@ -50,6 +51,7 @@ export interface PortableRuntimeInstallerDeps {
   artifactOverride?: UvPlatformArtifact | null;
   officialBaseUrl?: string;
   mirrorBaseUrl?: string;
+  resolveProxyEnv?: (targetUrl: string) => Promise<Record<string, string>>;
   runUv?: (
     uvBin: string,
     args: readonly string[],
@@ -81,6 +83,7 @@ async function defaultRunBinary(
   const res = await execFileAsync(bin, [...args], {
     env,
     signal,
+    windowsHide: true,
     timeout: 240_000,
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -107,11 +110,16 @@ export class PortableRuntimeInstaller {
   private readonly artifactOverride?: UvPlatformArtifact | null;
   private readonly officialBaseUrl?: string;
   private readonly mirrorBaseUrl?: string;
+  private readonly resolveProxyEnv?: (targetUrl: string) => Promise<Record<string, string>>;
   private readonly runUv: NonNullable<PortableRuntimeInstallerDeps["runUv"]>;
   private readonly runPython: NonNullable<PortableRuntimeInstallerDeps["runPython"]>;
 
   private activeController: AbortController | null = null;
   private activePromise: Promise<void> | null = null;
+  private readonly extraControllers = new Set<AbortController>();
+  private readonly extraPromises = new Set<Promise<unknown>>();
+  private manifestWriteQueue: Promise<void> = Promise.resolve();
+  private cachedInstalledBytes: number | null = null;
   private progress: PortableRuntimeProgress | null = null;
   private lastError: string | null = null;
 
@@ -123,8 +131,27 @@ export class PortableRuntimeInstaller {
     this.artifactOverride = deps?.artifactOverride;
     this.officialBaseUrl = deps?.officialBaseUrl;
     this.mirrorBaseUrl = deps?.mirrorBaseUrl;
+    this.resolveProxyEnv = deps?.resolveProxyEnv;
     this.runUv = deps?.runUv ?? defaultRunBinary;
     this.runPython = deps?.runPython ?? defaultRunBinary;
+  }
+
+  private async buildEnvWithProxy(targetUrl: string): Promise<NodeJS.ProcessEnv> {
+    const paths = this.getPaths();
+    const proxyEnv = this.resolveProxyEnv ? await this.resolveProxyEnv(targetUrl).catch(() => ({})) : {};
+    return buildIsolatedPythonEnv(paths, process.env, proxyEnv, this.platform);
+  }
+
+  private async writeManifestAtomic(manifest: PortableRuntimeManifestRecord): Promise<void> {
+    const paths = this.getPaths();
+    const run = async () => {
+      const tmp = `${paths.manifestPath}.tmp`;
+      await writeFile(tmp, JSON.stringify(manifest, null, 2), "utf8");
+      await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+      await rename(tmp, paths.manifestPath);
+    };
+    this.manifestWriteQueue = this.manifestWriteQueue.then(run, run);
+    await this.manifestWriteQueue;
   }
 
   getPaths() {
@@ -149,13 +176,26 @@ export class PortableRuntimeInstaller {
   async inspectStatus(): Promise<PortableRuntimeStatus> {
     const paths = this.getPaths();
     const artifact = this.getArtifact();
-    const [ready, installedBytes, manifest] = await Promise.all([
+    const [ready, manifest] = await Promise.all([
       this.isReady(),
-      getDirectorySizeBytes(paths.rootDir),
       readFile(paths.manifestPath, "utf8")
         .then((raw) => JSON.parse(raw) as PortableRuntimeManifestRecord)
         .catch(() => null),
     ]);
+    let installedBytes = 0;
+    if (ready) {
+      if (this.cachedInstalledBytes !== null) {
+        installedBytes = this.cachedInstalledBytes;
+      } else if (typeof manifest?.installedBytes === "number" && manifest.installedBytes > 0) {
+        installedBytes = manifest.installedBytes;
+        this.cachedInstalledBytes = installedBytes;
+      } else {
+        installedBytes = await getDirectorySizeBytes(paths.rootDir);
+        this.cachedInstalledBytes = installedBytes;
+      }
+    } else {
+      this.cachedInstalledBytes = null;
+    }
 
     const state = this.progress
       ? this.progress.state
@@ -183,7 +223,7 @@ export class PortableRuntimeInstaller {
   }
 
   private async downloadVerifiedArchive(params: {
-    candidates: Array<{ url: string; sourceLabel: string }>;
+    candidates: Array<{ url: string; sourceLabel: string; expectedBase?: string }>;
     destPath: string;
     expectedSha256: string;
     signal: AbortSignal;
@@ -192,19 +232,24 @@ export class PortableRuntimeInstaller {
     let lastErr: Error | null = null;
     for (const candidate of params.candidates) {
       if (params.signal.aborted) throw new DOMException("下载已取消", "AbortError");
-      const safeUrl = assertSafeArchiveDownloadUrl(candidate.url, this.officialBaseUrl ?? this.mirrorBaseUrl);
       const partPath = `${params.destPath}.part`;
       let attemptBytes = 0;
-      await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
+      await rm(partPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       try {
+        const safeUrl = assertSafeArchiveDownloadUrl(candidate.url, candidate.expectedBase);
         const res = await this.fetchImpl(safeUrl, { redirect: "follow", signal: params.signal });
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        // Guard against mirror redirect to cleartext HTTP or loopback/private SSRF targets.
+        if (res.url) {
+          assertSafeArchiveDownloadUrl(res.url, candidate.expectedBase);
+        }
         const hash = createHash("sha256");
         const out = createWriteStream(partPath);
         let streamErr: Error | null = null;
-        out.on("error", (err) => {
+        const onStreamErr = (err: Error) => {
           streamErr = err;
-        });
+        };
+        out.on("error", onStreamErr);
         const reader = res.body.getReader();
         try {
           while (true) {
@@ -217,22 +262,56 @@ export class PortableRuntimeInstaller {
             attemptBytes += buf.byteLength;
             if (!out.write(buf)) {
               await new Promise<void>((resDrain, rejDrain) => {
-                out.once("drain", resDrain);
-                out.once("error", rejDrain);
+                const cleanup = () => {
+                  out.off("drain", onDrain);
+                  out.off("error", onDrainErr);
+                };
+                const onDrain = () => {
+                  cleanup();
+                  resDrain();
+                };
+                const onDrainErr = (err: Error) => {
+                  cleanup();
+                  rejDrain(err);
+                };
+                out.once("drain", onDrain);
+                out.once("error", onDrainErr);
               });
             }
             params.onChunk(buf.byteLength, candidate.sourceLabel);
           }
           if (streamErr) throw streamErr;
           await new Promise<void>((resEnd, rejEnd) => {
-            out.once("finish", resEnd);
-            out.once("error", rejEnd);
+            const cleanup = () => {
+              out.off("finish", onFinish);
+              out.off("error", onEndErr);
+            };
+            const onFinish = () => {
+              cleanup();
+              resEnd();
+            };
+            const onEndErr = (err: Error) => {
+              cleanup();
+              rejEnd(err);
+            };
+            out.once("finish", onFinish);
+            out.once("error", onEndErr);
             out.end();
           });
+          out.off("error", onStreamErr);
         } catch (err) {
           await reader.cancel().catch(() => {});
-          out.destroy();
-          await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
+          out.on("error", () => {});
+          out.off("error", onStreamErr);
+          await new Promise<void>((resClose) => {
+            if (out.closed || out.destroyed) {
+              resClose();
+              return;
+            }
+            out.once("close", resClose);
+            out.destroy();
+          });
+          await rm(partPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw err;
         } finally {
@@ -244,10 +323,11 @@ export class PortableRuntimeInstaller {
         }
         const digest = hash.digest("hex").toLowerCase();
         if (digest !== params.expectedSha256.toLowerCase()) {
-          await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
+          await rm(partPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw new Error("uv 安装包 SHA-256 校验未通过，已中止安装");
         }
+        await rm(params.destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
         await rename(partPath, params.destPath);
         return candidate.sourceLabel;
       } catch (err) {
@@ -345,12 +425,15 @@ export class PortableRuntimeInstaller {
         if (!extractedBin) {
           throw new Error(`解压后未找到 ${artifact.binaryName} 可执行文件`);
         }
+        if (await fileExists(paths.uvBinaryPath)) {
+          await moveToSystemTrash(paths.uvBinaryPath).catch(() => {});
+        }
         await rename(extractedBin, paths.uvBinaryPath);
         if (this.platform !== "win32") {
           await chmod(paths.uvBinaryPath, 0o755);
         }
-        await rm(archivePath, { force: true }); // iron-rule-3-allow: atomic-temp
-        await rm(extractDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
+        await rm(archivePath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        await rm(extractDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
 
         // Step 2: Install standalone Python 3.12 via uv (isolated, never touches system Python)
         emit({
@@ -359,7 +442,7 @@ export class PortableRuntimeInstaller {
           percent: 32,
           sourceLabel: usedSource,
         });
-        const baseEnv = buildIsolatedPythonEnv(paths);
+        const baseEnv = await this.buildEnvWithProxy("https://github.com");
         const pythonMirrorEnv =
           source !== "official"
             ? { ...baseEnv, UV_PYTHON_INSTALL_MIRROR: PYTHON_STANDALONE_CN_MIRROR }
@@ -421,6 +504,9 @@ export class PortableRuntimeInstaller {
           controller.signal
         );
 
+        await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        const totalBytes = await getDirectorySizeBytes(paths.rootDir);
+        this.cachedInstalledBytes = totalBytes;
         const manifest: PortableRuntimeManifestRecord = {
           version: 1,
           uvVersion: UV_VERSION,
@@ -428,9 +514,9 @@ export class PortableRuntimeInstaller {
           sourceLabel: usedSource,
           packages: [...PORTABLE_CORE_PACKAGES],
           installedAt: new Date().toISOString(),
+          installedBytes: totalBytes,
         };
-        await writeFile(paths.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
-        await rm(paths.tmpDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
+        await this.writeManifestAtomic(manifest);
 
         emit({ state: "ready", currentItem: "便携分析运行时已就绪", percent: 100, sourceLabel: usedSource });
         this.progress = null;
@@ -476,26 +562,40 @@ export class PortableRuntimeInstaller {
       }
     }
     const paths = this.getPaths();
-    const env = buildIsolatedPythonEnv(paths);
+    const env = await this.buildEnvWithProxy("https://pypi.org/simple");
     const controller = new AbortController();
+    this.extraControllers.add(controller);
     const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    try {
-      await this.installPackagesIntoVenv(clean, source, env, combinedSignal);
-      const manifest = await readFile(paths.manifestPath, "utf8")
-        .then((raw) => JSON.parse(raw) as PortableRuntimeManifestRecord)
-        .catch(() => null);
-      if (manifest) {
-        const merged = Array.from(new Set([...manifest.packages, ...clean]));
-        manifest.packages = merged;
-        await writeFile(paths.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+    const task = (async (): Promise<{ ok: boolean; installed: string[]; error?: string }> => {
+      try {
+        await this.installPackagesIntoVenv(clean, source, env, combinedSignal);
+        const manifest = await readFile(paths.manifestPath, "utf8")
+          .then((raw) => JSON.parse(raw) as PortableRuntimeManifestRecord)
+          .catch(() => null);
+        const totalBytes = await getDirectorySizeBytes(paths.rootDir);
+        this.cachedInstalledBytes = totalBytes;
+        if (manifest) {
+          const merged = Array.from(new Set([...manifest.packages, ...clean]));
+          manifest.packages = merged;
+          manifest.installedBytes = totalBytes;
+          await this.writeManifestAtomic(manifest);
+        }
+        return { ok: true, installed: clean };
+      } catch (err) {
+        return {
+          ok: false,
+          installed: [],
+          error: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        this.extraControllers.delete(controller);
       }
-      return { ok: true, installed: clean };
-    } catch (err) {
-      return {
-        ok: false,
-        installed: [],
-        error: err instanceof Error ? err.message : String(err),
-      };
+    })();
+    this.extraPromises.add(task);
+    try {
+      return await task;
+    } finally {
+      this.extraPromises.delete(task);
     }
   }
 
@@ -528,6 +628,7 @@ export class PortableRuntimeInstaller {
 
   cancel(): void {
     this.activeController?.abort();
+    for (const c of this.extraControllers) c.abort();
   }
 
   async uninstall(): Promise<{ ok: boolean; freedBytes: number }> {
@@ -535,9 +636,13 @@ export class PortableRuntimeInstaller {
     if (this.activePromise) {
       await this.activePromise.catch(() => {});
     }
+    if (this.extraPromises.size > 0) {
+      await Promise.allSettled([...this.extraPromises]);
+    }
     const paths = this.getPaths();
-    const freedBytes = await getDirectorySizeBytes(paths.rootDir);
+    const freedBytes = this.cachedInstalledBytes ?? (await getDirectorySizeBytes(paths.rootDir));
     await moveToSystemTrash(paths.rootDir);
+    this.cachedInstalledBytes = null;
     this.progress = null;
     this.lastError = null;
     return { ok: true, freedBytes };

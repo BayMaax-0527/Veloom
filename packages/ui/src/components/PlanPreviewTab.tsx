@@ -1,4 +1,4 @@
-import type { PlanReviewStatus } from "@veloom/shared";
+import type { PlanReviewStatus, SearchLocation } from "@veloom/shared";
 import { useT } from "../app/UseLocale.js";
 import { Badge } from "../primitives/Index.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -15,7 +15,7 @@ export interface PlanPreviewTabProps {
   projectRoot?: string | null;
   onApprove?: (sessionId: string, reviewId: string) => Promise<void> | void;
   onClose?: () => void;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
 }
 

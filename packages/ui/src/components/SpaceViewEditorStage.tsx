@@ -69,7 +69,7 @@ interface SpaceViewEditorStageProps {
   onDirtyChange: (dirty: boolean) => void;
   onRecordAnchor: (value: CanvasAnchor) => void;
   onHandleOfficeAnchor: (anchor: OfficeAnchorPayload | null) => void;
-  onOpenLocalEntry: (entry: FileEntry) => void;
+  onOpenLocalEntry: (entry: FileEntry, location?: SearchLocation) => void;
   onRefreshDrafts?: () => Promise<void>;
   onRefreshFiles: () => Promise<void>;
   onAskAiInChat: SpaceAskAiHandler;
@@ -194,19 +194,24 @@ export function SpaceViewEditorStage({
     });
   }
 
-  function handleOpenLocalFilePath(p: string) {
+  function handleOpenLocalFilePath(p: string, line?: number, loc?: SearchLocation) {
+    const effectiveLocation: SearchLocation | undefined =
+      loc ?? (line && line >= 1 ? { kind: "line", line, column: 1 } : undefined);
     if (projectRoot && p.startsWith(projectRoot)) {
       const rel = p.slice(projectRoot.length).replace(/^\/+/, "");
       const name = rel.split("/").pop() || rel;
       const dotIdx = name.lastIndexOf(".");
-      onOpenLocalEntry({
-        name,
-        path: p,
-        relativePath: rel,
-        isDirectory: false,
-        size: 0,
-        ext: dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "",
-      });
+      onOpenLocalEntry(
+        {
+          name,
+          path: p,
+          relativePath: rel,
+          isDirectory: false,
+          size: 0,
+          ext: dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "",
+        },
+        effectiveLocation
+      );
     } else if (projectRoot) {
       void window.veloom.files.revealInFinder(p, projectRoot).catch(() => {
         onStatusMessage(t("sf.stage.externalPath", { path: p }));

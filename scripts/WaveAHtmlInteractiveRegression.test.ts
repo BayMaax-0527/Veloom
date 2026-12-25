@@ -69,10 +69,29 @@ test("Wave A: SurfaceSandbox raw mode preserves pristine author HTML without App
   const isolatedPdf = buildIsolatedPdfHtml(authorHtml);
   assert.match(isolatedPdf, /default-src 'none'/);
   assert.doesNotMatch(isolatedPdf, /default-src \*/);
+
+  // Audit P0 fix: attribute containing "<head>" must not hijack CSP meta injection
+  const trickyHead = '<!doctype html><div data-x="<head>"></div><html><head></head><body>ok</body></html>';
+  const safePdf = buildIsolatedPdfHtml(trickyHead);
+  assert.ok(
+    safePdf.indexOf("Content-Security-Policy") > 0 &&
+      safePdf.indexOf("Content-Security-Policy") < safePdf.indexOf('data-x="<head>"'),
+    "CSP meta must be injected right after DOCTYPE before any attribute containing <head>"
+  );
+
+  // Audit P0 fix: script literal containing "</body>" must not split bootstrap injection
+  const trickyBody =
+    '<!doctype html><html><body><script>const s = "</body>";</script><p>tail</p></body></html>';
+  const rawInlineTricky = buildSandboxHtmlDocument({ html: trickyBody, mode: "raw", inlineStage: true });
+  assert.ok(
+    rawInlineTricky.lastIndexOf('postMessage({type:"measure"') > rawInlineTricky.indexOf("<p>tail</p>"),
+    "inline stage script must be injected before the LAST </body>"
+  );
 });
 
 test("Wave A: LocalHtmlPreviewServer serves verified workspace HTML on 127.0.0.1 with token & traversal guard", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "veloom-wave-a-preview-"));
+  const subDir = join(dir, "sub");
   const outsideDir = mkdtempSync(join(tmpdir(), "veloom-wave-a-outside-"));
   t.after(() => {
     closeLocalHtmlPreviewServer();
@@ -80,9 +99,19 @@ test("Wave A: LocalHtmlPreviewServer serves verified workspace HTML on 127.0.0.1
     rmSync(outsideDir, { recursive: true, force: true });
   });
 
-  const htmlFile = join(dir, "demo.html");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(subDir, { recursive: true });
+  const htmlFile = join(subDir, "demo.html");
+  const dotEnvFile = join(subDir, ".env");
+  const keyFile = join(subDir, "private.key");
+  const shellFile = join(subDir, "script.sh");
+  const parentFile = join(dir, "parent.html");
   const secretFile = join(outsideDir, "secret.txt");
   writeFileSync(htmlFile, "<!doctype html><html><body><h1>Hello Preview</h1></body></html>", "utf8");
+  writeFileSync(dotEnvFile, "SECRET=1", "utf8");
+  writeFileSync(keyFile, "PRIVATE_KEY", "utf8");
+  writeFileSync(shellFile, "#!/bin/sh\necho hi\n", "utf8");
+  writeFileSync(parentFile, "<html><body>parent</body></html>", "utf8");
   writeFileSync(secretFile, "TOP_SECRET", "utf8");
 
   const { url } = await serveLocalHtmlPreview(htmlFile, dir);
@@ -96,6 +125,13 @@ test("Wave A: LocalHtmlPreviewServer serves verified workspace HTML on 127.0.0.1
   const badTokenUrl = url.replace(/\/[a-f0-9]{32}\//, "/00000000000000000000000000000000/");
   const badRes = await fetch(badTokenUrl);
   assert.equal(badRes.status, 404);
+
+  // Audit P0 fixes: dotfile (.env), sensitive file (.key), disallowed ext (.sh), and parent traversal outside baseDir are blocked
+  const baseGrantUrl = url.slice(0, url.lastIndexOf("/") + 1);
+  assert.equal((await fetch(`${baseGrantUrl}.env`)).status, 404);
+  assert.equal((await fetch(`${baseGrantUrl}private.key`)).status, 404);
+  assert.equal((await fetch(`${baseGrantUrl}script.sh`)).status, 403);
+  assert.equal((await fetch(`${baseGrantUrl}..%2Fparent.html`)).status, 404);
 
   // Outside project rejected before serving
   await assert.rejects(() => serveLocalHtmlPreview(secretFile, dir), /项目范围|HTML/);

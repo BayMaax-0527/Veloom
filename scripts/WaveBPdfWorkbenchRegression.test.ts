@@ -40,11 +40,18 @@ async function createSamplePdf(pagesText: string[], withForm = false): Promise<U
 test("Wave B: parsePdfPageSelection, parsePdfAnchorHash, and findQuoteMatchRects work accurately", () => {
   assert.deepEqual(parsePdfPageSelection("1-3, 5, 2", 6), [1, 2, 3, 5]);
   assert.deepEqual(parsePdfPageSelection([4, 1, 99], 5), [4, 1]);
+  // Audit P1 fix: huge range clamped to totalPages without CPU DoS
+  assert.deepEqual(parsePdfPageSelection("1-999999999", 5), [1, 2, 3, 4, 5]);
 
   assert.deepEqual(parsePdfAnchorHash("#p12"), { page: 12 });
   assert.deepEqual(parsePdfAnchorHash("page=4&quote=%E8%BF%9D%E7%BA%A6%E9%87%91"), {
     page: 4,
     quote: "违约金",
+  });
+  // Audit P2 fix: literal '+' and '#' inside percent-encoded quote are preserved
+  assert.deepEqual(parsePdfAnchorHash("#p12&quote=A%2BB%23C"), {
+    page: 12,
+    quote: "A+B#C",
   });
   assert.deepEqual(parsePdfAnchorHash("p7&q=termination%20clause"), {
     page: 7,
@@ -195,5 +202,72 @@ test("Wave B: veloom_read_pdf & veloom_edit_pdf run end-to-end (read, merge, ext
   const annotDoc = await PDFDocument.load(readFileSync(join(dir, "annotated.pdf")));
   assert.ok(annotDoc.getPage(0).node.Annots(), "Page 1 must contain Highlight annotation");
   assert.ok(annotDoc.getPage(1).node.Annots(), "Page 2 must contain Text Note annotation");
-  assert.ok(writes.length >= 6);
+
+  // 8. Audit hardening checks:
+  // 8a. fill_form string boolean "false" unchecks checkbox
+  const uncheckRes = await executePdfDocumentTool(
+    PDF_EDIT_TOOL_NAME,
+    {
+      action: "fill_form",
+      path: "filled.pdf",
+      fields: { agreed: "false" },
+      outputPath: "unchecked.pdf",
+    },
+    ctx
+  );
+  assert.ok(!uncheckRes.isError, uncheckRes.outputText);
+  const readUnchecked = await executePdfDocumentTool(PDF_READ_TOOL_NAME, { path: "unchecked.pdf" }, ctx);
+  const uncheckedFields = JSON.parse(readUnchecked.outputText).formFields as Array<{
+    name: string;
+    value: unknown;
+  }>;
+  assert.equal(uncheckedFields.find((f) => f.name === "agreed")?.value, false);
+
+  // 8b. annotate rejects non-matching quote when 0 annotations are added, and supports CJK author via PDFHexString
+  const emptyAnnot = await executePdfDocumentTool(
+    PDF_EDIT_TOOL_NAME,
+    {
+      action: "annotate",
+      path: "contract.pdf",
+      outputPath: "empty_annot.pdf",
+      annotations: [{ page: 1, kind: "highlight", quote: "NON_EXISTENT_CLAUSE_XYZ" }],
+    },
+    ctx
+  );
+  assert.equal(emptyAnnot.isError, true);
+
+  const cjkAuthorAnnot = await executePdfDocumentTool(
+    PDF_EDIT_TOOL_NAME,
+    {
+      action: "annotate",
+      path: "contract.pdf",
+      outputPath: "cjk_annot.pdf",
+      annotations: [{ page: 1, kind: "note", note: "法务复核", author: "评审人" }],
+    },
+    ctx
+  );
+  assert.ok(!cjkAuthorAnnot.isError, cjkAuthorAnnot.outputText);
+
+  // 8c. negative rotation normalized to 270 and non-.pdf outputPath rejected
+  const negRot = await executePdfDocumentTool(
+    PDF_EDIT_TOOL_NAME,
+    {
+      action: "reorder_rotate_delete",
+      path: "contract.pdf",
+      rotations: { "1": -90 },
+      outputPath: "neg_rot.pdf",
+    },
+    ctx
+  );
+  assert.ok(!negRot.isError, negRot.outputText);
+  const negRotDoc = await PDFDocument.load(readFileSync(join(dir, "neg_rot.pdf")));
+  assert.equal(negRotDoc.getPage(0).getRotation().angle, 270);
+
+  const badExt = await executePdfDocumentTool(
+    PDF_EDIT_TOOL_NAME,
+    { action: "extract_pages", path: "contract.pdf", pages: "1", outputPath: "not_a_pdf.html" },
+    ctx
+  );
+  assert.equal(badExt.isError, true);
+  assert.ok(writes.length >= 9);
 });

@@ -216,8 +216,10 @@ export function MessageTimeline({
     html: string | null;
     error?: string;
   } | null>(null);
+  const htmlLoadSeqRef = useRef(0);
 
   const toggleInlineHtmlDeliverable = async (item: { path: string; name: string }) => {
+    const seq = ++htmlLoadSeqRef.current;
     if (inlineHtmlCard?.path === item.path) {
       setInlineHtmlCard(null);
       return;
@@ -229,8 +231,10 @@ export function MessageTimeline({
     setInlineHtmlCard({ path: item.path, name: item.name, html: null });
     try {
       const res = await window.veloom.files.readText(item.path, projectRoot);
+      if (seq !== htmlLoadSeqRef.current) return;
       setInlineHtmlCard({ path: item.path, name: item.name, html: res.content });
     } catch {
+      if (seq !== htmlLoadSeqRef.current) return;
       setInlineHtmlCard({ path: item.path, name: item.name, html: null, error: tr("ms.app.loadFileFailed") });
     }
   };

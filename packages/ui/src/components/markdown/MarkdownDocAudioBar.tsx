@@ -3,6 +3,7 @@ import { FolderOpen, Pause, Play, Sparkles, Square, Volume2 } from "lucide-react
 import { formatDocTimestamp, resolveRelativeAudioPath } from "../../../../shared/src/DocDictationHelpers.js";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import { useT } from "../../app/UseLocale.js";
+import { Select } from "../../primitives/Select.js";
 import type { DocDictationController } from "./UseDocDictation.js";
 
 export interface MarkdownDocAudioBarHandle {
@@ -14,6 +15,7 @@ interface MarkdownDocAudioBarProps {
   documentFilePath?: string;
   projectRoot?: string;
   dictation: DocDictationController;
+  bufferedSegmentPreview?: string | null;
   onSendToAi?: () => void;
 }
 
@@ -21,7 +23,7 @@ const PLAYBACK_RATES = [1, 1.5, 2] as const;
 
 export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, MarkdownDocAudioBarProps>(
   function MarkdownDocAudioBar(
-    { linkedAudioPaths, documentFilePath, projectRoot, dictation, onSendToAi },
+    { linkedAudioPaths, documentFilePath, projectRoot, dictation, bufferedSegmentPreview, onSendToAi },
     ref
   ) {
     const { t } = useT();
@@ -31,6 +33,8 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
     const [rateIdx, setRateIdx] = useState(0);
+    const [reloadSeq, setReloadSeq] = useState(0);
+    const prevDictatingRef = useRef(false);
 
     useEffect(() => {
       if (dictation.activeAudioRelPath && linkedAudioPaths.includes(dictation.activeAudioRelPath)) {
@@ -54,6 +58,17 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
 
     const isDictating = dictation.phase !== "idle";
 
+    // Reset playback metadata cleanly whenever source changes or a live recording finalizes
+    useEffect(() => {
+      setPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      if (prevDictatingRef.current && !isDictating) {
+        setReloadSeq((n) => n + 1);
+      }
+      prevDictatingRef.current = isDictating;
+    }, [mediaSrc, isDictating]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -71,7 +86,7 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
     useEffect(() => {
       const el = audioRef.current;
       if (el) el.playbackRate = PLAYBACK_RATES[rateIdx] ?? 1;
-    }, [rateIdx, mediaSrc]);
+    }, [rateIdx, mediaSrc, reloadSeq]);
 
     if (!isDictating && linkedAudioPaths.length === 0) return null;
 
@@ -90,6 +105,8 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
       void window.veloom?.files?.revealInFinder?.(resolvedAbsPath, projectRoot);
     };
 
+    const livePreviewText = dictation.partialText || bufferedSegmentPreview || "";
+
     return (
       <div className="vl-doc-audio-bar" role="region" aria-label={t("mr.dictation.start")}>
         {isDictating ? (
@@ -106,9 +123,9 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                   : t("mr.dictation.recording")}
             </span>
             <span className="vl-doc-rec-timer">{formatDocTimestamp(dictation.elapsedSec)}</span>
-            {dictation.partialText && (
-              <span className="vl-doc-rec-partial" title={dictation.partialText}>
-                {dictation.partialText}
+            {livePreviewText && (
+              <span className="vl-doc-rec-partial" title={livePreviewText}>
+                {livePreviewText}
               </span>
             )}
             <div className="vl-doc-audio-actions">
@@ -138,13 +155,21 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
           mediaSrc && (
             <div className="vl-doc-audio-player">
               <audio
+                key={`${mediaSrc}:${reloadSeq}`}
                 ref={audioRef}
                 src={mediaSrc}
                 preload="metadata"
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 onEnded={() => setPlaying(false)}
-                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+                onLoadedMetadata={(e) => {
+                  const d = e.currentTarget.duration;
+                  setDuration(Number.isFinite(d) && d > 0 ? d : 0);
+                }}
+                onDurationChange={(e) => {
+                  const d = e.currentTarget.duration;
+                  setDuration(Number.isFinite(d) && d > 0 ? d : 0);
+                }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
               />
               <button
@@ -164,10 +189,10 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                 type="range"
                 className="vl-doc-audio-slider"
                 min={0}
-                max={Math.max(1, Math.floor(duration || 1))}
+                max={Math.max(1, duration || 1)}
                 step={0.5}
                 value={Math.min(currentTime, Math.max(1, duration || 1))}
-                aria-label={t("mr.dictation.play")}
+                aria-label={`${t("mr.dictation.play")} ${formatDocTimestamp(currentTime)}`}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   setCurrentTime(next);
@@ -178,18 +203,21 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                 type="button"
                 className="vl-doc-audio-rate"
                 title={t("mr.dictation.speed")}
+                aria-label={`${t("mr.dictation.speed")} ${PLAYBACK_RATES[rateIdx]}x`}
                 onClick={() => setRateIdx((idx) => (idx + 1) % PLAYBACK_RATES.length)}
               >
                 {PLAYBACK_RATES[rateIdx]}x
               </button>
               {linkedAudioPaths.length > 1 && (
-                <select
+                <Select
+                  size="sm"
                   className="vl-doc-audio-select"
                   value={selectedRel}
-                  aria-label={t("mr.dictation.play")}
+                  aria-label={t("mr.dictation.revealAudio")}
                   onChange={(e) => {
                     setPlaying(false);
                     setCurrentTime(0);
+                    setDuration(0);
                     setSelectedRel(e.target.value);
                   }}
                 >
@@ -198,7 +226,7 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                       {p.split("/").pop()}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
               <button
                 type="button"

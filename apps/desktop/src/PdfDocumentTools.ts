@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { access, lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import type { ApiToolExecResult } from "@veloom/acp-gateway";
 import fontkit from "@pdf-lib/fontkit";
 import {
@@ -14,13 +14,13 @@ import {
   PDFNumber,
   PDFOptionList,
   PDFRadioGroup,
-  PDFString,
   PDFTextField,
   rgb,
   StandardFonts,
   type PDFFont,
 } from "pdf-lib";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { resolveAuthorizedOfficePath } from "./OfficeDocumentPaths.js";
@@ -57,16 +57,19 @@ export interface PdfDocumentToolContext {
 }
 
 const MAX_READ_PAGES_PER_CALL = 30;
+const MAX_PDF_READ_BYTES = 120 * 1024 * 1024;
 const CJK_FONT_CANDIDATES = [
   "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
   "/Library/Fonts/Arial Unicode.ttf",
-  "/System/Library/Fonts/STHeiti Medium.ttc",
-  "/System/Library/Fonts/PingFang.ttc",
-  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-  "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-  "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-  "C:\\Windows\\Fonts\\msyh.ttf",
+  "/System/Library/Fonts/Supplemental/STSong.ttf",
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.otf",
+  "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+  "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
+  "/usr/share/fonts/truetype/arphic/uming.ttf",
   "C:\\Windows\\Fonts\\simhei.ttf",
+  "C:\\Windows\\Fonts\\simkai.ttf",
+  "C:\\Windows\\Fonts\\simfang.ttf",
+  "C:\\Windows\\Fonts\\msyh.ttf",
 ];
 
 let cachedCjkFontPath: string | null | undefined;
@@ -74,6 +77,7 @@ let cachedCjkFontPath: string | null | undefined;
 async function findSystemCjkFontPath(): Promise<string | null> {
   if (cachedCjkFontPath !== undefined) return cachedCjkFontPath;
   for (const candidate of CJK_FONT_CANDIDATES) {
+    if (candidate.toLowerCase().endsWith(".ttc")) continue;
     try {
       await access(candidate);
       cachedCjkFontPath = candidate;
@@ -86,21 +90,36 @@ async function findSystemCjkFontPath(): Promise<string | null> {
   return null;
 }
 
-async function embedFontForText(doc: PDFDocument, text: string): Promise<PDFFont> {
+async function embedFontForText(
+  doc: PDFDocument,
+  text: string
+): Promise<{ font: PDFFont; isStandardFont: boolean; unicodeFallbackUsed: boolean }> {
   const needsUnicode = /[^\x20-\x7e\r\n\t]/.test(text);
   if (needsUnicode) {
     const fontPath = await findSystemCjkFontPath();
-    if (fontPath && !fontPath.endsWith(".ttc")) {
+    if (fontPath) {
       try {
         doc.registerFontkit(fontkit);
         const fontBytes = await readFile(fontPath);
-        return await doc.embedFont(fontBytes, { subset: true });
+        const font = await doc.embedFont(fontBytes, { subset: true });
+        return { font, isStandardFont: false, unicodeFallbackUsed: false };
       } catch {
         // fallback below
       }
     }
   }
-  return doc.embedFont(StandardFonts.Helvetica);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  return { font, isStandardFont: true, unicodeFallbackUsed: needsUnicode };
+}
+
+function parseCheckboxValue(val: unknown): boolean {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") return val !== 0;
+  if (typeof val === "string") {
+    const clean = val.trim().toLowerCase();
+    return clean !== "" && clean !== "false" && clean !== "0" && clean !== "no" && clean !== "off";
+  }
+  return Boolean(val);
 }
 
 function sanitizeAsciiFallback(text: string, isStandardFont: boolean): string {
@@ -109,76 +128,69 @@ function sanitizeAsciiFallback(text: string, isStandardFont: boolean): string {
   return text.replace(/[^\x20-\x7e]/g, " ").trim() || "VELOOM";
 }
 
+type PdfJsDocHandle = {
+  numPages: number;
+  getOutline: () => Promise<Array<{ title?: string }> | null>;
+  getPage: (n: number) => Promise<{
+    getViewport: (opts: { scale: number }) => { width: number; height: number };
+    getTextContent: () => Promise<{
+      items: Array<{ str?: string; transform?: number[]; width?: number; height?: number }>;
+    }>;
+  }>;
+  cleanup?: () => Promise<void>;
+  destroy?: () => Promise<void>;
+};
+
 async function loadPdfJs() {
   const pdfjs = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as unknown as {
     getDocument: (src: { data: Uint8Array; useSystemFonts?: boolean; disableFontFace?: boolean }) => {
-      promise: Promise<{
-        numPages: number;
-        getOutline: () => Promise<Array<{ title?: string }> | null>;
-        getPage: (n: number) => Promise<{
-          getViewport: (opts: { scale: number }) => { width: number; height: number };
-          getTextContent: () => Promise<{
-            items: Array<{ str?: string; transform?: number[]; width?: number; height?: number }>;
-          }>;
-        }>;
-        cleanup?: () => Promise<void>;
-        destroy?: () => Promise<void>;
-      }>;
+      promise: Promise<PdfJsDocHandle>;
       destroy?: () => Promise<void>;
     };
   };
   return pdfjs;
 }
 
-async function locateQuoteRectOnPage(
-  pdfBytes: Uint8Array,
+async function locateQuoteRectOnLoadedDoc(
+  doc: PdfJsDocHandle,
   pageNumber: number,
   quote: string
 ): Promise<[number, number, number, number] | null> {
   const target = quote.replace(/\s+/g, "").toLowerCase();
-  if (!target) return null;
-  const pdfjs = await loadPdfJs();
-  const loadingTask = pdfjs.getDocument({ data: pdfBytes, disableFontFace: true, useSystemFonts: true });
-  const doc = await loadingTask.promise;
-  try {
-    if (pageNumber < 1 || pageNumber > doc.numPages) return null;
-    const page = await doc.getPage(pageNumber);
-    const tc = await page.getTextContent();
-    let compact = "";
-    const spans: Array<{ start: number; end: number; x1: number; y1: number; x2: number; y2: number }> = [];
-    for (const item of tc.items) {
-      if (!item.str || !item.transform) continue;
-      const stripped = item.str.replace(/\s+/g, "").toLowerCase();
-      if (!stripped) continue;
-      const start = compact.length;
-      compact += stripped;
-      const end = compact.length;
-      const x = item.transform[4] ?? 0;
-      const y = item.transform[5] ?? 0;
-      const h = Math.max(8, Math.abs(item.transform[3] ?? item.height ?? 11));
-      const w = Math.max(6, item.width ?? stripped.length * h * 0.55);
-      spans.push({ start, end, x1: x, y1: y - h * 0.2, x2: x + w, y2: y + h * 0.95 });
-    }
-    const idx = compact.indexOf(target);
-    if (idx === -1) return null;
-    const matchEnd = idx + target.length;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const s of spans) {
-      if (s.end <= idx || s.start >= matchEnd) continue;
-      minX = Math.min(minX, s.x1);
-      minY = Math.min(minY, s.y1);
-      maxX = Math.max(maxX, s.x2);
-      maxY = Math.max(maxY, s.y2);
-    }
-    if (!Number.isFinite(minX)) return null;
-    return [minX, minY, maxX, maxY];
-  } finally {
-    await doc.cleanup?.().catch(() => {});
-    await (loadingTask.destroy?.() ?? doc.destroy?.() ?? Promise.resolve()).catch(() => {});
+  if (!target || pageNumber < 1 || pageNumber > doc.numPages) return null;
+  const page = await doc.getPage(pageNumber);
+  const tc = await page.getTextContent();
+  let compact = "";
+  const spans: Array<{ start: number; end: number; x1: number; y1: number; x2: number; y2: number }> = [];
+  for (const item of tc.items) {
+    if (!item.str || !item.transform) continue;
+    const stripped = item.str.replace(/\s+/g, "").toLowerCase();
+    if (!stripped) continue;
+    const start = compact.length;
+    compact += stripped;
+    const end = compact.length;
+    const x = item.transform[4] ?? 0;
+    const y = item.transform[5] ?? 0;
+    const h = Math.max(8, Math.abs(item.transform[3] ?? item.height ?? 11));
+    const w = Math.max(6, item.width ?? stripped.length * h * 0.55);
+    spans.push({ start, end, x1: x, y1: y - h * 0.2, x2: x + w, y2: y + h * 0.95 });
   }
+  const idx = compact.indexOf(target);
+  if (idx === -1) return null;
+  const matchEnd = idx + target.length;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of spans) {
+    if (s.end <= idx || s.start >= matchEnd) continue;
+    minX = Math.min(minX, s.x1);
+    minY = Math.min(minY, s.y1);
+    maxX = Math.max(maxX, s.x2);
+    maxY = Math.max(maxY, s.y2);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return [minX, minY, maxX, maxY];
 }
 
 async function readPdfTool(
@@ -202,15 +214,44 @@ async function readPdfTool(
     return { isError: true, outputText: `Expected a .pdf file, received "${resolved.relativePath}".` };
   }
 
+  const fileInfo = await stat(resolved.path);
+  if (fileInfo.size > MAX_PDF_READ_BYTES) {
+    return {
+      isError: true,
+      outputText: `PDF file exceeds the 120 MB read limit (${Math.round(fileInfo.size / (1024 * 1024))} MB).`,
+    };
+  }
   const rawBuf = await readFile(resolved.path);
   const libDoc = await PDFDocument.load(rawBuf, { ignoreEncryption: true });
   const totalPages = libDoc.getPageCount();
-  const startPage = Math.max(1, Math.min(totalPages || 1, Math.floor(Number(args.startPage) || 1)));
+  if (totalPages === 0) {
+    return {
+      outputText: JSON.stringify(
+        {
+          path: resolved.relativePath,
+          pageCount: 0,
+          range: { startPage: 0, endPage: 0 },
+          metadata: {
+            title: libDoc.getTitle() ?? null,
+            author: libDoc.getAuthor() ?? null,
+            subject: libDoc.getSubject() ?? null,
+          },
+          outline: [],
+          formFields: [],
+          likelyScanned: false,
+          pages: [],
+        },
+        null,
+        2
+      ),
+    };
+  }
+  const startPage = Math.max(1, Math.min(totalPages, Math.floor(Number(args.startPage) || 1)));
   const reqEnd = Number(args.endPage);
   const endPage = Math.max(
     startPage,
     Math.min(
-      totalPages || 1,
+      totalPages,
       Number.isFinite(reqEnd) && reqEnd >= startPage
         ? Math.min(startPage + MAX_READ_PAGES_PER_CALL - 1, Math.floor(reqEnd))
         : Math.min(totalPages, startPage + 19)
@@ -250,11 +291,12 @@ async function readPdfTool(
     disableFontFace: true,
     useSystemFonts: true,
   });
-  const jsDoc = await loadingTask.promise;
+  let jsDoc: PdfJsDocHandle | null = null;
   let outlineTitles: string[] = [];
   const pages: Array<{ page: number; text: string }> = [];
   const samples: PdfTextPageSample[] = [];
   try {
+    jsDoc = await loadingTask.promise;
     if (args.includeOutline !== false) {
       const rawOutline = await jsDoc.getOutline().catch(() => null);
       if (Array.isArray(rawOutline)) {
@@ -276,19 +318,23 @@ async function readPdfTool(
       samples.push({ number: p, text, totalPages });
     }
   } finally {
-    await jsDoc.cleanup?.().catch(() => {});
-    await (loadingTask.destroy?.() ?? jsDoc.destroy?.() ?? Promise.resolve()).catch(() => {});
+    await jsDoc?.cleanup?.().catch(() => {});
+    await (loadingTask.destroy?.() ?? jsDoc?.destroy?.() ?? Promise.resolve()).catch(() => {});
   }
 
   const assessment = assessPdfTextLayer(samples);
-  let scannedFallback: { method: string; ocrText: string | null } | undefined;
+  let scannedFallback: { method: string; ocrText: string | null; note?: string } | undefined;
   if (assessment.isLikelyScanned) {
     try {
       const fb = await extractScannedPdfFallback(resolved.path, {
         maxPages: Math.min(6, endPage - startPage + 1),
       });
       if (fb.method !== "none") {
-        scannedFallback = { method: fb.method, ocrText: fb.ocrText };
+        scannedFallback = {
+          method: fb.method,
+          ocrText: fb.ocrText,
+          ...(startPage > 1 ? { note: "OCR fallback currently inspects leading pages from page 1." } : {}),
+        };
       }
     } catch {
       // ignore fallback error
@@ -324,9 +370,15 @@ async function writePdfSafely(
   ctx: PdfDocumentToolContext,
   summary: string
 ): Promise<ApiToolExecResult | null> {
+  if (ctx.signal?.aborted) {
+    return { isError: true, outputText: "PDF operation aborted." };
+  }
+  if (extname(targetPath).toLowerCase() !== ".pdf") {
+    return { isError: true, outputText: `Output path must end with .pdf: ${targetPath}` };
+  }
   let exists = false;
   try {
-    await stat(targetPath);
+    await lstat(targetPath);
     exists = true;
   } catch {
     exists = false;
@@ -339,16 +391,38 @@ async function writePdfSafely(
     file: { path: targetPath, create: !exists },
   });
   if (!approved) return ctx.denied();
+  if (ctx.signal?.aborted) {
+    return { isError: true, outputText: "PDF operation aborted." };
+  }
 
   await mkdir(dirname(targetPath), { recursive: true });
   const tempPath = join(dirname(targetPath), `.veloom-pdf-${randomUUID()}.tmp.pdf`);
-  await writeFile(tempPath, bytes);
-  if (exists) {
-    await moveToSystemTrash(targetPath);
+  try {
+    await writeFile(tempPath, bytes);
+    // Re-check right before rename so a concurrent file creation is trashed instead of permanently overwritten.
+    const existsNow = await lstat(targetPath)
+      .then(() => true)
+      .catch(() => false);
+    if (existsNow) {
+      await moveToSystemTrash(targetPath);
+    }
+    await rename(tempPath, targetPath);
+  } catch (err) {
+    await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+    throw err;
   }
-  await rename(tempPath, targetPath);
   ctx.onWrite(targetPath);
   return null;
+}
+
+function defaultPdfOutputForSource(
+  src: { path: string; insideProject: boolean },
+  projectRoot: string,
+  action: PdfEditAction
+): string {
+  const defaultPath = buildDefaultEditedPdfPath(src.path, action);
+  if (src.insideProject) return defaultPath;
+  return join(projectRoot, SPACE_INBOX_DIR_NAME, basename(defaultPath));
 }
 
 async function editPdfTool(
@@ -377,8 +451,8 @@ async function editPdfTool(
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
-  const resolveWrite = (p: string) =>
-    resolveAuthorizedOfficePath({
+  const resolveWrite = async (p: string) => {
+    const out = await resolveAuthorizedOfficePath({
       projectRoot: ctx.projectRoot,
       rawPath: p,
       mode: "write",
@@ -386,6 +460,11 @@ async function editPdfTool(
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
+    if (extname(out.path).toLowerCase() !== ".pdf") {
+      throw new Error(`Output path must use .pdf extension, received "${out.relativePath}".`);
+    }
+    return out;
+  };
 
   try {
     if (action === "merge") {
@@ -399,7 +478,7 @@ async function editPdfTool(
       const outSpec =
         typeof args.outputPath === "string" && args.outputPath.trim()
           ? args.outputPath.trim()
-          : buildDefaultEditedPdfPath(sources[0]!.path, "merge");
+          : defaultPdfOutputForSource(sources[0]!, ctx.projectRoot, "merge");
       const outResolved = await resolveWrite(outSpec);
 
       const merged = await PDFDocument.create();
@@ -434,7 +513,7 @@ async function editPdfTool(
     const outSpec =
       typeof args.outputPath === "string" && args.outputPath.trim()
         ? args.outputPath.trim()
-        : buildDefaultEditedPdfPath(src.path, action);
+        : defaultPdfOutputForSource(src, ctx.projectRoot, action);
     const outResolved = await resolveWrite(outSpec);
 
     if (action === "split" || action === "extract_pages") {
@@ -497,7 +576,8 @@ async function editPdfTool(
         const origPageNum = finalOrder[i]!;
         const degVal = Number(rotations[String(origPageNum)] ?? 0);
         if (Number.isFinite(degVal) && degVal % 90 === 0 && degVal !== 0) {
-          page.setRotation(degrees((page.getRotation().angle + degVal) % 360));
+          const normalizedAngle = (((page.getRotation().angle + degVal) % 360) + 360) % 360;
+          page.setRotation(degrees(normalizedAngle));
         }
         nextDoc.addPage(page);
       });
@@ -529,8 +609,7 @@ async function editPdfTool(
       const pageNumbers = Boolean(args.pageNumbers);
       const opacity = Math.max(0.05, Math.min(0.8, Number(args.opacity) || 0.22));
       const allText = `${watermark} ${header} ${footer}`;
-      const font = await embedFontForText(doc, allText);
-      const isStd = font.name === "Helvetica";
+      const { font, isStandardFont: isStd, unicodeFallbackUsed } = await embedFontForText(doc, allText);
       const pages = doc.getPages();
       const total = pages.length;
 
@@ -591,6 +670,12 @@ async function editPdfTool(
           path: outResolved.relativePath,
           pageCount: total,
           bytes: outBytes.length,
+          ...(unicodeFallbackUsed
+            ? {
+                warning:
+                  "System CJK TrueType font unavailable; non-ASCII characters were replaced with ASCII fallback.",
+              }
+            : {}),
         }),
       };
     }
@@ -601,6 +686,7 @@ async function editPdfTool(
       const form = doc.getForm();
       const filled: string[] = [];
       const missing: string[] = [];
+      let allTextValues = "";
 
       for (const [name, val] of Object.entries(fieldsArg)) {
         let field: ReturnType<typeof form.getField>;
@@ -611,21 +697,35 @@ async function editPdfTool(
           continue;
         }
         if (field instanceof PDFTextField) {
-          field.setText(String(val ?? ""));
+          const textVal = String(val ?? "");
+          allTextValues += textVal;
+          field.setText(textVal);
           filled.push(name);
         } else if (field instanceof PDFCheckBox) {
-          if (Boolean(val)) field.check();
+          if (parseCheckboxValue(val)) field.check();
           else field.uncheck();
           filled.push(name);
         } else if (field instanceof PDFDropdown) {
-          field.select(Array.isArray(val) ? val.map(String) : String(val ?? ""));
+          const sel = Array.isArray(val) ? val.map(String) : String(val ?? "");
+          allTextValues += Array.isArray(sel) ? sel.join(" ") : sel;
+          field.select(sel);
           filled.push(name);
         } else if (field instanceof PDFOptionList) {
-          field.select(Array.isArray(val) ? val.map(String) : String(val ?? ""));
+          const sel = Array.isArray(val) ? val.map(String) : String(val ?? "");
+          allTextValues += Array.isArray(sel) ? sel.join(" ") : sel;
+          field.select(sel);
           filled.push(name);
         } else if (field instanceof PDFRadioGroup) {
-          field.select(String(val ?? ""));
+          const sel = String(val ?? "");
+          allTextValues += sel;
+          field.select(sel);
           filled.push(name);
+        }
+      }
+      if (/[^\x20-\x7e\r\n\t]/.test(allTextValues)) {
+        const { font, unicodeFallbackUsed } = await embedFontForText(doc, allTextValues);
+        if (!unicodeFallbackUsed) {
+          form.updateFieldAppearances(font);
         }
       }
       if (args.flatten) form.flatten();
@@ -657,59 +757,98 @@ async function editPdfTool(
     }
     const pages = doc.getPages();
     let addedCount = 0;
+    const skippedQuotes: Array<{ page: number; quote: string }> = [];
 
-    for (const raw of rawAnnots) {
-      if (!raw || typeof raw !== "object") continue;
-      const item = raw as {
-        page?: number;
-        kind?: "highlight" | "note";
-        quote?: string;
-        note?: string;
-        rect?: number[];
-        author?: string;
+    const needsQuoteSearch = rawAnnots.some((raw) => {
+      if (!raw || typeof raw !== "object") return false;
+      const item = raw as { rect?: unknown; quote?: unknown };
+      return !Array.isArray(item.rect) && typeof item.quote === "string" && item.quote.trim().length > 0;
+    });
+    let quoteLoadingTask: { promise: Promise<PdfJsDocHandle>; destroy?: () => Promise<void> } | null = null;
+    let quoteJsDoc: PdfJsDocHandle | null = null;
+    try {
+      if (needsQuoteSearch) {
+        const pdfjs = await loadPdfJs();
+        quoteLoadingTask = pdfjs.getDocument({
+          data: new Uint8Array(srcBytes),
+          disableFontFace: true,
+          useSystemFonts: true,
+        });
+        quoteJsDoc = await quoteLoadingTask.promise;
+      }
+
+      for (const raw of rawAnnots) {
+        if (!raw || typeof raw !== "object") continue;
+        const item = raw as {
+          page?: number;
+          kind?: "highlight" | "note";
+          quote?: string;
+          note?: string;
+          rect?: number[];
+          author?: string;
+        };
+        const pageNum = Math.floor(Number(item.page) || 0);
+        if (pageNum < 1 || pageNum > pages.length) continue;
+        const page = pages[pageNum - 1]!;
+        const { width, height } = page.getSize();
+        const kind = item.kind === "note" ? "note" : "highlight";
+        let rect: [number, number, number, number] | null = null;
+        const trimmedQuote = typeof item.quote === "string" ? item.quote.trim() : "";
+        if (
+          Array.isArray(item.rect) &&
+          item.rect.length === 4 &&
+          item.rect.every((n) => Number.isFinite(n))
+        ) {
+          rect = [item.rect[0]!, item.rect[1]!, item.rect[2]!, item.rect[3]!];
+        } else if (quoteJsDoc && trimmedQuote) {
+          rect = await locateQuoteRectOnLoadedDoc(quoteJsDoc, pageNum, trimmedQuote);
+          if (!rect && kind === "highlight") {
+            skippedQuotes.push({ page: pageNum, quote: trimmedQuote });
+            continue;
+          }
+        }
+        if (!rect) {
+          rect =
+            kind === "note"
+              ? [width - 56, height - 56, width - 32, height - 32]
+              : [48, height - 72, Math.min(width - 48, 320), height - 52];
+        }
+        const [x1, y1, x2, y2] = rect;
+        const contents =
+          typeof item.note === "string" ? item.note : typeof item.quote === "string" ? item.quote : "";
+        const author = typeof item.author === "string" && item.author.trim() ? item.author.trim() : "Veloom";
+
+        const annotDict = doc.context.obj({
+          Type: PDFName.of("Annot"),
+          Subtype: PDFName.of(kind === "note" ? "Text" : "Highlight"),
+          Rect: [x1, y1, x2, y2],
+          Contents: PDFHexString.fromText(contents),
+          T: PDFHexString.fromText(author),
+          C: kind === "note" ? [1, 0.85, 0.3] : [1, 0.92, 0.35],
+          F: PDFNumber.of(4),
+          ...(kind === "highlight"
+            ? { QuadPoints: [x1, y2, x2, y2, x1, y1, x2, y1] }
+            : { Name: PDFName.of("Comment") }),
+        });
+        const annotRef = doc.context.register(annotDict);
+        let annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+        if (!annots) {
+          annots = doc.context.obj([]);
+          page.node.set(PDFName.of("Annots"), annots);
+        }
+        annots.push(annotRef);
+        addedCount += 1;
+      }
+    } finally {
+      await quoteJsDoc?.cleanup?.().catch(() => {});
+      await (quoteLoadingTask?.destroy?.() ?? quoteJsDoc?.destroy?.() ?? Promise.resolve()).catch(() => {});
+    }
+
+    if (addedCount === 0) {
+      return {
+        isError: true,
+        outputText: `No valid annotations could be applied (document has ${pages.length} pages).`,
       };
-      const pageNum = Math.floor(Number(item.page) || 0);
-      if (pageNum < 1 || pageNum > pages.length) continue;
-      const page = pages[pageNum - 1]!;
-      const { width, height } = page.getSize();
-      const kind = item.kind === "note" ? "note" : "highlight";
-      let rect: [number, number, number, number] | null = null;
-      if (Array.isArray(item.rect) && item.rect.length === 4 && item.rect.every((n) => Number.isFinite(n))) {
-        rect = [item.rect[0]!, item.rect[1]!, item.rect[2]!, item.rect[3]!];
-      } else if (typeof item.quote === "string" && item.quote.trim()) {
-        rect = await locateQuoteRectOnPage(new Uint8Array(srcBytes), pageNum, item.quote.trim());
-      }
-      if (!rect) {
-        rect =
-          kind === "note"
-            ? [width - 56, height - 56, width - 32, height - 32]
-            : [48, height - 72, Math.min(width - 48, 320), height - 52];
-      }
-      const [x1, y1, x2, y2] = rect;
-      const contents =
-        typeof item.note === "string" ? item.note : typeof item.quote === "string" ? item.quote : "";
-      const author = typeof item.author === "string" && item.author.trim() ? item.author.trim() : "Veloom";
-
-      const annotDict = doc.context.obj({
-        Type: PDFName.of("Annot"),
-        Subtype: PDFName.of(kind === "note" ? "Text" : "Highlight"),
-        Rect: [x1, y1, x2, y2],
-        Contents: PDFHexString.fromText(contents),
-        T: PDFString.of(author),
-        C: kind === "note" ? [1, 0.85, 0.3] : [1, 0.92, 0.35],
-        F: PDFNumber.of(4),
-        ...(kind === "highlight"
-          ? { QuadPoints: [x1, y2, x2, y2, x1, y1, x2, y1] }
-          : { Name: PDFName.of("Comment") }),
-      });
-      const annotRef = doc.context.register(annotDict);
-      let annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
-      if (!annots) {
-        annots = doc.context.obj([]);
-        page.node.set(PDFName.of("Annots"), annots);
-      }
-      annots.push(annotRef);
-      addedCount += 1;
     }
 
     const outBytes = await doc.save();
@@ -726,6 +865,7 @@ async function editPdfTool(
         action,
         path: outResolved.relativePath,
         addedAnnotations: addedCount,
+        ...(skippedQuotes.length > 0 ? { skippedQuotes } : {}),
         bytes: outBytes.length,
       }),
     };

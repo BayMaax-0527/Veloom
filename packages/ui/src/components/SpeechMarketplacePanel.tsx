@@ -71,7 +71,11 @@ export function SpeechMarketplacePanel({
         <div className={styles.kvList}>
           <div className={styles.kvRow}>
             <span>{t("sp.speech.mktLocalModel")}</span>
-            <strong>{t("sp.speech.mktModelSpec")}</strong>
+            <strong>
+              {status?.modelTier === "sensevoice_small"
+                ? t("sp.speech.tierSenseVoice")
+                : t("sp.speech.mktModelSpec")}
+            </strong>
           </div>
           <div className={styles.kvRow}>
             <span>{t("sp.speech.mktCurrentMode")}</span>

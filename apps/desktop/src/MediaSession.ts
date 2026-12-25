@@ -50,6 +50,7 @@ export function isAllowedGuestUrl(rawUrl: string): boolean {
 export function registerVeloomMediaSchemePrivileges(): void {
   protocol.registerSchemesAsPrivileged([
     { scheme: "veloom-app", privileges: { standard: true, secure: true } },
+    { scheme: "veloom-export", privileges: { standard: true, secure: true } },
     {
       scheme: "veloom-media",
       privileges: {
@@ -70,6 +71,10 @@ export function registerVeloomMediaProtocol(params: {
 }): void {
   protocol.handle("veloom-media", async (request) => {
     try {
+      const method = (request.method || "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
       const url = new URL(request.url);
       if (url.hostname === "plugin-icon" && params.handlePluginIcon) {
         return await params.handlePluginIcon(request);
@@ -97,7 +102,11 @@ export function registerVeloomMediaProtocol(params: {
       }
 
       const totalSize = fileInfo.size;
-      const isHead = request.method?.toUpperCase() === "HEAD";
+      const isHead = method === "HEAD";
+      const extraSecurityHeaders: Record<string, string> = {
+        "X-Content-Type-Options": "nosniff",
+        ...(ext === ".svg" ? { "Content-Security-Policy": "default-src 'none'; sandbox" } : {}),
+      };
       const bindStreamLifecycle = (nodeStream: ReturnType<typeof createReadStream>) => {
         const onAbort = () => nodeStream.destroy();
         request.signal?.addEventListener("abort", onAbort, { once: true });
@@ -150,6 +159,7 @@ export function registerVeloomMediaProtocol(params: {
           "Content-Range": `bytes ${start}-${end}/${totalSize}`,
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-store",
+          ...extraSecurityHeaders,
         };
         if (isHead) {
           return new Response(null, { status: 206, headers });
@@ -163,6 +173,7 @@ export function registerVeloomMediaProtocol(params: {
         "Content-Length": String(totalSize),
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
+        ...extraSecurityHeaders,
       };
       if (isHead) {
         return new Response(null, { status: 200, headers });

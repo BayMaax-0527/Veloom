@@ -69,7 +69,7 @@ export const ZH_SETTINGS = {
   "settings.search.chatDefaultModel": "默认对话引擎、模型、思考强度与 ACP 模式",
   "settings.search.chatInstructions": "全局自定义指令与预设模板",
   "settings.search.chatTemplates": "常用提示词模板（/trigger 快捷展开与变量槽位）",
-  "settings.search.chatSpeech": "语音输入（本机离线 SenseVoice / 云端直连转写）",
+  "settings.search.chatSpeech": "语音输入（本机离线 Paraformer / SenseVoice · 云端直连转写）",
   "settings.search.chatCompact": "自动上下文压缩、摘要专用模型与单轮工具步数上限",
   "settings.search.providersChannels": "本机 CLI (ACP) 与直连 API 接入通道",
   "settings.search.providersUsage": "Token 用量统计、各引擎占比与费用预算上限",

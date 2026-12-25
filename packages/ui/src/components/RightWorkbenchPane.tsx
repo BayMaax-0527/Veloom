@@ -69,8 +69,8 @@ interface RightWorkbenchPaneProps {
   requestedFileLine?: number | null;
   requestedFileLocation?: SearchLocation | null;
   onConsumeRequestedFile?: () => void;
-  requestedWebUrl?: string | null;
-  onConsumeRequestedWebUrl?: () => void;
+  requestedWebUrl?: string | { url: string; seq: number } | null;
+  onConsumeRequestedWebUrl?: (seq?: number) => void;
   requestedArtifact?: ArtifactPreviewRequest | null;
   onConsumeRequestedArtifact?: () => void;
   requestedPlanReview?: PlanPreviewRequest | null;
@@ -430,9 +430,11 @@ export function RightWorkbenchPane({
   // Open web URL requested externally (chat https:// link or webview popup)
   useEffect(() => {
     if (!requestedWebUrl) return;
+    const targetUrl = typeof requestedWebUrl === "string" ? requestedWebUrl : requestedWebUrl.url;
+    const targetSeq = typeof requestedWebUrl === "string" ? undefined : requestedWebUrl.seq;
     const onlyGuideId = findSoleVisibleGuideTabId(tabsRef.current, activeSessionIdRef.current) ?? undefined;
-    openBrowserTab(requestedWebUrl, onlyGuideId);
-    onConsumeRequestedWebUrl?.();
+    openBrowserTab(targetUrl, onlyGuideId);
+    onConsumeRequestedWebUrl?.(targetSeq);
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
 
   // Open Plan Review preview tab inside Right Workbench (native tab, zero fixed portal)

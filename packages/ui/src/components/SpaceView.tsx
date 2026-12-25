@@ -148,6 +148,10 @@ export function SpaceView({
 
   // Opened file state
   const [openFile, setOpenFile] = useState<FileEntry | null>(null);
+  const [localLinkTarget, setLocalLinkTarget] = useState<{
+    filePath: string;
+    location: SearchLocation;
+  } | null>(null);
   const [fileContent, setFileContent] = useState("");
   const [revision, setRevision] = useState("");
   const [initialEditorMode, setInitialEditorMode] = useState<MarkdownEditorMode>("preview");
@@ -214,6 +218,7 @@ export function SpaceView({
     selectedAnchor.current = null;
     setCurrentDir(projectRoot);
     setOpenFile(null);
+    setLocalLinkTarget(null);
     setFileContent("");
     setSpreadsheetData(null);
     setOfficeData(null);
@@ -315,6 +320,7 @@ export function SpaceView({
       readSequence.current++;
       selectedAnchor.current = null;
       setOpenFile(null);
+      setLocalLinkTarget(null);
       setSpreadsheetData(null);
       setOfficeData(null);
       setEditorDirty(false);
@@ -767,7 +773,13 @@ export function SpaceView({
         fileContent={fileContent}
         revision={revision}
         initialEditorMode={initialEditorMode}
-        location={searchTarget?.filePath === openFile.path ? searchTarget.location : undefined}
+        location={
+          localLinkTarget?.filePath === openFile.path
+            ? localLinkTarget.location
+            : searchTarget?.filePath === openFile.path
+              ? searchTarget.location
+              : undefined
+        }
         spreadsheetData={spreadsheetData}
         officeData={officeData}
         mediaZoom={mediaZoom}
@@ -799,7 +811,10 @@ export function SpaceView({
         onDirtyChange={setEditorDirty}
         onRecordAnchor={recordAnchor}
         onHandleOfficeAnchor={handleOfficeAnchor}
-        onOpenLocalEntry={(entry) => void openEntry(entry)}
+        onOpenLocalEntry={(entry, loc) => {
+          setLocalLinkTarget(loc ? { filePath: entry.path, location: { ...loc } } : null);
+          void openEntry(entry);
+        }}
         onRefreshDrafts={onRefreshDrafts}
         onRefreshFiles={refreshFiles}
         onAskAiInChat={onAskAiInChat}

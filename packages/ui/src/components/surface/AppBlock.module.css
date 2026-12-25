@@ -196,14 +196,6 @@
     overflow: auto;
     background: var(--vl-loomi-card-bg);
   }
-  .stageFrameFixed iframe {
-    display: block;
-    border: none;
-    width: 100%;
-    height: 100%;
-    max-height: none;
-    background: var(--vl-loomi-card-bg);
-  }
   .stageFrameFluid {
     width: 100%;
   }
@@ -220,6 +212,10 @@
     min-height: 120px;
     max-height: 640px;
     background: var(--vl-loomi-card-bg);
+  }
+  .app .stageFrameFixed iframe {
+    height: 100%;
+    max-height: none;
   }
   .app pre {
     margin: 0;

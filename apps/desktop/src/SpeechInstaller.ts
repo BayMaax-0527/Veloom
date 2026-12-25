@@ -49,9 +49,10 @@ export interface SpeechInstallerDeps {
   extractTarGz?: (tgzPath: string, destDir: string) => Promise<void>;
 }
 
-async function fileExists(p: string): Promise<boolean> {
+async function nonEmptyFileExists(p: string): Promise<boolean> {
   try {
-    return (await stat(p)).isFile();
+    const s = await stat(p);
+    return s.isFile() && s.size > 0;
   } catch {
     return false;
   }
@@ -116,8 +117,9 @@ export class SpeechInstaller {
 
   private activeController: AbortController | null = null;
   private activePromise: Promise<void> | null = null;
+  private activeInstallTier: SpeechModelTier | null = null;
   private progress: SpeechInstallProgress | null = null;
-  private lastError: string | null = null;
+  private lastErrorByTier = new Map<SpeechModelTier, string>();
 
   constructor(dataDir: string, deps?: SpeechInstallerDeps) {
     this.dataDir = dataDir;
@@ -150,14 +152,29 @@ export class SpeechInstaller {
     return this.customModelFiles ?? getSpeechModelFiles(tier);
   }
 
+  private async isRuntimeReady(): Promise<boolean> {
+    const paths = this.getPaths();
+    if (!paths.nativePackageDir) return false;
+    const [jsOk, nativeOk, manifest] = await Promise.all([
+      nonEmptyFileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
+      nonEmptyFileExists(join(paths.nativePackageDir, "sherpa-onnx.node")),
+      readFile(paths.manifestPath, "utf8")
+        .then((raw) => JSON.parse(raw) as SpeechInstalledManifest)
+        .catch(() => null),
+    ]);
+    if (!jsOk || !nativeOk) return false;
+    if (manifest?.runtimeVersion && manifest.runtimeVersion !== this.runtimeVersion) return false;
+    return true;
+  }
+
   async isTierReady(tier: SpeechModelTier): Promise<boolean> {
     const paths = this.getPaths();
     if (!paths.nativePackageDir) return false;
     const files = this.getFilesForTier(tier);
     const checks = await Promise.all([
-      fileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
-      fileExists(join(paths.nativePackageDir, "sherpa-onnx.node")),
-      ...files.map((spec) => fileExists(this.resolveModelFileDest(spec))),
+      nonEmptyFileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
+      nonEmptyFileExists(join(paths.nativePackageDir, "sherpa-onnx.node")),
+      ...files.map((spec) => nonEmptyFileExists(this.resolveModelFileDest(spec))),
     ]);
     return checks.every(Boolean);
   }
@@ -198,11 +215,11 @@ export class SpeechInstaller {
     const effectiveTier = await this.resolveEffectiveTier(preferences);
     const tierFiles = this.getFilesForTier(effectiveTier);
     const [jsOk, nativeOk, fileChecks, paraReady, senseReady, installedBytes, manifest] = await Promise.all([
-      fileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
+      nonEmptyFileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
       paths.nativePackageDir
-        ? fileExists(join(paths.nativePackageDir, "sherpa-onnx.node"))
+        ? nonEmptyFileExists(join(paths.nativePackageDir, "sherpa-onnx.node"))
         : Promise.resolve(false),
-      Promise.all(tierFiles.map((spec) => fileExists(this.resolveModelFileDest(spec)))),
+      Promise.all(tierFiles.map((spec) => nonEmptyFileExists(this.resolveModelFileDest(spec)))),
       this.customModelFiles ? Promise.resolve(false) : this.isTierReady("paraformer_zh_en"),
       this.isTierReady("sensevoice_small"),
       getDirectorySizeBytes(paths.rootDir),
@@ -216,11 +233,12 @@ export class SpeechInstaller {
     if (senseReady) installedTiers.push("sensevoice_small");
 
     const ready = Boolean(nativePkg && jsOk && nativeOk && fileChecks.every(Boolean));
+    const tierError = ready ? null : (this.lastErrorByTier.get(effectiveTier) ?? null);
     const state = this.progress
       ? this.progress.state
       : ready
         ? "ready"
-        : this.lastError
+        : tierError
           ? "error"
           : "not_installed";
 
@@ -262,7 +280,7 @@ export class SpeechInstaller {
       activeSourceLabel: this.progress?.sourceLabel ?? manifest?.sourceLabel ?? null,
       sources,
       progress: this.progress,
-      error: this.lastError,
+      error: tierError,
       cloudProfiles,
       preferences,
     };
@@ -429,9 +447,19 @@ export class SpeechInstaller {
           out.off("error", onStreamError);
         } catch (err) {
           await reader.cancel().catch(() => {});
+          // Keep an error sink attached while destroying so async stream errors never crash main
+          const sinkErr = () => {};
+          out.on("error", sinkErr);
           out.off("error", onStreamError);
-          out.destroy();
-          await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
+          await new Promise<void>((resClose) => {
+            if (out.closed || out.destroyed) {
+              resClose();
+              return;
+            }
+            out.once("close", resClose);
+            out.destroy();
+          });
+          await rm(partPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw err;
         } finally {
@@ -459,6 +487,7 @@ export class SpeechInstaller {
           }
         }
 
+        await rm(params.destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
         await rename(partPath, params.destPath);
         return candidate.sourceLabel;
       } catch (err) {
@@ -478,23 +507,46 @@ export class SpeechInstaller {
       ? "sensevoice_small"
       : (tier ?? "paraformer_zh_en");
     if (this.activePromise) {
+      if (this.activeInstallTier && this.activeInstallTier !== targetTier) {
+        return {
+          ok: false,
+          error: "已有其他语音包正在下载中，请稍候完成或先取消当前下载。",
+        };
+      }
       await this.activePromise;
-      return { ok: await this.isTierReady(targetTier), error: this.lastError ?? undefined };
+      return {
+        ok: await this.isTierReady(targetTier),
+        error: this.lastErrorByTier.get(targetTier),
+      };
     }
 
     const nativePkg = resolvePlatformPackageName(this.platform, this.arch);
     if (!nativePkg) {
       const msg = `当前平台 ${formatPlatformLabel(this.platform, this.arch)} 暂不支持离线语音运行时，可切换为「云端直连 API」模式。`;
-      this.lastError = msg;
+      this.lastErrorByTier.set(targetTier, msg);
       return { ok: false, error: msg };
     }
 
     const controller = new AbortController();
     this.activeController = controller;
-    this.lastError = null;
+    this.activeInstallTier = targetTier;
+    this.lastErrorByTier.delete(targetTier);
     const paths = this.getPaths();
     const tierFiles = this.getFilesForTier(targetTier);
-    const expectedTotal = ESTIMATED_RUNTIME_BYTES + tierFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const runtimeAlreadyReady = await this.isRuntimeReady();
+    const missingFiles = (
+      await Promise.all(
+        tierFiles.map(async (spec) => ({
+          spec,
+          exists: await nonEmptyFileExists(this.resolveModelFileDest(spec)),
+        }))
+      )
+    )
+      .filter((x) => !x.exists)
+      .map((x) => x.spec);
+    const expectedTotal =
+      (runtimeAlreadyReady ? 0 : ESTIMATED_RUNTIME_BYTES) +
+      missingFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
     let downloadedTotal = 0;
     const startedAt = Date.now();
     let lastEmitAt = 0;
@@ -551,52 +603,67 @@ export class SpeechInstaller {
               );
         const activeLabel = chosenMirrors[0].label;
 
-        // 1. Download & extract official sherpa-onnx-node JS + platform native binary packages
-        const runtimePkgs: Array<{ name: string; destDir: string }> = [
-          { name: "sherpa-onnx-node", destDir: paths.jsPackageDir },
-          { name: nativePkg, destDir: paths.nativePackageDir! },
-        ];
+        // 1. Download & extract official sherpa-onnx-node JS + platform native binary packages (skip if valid)
+        if (!runtimeAlreadyReady) {
+          const runtimePkgs: Array<{ name: string; destDir: string }> = [
+            { name: "sherpa-onnx-node", destDir: paths.jsPackageDir },
+            { name: nativePkg, destDir: paths.nativePackageDir! },
+          ];
 
-        for (const pkg of runtimePkgs) {
-          emit(
-            {
-              state: "downloading",
-              currentItem: `正在获取 ${pkg.name}@${this.runtimeVersion}…`,
-              sourceLabel: activeLabel,
-            },
-            true
-          );
-          const meta = await this.fetchNpmPackageMeta(pkg.name, chosenMirrors, controller.signal);
-          const tgzPath = join(paths.tmpDir, `${pkg.name}-${this.runtimeVersion}.tgz`);
-          await this.streamDownloadFile({
-            urls: [{ url: meta.tarballUrl, sourceLabel: meta.sourceLabel }],
-            destPath: tgzPath,
-            expectedIntegrity: meta.integrity,
-            expectedShasum: meta.shasum,
-            signal: controller.signal,
-            onChunk: (delta, srcLabel) => {
-              downloadedTotal += delta;
-              emit({
+          for (const pkg of runtimePkgs) {
+            emit(
+              {
                 state: "downloading",
-                currentItem: `正在下载运行时 ${pkg.name}`,
-                sourceLabel: srcLabel,
-              });
-            },
-          });
-          emit(
-            {
-              state: "extracting",
-              currentItem: `正在解压并校验 ${pkg.name}…`,
-              sourceLabel: meta.sourceLabel,
-            },
-            true
-          );
-          await this.extractTarGz(tgzPath, pkg.destDir);
-          await rm(tgzPath, { force: true }); // iron-rule-3-allow: atomic-temp
+                currentItem: `正在获取 ${pkg.name}@${this.runtimeVersion}…`,
+                sourceLabel: activeLabel,
+              },
+              true
+            );
+            const tgzPath = join(paths.tmpDir, `${pkg.name}-${this.runtimeVersion}.tgz`);
+            let usedSourceLabel = activeLabel;
+            let pkgErr: Error | null = null;
+            for (const mirror of chosenMirrors) {
+              if (controller.signal.aborted) throw new DOMException("下载已取消", "AbortError");
+              try {
+                const meta = await this.fetchNpmPackageMeta(pkg.name, [mirror], controller.signal);
+                usedSourceLabel = await this.streamDownloadFile({
+                  urls: [{ url: meta.tarballUrl, sourceLabel: meta.sourceLabel }],
+                  destPath: tgzPath,
+                  expectedIntegrity: meta.integrity,
+                  expectedShasum: meta.shasum,
+                  signal: controller.signal,
+                  onChunk: (delta, srcLabel) => {
+                    downloadedTotal += delta;
+                    emit({
+                      state: "downloading",
+                      currentItem: `正在下载运行时 ${pkg.name}`,
+                      sourceLabel: srcLabel,
+                    });
+                  },
+                });
+                pkgErr = null;
+                break;
+              } catch (err) {
+                if (controller.signal.aborted) throw err;
+                pkgErr = err instanceof Error ? err : new Error(String(err));
+              }
+            }
+            if (pkgErr) throw pkgErr;
+            emit(
+              {
+                state: "extracting",
+                currentItem: `正在解压并校验 ${pkg.name}…`,
+                sourceLabel: usedSourceLabel,
+              },
+              true
+            );
+            await this.extractTarGz(tgzPath, pkg.destDir);
+            await rm(tgzPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+          }
         }
 
-        // 2. Download & SHA-256 verify official Silero VAD + selected tier models
-        for (const spec of tierFiles) {
+        // 2. Download & SHA-256 verify official Silero VAD + selected tier models (skip already valid files)
+        for (const spec of missingFiles) {
           const destPath = this.resolveModelFileDest(spec);
           const tmpFile = join(paths.tmpDir, spec.fileName);
           emit(
@@ -614,6 +681,7 @@ export class SpeechInstaller {
             },
           });
           emit({ state: "verifying", currentItem: `校验通过：${spec.label}`, sourceLabel: usedSource }, true);
+          await rm(destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
           await rename(tmpFile, destPath);
         }
 
@@ -626,28 +694,29 @@ export class SpeechInstaller {
           installedAt: new Date().toISOString(),
         };
         await writeFile(paths.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
-        await rm(paths.tmpDir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
+        await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
 
         emit({ state: "ready", currentItem: "本地离线语音引擎已就绪", sourceLabel: activeLabel }, true);
         this.progress = null;
-        this.lastError = null;
+        this.lastErrorByTier.delete(targetTier);
         result = { ok: true };
       } catch (err) {
         await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
         const isAbort = controller.signal.aborted || (err instanceof Error && err.name === "AbortError");
         if (isAbort) {
           this.progress = null;
-          this.lastError = null;
+          this.lastErrorByTier.delete(targetTier);
           result = { ok: false, canceled: true };
         } else {
           const msg = err instanceof Error ? err.message : String(err);
-          this.lastError = msg;
+          this.lastErrorByTier.set(targetTier, msg);
           emit({ state: "error", currentItem: "下载未完成", error: msg }, true);
           this.progress = null;
           result = { ok: false, error: msg };
         }
       } finally {
         this.activeController = null;
+        this.activeInstallTier = null;
         this.activePromise = null;
       }
     })();
@@ -669,7 +738,7 @@ export class SpeechInstaller {
     const freedBytes = await getDirectorySizeBytes(paths.rootDir);
     await moveToSystemTrash(paths.rootDir);
     this.progress = null;
-    this.lastError = null;
+    this.lastErrorByTier.clear();
     return { ok: true, freedBytes };
   }
 }

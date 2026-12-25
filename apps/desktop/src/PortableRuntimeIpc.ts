@@ -1,14 +1,30 @@
+import { session } from "electron";
 import { z } from "zod";
 import type { PortableRuntimeProgress, PortableRuntimeSource } from "@veloom/shared/Types.js";
 import { electronFetch, type MainRuntime } from "./MainRuntime.js";
+import { systemCliProxy } from "./MarketplaceActions.js";
 import { PortableRuntimeService } from "./PortableRuntimeService.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];
+
+async function resolveSystemProxyEnvForUrl(targetUrl: string): Promise<Record<string, string>> {
+  const alreadySet = PROXY_ENV_KEYS.some((key) => Boolean(process.env[key]?.trim()));
+  if (alreadySet) return {};
+  const pac = await session.defaultSession.resolveProxy(targetUrl).catch(() => "");
+  const proxyUrl = systemCliProxy(pac);
+  if (!proxyUrl) return {};
+  const env: Record<string, string> = {};
+  for (const key of PROXY_ENV_KEYS) env[key] = proxyUrl;
+  return env;
+}
 
 export function createPortableRuntimeService(rt: MainRuntime): PortableRuntimeService {
   return new PortableRuntimeService({
     dataDir: rt.dataDir,
     fetchImpl: electronFetch,
+    resolveProxyEnv: resolveSystemProxyEnvForUrl,
     emitInstallProgress: (progress: PortableRuntimeProgress) => {
       sendTypedRendererEvent(rt.mainWindow, "veloom:runtime:installProgress", progress);
     },

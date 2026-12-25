@@ -10,15 +10,28 @@ const prefix = "veloom-app://sandbox/";
 const APP_MAX_BYTES = 256 * 1024;
 const RAW_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_PENDING_ENTRIES = 64;
+const MAX_PENDING_BYTES = 64 * 1024 * 1024;
 
 interface PendingSandboxEntry {
   html: string;
+  bytes: number;
   senderId: number;
   mode: "app" | "raw";
   inlineStage: boolean;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 const pending = new Map<string, PendingSandboxEntry>();
+let pendingTotalBytes = 0;
+
+function deletePending(url: string): PendingSandboxEntry | undefined {
+  const entry = pending.get(url);
+  if (!entry) return undefined;
+  clearTimeout(entry.timer);
+  pending.delete(url);
+  pendingTotalBytes = Math.max(0, pendingTotalBytes - entry.bytes);
+  return entry;
+}
 
 export { buildSandboxHtmlDocument };
 
@@ -26,21 +39,31 @@ export function prepareSurfaceApp(senderId: number, html: string, options?: Surf
   const mode: "app" | "raw" = options?.mode === "raw" ? "raw" : "app";
   const inlineStage = Boolean(options?.inlineStage);
   const maxBytes = mode === "raw" ? RAW_MAX_BYTES : APP_MAX_BYTES;
-  if (Buffer.byteLength(html, "utf8") > maxBytes || pending.size >= MAX_PENDING_ENTRIES) {
-    throw Error("离线应用过大或待加载的页面过多");
+  const bytes = Buffer.byteLength(html, "utf8");
+  if (bytes > maxBytes) {
+    throw Error("离线应用体积超过安全上限");
+  }
+  while (pending.size >= MAX_PENDING_ENTRIES || pendingTotalBytes + bytes > MAX_PENDING_BYTES) {
+    const oldestKey = pending.keys().next().value;
+    if (!oldestKey) break;
+    deletePending(oldestKey);
   }
   installRequestGuard();
   const url = prefix + randomUUID();
-  pending.set(url, { html, senderId, mode, inlineStage });
-  setTimeout(() => pending.delete(url), 15000).unref();
+  const timer = setTimeout(() => {
+    deletePending(url);
+  }, 15_000);
+  timer.unref();
+  pending.set(url, { html, bytes, senderId, mode, inlineStage, timer });
+  pendingTotalBytes += bytes;
   return url;
 }
 
 export function installSurfaceSandbox() {
   protocol.handle("veloom-app", (request) => {
-    const entry = pending.get(request.url);
-    if (!entry || request.method !== "GET") return new Response(null, { status: 404 });
-    pending.delete(request.url);
+    if (request.method !== "GET") return new Response(null, { status: 404 });
+    const entry = deletePending(request.url);
+    if (!entry) return new Response(null, { status: 404 });
     return new Response(buildSandboxHtmlDocument(entry), {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
@@ -81,11 +104,21 @@ function installRequestGuard() {
 
 export function guardSurfaceNavigation(contents: WebContents) {
   contents.on("will-frame-navigate", (event) => {
-    if (
-      event.frame?.url.startsWith(prefix) ||
-      event.initiator?.url.startsWith(prefix) ||
-      (event.isMainFrame && event.url.startsWith("veloom-app:"))
-    )
+    if (event.isMainFrame && event.url.startsWith("veloom-app:")) {
       event.preventDefault();
+      return;
+    }
+    const initiatorIsSandbox = Boolean(event.initiator?.url.startsWith(prefix));
+    if (initiatorIsSandbox) {
+      event.preventDefault();
+      return;
+    }
+    if (event.frame?.url.startsWith(prefix)) {
+      // Allow host-initiated iframe.src live updates only when targeting a fresh pending token owned by this host.
+      const nextPending = event.url.startsWith(prefix) ? pending.get(event.url) : undefined;
+      if (!nextPending || nextPending.senderId !== contents.id) {
+        event.preventDefault();
+      }
+    }
   });
 }
