@@ -1,6 +1,7 @@
 import type { SessionTrajectorySummary, TurnOutlineEntry } from "@veloom/shared";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUpRight,
   Clock,
   Coins,
@@ -84,9 +85,17 @@ export interface TrajectoryViewProps {
   error: string | null;
   onRefresh: () => void;
   onSelectTurn: (turn: TurnOutlineEntry) => void;
+  onBackToChat?: () => void;
 }
 
-export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTurn }: TrajectoryViewProps) {
+export function TrajectoryView({
+  summary,
+  loading,
+  error,
+  onRefresh,
+  onSelectTurn,
+  onBackToChat,
+}: TrajectoryViewProps) {
   const { t } = useT();
   const stats = summary?.stats ?? null;
   const turns = summary?.turns ?? [];
@@ -106,10 +115,18 @@ export function TrajectoryView({ summary, loading, error, onRefresh, onSelectTur
             </span>
             <h2 className={styles.topTitle}>{t("apt.trajectory.title")}</h2>
           </div>
-          <Button variant="ghost" size="sm" loading={loading} onClick={onRefresh}>
-            <RefreshCw size={13} aria-hidden="true" />
-            <span>{t("apt.trajectory.refreshBtn")}</span>
-          </Button>
+          <div className={styles.topActions}>
+            {onBackToChat ? (
+              <Button variant="ghost" size="sm" onClick={onBackToChat}>
+                <ArrowLeft size={13} aria-hidden="true" />
+                <span>{t("apt.trajectory.backToChat")}</span>
+              </Button>
+            ) : null}
+            <Button variant="ghost" size="sm" loading={loading} onClick={onRefresh}>
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>{t("apt.trajectory.refreshBtn")}</span>
+            </Button>
+          </div>
         </header>
 
         {error ? (

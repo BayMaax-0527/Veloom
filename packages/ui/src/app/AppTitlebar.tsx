@@ -4,6 +4,8 @@ import {
   ChevronRight,
   FileDown,
   FileText,
+  GitCommitHorizontal,
+  MessageSquare,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -15,7 +17,6 @@ import { FileMenuButton } from "../components/FileActionMenu.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import { SessionActivityToggle } from "../components/SessionActivityPanel.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
-import { ChatCanvasViewToggle } from "../components/TrajectoryView.js";
 import { buildTitlebarBreadcrumbs } from "./AppTitlebarBreadcrumbs.js";
 import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
 import { useAgentPowerToolsHeaderState } from "./UseAgentPowerTools.js";
@@ -82,10 +83,8 @@ export function AppTitlebar(props: AppTitlebarProps) {
 
   const { locale, t } = useT();
   const powerTools = useAgentPowerToolsHeaderState();
-  const showChatViewToggle =
-    navTab === "chat" &&
-    Boolean(activeSessionId) &&
-    (messageCount > 0 || powerTools.chatViewMode === "trajectory");
+  const showMoreChatMenu =
+    Boolean(activeSessionId) && (messageCount > 0 || powerTools.chatViewMode === "trajectory");
   const totalActivityCount =
     powerTools.totalJobsCount + powerTools.totalSidechatsCount + powerTools.totalSubagentsCount;
   const showActivityToggle =
@@ -278,9 +277,6 @@ export function AppTitlebar(props: AppTitlebarProps) {
       </div>
 
       <div className="vl-window-actions">
-        {showChatViewToggle && (
-          <ChatCanvasViewToggle mode={powerTools.chatViewMode} onChange={powerTools.setChatViewMode} />
-        )}
         {showActivityToggle && (
           <SessionActivityToggle
             runningJobs={powerTools.runningJobsCount}
@@ -290,7 +286,7 @@ export function AppTitlebar(props: AppTitlebarProps) {
             onToggle={powerTools.toggleActivityPanel}
           />
         )}
-        {navTab === "chat" && (quickChatReturnTab || (activeSessionId && messageCount > 0)) && (
+        {navTab === "chat" && (quickChatReturnTab || showMoreChatMenu) && (
           <div className="vl-chat-ctx-group">
             {quickChatReturnTab && onCollapseToQuickChat && (
               <button
@@ -306,23 +302,38 @@ export function AppTitlebar(props: AppTitlebarProps) {
                 <Minimize2 size={15} strokeWidth={1.75} />
               </button>
             )}
-            {activeSessionId && messageCount > 0 && (
+            {showMoreChatMenu && (
               <FileMenuButton
                 label={t("titlebar.moreChatActions")}
                 className="vl-icon-button"
                 items={[
-                  {
-                    label: activeProject ? t("titlebar.exportMdSpace") : t("titlebar.exportMd"),
-                    icon: <FileDown size={14} />,
-                    run: onExportConversation,
-                  },
-                  ...(onExportConversationDocx
+                  powerTools.chatViewMode === "trajectory"
+                    ? {
+                        label: t("apt.trajectory.backToChat"),
+                        icon: <MessageSquare size={14} />,
+                        run: () => powerTools.setChatViewMode("chat"),
+                      }
+                    : {
+                        label: t("apt.trajectory.viewMenu"),
+                        icon: <GitCommitHorizontal size={14} />,
+                        run: () => powerTools.setChatViewMode("trajectory"),
+                      },
+                  ...(messageCount > 0
                     ? [
                         {
-                          label: t("titlebar.exportDocx"),
-                          icon: <FileText size={14} />,
-                          run: onExportConversationDocx,
+                          label: activeProject ? t("titlebar.exportMdSpace") : t("titlebar.exportMd"),
+                          icon: <FileDown size={14} />,
+                          run: onExportConversation,
                         },
+                        ...(onExportConversationDocx
+                          ? [
+                              {
+                                label: t("titlebar.exportDocx"),
+                                icon: <FileText size={14} />,
+                                run: onExportConversationDocx,
+                              },
+                            ]
+                          : []),
                       ]
                     : []),
                 ]}

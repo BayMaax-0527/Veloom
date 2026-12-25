@@ -64,6 +64,8 @@ export const ZH_AGENT_POWER_TOOLS = {
   "apt.sidechat.sendFailedToast": "旁白发送失败",
 
   "apt.trajectory.viewAria": "会话执行轨迹与统计",
+  "apt.trajectory.viewMenu": "查看轨迹",
+  "apt.trajectory.backToChat": "返回对话",
   "apt.trajectory.title": "执行轨迹",
   "apt.trajectory.refreshBtn": "刷新",
   "apt.trajectory.loading": "正在汇总会话轨迹与统计…",

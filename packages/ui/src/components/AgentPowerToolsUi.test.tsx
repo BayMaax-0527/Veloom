@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import type React from "react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppTitlebar } from "../app/AppTitlebar.js";
 import { useAgentPowerTools } from "../app/UseAgentPowerTools.js";
 import { useAppKeyboardShortcuts } from "../app/UseAppKeyboardShortcuts.js";
 import { createMockVeloomClient, VeloomClientProvider } from "../services/VeloomClient.js";
@@ -29,6 +30,38 @@ afterEach(() => {
   cleanup();
   setActiveLocale("zh-CN");
 });
+
+function TitlebarTrajectoryHarness() {
+  const powerTools = useAgentPowerTools("sess-menu");
+  return (
+    <div data-testid="mode-indicator" data-mode={powerTools.chatViewMode}>
+      <AppTitlebar
+        navTab="chat"
+        sidebarCollapsed={false}
+        rightbarFullscreen={false}
+        showRightPane={false}
+        canGoBack={false}
+        canGoForward={false}
+        activeProject={null}
+        activeSession={null}
+        activeSessionId="sess-menu"
+        messageCount={2}
+        spaceCategory="all"
+        spaceLocation={{ path: "", directory: true }}
+        pluginsNavView={{ kind: "marketplace" }}
+        installedPluginEntries={[]}
+        marketplaceCatalog={null}
+        onToggleSidebar={() => {}}
+        onTravel={() => {}}
+        onBrowseSpaceBreadcrumb={() => {}}
+        onOpenPluginHome={() => {}}
+        onExportConversation={() => {}}
+        onOpenPalette={() => {}}
+        onExpandRightPane={() => {}}
+      />
+    </div>
+  );
+}
 
 const SAMPLE_JOB_RUNNING: BackgroundJobSummary = {
   id: "job-1",
@@ -392,6 +425,7 @@ describe("Phase 3B DSH Workbench UI", () => {
   it("renders TrajectoryView runtime stats, multi-currency cost pills, and turn click-to-jump", () => {
     const onSelectTurn = vi.fn<(turn: TurnOutlineEntry) => void>();
     const onRefresh = vi.fn();
+    const onBackToChat = vi.fn();
     const onViewChange = vi.fn();
 
     const summaryWithSessionRef: SessionTrajectorySummary = {
@@ -413,6 +447,7 @@ describe("Phase 3B DSH Workbench UI", () => {
           loading={false}
           error={null}
           onRefresh={onRefresh}
+          onBackToChat={onBackToChat}
           onSelectTurn={onSelectTurn}
         />
       </>
@@ -425,6 +460,10 @@ describe("Phase 3B DSH Workbench UI", () => {
     // Header segmented switch
     fireEvent.click(screen.getByRole("tab", { name: "对话" }));
     expect(onViewChange).toHaveBeenCalledWith("chat");
+
+    // TrajectoryView inline back button returns to chat
+    fireEvent.click(screen.getByRole("button", { name: "返回对话" }));
+    expect(onBackToChat).toHaveBeenCalledTimes(1);
 
     // Stats summary cards & multi-currency cost pills
     expect(screen.getByText("2")).toBeTruthy();
@@ -442,6 +481,31 @@ describe("Phase 3B DSH Workbench UI", () => {
     // Refresh button triggers callback
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Chat|Trajectory toggle from AppTitlebar and places 查看轨迹 inside More Actions menu", async () => {
+    const client = createMockVeloomClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <VeloomClientProvider client={client}>{children}</VeloomClientProvider>
+    );
+
+    render(<TitlebarTrajectoryHarness />, { wrapper });
+
+    // No topbar 对话/轨迹 segmented toggle buttons
+    expect(screen.queryByRole("tab", { name: "对话" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "轨迹" })).toBeNull();
+
+    // More Actions menu exposes "查看轨迹" and switches into trajectory mode
+    fireEvent.click(screen.getByRole("button", { name: "更多对话操作" }));
+    const viewItem = await screen.findByRole("menuitem", { name: "查看轨迹" });
+    fireEvent.click(viewItem);
+    expect(screen.getByTestId("mode-indicator").dataset.mode).toBe("trajectory");
+
+    // Re-opening More Actions while in trajectory mode offers "返回对话"
+    fireEvent.click(screen.getByRole("button", { name: "更多对话操作" }));
+    const backItem = await screen.findByRole("menuitem", { name: "返回对话" });
+    fireEvent.click(backItem);
+    expect(screen.getByTestId("mode-indicator").dataset.mode).toBe("chat");
   });
 
   it("wires Sidechat entry points: SelectionActionPopover button, /side slash suggestion, and Cmd/Ctrl+Alt+S", () => {

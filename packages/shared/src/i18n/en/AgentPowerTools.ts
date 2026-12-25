@@ -66,6 +66,8 @@ export const EN_AGENT_POWER_TOOLS = {
   "apt.sidechat.sendFailedToast": "Failed to send sidechat message",
 
   "apt.trajectory.viewAria": "Session execution trajectory and runtime stats",
+  "apt.trajectory.viewMenu": "View Trajectory",
+  "apt.trajectory.backToChat": "Back to Chat",
   "apt.trajectory.title": "Trajectory",
   "apt.trajectory.refreshBtn": "Refresh",
   "apt.trajectory.loading": "Loading session trajectory and stats…",

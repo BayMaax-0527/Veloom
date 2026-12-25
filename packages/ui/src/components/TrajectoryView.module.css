@@ -89,6 +89,12 @@
     gap: var(--vl-space-2);
   }
 
+  .topActions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+  }
+
   .topIcon {
     color: var(--vl-accent);
     display: inline-flex;

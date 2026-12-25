@@ -697,6 +697,7 @@ export function AppChatMainStage({ app }: { app: AppState }) {
           loading={agentPowerTools.trajectoryLoading}
           error={agentPowerTools.trajectoryError}
           onRefresh={() => void agentPowerTools.refreshTrajectory()}
+          onBackToChat={() => agentPowerTools.setChatViewMode("chat")}
           onSelectTurn={(turn) => {
             agentPowerTools.setChatViewMode("chat");
             scroll.stickToBottomRef.current = false;
