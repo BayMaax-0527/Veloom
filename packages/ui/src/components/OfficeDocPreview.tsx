@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Edit3,
   FileCheck2,
   Layers,
   Presentation,
@@ -21,6 +22,7 @@ import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.
 import { CanvasZoomBar } from "./CanvasZoomBar.js";
 import zoomStyles from "./CanvasZoomBar.module.css";
 import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
+import { PptLightweightEditor } from "./PptLightweightEditor.js";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { WordDocPreview } from "./WordDocPreview.js";
@@ -96,8 +98,16 @@ export function OfficeDocPreview({
     data.kind === "pdf" || canUsePdfLayout ? "pdf" : defaultNonPdfMode
   );
 
-  // Passive search-jump target for Word
+  // Passive search-jump target for Word & lightweight edit state
   const [locatedWordBlockId, setLocatedWordBlockId] = useState<string | null>(null);
+  const [wordEditPending, setWordEditPending] = useState(false);
+  const [pptEditMode, setPptEditMode] = useState(false);
+  const canEditDocx = Boolean(
+    data.kind === "word" && filePath && projectRoot && filePath.toLowerCase().endsWith(".docx")
+  );
+  const canEditPptx = Boolean(
+    data.kind === "ppt" && filePath && projectRoot && filePath.toLowerCase().endsWith(".pptx")
+  );
 
   // PPT anchor & canvas zoom state
   const [slideIdx, setSlideIdx] = useState(0);
@@ -109,6 +119,7 @@ export function OfficeDocPreview({
 
   const selectedElement = useRef<HTMLDivElement>(null);
   const pptStageRef = useRef<HTMLDivElement>(null);
+  const prevPathRef = useRef<string | null>(null);
   const notifyAnchor = useEffectEvent(onAnchorChange);
 
   useEffect(() => {
@@ -124,6 +135,8 @@ export function OfficeDocPreview({
   }, [data.kind, viewMode]);
 
   useEffect(() => {
+    const isSameFile = prevPathRef.current === relativePath;
+    prevPathRef.current = relativePath;
     const word =
       location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
     const slide =
@@ -141,7 +154,16 @@ export function OfficeDocPreview({
               : "structured"
     );
     setLocatedWordBlockId(word?.id ?? null);
-    setSlideIdx(slide ? (data.pptSlides ?? []).indexOf(slide) : 0);
+    setWordEditPending(false);
+    setPptEditMode(false);
+    const totalSlides = data.pptSlides?.length ?? 0;
+    setSlideIdx((prev) =>
+      slide
+        ? (data.pptSlides ?? []).indexOf(slide)
+        : isSameFile && totalSlides > 0
+          ? Math.min(prev, totalSlides - 1)
+          : 0
+    );
     setSelectedSlideBlock(block ?? null);
     setAnchorWholeSlide(Boolean(slide && !block));
     if (slide)
@@ -201,6 +223,26 @@ export function OfficeDocPreview({
             ),
           }
         : undefined;
+    const officeEditFromPdfBtn =
+      canEditDocx || canEditPptx ? (
+        <button
+          type="button"
+          className="vl-capsule-pill vl-capsule-primary"
+          title={t("sf.officeEdit.editTitle")}
+          onClick={() => {
+            if (canEditDocx) {
+              setWordEditPending(true);
+              setViewMode("structured");
+            } else if (canEditPptx) {
+              setPptEditMode(true);
+              setViewMode("structured");
+            }
+          }}
+        >
+          <Edit3 size={14} />
+          <span>{t("sf.officeEdit.edit")}</span>
+        </button>
+      ) : undefined;
     return (
       <PdfPreview
         relativePath={relativePath}
@@ -208,6 +250,7 @@ export function OfficeDocPreview({
         filePath={filePath}
         projectRoot={projectRoot}
         canEdit={data.kind === "pdf" && Boolean(filePath && projectRoot)}
+        primaryAction={officeEditFromPdfBtn}
         onReloadFromDisk={onReloadFromDisk}
         pdfBase64={data.pdfBase64}
         docKindLabel={docKindLabel}
@@ -245,13 +288,17 @@ export function OfficeDocPreview({
     );
   }
 
-  // Word (.docx / .doc) Reading Sheet with Pure Text Selection ("划词")
+  // Word (.docx / .doc) Reading Sheet with Pure Text Selection ("划词") + Lightweight Edit Mode
   if (data.kind === "word") {
     return (
       <WordDocPreview
         relativePath={relativePath}
         displayName={displayName}
         filePath={filePath}
+        projectRoot={projectRoot}
+        onReloadFromDisk={onReloadFromDisk}
+        initialEditMode={wordEditPending}
+        onConsumeInitialEditMode={() => setWordEditPending(false)}
         blocks={data.wordBlocks ?? []}
         warnings={data.warnings}
         hasPdfLayer={hasPdfLayer}
@@ -268,8 +315,33 @@ export function OfficeDocPreview({
     );
   }
 
-  // PowerPoint (.pptx) Slide Stage + Block Anchor + Notes
+  // PowerPoint (.pptx) Slide Stage + Block Anchor + Notes + Lightweight Edit Mode
   const slides = data.pptSlides ?? [];
+  if (pptEditMode && canEditPptx && filePath && projectRoot) {
+    return (
+      <PptLightweightEditor
+        relativePath={relativePath}
+        displayName={displayName}
+        filePath={filePath}
+        projectRoot={projectRoot}
+        slides={slides}
+        initialSlideIndex={slideIdx}
+        compact={compact}
+        onBack={onBack}
+        backLabel={resolvedBackLabel}
+        fileActions={fileActions}
+        onExitEditMode={(finalIdx) => {
+          setSlideIdx(finalIdx);
+          setPptEditMode(false);
+        }}
+        onSaved={async (finalIdx) => {
+          setSlideIdx(finalIdx);
+          setPptEditMode(false);
+          await onReloadFromDisk?.();
+        }}
+      />
+    );
+  }
   const currentSlide = slides[slideIdx] ?? slides[0];
 
   function goSlide(next: number) {
@@ -510,6 +582,24 @@ export function OfficeDocPreview({
             return (
               <ResponsiveToolbarActions
                 items={pptItems}
+                primary={
+                  canEditPptx ? (
+                    <button
+                      type="button"
+                      className="vl-capsule-pill vl-capsule-primary"
+                      title={t("sf.officeEdit.editTitle")}
+                      onClick={() => {
+                        setSelectedSlideBlock(null);
+                        setAnchorWholeSlide(false);
+                        onAnchorChange(null);
+                        setPptEditMode(true);
+                      }}
+                    >
+                      <Edit3 size={14} />
+                      <span>{t("sf.officeEdit.edit")}</span>
+                    </button>
+                  ) : undefined
+                }
                 menuLabel={t("sf.office.moreSlideActions")}
                 extraMenuChildren={fileActions}
               />

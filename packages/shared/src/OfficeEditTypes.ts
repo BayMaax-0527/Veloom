@@ -1,0 +1,165 @@
+export type XlsxCellScalar = string | number | boolean | null;
+
+export type XlsxEditOp =
+  | {
+      op: "set_cell";
+      sheet?: string;
+      cell: string;
+      value?: XlsxCellScalar;
+      formula?: string;
+    }
+  | {
+      op: "append_rows";
+      sheet?: string;
+      rows: XlsxCellScalar[][];
+    }
+  | {
+      op: "insert_rows";
+      sheet?: string;
+      beforeRow?: number;
+      startRow?: number;
+      rows?: XlsxCellScalar[][];
+      count?: number;
+    }
+  | {
+      op: "add_sheet";
+      sheet?: string;
+      name?: string;
+      headers?: string[];
+      rows?: XlsxCellScalar[][];
+    }
+  | {
+      op: "rename_sheet";
+      sheet?: string;
+      from?: string;
+      newName?: string;
+      to?: string;
+    }
+  | {
+      op: "delete_rows";
+      sheet?: string;
+      startRow: number;
+      count?: number;
+    };
+
+export type DocxEditOp =
+  | {
+      op: "replace_text";
+      find: string;
+      replace: string;
+      replaceAll?: boolean;
+      includeHeadersFooters?: boolean;
+    }
+  | {
+      op: "append_paragraph";
+      text: string;
+      headingLevel?: 1 | 2 | 3;
+      heading?: 1 | 2 | 3 | "h1" | "h2" | "h3" | "H1" | "H2" | "H3" | "Heading1" | "Heading2" | "Heading3";
+    }
+  | {
+      op: "replace_block_text";
+      matchText: string;
+      newText: string;
+      occurrence?: number;
+      headingLevel?: 0 | 1 | 2 | 3;
+    }
+  | {
+      op: "insert_paragraph_after";
+      afterMatchText?: string;
+      occurrence?: number;
+      text: string;
+      headingLevel?: 1 | 2 | 3;
+    }
+  | {
+      op: "delete_paragraph";
+      matchText: string;
+      occurrence?: number;
+    }
+  | {
+      op: "update_table_cell";
+      tableIndex: number;
+      rowIndex: number;
+      colIndex: number;
+      text: string;
+    };
+
+export type PptxEditOp =
+  | {
+      op: "replace_text";
+      slideNumber?: number;
+      slideNumbers?: number[];
+      find: string;
+      replace: string;
+      replaceAll?: boolean;
+      includeNotes?: boolean;
+    }
+  | {
+      op: "update_slide";
+      slideNumber: number;
+      title?: string;
+      bullets?: string[];
+      notes?: string;
+    }
+  | {
+      op: "add_slide";
+      afterSlide?: number;
+      afterSlideNumber?: number;
+      title: string;
+      subtitle?: string;
+      bullets?: string[];
+      notes?: string;
+    }
+  | {
+      op: "delete_slide";
+      slideNumber: number;
+    }
+  | {
+      op: "update_shape_text";
+      slideNumber: number;
+      matchText: string;
+      newText: string;
+      occurrence?: number;
+    }
+  | {
+      op: "update_notes";
+      slideNumber: number;
+      notes: string;
+    }
+  | {
+      op: "move_slide";
+      fromSlide: number;
+      toSlide: number;
+    }
+  | {
+      op: "duplicate_slide";
+      slideNumber: number;
+    };
+
+export type OfficeWorkbenchEditInput =
+  | {
+      kind: "xlsx";
+      filePath: string;
+      projectRoot: string;
+      ops: XlsxEditOp[];
+    }
+  | {
+      kind: "docx";
+      filePath: string;
+      projectRoot: string;
+      ops: DocxEditOp[];
+    }
+  | {
+      kind: "pptx";
+      filePath: string;
+      projectRoot: string;
+      ops: PptxEditOp[];
+    };
+
+export interface OfficeWorkbenchEditResult {
+  ok: boolean;
+  path?: string;
+  appliedOps?: number;
+  summary?: string;
+  warnings?: string[];
+  error?: string;
+}

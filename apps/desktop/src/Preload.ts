@@ -131,6 +131,7 @@ const api: VeloomApi = {
     inspectPdf: (filePath: string, projectRoot: string) =>
       invokeContract("veloom:files:inspectPdf", filePath, projectRoot),
     editPdf: (input) => invokeContract("veloom:files:editPdf", input),
+    editOffice: (input) => invokeContract("veloom:files:editOffice", input),
     generateOffice: (params) => ipcRenderer.invoke("veloom:files:generateOffice", params),
     watchFile: (filePath: string, projectRoot: string) =>
       ipcRenderer.invoke("veloom:files:watchFile", filePath, projectRoot),

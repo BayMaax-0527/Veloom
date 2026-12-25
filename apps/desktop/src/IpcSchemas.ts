@@ -3,6 +3,7 @@ import { surfaceRequest, surfacePromotion } from "@veloom/shared/surface/Surface
 import { liteCommand, popupForegroundOptions } from "@veloom/context-loom/lite/LoomConversation";
 import { LOOMI_ICON_STYLES, LOOMI_MOUTH_STYLES, LOOMI_PALETTE_IDS, LOOMI_SPECIES_IDS } from "@veloom/shared";
 import { validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
+import { editOfficeArgsSchema } from "./OfficeEditSchema.js";
 import { z } from "zod";
 import {
   loomBriefExportPreviewRequestSchema,
@@ -733,6 +734,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:files:searchContent": z.tuple([nonEmptyStr, z.string(), contentSearchOptsSchema]),
   "veloom:files:generateOffice": z.tuple([generateOfficeSchema]),
   "veloom:files:inspectPdf": z.tuple([nonEmptyStr, nonEmptyStr]),
+  "veloom:files:editOffice": editOfficeArgsSchema,
   "veloom:files:editPdf": z.tuple([
     z.strictObject({
       action: z.enum([

@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
+import type { PptxEditOp } from "./OfficeEditTypes.js";
 import {
   appendXmlRelationship,
   decodeXmlEntities,
@@ -16,36 +17,7 @@ import {
   type ZipByteTracker,
 } from "./SafeOfficeZip.js";
 
-export type PptxEditOp =
-  | {
-      op: "replace_text";
-      slideNumber?: number;
-      slideNumbers?: number[];
-      find: string;
-      replace: string;
-      replaceAll?: boolean;
-      includeNotes?: boolean;
-    }
-  | {
-      op: "update_slide";
-      slideNumber: number;
-      title?: string;
-      bullets?: string[];
-      notes?: string;
-    }
-  | {
-      op: "add_slide";
-      afterSlide?: number;
-      afterSlideNumber?: number;
-      title: string;
-      subtitle?: string;
-      bullets?: string[];
-      notes?: string;
-    }
-  | {
-      op: "delete_slide";
-      slideNumber: number;
-    };
+export type { PptxEditOp };
 
 export interface PptxInPlaceEditResult {
   written?: OfficeWrite;
@@ -666,6 +638,192 @@ export async function editPptxBuffer(
         .join("");
       presXml = replaceSldIdLst(presXml, rebuiltLst);
       changedSlides.add(slideNo);
+      appliedOps += 1;
+      continue;
+    }
+
+    if (rawOp.op === "update_shape_text") {
+      const slideNo = Math.floor(Number(rawOp.slideNumber));
+      const target = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
+      if (!target) {
+        throw new Error(
+          "幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页（当前共 " + orderedSlides.length + " 页）"
+        );
+      }
+      const xml = await readZipXml(target.slidePath);
+      if (!xml) throw new Error("无法读取第 " + slideNo + " 页幻灯片 XML");
+      const needle = String(rawOp.matchText ?? "")
+        .replace(/\r\n?/g, "\n")
+        .replace(/\s+/g, " ")
+        .trim();
+      const targetOcc = Math.max(0, Math.floor(Number(rawOp.occurrence ?? 0)));
+      let seen = 0;
+      let matched = false;
+      const nextXml = xml.replace(/<p:sp\b[^>]*>[\s\S]*?<\/p:sp>/g, (spXml) => {
+        if (matched) return spXml;
+        const txMatch = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/.exec(spXml);
+        if (!txMatch) return spXml;
+        const paras = Array.from(txMatch[1]!.matchAll(/<a:p(?:\s[^>]*)?>[\s\S]*?<\/a:p>/g)).map((pm) => {
+          const parts: string[] = [];
+          const tokenRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/>/g;
+          let tm: RegExpExecArray | null;
+          while ((tm = tokenRe.exec(pm[0])) !== null) {
+            parts.push(tm[1] !== undefined ? decodeXmlEntities(tm[1]) : "\n");
+          }
+          return parts.join("");
+        });
+        const shapeNorm = paras.join("\n").replace(/\s+/g, " ").trim();
+        if (!needle || shapeNorm !== needle) return spXml;
+        if (seen !== targetOcc) {
+          seen += 1;
+          return spXml;
+        }
+        matched = true;
+        const bodyPr =
+          /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(txMatch[1]!)?.[0] ?? "<a:bodyPr/>";
+        const lstStyle =
+          /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(txMatch[1]!)?.[0] ?? "<a:lstStyle/>";
+        const pPr = /<a:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:pPr>)/.exec(txMatch[1]!)?.[0] ?? "";
+        const rPr = /<a:rPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:rPr>)/.exec(txMatch[1]!)?.[0] ?? "";
+        const lines = String(rawOp.newText ?? "")
+          .replace(/\r\n?/g, "\n")
+          .split("\n");
+        const rebuiltParas = lines
+          .map((line) => `<a:p>${pPr}<a:r>${rPr}<a:t>${encodeXmlText(line)}</a:t></a:r></a:p>`)
+          .join("");
+        return spXml.replace(
+          /<p:txBody\b[^>]*>[\s\S]*?<\/p:txBody>/,
+          `<p:txBody>${bodyPr}${lstStyle}${rebuiltParas}</p:txBody>`
+        );
+      });
+      if (matched) {
+        writeZipXml(target.slidePath, nextXml);
+        changedSlides.add(slideNo);
+        replacements += 1;
+        appliedOps += 1;
+      } else {
+        warnings.push("未在第 " + slideNo + " 页找到目标文本框：「" + needle.slice(0, 40) + "」");
+      }
+      continue;
+    }
+
+    if (rawOp.op === "update_notes") {
+      const slideNo = Math.floor(Number(rawOp.slideNumber));
+      const target = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
+      if (!target) {
+        throw new Error(
+          "幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页（当前共 " + orderedSlides.length + " 页）"
+        );
+      }
+      await ensureSlideNotes(target.slidePath, String(rawOp.notes ?? ""));
+      changedSlides.add(slideNo);
+      appliedOps += 1;
+      continue;
+    }
+
+    if (rawOp.op === "move_slide") {
+      const fromNo = Math.floor(Number(rawOp.fromSlide));
+      const toNo = Math.floor(Number(rawOp.toSlide));
+      if (
+        !Number.isInteger(fromNo) ||
+        !Number.isInteger(toNo) ||
+        fromNo < 1 ||
+        fromNo > orderedSlides.length ||
+        toNo < 1 ||
+        toNo > orderedSlides.length
+      ) {
+        throw new Error(`幻灯片移动页码超出范围：${fromNo} -> ${toNo}（共 ${orderedSlides.length} 页）`);
+      }
+      if (fromNo !== toNo) {
+        const [moved] = orderedSlides.splice(fromNo - 1, 1);
+        orderedSlides.splice(toNo - 1, 0, moved!);
+        const rebuiltLst = orderedSlides
+          .map((sl) => '<p:sldId id="' + sl.sldId + '" r:id="' + sl.rId + '"/>')
+          .join("");
+        presXml = replaceSldIdLst(presXml, rebuiltLst);
+        changedSlides.add(toNo);
+        appliedOps += 1;
+      }
+      continue;
+    }
+
+    if (rawOp.op === "duplicate_slide") {
+      const slideNo = Math.floor(Number(rawOp.slideNumber));
+      const source = Number.isInteger(slideNo) ? orderedSlides[slideNo - 1] : undefined;
+      if (!source) {
+        throw new Error(
+          "幻灯片页码超出范围：第 " + rawOp.slideNumber + " 页（当前共 " + orderedSlides.length + " 页）"
+        );
+      }
+      const srcXml = await readZipXml(source.slidePath);
+      if (!srcXml) throw new Error("无法读取第 " + slideNo + " 页幻灯片 XML");
+      let maxSlideFileNum = 0;
+      for (const k of Object.keys(zip.files)) {
+        const m = /^ppt\/slides\/slide(\d+)\.xml$/.exec(k);
+        if (m) maxSlideFileNum = Math.max(maxSlideFileNum, Number(m[1]));
+      }
+      const nextFileNum = maxSlideFileNum + 1;
+      const newSlidePath = "ppt/slides/slide" + nextFileNum + ".xml";
+      const usedRIds = new Set(Array.from(presRelsXml.matchAll(/Id="(rId\d+)"/g), (m) => m[1]));
+      let relIdx = orderedSlides.length + 2;
+      while (usedRIds.has("rId" + relIdx)) relIdx += 1;
+      const newRId = "rId" + relIdx;
+      const maxSldId = orderedSlides.reduce((mx, s) => Math.max(mx, s.sldId), 255);
+      const newSldId = maxSldId + 1;
+
+      writeZipXml(newSlidePath, srcXml);
+      const srcRelsPath = "ppt/slides/_rels/" + basename(source.slidePath) + ".rels";
+      const srcRels = await readZipXml(srcRelsPath);
+      let clonedNotesText: string | null = null;
+      if (srcRels) {
+        const noteMatch = /Target="([^"]*notesSlides\/notesSlide\d+\.xml)"/.exec(srcRels);
+        if (noteMatch?.[1]) {
+          const noteXml = await readZipXml(normalizePptRelTarget(noteMatch[1], "ppt/slides"));
+          if (noteXml) {
+            clonedNotesText = Array.from(noteXml.matchAll(/<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>/g))
+              .map((m) => decodeXmlEntities(m[1]!))
+              .join("");
+          }
+        }
+        const cleanedRels = srcRels.replace(
+          /<Relationship\b[^>]*Type="[^"]*\/notesSlide"[^>]*?(?:\/>|>\s*<\/Relationship>)/g,
+          ""
+        );
+        writeZipXml("ppt/slides/_rels/slide" + nextFileNum + ".xml.rels", cleanedRels);
+      } else {
+        const defaultLayoutTarget = await resolveDefaultSlideLayoutRelTarget();
+        writeZipXml(
+          "ppt/slides/_rels/slide" + nextFileNum + ".xml.rels",
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="' +
+            encodeXmlText(defaultLayoutTarget) +
+            '"/></Relationships>'
+        );
+      }
+      if (clonedNotesText && clonedNotesText.trim()) {
+        await ensureSlideNotes(newSlidePath, clonedNotesText);
+      }
+      presRelsXml = appendXmlRelationship(
+        presRelsXml,
+        '<Relationship Id="' +
+          newRId +
+          '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide' +
+          nextFileNum +
+          '.xml"/>'
+      );
+      if (!contentTypesXml.includes("/" + newSlidePath)) {
+        contentTypesXml = contentTypesXml.replace(
+          /<\/Types>/,
+          '<Override PartName="/' +
+            newSlidePath +
+            '" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>'
+        );
+      }
+      orderedSlides.splice(slideNo, 0, { rId: newRId, sldId: newSldId, slidePath: newSlidePath });
+      const rebuiltLst = orderedSlides
+        .map((sl) => '<p:sldId id="' + sl.sldId + '" r:id="' + sl.rId + '"/>')
+        .join("");
+      presXml = replaceSldIdLst(presXml, rebuiltLst);
+      changedSlides.add(slideNo + 1);
       appliedOps += 1;
       continue;
     }

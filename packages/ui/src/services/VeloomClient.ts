@@ -306,6 +306,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           annotations: [],
         }),
         editPdf: async () => ({ ok: true }),
+        editOffice: async () => ({ ok: true, appliedOps: 0 }),
       },
       overrides.files
     ),

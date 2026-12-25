@@ -47,6 +47,7 @@ interface Props {
   pdfBase64: string;
   docKindLabel?: string;
   modeSwitchItem?: ToolbarActionItem;
+  primaryAction?: React.ReactNode;
   location?: Extract<SearchLocation, { kind: "pdf" }>;
   compact?: boolean;
   onBack?: () => void;
@@ -68,6 +69,7 @@ export function PdfPreview({
   pdfBase64,
   docKindLabel = "PDF",
   modeSwitchItem,
+  primaryAction,
   location,
   compact = false,
   onBack,
@@ -633,7 +635,8 @@ export function PdfPreview({
               onAnchorFullPage: () => void handleAnchorFullPage(),
             })}
             primary={
-              isEditable ? (
+              primaryAction ??
+              (isEditable ? (
                 <button
                   type="button"
                   className={`vl-capsule-pill ${workbench.editMode ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
@@ -643,7 +646,7 @@ export function PdfPreview({
                   {workbench.editMode ? <Check size={14} /> : <Edit3 size={14} />}
                   <span>{workbench.editMode ? t("sf.pdf.doneEditBtn") : t("sf.pdf.editBtn")}</span>
                 </button>
-              ) : undefined
+              ) : undefined)
             }
             menuLabel={t("sf.pdf.moreActions")}
             extraMenuChildren={

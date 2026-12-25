@@ -582,6 +582,10 @@ export function SpaceViewEditorStage({
             target={location?.kind === "spreadsheet" ? location : undefined}
             filePath={openFile.path}
             projectRoot={project.path}
+            onReloadFromDisk={async () => {
+              await onReloadFromDisk(true);
+              await onRefreshFiles();
+            }}
             askLabel={t("sf.common.askHere")}
             onBack={onReturnToDirectory}
             fileActions={fileActions}

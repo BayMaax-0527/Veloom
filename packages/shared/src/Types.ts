@@ -4,6 +4,7 @@ export * from "./UsageTypes.js";
 export * from "./PluginMarketplaceTypes.js";
 export * from "./WorkspaceTypes.js";
 export * from "./PdfTypes.js";
+export * from "./OfficeEditTypes.js";
 export * from "./BridgeTypes.js";
 export * from "./LoomTypes.js";
 export type {

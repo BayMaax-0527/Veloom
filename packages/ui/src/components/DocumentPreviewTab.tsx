@@ -706,6 +706,10 @@ function DocumentPreviewFile({
             target={location?.kind === "spreadsheet" ? location : undefined}
             filePath={entry.path}
             projectRoot={projectRoot}
+            onReloadFromDisk={() => {
+              lastSelfSaveAtRef.current = Date.now();
+              return loadContent(false, true);
+            }}
             compact
             fileActions={fileActions}
             extraToolbarItems={

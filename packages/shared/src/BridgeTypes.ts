@@ -47,6 +47,7 @@ import type {
   SkillInfo,
 } from "./PluginMarketplaceTypes.js";
 import type { OfficialCliUsageProbe, UsageRange, UsageStatsSummary } from "./UsageTypes.js";
+import type { OfficeWorkbenchEditInput, OfficeWorkbenchEditResult } from "./OfficeEditTypes.js";
 import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "./PdfTypes.js";
 import type {
   ActiveCanvasState,
@@ -192,6 +193,7 @@ export interface VeloomApi {
     readOfficePreview: (filePath: string, projectRoot: string) => Promise<OfficePreviewData>;
     inspectPdf: (filePath: string, projectRoot: string) => Promise<PdfInspectResult>;
     editPdf: (input: PdfWorkbenchEditInput) => Promise<PdfWorkbenchEditResult>;
+    editOffice: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>;
     generateOffice: (params: {
       projectRoot: string;
       format: "docx" | "xlsx" | "pptx";

@@ -1,13 +1,14 @@
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
+  Check,
+  Edit3,
   FileSpreadsheet,
+  Loader2,
   Search,
   Sparkles,
   X,
@@ -16,7 +17,11 @@ import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../..
 import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
+import editStyles from "./OfficeLightweightEditor.module.css";
+import { colIndexToLetter } from "./SpreadsheetEditHelpers.js";
+import { SpreadsheetEditorBar } from "./SpreadsheetEditorBar.js";
+import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
+import { useSpreadsheetEdit } from "./UseSpreadsheetEdit.js";
 
 interface Props {
   relativePath: string;
@@ -26,6 +31,7 @@ interface Props {
   readWindow?: (target: SpreadsheetSearchLocation) => Promise<SpreadsheetPreviewData>;
   filePath: string;
   projectRoot: string;
+  onReloadFromDisk?: () => Promise<boolean | void> | void;
   compact?: boolean;
   askLabel?: string;
   onBack?: () => void;
@@ -34,17 +40,6 @@ interface Props {
   onAskHere?: () => void;
   onRangeSelected: (anchor: { range: string; previewText: string } | null) => void;
   onAskAiForRange: (promptText: string) => void;
-}
-
-function colIndexToLetter(idx: number): string {
-  let n = idx + 1;
-  let letters = "";
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    letters = String.fromCharCode(65 + rem) + letters;
-    n = Math.floor((n - 1) / 26);
-  }
-  return letters;
 }
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -157,6 +152,9 @@ function SpreadsheetGrid({
   fileName,
   data,
   target,
+  filePath,
+  projectRoot,
+  onReloadFromDisk,
   compact = false,
   askLabel,
   onBack,
@@ -185,9 +183,34 @@ function SpreadsheetGrid({
   const [filterExpanded, setFilterExpanded] = useState(false);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [formulaDraft, setFormulaDraft] = useState("");
+  const inlineInputRef = useRef<HTMLInputElement>(null);
 
+  const handlePrepareEnterEdit = useCallback(() => {
+    setFilterText("");
+    setFilterExpanded(false);
+    setSortCol(null);
+  }, []);
+
+  const handleSelectCell = useCallback((r: number, c: number) => {
+    setSelMode("cells");
+    setStartCell({ r, c });
+    setEndCell({ r, c });
+  }, []);
+
+  const edit = useSpreadsheetEdit({
+    data,
+    filePath,
+    projectRoot,
+    onReloadFromDisk,
+    onPrepareEnterEdit: handlePrepareEnterEdit,
+    onSelectCell: handleSelectCell,
+    onSelectSheetIndex: setSheetIdx,
+  });
+
+  const activeData = edit.activeData;
   const filterInputRef = useRef<HTMLInputElement>(null);
-  const sheet = data.sheets[sheetIdx] ?? data.sheets[0];
+  const sheet = activeData.sheets[sheetIdx] ?? activeData.sheets[0];
   const rowOffset = sheet?.rowOffset ?? 0;
   const columnOffset = sheet?.columnOffset ?? 0;
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
@@ -196,6 +219,21 @@ function SpreadsheetGrid({
   useEffect(() => {
     notifyRange.current = onRangeSelected;
   }, [onRangeSelected]);
+
+  useEffect(() => {
+    if (sheetIdx >= activeData.sheets.length && activeData.sheets.length > 0) {
+      setSheetIdx(activeData.sheets.length - 1);
+    }
+  }, [activeData.sheets.length, sheetIdx]);
+
+  useEffect(() => {
+    if (!edit.editingCell) return;
+    const frame = requestAnimationFrame(() => {
+      inlineInputRef.current?.focus();
+      inlineInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [edit.editingCell]);
 
   useEffect(() => {
     const stopDrag = () => {
@@ -242,8 +280,9 @@ function SpreadsheetGrid({
 
   const displayedRows = useMemo(() => {
     if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
-    const q = filterText.trim().toLowerCase();
     const indexed = sheet.rows.map((cells, origRow) => ({ origRow, cells }));
+    if (edit.editMode) return indexed;
+    const q = filterText.trim().toLowerCase();
     const header = hasHeader ? indexed[0] : null;
     let body = hasHeader ? indexed.slice(1) : indexed;
 
@@ -259,7 +298,7 @@ function SpreadsheetGrid({
       });
     }
     return header ? [header, ...body] : body;
-  }, [sheet, hasHeader, filterText, sortCol, sortDir]);
+  }, [sheet, edit.editMode, hasHeader, filterText, sortCol, sortDir]);
 
   const selection = useMemo(() => {
     if (!sheet || !startCell || displayedRows.length === 0 || colCount === 0) return null;
@@ -321,8 +360,26 @@ function SpreadsheetGrid({
 
   useEffect(() => {
     if (dragMode) return;
-    notifyRange.current(selection ? { range: selection.range, previewText: selection.previewText } : null);
-  }, [selection, dragMode]);
+    notifyRange.current(
+      !edit.editMode && selection ? { range: selection.range, previewText: selection.previewText } : null
+    );
+  }, [selection, dragMode, edit.editMode]);
+
+  const activeCellValue = useMemo(() => {
+    if (!selection) return "";
+    return displayedRows[selection.r1]?.cells[selection.c1] ?? "";
+  }, [displayedRows, selection]);
+
+  const activeCellRefLabel = useMemo(() => {
+    if (!selection) return "";
+    const absRow = (displayedRows[selection.r1]?.origRow ?? selection.r1) + rowOffset + 1;
+    return `${colIndexToLetter(selection.c1 + columnOffset)}${absRow}`;
+  }, [columnOffset, displayedRows, rowOffset, selection]);
+
+  useEffect(() => {
+    if (!edit.editMode) return;
+    setFormulaDraft(edit.editingCell ? edit.cellDraft : activeCellValue);
+  }, [activeCellValue, edit.cellDraft, edit.editMode, edit.editingCell, sheetIdx]);
 
   function beginCellSelection(dispRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
@@ -421,8 +478,8 @@ function SpreadsheetGrid({
   const totalBodyRows = Math.max(0, sheet.totalRows - (hasHeader ? 1 : 0));
 
   const toolbarItems: ToolbarActionItem[] = [
-    ...(extraToolbarItems ?? []),
-    ...(onAskHere
+    ...(edit.editMode ? [] : (extraToolbarItems ?? [])),
+    ...(!edit.editMode && onAskHere
       ? [
           {
             id: "ask-here",
@@ -434,10 +491,76 @@ function SpreadsheetGrid({
           },
         ]
       : []),
+    ...(edit.editMode
+      ? [
+          {
+            id: "xlsx-exit-edit",
+            label: edit.unsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
+            icon: <X size={14} />,
+            display: "pill" as const,
+            priority: 8,
+            onSelect: edit.exitEditMode,
+          },
+        ]
+      : []),
   ];
 
+  const primaryAction = edit.canEditXlsx ? (
+    edit.editMode ? (
+      <button
+        type="button"
+        className="vl-capsule-pill vl-capsule-primary"
+        disabled={
+          edit.saving || (edit.unsavedCount === 0 && !edit.editingCell && formulaDraft === activeCellValue)
+        }
+        title={t("sf.officeEdit.saveTitle")}
+        onClick={() => void edit.saveChanges(sheet, displayedRows, selection, formulaDraft)}
+      >
+        {edit.saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
+        <span>{edit.saving ? t("sf.officeEdit.saving") : t("sf.officeEdit.save")}</span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="vl-capsule-pill vl-capsule-primary"
+        title={t("sf.officeEdit.editTitle")}
+        onClick={edit.enterEditMode}
+      >
+        <Edit3 size={14} />
+        <span>{t("sf.officeEdit.edit")}</span>
+      </button>
+    )
+  ) : undefined;
+
   return (
-    <div className={`sheet-wrap${compact ? " compact" : ""}`}>
+    <div
+      className={`sheet-wrap${compact ? " compact" : ""}`}
+      tabIndex={edit.editMode ? -1 : undefined}
+      onKeyDown={(e) => {
+        if (!edit.editMode) return;
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          void edit.saveChanges(sheet, displayedRows, selection, formulaDraft);
+          return;
+        }
+        if (mod && e.key.toLowerCase() === "z" && !edit.editingCell) {
+          e.preventDefault();
+          if (e.shiftKey) edit.handleRedo();
+          else edit.handleUndo();
+          return;
+        }
+        if (
+          !edit.editingCell &&
+          selection &&
+          (e.key === "Enter" || e.key === "F2") &&
+          document.activeElement?.tagName !== "INPUT"
+        ) {
+          e.preventDefault();
+          edit.startInlineEdit(selection.r1, selection.c1, activeCellValue);
+        }
+      }}
+    >
       <header className="editor-header office-single-header" aria-label={t("cm.sheet.toolbarAria")}>
         <div className="editor-header-start">
           {onBack && (
@@ -467,65 +590,112 @@ function SpreadsheetGrid({
         </div>
 
         <div className="editor-header-actions">
-          {showCollapsedFilter ? (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={t("cm.sheet.filterRows")}
-              aria-label={t("cm.sheet.filterRows")}
-              onClick={() => {
-                setFilterExpanded(true);
-                window.requestAnimationFrame(() => filterInputRef.current?.focus());
-              }}
-            >
-              <Search size={14} />
-            </button>
-          ) : (
-            <div className="vl-capsule-search sheet-header-search">
-              <Search size={14} className="vl-capsule-search-icon" aria-hidden="true" />
-              <input
-                ref={filterInputRef}
-                type="search"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder={t("cm.sheet.filterPlaceholder")}
+          {!edit.editMode &&
+            (showCollapsedFilter ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+                title={t("cm.sheet.filterRows")}
                 aria-label={t("cm.sheet.filterRows")}
-                onBlur={() => {
-                  if (!filterText.trim()) setFilterExpanded(false);
+                onClick={() => {
+                  setFilterExpanded(true);
+                  window.requestAnimationFrame(() => filterInputRef.current?.focus());
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setFilterText("");
-                    setFilterExpanded(false);
-                  }
-                }}
-              />
-              {(filterText || (compact && filterExpanded)) && (
-                <button
-                  type="button"
-                  className="vl-capsule-search-clear"
-                  title={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
-                  aria-label={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setFilterText("");
-                    setFilterExpanded(false);
+              >
+                <Search size={14} />
+              </button>
+            ) : (
+              <div className="vl-capsule-search sheet-header-search">
+                <Search size={14} className="vl-capsule-search-icon" aria-hidden="true" />
+                <input
+                  ref={filterInputRef}
+                  type="search"
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                  placeholder={t("cm.sheet.filterPlaceholder")}
+                  aria-label={t("cm.sheet.filterRows")}
+                  onBlur={() => {
+                    if (!filterText.trim()) setFilterExpanded(false);
                   }}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          )}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setFilterText("");
+                      setFilterExpanded(false);
+                    }
+                  }}
+                />
+                {(filterText || (compact && filterExpanded)) && (
+                  <button
+                    type="button"
+                    className="vl-capsule-search-clear"
+                    title={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
+                    aria-label={filterText ? t("cm.menu.clearFilter") : t("cm.sheet.collapseFilter")}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setFilterText("");
+                      setFilterExpanded(false);
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            ))}
 
           <ResponsiveToolbarActions
             items={toolbarItems}
+            primary={primaryAction}
             menuLabel={t("cm.sheet.moreActions")}
             extraMenuChildren={fileActions}
           />
         </div>
       </header>
+
+      {edit.editMode && (
+        <SpreadsheetEditorBar
+          compact={compact}
+          cellRefLabel={activeCellRefLabel}
+          formulaValue={formulaDraft}
+          canCommitCell={Boolean(selection)}
+          canDeleteRow={Boolean(selection && sheet.totalRows > 1)}
+          canUndo={edit.canUndo}
+          canRedo={edit.canRedo}
+          unsavedCount={edit.unsavedCount}
+          savedNotice={edit.savedNotice}
+          saveError={edit.saveError}
+          sheetNames={activeData.sheets.map((s) => s.name)}
+          currentSheetName={sheet.name}
+          saving={edit.saving}
+          onChangeFormula={(val) => {
+            setFormulaDraft(val);
+            if (edit.editingCell) edit.setCellDraft(val);
+          }}
+          onCommitFormula={(advance = "none") => {
+            if (!selection) return;
+            edit.commitCellEdit(
+              sheet,
+              displayedRows,
+              selection.r1,
+              selection.c1,
+              formulaDraft,
+              advance,
+              colCount
+            );
+          }}
+          onRevertFormula={() => {
+            setFormulaDraft(activeCellValue);
+            edit.cancelInlineEdit();
+          }}
+          onUndo={edit.handleUndo}
+          onRedo={edit.handleRedo}
+          onInsertRow={() => edit.insertRow(sheet, displayedRows, selection)}
+          onDeleteRow={() => edit.deleteSelectedRows(sheet, displayedRows, selection)}
+          onAddSheet={edit.addSheet}
+          onRenameSheet={(nextName) => edit.renameSheet(sheet.name, nextName)}
+          onClearError={() => edit.setSaveError("")}
+        />
+      )}
 
       <div className="sheet-scroll" ref={sheetScrollRef}>
         <table className={`sheet-table${dragMode ? " is-dragging" : ""}`} ref={grid}>
@@ -601,6 +771,10 @@ function SpreadsheetGrid({
                   </td>
                   {Array.from({ length: colCount }).map((_, c) => {
                     const cell = cells[c] ?? "";
+                    const isEditingThis =
+                      edit.editMode && edit.editingCell?.r === dispRow && edit.editingCell?.c === c;
+                    const cellRefKey = `${sheet.name}!${colIndexToLetter(c + columnOffset)}${origRow + rowOffset + 1}`;
+                    const isDirty = edit.editMode && edit.dirtySet.has(cellRefKey);
                     const isSelected = Boolean(
                       selection &&
                         dispRow >= selection.r1 &&
@@ -608,18 +782,18 @@ function SpreadsheetGrid({
                         c >= selection.c1 &&
                         c <= selection.c2
                     );
-                    const cellClasses = isSelected
-                      ? [
-                          "sheet-cell",
-                          "selected",
-                          dispRow === selection!.r1 ? "sel-top" : "",
-                          dispRow === selection!.r2 ? "sel-bottom" : "",
-                          c === selection!.c1 ? "sel-left" : "",
-                          c === selection!.c2 ? "sel-right" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")
-                      : "sheet-cell";
+                    const cellClasses = [
+                      "sheet-cell",
+                      isSelected ? "selected" : "",
+                      isSelected && dispRow === selection!.r1 ? "sel-top" : "",
+                      isSelected && dispRow === selection!.r2 ? "sel-bottom" : "",
+                      isSelected && c === selection!.c1 ? "sel-left" : "",
+                      isSelected && c === selection!.c2 ? "sel-right" : "",
+                      isDirty ? editStyles.cellDirty : "",
+                      isEditingThis ? editStyles.cellEditing : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
                     return (
                       <td
                         key={c}
@@ -628,14 +802,84 @@ function SpreadsheetGrid({
                         data-col={c}
                         className={cellClasses}
                         onMouseDown={(e) => {
+                          if (isEditingThis) return;
                           if (e.button !== 0) return;
                           e.preventDefault();
+                          if (edit.editingCell) {
+                            edit.commitCellEdit(
+                              sheet,
+                              displayedRows,
+                              edit.editingCell.r,
+                              edit.editingCell.c,
+                              edit.cellDraft,
+                              "none",
+                              colCount
+                            );
+                          }
                           beginCellSelection(dispRow, c, e.shiftKey);
+                        }}
+                        onDoubleClick={() => {
+                          if (!edit.editMode) return;
+                          edit.startInlineEdit(dispRow, c, cell);
                         }}
                         onMouseEnter={() => extendDragSelection(dispRow, c)}
                         title={cell}
                       >
-                        {cell}
+                        {isEditingThis ? (
+                          <input
+                            ref={inlineInputRef}
+                            type="text"
+                            className={editStyles.inlineCellEditor}
+                            value={edit.cellDraft}
+                            onChange={(e) => {
+                              edit.setCellDraft(e.target.value);
+                              setFormulaDraft(e.target.value);
+                            }}
+                            onBlur={() =>
+                              edit.commitCellEdit(
+                                sheet,
+                                displayedRows,
+                                dispRow,
+                                c,
+                                edit.cellDraft,
+                                "none",
+                                colCount
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                edit.commitCellEdit(
+                                  sheet,
+                                  displayedRows,
+                                  dispRow,
+                                  c,
+                                  edit.cellDraft,
+                                  "down",
+                                  colCount
+                                );
+                              } else if (e.key === "Tab") {
+                                e.preventDefault();
+                                edit.commitCellEdit(
+                                  sheet,
+                                  displayedRows,
+                                  dispRow,
+                                  c,
+                                  edit.cellDraft,
+                                  "right",
+                                  colCount
+                                );
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                edit.cancelInlineEdit();
+                                setFormulaDraft(cell);
+                              }
+                            }}
+                          />
+                        ) : (
+                          cell
+                        )}
                       </td>
                     );
                   })}
@@ -646,151 +890,40 @@ function SpreadsheetGrid({
         </table>
       </div>
 
-      {selection && !dragMode && (
-        <FloatingSelectionBar
-          boundaryRef={sheetScrollRef}
-          repositionKey={`${sheetIdx}:${selection.range}`}
-          getAnchor={() => {
-            const table = grid.current;
-            if (!table) return null;
-            const c1 = table.querySelector<HTMLElement>(
-              `td[data-disp-row="${selection.r1}"][data-col="${selection.c1}"]`
-            );
-            const c2 = table.querySelector<HTMLElement>(
-              `td[data-disp-row="${selection.r2}"][data-col="${selection.c2}"]`
-            );
-            const r1 = c1?.getBoundingClientRect();
-            const r2 = c2?.getBoundingClientRect() ?? r1;
-            if (!r1 || !r2) return null;
-            return {
-              top: Math.min(r1.top, r2.top),
-              bottom: Math.max(r1.bottom, r2.bottom),
-              left: Math.min(r1.left, r2.left),
-              right: Math.max(r1.right, r2.right),
-            };
-          }}
-        >
-          <span className="vl-doc-selection-float-label" title={selection.range}>
-            {selection.range}
-          </span>
-          <span className="vl-doc-selection-float-sep" aria-hidden="true" />
-          <div className="vl-doc-selection-float-actions">
-            <button
-              type="button"
-              className="btn-primary mm-tool-btn"
-              onClick={() => {
-                onAskAiForRange(
-                  t("cm.sheet.askRangePrompt", {
-                    path: relativePath,
-                    range: selection.range,
-                    preview: selection.previewText.slice(0, 2000),
-                  })
-                );
-              }}
-            >
-              <Sparkles size={12} />
-              <span>{resolvedAskLabel}</span>
-            </button>
-            <button
-              type="button"
-              className="icon-btn-sm"
-              onClick={clearSelection}
-              title={t("cm.sheet.clearSelection")}
-              aria-label={t("cm.sheet.clearSelection")}
-            >
-              <X size={13} />
-            </button>
-          </div>
-        </FloatingSelectionBar>
+      {!edit.editMode && selection && !dragMode && (
+        <SpreadsheetFloatingSelection
+          sheetScrollRef={sheetScrollRef}
+          gridRef={grid}
+          sheetIdx={sheetIdx}
+          relativePath={relativePath}
+          resolvedAskLabel={resolvedAskLabel}
+          selection={selection}
+          onAskAiForRange={onAskAiForRange}
+          onClearSelection={clearSelection}
+        />
       )}
 
-      <footer className="sheet-footer">
-        {data.sheets.length > 1 ? (
-          <div className="sheet-tabs" role="tablist" aria-label={t("cm.sheet.tabsAria")}>
-            {data.sheets.map((s, idx) => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={idx === sheetIdx}
-                key={s.name}
-                className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
-                onClick={() => {
-                  setSheetIdx(idx);
-                  clearSelection();
-                  setSortCol(null);
-                  setFilterText("");
-                }}
-              >
-                {s.name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className="vl-viewer-statusbar-left">
-            <FileSpreadsheet size={12} />
-            <span>{sheet.name}</span>
-          </span>
-        )}
-
-        <div className="vl-viewer-statusbar-right">
-          {pagingError && (
-            <span className="sheet-footer-meta" role="alert">
-              {pagingError}
-            </span>
-          )}
-          <span className="sheet-footer-meta">
-            {filterText.trim()
-              ? t("cm.sheet.matchedRows", { matched: matchedBodyRows, total: totalBodyRows })
-              : t("cm.sheet.totalDims", { rows: sheet.totalRows, cols: sheet.totalCols })}
-            {sheet.totalRows > sheet.rows.length
-              ? t("cm.sheet.rowRangeSuffix", {
-                  start: rowOffset + 1,
-                  end: rowOffset + sheet.rows.length,
-                })
-              : ""}
-          </span>
-          {onLoadWindow && sheet.totalRows > sheet.rows.length && (
-            <div className="sheet-pager">
-              <button
-                type="button"
-                className="sheet-tab"
-                disabled={pagingBusy || rowOffset <= 0}
-                title={t("cm.sheet.prevPageTitle")}
-                onClick={() => {
-                  const step = Math.max(1, sheet.rows.length);
-                  const targetStart = Math.max(0, rowOffset - step);
-                  const targetRow =
-                    targetStart === 0
-                      ? 1
-                      : Math.min(sheet.totalRows, Math.max(step + 1, targetStart + Math.ceil(step / 2)));
-                  onLoadWindow(sheet.name, targetRow, columnOffset + 1);
-                }}
-              >
-                <ChevronLeft size={11} />
-                {t("cm.sheet.prevPage")}
-              </button>
-              <button
-                type="button"
-                className="sheet-tab"
-                disabled={pagingBusy || rowOffset + sheet.rows.length >= sheet.totalRows}
-                title={t("cm.sheet.nextPageTitle")}
-                onClick={() => {
-                  const step = Math.max(1, sheet.rows.length);
-                  const targetStart = Math.min(Math.max(0, sheet.totalRows - step), rowOffset + step);
-                  const targetRow = Math.min(
-                    sheet.totalRows,
-                    Math.max(step + 1, targetStart + Math.ceil(step / 2))
-                  );
-                  onLoadWindow(sheet.name, targetRow, columnOffset + 1);
-                }}
-              >
-                {t("cm.sheet.nextPage")}
-                <ChevronRight size={11} />
-              </button>
-            </div>
-          )}
-        </div>
-      </footer>
+      <SpreadsheetFooter
+        sheets={activeData.sheets}
+        sheet={sheet}
+        sheetIdx={sheetIdx}
+        rowOffset={rowOffset}
+        columnOffset={columnOffset}
+        filterText={filterText}
+        matchedBodyRows={matchedBodyRows}
+        totalBodyRows={totalBodyRows}
+        editMode={edit.editMode}
+        pagingBusy={pagingBusy}
+        pagingError={pagingError}
+        onSelectSheet={(idx) => {
+          edit.cancelInlineEdit();
+          setSheetIdx(idx);
+          clearSelection();
+          setSortCol(null);
+          setFilterText("");
+        }}
+        onLoadWindow={onLoadWindow}
+      />
     </div>
   );
 }

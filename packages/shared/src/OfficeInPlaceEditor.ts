@@ -1,6 +1,15 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { withPathWriteLock } from "./DirectoryWriteLock.js";
+import {
+  appendDocxParagraphXml,
+  buildDocxParagraphXml,
+  deleteDocxParagraph,
+  insertDocxParagraphAfter,
+  replaceDocxBlockText,
+  updateDocxTableCell,
+} from "./DocxBlockOps.js";
+import type { DocxEditOp, XlsxCellScalar, XlsxEditOp } from "./OfficeEditTypes.js";
 import { elements, OfficeWorkbookPackage, type SheetPart } from "./OfficeWorkbookPackage.js";
 import {
   decodeXmlEntities,
@@ -24,50 +33,7 @@ export {
   type PptxEditOp,
   type PptxInPlaceEditResult,
 } from "./PptxInPlaceEditor.js";
-
-export type XlsxCellScalar = string | number | boolean | null;
-
-export type XlsxEditOp =
-  | {
-      op: "set_cell";
-      sheet?: string;
-      cell: string;
-      value?: XlsxCellScalar;
-      formula?: string;
-    }
-  | {
-      op: "append_rows";
-      sheet?: string;
-      rows: XlsxCellScalar[][];
-    }
-  | {
-      op: "insert_rows";
-      sheet?: string;
-      beforeRow?: number;
-      startRow?: number;
-      rows?: XlsxCellScalar[][];
-      count?: number;
-    }
-  | {
-      op: "add_sheet";
-      sheet?: string;
-      name?: string;
-      headers?: string[];
-      rows?: XlsxCellScalar[][];
-    }
-  | {
-      op: "rename_sheet";
-      sheet?: string;
-      from?: string;
-      newName?: string;
-      to?: string;
-    }
-  | {
-      op: "delete_rows";
-      sheet?: string;
-      startRow: number;
-      count?: number;
-    };
+export type { DocxEditOp, XlsxCellScalar, XlsxEditOp };
 
 export interface XlsxInPlaceEditResult {
   written?: OfficeWrite;
@@ -292,27 +258,13 @@ export async function editXlsxBuffer(
   };
 }
 
-export type DocxEditOp =
-  | {
-      op: "replace_text";
-      find: string;
-      replace: string;
-      replaceAll?: boolean;
-      includeHeadersFooters?: boolean;
-    }
-  | {
-      op: "append_paragraph";
-      text: string;
-      headingLevel?: 1 | 2 | 3;
-      heading?: 1 | 2 | 3 | "h1" | "h2" | "h3" | "H1" | "H2" | "H3" | "Heading1" | "Heading2" | "Heading3";
-    };
-
 export interface DocxInPlaceEditResult {
   written?: OfficeWrite;
   ok: true;
   path: string;
   replacements: number;
   appendedParagraphs: number;
+  appliedOps?: number;
   warnings: string[];
 }
 
@@ -477,19 +429,6 @@ export function replaceTextInWordXml(
   return { xml: nextXml, count: totalCount };
 }
 
-function buildWordParagraphXml(text: string, headingLevel?: 1 | 2 | 3): string {
-  const pPr = headingLevel ? `<w:pPr><w:pStyle w:val="Heading${headingLevel}"/></w:pPr>` : "";
-  const lines = text.split(/\r?\n/);
-  const runs = lines
-    .map((line, idx) => {
-      const br = idx > 0 ? "<w:br/>" : "";
-      const encoded = encodeXmlText(line);
-      return `<w:r>${br}<w:t xml:space="preserve">${encoded}</w:t></w:r>`;
-    })
-    .join("");
-  return `<w:p>${pPr}${runs}</w:p>`;
-}
-
 /**
  * Edits an existing `.docx` document in place while preserving original
  * styles, templates, headers/footers, embedded images, and tables.
@@ -523,7 +462,7 @@ async function editDocxLocked(
     );
   }
   const { buffer, ...result } = await editDocxBuffer(await readFile(filePath), ops);
-  if (result.replacements > 0 || result.appendedParagraphs > 0) {
+  if (result.replacements > 0 || result.appendedParagraphs > 0 || (result.appliedOps ?? 0) > 0) {
     result.written = await writeBufferAtomically(filePath, buffer, recheck);
   }
   return { path: filePath, ...result };
@@ -552,6 +491,7 @@ export async function editDocxBuffer(
 
   let replacements = 0;
   let appendedParagraphs = 0;
+  let appliedOps = 0;
   const warnings: string[] = [];
 
   for (const op of ops) {
@@ -579,9 +519,8 @@ export async function editDocxBuffer(
         }
       }
       replacements += opCount;
-      if (opCount === 0) {
-        warnings.push(`未找到待替换文本：「${find.slice(0, 48)}」`);
-      }
+      if (opCount > 0) appliedOps += 1;
+      else warnings.push(`未找到待替换文本：「${find.slice(0, 48)}」`);
       continue;
     }
 
@@ -599,22 +538,81 @@ export async function editDocxBuffer(
         }
         return undefined;
       })();
-      const paraXml = buildWordParagraphXml(text, resolvedHeading);
-      const bodyCloseIdx = docXml.lastIndexOf("</w:body>");
-      if (bodyCloseIdx < 0) {
-        throw new Error("word/document.xml 缺少 </w:body> 结束标签");
-      }
-      // Only insert before a direct body-level trailing <w:sectPr> (never an inline <w:pPr><w:sectPr>)
-      const beforeBodyClose = docXml.slice(0, bodyCloseIdx);
-      const lastBlockClose = Math.max(
-        beforeBodyClose.lastIndexOf("</w:p>"),
-        beforeBodyClose.lastIndexOf("</w:tbl>"),
-        beforeBodyClose.lastIndexOf("</w:sdt>")
-      );
-      const trailingSectIdx = beforeBodyClose.indexOf("<w:sectPr", Math.max(0, lastBlockClose));
-      const insertAt = trailingSectIdx >= 0 ? trailingSectIdx : bodyCloseIdx;
-      xmlCache.set("word/document.xml", `${docXml.slice(0, insertAt)}${paraXml}${docXml.slice(insertAt)}`);
+      const paraXml = buildDocxParagraphXml(text, resolvedHeading);
+      xmlCache.set("word/document.xml", appendDocxParagraphXml(docXml, paraXml));
       appendedParagraphs += 1;
+      appliedOps += 1;
+      continue;
+    }
+
+    if (op.op === "replace_block_text") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = replaceDocxBlockText(
+        docXml,
+        String(op.matchText ?? ""),
+        String(op.newText ?? ""),
+        op.occurrence ?? 0,
+        op.headingLevel
+      );
+      if (res.changed) {
+        xmlCache.set("word/document.xml", res.xml);
+        replacements += 1;
+        appliedOps += 1;
+      } else {
+        warnings.push(`未找到待更新段落：「${String(op.matchText ?? "").slice(0, 48)}」`);
+      }
+      continue;
+    }
+
+    if (op.op === "insert_paragraph_after") {
+      const text = String(op.text ?? "");
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = insertDocxParagraphAfter(docXml, text, {
+        afterMatchText: op.afterMatchText,
+        occurrence: op.occurrence,
+        headingLevel: op.headingLevel,
+      });
+      if (res.inserted) {
+        xmlCache.set("word/document.xml", res.xml);
+        appendedParagraphs += 1;
+        appliedOps += 1;
+        if (!res.matchedAnchor && op.afterMatchText) {
+          warnings.push(`未精确匹配插入锚点，已追加到文档末尾`);
+        }
+      }
+      continue;
+    }
+
+    if (op.op === "delete_paragraph") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = deleteDocxParagraph(docXml, String(op.matchText ?? ""), op.occurrence ?? 0);
+      if (res.deleted) {
+        xmlCache.set("word/document.xml", res.xml);
+        appliedOps += 1;
+      } else {
+        warnings.push(`未找到待删除段落：「${String(op.matchText ?? "").slice(0, 48)}」`);
+      }
+      continue;
+    }
+
+    if (op.op === "update_table_cell") {
+      const docXml = xmlCache.get("word/document.xml")!;
+      const res = updateDocxTableCell(
+        docXml,
+        Math.max(0, Math.floor(Number(op.tableIndex))),
+        Math.max(0, Math.floor(Number(op.rowIndex))),
+        Math.max(0, Math.floor(Number(op.colIndex))),
+        String(op.text ?? "")
+      );
+      if (res.changed) {
+        xmlCache.set("word/document.xml", res.xml);
+        replacements += 1;
+        appliedOps += 1;
+      } else {
+        warnings.push(
+          `未定位到目标单元格：表格 #${op.tableIndex + 1} (${op.rowIndex + 1}, ${op.colIndex + 1})`
+        );
+      }
       continue;
     }
 
@@ -632,6 +630,7 @@ export async function editDocxBuffer(
     buffer: outBuf,
     replacements,
     appendedParagraphs,
+    appliedOps,
     warnings,
   };
 }

@@ -41,6 +41,7 @@ import {
 } from "./MainRuntime.js";
 import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
+import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
 import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
 import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
@@ -497,6 +498,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   );
 
   registerPdfWorkbenchIpc(rt, handle, assertInside);
+  registerOfficeEditIpc(rt, handle, assertInside);
 
   handle(
     "veloom:files:watchFile",
