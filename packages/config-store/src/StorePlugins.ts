@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import {
+  assertAllowedCliProvider,
+  getBlockedClaudePolicyReason,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+  isBlockedMcpServer,
+} from "@veloom/shared/BlockedProviders.js";
 import { isPluginCompatibleWithEngine, isPluginEngineScope } from "@veloom/shared/PluginMarketplaceTypes.js";
 import {
   isExistingFile,
@@ -67,6 +73,11 @@ export async function writePluginSettingOp(
   key: string,
   value: string
 ): Promise<void> {
+  if (key === "cliCommand" && value.trim()) {
+    const cleanCmd = value.trim();
+    const resolvedCmd = await realpath(cleanCmd).catch(() => cleanCmd);
+    assertAllowedCliProvider({ command: cleanCmd, resolvedPath: resolvedCmd });
+  }
   const state = await readPluginState(pluginStatePath);
   state.settings[id] = { ...(state.settings[id] ?? {}), [key]: value };
   await writePluginState(pluginStatePath, state);
@@ -131,6 +142,7 @@ export async function listPluginsOp(
       const raw = JSON.parse(await readFile(filePath, "utf8")) as RawPluginJson;
       if (!raw.id || !raw.name || (raw.engineScope !== undefined && !isPluginEngineScope(raw.engineScope)))
         return null;
+      if (isBlockedCliProviderId(raw.id)) return null;
       // Context Loom has been promoted to a first-class core framework capability and is never listed as a plugin.
       if (raw.id === "veloom.context-loom") return null;
       const tpl = !bundled ? templateById.get(raw.id) : undefined;
@@ -211,9 +223,23 @@ export async function listPluginsOp(
         : Array.isArray(tpl?.cli?.versionArgs)
           ? tpl.cli.versionArgs.filter((a): a is string => typeof a === "string")
           : undefined;
+      const rawSettingCliCmd = mergedSettings.cliCommand?.trim() || "";
+      const safeSettingCliCmd =
+        rawSettingCliCmd && !isBlockedCliCommand(rawSettingCliCmd, effectiveVersionArgs)
+          ? rawSettingCliCmd
+          : "";
+      if (rawSettingCliCmd && !safeSettingCliCmd) {
+        delete mergedSettings.cliCommand;
+      }
+      if (
+        raw.cli?.command &&
+        isBlockedCliCommand(raw.cli.command, [...(effectiveVersionArgs ?? []), ...(validLoginArgs ?? [])])
+      ) {
+        return null;
+      }
       const cliConfig: PluginCliConfig | undefined = raw.cli?.command
         ? {
-            command: mergedSettings.cliCommand?.trim() || raw.cli.command.trim(),
+            command: safeSettingCliCmd || raw.cli.command.trim(),
             versionArgs: effectiveVersionArgs,
             hint: typeof raw.cli.hint === "string" ? raw.cli.hint : undefined,
             installCommand: typeof raw.cli.installCommand === "string" ? raw.cli.installCommand : undefined,
@@ -225,9 +251,9 @@ export async function listPluginsOp(
             ...(validSkillPrefixes ? { skillPrefixes: validSkillPrefixes } : {}),
             authProbe: validAuthProbe,
           }
-        : mergedSettings.cliCommand?.trim()
+        : safeSettingCliCmd
           ? {
-              command: mergedSettings.cliCommand.trim(),
+              command: safeSettingCliCmd,
               loginArgs: validLoginArgs,
               ...(validIdentityArgs ? { identityArgs: validIdentityArgs } : {}),
               ...(validKeychainFallbackEnv ? { keychainFallbackEnv: validKeychainFallbackEnv } : {}),
@@ -417,6 +443,18 @@ export async function installImportedPlugin(
     const manifest = await readJson<RawPluginJson>(join(stage, "plugin.json"));
     if (manifest?.id !== id || typeof manifest.name !== "string" || !manifest.name) {
       throw new Error("插件清单在导入过程中发生变化，请重试");
+    }
+    if (
+      isBlockedCliProviderId(manifest.id) ||
+      isBlockedCliCommand(manifest.cli?.command, manifest.cli?.versionArgs) ||
+      (Array.isArray(manifest.mcpServers) &&
+        manifest.mcpServers.some(
+          (entry) =>
+            Boolean(entry && typeof entry === "object") &&
+            isBlockedMcpServer(entry as Parameters<typeof isBlockedMcpServer>[0])
+        ))
+    ) {
+      throw new Error(getBlockedClaudePolicyReason());
     }
     if (manifest.engineScope !== undefined && !isPluginEngineScope(manifest.engineScope))
       throw new Error("插件声明的适用引擎无效，请检查 engineScope");

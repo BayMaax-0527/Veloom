@@ -122,7 +122,8 @@ test("Gemini candidate rejection fails the turn before tools run and retains fin
       const url = new URL(String(input));
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("x-profile"), "models");
-      assert.equal(url.searchParams.get("key"), "fixture");
+      assert.equal(url.searchParams.get("key"), null);
+      assert.equal(headers.get("x-goog-api-key"), "fixture");
       seen.push(url.searchParams.get(param));
       if (seen.length === 1) return Response.json(first);
       return Response.json({

@@ -14,7 +14,12 @@ import type { WorkspaceJobBinding } from "./JobTools.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 import { writeOfficeDeliverableToProject } from "./OfficeWorkspaceOps.js";
-import { evaluateShellCommandPolicy, isProtectedSensitiveFile } from "./SecurityRules.js";
+import {
+  evaluateShellCommandPolicy,
+  isBlockedRuntimeEnvVarName,
+  isProtectedSensitiveFile,
+  sanitizeRuntimeEnvVars,
+} from "./SecurityRules.js";
 
 const FOREGROUND_MAX_BUFFER_BYTES = 512 * 1024;
 
@@ -180,12 +185,33 @@ export async function executeWorkspaceRunCommand(
     typeof args.cwd === "string" && args.cwd.trim()
       ? await resolveProjectTarget(args.cwd.trim())
       : projectRoot;
+  const cwdAwareVerdict = permissionPolicy
+    ? evaluateShellCommandPolicy(command, permissionPolicy, {
+        projectRoot,
+        cwd: runCwd,
+        dataDir,
+      })
+    : null;
+  if (cwdAwareVerdict?.decision === "deny") {
+    return {
+      outputText: `Shell 命令被安全黑名单拦截（命中规则「${cwdAwareVerdict.matchedRule ?? "deny"}」；可在设置 → 权限与安全中调整）`,
+      isError: true,
+    };
+  }
+  const baseVerdict = permissionPolicy
+    ? evaluateShellCommandPolicy(command, permissionPolicy, { projectRoot, dataDir })
+    : null;
+  const requiresExplicitConfirm =
+    Boolean(permissionPolicy?.requireConfirmForShell) &&
+    baseVerdict?.decision === "allow" &&
+    cwdAwareVerdict?.decision !== "allow";
   try {
+    const safeCustomVars = sanitizeRuntimeEnvVars(runtimeEnv?.customVars);
     const pathSep = platformAdapter.pathDelimiter;
     const extraPath = (runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(pathSep);
     const mergedPath = [
       ...(dataDir ? managedCliBinDirs(dataDir, cliPlugins ?? []) : []),
-      runtimeEnv?.customVars?.PATH ?? runtimeEnv?.customVars?.Path,
+      safeCustomVars.PATH ?? safeCustomVars.Path,
       extraPath,
       process.env.PATH ?? process.env.Path ?? "",
       ...platformAdapter.extraSystemBinDirs(),
@@ -210,15 +236,16 @@ export async function executeWorkspaceRunCommand(
     const sanitizedEnv: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v === undefined) continue;
-      if (/^(?:VELOOM_|ELECTRON_|NODE_OPTIONS$|CHROME_)/i.test(k)) continue;
+      if (isBlockedRuntimeEnvVarName(k)) continue;
       sanitizedEnv[k] = v;
     }
-    const env = { ...sanitizedEnv, ...(runtimeEnv?.customVars ?? {}), PATH: mergedPath };
+    const env = { ...sanitizedEnv, ...safeCustomVars, PATH: mergedPath };
     if (
       !(await permit({
         kind: "execute",
         title: t("rt.perm.runCmdTitle", { cmd: command.slice(0, 72) }),
         summary: t("rt.perm.runCmdSummary", { cwd: relative(projectRoot, runCwd) || ".", cmd: command }),
+        ...(requiresExplicitConfirm ? { onceOnly: true } : {}),
         rememberKey:
           "execute::" +
           createHash("sha256")

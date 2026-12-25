@@ -296,11 +296,77 @@ async function notarizeMacosBundle(appBundle: string, outDir: string): Promise<b
   }
 }
 
-function signWindowsStage(stageDir: string, strict: boolean): string {
+export const DEFAULT_WINDOWS_TIMESTAMP_URL = "https://timestamp.digicert.com";
+
+export function resolveWindowsTimestampUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.WIN_TIMESTAMP_URL?.trim() || DEFAULT_WINDOWS_TIMESTAMP_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid WIN_TIMESTAMP_URL: ${raw}`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Windows timestamp server must use https:// (got ${parsed.protocol})`);
+  }
+  return parsed.href;
+}
+
+export function collectWindowsSignTargets(stageDir: string): string[] {
+  return walkFiles(stageDir).filter((file) => /\.(?:exe|dll|node)$/i.test(file));
+}
+
+export function buildWindowsSignArgs(
+  thumbprint: string,
+  timestampUrl: string,
+  targetFiles: readonly string[]
+): string[] {
+  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) {
+    throw new Error("Invalid Windows certificate SHA-1 thumbprint");
+  }
+  return ["sign", "/fd", "SHA256", "/tr", timestampUrl, "/td", "SHA256", "/sha1", thumbprint, ...targetFiles];
+}
+
+function importTemporaryWindowsCert(pfxPath: string, password: string): string {
+  // Pass PFX path and password strictly via child env vars (never argv) to avoid process-list leakage.
+  const psScript = [
+    "$ErrorActionPreference = 'Stop'",
+    "$sec = ConvertTo-SecureString -String $env:VELOOM_SIGN_PW -AsPlainText -Force",
+    "$cert = Import-PfxCertificate -FilePath $env:VELOOM_SIGN_PFX -CertStoreLocation 'Cert:\\CurrentUser\\My' -Password $sec",
+    "Write-Output $cert.Thumbprint",
+  ].join("; ");
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
+    input: `${psScript}\n`,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, VELOOM_SIGN_PFX: pfxPath, VELOOM_SIGN_PW: password },
+  });
+  const thumbprint = out.trim().split(/\r?\n/).pop()?.trim() ?? "";
+  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) {
+    throw new Error("Failed to import Windows signing certificate into ephemeral user store");
+  }
+  return thumbprint;
+}
+
+function removeTemporaryWindowsCert(thumbprint: string): void {
+  if (!/^[0-9a-f]{40}$/i.test(thumbprint)) return;
+  try {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], {
+      input:
+        "$ErrorActionPreference = 'SilentlyContinue'; Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $env:VELOOM_SIGN_THUMB) -Force\n",
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, VELOOM_SIGN_THUMB: thumbprint },
+    });
+  } catch {
+    // best-effort cleanup of ephemeral cert store entry
+  }
+}
+
+async function signWindowsStage(stageDir: string, strict: boolean): Promise<string> {
   const exePath = join(stageDir, "electron.exe");
-  const pfx = process.env.WIN_CSC_LINK?.trim() || process.env.CSC_LINK?.trim();
+  const pfxRaw = process.env.WIN_CSC_LINK?.trim() || process.env.CSC_LINK?.trim();
   const pw = process.env.WIN_CSC_KEY_PASSWORD?.trim() || process.env.CSC_KEY_PASSWORD?.trim();
-  if (!pfx || !pw) {
+  if (!pfxRaw || !pw) {
     if (strict) {
       throw new Error("Strict Windows signing requires WIN_CSC_LINK/CSC_LINK and password");
     }
@@ -310,13 +376,33 @@ function signWindowsStage(stageDir: string, strict: boolean): string {
     if (strict) throw new Error("Windows Authenticode signing requires running on win32 with electron.exe");
     return "unsigned";
   }
-  const timestampUrl = process.env.WIN_TIMESTAMP_URL?.trim() || "http://timestamp.digicert.com";
-  execFileSync(
-    "signtool.exe",
-    ["sign", "/fd", "SHA256", "/tr", timestampUrl, "/td", "SHA256", "/f", pfx, "/p", pw, exePath],
-    { stdio: "pipe" }
-  );
-  return "authenticode";
+  const timestampUrl = resolveWindowsTimestampUrl(process.env);
+  const signTargets = collectWindowsSignTargets(stageDir);
+  if (signTargets.length === 0) {
+    throw new Error("No Windows binaries (.exe/.dll/.node) found to sign");
+  }
+  let pfxPath = pfxRaw;
+  let tempPfxPath: string | null = null;
+  if (!existsSync(pfxPath)) {
+    tempPfxPath = join(dirname(stageDir), `.veloom-win-sign-${process.pid}.pfx`);
+    writeFileSync(tempPfxPath, Buffer.from(pfxRaw, "base64"), { mode: 0o600 });
+    pfxPath = tempPfxPath;
+  }
+  let thumbprint = "";
+  try {
+    thumbprint = importTemporaryWindowsCert(pfxPath, pw);
+    const batchSize = 32;
+    for (let i = 0; i < signTargets.length; i += batchSize) {
+      const batch = signTargets.slice(i, i + batchSize);
+      execFileSync("signtool.exe", buildWindowsSignArgs(thumbprint, timestampUrl, batch), { stdio: "pipe" });
+    }
+    return "authenticode";
+  } finally {
+    if (thumbprint) removeTemporaryWindowsCert(thumbprint);
+    if (tempPfxPath && existsSync(tempPfxPath)) {
+      await moveToSystemTrash(tempPfxPath).catch(() => {});
+    }
+  }
 }
 
 function signLinuxChecksums(checksumFile: string): string {
@@ -470,7 +556,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       verifyRuntimeModuleResolution(appDir);
     }
     if (opts.target === "windows") {
-      signedMode = signWindowsStage(stageDir, opts.strict);
+      signedMode = await signWindowsStage(stageDir, opts.strict);
     }
   }
 

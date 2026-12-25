@@ -9,8 +9,18 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  assertAllowedMcpServer,
+  isBlockedMcpServer,
+  getBlockedClaudePolicyReason,
+} from "@veloom/shared/BlockedProviders.js";
+import { sanitizeRuntimeEnvVars } from "@veloom/shared/SecurityRules.js";
 import type { McpServerConfig, McpTestResult } from "../../shared/src/Types.js";
-import { distinguishMcpInstances, resolvedMcpHttpMode } from "../../shared/src/PluginMarketplaceTypes.js";
+import {
+  VELOOM_CHARTS_PLUGIN_ID,
+  distinguishMcpInstances,
+  resolvedMcpHttpMode,
+} from "../../shared/src/PluginMarketplaceTypes.js";
 import type { ApiToolDefinition, ApiToolExecResult } from "./ApiClient.js";
 
 export const MCP_CREDENTIALS_UNAVAILABLE_ERROR =
@@ -93,6 +103,7 @@ export function createMcpClientTransport(
   fetchImpl?: typeof fetch,
   forceHttpMode?: "streamable" | "sse"
 ) {
+  assertAllowedMcpServer(server);
   if (server.transport === "http") {
     if (!server.url?.trim()) throw new Error("缺少服务 URL");
     const url = new URL(server.url);
@@ -116,10 +127,28 @@ export function createMcpClientTransport(
       ...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...collectExtraUnixBinDirs()]),
     ].join(delimiter);
   }
+  const safeServerEnv = sanitizeRuntimeEnvVars(server.env, {
+    blockPath: true,
+    allowNonControlVeloom: true,
+  });
+  const isHostNodePlugin =
+    server.source === "plugin" &&
+    server.command.trim() === process.execPath &&
+    server.env?.ELECTRON_RUN_AS_NODE === "1";
+  const isBoundChartsPlugin =
+    server.source === "plugin" &&
+    server.id === `plugin:${VELOOM_CHARTS_PLUGIN_ID}:charts` &&
+    typeof server.env?.VELOOM_PROJECT_ROOT === "string";
+  const mergedEnv: Record<string, string> = {
+    ...env,
+    ...safeServerEnv,
+    ...(isHostNodePlugin ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ...(isBoundChartsPlugin ? { VELOOM_PROJECT_ROOT: server.env!.VELOOM_PROJECT_ROOT } : {}),
+  };
   const transport = new StdioClientTransport({
     command: server.command.trim(),
     args: server.args ?? [],
-    env: { ...env, ...server.env },
+    env: mergedEnv,
     stderr: "pipe",
   });
   let tail = "";
@@ -506,6 +535,12 @@ export class ExternalMcpBridge {
 
     const results = await Promise.all(
       enabled.map(async (srv) => {
+        if (isBlockedMcpServer(srv)) {
+          return {
+            srv,
+            error: getBlockedClaudePolicyReason(),
+          };
+        }
         if (srv.credentialsUnavailable) {
           return {
             srv,

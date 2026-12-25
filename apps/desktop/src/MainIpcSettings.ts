@@ -1,3 +1,4 @@
+import { maskAppPreferencesForIpc } from "@veloom/config-store";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { resolveLocalePreference, setActiveLocale, t } from "@veloom/shared/I18nRuntime.js";
 import { app, dialog, nativeTheme, shell } from "electron";
@@ -51,7 +52,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     sendEvent(rt, { type: "approvals_cleared" });
     return { ok: true, clearedSessions: cleared };
   });
-  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferences());
+  handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic());
   handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
@@ -120,7 +121,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
         await rt.loomCore.settingsChanged();
       }
     }
-    return updated;
+    return maskAppPreferencesForIpc(updated);
   });
   handle("veloom:settings:pickCliExecutable", async () => {
     const result = await dialog.showOpenDialog({

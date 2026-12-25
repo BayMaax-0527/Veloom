@@ -5,13 +5,26 @@ import type {
   MacCalendarListResult,
   MacCalendarOption,
 } from "@veloom/shared/OfficeConnectorTypes";
-import { Calendar, CheckCircle2, FolderOpen, Loader2, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import {
+  Calendar,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Wifi,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
 import styles from "./OfficeConnectors.module.css";
+
+const MASKED_SECRET = "••••••••";
 
 export interface CalendarConnectorSettingsProps {
   calendarFeeds: CalendarFeedConfig[];
@@ -33,6 +46,9 @@ export function CalendarConnectorSettings({
   const [calName, setCalName] = useState("");
   const [calKind, setCalKind] = useState<CalendarSourceKind>("ics_url");
   const [calLocation, setCalLocation] = useState("");
+  const [hasStoredIcsUrl, setHasStoredIcsUrl] = useState(false);
+  const [icsUrlTouched, setIcsUrlTouched] = useState(false);
+  const [showIcsUrl, setShowIcsUrl] = useState(false);
   const [calIdentifier, setCalIdentifier] = useState<string | undefined>(undefined);
   const [calSourceTitle, setCalSourceTitle] = useState<string | undefined>(undefined);
   const [calSourceIdentifier, setCalSourceIdentifier] = useState<string | undefined>(undefined);
@@ -88,6 +104,9 @@ export function CalendarConnectorSettings({
     setCalName("");
     setCalKind("ics_url");
     setCalLocation("");
+    setHasStoredIcsUrl(false);
+    setIcsUrlTouched(false);
+    setShowIcsUrl(false);
     setCalIdentifier(undefined);
     setCalSourceTitle(undefined);
     setCalSourceIdentifier(undefined);
@@ -101,7 +120,11 @@ export function CalendarConnectorSettings({
     setCalEnabled(feed.enabled);
     setCalName(feed.name);
     setCalKind(feed.sourceKind);
-    setCalLocation(feed.location);
+    const storedIcs = feed.sourceKind === "ics_url" && Boolean(feed.location?.trim());
+    setHasStoredIcsUrl(storedIcs);
+    setIcsUrlTouched(false);
+    setShowIcsUrl(false);
+    setCalLocation(storedIcs ? "" : feed.location);
     setCalIdentifier(feed.calendarIdentifier);
     setCalSourceTitle(feed.sourceTitle);
     setCalSourceIdentifier(feed.sourceIdentifier);
@@ -155,8 +178,11 @@ export function CalendarConnectorSettings({
     }
   }
 
+  const effectiveCalLocation =
+    calKind === "ics_url" && hasStoredIcsUrl && !icsUrlTouched ? MASKED_SECRET : calLocation.trim();
+
   async function handleTestCalendar() {
-    if (!calLocation.trim() && !calIdentifier) return;
+    if (!effectiveCalLocation && !calIdentifier) return;
     setTestingCal(true);
     setCalTestResult(null);
     try {
@@ -165,7 +191,7 @@ export function CalendarConnectorSettings({
         id: editingCalId,
         name: calName.trim() || t("pc.cal.testDefaultName"),
         sourceKind: calKind,
-        location: calLocation.trim(),
+        location: effectiveCalLocation,
         calendarIdentifier: calKind === "macos_calendar" ? calIdentifier : undefined,
         sourceTitle: calKind === "macos_calendar" ? calSourceTitle : undefined,
         sourceIdentifier: calKind === "macos_calendar" ? calSourceIdentifier : undefined,
@@ -196,7 +222,7 @@ export function CalendarConnectorSettings({
 
   async function handleSaveCalendar(event: React.FormEvent) {
     event.preventDefault();
-    if (!calName.trim() || (!calLocation.trim() && !calIdentifier)) return;
+    if (!calName.trim() || (!effectiveCalLocation && !calIdentifier)) return;
     if (editingCalId && !(await saveBeforeLoomScopeChange())) return;
     setSavingCal(true);
     try {
@@ -205,7 +231,7 @@ export function CalendarConnectorSettings({
         id: editingCalId,
         name: calName.trim(),
         sourceKind: calKind,
-        location: calLocation.trim() || calName.trim(),
+        location: effectiveCalLocation || calName.trim(),
         calendarIdentifier: calKind === "macos_calendar" ? calIdentifier : undefined,
         sourceTitle: calKind === "macos_calendar" ? calSourceTitle : undefined,
         sourceIdentifier: calKind === "macos_calendar" ? calSourceIdentifier : undefined,
@@ -217,6 +243,11 @@ export function CalendarConnectorSettings({
       setShowCalForm(false);
       await onReload();
       onChanged?.();
+    } catch (err) {
+      setCalTestResult({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
     } finally {
       setSavingCal(false);
     }
@@ -300,6 +331,9 @@ export function CalendarConnectorSettings({
                 onChange={(e) => {
                   setCalKind(e.target.value as CalendarSourceKind);
                   setCalLocation("");
+                  setHasStoredIcsUrl(false);
+                  setIcsUrlTouched(false);
+                  setShowIcsUrl(false);
                   setCalIdentifier(undefined);
                   setCalSourceTitle(undefined);
                   setCalSourceIdentifier(undefined);
@@ -426,18 +460,36 @@ export function CalendarConnectorSettings({
                 <div className={styles.inlineRow}>
                   <input
                     className="lv2-input"
-                    required
+                    type={calKind === "ics_url" && !showIcsUrl ? "password" : "text"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={!(calKind === "ics_url" && hasStoredIcsUrl && !icsUrlTouched)}
                     placeholder={
                       calKind === "ics_url"
-                        ? "https://calendar.example.com/private/basic.ics"
+                        ? hasStoredIcsUrl && !icsUrlTouched
+                          ? t("settings.secret.icsUrlKeepHint")
+                          : "https://calendar.example.com/private/basic.ics"
                         : "/Users/.../schedule.ics"
                     }
                     value={calLocation}
                     onChange={(e) => {
                       setCalLocation(e.target.value);
+                      if (calKind === "ics_url") setIcsUrlTouched(true);
                       setCalTestResult(null);
                     }}
                   />
+                  {calKind === "ics_url" && icsUrlTouched && calLocation.length > 0 && (
+                    <button
+                      type="button"
+                      className="lv2-btn sm"
+                      aria-label={
+                        showIcsUrl ? t("settings.secret.hideValue") : t("settings.secret.showValue")
+                      }
+                      onClick={() => setShowIcsUrl((v) => !v)}
+                    >
+                      {showIcsUrl ? <EyeOff size={13} /> : <Eye size={13} />}
+                    </button>
+                  )}
                   {calKind === "ics_file" && (
                     <button
                       type="button"
@@ -472,7 +524,7 @@ export function CalendarConnectorSettings({
             <button
               type="button"
               className="lv2-btn sm"
-              disabled={testingCal || (!calLocation.trim() && !calIdentifier)}
+              disabled={testingCal || (!effectiveCalLocation && !calIdentifier)}
               onClick={() => void handleTestCalendar()}
             >
               <Wifi size={13} />
@@ -492,7 +544,7 @@ export function CalendarConnectorSettings({
               <button
                 type="submit"
                 className="lv2-btn sm primary"
-                disabled={savingCal || !calName.trim() || (!calLocation.trim() && !calIdentifier)}
+                disabled={savingCal || !calName.trim() || (!effectiveCalLocation && !calIdentifier)}
               >
                 {savingCal
                   ? t("pc.common.saving")

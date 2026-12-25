@@ -134,4 +134,15 @@ export const ZH_SETTINGS = {
   "settings.data.tabStorage": "存储与备份",
   "settings.data.tabNetwork": "运行环境",
   "settings.data.lastBackup": "上次备份：{time}（已保留 {count} 份）",
+  "settings.secret.configuredKeepHint": "已加密保存（留空保持不变，输入新值可替换）",
+  "settings.secret.icsUrlKeepHint": "已加密保存（留空保持不变，输入新订阅地址可替换）",
+  "settings.secret.configuredHeadersLabel": "已加密保存的请求头",
+  "settings.secret.removeHeaderAria": "移除请求头 {name}",
+  "settings.secret.addOrReplaceHeadersPlaceholder":
+    "输入需新增或替换的请求头，每行一条（如 X-Api-Key: your-token）",
+  "settings.secret.envBlockedKey":
+    "安全策略禁止配置高危环境变量「{key}」（如 LD_* / DYLD_* / NODE_OPTIONS / ELECTRON_* 等）",
+  "settings.secret.maskedValueLabel": "已加密保存",
+  "settings.secret.showValue": "显示输入值",
+  "settings.secret.hideValue": "隐藏输入值",
 } as const;

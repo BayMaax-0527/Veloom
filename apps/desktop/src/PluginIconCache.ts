@@ -1,8 +1,17 @@
 import { createHash, randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { extname, join } from "node:path";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import {
+  isPrivateOrReservedIp,
+  pinnedWebSocketOptions,
+  pinPublicWebRoute,
+  publicWebHostname,
+  type PublicWebRoute,
+} from "./PublicWebDns.js";
 
 const DEFAULT_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const DEFAULT_NEGATIVE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -38,9 +47,13 @@ interface MemoryCacheEntry {
   cachedAt: number;
 }
 
+export type IconLookupAddressesFn = (hostname: string) => Promise<Array<{ address: string }>>;
+
 export interface PluginIconCacheOptions {
   cacheDir: string;
   fetchImpl?: typeof fetch;
+  lookupImpl?: IconLookupAddressesFn;
+  pinResolvedIp?: boolean;
   ttlMs?: number;
   negativeTtlMs?: number;
   maxMemoryEntries?: number;
@@ -52,32 +65,9 @@ export interface PluginIconCacheOptions {
   now?: () => number;
 }
 
-function isPrivateOrLocalHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
-    return true;
-  }
-  const ipVer = isIP(host);
-  if (ipVer === 4) {
-    const parts = host.split(".").map((p) => Number.parseInt(p, 10));
-    if (parts.length !== 4) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (ipVer === 6) {
-    if (host === "::" || host === "::1") return true;
-    if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) return true;
-    if (host.startsWith("::ffff:")) {
-      return isPrivateOrLocalHost(host.slice("::ffff:".length));
-    }
-    return false;
-  }
-  return false;
+async function defaultIconDnsLookup(hostname: string): Promise<Array<{ address: string }>> {
+  const results = await dnsLookup(hostname, { all: true, verbatim: true });
+  return results.map((entry) => ({ address: entry.address }));
 }
 
 export function isSafeRemoteIconUrl(raw: string): URL | null {
@@ -91,8 +81,98 @@ export function isSafeRemoteIconUrl(raw: string): URL | null {
   }
   if (parsed.protocol !== "https:") return null;
   if (parsed.username || parsed.password) return null;
-  if (isPrivateOrLocalHost(parsed.hostname)) return null;
-  return parsed;
+  const cleanHost = parsed.hostname
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase()
+    .replace(/\.$/, "");
+  if (!cleanHost) return null;
+  if (isIP(cleanHost) !== 0) {
+    return isPrivateOrReservedIp(cleanHost) ? null : parsed;
+  }
+  return publicWebHostname(cleanHost) ? parsed : null;
+}
+
+async function pinnedDirectHttpsGet(
+  targetUrl: URL,
+  route: PublicWebRoute,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  maxBytes: number
+): Promise<{ status: number; headers: Headers; bytes: Buffer | null }> {
+  return new Promise((resolveReq, rejectReq) => {
+    const req = httpsRequest(
+      targetUrl,
+      {
+        method: "GET",
+        ...pinnedWebSocketOptions(targetUrl, route),
+        headers,
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
+          else if (typeof v === "string") respHeaders.set(k, v);
+        }
+        if (status >= 300 && status < 400) {
+          res.resume();
+          resolveReq({ status, headers: respHeaders, bytes: null });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          resolveReq({ status, headers: respHeaders, bytes: null });
+          return;
+        }
+        const declaredLen = Number(respHeaders.get("content-length") ?? "");
+        if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+          res.destroy();
+          resolveReq({ status, headers: respHeaders, bytes: null });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let overflow = false;
+        res.on("data", (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > maxBytes) {
+            overflow = true;
+            res.destroy();
+            resolveReq({ status, headers: respHeaders, bytes: null });
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          if (overflow) return;
+          resolveReq({
+            status,
+            headers: respHeaders,
+            bytes: total > 0 ? Buffer.concat(chunks, total) : null,
+          });
+        });
+        res.on("error", (err) => {
+          if (overflow) return;
+          rejectReq(err);
+        });
+      }
+    );
+    req.on("error", rejectReq);
+    req.end();
+  });
+}
+
+async function hasActiveElectronSystemProxy(targetHref: string): Promise<boolean> {
+  if (!process.versions.electron) return false;
+  try {
+    const electronMod = await import("electron");
+    const proxy = await electronMod.session?.defaultSession?.resolveProxy(targetHref);
+    return Boolean(proxy && !/^\s*DIRECT\s*$/i.test(proxy));
+  } catch {
+    return false;
+  }
 }
 
 export function detectIconImageFormat(
@@ -214,6 +294,9 @@ function hashIconKey(candidates: readonly string[]): string {
 export class PluginIconCache {
   private readonly cacheDir: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly lookupImpl: IconLookupAddressesFn;
+  private readonly isDefaultLookup: boolean;
+  private readonly pinResolvedIp: boolean;
   private readonly ttlMs: number;
   private readonly negativeTtlMs: number;
   private readonly maxMemoryEntries: number;
@@ -236,6 +319,12 @@ export class PluginIconCache {
   constructor(options: PluginIconCacheOptions) {
     this.cacheDir = options.cacheDir;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.lookupImpl = options.lookupImpl ?? defaultIconDnsLookup;
+    this.isDefaultLookup = !options.lookupImpl;
+    const isElectronDefaultFetch = Boolean(
+      (options.fetchImpl as { __veloomElectronFetch?: boolean } | undefined)?.__veloomElectronFetch
+    );
+    this.pinResolvedIp = options.pinResolvedIp ?? (!options.fetchImpl || isElectronDefaultFetch);
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.negativeTtlMs = options.negativeTtlMs ?? DEFAULT_NEGATIVE_TTL_MS;
     this.maxMemoryEntries = options.maxMemoryEntries ?? DEFAULT_MAX_MEMORY_ENTRIES;
@@ -355,21 +444,64 @@ export class PluginIconCache {
     }
   }
 
+  private async resolvePinnedIconRoute(safe: URL, signal: AbortSignal): Promise<PublicWebRoute | null> {
+    const cleanHost = safe.hostname
+      .replace(/^\[|\]$/g, "")
+      .toLowerCase()
+      .replace(/\.$/, "");
+    if (isIP(cleanHost) !== 0) {
+      return isPrivateOrReservedIp(cleanHost) ? null : { pinnedAddress: cleanHost };
+    }
+    try {
+      const resolved = await this.lookupImpl(cleanHost);
+      if (!resolved.length) return null;
+      return await pinPublicWebRoute(safe, resolved, this.isDefaultLookup ? signal : undefined);
+    } catch {
+      return null;
+    }
+  }
+
   private async fetchSafeCandidate(
     candidateUrl: string
-  ): Promise<{ res: Response; finalUrl: string } | null> {
+  ): Promise<{ bytes: Buffer; contentType: string | null; finalUrl: string } | null> {
     const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+    const headers = {
+      Accept: "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8",
+    };
     let currentUrl = candidateUrl;
     for (let hop = 0; hop <= 4; hop += 1) {
       const safe = isSafeRemoteIconUrl(currentUrl);
       if (!safe) return null;
+      const signal = AbortSignal.timeout(this.fetchTimeoutMs);
+      const route = await this.resolvePinnedIconRoute(safe, signal);
+      if (!route) return null;
+      const usePinnedSocket = this.pinResolvedIp && !(await hasActiveElectronSystemProxy(safe.href));
+      if (usePinnedSocket) {
+        const pinned = await pinnedDirectHttpsGet(safe, route, headers, signal, this.maxIconBytes);
+        if (redirectStatuses.has(pinned.status)) {
+          const loc = pinned.headers.get("location");
+          if (!loc || hop === 4) return null;
+          try {
+            currentUrl = new URL(loc, safe).href;
+          } catch {
+            return null;
+          }
+          continue;
+        }
+        if (pinned.status < 200 || pinned.status >= 300 || !pinned.bytes) {
+          return null;
+        }
+        return {
+          bytes: pinned.bytes,
+          contentType: pinned.headers.get("content-type"),
+          finalUrl: safe.href,
+        };
+      }
       const res = await this.fetchImpl(safe.href, {
         method: "GET",
         redirect: "manual",
-        signal: AbortSignal.timeout(this.fetchTimeoutMs),
-        headers: {
-          Accept: "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8",
-        },
+        signal,
+        headers,
       });
       if (redirectStatuses.has(res.status)) {
         const loc = res.headers.get("location");
@@ -390,7 +522,13 @@ export class PluginIconCache {
         await res.body?.cancel().catch(() => {});
         return null;
       }
-      return { res, finalUrl: res.url || safe.href };
+      const bytes = await readBoundedBytes(res, this.maxIconBytes);
+      if (!bytes) return null;
+      return {
+        bytes,
+        contentType: res.headers.get("content-type"),
+        finalUrl: res.url || safe.href,
+      };
     }
     return null;
   }
@@ -400,10 +538,8 @@ export class PluginIconCache {
       try {
         const fetched = await this.fetchSafeCandidate(candidateUrl);
         if (!fetched) continue;
-        const { res, finalUrl } = fetched;
-        const bytes = await readBoundedBytes(res, this.maxIconBytes);
-        if (!bytes) continue;
-        const detected = detectIconImageFormat(res.headers.get("content-type"), bytes);
+        const { bytes, contentType, finalUrl } = fetched;
+        const detected = detectIconImageFormat(contentType, bytes);
         if (!detected) continue;
         if (
           isSmallGoogleFaviconPng(candidateUrl, detected.contentType, bytes) ||

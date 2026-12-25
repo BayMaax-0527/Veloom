@@ -58,7 +58,12 @@ export async function requestDirectPermission(
     }
     if (params.kind === "execute" && params.permKey.startsWith("execute::")) {
       const cmd = params.permKey.slice("execute::".length);
-      const verdict = evaluateShellCommandPolicy(cmd, policy);
+      const sess = rt.db?.getSession?.(sessionId);
+      const projectRoot = sess ? rt.db?.getProject?.(sess.projectId)?.path : undefined;
+      const verdict = evaluateShellCommandPolicy(cmd, policy, {
+        projectRoot,
+        dataDir: rt.dataDir,
+      });
       if (verdict.decision === "deny") return false;
       if (verdict.decision === "allow" && !isLoomi && !params.onceOnly) return true;
     }

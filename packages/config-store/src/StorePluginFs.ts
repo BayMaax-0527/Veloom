@@ -1,7 +1,8 @@
 import { type Dirent, realpathSync } from "node:fs";
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { isContainedPath } from "@veloom/shared/SecurityRules.js";
+import { isBlockedMcpServer } from "@veloom/shared/BlockedProviders.js";
+import { isContainedPath, sanitizeRuntimeEnvVars } from "@veloom/shared/SecurityRules.js";
 import type { McpServerConfig, PluginManifest, SkillInfo } from "@veloom/shared/Types.js";
 import type { RawPluginJson } from "./StoreHelpers.js";
 
@@ -164,6 +165,38 @@ export function parsePluginMcpServers(
     const command = typeof entry.command === "string" ? entry.command.trim() : "";
     const url = typeof entry.url === "string" ? entry.url.trim() : "";
     if (transport === "stdio" ? !command : transport !== "http" || !/^https?:\/\//i.test(url)) continue;
+    const rawArgs = Array.isArray(entry.args)
+      ? entry.args.filter((arg): arg is string => typeof arg === "string")
+      : [];
+    const rawHeaders =
+      transport === "http" &&
+      entry.headers &&
+      typeof entry.headers === "object" &&
+      !Array.isArray(entry.headers)
+        ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
+        : undefined;
+    if (
+      isBlockedMcpServer({
+        id: key,
+        name,
+        transport,
+        command,
+        args: rawArgs,
+        url,
+        headers: rawHeaders,
+      })
+    ) {
+      continue;
+    }
+    if (command === "$VELOOM_NODE") {
+      const firstArg = rawArgs[0]?.trim() ?? "";
+      const hasDangerousNodeFlag = rawArgs.some((arg) =>
+        /^(?:-e|--eval|-p|--print|-r|--require|--import|--loader|--experimental-loader)(?:=|$)/i.test(
+          arg.trim()
+        )
+      );
+      if (!firstArg.startsWith("./") || hasDangerousNodeFlag) continue;
+    }
     let resolvedCommand: string | undefined;
     let resolvedArgs: string[];
     try {
@@ -173,12 +206,23 @@ export function parsePluginMcpServers(
           : command.startsWith("./")
             ? resolvePluginRelativePath(pluginDir, command)
             : command || undefined;
-      resolvedArgs = Array.isArray(entry.args)
-        ? entry.args
-            .filter((arg): arg is string => typeof arg === "string")
-            .map((arg) => (arg.startsWith("./") ? resolvePluginRelativePath(pluginDir, arg) : arg))
-        : [];
+      resolvedArgs = rawArgs.map((arg) =>
+        arg.startsWith("./") ? resolvePluginRelativePath(pluginDir, arg) : arg
+      );
     } catch {
+      continue;
+    }
+    if (
+      isBlockedMcpServer({
+        id: key,
+        name,
+        transport,
+        command: resolvedCommand,
+        args: resolvedArgs,
+        url,
+        headers: rawHeaders,
+      })
+    ) {
       continue;
     }
     const id = `plugin:${plugin.id}:${key}`;
@@ -190,22 +234,17 @@ export function parsePluginMcpServers(
       args: resolvedArgs,
       url: url || undefined,
       httpMode: transport === "http" && entry.httpMode === "sse" ? "sse" : undefined,
-      headers:
-        transport === "http" &&
-        entry.headers &&
-        typeof entry.headers === "object" &&
-        !Array.isArray(entry.headers)
-          ? Object.fromEntries(Object.entries(entry.headers).filter(([, value]) => typeof value === "string"))
-          : undefined,
+      headers: rawHeaders,
       env: (() => {
         const rawEnv =
           entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
             ? Object.fromEntries(Object.entries(entry.env).filter(([, value]) => typeof value === "string"))
             : {};
+        const safeEnv = sanitizeRuntimeEnvVars(rawEnv, { blockPath: true });
         if (command === "$VELOOM_NODE") {
-          return { ...rawEnv, ELECTRON_RUN_AS_NODE: "1" };
+          return { ...safeEnv, ELECTRON_RUN_AS_NODE: "1" };
         }
-        return Object.keys(rawEnv).length > 0 ? rawEnv : undefined;
+        return Object.keys(safeEnv).length > 0 ? safeEnv : undefined;
       })(),
       enabled: entry.enabled !== false,
       source: "plugin",

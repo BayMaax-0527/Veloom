@@ -24,9 +24,10 @@ test("SecurityRules enforces Shell deny-over-allow, chained segment checks, and 
   assert.equal(evaluateShellCommandPolicy("git status; sudo whoami", policy).decision, "deny");
   assert.equal(evaluateShellCommandPolicy("git push --force origin main", policy).decision, "deny");
 
-  // Single or chained allowlisted commands auto-approve
+  // Single or chained allowlisted commands auto-approve; broad git diff/log and file readers require confirmation
   assert.equal(evaluateShellCommandPolicy("git status", policy).decision, "allow");
-  assert.equal(evaluateShellCommandPolicy("ls -la && git diff HEAD", policy).decision, "allow");
+  assert.equal(evaluateShellCommandPolicy("ls -la && pwd", policy).decision, "allow");
+  assert.equal(evaluateShellCommandPolicy("ls -la && git diff HEAD", policy).decision, "ask");
 
   // Mixed allowed + non-allowed segment requires confirmation
   assert.equal(evaluateShellCommandPolicy("ls -la && npm run deploy", policy).decision, "ask");

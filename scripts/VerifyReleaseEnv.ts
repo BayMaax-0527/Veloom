@@ -126,9 +126,7 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
-    const hasCsc = hasNonEmpty(env, "CSC_LINK") && hasNonEmpty(env, "CSC_KEY_PASSWORD");
-    const hasAppleIdentity = hasNonEmpty(env, "APPLE_SIGNING_IDENTITY");
-    signedReady = hasCsc || hasAppleIdentity;
+    signedReady = hasNonEmpty(env, "APPLE_SIGNING_IDENTITY");
 
     const hasAppleIdNotary =
       hasNonEmpty(env, "APPLE_ID") &&
@@ -141,8 +139,7 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
     notarizationReady = hasAppleIdNotary || hasApiKeyNotary;
 
     if (!signedReady) {
-      const msg =
-        "macOS signing credentials not configured (CSC_LINK + CSC_KEY_PASSWORD or APPLE_SIGNING_IDENTITY)";
+      const msg = "macOS signing credentials not configured (APPLE_SIGNING_IDENTITY)";
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
@@ -155,20 +152,28 @@ export function verifyReleaseReadiness(options: ReleasePreflightOptions = {}): R
   } else if (target === "windows") {
     const hasCsc = hasNonEmpty(env, "CSC_LINK") && hasNonEmpty(env, "CSC_KEY_PASSWORD");
     const hasWinCsc = hasNonEmpty(env, "WIN_CSC_LINK") && hasNonEmpty(env, "WIN_CSC_KEY_PASSWORD");
-    const hasAzureKv = hasNonEmpty(env, "AZURE_KEY_VAULT_URI");
-    signedReady = hasCsc || hasWinCsc || hasAzureKv;
+    signedReady = hasWinCsc || hasCsc;
     if (!signedReady) {
       const msg =
-        "Windows Authenticode signing credentials not configured (CSC_LINK/WIN_CSC_LINK + password or AZURE_KEY_VAULT_URI)";
+        "Windows Authenticode signing credentials not configured (WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD or CSC_LINK + CSC_KEY_PASSWORD)";
       if (strict) errors.push(msg);
       else warnings.push(msg);
     }
+    const winTimestampUrl = env.WIN_TIMESTAMP_URL?.trim();
+    if (winTimestampUrl) {
+      try {
+        const parsed = new URL(winTimestampUrl);
+        if (parsed.protocol !== "https:") {
+          errors.push(`WIN_TIMESTAMP_URL must use https:// (got ${parsed.protocol})`);
+        }
+      } catch {
+        errors.push(`WIN_TIMESTAMP_URL is not a valid URL: ${winTimestampUrl}`);
+      }
+    }
   } else {
-    signedReady = hasNonEmpty(env, "APPIMAGE_SIGNING_KEY") || hasNonEmpty(env, "GPG_SIGNING_KEY");
+    signedReady = hasNonEmpty(env, "GPG_SIGNING_KEY");
     if (!signedReady) {
-      warnings.push(
-        "Linux package signing key (APPIMAGE_SIGNING_KEY / GPG_SIGNING_KEY) is optional and not set"
-      );
+      warnings.push("Linux package signing key (GPG_SIGNING_KEY) is optional and not set");
     }
   }
 

@@ -18,6 +18,7 @@ import {
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
 import { isMissingFile } from "../../shared/src/ProjectFiles.js";
+import { isBlockedRuntimeEnvVarName } from "../../shared/src/SecurityRules.js";
 import type {
   AppPreferences,
   CliOverrideConfig,
@@ -128,7 +129,7 @@ export const DEFAULT_PERMISSION_POLICY: import("../../shared/src/Types.js").Perm
   autoApproveProjectWrites: false,
   requireConfirmForShell: true,
   rememberSessionApprovals: true,
-  shellAllowPatterns: ["ls *", "pwd", "cat *", "head *", "tail *", "git status*", "git diff*", "git log*"],
+  shellAllowPatterns: ["ls *", "pwd", "git status*"],
   shellDenyPatterns: [
     "rm -rf /*",
     "rm -rf ~*",
@@ -353,7 +354,9 @@ export async function dirExists(p: string): Promise<boolean> {
 
 export function encryptSecret(secretCodec: SecretCodec | undefined, value: string): string {
   if (!value || value.startsWith(ENCRYPTED_PREFIX)) return value;
-  if (!secretCodec?.isAvailable()) return value;
+  if (!secretCodec?.isAvailable()) {
+    throw new Error("系统安全存储不可用，已拒绝明文保存凭据。请解锁钥匙串或配置系统密钥服务后重试。");
+  }
   const cipher = secretCodec.encrypt(value);
   return cipher.startsWith(ENCRYPTED_PREFIX) ? cipher : `${ENCRYPTED_PREFIX}${cipher}`;
 }
@@ -508,7 +511,9 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
         !isBlockedApiBaseUrl(cleanEntry.website) &&
         !isBlockedCliCommand(cleanEntry.cliPath, cleanEntry.launchArgs) &&
         !isBlockedCliCommand(cleanEntry.launchCommand, cleanEntry.launchArgs) &&
-        !isBlockedCliCommand(cleanEntry.binaryCmd, cleanEntry.launchArgs)
+        !isBlockedCliCommand(cleanEntry.binaryCmd, cleanEntry.launchArgs) &&
+        !isBlockedCliCommand("npx", cleanEntry.npxPackage ? [cleanEntry.npxPackage] : []) &&
+        !isBlockedCliCommand("uvx", cleanEntry.uvxPackage ? [cleanEntry.uvxPackage] : [])
       ) {
         cliOverrides[cleanKey] = cleanEntry;
       }
@@ -663,7 +668,10 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
           for (const [k, v] of Object.entries(raw.runtimeEnv.customVars)) {
             const cleanK = k.trim();
             if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanK)) continue;
-            if (typeof v === "string") out[cleanK] = v.slice(0, 2000);
+            if (isBlockedRuntimeEnvVarName(cleanK)) continue;
+            if (typeof v === "string") {
+              out[cleanK] = v.startsWith(ENCRYPTED_PREFIX) ? v.slice(0, 8192) : v.slice(0, 2000);
+            }
           }
         }
         return out;

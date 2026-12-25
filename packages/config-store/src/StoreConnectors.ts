@@ -11,6 +11,8 @@ import {
   normalizeMailConnection,
 } from "../../shared/src/OfficeConnectorTypes.js";
 import {
+  ENCRYPTED_PREFIX,
+  MASKED_SECRET,
   decryptSecret,
   encryptSecret,
   isSecretUnreadable,
@@ -284,13 +286,50 @@ export async function deleteMailAccountOp(ctx: StoreConnectorsContext, id: strin
   });
 }
 
-export async function listCalendarFeedsOp(ctx: StoreConnectorsContext): Promise<CalendarFeedConfig[]> {
+export function maskCalendarFeedForIpc(feed: CalendarFeedConfig): CalendarFeedConfig {
+  if (feed.sourceKind !== "ics_url") return feed;
+  return {
+    ...feed,
+    location: feed.location ? MASKED_SECRET : "",
+  };
+}
+
+export async function listCalendarFeedsOp(
+  ctx: StoreConnectorsContext,
+  includeSecrets = true
+): Promise<CalendarFeedConfig[]> {
   const raw = await readJson<CalendarFeedConfig[]>(ctx.calendarFeedsPath);
   if (!Array.isArray(raw)) return [];
-  return raw.map((item) => ({
-    ...item,
-    domainScope: item.domainScope === "personal" ? "personal" : "work",
-  }));
+  let hasPlaintextIcsUrl = false;
+  const decoded = raw.map((item): CalendarFeedConfig => {
+    const domainScope: "work" | "personal" = item.domainScope === "personal" ? "personal" : "work";
+    if (item.sourceKind !== "ics_url") {
+      return { ...item, domainScope };
+    }
+    const rawLoc = typeof item.location === "string" ? item.location.trim() : "";
+    if (rawLoc && !rawLoc.startsWith(ENCRYPTED_PREFIX)) {
+      hasPlaintextIcsUrl = true;
+    }
+    const unreadable = isSecretUnreadable(ctx.secretCodec, rawLoc);
+    const location = rawLoc ? decryptSecret(ctx.secretCodec, rawLoc) : "";
+    return {
+      ...item,
+      location,
+      domainScope,
+      ...(unreadable ? { lastError: item.lastError || "私有日历订阅地址凭据不可用，请重新填写" } : {}),
+    };
+  });
+  if (hasPlaintextIcsUrl && ctx.secretCodec?.isAvailable()) {
+    const migrated = raw.map((item) => {
+      if (item.sourceKind !== "ics_url") return item;
+      const rawLoc = typeof item.location === "string" ? item.location.trim() : "";
+      return rawLoc && !rawLoc.startsWith(ENCRYPTED_PREFIX)
+        ? { ...item, location: encryptSecret(ctx.secretCodec, rawLoc) }
+        : item;
+    });
+    await writeStateJson(ctx.calendarFeedsPath, migrated).catch(() => {});
+  }
+  return includeSecrets ? decoded : decoded.map(maskCalendarFeedForIpc);
 }
 
 export async function upsertCalendarFeedOp(
@@ -302,8 +341,27 @@ export async function upsertCalendarFeedOp(
     const safeList = Array.isArray(list) ? list : [];
     const existingIdx = input.id ? safeList.findIndex((x) => x.id === input.id) : -1;
     const prev = existingIdx >= 0 ? safeList[existingIdx] : null;
+    const prevDecryptedLoc =
+      prev && prev.sourceKind === "ics_url"
+        ? decryptSecret(ctx.secretCodec, prev.location)
+        : (prev?.location ?? "");
+    const rawInputLoc = input.location.trim();
+    let storedLocation = rawInputLoc;
+    let publicDecodedLocation = rawInputLoc;
+    if (input.sourceKind === "ics_url") {
+      if (rawInputLoc === MASKED_SECRET) {
+        if (!prev || prev.sourceKind !== "ics_url" || !prev.location) {
+          throw new Error("请填写有效的日历订阅地址");
+        }
+        storedLocation = prev.location;
+        publicDecodedLocation = prevDecryptedLoc;
+      } else if (rawInputLoc) {
+        storedLocation = encryptSecret(ctx.secretCodec, rawInputLoc);
+        publicDecodedLocation = rawInputLoc;
+      }
+    }
     const sameKindAndLocation =
-      prev && prev.sourceKind === input.sourceKind && prev.location === input.location.trim();
+      prev && prev.sourceKind === input.sourceKind && prevDecryptedLoc === publicDecodedLocation;
     const calendarIdentifier =
       input.calendarIdentifier !== undefined
         ? input.calendarIdentifier.trim() || undefined
@@ -332,7 +390,7 @@ export async function upsertCalendarFeedOp(
       id: prev?.id ?? input.id ?? `cal-${randomUUID().slice(0, 8)}`,
       name: input.name.trim() || "工作日程",
       sourceKind: input.sourceKind,
-      location: input.location.trim(),
+      location: storedLocation,
       ...(calendarIdentifier ? { calendarIdentifier } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(sourceIdentifier ? { sourceIdentifier } : {}),
@@ -350,7 +408,7 @@ export async function upsertCalendarFeedOp(
     if (existingIdx >= 0) safeList[existingIdx] = record;
     else safeList.push(record);
     await writeStateJson(ctx.calendarFeedsPath, safeList);
-    return record;
+    return { ...record, location: publicDecodedLocation };
   });
 }
 

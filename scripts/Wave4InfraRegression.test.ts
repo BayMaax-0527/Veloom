@@ -300,8 +300,7 @@ test("VerifyReleaseEnv validates semver, strict signing credentials, HTTPS feed 
     strict: true,
     expectedTag: `v${pkg.version}`,
     env: {
-      CSC_LINK: "base64-p12",
-      CSC_KEY_PASSWORD: "secret",
+      APPLE_SIGNING_IDENTITY: "Developer ID Application: Veloom (TEAM12345)",
       APPLE_ID: "dev@example.com",
       APPLE_APP_SPECIFIC_PASSWORD: "app-pw",
       APPLE_TEAM_ID: "TEAM12345",

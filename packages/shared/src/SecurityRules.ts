@@ -2,7 +2,69 @@ import { realpath } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { getBlockedClaudePolicyReason, isBlockedCliCommand } from "./BlockedProviders.js";
 import type { BudgetStatusSnapshot, PermissionPolicy } from "./Types.js";
+
+const BLOCKED_RUNTIME_ENV_PREFIXES = ["LD_", "DYLD_", "ELECTRON_", "CHROME_"] as const;
+
+const BLOCKED_VELOOM_CONTROL_PREFIXES = (
+  "VELOOM_CUA_ VELOOM_SMOKE_ VELOOM_SELF_ VELOOM_OFFICE_ VELOOM_AUTHORIZED_ " +
+  "VELOOM_TRUSTED_ VELOOM_PROTECTED_ VELOOM_MCP_ VELOOM_LOOM_ VELOOM_CANVAS_ " +
+  "VELOOM_GMAIL_ VELOOM_MICROSOFT_"
+).split(" ");
+
+const BLOCKED_RUNTIME_ENV_EXACT = new Set(
+  (
+    "NODE_OPTIONS NODE_EXTRA_CA_CERTS NODE_PATH NODE_REDIRECT_WARNINGS " +
+    "PYTHONSTARTUP PYTHONPATH PYTHONHOME PYTHONINSPECT PYTHONUSERBASE " +
+    "BASH_ENV ENV ZDOTDIR IFS SHELLOPTS PS4 PROMPT_COMMAND " +
+    "GIT_SSH_COMMAND GIT_SSH GIT_EXEC_PATH GIT_EXTERNAL_DIFF GIT_PAGER " +
+    "GIT_EDITOR GIT_TEMPLATE_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT " +
+    "PERL5OPT PERL5LIB RUBYOPT RUBYLIB JAVA_TOOL_OPTIONS _JAVA_OPTIONS " +
+    "GCONV_PATH HOSTALIASES LOCALDOMAIN MALLOC_CONF COMSPEC PATHEXT " +
+    "VELOOM_DEV_URL VELOOM_INTERACTIVE_SMOKE VELOOM_HEADLESS VELOOM_TRASH_DIR " +
+    "VELOOM_TRASH_TARGET VELOOM_LOCK_DIR VELOOM_DATA_DIR VELOOM_DRAFTS_DIR " +
+    "VELOOM_WORKSPACE_NAME VELOOM_PROJECT_ROOT"
+  ).split(" ")
+);
+
+export function isBlockedRuntimeEnvVarName(
+  name: string,
+  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean }
+): boolean {
+  const upper = name.trim().toUpperCase();
+  if (!upper) return true;
+  if (options?.blockPath && upper === "PATH") return true;
+  if (BLOCKED_RUNTIME_ENV_EXACT.has(upper)) return true;
+  if (BLOCKED_RUNTIME_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) return true;
+  if (!options?.allowNonControlVeloom && upper.startsWith("VELOOM_")) return true;
+  return BLOCKED_VELOOM_CONTROL_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
+
+export function sanitizeRuntimeEnvVars(
+  vars: Record<string, string | undefined> | null | undefined,
+  options?: { blockPath?: boolean; allowNonControlVeloom?: boolean; maxValueLen?: number }
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!vars || typeof vars !== "object") return out;
+  const maxLen = options?.maxValueLen ?? 2000;
+  for (const [rawKey, rawVal] of Object.entries(vars)) {
+    const cleanKey = rawKey.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanKey)) continue;
+    if (
+      isBlockedRuntimeEnvVarName(cleanKey, {
+        blockPath: options?.blockPath,
+        allowNonControlVeloom: options?.allowNonControlVeloom,
+      })
+    ) {
+      continue;
+    }
+    if (typeof rawVal === "string") {
+      out[cleanKey] = rawVal.slice(0, maxLen);
+    }
+  }
+  return out;
+}
 
 /**
  * Linear-time glob matcher supporting `*` and `?` without regex ReDoS risk.
@@ -260,8 +322,8 @@ function splitShellSegments(
       if (ch === "(" || ch === ")") {
         hasSubshellOrRedirect = true;
       }
-      // Output redirection / heredoc (>, >>, >|, &>, <<)
-      if (ch === ">" || (ch === "<" && next === "<")) {
+      // Input/output redirection and heredoc (<, <<, >, >>, >|, &>)
+      if (ch === ">" || ch === "<") {
         hasSubshellOrRedirect = true;
       }
       // Line breaks always separate shell commands
@@ -319,13 +381,227 @@ function splitShellSegments(
   return { segments, hasSubshellOrRedirect };
 }
 
+export interface ShellPolicyEvalContext {
+  projectRoot?: string | null;
+  cwd?: string | null;
+  dataDir?: string | null;
+}
+
+const FILE_CONTENT_READ_COMMANDS = new Set(
+  "cat head tail less more sed awk strings base64 xxd hexdump od nl tac rev cut grep rg type get-content gc".split(
+    " "
+  )
+);
+
+const AUTO_ALLOW_BLOCKED_WRAPPERS = new Set("env command builtin exec nohup nice timeout".split(" "));
+
+const DANGEROUS_GIT_EXACT_FLAGS = new Set(
+  (
+    "--output -o --ext-diff --textconv --no-index -c --config-env --git-dir --work-tree " +
+    "--exec-path --namespace --super-prefix --exec --upload-pack --receive-pack --paginate --pager"
+  ).split(" ")
+);
+
+const DANGEROUS_GIT_PREFIX_FLAGS = (
+  "--output= -o= --config-env= --git-dir= --work-tree= --exec-path= " +
+  "--namespace= --super-prefix= --exec= --upload-pack= --receive-pack= --pager="
+).split(" ");
+
+const SENSITIVE_HOST_TOKEN_RE =
+  /(?:^|[\\/])(?:\.ssh|\.aws|\.gnupg|\.kube|Keychains|api-providers\.json|mail-accounts\.json|mcp-tokens\.json|web-search\.json|calendar-feeds\.json|preferences\.json|veloom\.sqlite|mcp\.json)(?:[\\/]|$)/i;
+
+function hasUnquotedVariableExpansion(segment: string): boolean {
+  let inSingle = false;
+  let escaped = false;
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (!inSingle && ch === "$") return true;
+  }
+  return false;
+}
+
+function tokenizeShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let hasToken = false;
+  const push = () => {
+    if (hasToken || current.length > 0) {
+      tokens.push(current);
+      current = "";
+      hasToken = false;
+    }
+  };
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      escaped = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      hasToken = true;
+      continue;
+    }
+    if (!inSingle && !inDouble && /\s/.test(ch)) {
+      push();
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+  push();
+  return tokens;
+}
+
+function isDangerousGitAutoAllowArgs(args: readonly string[]): boolean {
+  let seenSubcommand = false;
+  for (const arg of args) {
+    const lower = arg.toLowerCase();
+    if (
+      DANGEROUS_GIT_EXACT_FLAGS.has(lower) ||
+      DANGEROUS_GIT_PREFIX_FLAGS.some((prefix) => lower.startsWith(prefix)) ||
+      arg === "-C" ||
+      (arg.length > 2 && (arg.startsWith("-C") || arg.startsWith("-c")))
+    ) {
+      return true;
+    }
+    if (!seenSubcommand && arg === "-p") return true;
+    if (!seenSubcommand && !arg.startsWith("-")) seenSubcommand = true;
+  }
+  return false;
+}
+
+function isUnsafeAutoAllowPathToken(
+  token: string,
+  mergedSensitivePatterns: string[],
+  isFileReader: boolean,
+  isFlagToken: boolean,
+  context?: ShellPolicyEvalContext
+): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("~")) return true;
+  if (/^(?:\/|\\|[A-Za-z]:)/.test(trimmed)) return true;
+  if (trimmed === ".." || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed)) return true;
+  if (SENSITIVE_HOST_TOKEN_RE.test(trimmed)) return true;
+  if (isProtectedSensitiveFile(trimmed, mergedSensitivePatterns).protected) return true;
+
+  if (isFileReader && !isFlagToken) {
+    if (/[*?[\]]/.test(trimmed)) return true;
+    const normalized = trimmed.replaceAll("\\", "/");
+    if (normalized.split("/").some((seg) => seg.startsWith(".") && seg !== ".")) {
+      return true;
+    }
+  }
+
+  if (context?.projectRoot && !isFlagToken) {
+    const baseDir = context.cwd || context.projectRoot;
+    const realRoot = canonicalizeHostPath(context.projectRoot);
+    const candidate = canonicalizeHostPath(resolve(baseDir, trimmed));
+    if (!isContainedPath(candidate, realRoot)) return true;
+    const hostCheck = isBlockedSensitiveHostPath({
+      realTargetPath: candidate,
+      dataDir: context.dataDir,
+      protectedFilePatterns: mergedSensitivePatterns,
+    });
+    if (hostCheck.blocked) return true;
+  }
+
+  return false;
+}
+
+export function isShellSegmentSafeForAutoAllow(
+  segment: string,
+  protectedFilePatterns?: string[],
+  context?: ShellPolicyEvalContext
+): boolean {
+  const trimmed = segment.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("{") || trimmed.endsWith("}")) return false;
+  if (hasUnquotedVariableExpansion(trimmed)) return false;
+
+  const tokens = tokenizeShellSegment(trimmed);
+  if (tokens.length === 0) return false;
+  const cmdToken = tokens[0]!;
+  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(cmdToken)) return false;
+  if (/^(?:~|\/|\\|[A-Za-z]:)/.test(cmdToken) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(cmdToken)) {
+    return false;
+  }
+  const cmdBase = basename(cmdToken.replaceAll("\\", "/"))
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/i, "");
+  if (!cmdBase || AUTO_ALLOW_BLOCKED_WRAPPERS.has(cmdBase)) return false;
+
+  const args = tokens.slice(1);
+  if (cmdBase === "git" && isDangerousGitAutoAllowArgs(args)) {
+    return false;
+  }
+
+  const mergedSensitivePatterns = Array.from(
+    new Set([...DEFAULT_SENSITIVE_PATTERNS, ...(protectedFilePatterns ?? [])])
+  );
+  const isFileReader = FILE_CONTENT_READ_COMMANDS.has(cmdBase);
+  let pastDoubleDash = false;
+
+  for (const arg of args) {
+    if (arg === "--" && !pastDoubleDash) {
+      pastDoubleDash = true;
+      continue;
+    }
+    const isFlag = !pastDoubleDash && arg.startsWith("-") && arg.length > 1;
+    if (isFlag) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx > 0 && eqIdx < arg.length - 1) {
+        const rhs = arg.slice(eqIdx + 1);
+        if (isUnsafeAutoAllowPathToken(rhs, mergedSensitivePatterns, isFileReader, false, context)) {
+          return false;
+        }
+      }
+      continue;
+    }
+    if (isUnsafeAutoAllowPathToken(arg, mergedSensitivePatterns, isFileReader, false, context)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Evaluates a Shell command against Deny list (highest precedence), Allow list,
  * and finally `requireConfirmForShell`.
  */
 export function evaluateShellCommandPolicy(
   command: string,
-  policy: Pick<PermissionPolicy, "requireConfirmForShell" | "shellAllowPatterns" | "shellDenyPatterns">
+  policy: Pick<PermissionPolicy, "requireConfirmForShell" | "shellAllowPatterns" | "shellDenyPatterns"> &
+    Partial<Pick<PermissionPolicy, "protectedFilePatterns">>,
+  context?: ShellPolicyEvalContext
 ): ShellCommandDecision {
   const raw = command.trim();
   if (!raw) return { decision: "deny", matchedRule: "empty" };
@@ -352,14 +628,16 @@ export function evaluateShellCommandPolicy(
 
   // Never auto-allow commands containing subshells, backticks, process substitution, or redirection
   if (!hasSubshellOrRedirect) {
-    // Allowlist only auto-approves when EVERY chained segment matches an allow rule
+    // Allowlist only auto-approves when EVERY chained segment matches an allow rule AND passes strict safety checks
     const allowRules = policy.shellAllowPatterns ?? [];
     if (allowRules.length > 0 && segments.length > 0) {
-      const allAllowed = segments.every((seg) =>
-        allowRules.some((rule) => {
-          const trimmedRule = rule.trim();
-          return trimmedRule.length > 0 && matchGlobPattern(seg, trimmedRule, true);
-        })
+      const allAllowed = segments.every(
+        (seg) =>
+          isShellSegmentSafeForAutoAllow(seg, policy.protectedFilePatterns, context) &&
+          allowRules.some((rule) => {
+            const trimmedRule = rule.trim();
+            return trimmedRule.length > 0 && matchGlobPattern(seg, trimmedRule, true);
+          })
       );
       if (allAllowed) {
         const firstMatch = allowRules.find((r) => r.trim() && matchGlobPattern(segments[0], r.trim(), true));
@@ -513,6 +791,9 @@ export function validateCliProbeRequest(
       return { ok: false, error: `不允许的版本探测参数：${trimmed}` };
     }
     safeArgs.push(trimmed);
+  }
+  if (isBlockedCliCommand(clean, safeArgs)) {
+    return { ok: false, error: getBlockedClaudePolicyReason() };
   }
   return { ok: true, command: clean, versionArgs: safeArgs };
 }

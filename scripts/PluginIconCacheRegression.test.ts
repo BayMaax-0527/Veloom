@@ -33,6 +33,7 @@ const VALID_PNG = makePngBytes(64, 64, 1);
 const UPDATED_PNG = makePngBytes(64, 64, 2);
 const SMALL_PNG = makePngBytes(16, 16, 3);
 const VALID_SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>', "utf8");
+const MOCK_PUBLIC_LOOKUP = async () => [{ address: "93.184.216.34" }];
 
 async function trashDir(dir: string): Promise<void> {
   if (!existsSync(dir)) return;
@@ -125,7 +126,11 @@ test("PluginIconCache persists icons across restarts (miss -> hit-mem -> hit-dis
       });
     };
 
-    const cache1 = new PluginIconCache({ cacheDir: dir, fetchImpl: mockFetch });
+    const cache1 = new PluginIconCache({
+      cacheDir: dir,
+      fetchImpl: mockFetch,
+      lookupImpl: MOCK_PUBLIC_LOOKUP,
+    });
     const urls = ["https://cdn.example.com/notion.png"];
 
     // 1. Cold miss -> fetches once and writes to disk
@@ -197,7 +202,11 @@ test("PluginIconCache falls back across 404/HTML/16x16 Google globe/unsafe redir
       return new Response("unexpected", { status: 500 });
     };
 
-    const cache = new PluginIconCache({ cacheDir: dir, fetchImpl: mockFetch });
+    const cache = new PluginIconCache({
+      cacheDir: dir,
+      fetchImpl: mockFetch,
+      lookupImpl: MOCK_PUBLIC_LOOKUP,
+    });
     const candidates = [
       "https://broken.example.com/logo.png",
       "https://google.com/s2/favicons?domain=demo.test&sz=128",
@@ -249,6 +258,7 @@ test("PluginIconCache serves stale-while-revalidate, respects negative cache, an
     const cache = new PluginIconCache({
       cacheDir: dir,
       fetchImpl: mockFetch,
+      lookupImpl: MOCK_PUBLIC_LOOKUP,
       ttlMs: 1_000,
       negativeTtlMs: 5_000,
       maxDiskEntries: 2,
@@ -304,6 +314,7 @@ test("PluginIconCache.handleProtocolRequest sets immutable cache headers, SVG sa
   try {
     const cache = new PluginIconCache({
       cacheDir: dir,
+      lookupImpl: MOCK_PUBLIC_LOOKUP,
       fetchImpl: async () =>
         new Response(new Uint8Array(VALID_SVG), {
           status: 200,

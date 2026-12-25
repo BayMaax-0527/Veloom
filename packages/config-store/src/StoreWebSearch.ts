@@ -157,6 +157,7 @@ export function updateWebSearchConfigOp(
   patch: WebSearchConfigPatch
 ): Promise<WebSearchPublicConfig> {
   return serialize(async () => {
+    const rawStored = normalizeStoredConfig(await readJson<unknown>(filePath));
     const current = await readWebSearchConfigOp(filePath, codec);
     const next: WebSearchStoredConfig = {
       preferredChannel:
@@ -173,45 +174,58 @@ export function updateWebSearchConfigOp(
           : current.allowControlledFallback,
       providers: { ...current.providers },
     };
-    if (patch.providers) {
-      for (const id of WEB_SEARCH_PROVIDER_ORDER) {
-        const providerPatch = patch.providers[id];
-        if (!providerPatch) continue;
-        const prev = current.providers[id];
-        let nextApiKey = prev.apiKey;
-        let nextUnavailable = prev.credentialsUnavailable;
-        let nextRequiresKey = prev.requiresKey;
-        if (providerPatch.clearApiKey) {
-          nextApiKey = undefined;
+    const nextForDisk: WebSearchStoredConfig = {
+      ...next,
+      providers: { ...rawStored.providers },
+    };
+    for (const id of WEB_SEARCH_PROVIDER_ORDER) {
+      const providerPatch = patch.providers?.[id];
+      if (!providerPatch) continue;
+      const prev = current.providers[id];
+      const prevRaw = rawStored.providers[id];
+      let nextApiKey = prev.apiKey;
+      let nextDiskApiKey = prevRaw.apiKey;
+      let nextUnavailable = prev.credentialsUnavailable;
+      let nextRequiresKey = prev.requiresKey;
+      if (providerPatch.clearApiKey) {
+        nextApiKey = undefined;
+        nextDiskApiKey = undefined;
+        nextUnavailable = undefined;
+        nextRequiresKey = undefined;
+      } else if (typeof providerPatch.apiKey === "string") {
+        const trimmed = providerPatch.apiKey.trim();
+        if (trimmed) {
+          nextApiKey = trimmed;
+          nextDiskApiKey = encryptSecret(codec, trimmed);
           nextUnavailable = undefined;
           nextRequiresKey = undefined;
-        } else if (typeof providerPatch.apiKey === "string") {
-          const trimmed = providerPatch.apiKey.trim();
-          if (trimmed) {
-            nextApiKey = trimmed;
-            nextUnavailable = undefined;
-            nextRequiresKey = undefined;
-          }
         }
-        next.providers[id] = {
-          enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : prev.enabled,
-          ...(nextApiKey ? { apiKey: nextApiKey } : {}),
-          ...(nextRequiresKey ? { requiresKey: true } : {}),
-          ...(nextUnavailable ? { credentialsUnavailable: true } : {}),
-          ...(providerPatch.baseUrl !== undefined
-            ? { baseUrl: providerPatch.baseUrl.trim() }
-            : prev.baseUrl !== undefined
-              ? { baseUrl: prev.baseUrl }
-              : {}),
-          ...(providerPatch.searchEngineId !== undefined
-            ? { searchEngineId: providerPatch.searchEngineId.trim() }
-            : prev.searchEngineId !== undefined
-              ? { searchEngineId: prev.searchEngineId }
-              : {}),
-        };
       }
+      const sharedMeta = {
+        enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : prev.enabled,
+        ...(nextRequiresKey ? { requiresKey: true } : {}),
+        ...(nextUnavailable ? { credentialsUnavailable: true } : {}),
+        ...(providerPatch.baseUrl !== undefined
+          ? { baseUrl: providerPatch.baseUrl.trim() }
+          : prev.baseUrl !== undefined
+            ? { baseUrl: prev.baseUrl }
+            : {}),
+        ...(providerPatch.searchEngineId !== undefined
+          ? { searchEngineId: providerPatch.searchEngineId.trim() }
+          : prev.searchEngineId !== undefined
+            ? { searchEngineId: prev.searchEngineId }
+            : {}),
+      };
+      next.providers[id] = {
+        ...sharedMeta,
+        ...(nextApiKey ? { apiKey: nextApiKey } : {}),
+      };
+      nextForDisk.providers[id] = {
+        ...sharedMeta,
+        ...(nextDiskApiKey ? { apiKey: nextDiskApiKey } : {}),
+      };
     }
-    await saveRawWebSearchConfig(filePath, codec, next);
+    await saveRawWebSearchConfig(filePath, codec, nextForDisk);
     return toPublicWebSearchConfig(next);
   });
 }

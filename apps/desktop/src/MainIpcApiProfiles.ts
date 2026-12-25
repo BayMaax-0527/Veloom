@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchApiModels, testApiProfile } from "@veloom/acp-gateway";
+import { MASKED_SECRET, maskApiProfileForIpc } from "@veloom/config-store";
 import type { ApiProviderProfile } from "@veloom/shared/Types.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import {
@@ -16,11 +17,55 @@ import {
   sendEvent,
   notifyLoom2Updated,
 } from "./MainRuntime.js";
+
+function normalizeProfileUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "");
+}
+
+async function resolveMaskedApiCredentials<
+  T extends Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers"> & { id?: string },
+>(rt: MainRuntime, draft: T): Promise<T> {
+  const needsKey = draft.apiKey.trim() === MASKED_SECRET;
+  const maskedHeaderKeys = Object.entries(draft.headers ?? {})
+    .filter(([, value]) => value === MASKED_SECRET)
+    .map(([key]) => key);
+  if (!needsKey && maskedHeaderKeys.length === 0) return draft;
+
+  const saved = await rt.configStore.listApiProfiles();
+  const targetUrl = normalizeProfileUrl(draft.baseUrl);
+  const candidate = draft.id
+    ? saved.find(
+        (p) =>
+          p.id === draft.id && p.protocol === draft.protocol && normalizeProfileUrl(p.baseUrl) === targetUrl
+      )
+    : saved.find((p) => p.protocol === draft.protocol && normalizeProfileUrl(p.baseUrl) === targetUrl);
+  if (!candidate) {
+    throw new Error("服务地址或协议已变更，请重新填写密钥后再继续");
+  }
+  const resolvedApiKey = needsKey ? candidate.apiKey : draft.apiKey;
+  let resolvedHeaders = draft.headers;
+  if (maskedHeaderKeys.length > 0 && draft.headers) {
+    const nextHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(draft.headers)) {
+      if (v === MASKED_SECRET) {
+        if (!candidate.headers || !Object.hasOwn(candidate.headers, k)) {
+          throw new Error(`服务地址或协议已变更，请重新填写请求头 ${k}`);
+        }
+        nextHeaders[k] = candidate.headers[k]!;
+      } else {
+        nextHeaders[k] = v;
+      }
+    }
+    resolvedHeaders = nextHeaders;
+  }
+  return { ...draft, apiKey: resolvedApiKey, headers: resolvedHeaders };
+}
+
 export function registerApiProfiles(rt: MainRuntime) {
   const handle = createScopedIpcRegistrar(rt, "main-only");
   const idArg = z.tuple([z.string().min(1)]);
   const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);
-  handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfiles());
+  handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfilesPublic());
   async function changeApiProfile(id: string, save: () => Promise<ApiProviderProfile[]>) {
     const previous = await rt.configStore.listApiProfiles().catch(() => null);
     const updated = await save();
@@ -49,7 +94,7 @@ export function registerApiProfiles(rt: MainRuntime) {
     ) {
       await rt.loomCore.settingsChanged();
     } else if (changed) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "chat-instance");
-    return updated;
+    return updated.map(maskApiProfileForIpc);
   }
   handle("veloom:providers:upsertApiProfile", (_e, profile: ApiProviderProfile) =>
     changeApiProfile(profile.id, () => rt.configStore.upsertApiProfile(profile))
@@ -65,13 +110,24 @@ export function registerApiProfiles(rt: MainRuntime) {
       changeApiProfile(id, () => rt.configStore.toggleApiProfile(id, enabled)),
     { argsSchema: idAndBoolArgs }
   );
-  handle("veloom:providers:testApiProfile", (_e, profile: ApiProviderProfile) =>
-    testApiProfile(profile, electronFetch)
-  );
+  handle("veloom:providers:testApiProfile", async (_e, profile: ApiProviderProfile) => {
+    try {
+      const resolved = await resolveMaskedApiCredentials(rt, profile);
+      return await testApiProfile(resolved, electronFetch);
+    } catch (err) {
+      return { ok: false, latencyMs: 0, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
   handle(
     "veloom:providers:fetchApiModels",
-    (_e, profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">) =>
-      fetchApiModels(profile, electronFetch)
+    async (_e, profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "headers">) => {
+      try {
+        const resolved = await resolveMaskedApiCredentials(rt, profile);
+        return await fetchApiModels(resolved, electronFetch);
+      } catch (err) {
+        return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) };
+      }
+    }
   );
   handle("veloom:providers:securityStatus", () => ({
     keychainEncrypted: rt.configStore.isKeychainEncryptionActive(),

@@ -490,14 +490,16 @@ async function requestGemini(options: ProviderRequest): Promise<ApiCompletion> {
 
   const url = buildGeminiUrl(
     profile.baseUrl,
-    `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
-    profile.apiKey.trim()
+    `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
   );
   const thinkingConfig = geminiThinkingConfig(model, options.thoughtLevel);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(profile.headers ?? {}),
   };
+  if (profile.apiKey.trim()) {
+    headers["x-goog-api-key"] = profile.apiKey.trim();
+  }
 
   const functionDeclarations = (options.tools ?? []).map((t) => ({
     name: t.name,

@@ -12,6 +12,7 @@ import {
   isBlockedMarketplaceSource,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { isBlockedRuntimeEnvVarName } from "../../shared/src/SecurityRules.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import type {
   ApiProviderProfile,
@@ -24,11 +25,13 @@ import type {
 import {
   DEFAULT_MARKETPLACE_SOURCES,
   ENCRYPTED_PREFIX,
+  MASKED_SECRET,
   decryptRecord,
   decryptSecret,
   encryptRecord,
   encryptSecret,
   marketplaceSourceIdentity,
+  maskRecord,
   readJson,
   sanitizeCliOverrideEntry,
   sanitizePermissionPolicy,
@@ -75,7 +78,37 @@ export function setPermissionPolicyOp(
   });
 }
 
-export async function getAppPreferencesOp(
+export function maskApiProfileForIpc(profile: ApiProviderProfile): ApiProviderProfile {
+  return {
+    ...profile,
+    apiKey: profile.apiKey ? MASKED_SECRET : "",
+    headers: maskRecord(profile.headers),
+  };
+}
+
+export function maskAppPreferencesForIpc(prefs: AppPreferences): AppPreferences {
+  return {
+    ...prefs,
+    runtimeEnv: {
+      customVars: maskRecord(prefs.runtimeEnv?.customVars) ?? {},
+      extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
+    },
+  };
+}
+
+function decodePreferencesCustomVars(prefs: AppPreferences, secretCodec?: SecretCodec): AppPreferences {
+  const rawVars = prefs.runtimeEnv?.customVars ?? {};
+  const decoded = decryptRecord(secretCodec, rawVars) ?? {};
+  return {
+    ...prefs,
+    runtimeEnv: {
+      customVars: decoded,
+      extraPathDirs: [...(prefs.runtimeEnv?.extraPathDirs ?? [])],
+    },
+  };
+}
+
+async function readRawAppPreferencesOp(
   preferencesPath: string,
   throwOnCorrupt = false
 ): Promise<AppPreferences> {
@@ -93,6 +126,29 @@ export async function getAppPreferencesOp(
   }
 }
 
+export async function getAppPreferencesOp(
+  preferencesPath: string,
+  throwOnCorrupt = false,
+  secretCodec?: SecretCodec
+): Promise<AppPreferences> {
+  const raw = await readRawAppPreferencesOp(preferencesPath, throwOnCorrupt);
+  const rawCustomVars = raw.runtimeEnv?.customVars ?? {};
+  const hasPlaintextCustomVars = Object.values(rawCustomVars).some(
+    (value) => value && !value.startsWith(ENCRYPTED_PREFIX)
+  );
+  if (secretCodec?.isAvailable() && hasPlaintextCustomVars) {
+    const encrypted: AppPreferences = {
+      ...raw,
+      runtimeEnv: {
+        customVars: encryptRecord(secretCodec, rawCustomVars) ?? {},
+        extraPathDirs: [...(raw.runtimeEnv?.extraPathDirs ?? [])],
+      },
+    };
+    await writeStateJson(preferencesPath, encrypted).catch(() => {});
+  }
+  return decodePreferencesCustomVars(raw, secretCodec);
+}
+
 export type PreparePreferencesWrite = (next: AppPreferences) => { commit(): void; rollback(): void };
 
 export function setHiddenCliProviderOp(
@@ -100,14 +156,15 @@ export function setHiddenCliProviderOp(
   serialize: <T>(operation: () => Promise<T>) => Promise<T>,
   providerId: string,
   hidden: boolean,
-  overridePatch?: CliOverrideConfig
+  overridePatch?: CliOverrideConfig,
+  secretCodec?: SecretCodec
 ): Promise<AppPreferences> {
   return serialize(async () => {
-    const current = await getAppPreferencesOp(preferencesPath, true);
-    const set = new Set(current.hiddenCliProviders);
+    const currentRaw = await readRawAppPreferencesOp(preferencesPath, true);
+    const set = new Set(currentRaw.hiddenCliProviders);
     if (hidden) set.add(providerId);
     else set.delete(providerId);
-    const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
+    const nextCliOverrides: Record<string, CliOverrideConfig> = { ...currentRaw.cliOverrides };
     if (overridePatch) {
       const mergedEntry: CliOverrideConfig = { ...(nextCliOverrides[providerId] ?? {}), ...overridePatch };
       const cleaned = sanitizeCliOverrideEntry(mergedEntry);
@@ -115,12 +172,12 @@ export function setHiddenCliProviderOp(
       else delete nextCliOverrides[providerId];
     }
     const merged = sanitizePreferences({
-      ...current,
+      ...currentRaw,
       hiddenCliProviders: Array.from(set),
       cliOverrides: nextCliOverrides,
     });
     await writeStateJson(preferencesPath, merged);
-    return merged;
+    return decodePreferencesCustomVars(merged, secretCodec);
   });
 }
 
@@ -128,10 +185,12 @@ export function setAppPreferencesOp(
   preferencesPath: string,
   serialize: <T>(operation: () => Promise<T>) => Promise<T>,
   patch: AppPreferencesPatch,
-  prepare?: PreparePreferencesWrite
+  prepare?: PreparePreferencesWrite,
+  secretCodec?: SecretCodec
 ): Promise<AppPreferences> {
   return serialize(async () => {
-    const current = await getAppPreferencesOp(preferencesPath, true);
+    const currentRaw = await readRawAppPreferencesOp(preferencesPath, true);
+    const current = decodePreferencesCustomVars(currentRaw, secretCodec);
     const nextCliOverrides: Record<string, CliOverrideConfig> = { ...current.cliOverrides };
     if (patch.cliOverrides) {
       for (const [k, v] of Object.entries(patch.cliOverrides)) {
@@ -218,16 +277,35 @@ export function setAppPreferencesOp(
         : current.agentRuntime,
       runtimeEnv: patch.runtimeEnv
         ? {
-            customVars:
-              patch.runtimeEnv.customVars !== undefined
-                ? patch.runtimeEnv.customVars
-                : (current.runtimeEnv?.customVars ?? {}),
+            customVars: (() => {
+              const prevRawVars = currentRaw.runtimeEnv?.customVars ?? {};
+              if (patch.runtimeEnv?.customVars === undefined) return prevRawVars;
+              const nextRawVars: Record<string, string> = {};
+              for (const [rawKey, rawVal] of Object.entries(patch.runtimeEnv.customVars)) {
+                const cleanKey = rawKey.trim();
+                if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(cleanKey)) continue;
+                if (isBlockedRuntimeEnvVarName(cleanKey)) {
+                  throw new Error(`安全策略禁止配置高危环境变量：${cleanKey}`);
+                }
+                if (typeof rawVal !== "string") continue;
+                if (rawVal === MASKED_SECRET) {
+                  if (Object.hasOwn(prevRawVars, cleanKey)) {
+                    nextRawVars[cleanKey] = prevRawVars[cleanKey]!;
+                  }
+                } else if (!rawVal) {
+                  nextRawVars[cleanKey] = "";
+                } else {
+                  nextRawVars[cleanKey] = encryptSecret(secretCodec, rawVal.slice(0, 2000));
+                }
+              }
+              return nextRawVars;
+            })(),
             extraPathDirs:
               patch.runtimeEnv.extraPathDirs !== undefined
                 ? patch.runtimeEnv.extraPathDirs
                 : (current.runtimeEnv?.extraPathDirs ?? []),
           }
-        : current.runtimeEnv,
+        : currentRaw.runtimeEnv,
       autoBackup: patch.autoBackup ? { ...current.autoBackup!, ...patch.autoBackup } : current.autoBackup,
       budget: patch.budget ? { ...current.budget!, ...patch.budget } : current.budget,
       loomCadence: patch.loomCadence
@@ -274,7 +352,8 @@ export function setAppPreferencesOp(
         : {}),
       cliOverrides: nextCliOverrides,
     });
-    const change = prepare?.(merged);
+    const decoded = decodePreferencesCustomVars(merged, secretCodec);
+    const change = prepare?.(decoded);
     try {
       await writeStateJson(preferencesPath, merged);
     } catch (error) {
@@ -282,7 +361,7 @@ export function setAppPreferencesOp(
       throw error;
     }
     change?.commit();
-    return merged;
+    return decoded;
   });
 }
 
@@ -416,10 +495,48 @@ export function upsertApiProfileOp(
     const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
     const idx = list.findIndex((p) => p.id === cleanId);
     if (idx >= 0) {
-      const issue = apiCredentialIssue(decodeApiProfile(list[idx], secretCodec), normalized);
+      const prev = list[idx]!;
+      const sameTarget = prev.protocol === normalized.protocol && prev.baseUrl === normalized.baseUrl;
+      let resolvedApiKey = normalized.apiKey;
+      if (resolvedApiKey === MASKED_SECRET) {
+        if (!sameTarget || !prev.apiKey) {
+          throw new Error("服务地址或协议已变更，请重新填写 API Key");
+        }
+        resolvedApiKey = prev.apiKey;
+      }
+      let resolvedHeaders: Record<string, string> | undefined;
+      if (normalized.headers !== undefined) {
+        const mergedHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(normalized.headers)) {
+          if (v === MASKED_SECRET) {
+            if (!sameTarget || !prev.headers || !Object.hasOwn(prev.headers, k)) {
+              throw new Error(`服务地址或协议已变更，请重新填写请求头 ${k}`);
+            }
+            mergedHeaders[k] = prev.headers[k]!;
+          } else {
+            mergedHeaders[k] = v;
+          }
+        }
+        resolvedHeaders = Object.keys(mergedHeaders).length > 0 ? mergedHeaders : undefined;
+      }
+      const nextStored: ApiProviderProfile = {
+        ...normalized,
+        apiKey: resolvedApiKey,
+        headers: resolvedHeaders,
+      };
+      const issue = apiCredentialIssue(
+        decodeApiProfile(prev, secretCodec),
+        decodeApiProfile(nextStored, secretCodec)
+      );
       if (issue) throw new Error(issue);
-      list[idx] = normalized;
+      list[idx] = nextStored;
     } else {
+      if (normalized.apiKey === MASKED_SECRET) {
+        throw new Error("请填写有效的 API Key");
+      }
+      if (Object.values(normalized.headers ?? {}).some((v) => v === MASKED_SECRET)) {
+        throw new Error("请填写有效的自定义请求头值");
+      }
       list.push(normalized);
     }
     await saveApiProfiles(apiProvidersPath, secretCodec, list);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import type {
   CliPluginCreateInput,
   MarketplacePluginItem,
@@ -142,6 +143,11 @@ export function registerPluginsIpc(rt: MainRuntime): void {
   handle(
     "veloom:ext:updatePluginSetting",
     async (_e, id: string, key: string, value: string) => {
+      if (key === "cliCommand" && value.trim()) {
+        const cleanCmd = value.trim();
+        const resolvedCmd = await realpath(cleanCmd).catch(() => cleanCmd);
+        assertAllowedCliProvider({ command: cleanCmd, resolvedPath: resolvedCmd });
+      }
       const updated = await rt.configStore.updatePluginSetting(id, key, value);
       if (id === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(updated.find((p) => p.id === id));
       if (isComputerUseMcpServer({ id, name: "" })) invalidateComputerUseMcpPools(0);
@@ -220,12 +226,21 @@ export function registerPluginsIpc(rt: MainRuntime): void {
         if (!plugin?.enabled || !plugin.cli?.command) throw new Error("插件已停用");
         if (autoPluginId === LIBREOFFICE_PLUGIN_ID) syncLibreOfficePluginPreference(plugin);
         const effectiveCmd = plugin.settings?.cliCommand?.trim() || plugin.cli.command;
+        const resolvedEffective = await realpath(effectiveCmd).catch(() => effectiveCmd);
+        assertAllowedCliProvider({
+          command: effectiveCmd,
+          args: plugin.cli.versionArgs,
+          resolvedPath: resolvedEffective,
+        });
         return probeLocalCliCommand(
           effectiveCmd,
           plugin.cli.versionArgs,
           getCliPluginSearchDirs(effectiveCmd, searchDirs)
         );
       }
+      const cleanCmd = (command ?? "").trim();
+      const resolvedCmd = cleanCmd ? await realpath(cleanCmd).catch(() => cleanCmd) : cleanCmd;
+      assertAllowedCliProvider({ command: cleanCmd, args: versionArgs, resolvedPath: resolvedCmd });
       return probeLocalCliCommand(command, versionArgs, getCliPluginSearchDirs(command, searchDirs));
     }
   );

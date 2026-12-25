@@ -38,6 +38,8 @@ import {
 } from "./ApiProviderCatalog.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
 
+const MASKED_SECRET = "••••••••";
+
 function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<string, string> | undefined {
   const out: Record<string, string> = {};
   for (const line of raw.split(/\r?\n/)) {
@@ -50,13 +52,6 @@ function parseKeyValueLines(raw: string, separator: "=" | ":"): Record<string, s
     if (key) out[key] = value;
   }
   return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function formatKeyValueLines(rec?: Record<string, string>, separator: "=" | ":" = "="): string {
-  if (!rec) return "";
-  return Object.entries(rec)
-    .map(([k, v]) => `${k}${separator === ":" ? ": " : "="}${v}`)
-    .join("\n");
 }
 
 function uniqueNonEmpty(items: string[]): string[] {
@@ -110,8 +105,12 @@ export function SettingsApiProfileForm({
   );
   const [apiBaseUrl, setApiBaseUrl] = useState(initialProfile?.baseUrl ?? initialPreset?.baseUrl ?? "");
   const [urlHint, setUrlHint] = useState<string | null>(null);
-  const [apiKey, setApiKey] = useState(initialProfile?.apiKey ?? "");
+  const initialStoredApiKey = initialProfile?.apiKey?.trim() ?? "";
+  const hasStoredApiKey = Boolean(initialStoredApiKey && !initialProfile?.credentialsUnavailable);
+  const [apiKeyTouched, setApiKeyTouched] = useState(false);
+  const [apiKey, setApiKey] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
+  const effectiveApiKey = apiKeyTouched ? apiKey.trim() : initialStoredApiKey;
 
   const initialModels = uniqueNonEmpty(
     initialProfile
@@ -137,18 +136,25 @@ export function SettingsApiProfileForm({
       ? (initialProfile.thoughtLevels ?? []).join(", ")
       : (initialPreset?.thoughtLevels ?? []).join(", ")
   );
-  const [apiHeadersText, setApiHeadersText] = useState(
-    initialProfile ? formatKeyValueLines(initialProfile.headers, ":") : ""
-  );
+  const [storedHeaders, setStoredHeaders] = useState<Record<string, string>>(() => {
+    if (!initialProfile?.headers) return {};
+    return Object.fromEntries(Object.entries(initialProfile.headers).filter(([, value]) => Boolean(value)));
+  });
+  const [apiHeadersText, setApiHeadersText] = useState("");
+  const mergedHeaders = useMemo(() => {
+    const parsed = parseKeyValueLines(apiHeadersText, ":");
+    const combined: Record<string, string> = { ...storedHeaders, ...(parsed ?? {}) };
+    return Object.keys(combined).length > 0 ? combined : undefined;
+  }, [storedHeaders, apiHeadersText]);
   const credentialIssue = apiCredentialIssue(initialProfile, {
-    apiKey,
-    headers: parseKeyValueLines(apiHeadersText, ":"),
+    apiKey: effectiveApiKey,
+    headers: mergedHeaders,
   });
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(
     Boolean(
       initialPreset?.isCustom ||
         (initialProfile && !matchedPreset) ||
-        (initialProfile?.headers && Object.keys(initialProfile.headers).length > 0)
+        (initialProfile?.credentialsUnavailable && initialProfile?.requiredHeaders?.length)
     )
   );
 
@@ -267,11 +273,11 @@ export function SettingsApiProfileForm({
       name: displayName,
       protocol: apiProtocol,
       baseUrl: cleanUrl,
-      apiKey: apiKey.trim(),
+      apiKey: effectiveApiKey,
       defaultModel: effectiveDefault,
       models: orderedModels,
       thoughtLevels: thoughtLevels.length > 0 ? thoughtLevels : undefined,
-      headers: parseKeyValueLines(apiHeadersText, ":"),
+      headers: mergedHeaders,
       enabled: initialProfile ? initialProfile.enabled : true,
     };
   }
@@ -299,8 +305,8 @@ export function SettingsApiProfileForm({
       const res = await window.veloom.providers.fetchApiModels({
         protocol: apiProtocol,
         baseUrl: targetUrl,
-        apiKey: apiKey.trim(),
-        headers: parseKeyValueLines(apiHeadersText, ":"),
+        apiKey: effectiveApiKey,
+        headers: mergedHeaders,
       });
       if (res.ok && res.models.length > 0) {
         const effectiveUrl = res.normalizedBaseUrl || targetUrl;
@@ -504,23 +510,32 @@ export function SettingsApiProfileForm({
               className="text-input"
               style={{ flex: 1, fontFamily: "var(--mono)" }}
               autoFocus={!editingApiId && !activePreset?.isCustom}
-              type={showApiKey ? "text" : "password"}
+              autoComplete="off"
+              spellCheck={false}
+              type={showApiKey && apiKeyTouched ? "text" : "password"}
               placeholder={
-                activePreset?.apiKeyHint ||
-                (requiresKey ? t("sp.api.keyPlaceholderRequired") : t("sp.api.keyPlaceholderOptional"))
+                hasStoredApiKey && !apiKeyTouched
+                  ? t("settings.secret.configuredKeepHint")
+                  : activePreset?.apiKeyHint ||
+                    (requiresKey ? t("sp.api.keyPlaceholderRequired") : t("sp.api.keyPlaceholderOptional"))
               }
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => {
+                setApiKeyTouched(true);
+                setApiKey(e.target.value);
+              }}
             />
-            <button
-              type="button"
-              className="vl-modal-pill-btn is-icon"
-              data-tooltip={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
-              aria-label={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
-              onClick={() => setShowApiKey((v) => !v)}
-            >
-              {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
-            </button>
+            {(!hasStoredApiKey || apiKeyTouched) && (
+              <button
+                type="button"
+                className="vl-modal-pill-btn is-icon"
+                data-tooltip={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
+                aria-label={showApiKey ? t("sp.api.hideKey") : t("sp.api.showKey")}
+                onClick={() => setShowApiKey((v) => !v)}
+              >
+                {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            )}
             <button
               type="button"
               className="vl-modal-pill-btn"
@@ -743,11 +758,43 @@ export function SettingsApiProfileForm({
             </label>
             <label className="vl-api-adv-field is-full">
               <span>{t("sp.api.customHeadersLabel")}</span>
+              {Object.keys(storedHeaders).length > 0 && (
+                <div className="vl-rule-tags" aria-label={t("settings.secret.configuredHeadersLabel")}>
+                  {Object.keys(storedHeaders).map((headerKey) => (
+                    <span key={headerKey} className="vl-rule-chip">
+                      <code>
+                        {headerKey}: {MASKED_SECRET}
+                      </code>
+                      <button
+                        type="button"
+                        className="vl-rule-chip-rm"
+                        data-tooltip={t("settings.secret.removeHeaderAria", { name: headerKey })}
+                        aria-label={t("settings.secret.removeHeaderAria", { name: headerKey })}
+                        onClick={() => {
+                          setStoredHeaders((prev) => {
+                            const next = { ...prev };
+                            delete next[headerKey];
+                            return next;
+                          });
+                        }}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <textarea
                 className="sched-textarea"
                 rows={2}
+                autoComplete="off"
+                spellCheck={false}
                 aria-label={t("sp.api.customHeadersAria")}
-                placeholder={t("sp.api.customHeadersPlaceholder")}
+                placeholder={
+                  Object.keys(storedHeaders).length > 0
+                    ? t("settings.secret.addOrReplaceHeadersPlaceholder")
+                    : t("sp.api.customHeadersPlaceholder")
+                }
                 value={apiHeadersText}
                 onChange={(e) => setApiHeadersText(e.target.value)}
               />

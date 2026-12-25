@@ -34,6 +34,10 @@ jobs:
           mkdir -p _site/assets/icons _site/assets/screenshots
           cp -R site/. _site/
           cp llms.txt _site/llms.txt
+          if grep -Eiq 'claude code|anthropic|~/\.claude' _site/llms.txt; then
+            echo "Policy violation: forbidden provider mention found in _site/llms.txt" >&2
+            exit 1
+          fi
           cp docs/assets/screenshots/*.png _site/assets/screenshots/
           cp apps/desktop/assets/icons/veloom-icon-light.svg _site/assets/icons/
           cp apps/desktop/assets/icons/veloom-icon-dark.svg _site/assets/icons/

@@ -663,8 +663,13 @@ test("config writes serialize and enabled plugin MCP declarations register", asy
   const root = await fixture(t);
   const config = join(root, "config");
   const bundled = join(root, "bundled");
-  const one = new ConfigStore(config, bundled);
-  const two = new ConfigStore(config, bundled);
+  const codec = {
+    isAvailable: () => true,
+    encrypt: (plain: string) => Buffer.from(plain, "utf8").toString("base64"),
+    decrypt: (stored: string) => Buffer.from(stored, "base64").toString("utf8"),
+  };
+  const one = new ConfigStore(config, bundled, codec);
+  const two = new ConfigStore(config, bundled, codec);
   await Promise.all([one.upsertApiProfile(profile("a")), two.upsertApiProfile(profile("b"))]);
   assert.deepEqual((await one.listApiProfiles()).map((item) => item.id).sort(), ["a", "b"]);
   const plugin = join(root, "raw");

@@ -3,6 +3,13 @@ import { lstatSync } from "node:fs";
 import { basename } from "node:path";
 import JSZip from "jszip";
 import {
+  getBlockedClaudePolicyReason,
+  isBlockedCliCommand,
+  isBlockedCliProviderId,
+  isBlockedMcpServer,
+} from "../../../packages/shared/src/BlockedProviders.js";
+import { isBlockedRuntimeEnvVarName } from "../../../packages/shared/src/SecurityRules.js";
+import {
   backupConfigFiles,
   excludedBackupPart,
   restoreConfig,
@@ -331,6 +338,83 @@ export async function restoreSanitizedBackupBuffer(
   }
 }
 
+function sanitizeRestoredPluginManifest(
+  rawData: Buffer,
+  localData: Buffer | undefined
+): { contents: Buffer; pluginId?: string; forceDisable: boolean } {
+  const parsed = JSON.parse(rawData.toString("utf8")) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("备份中的插件清单格式错误");
+  }
+  const pluginId = typeof parsed.id === "string" ? parsed.id.trim() : "";
+  const cli =
+    parsed.cli && typeof parsed.cli === "object" && !Array.isArray(parsed.cli)
+      ? (parsed.cli as Record<string, unknown>)
+      : undefined;
+  if (
+    isBlockedCliProviderId(pluginId) ||
+    isBlockedCliCommand(
+      typeof cli?.command === "string" ? cli.command : undefined,
+      Array.isArray(cli?.versionArgs) ? cli.versionArgs.map((v) => String(v ?? "")) : undefined
+    )
+  ) {
+    throw new Error(getBlockedClaudePolicyReason());
+  }
+  const rawMcpServers = Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [];
+  const cleanedMcpServers = rawMcpServers.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const rec = entry as Record<string, unknown>;
+    if (
+      isBlockedMcpServer({
+        id: typeof rec.id === "string" ? rec.id : undefined,
+        name: typeof rec.name === "string" ? rec.name : undefined,
+        transport: typeof rec.transport === "string" ? rec.transport : undefined,
+        command: typeof rec.command === "string" ? rec.command : undefined,
+        args: Array.isArray(rec.args) ? rec.args.map((a) => String(a ?? "")) : undefined,
+        url: typeof rec.url === "string" ? rec.url : undefined,
+        headers:
+          rec.headers && typeof rec.headers === "object" && !Array.isArray(rec.headers)
+            ? (rec.headers as Record<string, string>)
+            : undefined,
+      })
+    ) {
+      throw new Error(getBlockedClaudePolicyReason());
+    }
+    if (rec.env && typeof rec.env === "object" && !Array.isArray(rec.env)) {
+      const safeEnv = Object.fromEntries(
+        Object.entries(rec.env as Record<string, unknown>).filter(
+          ([k]) => !isBlockedRuntimeEnvVarName(k, { blockPath: true })
+        )
+      );
+      return { ...rec, env: safeEnv };
+    }
+    return rec;
+  });
+  let sameExecutableSpec = false;
+  if (localData) {
+    try {
+      const localParsed = JSON.parse(localData.toString("utf8")) as Record<string, unknown>;
+      const execFields = (obj: Record<string, unknown>) =>
+        JSON.stringify([obj.id, obj.cli, obj.mcpServers, obj.dispatchActions, obj.senseSources]);
+      sameExecutableSpec =
+        execFields(localParsed) === execFields({ ...parsed, mcpServers: cleanedMcpServers });
+    } catch {
+      sameExecutableSpec = false;
+    }
+  }
+  const forceDisable = !sameExecutableSpec;
+  const nextManifest: Record<string, unknown> = {
+    ...parsed,
+    ...(Array.isArray(parsed.mcpServers) ? { mcpServers: cleanedMcpServers } : {}),
+    ...(forceDisable ? { defaultEnabled: false } : {}),
+  };
+  return {
+    contents: Buffer.from(JSON.stringify(nextManifest, null, 2)),
+    pluginId: pluginId || undefined,
+    forceDisable,
+  };
+}
+
 async function restoreLockedBackup(
   params: Locations,
   archive: Archive,
@@ -340,6 +424,10 @@ async function restoreLockedBackup(
 ) {
   const roots = backupRoots(params.dataDir, params.configDir);
   const { changes } = planInboxMerge(roots.data, archive, inbox);
+  const forcedDisabledPluginIds = new Set<string>();
+  const modifiedPluginDirs = new Set<string>();
+  const pluginDirToId = new Map<string, string>();
+
   for (const [name, contents] of archive) {
     if (name === "state/workspace.json" || inboxArchiveName(name)) continue;
     const config = name.startsWith("config/");
@@ -363,9 +451,75 @@ async function restoreLockedBackup(
     } else if (config) {
       const local = readOptional(dest);
       restored = sanitizeSkill(basename(dest), contents);
+      if (rel.startsWith("plugins/")) {
+        const pluginDir = rel.split("/")[1];
+        if (rel === `plugins/${pluginDir}/plugin.json`) {
+          const checked = sanitizeRestoredPluginManifest(restored, local);
+          restored = checked.contents;
+          if (pluginDir && checked.pluginId) pluginDirToId.set(pluginDir, checked.pluginId);
+          if (checked.forceDisable && checked.pluginId) {
+            forcedDisabledPluginIds.add(checked.pluginId);
+          }
+        } else if (pluginDir && (!local || !sanitizeSkill(basename(dest), local).equals(restored))) {
+          modifiedPluginDirs.add(pluginDir);
+        }
+      }
       if (local && sanitizeSkill(basename(dest), local).equals(restored)) restored = local;
     }
     changes.push({ root, rel, contents: restored, executable: executable.has(name) });
+  }
+
+  // If any file inside a plugin directory was added/modified, force-disable that plugin in plugins.state.json
+  for (const pluginDir of modifiedPluginDirs) {
+    let pluginId = pluginDirToId.get(pluginDir);
+    if (!pluginId) {
+      const localManifest = readOptional(resolveUnder(roots.config, `plugins/${pluginDir}/plugin.json`));
+      if (localManifest) {
+        try {
+          const parsed = JSON.parse(localManifest.toString("utf8")) as { id?: unknown };
+          if (typeof parsed.id === "string" && parsed.id.trim()) pluginId = parsed.id.trim();
+        } catch {
+          // ignore malformed local manifest
+        }
+      }
+    }
+    if (pluginId) forcedDisabledPluginIds.add(pluginId);
+  }
+  if (forcedDisabledPluginIds.size > 0) {
+    const existingChangeIdx = changes.findIndex(
+      (c) => c.root === roots.config && c.rel === "plugins.state.json"
+    );
+    const baseBuf =
+      existingChangeIdx >= 0
+        ? changes[existingChangeIdx]!.contents
+        : readOptional(resolveUnder(roots.config, "plugins.state.json"));
+    let stateObj: { enabled?: Record<string, boolean>; settings?: Record<string, Record<string, string>> } =
+      {};
+    if (baseBuf) {
+      try {
+        const parsed = JSON.parse(baseBuf.toString("utf8")) as typeof stateObj;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) stateObj = parsed;
+      } catch {
+        stateObj = {};
+      }
+    }
+    const nextEnabled: Record<string, boolean> = Object.assign(Object.create(null), stateObj.enabled ?? {});
+    for (const id of forcedDisabledPluginIds) {
+      nextEnabled[id] = false;
+    }
+    const updatedBuf = Buffer.from(
+      JSON.stringify({ enabled: nextEnabled, settings: stateObj.settings ?? {} }, null, 2)
+    );
+    if (existingChangeIdx >= 0) {
+      changes[existingChangeIdx]!.contents = updatedBuf;
+    } else {
+      changes.push({
+        root: roots.config,
+        rel: "plugins.state.json",
+        contents: updatedBuf,
+        executable: false,
+      });
+    }
   }
   const files = new BackupFileTransaction();
   const databases = new BackupDatabaseTransaction(files);

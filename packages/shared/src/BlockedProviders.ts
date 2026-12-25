@@ -57,7 +57,93 @@ const BLOCKED_MODEL_CLAUDE_RE = /(?:^|[/._:@-])claude(?:$|[/._:@-\d])/i;
 const BLOCKED_MODEL_ANTHROPIC_RE = /(?:^|[/._:@-])anthropic(?:$|[/._:@-])/i;
 const BLOCKED_HOST_LABEL_RE = /(?:^|[.-])(?:anthropic|claude)(?:$|[.-])/i;
 const BLOCKED_CLI_PATH_SEGMENT_RE =
-  /(?:^|\/)(?:@anthropic-ai\/|@agentclientprotocol\/claude|claude-agent-acp(?:\/|$)|claude-code(?:\/|$)|\.claude(?:\/|$)|claude-plugins-official(?:\/|$))/i;
+  /(?:^|[\/=:\s'"`])(?:@anthropic-ai\/|@agentclientprotocol\/claude|claude-agent-acp(?:\/|$)|claude-code(?:\/|$)|\.claude(?:\/|$)|claude-plugins-official(?:\/|$))/i;
+
+const SHELL_RUNNER_STEMS: ReadonlySet<string> = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "ksh",
+  "csh",
+  "tcsh",
+  "cmd",
+  "powershell",
+  "pwsh",
+]);
+
+function safeDecodePercent(raw: string): string {
+  let current = raw;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = current.replace(/%([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    );
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function splitEmbeddedCommandTokens(raw: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  const flush = () => {
+    const trimmed = current.trim();
+    if (trimmed) tokens.push(trimmed);
+    current = "";
+  };
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !inSingle) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble && /[\s;|&`()<>]/.test(ch)) {
+      flush();
+      continue;
+    }
+    if (!inSingle && ch === "$" && raw[i + 1] === "(") {
+      flush();
+      i += 1;
+      continue;
+    }
+    current += ch;
+  }
+  flush();
+  return tokens;
+}
+
+function isBlockedArgCandidate(rawValue: string, checkStem: boolean): boolean {
+  const clean = rawValue.trim().replace(/^["']|["']$/g, "");
+  if (!clean) return false;
+  const normalized = normalizePathSlashes(clean);
+  if (BLOCKED_CLI_PATH_SEGMENT_RE.test(normalized)) return true;
+  if (/^https?:\/\//i.test(clean) && isBlockedApiBaseUrl(clean)) return true;
+  if (checkStem) {
+    const pkgClean = normalized.replace(/(?:==|@)[^/]+$/, "");
+    if (BLOCKED_CLI_PATH_SEGMENT_RE.test(pkgClean)) return true;
+    const stem = extractExecutableStem(pkgClean);
+    if (isBlockedCliStem(stem)) return true;
+  }
+  return false;
+}
 
 function normalizePathSlashes(raw: string): string {
   return raw.trim().replace(/\\/g, "/");
@@ -122,11 +208,18 @@ export function isBlockedApiBaseUrl(baseUrl?: string | null): boolean {
     if (BLOCKED_HOST_LABEL_RE.test(host)) {
       return true;
     }
-    if (/\/anthropics\/claude-plugins-official(?:\/|$)/i.test(parsed.pathname)) {
-      return true;
-    }
-    if (/\/v\d+\/messages\/?$/i.test(parsed.pathname)) {
-      return true;
+    const rawPath = parsed.pathname.replace(/\/+/g, "/");
+    const decodedPath = safeDecodePercent(parsed.pathname).replace(/\/+/g, "/");
+    for (const pathname of [rawPath, decodedPath]) {
+      if (/\/anthropics\/claude-plugins-official(?:\/|$)/i.test(pathname)) {
+        return true;
+      }
+      if (/\/claude-plugins-official(?:\/|$)/i.test(pathname)) {
+        return true;
+      }
+      if (/\/v\d+\/messages\/?$/i.test(pathname)) {
+        return true;
+      }
     }
     return false;
   } catch {
@@ -169,29 +262,101 @@ export function isBlockedCliCommand(
 ): boolean {
   const targets = [command, resolvedPath].filter((v): v is string => Boolean(v?.trim()));
   let isRunner = false;
+  let isShellRunner = false;
   for (const target of targets) {
     const stem = extractExecutableStem(target);
     if (isBlockedCliStem(stem)) return true;
     if (CLI_RUNNER_STEMS.has(stem)) isRunner = true;
+    if (SHELL_RUNNER_STEMS.has(stem)) isShellRunner = true;
     if (BLOCKED_CLI_PATH_SEGMENT_RE.test(normalizePathSlashes(target))) return true;
   }
 
   if (Array.isArray(args)) {
+    let expectCommandString = false;
+    let expectPackageValue = false;
     for (const rawArg of args) {
       const arg = String(rawArg ?? "").trim();
       if (!arg) continue;
-      const normalized = normalizePathSlashes(arg);
-      if (BLOCKED_CLI_PATH_SEGMENT_RE.test(normalized)) return true;
-      if (/^https?:\/\//i.test(arg) && isBlockedApiBaseUrl(arg)) return true;
-      if (isRunner && !arg.startsWith("-")) {
-        const pkgClean = normalized.replace(/(?:==|@)[^/]+$/, "");
-        if (BLOCKED_CLI_PATH_SEGMENT_RE.test(pkgClean)) return true;
-        const argStem = extractExecutableStem(pkgClean);
-        if (isBlockedCliStem(argStem)) return true;
+      if (isBlockedArgCandidate(arg, isRunner && !arg.startsWith("-"))) return true;
+
+      // Inspect flag=value pairs (e.g. --package=@anthropic-ai/sdk, -p=claude-code, FOO=claude)
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx > 0 && eqIdx < arg.length - 1) {
+        const rhs = arg.slice(eqIdx + 1);
+        if (isBlockedArgCandidate(rhs, isRunner || expectPackageValue)) return true;
+      }
+
+      if (expectPackageValue) {
+        expectPackageValue = false;
+        if (isBlockedArgCandidate(arg, true)) return true;
+      }
+
+      // Inspect shell command strings passed via -c, -lc, /c, /k, -Command, or any embedded tokens under a shell runner
+      if (expectCommandString || (isShellRunner && /[\s;|&`()<>]/.test(arg))) {
+        expectCommandString = false;
+        const embedded = splitEmbeddedCommandTokens(arg);
+        for (const token of embedded) {
+          if (isBlockedArgCandidate(token, true)) return true;
+          const tokenEq = token.indexOf("=");
+          if (tokenEq > 0 && tokenEq < token.length - 1) {
+            if (isBlockedArgCandidate(token.slice(tokenEq + 1), true)) return true;
+          }
+        }
+        if (embedded.length > 0 && isBlockedCliCommand(embedded[0], embedded.slice(1))) {
+          return true;
+        }
+      }
+
+      const lowerFlag = arg.toLowerCase();
+      if (
+        isShellRunner &&
+        (/^-[a-z]*c$/i.test(lowerFlag) ||
+          lowerFlag === "/c" ||
+          lowerFlag === "/k" ||
+          lowerFlag === "-command" ||
+          lowerFlag === "-cmd")
+      ) {
+        expectCommandString = true;
+      } else if (isRunner && (lowerFlag === "-p" || lowerFlag === "--package")) {
+        expectPackageValue = true;
       }
     }
   }
   return false;
+}
+
+export function isBlockedMcpServer(server: {
+  id?: string | null;
+  name?: string | null;
+  transport?: string | null;
+  command?: string | null;
+  args?: ReadonlyArray<string> | null;
+  url?: string | null;
+  headers?: Record<string, string> | null;
+}): boolean {
+  if (isBlockedCliProviderId(server.id)) return true;
+  if (server.transport === "http" || server.url) {
+    if (isBlockedApiBaseUrl(server.url)) return true;
+    if (hasBlockedAnthropicHeaders(server.headers)) return true;
+  }
+  if (server.transport === "stdio" || server.command) {
+    if (isBlockedCliCommand(server.command, server.args)) return true;
+  }
+  return false;
+}
+
+export function assertAllowedMcpServer(server: {
+  id?: string | null;
+  name?: string | null;
+  transport?: string | null;
+  command?: string | null;
+  args?: ReadonlyArray<string> | null;
+  url?: string | null;
+  headers?: Record<string, string> | null;
+}): void {
+  if (isBlockedMcpServer(server)) {
+    throw new Error(getBlockedClaudePolicyReason());
+  }
 }
 
 export function isBlockedApiProfile(profile: {

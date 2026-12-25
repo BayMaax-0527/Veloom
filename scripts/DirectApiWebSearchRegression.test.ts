@@ -769,7 +769,11 @@ test("B1-05: SSRF / private IP / credential URL / proxy custom endpoint / cross-
 test("ConfigStore & BackupConfig encrypt web-search.json API keys, scrub exports, and mark credentialsUnavailable on changed baseUrl", async () => {
   const dir = mkdtempSync(join(tmpdir(), "veloom-websearch-store-"));
   try {
-    const store = new ConfigStore(dir, dir);
+    const store = new ConfigStore(dir, dir, {
+      isAvailable: () => true,
+      encrypt: (plain) => Buffer.from(plain, "utf8").toString("base64"),
+      decrypt: (stored) => Buffer.from(stored, "base64").toString("utf8"),
+    });
     const pub = await store.setWebSearchConfig({
       preferredChannel: "host",
       preferredHostProvider: "brave",

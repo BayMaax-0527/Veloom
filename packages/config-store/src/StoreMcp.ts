@@ -1,5 +1,7 @@
 import { installedDefaults } from "./McpPackageDefaults.js";
 import { randomUUID } from "node:crypto";
+import { assertAllowedMcpServer, isBlockedMcpServer } from "@veloom/shared/BlockedProviders.js";
+import { isBlockedRuntimeEnvVarName } from "@veloom/shared/SecurityRules.js";
 import { writeStateJson } from "../../shared/src/StateFiles.js";
 import {
   normalizeOAuthCallbackPort,
@@ -114,6 +116,7 @@ async function findMcpAuthTarget(ctx: StoreMcpContext, id: string, includeHeader
   const url =
     config &&
     config.enabled !== false &&
+    !isBlockedMcpServer({ id, ...config }) &&
     (config.transport ?? (config.url ? "http" : "stdio")) === "http" &&
     httpEndpoint(config.url, true);
   if (!url) throw new Error("请先登记并启用该 HTTP MCP 服务");
@@ -345,79 +348,84 @@ export async function readRegisteredMcpServersOp(
   let migrateTokens = false;
   const unreadableById = new Map<string, boolean>();
   const readableStaticAuthById = new Map<string, boolean>();
-  const servers: McpServerConfig[] = Object.entries(file.mcpServers).map(([id, cfg]) => {
-    if (
-      [
-        ...Object.values(cfg.env ?? {}),
-        ...Object.values(cfg.headers ?? {}),
-        ...(cfg.oauthClientSecret ? [cfg.oauthClientSecret] : []),
-      ].some((value) => value && !value.startsWith(ENCRYPTED_PREFIX))
-    ) {
-      migrateConfig = true;
-    }
-    const defaults = cfg.transport !== "http" ? installedDefaults(id, cfg.command, cfg.args) : undefined;
-    const reveal = mode === "connection" || selected(id, "user");
-    const skipUnseal = mode === "read" && !selected(id, "user");
-    const oauthClientId = cfg.oauthClientId?.trim() || undefined;
-    const oauthScopes = cfg.oauthScopes?.trim() || undefined;
-    const oauthCallbackPort = normalizeOAuthCallbackPort(cfg.oauthCallbackPort);
-    const hasOAuthClientSecret = Boolean(cfg.oauthClientSecret);
-    if (!skipUnseal) {
-      const unreadableHeaders = Object.entries(cfg.headers ?? {}).some(([, v]) =>
-        isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
-      );
-      const unreadableEnv = Object.entries(cfg.env ?? {}).some(([, v]) =>
-        isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
-      );
-      const unreadableClientSecret = isSecretUnreadable(ctx.secretCodec, cfg.oauthClientSecret);
-      if (unreadableHeaders || unreadableEnv || unreadableClientSecret) {
-        unreadableById.set(id, true);
+  const servers: McpServerConfig[] = Object.entries(file.mcpServers)
+    .filter(([id, cfg]) => !isBlockedMcpServer({ id, ...cfg }))
+    .map(([id, cfg]) => {
+      if (
+        [
+          ...Object.values(cfg.env ?? {}),
+          ...Object.values(cfg.headers ?? {}),
+          ...(cfg.oauthClientSecret ? [cfg.oauthClientSecret] : []),
+        ].some((value) => value && !value.startsWith(ENCRYPTED_PREFIX))
+      ) {
+        migrateConfig = true;
       }
-      const hasReadableStaticAuth = Object.entries(cfg.headers ?? {}).some(
-        ([k, v]) =>
-          k.toLowerCase() === "authorization" &&
-          Boolean(decryptSecret(ctx.secretCodec, String(v ?? "")).trim())
+      const defaults = cfg.transport !== "http" ? installedDefaults(id, cfg.command, cfg.args) : undefined;
+      const reveal = mode === "connection" || selected(id, "user");
+      const skipUnseal = mode === "read" && !selected(id, "user");
+      const oauthClientId = cfg.oauthClientId?.trim() || undefined;
+      const oauthScopes = cfg.oauthScopes?.trim() || undefined;
+      const oauthCallbackPort = normalizeOAuthCallbackPort(cfg.oauthCallbackPort);
+      const hasOAuthClientSecret = Boolean(cfg.oauthClientSecret);
+      if (!skipUnseal) {
+        const unreadableHeaders = Object.entries(cfg.headers ?? {}).some(([, v]) =>
+          isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
+        );
+        const unreadableEnv = Object.entries(cfg.env ?? {}).some(([, v]) =>
+          isSecretUnreadable(ctx.secretCodec, String(v ?? ""))
+        );
+        const unreadableClientSecret = isSecretUnreadable(ctx.secretCodec, cfg.oauthClientSecret);
+        if (unreadableHeaders || unreadableEnv || unreadableClientSecret) {
+          unreadableById.set(id, true);
+        }
+        const hasReadableStaticAuth = Object.entries(cfg.headers ?? {}).some(
+          ([k, v]) =>
+            k.toLowerCase() === "authorization" &&
+            Boolean(decryptSecret(ctx.secretCodec, String(v ?? "")).trim())
+        );
+        readableStaticAuthById.set(id, hasReadableStaticAuth);
+      }
+      const oauthClientSecret = cfg.oauthClientSecret
+        ? reveal
+          ? decryptSecret(ctx.secretCodec, cfg.oauthClientSecret) || undefined
+          : MASKED_SECRET
+        : undefined;
+      const decryptedHeaders =
+        reveal || mode === "marketplace"
+          ? (() => {
+              const raw = decryptRecord(ctx.secretCodec, cfg.headers);
+              if (!raw) return undefined;
+              const filtered = Object.fromEntries(
+                Object.entries(raw).filter(
+                  ([k, v]) => !(isSecretUnreadable(ctx.secretCodec, String(cfg.headers?.[k] ?? "")) && !v)
+                )
+              );
+              return Object.keys(filtered).length ? filtered : undefined;
+            })()
+          : maskRecord(cfg.headers);
+      const safeStoredEnv = Object.fromEntries(
+        Object.entries(cfg.env ?? {}).filter(([k]) => !isBlockedRuntimeEnvVarName(k, { blockPath: true }))
       );
-      readableStaticAuthById.set(id, hasReadableStaticAuth);
-    }
-    const oauthClientSecret = cfg.oauthClientSecret
-      ? reveal
-        ? decryptSecret(ctx.secretCodec, cfg.oauthClientSecret) || undefined
-        : MASKED_SECRET
-      : undefined;
-    const decryptedHeaders =
-      reveal || mode === "marketplace"
-        ? (() => {
-            const raw = decryptRecord(ctx.secretCodec, cfg.headers);
-            if (!raw) return undefined;
-            const filtered = Object.fromEntries(
-              Object.entries(raw).filter(
-                ([k, v]) => !(isSecretUnreadable(ctx.secretCodec, String(cfg.headers?.[k] ?? "")) && !v)
-              )
-            );
-            return Object.keys(filtered).length ? filtered : undefined;
-          })()
-        : maskRecord(cfg.headers);
-    return {
-      ...cfg,
-      id,
-      name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
-      transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
-      args: defaults?.args ?? cfg.args ?? [],
-      headers: decryptedHeaders,
-      ...(oauthClientId ? { oauthClientId } : {}),
-      ...(oauthClientSecret ? { oauthClientSecret } : {}),
-      ...(oauthScopes ? { oauthScopes } : {}),
-      ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
-      ...(hasOAuthClientSecret ? { hasOAuthClientSecret: true } : {}),
-      env: {
-        ...Object.fromEntries((defaults?.envKeys ?? []).map((k) => [k, ""])),
-        ...(reveal ? decryptRecord(ctx.secretCodec, cfg.env) : maskRecord(cfg.env)),
-      },
-      enabled: cfg.enabled !== false,
-      source: "user",
-    };
-  });
+      return {
+        ...cfg,
+        id,
+        name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : id,
+        transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
+        args: defaults?.args ?? cfg.args ?? [],
+        headers: decryptedHeaders,
+        ...(oauthClientId ? { oauthClientId } : {}),
+        ...(oauthClientSecret ? { oauthClientSecret } : {}),
+        ...(oauthScopes ? { oauthScopes } : {}),
+        ...(oauthCallbackPort ? { oauthCallbackPort } : {}),
+        ...(hasOAuthClientSecret ? { hasOAuthClientSecret: true } : {}),
+        env: {
+          ...Object.fromEntries((defaults?.envKeys ?? []).map((k) => [k, ""])),
+          ...(reveal ? decryptRecord(ctx.secretCodec, safeStoredEnv) : maskRecord(safeStoredEnv)),
+        },
+        enabled: cfg.enabled !== false,
+        source: "user",
+      };
+    });
   const registered = new Set(servers.map((server) => server.id));
   for (const plugin of plugins.filter(
     (plugin) => plugin.enabled && isPluginCompatibleWithEngine(plugin.engineScope, providerId)
@@ -549,6 +557,22 @@ export function writeMcpServerOp(
     const key = server.id.trim() || server.name.trim();
     if (!key || ["__proto__", "prototype", "constructor"].includes(key))
       throw new Error("MCP Server 名称无效");
+    assertAllowedMcpServer({
+      id: key,
+      name: server.name,
+      transport: server.transport,
+      command: server.command,
+      args: server.args,
+      url: server.url,
+      headers: server.headers,
+    });
+    if (server.env) {
+      for (const envKey of Object.keys(server.env)) {
+        if (isBlockedRuntimeEnvVarName(envKey, { blockPath: true })) {
+          throw new Error(`安全策略禁止在 MCP 环境变量中配置高危变量：${envKey}`);
+        }
+      }
+    }
     const previous = Object.hasOwn(file.mcpServers, key) ? file.mcpServers[key] : undefined;
     if (
       (insertOnly && previous) ||
@@ -663,6 +687,7 @@ export function toggleMcpServerOp(
   return ctx.serialize(async () => {
     const file = await readMcpFile(ctx.mcpFilePath);
     if (file.mcpServers[id]) {
+      if (enabled) assertAllowedMcpServer({ id, ...file.mcpServers[id] });
       if (file.mcpServers[id].enabled !== false && !enabled)
         await invalidateMcpGrants(ctx.mcpTokensPath, [id], true);
       file.mcpServers[id].enabled = enabled;

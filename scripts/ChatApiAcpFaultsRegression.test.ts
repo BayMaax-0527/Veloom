@@ -502,7 +502,11 @@ test("B3-03: previewModelSwitchRetry checks vision/local-only/API<->ACP disclosu
       "../apps/desktop/src/ChatBranchRetry.js"
     );
     const db = new VeloomDatabase(join(dir, "veloom.sqlite"));
-    const configStore = new ConfigStore(dir, dir);
+    const configStore = new ConfigStore(dir, dir, {
+      isAvailable: () => true,
+      encrypt: (plain) => Buffer.from(plain, "utf8").toString("base64"),
+      decrypt: (stored) => Buffer.from(stored, "base64").toString("utf8"),
+    });
     await configStore.upsertApiProfile({
       id: "local-ollama",
       name: "Ollama Local",

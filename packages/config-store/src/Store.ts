@@ -20,6 +20,7 @@ import {
   deleteMailAccountOp,
   listCalendarFeedsOp,
   listMailAccountsOp,
+  maskCalendarFeedForIpc,
   updateCalendarFeedStatusOp,
   updateMailAccountStatusOp,
   updateMailOAuthTokensOp,
@@ -29,6 +30,7 @@ import {
 } from "./StoreConnectors.js";
 import {
   DEFAULT_APP_PREFERENCES,
+  MASKED_SECRET,
   dirExists,
   type McpAuthBinding,
   type McpOAuthGrant,
@@ -71,6 +73,8 @@ import {
   deleteApiProfileOp,
   getAppPreferencesOp,
   getPermissionPolicyOp,
+  maskApiProfileForIpc,
+  maskAppPreferencesForIpc,
   readApiProfilesOp,
   readMarketplaceSourcesOp,
   removeMarketplaceSourceOp,
@@ -84,7 +88,16 @@ import {
 } from "./StoreProfiles.js";
 import { readWebSearchConfigOp, toPublicWebSearchConfig, updateWebSearchConfigOp } from "./StoreWebSearch.js";
 
-export { DEFAULT_APP_PREFERENCES, type McpAuthBinding, type McpOAuthGrant, type SecretCodec };
+export {
+  DEFAULT_APP_PREFERENCES,
+  MASKED_SECRET,
+  maskApiProfileForIpc,
+  maskAppPreferencesForIpc,
+  maskCalendarFeedForIpc,
+  type McpAuthBinding,
+  type McpOAuthGrant,
+  type SecretCodec,
+};
 
 const configWrites = new Map<string, Promise<unknown>>();
 
@@ -273,11 +286,21 @@ export class ConfigStore {
   }
 
   getAppPreferences(): Promise<AppPreferences> {
-    return getAppPreferencesOp(this.preferencesPath);
+    return this.serialize(() => getAppPreferencesOp(this.preferencesPath, false, this.secretCodec));
+  }
+
+  getAppPreferencesPublic(): Promise<AppPreferences> {
+    return this.getAppPreferences().then(maskAppPreferencesForIpc);
   }
 
   setAppPreferences(patch: AppPreferencesPatch, prepare?: PreparePreferencesWrite): Promise<AppPreferences> {
-    return setAppPreferencesOp(this.preferencesPath, (op) => this.serialize(op), patch, prepare);
+    return setAppPreferencesOp(
+      this.preferencesPath,
+      (op) => this.serialize(op),
+      patch,
+      prepare,
+      this.secretCodec
+    );
   }
 
   setHiddenCliProvider(
@@ -290,7 +313,8 @@ export class ConfigStore {
       (op) => this.serialize(op),
       providerId,
       hidden,
-      overridePatch
+      overridePatch,
+      this.secretCodec
     );
   }
 
@@ -348,6 +372,10 @@ export class ConfigStore {
 
   listApiProfiles(): Promise<ApiProviderProfile[]> {
     return this.serialize(() => readApiProfilesOp(this.apiProvidersPath, this.secretCodec));
+  }
+
+  listApiProfilesPublic(): Promise<ApiProviderProfile[]> {
+    return this.listApiProfiles().then((list) => list.map(maskApiProfileForIpc));
   }
 
   upsertApiProfile(input: ApiProviderProfile): Promise<ApiProviderProfile[]> {
@@ -444,7 +472,11 @@ export class ConfigStore {
   }
 
   listCalendarFeeds(): Promise<CalendarFeedConfig[]> {
-    return this.serialize(() => listCalendarFeedsOp(this.connectorsContext()));
+    return this.serialize(() => listCalendarFeedsOp(this.connectorsContext(), true));
+  }
+
+  listCalendarFeedsPublic(): Promise<CalendarFeedConfig[]> {
+    return this.serialize(() => listCalendarFeedsOp(this.connectorsContext(), false));
   }
 
   upsertCalendarFeed(input: CalendarFeedUpsertInput): Promise<CalendarFeedConfig> {

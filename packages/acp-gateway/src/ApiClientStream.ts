@@ -198,12 +198,10 @@ export function usesGpt6Responses(profile: ApiProviderProfile, model: string): b
   );
 }
 
-export function buildGeminiUrl(baseUrl: string, path: string, apiKey: string): string {
+export function buildGeminiUrl(baseUrl: string, path: string, _deprecatedApiKey?: string): string {
   const sanitized = sanitizeApiBaseUrl(baseUrl, "gemini").url;
   const base = normalizeBaseUrl(sanitized, "https://generativelanguage.googleapis.com/v1beta");
-  const sep = path.includes("?") ? "&" : "?";
-  const keyParam = apiKey ? `${sep}key=${encodeURIComponent(apiKey)}` : "";
-  return `${base}${path}${keyParam}`;
+  return `${base}${path}`;
 }
 
 export function parseToolArgsStrict(

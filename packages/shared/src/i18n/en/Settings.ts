@@ -138,4 +138,15 @@ export const EN_SETTINGS = {
   "settings.data.tabStorage": "Storage & Backup",
   "settings.data.tabNetwork": "Runtime & Env",
   "settings.data.lastBackup": "Last backup: {time} ({count} retained)",
+  "settings.secret.configuredKeepHint": "Encrypted & saved (leave blank to keep, enter new to replace)",
+  "settings.secret.icsUrlKeepHint": "Encrypted & saved (leave blank to keep, enter a new URL to replace)",
+  "settings.secret.configuredHeadersLabel": "Encrypted saved headers",
+  "settings.secret.removeHeaderAria": "Remove header {name}",
+  "settings.secret.addOrReplaceHeadersPlaceholder":
+    "Enter headers to add or replace, one per line (e.g. X-Api-Key: your-token)",
+  "settings.secret.envBlockedKey":
+    "Security policy blocks high-risk environment variable “{key}” (e.g. LD_*, DYLD_*, NODE_OPTIONS, ELECTRON_*)",
+  "settings.secret.maskedValueLabel": "Encrypted",
+  "settings.secret.showValue": "Show value",
+  "settings.secret.hideValue": "Hide value",
 } as const;

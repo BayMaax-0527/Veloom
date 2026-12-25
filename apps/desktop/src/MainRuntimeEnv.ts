@@ -9,13 +9,37 @@ import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { managedConnectorSearchDirs, managedCliBinDirs } from "./ManagedConnectorCli.js";
 import { platformAdapter } from "./PlatformAdapter.js";
-import { validateElectronFetchUrl } from "./SecurityRules.js";
+import { sanitizeRuntimeEnvVars, validateElectronFetchUrl } from "./SecurityRules.js";
 
 export const execFileAsync = promisify(execFile);
 
 export const naturalFileCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const ELECTRON_FETCH_REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+const CROSS_ORIGIN_SAFE_REDIRECT_HEADERS = new Set([
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "cache-control",
+  "content-language",
+  "content-type",
+  "if-modified-since",
+  "if-none-match",
+  "pragma",
+  "range",
+  "user-agent",
+]);
+
+export function filterHeadersForCrossOriginRedirect(headers: Headers): Headers {
+  const safe = new Headers();
+  headers.forEach((value, key) => {
+    if (CROSS_ORIGIN_SAFE_REDIRECT_HEADERS.has(key.toLowerCase())) {
+      safe.set(key, value);
+    }
+  });
+  return safe;
+}
 
 export const electronFetch: typeof fetch = async (input, init) => {
   const initialUrl = validateElectronFetchUrl(input);
@@ -65,10 +89,7 @@ export const electronFetch: typeof fetch = async (input, init) => {
     }
     const nextUrl = new URL(validateElectronFetchUrl(new URL(loc, currentUrl).href));
     if (nextUrl.origin !== currentUrl.origin) {
-      headers = new Headers(headers);
-      headers.delete("authorization");
-      headers.delete("cookie");
-      headers.delete("proxy-authorization");
+      headers = filterHeadersForCrossOriginRedirect(headers);
     }
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
       method = "GET";
@@ -81,6 +102,8 @@ export const electronFetch: typeof fetch = async (input, init) => {
   }
   throw new Error("请求重定向次数过多");
 };
+
+Object.defineProperty(electronFetch, "__veloomElectronFetch", { value: true });
 
 const providerProxyTargets: Record<string, string> = {
   codex: "https://chatgpt.com",
@@ -118,7 +141,7 @@ export async function engineSpawnEnv(
     ...(runtimeEnv?.extraPathDirs ?? []),
     ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []).filter((dir) => !managed.has(dir)),
   ];
-  const customVars = { ...(runtimeEnv?.customVars ?? {}) };
+  const customVars = sanitizeRuntimeEnvVars(runtimeEnv?.customVars);
   const customPath = customVars.PATH || customVars.Path;
   if (process.platform === "win32" && "Path" in customVars) {
     delete customVars.Path;

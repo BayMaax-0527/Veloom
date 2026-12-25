@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { MASKED_SECRET, maskCalendarFeedForIpc } from "@veloom/config-store";
 import { dialog, shell } from "electron";
 import type { z } from "zod";
 import { buildCalendarIcs } from "@veloom/shared/CalendarIcsBuilder.js";
@@ -368,11 +369,11 @@ export function registerPluginConnectorAuthIpc(
     { argsSchema: idArg }
   );
 
-  handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeeds());
+  handle("veloom:ext:listCalendarFeeds", () => rt.configStore.listCalendarFeedsPublic());
   handle("veloom:ext:upsertCalendarFeed", (_e, input: CalendarFeedUpsertInput) =>
     rt.configStore.upsertCalendarFeed(input).then(async (item) => {
       await rt.loomCore.sourceChanged("calendar", item.id);
-      return item;
+      return maskCalendarFeedForIpc(item);
     })
   );
   handle(
@@ -399,11 +400,23 @@ export function registerPluginConnectorAuthIpc(
   });
   handle("veloom:ext:testCalendarFeed", async (_e, input: CalendarFeedUpsertInput) => {
     try {
+      let resolvedLocation = input.location.trim();
+      if (input.sourceKind === "ics_url" && resolvedLocation === MASKED_SECRET) {
+        const saved = input.id?.trim()
+          ? (await rt.configStore.listCalendarFeeds()).find(
+              (item) => item.id === input.id!.trim() && item.sourceKind === "ics_url"
+            )
+          : undefined;
+        if (!saved?.location) {
+          throw new Error("私有日历订阅地址凭据不可用，请重新填写");
+        }
+        resolvedLocation = saved.location;
+      }
       const feed = {
         id: input.id?.trim() || "cal-test",
         name: input.name.trim() || "日程测试",
         sourceKind: input.sourceKind,
-        location: input.location.trim(),
+        location: resolvedLocation,
         ...(input.calendarIdentifier?.trim() ? { calendarIdentifier: input.calendarIdentifier.trim() } : {}),
         ...(input.sourceTitle?.trim() ? { sourceTitle: input.sourceTitle.trim() } : {}),
         ...(input.sourceIdentifier?.trim() ? { sourceIdentifier: input.sourceIdentifier.trim() } : {}),

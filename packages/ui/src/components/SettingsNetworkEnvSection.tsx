@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, ChevronRight, FolderPlus, Plus, RefreshCw, X, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  FolderPlus,
+  Plus,
+  RefreshCw,
+  X,
+  XCircle,
+} from "lucide-react";
 import type {
   AppPreferences,
   AppPreferencesPatch,
@@ -7,6 +17,53 @@ import type {
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { SettingsPortableRuntimeCard } from "./SettingsPortableRuntimeCard.js";
+
+const MASKED_SECRET = "••••••••";
+const BLOCKED_ENV_PREFIX_RE = /^(?:LD_|DYLD_|ELECTRON_|VELOOM_|CHROME_)/i;
+const BLOCKED_ENV_EXACT = new Set([
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_PATH",
+  "NODE_REDIRECT_WARNINGS",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "PYTHONINSPECT",
+  "PYTHONUSERBASE",
+  "BASH_ENV",
+  "ENV",
+  "ZDOTDIR",
+  "IFS",
+  "SHELLOPTS",
+  "PS4",
+  "PROMPT_COMMAND",
+  "GIT_SSH_COMMAND",
+  "GIT_SSH",
+  "GIT_EXEC_PATH",
+  "GIT_EXTERNAL_DIFF",
+  "GIT_PAGER",
+  "GIT_EDITOR",
+  "GIT_TEMPLATE_DIR",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_COUNT",
+  "PERL5OPT",
+  "PERL5LIB",
+  "RUBYOPT",
+  "RUBYLIB",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "GCONV_PATH",
+  "HOSTALIASES",
+  "LOCALDOMAIN",
+  "MALLOC_CONF",
+  "COMSPEC",
+  "PATHEXT",
+]);
+
+function isBlockedEnvKey(key: string): boolean {
+  const upper = key.trim().toUpperCase();
+  return !upper || BLOCKED_ENV_EXACT.has(upper) || BLOCKED_ENV_PREFIX_RE.test(upper);
+}
 
 interface SettingsNetworkEnvSectionProps {
   embedded?: boolean;
@@ -26,6 +83,7 @@ export function SettingsNetworkEnvSection({
   const [probingEnv, setProbingEnv] = useState(false);
   const [newVarKey, setNewVarKey] = useState("");
   const [newVarVal, setNewVarVal] = useState("");
+  const [showNewVarVal, setShowNewVarVal] = useState(false);
 
   const runEnvProbe = useCallback(async () => {
     setProbingEnv(true);
@@ -67,11 +125,20 @@ export function SettingsNetworkEnvSection({
       onNotice?.(t("sc.net.envInvalidKey"));
       return;
     }
+    if (isBlockedEnvKey(k)) {
+      onNotice?.(t("settings.secret.envBlockedKey", { key: k }));
+      return;
+    }
     const next = { ...customVars, [k]: newVarVal };
-    await onUpdatePreferences({ runtimeEnv: { customVars: next } });
-    setNewVarKey("");
-    setNewVarVal("");
-    onNotice?.(t("sc.net.envSaved", { key: k }));
+    try {
+      await onUpdatePreferences({ runtimeEnv: { customVars: next } });
+      setNewVarKey("");
+      setNewVarVal("");
+      setShowNewVarVal(false);
+      onNotice?.(t("sc.net.envSaved", { key: k }));
+    } catch (err) {
+      onNotice?.(err instanceof Error ? err.message : String(err));
+    }
   }
 
   const sections = (
@@ -205,7 +272,7 @@ export function SettingsNetworkEnvSection({
                   {customVarEntries.map(([k, v]) => (
                     <div className="vl-trusted-dir-item" key={k}>
                       <span>
-                        <strong>{k}</strong>={v}
+                        <strong>{k}</strong>={v ? MASKED_SECRET : ""}
                       </span>
                       <button
                         type="button"
@@ -215,7 +282,9 @@ export function SettingsNetworkEnvSection({
                         onClick={() => {
                           const next = { ...customVars };
                           delete next[k];
-                          void onUpdatePreferences({ runtimeEnv: { customVars: next } });
+                          void onUpdatePreferences({ runtimeEnv: { customVars: next } }).catch((err) => {
+                            onNotice?.(err instanceof Error ? err.message : String(err));
+                          });
                         }}
                       >
                         <X size={13} />
@@ -234,19 +303,37 @@ export function SettingsNetworkEnvSection({
                   onChange={(e) => setNewVarKey(e.target.value)}
                 />
                 <input
-                  type="text"
+                  type={showNewVarVal ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
                   className="text-input vl-settings-env-val"
                   aria-label={t("sc.net.envValAria")}
                   placeholder={t("sc.net.envValPlaceholder")}
                   value={newVarVal}
                   onChange={(e) => setNewVarVal(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void handleAddEnvVar();
                     }
                   }}
                 />
+                {newVarVal.length > 0 && (
+                  <button
+                    type="button"
+                    className="vl-modal-pill-btn is-icon"
+                    data-tooltip={
+                      showNewVarVal ? t("settings.secret.hideValue") : t("settings.secret.showValue")
+                    }
+                    aria-label={
+                      showNewVarVal ? t("settings.secret.hideValue") : t("settings.secret.showValue")
+                    }
+                    onClick={() => setShowNewVarVal((v) => !v)}
+                  >
+                    {showNewVarVal ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="vl-modal-pill-btn"

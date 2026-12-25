@@ -202,8 +202,11 @@ export async function fetchApiModels(
     }
 
     const key = profile.apiKey.trim();
-    const url = new URL(buildGeminiUrl(effectiveBase, "/models", key));
+    const url = new URL(buildGeminiUrl(effectiveBase, "/models"));
     const headers: Record<string, string> = { ...profile.headers };
+    if (key) {
+      headers["x-goog-api-key"] = key;
+    }
     const models = new Set<string>();
     const cursors = new Set<string>();
     const MAX_MODEL_LIST_PAGES = 50;
