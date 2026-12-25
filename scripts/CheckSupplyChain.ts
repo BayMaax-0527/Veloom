@@ -95,6 +95,7 @@ export const ALLOWED_UNRESOLVED_LOCK_PACKAGES: ReadonlySet<string> = new Set();
 export const ALLOWED_MISSING_INTEGRITY_LOCK_PACKAGES: ReadonlySet<string> = new Set();
 
 const COMMIT_SHA_40_RE = /^[0-9a-f]{40}$/;
+const DOCKER_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
 
 function tokenizeSpdx(expr: string): string[] {
   const tokens: string[] = [];
@@ -412,7 +413,17 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
       }
       for (const m of content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
         const ref = m[1]!;
-        if (ref.startsWith("./") || ref.startsWith("docker://")) continue;
+        if (ref.startsWith("./")) continue;
+        if (ref.startsWith("docker://")) {
+          if (!DOCKER_DIGEST_RE.test(ref)) {
+            violations.push({
+              category: "workflow-security",
+              subject: rel,
+              detail: `禁止引用未锁定摘要的 Docker Action "${ref}"，须锁定 @sha256:<64位十六进制摘要>`,
+            });
+          }
+          continue;
+        }
         const atIdx = ref.lastIndexOf("@");
         const pin = atIdx >= 0 ? ref.slice(atIdx + 1) : "";
         if (!COMMIT_SHA_40_RE.test(pin)) {

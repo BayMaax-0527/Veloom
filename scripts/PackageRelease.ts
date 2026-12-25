@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { moveToSystemTrash } from "../packages/shared/src/SafeTrash.js";
 import {
@@ -195,6 +195,7 @@ export function createAsarArchive(
   options?: { unpackPredicate?: (relPath: string) => boolean }
 ): { headerHash: string; packedFiles: number; unpackedFiles: number; totalPackedBytes: number } {
   const unpackPredicate = options?.unpackPredicate ?? shouldUnpackFromAsar;
+  const realSourceDir = realpathSync(sourceDir);
   const unpackedRoot = `${asarPath}.unpacked`;
   const payloadChunks: Buffer[] = [];
   let payloadOffset = 0;
@@ -212,13 +213,17 @@ export function createAsarArchive(
       const lst = lstatSync(abs);
       if (lst.isSymbolicLink()) {
         const target = readlinkSync(abs);
+        const linkRel = relative(realSourceDir, realpathSync(abs)).replaceAll("\\", "/");
+        if (!linkRel || linkRel === ".." || linkRel.startsWith("../") || isAbsolute(linkRel)) {
+          throw new Error(`ASAR symlink escapes archive root: ${rel} -> ${target}`);
+        }
         if (unpackPredicate(rel)) {
           const dest = join(unpackedRoot, rel);
           mkdirSync(dirname(dest), { recursive: true });
           symlinkSync(target, dest);
           unpackedFiles += 1;
         }
-        files[entry.name] = { link: target };
+        files[entry.name] = { link: linkRel };
       } else if (lst.isDirectory()) {
         files[entry.name] = buildTree(abs, rel);
       } else if (lst.isFile()) {

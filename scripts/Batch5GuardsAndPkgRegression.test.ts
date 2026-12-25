@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -141,6 +141,8 @@ test("R3-P2-11: CheckSupplyChain enforces fail-closed SPDX allowlist, workspace/
       "    steps:",
       "      - uses: actions/checkout@v4",
       "      - uses: actions/setup-node@v4.4.0",
+      "      - uses: docker://alpine:latest",
+      "      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "",
     ].join("\n"),
     "utf8"
@@ -154,7 +156,17 @@ test("R3-P2-11: CheckSupplyChain enforces fail-closed SPDX allowlist, workspace/
   assert.ok(subjects.includes("lockfile-integrity:packages/demo/node_modules/nested-evil"));
   assert.ok(subjects.includes("license-compliance:node_modules/missing-lic"));
   assert.ok(subjects.includes("license-compliance:node_modules/prop-lic"));
-  assert.equal(badReport.violations.filter((v) => v.category === "workflow-security").length, 2);
+  const wfViolations = badReport.violations.filter((v) => v.category === "workflow-security");
+  assert.equal(
+    wfViolations.length,
+    3,
+    `Expected 3 workflow violations (v4, v4.4.0, docker:latest), got ${wfViolations.length}`
+  );
+  assert.ok(wfViolations.some((v) => v.detail.includes("docker://alpine:latest")));
+  assert.equal(
+    wfViolations.some((v) => v.detail.includes("@sha256:01234567")),
+    false
+  );
 
   // Real repository must pass cleanly with all workflows SHA-pinned
   const repoReport = checkSupplyChain(REPO_ROOT);
@@ -383,18 +395,29 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
     }
   }
 
-  // 2. Round-trip createAsarArchive with packed JS/HTML and unpacked native addon
+  // 2. Round-trip createAsarArchive with packed JS/HTML, unpacked native addon, and archive-root-relative symlink
   const scratch = makeTempDir(t, "veloom-b5-asar-");
   const stageDir = join(scratch, "stage");
   mkdirSync(join(stageDir, "dist/desktop"), { recursive: true });
   mkdirSync(join(stageDir, "dist/ui"), { recursive: true });
   mkdirSync(join(stageDir, "node_modules/@napi-rs/canvas-darwin-arm64"), { recursive: true });
+  mkdirSync(join(stageDir, "node_modules/@agentclientprotocol/codex-acp/dist"), { recursive: true });
+  mkdirSync(join(stageDir, "node_modules/.bin"), { recursive: true });
   writeFileSync(join(stageDir, "package.json"), '{"name":"veloom","main":"dist/desktop/main.js"}\n', "utf8");
   writeFileSync(join(stageDir, "dist/desktop/main.js"), "console.log('veloom');\n", "utf8");
   writeFileSync(join(stageDir, "dist/ui/index.html"), "<!doctype html><html></html>\n", "utf8");
   writeFileSync(
     join(stageDir, "node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node"),
     Buffer.from([0xcf, 0xfa, 0xed, 0xfe])
+  );
+  writeFileSync(
+    join(stageDir, "node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+    "export const ok = true;\n",
+    "utf8"
+  );
+  symlinkSync(
+    "../@agentclientprotocol/codex-acp/dist/index.js",
+    join(stageDir, "node_modules/.bin/codex-acp")
   );
 
   assert.equal(shouldUnpackFromAsar("dist/desktop/main.js"), false);
@@ -407,7 +430,7 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   const asarPath = join(scratch, "out/app.asar");
   const created = createAsarArchive(stageDir, asarPath);
   assert.equal(created.packedFiles, 3);
-  assert.equal(created.unpackedFiles, 1);
+  assert.equal(created.unpackedFiles, 3);
   assert.match(created.headerHash, /^[0-9a-f]{64}$/);
   assert.equal(
     existsSync(
@@ -418,6 +441,42 @@ test("R3-P3-03: PackageRelease builds SHA-256 integrity-verified ASAR archives a
   const parsed = readAsarHeaderAndIntegrity(asarPath);
   assert.equal(parsed.headerHash, created.headerHash);
   assert.ok(parsed.headerJson.includes('"algorithm":"SHA256"'));
+  // ASAR header symlink must be stored relative to archive root (never raw "../...")
+  const nm = parsed.header.files.node_modules as {
+    files: Record<string, { files: Record<string, { link?: string }> }>;
+  };
+  assert.equal(
+    nm.files[".bin"]?.files["codex-acp"]?.link,
+    "node_modules/@agentclientprotocol/codex-acp/dist/index.js"
+  );
+
+  // Verify bundled Electron resolves the ASAR symlink transparently
+  const electronBin = join(REPO_ROOT, "node_modules/.bin/electron");
+  if (existsSync(electronBin)) {
+    const resolvedOut = execFileSync(
+      electronBin,
+      [
+        "-e",
+        `const fs = require("node:fs"); process.stdout.write(fs.readFileSync(${JSON.stringify(join(asarPath, "node_modules/.bin/codex-acp"))}, "utf8"));`,
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      }
+    );
+    assert.equal(resolvedOut, "export const ok = true;\n");
+  }
+
+  // Symlink escaping archive root must fail closed
+  const escapeStage = join(scratch, "escape-stage");
+  const outsideFile = join(scratch, "outside.txt");
+  mkdirSync(escapeStage, { recursive: true });
+  writeFileSync(outsideFile, "secret", "utf8");
+  symlinkSync(outsideFile, join(escapeStage, "escape-link"));
+  assert.throws(
+    () => createAsarArchive(escapeStage, join(scratch, "out/escape.asar")),
+    /escapes archive root/
+  );
 
   // 3. Verify PackageRelease writes ElectronAsarIntegrity rather than deleting it
   const pkgRelSrc = readFileSync(join(REPO_ROOT, "scripts/PackageRelease.ts"), "utf8");
