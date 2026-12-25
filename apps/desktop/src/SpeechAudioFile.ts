@@ -11,6 +11,7 @@ import {
   joinUniquePathDirs,
   mergeProcessEnv,
   readEnvPath,
+  resolveSafeSpawnCommand,
   setSingleEnvPath,
 } from "@veloom/shared/WinFsHelpers.js";
 import { decodeWavToPcm16Mono16k, encodePcm16Wav } from "./SpeechManifest.js";
@@ -324,6 +325,32 @@ export async function resolveFfmpegBinary(
   }
 }
 
+export function buildFfmpegTranscodeLaunch(
+  ffmpegBin: string,
+  audioPath: string,
+  tmpOut: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; isWinBatch: boolean } {
+  const ffmpegArgs = [
+    "-y",
+    "-i",
+    audioPath,
+    "-t",
+    String(MAX_AUDIO_DURATION_SEC),
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-f",
+    "wav",
+    "-acodec",
+    "pcm_s16le",
+    tmpOut,
+  ];
+  return resolveSafeSpawnCommand(ffmpegBin, ffmpegArgs, env, platform);
+}
+
 export interface LoadAudioFileOptions {
   extraPathDirs?: string[];
   ffmpegPath?: string;
@@ -382,26 +409,12 @@ export async function loadAudioFileAsPcm16Mono16k(
         ])
       );
       try {
-        await execFileAsync(
-          ffmpegBin,
-          [
-            "-y",
-            "-i",
-            audioPath,
-            "-t",
-            String(MAX_AUDIO_DURATION_SEC),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "wav",
-            "-acodec",
-            "pcm_s16le",
-            tmpOut,
-          ],
-          { timeout: 90_000, env: ffmpegEnv, windowsHide: true }
-        );
+        const launch = buildFfmpegTranscodeLaunch(ffmpegBin, audioPath, tmpOut, ffmpegEnv);
+        await execFileAsync(launch.command, launch.args, {
+          timeout: 90_000,
+          env: ffmpegEnv,
+          windowsHide: true,
+        });
         converted = true;
       } catch {
         converted = false;

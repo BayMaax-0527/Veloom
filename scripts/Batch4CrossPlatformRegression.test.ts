@@ -50,7 +50,7 @@ import {
   resolveScannedPdfPdftoppmBinary,
 } from "../apps/desktop/src/ScannedPdfFallback.js";
 import { approvedExternalPath, readExternalReference } from "../apps/desktop/src/ScheduledContext.js";
-import { resolveFfmpegBinary } from "../apps/desktop/src/SpeechAudioFile.js";
+import { buildFfmpegTranscodeLaunch, resolveFfmpegBinary } from "../apps/desktop/src/SpeechAudioFile.js";
 import { taskAuthorization } from "../apps/desktop/src/TaskAuthorization.js";
 import { executeWorkspaceRunCommand } from "../apps/desktop/src/WorkspaceToolsCommand.js";
 
@@ -64,8 +64,8 @@ const electronHook = registerHooks({
     return specifier === "electron" ? { shortCircuit: true, url: electronStubUrl } : next(specifier, context);
   },
 });
-const { buildCliSpawnEnv } = await import("../apps/desktop/src/MainRuntimeEnv.js").finally(() =>
-  electronHook.deregister()
+const { buildCliSpawnEnv, electronFetch } = await import("../apps/desktop/src/MainRuntimeEnv.js").finally(
+  () => electronHook.deregister()
 );
 
 function makeMinimalSinglePageVectorPdf(): Buffer {
@@ -453,6 +453,31 @@ test("R4-P1-06: ffmpeg resolution, LibreOffice .doc fallback, bundled pdfjs_canv
   });
   assert.equal(foundWin, "C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe");
 
+  // Windows ffmpeg.cmd shim must launch safely via ComSpec /d /c (never direct spawn EINVAL)
+  const ffmpegCmdLaunch = buildFfmpegTranscodeLaunch(
+    "C:\\Tools\\ffmpeg.cmd",
+    "C:\\Users\\Alice\\voice.ogg",
+    "C:\\Temp\\out.wav",
+    { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    "win32"
+  );
+  assert.equal(ffmpegCmdLaunch.isWinBatch, true);
+  assert.equal(ffmpegCmdLaunch.command, "C:\\Windows\\System32\\cmd.exe");
+  assert.equal(ffmpegCmdLaunch.args[0], "/d");
+  assert.equal(ffmpegCmdLaunch.args[1], "/c");
+  assert.equal(ffmpegCmdLaunch.args[2], "C:\\Tools\\ffmpeg.cmd");
+  assert.throws(
+    () =>
+      buildFfmpegTranscodeLaunch(
+        "C:\\Tools\\ffmpeg.cmd",
+        "C:\\Users\\Alice\\a & calc.ogg",
+        "C:\\Temp\\out.wav",
+        { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+        "win32"
+      ),
+    /元字符/
+  );
+
   // 2. DocumentOffice & OfficePreview cross-platform .doc LibreOffice fallback
   const foundWinSoffice = await findSofficeBinaryForDocumentOffice({
     platform: "win32",
@@ -815,6 +840,31 @@ test("R5-P2-03: fetchCustomMarketplaceSource enforces HTTPS, blocks SSRF/private
     allowLoopbackDev: true,
   });
   assert.equal(devLocal.url.href, "http://127.0.0.1:4321/m.json");
+
+  // 6. Production electronFetch carries __veloomElectronFetch=true, rejecting reserved .test TLDs and enforcing DNS pinning
+  assert.equal(
+    (electronFetch as { __veloomElectronFetch?: boolean }).__veloomElectronFetch,
+    true,
+    "MainRuntimeEnv.electronFetch must remain tagged with __veloomElectronFetch=true"
+  );
+  let prodFetchCalls = 0;
+  const taggedProdFetch = Object.assign(
+    async () => {
+      prodFetchCalls += 1;
+      return Response.json({ plugins: [] });
+    },
+    { __veloomElectronFetch: true }
+  ) as unknown as typeof fetch;
+  const prodTestTldBlocked = await fetchCustomMarketplaceSource(
+    makeSource("https://example.test/marketplace.json"),
+    taggedProdFetch
+  );
+  assert.equal(
+    prodFetchCalls,
+    0,
+    "Production electronFetch must NOT skip DNS/TLD validation for .test hosts"
+  );
+  assert.match(prodTestTldBlocked.error ?? "", /域名无效|保留|安全拦截/);
 });
 
 // =============================================================================
