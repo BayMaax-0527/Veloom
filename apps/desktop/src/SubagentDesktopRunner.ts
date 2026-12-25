@@ -1,4 +1,5 @@
 import { runApiTurn } from "@veloom/acp-gateway";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
@@ -7,11 +8,41 @@ import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
+export function buildEffectiveSubagentAccess(params: {
+  providerId: string;
+  modelId: string;
+  parentPlanMode: boolean;
+  access?: TaskAccess;
+  localOnly?: boolean;
+}): TaskAccess | undefined {
+  const { providerId, modelId, parentPlanMode, access, localOnly } = params;
+  if (!parentPlanMode && !access && !localOnly) return undefined;
+  const readOnly = Boolean(parentPlanMode || access?.readOnly);
+  const noCommands = Boolean(parentPlanMode || access?.noCommands);
+  const noNetwork = Boolean(access?.noNetwork || localOnly);
+  const noExtensions = Boolean(access?.noExtensions);
+  const noDesktop = Boolean(access?.noDesktop);
+  // Subagents never silently inherit "full" preset without explicit user confirmation;
+  // keep "ask" (fail-closed) when restricted or in Plan Mode.
+  const preset: TaskAccess["preset"] = "ask";
+  return {
+    providerId,
+    modelId,
+    preset,
+    ...(readOnly ? { readOnly: true } : {}),
+    ...(noCommands ? { noCommands: true } : {}),
+    ...(noNetwork ? { noNetwork: true } : {}),
+    ...(noExtensions ? { noExtensions: true } : {}),
+    ...(noDesktop ? { noDesktop: true } : {}),
+  };
+}
+
 /**
  * Full-capable Direct API child Agent runner for Desktop runtime:
  * mounts workspace tools (file read/write/edit/search, office tools, commands,
  * skills, shared Agent Team board if enabled on root session, and nested subagent
- * tools up to `maxDepth`), enforces `permissionPolicy` and `BlockedProviders`,
+ * tools up to `maxDepth`), strictly inherits parent `TaskAccess` / `localOnly` /
+ * Plan Mode restrictions, enforces `permissionPolicy` and `BlockedProviders`,
  * and runs via `runApiTurn` with live steer/inbox support.
  */
 export async function runDesktopDirectSubagent(
@@ -20,32 +51,46 @@ export async function runDesktopDirectSubagent(
 ): Promise<{ text: string; stopReason: string }> {
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   const parentPlanMode = Boolean(rt.sessionWorkflows?.getPlanMode(params.rootSessionId));
+  const childAccess = buildEffectiveSubagentAccess({
+    providerId: params.providerId,
+    modelId: params.modelId,
+    parentPlanMode,
+    access: params.access,
+    localOnly: params.localOnly,
+  });
+  const isRestricted = Boolean(
+    parentPlanMode ||
+      params.localOnly ||
+      childAccess?.readOnly ||
+      childAccess?.noCommands ||
+      childAccess?.noNetwork ||
+      childAccess?.noExtensions ||
+      childAccess?.noDesktop
+  );
   const skillContext = await loadSkillContext(rt.configStore, params.projectRoot, params.role, {
-    allowCommands: !parentPlanMode,
+    allowCommands: !isRestricted,
     providerId: params.providerId,
   });
 
   const collab: WorkspaceCollabBindings = {
-    subagents: {
-      sessionId: params.agentId,
-      depth: params.depth,
-      service: rt.subagents,
-    },
-    ...(rt.teamBoard?.isTeamModeEnabled(params.rootSessionId)
+    ...(!isRestricted
+      ? {
+          subagents: {
+            sessionId: params.agentId,
+            depth: params.depth,
+            service: rt.subagents,
+          },
+        }
+      : {}),
+    ...(!childAccess?.readOnly &&
+    !childAccess?.noCommands &&
+    rt.teamBoard?.isTeamModeEnabled(params.rootSessionId)
       ? { teamBoard: { sessionId: params.rootSessionId, board: rt.teamBoard } }
       : {}),
   };
 
   const toolset = await buildApiWorkspaceToolset({
-    access: parentPlanMode
-      ? {
-          providerId: params.providerId,
-          modelId: params.modelId,
-          preset: "ask",
-          readOnly: true,
-          noCommands: true,
-        }
-      : undefined,
+    access: childAccess,
     sessionKey: params.agentId,
     projectRoot: params.projectRoot,
     projectName: params.projectName,
@@ -55,8 +100,11 @@ export async function runDesktopDirectSubagent(
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
     proxyEnabled: false,
     skills: skillContext.skills,
-    cliPlugins: skillContext.cli,
-    jobs: rt.jobRegistry ? { sessionId: params.rootSessionId, registry: rt.jobRegistry } : undefined,
+    cliPlugins: isRestricted ? [] : skillContext.cli,
+    jobs:
+      !isRestricted && rt.jobRegistry
+        ? { sessionId: params.rootSessionId, registry: rt.jobRegistry }
+        : undefined,
     collab,
     listMcpServers: async () => [],
     authorize: async (permission, toolSignal) =>

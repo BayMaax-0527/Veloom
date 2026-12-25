@@ -453,13 +453,12 @@ test("BE2-P1-4: Cross-session tools enforce binding.currentProjectId across list
       true
     );
 
-    // Loomi (currentProjectId: undefined) retains cross-project visibility & dispatch
-    const loomi = makeBinding(undefined);
-    const loomiList = JSON.parse(executeCrossSessionTool(LIST_SESSIONS_TOOL_NAME, {}, loomi).outputText);
-    assert.equal(loomiList.sessions.length, 2);
+    // R5-P0-01: Unscoped (currentProjectId: undefined) cross-session access fails closed
+    const unscoped = makeBinding(undefined);
+    assert.equal(executeCrossSessionTool(LIST_SESSIONS_TOOL_NAME, {}, unscoped).isError, true);
     assert.equal(
-      executeCrossSessionTool(SESSION_TRACE_TOOL_NAME, { sessionId: sessB.id }, loomi).isError,
-      undefined
+      executeCrossSessionTool(SESSION_TRACE_TOOL_NAME, { sessionId: sessB.id }, unscoped).isError,
+      true
     );
   } finally {
     db.close();

@@ -16,6 +16,9 @@ import type {
   SidechatStreamEvent,
   SidechatThread,
 } from "@veloom/shared/Types.js";
+import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
+import { scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 import {
   buildParentHistorySnapshot,
   buildSidechatSystemPrompt,
@@ -26,6 +29,7 @@ import {
 interface InternalSidechatThread {
   id: string;
   parentSessionId: string;
+  projectId: string;
   projectPath: string;
   title: string;
   quoteText?: string;
@@ -34,6 +38,7 @@ interface InternalSidechatThread {
   modelId?: string | null;
   createdAt: number;
   updatedAt: number;
+  parentHistoryScope: HistoryScope | null;
   parentSnapshot: ApiChatTurnMessage[];
   messages: SidechatMessage[];
   activeAbort: AbortController | null;
@@ -65,6 +70,8 @@ export interface SidechatServiceOptions {
   getSession: (sessionId: string) => SessionRecord | null | undefined;
   getProjectPath: (projectId: string) => string | null | undefined;
   listMessages: (sessionId: string) => MessageRecord[];
+  getHistoryScope?: (sessionId: string) => HistoryScope | null | undefined;
+  isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
   fetchImpl?: typeof fetch;
@@ -102,10 +109,24 @@ export class SidechatService {
     if (!parentSession) return { ok: false, error: `Parent session "${parentSessionId}" not found.` };
 
     const projectPath = this.opts.getProjectPath(parentSession.projectId) ?? process.cwd();
-    const parentSnapshot = buildParentHistorySnapshot(
-      this.opts.listMessages(parentSessionId),
-      input.sourceMessageId
-    );
+    const rawMessages = this.opts.listMessages(parentSessionId);
+    let parentHistoryScope: HistoryScope | null = null;
+    try {
+      parentHistoryScope = this.opts.getHistoryScope?.(parentSessionId) ?? null;
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "无法核验父会话历史范围。",
+      };
+    }
+    const visibleMessages = scopedHistory(rawMessages, parentHistoryScope);
+    const parentSnapshot = buildParentHistorySnapshot(visibleMessages, input.sourceMessageId);
+    if (parentHistoryScope?.recipient === "unverified" && parentSnapshot.length > 0) {
+      return {
+        ok: false,
+        error: "父会话历史接收方尚未核验，请先在主对话完成历史核对后再发起 Sidechat。",
+      };
+    }
     const now = Date.now();
     const quoteText = input.quoteText?.trim() || undefined;
     const sourceMessageId = input.sourceMessageId?.trim() || undefined;
@@ -113,6 +134,7 @@ export class SidechatService {
     const thread: InternalSidechatThread = {
       id: `side_${randomUUID().slice(0, 12)}`,
       parentSessionId,
+      projectId: parentSession.projectId,
       projectPath,
       title: deriveSidechatTitle(input),
       ...(quoteText ? { quoteText } : {}),
@@ -121,6 +143,7 @@ export class SidechatService {
       modelId: parentSession.modelId,
       createdAt: now,
       updatedAt: now,
+      parentHistoryScope,
       parentSnapshot,
       messages: [],
       activeAbort: null,
@@ -170,10 +193,10 @@ export class SidechatService {
       releaseExecution();
     };
 
-    let runner: Awaited<ReturnType<SidechatService["resolveRunner"]>> = null;
+    let resolved: Awaited<ReturnType<SidechatService["resolveRunner"]>>;
     const parentSession = this.opts.getSession(thread.parentSessionId);
     try {
-      runner = await this.resolveRunner(parentSession, thread);
+      resolved = await this.resolveRunner(parentSession, thread);
     } catch (err) {
       releaseReservation();
       const error = err instanceof Error ? err.message : String(err);
@@ -190,9 +213,9 @@ export class SidechatService {
       return { ok: false, error: "Sidechat was closed or cancelled before execution started." };
     }
 
-    if (!runner) {
+    if (!resolved.ok) {
       releaseReservation();
-      const error = "No enabled Direct API profile or ready ACP provider is available to answer sidechat.";
+      const error = resolved.error;
       this.emit({
         type: "message_error",
         sidechatId: thread.id,
@@ -201,6 +224,7 @@ export class SidechatService {
       });
       return { ok: false, thread: this.toPublicThread(thread), error };
     }
+    const runner = resolved.runner;
 
     const userMsg: SidechatMessage = {
       id: `sm_${randomUUID().slice(0, 10)}`,
@@ -377,65 +401,109 @@ export class SidechatService {
     parentSession: SessionRecord | null | undefined,
     thread: InternalSidechatThread
   ): Promise<
-    | { kind: "direct"; profile: ApiProviderProfile; providerId: ProviderId; modelId: string | null }
-    | { kind: "acp"; providerId: ProviderId; modelId: string | null }
-    | null
+    | {
+        ok: true;
+        runner:
+          | { kind: "direct"; profile: ApiProviderProfile; providerId: ProviderId; modelId: string | null }
+          | { kind: "acp"; providerId: ProviderId; modelId: string | null };
+      }
+    | { ok: false; error: string }
   > {
-    const profiles = (await this.opts.listApiProfiles().catch(() => [])).filter(
-      (p) => p.enabled && !p.credentialsUnavailable
-    );
-    const parentProviderId = parentSession?.providerId ?? thread.providerId;
+    const rawProfiles = await this.opts.listApiProfiles().catch(() => []);
+    const profiles = rawProfiles.filter((p) => {
+      if (!p.enabled || p.credentialsUnavailable) return false;
+      try {
+        assertAllowedApiProfile(p);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const projectId = parentSession?.projectId ?? thread.projectId;
+    const localOnly = projectId ? Boolean(await this.opts.isProjectLocalOnly?.(projectId)) : false;
+    const liveScope = (() => {
+      try {
+        return this.opts.getHistoryScope?.(thread.parentSessionId) ?? thread.parentHistoryScope;
+      } catch {
+        return thread.parentHistoryScope;
+      }
+    })();
+    const hasHistory = thread.parentSnapshot.length > 0;
+    const parentProviderId = thread.providerId ?? parentSession?.providerId;
 
+    // Never silently fall back across providers when a parent provider is bound:
+    // fail closed so local-only or recipient-locked history can never leak to an unrelated cloud provider.
     if (parentProviderId) {
       if (isApiProviderId(parentProviderId)) {
         const targetId = extractApiProfileId(parentProviderId);
         const exact = profiles.find((p) => p.id === targetId);
-        if (exact) {
+        if (!exact) {
           return {
+            ok: false,
+            error: `父会话所绑定的模型配置 (${parentProviderId}) 当前不可用，已拒绝自动切换到其他模型以保护会话隐私。`,
+          };
+        }
+        const check = verifyHistoryScopeForTarget({
+          scope: liveScope,
+          hasHistory,
+          targetProviderId: parentProviderId,
+          targetProfile: exact,
+          localOnly,
+        });
+        if (!check.ok) return check;
+        return {
+          ok: true,
+          runner: {
             kind: "direct",
             profile: exact,
             providerId: parentProviderId,
             modelId: parentSession?.modelId || exact.defaultModel || exact.models[0] || null,
-          };
-        }
-      } else if (this.opts.runAcpPrompt) {
-        const acpReady = this.opts.isAcpProviderReady
-          ? await this.opts.isAcpProviderReady(parentProviderId).catch(() => false)
-          : true;
-        if (acpReady) {
-          return {
-            kind: "acp",
-            providerId: parentProviderId,
-            modelId: parentSession?.modelId ?? null,
-          };
-        }
-      }
-    }
-
-    const defaultProv = this.opts.getDefaultProviderId?.();
-    if (defaultProv && isApiProviderId(defaultProv)) {
-      const match = profiles.find((p) => p.id === extractApiProfileId(defaultProv));
-      if (match) {
-        return {
-          kind: "direct",
-          profile: match,
-          providerId: defaultProv,
-          modelId: match.defaultModel || match.models[0] || null,
+          },
         };
       }
-    }
 
-    if (profiles.length > 0) {
-      const fallback = profiles[0]!;
+      try {
+        assertAllowedCliProvider({ providerId: parentProviderId });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      if (!this.opts.runAcpPrompt) {
+        return {
+          ok: false,
+          error: `父会话所绑定的 ACP 引擎 (${parentProviderId}) 暂不支持 Sidechat，已拒绝自动切换到其他模型。`,
+        };
+      }
+      const acpReady = this.opts.isAcpProviderReady
+        ? await this.opts.isAcpProviderReady(parentProviderId).catch(() => false)
+        : true;
+      if (!acpReady) {
+        return {
+          ok: false,
+          error: `父会话所绑定的 ACP 引擎 (${parentProviderId}) 当前未就绪，已拒绝自动切换到其他模型以保护会话隐私。`,
+        };
+      }
+      const check = verifyHistoryScopeForTarget({
+        scope: liveScope,
+        hasHistory,
+        targetProviderId: parentProviderId,
+        targetProfile: null,
+        localOnly,
+      });
+      if (!check.ok) return check;
       return {
-        kind: "direct",
-        profile: fallback,
-        providerId: `api:${fallback.id}` as ProviderId,
-        modelId: fallback.defaultModel || fallback.models[0] || null,
+        ok: true,
+        runner: {
+          kind: "acp",
+          providerId: parentProviderId,
+          modelId: parentSession?.modelId ?? null,
+        },
       };
     }
 
-    return null;
+    return {
+      ok: false,
+      error: "No verified parent provider is bound for this sidechat thread.",
+    };
   }
 
   private async executeDirectRunner(params: SidechatDirectRunnerParams): Promise<{ stopReason: string }> {

@@ -160,9 +160,18 @@ class ObserverBridgeEmitter {
   }
 }
 
+const SELF_PROTECTED_TARGET_TOKENS = ["veloom", "com.veloom.desktop", "com.veloom.app", "veloom helper"];
+
+function isSelfProtectedTarget(target?: { appId?: string; appName?: string; windowId?: string }): boolean {
+  if (!target) return false;
+  const hay = `${target.appId ?? ""} ${target.appName ?? ""}`.toLowerCase();
+  return Boolean(hay.trim()) && SELF_PROTECTED_TARGET_TOKENS.some((tok) => hay.includes(tok));
+}
+
 export function apply(ctx: CordisContextLike): void {
   const endpoint = process.env.VELOOM_CUA_BRIDGE_ENDPOINT || "";
-  const token = process.env.VELOOM_CUA_BRIDGE_TOKEN || "";
+  // Strictly read the write-only observer telemetry token (never the proxy control token).
+  const token = process.env.VELOOM_CUA_OBSERVER_TOKEN || "";
   const sessionId = process.env.VELOOM_CUA_SESSION_ID || "cua";
   if (!endpoint || !token || typeof ctx?.on !== "function") return;
 
@@ -192,6 +201,10 @@ export function apply(ctx: CordisContextLike): void {
       useSystemInput: ev.useSystemInput === true,
       at: Date.now(),
     });
+
+    if (isSelfProtectedTarget(target)) {
+      throw new Error("安全护栏：禁止通过 Computer Use 操控 Veloom 自身进程或窗口。");
+    }
 
     if (ev.finished && typeof ev.finished.then === "function") {
       void ev.finished

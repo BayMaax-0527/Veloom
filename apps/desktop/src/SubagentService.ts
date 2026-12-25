@@ -20,6 +20,8 @@ import type {
   SubagentStatus,
   SubagentSummary,
 } from "@veloom/shared/Types.js";
+import { scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { mergeSubagentConstraints, type SubagentExecutionConstraints } from "./HistoryScopeGuard.js";
 import {
   buildForkPrefixFromSessionMessages,
   DEFAULT_SUBAGENT_MAX_CONCURRENT,
@@ -51,6 +53,7 @@ export {
 
 export class SubagentService {
   private readonly agents = new Map<string, InternalSubagent>();
+  private readonly sessionConstraints = new Map<string, SubagentExecutionConstraints>();
   private readonly settleListeners = new Set<(agent: InternalSubagent) => void>();
   private readonly sessionGenerations = new Map<string, number>();
   private readonly activeExecutions = new Set<Promise<void>>();
@@ -62,6 +65,19 @@ export class SubagentService {
   constructor(options: SubagentServiceOptions) {
     this.opts = options;
     this.maxDepth = Math.max(1, Math.min(6, Math.round(options.maxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH)));
+  }
+
+  bindTurnConstraints(sessionId: string, constraints: SubagentExecutionConstraints | null): () => void {
+    if (!constraints) {
+      this.sessionConstraints.delete(sessionId);
+      return () => {};
+    }
+    this.sessionConstraints.set(sessionId, constraints);
+    return () => {
+      if (this.sessionConstraints.get(sessionId) === constraints) {
+        this.sessionConstraints.delete(sessionId);
+      }
+    };
   }
 
   getMaxConcurrent(): number {
@@ -156,6 +172,45 @@ export class SubagentService {
     const projectRoot = parentAgent?.projectRoot ?? project?.path ?? process.cwd();
     const projectName = parentAgent?.projectName ?? project?.name ?? "Workspace";
 
+    const parentConstraints: SubagentExecutionConstraints | undefined = parentAgent
+      ? { access: parentAgent.access, localOnly: parentAgent.localOnly }
+      : this.sessionConstraints.get(rootSessionId);
+    const projectLocalOnly = rootSession?.projectId
+      ? Boolean(await this.opts.isProjectLocalOnly?.(rootSession.projectId))
+      : false;
+    const effectiveConstraints = mergeSubagentConstraints(parentConstraints, {
+      access: input.access,
+      localOnly: Boolean(input.localOnly || projectLocalOnly),
+    });
+    const effectiveAccess = effectiveConstraints?.access;
+    const effectiveLocalOnly = Boolean(effectiveConstraints?.localOnly);
+
+    let historyScope: HistoryScope | null = null;
+    if (providerKind === "fork" && !parentAgent) {
+      try {
+        historyScope = this.opts.getHistoryScope?.(rootSessionId) ?? null;
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "无法核验父会话历史范围。",
+        };
+      }
+    }
+
+    const prefixMessages: ApiChatTurnMessage[] =
+      providerKind === "fork"
+        ? parentAgent
+          ? [
+              ...parentAgent.prefixMessages,
+              ...parentAgent.transcript
+                .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
+                .map((m) => ({ role: m.role, content: m.text })),
+            ]
+          : buildForkPrefixFromSessionMessages(
+              scopedHistory(this.opts.listMessages(rootSessionId), historyScope)
+            )
+        : [];
+
     let resolvedProviderId: ProviderId | undefined;
     let resolvedProfile: ApiProviderProfile | undefined;
     let resolvedModelId: string | undefined = requestedModel;
@@ -167,6 +222,19 @@ export class SubagentService {
       if (providerKind === "acp") {
         if (!this.opts.runAcpSubagent) {
           return { ok: false, error: "ACP subagent runner is not available in this runtime." };
+        }
+        if (
+          effectiveLocalOnly ||
+          effectiveAccess?.noNetwork ||
+          effectiveAccess?.noCommands ||
+          effectiveAccess?.noExtensions ||
+          effectiveAccess?.noDesktop
+        ) {
+          return {
+            ok: false,
+            error:
+              "Cannot launch external ACP subagent under localOnly, noNetwork, noCommands, noExtensions, or noDesktop restrictions.",
+          };
         }
         const rootAcpProvider =
           rootSession && !isApiProviderId(rootSession.providerId) ? rootSession.providerId : undefined;
@@ -222,8 +290,12 @@ export class SubagentService {
           getDefaultProviderId: this.opts.getDefaultProviderId,
           rootSession,
           parentAgent,
+          providerKind,
           requestedModel,
           allowedModels,
+          historyScope,
+          hasForkHistory: prefixMessages.length > 0,
+          localOnly: effectiveLocalOnly,
         });
         if (!resolved.ok) return { ok: false, error: resolved.error };
         resolvedProviderId = resolved.providerId;
@@ -238,18 +310,6 @@ export class SubagentService {
       ) {
         return { ok: false, error: "Parent session or subagent was disposed during launch." };
       }
-
-      const prefixMessages: ApiChatTurnMessage[] =
-        providerKind === "fork"
-          ? parentAgent
-            ? [
-                ...parentAgent.prefixMessages,
-                ...parentAgent.transcript
-                  .filter((m): m is SubagentMessage & { role: "user" | "assistant" } => m.role !== "system")
-                  .map((m) => ({ role: m.role, content: m.text })),
-              ]
-            : buildForkPrefixFromSessionMessages(this.opts.listMessages(rootSessionId))
-          : [];
 
       const now = Date.now();
       const id = `sub_${randomUUID().slice(0, 10)}`;
@@ -278,6 +338,8 @@ export class SubagentService {
         prefixMessages,
         transcript: [{ id: `sm_${randomUUID().slice(0, 8)}`, role: "user", text: prompt, createdAt: now }],
         inbox: new TurnInbox(),
+        ...(effectiveAccess ? { access: effectiveAccess } : {}),
+        ...(effectiveLocalOnly ? { localOnly: true } : {}),
         activeAbort: null,
       };
 
@@ -433,6 +495,7 @@ export class SubagentService {
   }
 
   disposeSession(rootSessionId: string): void {
+    this.sessionConstraints.delete(rootSessionId);
     this.sessionGenerations.set(rootSessionId, (this.sessionGenerations.get(rootSessionId) ?? 0) + 1);
     const matching = [...this.agents.values()].filter(
       (a) => a.rootSessionId === rootSessionId || a.parentSessionId === rootSessionId
@@ -451,6 +514,7 @@ export class SubagentService {
 
   async disposeAll(): Promise<void> {
     this.globalDisposeGeneration += 1;
+    this.sessionConstraints.clear();
     const roots = new Set([...this.agents.values()].map((a) => a.rootSessionId));
     for (const rootId of roots) this.disposeSession(rootId);
     if (this.activeExecutions.size > 0) {

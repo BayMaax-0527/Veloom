@@ -108,10 +108,6 @@ const status: Record<string, string> = {
   edit_project_file: "正在修改文件",
   write_project_file: "正在写入文件",
   veloom_read_skill: "正在查阅技能",
-  veloom_list_sessions: "正在查看会话列表",
-  veloom_session_search: "正在检索会话消息",
-  veloom_session_trace: "正在查看会话轨迹",
-  veloom_session_send_message: "正在向目标会话发送消息",
 };
 
 export async function executeLoomi(
@@ -222,10 +218,10 @@ export async function executeLoomi(
   const instructions =
     context.instructions +
     (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
-  const task = openLoomiTask(store, ctx.domain, access.auth.revision);
+  let task: ReturnType<typeof openLoomiTask> | undefined;
   let changedAfterStaging = false;
   const updates = (includeStaged = false) => {
-    const changes = task.take(ctx, includeStaged);
+    const changes = task?.take(ctx, includeStaged);
     if (changes)
       for (const o of changes) {
         const originalId = ctx.os[Number(o.id.slice(1)) - 1].original_id;
@@ -258,6 +254,7 @@ export async function executeLoomi(
   let operated = false;
   let retainedOutput = false;
   try {
+    task = openLoomiTask(store, ctx.domain, access.auth.revision);
     await verify();
     if (selectedProfile) {
       const profile = selectedProfile;
@@ -599,7 +596,7 @@ export async function executeLoomi(
     await verify();
     return { ...output, outcome: raw, title: raw.title };
   } finally {
-    task.close();
+    task?.close();
     if (managed && !operated && !written.length && !retainedOutput && !context.focus?.execution) {
       releaseEmptyWorkspace(rt, project);
     }

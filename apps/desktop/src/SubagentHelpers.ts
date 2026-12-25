@@ -11,6 +11,7 @@ import {
   assertAllowedApiRequest,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type {
   ApiProviderProfile,
   MessageRecord,
@@ -21,7 +22,12 @@ import type {
   SubagentStatus,
   SubagentSummary,
 } from "@veloom/shared/Types.js";
-import { isCancelledAssistantMessage, isFailedUserTurnMessage } from "./ConversationHistory.js";
+import {
+  isCancelledAssistantMessage,
+  isFailedUserTurnMessage,
+  type HistoryScope,
+} from "./ConversationHistory.js";
+import { isLocalOnlyModelEndpoint, verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 
 export const DEFAULT_SUBAGENT_MAX_CONCURRENT = 4;
 export const DEFAULT_SUBAGENT_MAX_DEPTH = 3;
@@ -44,6 +50,8 @@ export interface SubagentDirectRunParams {
   systemPrompt: string;
   messages: ApiChatTurnMessage[];
   inbox: TurnInbox;
+  access?: TaskAccess;
+  localOnly?: boolean;
   signal: AbortSignal;
 }
 
@@ -58,6 +66,8 @@ export interface SubagentAcpRunParams {
   projectRoot: string;
   systemPrompt: string;
   promptText: string;
+  access?: TaskAccess;
+  localOnly?: boolean;
   signal: AbortSignal;
 }
 
@@ -65,6 +75,8 @@ export interface SubagentServiceOptions {
   getSession: (sessionId: string) => SessionRecord | null | undefined;
   getProject: (projectId: string) => { id: string; name: string; path: string } | null | undefined;
   listMessages: (sessionId: string) => MessageRecord[];
+  getHistoryScope?: (sessionId: string) => HistoryScope | null | undefined;
+  isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
   getMaxConcurrent?: () => number;
@@ -90,6 +102,8 @@ export interface LaunchSubagentInput {
   providerKind?: SubagentProviderKind;
   providerId?: ProviderId;
   modelId?: string;
+  access?: TaskAccess;
+  localOnly?: boolean;
 }
 
 export interface WaitSubagentResult {
@@ -119,6 +133,8 @@ export interface InternalSubagent {
   prefixMessages: ApiChatTurnMessage[];
   transcript: SubagentMessage[];
   inbox: TurnInbox;
+  access?: TaskAccess;
+  localOnly?: boolean;
   activeAbort: AbortController | null;
 }
 
@@ -214,8 +230,12 @@ export async function resolveDirectSubagentProfile(params: {
   getDefaultProviderId?: () => ProviderId | null | undefined;
   rootSession: SessionRecord | null | undefined;
   parentAgent: InternalSubagent | undefined;
+  providerKind?: SubagentProviderKind;
   requestedModel?: string;
   allowedModels?: readonly string[];
+  historyScope?: HistoryScope | null;
+  hasForkHistory?: boolean;
+  localOnly?: boolean;
 }): Promise<
   | { ok: true; profile: ApiProviderProfile; providerId: ProviderId; modelId: string }
   | { ok: false; error: string }
@@ -223,6 +243,7 @@ export async function resolveDirectSubagentProfile(params: {
   const rawProfiles = await params.listApiProfiles().catch(() => []);
   const profiles = rawProfiles.filter((p) => {
     if (!p.enabled || p.credentialsUnavailable) return false;
+    if (params.localOnly && !isLocalOnlyModelEndpoint(p.baseUrl)) return false;
     try {
       assertAllowedApiProfile(p);
       return true;
@@ -232,7 +253,12 @@ export async function resolveDirectSubagentProfile(params: {
   });
 
   if (profiles.length === 0) {
-    return { ok: false, error: "No enabled Direct API profile is available for subagent execution." };
+    return {
+      ok: false,
+      error: params.localOnly
+        ? "项目或轮次受仅本机（localOnly）限制，当前没有可用的本机 Direct API 模型配置。"
+        : "No enabled Direct API profile is available for subagent execution.",
+    };
   }
 
   const allowedSet = new Set(params.allowedModels ?? []);
@@ -251,50 +277,98 @@ export async function resolveDirectSubagentProfile(params: {
     return null;
   };
 
-  if (params.requestedModel) {
-    const hosting = profiles.find(
-      (p) => p.defaultModel === params.requestedModel || p.models.includes(params.requestedModel!)
-    );
-    const chosen = hosting ?? params.parentAgent?.profile ?? profiles[0]!;
+  const isFork = params.providerKind === "fork";
+  const validateResolved = (
+    chosen: ApiProviderProfile,
+    providerId: ProviderId,
+    modelId: string
+  ):
+    | { ok: true; profile: ApiProviderProfile; providerId: ProviderId; modelId: string }
+    | { ok: false; error: string } => {
     try {
       assertAllowedApiRequest({
         protocol: chosen.protocol,
         baseUrl: chosen.baseUrl,
-        modelId: params.requestedModel,
+        modelId,
         headers: chosen.headers,
       });
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
-    return {
-      ok: true,
-      profile: chosen,
-      providerId: `api:${chosen.id}` as ProviderId,
-      modelId: params.requestedModel,
-    };
-  }
+    const scopeCheck = verifyHistoryScopeForTarget({
+      scope: params.historyScope,
+      hasHistory: Boolean(isFork && params.hasForkHistory),
+      targetProviderId: providerId,
+      targetProfile: chosen,
+      localOnly: params.localOnly,
+    });
+    if (!scopeCheck.ok) return scopeCheck;
+    return { ok: true, profile: chosen, providerId, modelId };
+  };
 
-  if (
-    params.parentAgent?.profile &&
-    params.parentAgent.modelId &&
-    isModelPermitted(params.parentAgent.modelId)
-  ) {
-    return {
-      ok: true,
-      profile: params.parentAgent.profile,
-      providerId: params.parentAgent.providerId ?? (`api:${params.parentAgent.profile.id}` as ProviderId),
-      modelId: params.parentAgent.modelId,
-    };
-  }
+  // Pin to the parent Direct API profile whenever the parent is a Direct API agent/session
+  // (or whenever providerKind === "fork"), so neither requestedModel nor unavailable parent profiles
+  // can silently escape to an unrelated third-party cloud provider.
+  const pinnedParentProfileId = params.parentAgent?.profile
+    ? params.parentAgent.profile.id
+    : params.rootSession && isApiProviderId(params.rootSession.providerId)
+      ? extractApiProfileId(params.rootSession.providerId)
+      : null;
 
-  if (params.rootSession && isApiProviderId(params.rootSession.providerId)) {
-    const exact = profiles.find((p) => p.id === extractApiProfileId(params.rootSession!.providerId));
-    if (exact) {
-      const model = pickModel(exact, params.rootSession.modelId);
-      if (model) {
-        return { ok: true, profile: exact, providerId: params.rootSession.providerId, modelId: model };
-      }
+  if (pinnedParentProfileId) {
+    const exact = profiles.find((p) => p.id === pinnedParentProfileId);
+    if (!exact) {
+      return {
+        ok: false,
+        error: `父会话所绑定的模型配置 (api:${pinnedParentProfileId}) 当前不可用或不符合仅本机限制，已阻止子代理自动切换至其他模型提供方。`,
+      };
     }
+    const pinnedProviderId = `api:${exact.id}` as ProviderId;
+    if (params.requestedModel) {
+      const modelHostedOnParent =
+        exact.defaultModel === params.requestedModel || exact.models.includes(params.requestedModel);
+      if (!modelHostedOnParent && (isFork || params.localOnly || Boolean(params.historyScope))) {
+        return {
+          ok: false,
+          error: `请求的子代理模型 "${params.requestedModel}" 不属于父会话所绑定的模型配置 (${pinnedProviderId})，已拒绝跨提供方路由。`,
+        };
+      }
+      return validateResolved(exact, pinnedProviderId, params.requestedModel);
+    }
+    const preferred = params.parentAgent?.modelId ?? params.rootSession?.modelId;
+    const model = pickModel(exact, preferred);
+    if (!model) {
+      return {
+        ok: false,
+        error:
+          allowedSet.size > 0
+            ? `父会话模型配置 (${pinnedProviderId}) 不包含允许的子代理模型 (${[...allowedSet].join(", ")})。`
+            : `No allowed model found in parent Direct API profile (${pinnedProviderId}).`,
+      };
+    }
+    return validateResolved(exact, pinnedProviderId, model);
+  }
+
+  // Forking an ACP (non-Direct-API) parent session into a Direct API provider would exfiltrate
+  // parent conversation history across providers without user handoff confirmation: fail closed.
+  if (isFork) {
+    return {
+      ok: false,
+      error: "父会话未使用 Direct API 提供方，禁止 fork 子代理静默跨提供方发送父会话历史。",
+    };
+  }
+
+  if (params.requestedModel) {
+    const hosting = profiles.find(
+      (p) => p.defaultModel === params.requestedModel || p.models.includes(params.requestedModel!)
+    );
+    if (!hosting) {
+      return {
+        ok: false,
+        error: `Requested subagent model "${params.requestedModel}" is not available on any permitted Direct API profile.`,
+      };
+    }
+    return validateResolved(hosting, `api:${hosting.id}` as ProviderId, params.requestedModel);
   }
 
   const defaultProv = params.getDefaultProviderId?.();
@@ -302,14 +376,14 @@ export async function resolveDirectSubagentProfile(params: {
     const match = profiles.find((p) => p.id === extractApiProfileId(defaultProv));
     if (match) {
       const model = pickModel(match);
-      if (model) return { ok: true, profile: match, providerId: defaultProv, modelId: model };
+      if (model) return validateResolved(match, defaultProv, model);
     }
   }
 
   for (const profile of profiles) {
     const model = pickModel(profile);
     if (model) {
-      return { ok: true, profile, providerId: `api:${profile.id}` as ProviderId, modelId: model };
+      return validateResolved(profile, `api:${profile.id}` as ProviderId, model);
     }
   }
 
@@ -349,6 +423,8 @@ export async function executeSubagentTurn(params: {
       projectRoot: agent.projectRoot,
       systemPrompt,
       promptText: formatAcpSubagentPrompt(agent.prefixMessages, agent.transcript),
+      access: agent.access,
+      localOnly: agent.localOnly,
       signal,
     });
   }
@@ -375,6 +451,8 @@ export async function executeSubagentTurn(params: {
       systemPrompt,
       messages,
       inbox: agent.inbox,
+      access: agent.access,
+      localOnly: agent.localOnly,
       signal,
     });
   }

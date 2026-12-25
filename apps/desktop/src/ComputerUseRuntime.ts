@@ -19,6 +19,27 @@ import { probeDshNativeMacPermissions } from "./ComputerUseNativeMacHelper.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 const execFileAsync = promisify(execFile);
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
+export function isWindowsBatchScript(filePath: string, platform = process.platform): boolean {
+  return platform === "win32" && /\.(?:cmd|bat)$/i.test(filePath);
+}
+
+export function resolveWindowsBatchLaunch(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform
+): { command: string; args: string[] } {
+  if (!isWindowsBatchScript(executable, platform)) {
+    return { command: executable, args: [...args] };
+  }
+  if (WIN_CMD_META_RE.test(executable) || args.some((arg) => WIN_CMD_META_RE.test(arg))) {
+    throw new Error("Unsafe Windows batch command or argument rejected for Computer Use CLI.");
+  }
+  const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
+  return { command: comspec, args: ["/d", "/c", executable, ...args] };
+}
 
 export const DSH_CUA_MIN_VERSION = "0.3.0-rc.3";
 export const DSH_NPM_PACKAGE = "@deepseek-ai/dsh@latest";
@@ -423,10 +444,15 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
     }
     let cliVersion: string | null = null;
     try {
-      const execCmd = isJsEntrypoint(cliPath) ? process.execPath : cliPath;
-      const execArgs = isJsEntrypoint(cliPath) ? [cliPath, "--version"] : ["--version"];
       const execEnv = isJsEntrypoint(cliPath) ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env;
-      const { stdout, stderr } = await execFileAsync(execCmd, execArgs, { timeout: 5000, env: execEnv });
+      const launch = isJsEntrypoint(cliPath)
+        ? { command: process.execPath, args: [cliPath, "--version"] }
+        : resolveWindowsBatchLaunch(cliPath, ["--version"], execEnv);
+      const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
+        timeout: 5000,
+        env: execEnv,
+        windowsHide: true,
+      });
       const raw = `${stdout}\n${stderr}`.trim().split(/\r?\n/)[0]?.trim() ?? "";
       cliVersion = raw || null;
     } catch {
@@ -460,9 +486,10 @@ export class DshCuaBackendAdapter implements ComputerUseBackendAdapter {
         },
       };
     }
+    const launch = resolveWindowsBatchLaunch(cliPath, ["--profile", "cua-mcp"]);
     return {
-      command: cliPath,
-      args: ["--profile", "cua-mcp"],
+      command: launch.command,
+      args: launch.args,
       env: {
         DSH_HOME: dshHome,
         DSH_CUA_WORKSPACE: workspace,
@@ -531,12 +558,24 @@ export async function getComputerUseStatus(
   };
 }
 
+const observerTokenByRuntime = new WeakMap<object, string>();
+
+export function setComputerUseObserverToken(rt: object, token: string | null): void {
+  if (token) observerTokenByRuntime.set(rt, token);
+  else observerTokenByRuntime.delete(rt);
+}
+
+export function getComputerUseObserverToken(rt: object): string | null {
+  return observerTokenByRuntime.get(rt) ?? null;
+}
+
 export async function buildManagedComputerUseMcpServer(params: {
   rt: MainRuntime;
   sessionId: string;
   visionEnabled: boolean;
   bridgeEndpoint: string;
   bridgeToken: string;
+  observerToken?: string;
   customCliPath?: string;
 }): Promise<McpServerConfig | null> {
   const adapter = getComputerUseBackendAdapter();
@@ -562,6 +601,7 @@ export async function buildManagedComputerUseMcpServer(params: {
     }
     upstreamArgs.push("--patch", patchPath);
   }
+  const resolvedObserverToken = params.observerToken || getComputerUseObserverToken(params.rt) || "";
   const proxyScript = join(params.rt.appRoot, "dist", "desktop", "cua-proxy.js");
   return {
     id: `plugin:${COMPUTER_USE_PLUGIN_ID}:cua`,
@@ -576,6 +616,7 @@ export async function buildManagedComputerUseMcpServer(params: {
       VELOOM_CUA_UPSTREAM_ARGS: JSON.stringify(upstreamArgs),
       VELOOM_CUA_BRIDGE_ENDPOINT: params.bridgeEndpoint,
       VELOOM_CUA_BRIDGE_TOKEN: params.bridgeToken,
+      VELOOM_CUA_OBSERVER_TOKEN: resolvedObserverToken,
       VELOOM_CUA_SESSION_ID: params.sessionId,
       VELOOM_CUA_VISION_ENABLED: params.visionEnabled ? "1" : "0",
       VELOOM_SELF_PID: String(process.pid),

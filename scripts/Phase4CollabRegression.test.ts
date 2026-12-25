@@ -17,7 +17,6 @@ import {
   TEAM_TASK_UPDATE_TOOL_NAME,
 } from "../apps/desktop/src/AgentTeamBoardTools.js";
 import {
-  CROSS_SESSION_TOOL_NAMES,
   LIST_SESSIONS_TOOL_NAME,
   SESSION_SEARCH_TOOL_NAME,
   SESSION_SEND_MESSAGE_TOOL_NAME,
@@ -588,7 +587,7 @@ test("F17 Cross-Session Tools & @ Session Reference: list/search/trace/send guar
     assert.deepEqual(dispatchedIdleTurns, [sessB.id]);
     assert.ok(getInbox(sessB.id).snapshot().nextTurn[0]?.text.includes("Run final smoke check."));
 
-    // 7. Verify BOTH normal Chat toolset AND Loomi toolset mount all 4 cross-session tools
+    // 7. R5-P0-01: Unscoped cross-session bindings (currentProjectId: undefined / loomi:*) fail closed
     const loomiToolset = await buildApiWorkspaceToolset({
       projectRoot: workDir,
       projectName: "Loomi Workspace",
@@ -597,7 +596,7 @@ test("F17 Cross-Session Tools & @ Session Reference: list/search/trace/send guar
       collab: {
         crossSession: {
           ...chatBinding,
-          callerSessionId: "loomi-run-1",
+          callerSessionId: "loomi:run-1",
           callerTitle: "Loomi",
           currentProjectId: undefined,
         },
@@ -605,18 +604,12 @@ test("F17 Cross-Session Tools & @ Session Reference: list/search/trace/send guar
       onDraft: async () => {},
       onWrite: () => {},
     });
-    for (const toolName of CROSS_SESSION_TOOL_NAMES) {
-      assert.ok(
-        loomiToolset.tools.some((t) => t.name === toolName),
-        `Loomi workspace toolset must expose ${toolName}`
-      );
-    }
     const loomiSendRes = await loomiToolset.executeTool(SESSION_SEND_MESSAGE_TOOL_NAME, {
       sessionId: sessA.id,
       message: "Loomi reminder: verify API schema",
     });
-    assert.equal(loomiSendRes.isError, undefined);
-    assert.ok(getInbox(sessA.id).snapshot().nextTurn[0]?.text.includes('from_title="Loomi"'));
+    assert.equal(loomiSendRes.isError, true);
+    assert.equal(getInbox(sessA.id).snapshot().nextTurn.length, 0);
     await loomiToolset.dispose();
 
     // 8. @ Session Reference: listSessionCandidates + @[label](veloom-session:<id>) snapshot injection <= 8 KiB, max 3 refs

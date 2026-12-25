@@ -1,9 +1,40 @@
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
-import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const AUTH_ENDPOINT_RE = /^vla1:([0-9a-f]{64}):([\s\S]+)$/;
+
+function formatAuthenticatedEndpoint(socketPath: string, token: string): string {
+  return `vla1:${token}:${socketPath}`;
+}
+
+export function parseAuthenticatedOfficeEndpoint(
+  rawEndpoint: string,
+  explicitToken?: string
+): { socketPath: string; token: string | null } {
+  const match = AUTH_ENDPOINT_RE.exec(rawEndpoint);
+  if (match) {
+    return { socketPath: match[2]!, token: explicitToken?.trim() || match[1]! };
+  }
+  return { socketPath: rawEndpoint, token: explicitToken?.trim() || null };
+}
+
+function tokenMatches(expected: string, candidate: string | undefined): boolean {
+  if (!candidate) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(candidate, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function extractBearerToken(header: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (typeof raw !== "string") return undefined;
+  const match = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+  return match?.[1];
+}
 
 export const OFFICE_TOOL_NAMES = [
   "veloom_generate_docx",
@@ -21,12 +52,18 @@ export async function openOfficeWriteApproval(
   onWritten?: (path: string) => void,
   loom?: LoomToolCall
 ) {
+  const token = randomBytes(32).toString("hex");
   const privateDir = process.platform === "win32" ? null : await mkdtemp(join(tmpdir(), "vl-office-"));
-  const endpoint = privateDir
+  if (privateDir) await chmod(privateDir, 0o700);
+  const socketPath = privateDir
     ? join(privateDir, "approve.sock")
     : "\\\\.\\pipe\\veloom-office-" + randomUUID();
   const lifecycle = new AbortController();
   const server = createServer(async (req, res) => {
+    if (!tokenMatches(token, extractBearerToken(req.headers.authorization))) {
+      res.writeHead(401).end();
+      return;
+    }
     if (req.url === "/loom" && req.method === "POST" && loom) {
       try {
         const input = JSON.parse(decodeURIComponent(String(req.headers["x-veloom-query"])));
@@ -102,28 +139,44 @@ export async function openOfficeWriteApproval(
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(endpoint, () => {
+      server.listen(socketPath, () => {
         server.off("error", reject);
         resolve();
       });
     });
-    return { endpoint, close };
+    if (process.platform !== "win32") {
+      await chmod(socketPath, 0o600).catch(() => {});
+    }
+    return {
+      endpoint: formatAuthenticatedEndpoint(socketPath, token),
+      socketPath,
+      token,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;
   }
 }
 
-export function queryDesktopLoom(endpoint: string, name: string, query: string) {
+export function queryDesktopLoom(endpoint: string, name: string, query: string, explicitToken?: string) {
   return new Promise<string>((resolve, reject) => {
     const denied = () => reject(new Error("当前会话未获准使用这些脉络材料"));
+    const { socketPath, token } = parseAuthenticatedOfficeEndpoint(endpoint, explicitToken);
+    if (!socketPath || !token) {
+      denied();
+      return;
+    }
     const req = request(
       {
-        socketPath: endpoint,
+        socketPath,
         path: "/loom",
         method: "POST",
         agent: false,
-        headers: { "x-veloom-query": encodeURIComponent(JSON.stringify({ name, query })) },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "x-veloom-query": encodeURIComponent(JSON.stringify({ name, query })),
+        },
       },
       (res) => {
         if (res.statusCode !== 200) {
@@ -152,14 +205,25 @@ export function queryDesktopLoom(endpoint: string, name: string, query: string) 
     req.end();
   });
 }
-export function requestOfficeWriteApproval(endpoint: string, path: string, summary = ""): Promise<boolean> {
+export function requestOfficeWriteApproval(
+  endpoint: string,
+  path: string,
+  summary = "",
+  explicitToken?: string
+): Promise<boolean> {
   return new Promise((resolve) => {
+    const { socketPath, token } = parseAuthenticatedOfficeEndpoint(endpoint, explicitToken);
+    if (!socketPath || !token) {
+      resolve(false);
+      return;
+    }
     const req = request(
       {
-        socketPath: endpoint,
+        socketPath,
         method: "POST",
         agent: false,
         headers: {
+          authorization: `Bearer ${token}`,
           "x-veloom-output": encodeURIComponent(path),
           "Content-Type": "text/plain;charset=utf-8",
         },
@@ -174,14 +238,26 @@ export function requestOfficeWriteApproval(endpoint: string, path: string, summa
   });
 }
 
-export function notifyOfficeFileWritten(endpoint: string, path: string): Promise<void> {
+export function notifyOfficeFileWritten(
+  endpoint: string,
+  path: string,
+  explicitToken?: string
+): Promise<void> {
   return new Promise((resolve) => {
+    const { socketPath, token } = parseAuthenticatedOfficeEndpoint(endpoint, explicitToken);
+    if (!socketPath || !token) {
+      resolve();
+      return;
+    }
     const req = request(
       {
-        socketPath: endpoint,
+        socketPath,
         method: "POST",
         agent: false,
-        headers: { "x-veloom-written": encodeURIComponent(path) },
+        headers: {
+          authorization: `Bearer ${token}`,
+          "x-veloom-written": encodeURIComponent(path),
+        },
       },
       (res) => {
         res.resume();

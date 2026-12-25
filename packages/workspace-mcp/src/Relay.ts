@@ -1,12 +1,17 @@
 import { createConnection } from "node:net";
 
 const endpoint = process.argv[2];
-if (!endpoint) {
+const token = (process.env.VELOOM_MCP_RELAY_TOKEN || "").trim();
+if (!endpoint || !token) {
   process.exitCode = 1;
 } else {
+  process.stdin.pause();
   const connection = createConnection(endpoint);
-  process.stdin.pipe(connection);
-  connection.pipe(process.stdout);
+  connection.once("connect", () => {
+    connection.write(`VELOOM_MCP_AUTH ${token}\n`);
+    process.stdin.pipe(connection);
+    connection.pipe(process.stdout);
+  });
   connection.on("error", () => {
     process.exitCode = 1;
   });

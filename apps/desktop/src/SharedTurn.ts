@@ -136,13 +136,58 @@ export async function openDirectWorkspace({
   const isLoomiTurn =
     project.id.startsWith("loomi:") || sessionId.startsWith("loomi:") || sessionId.startsWith("loomi-scope:");
   const hasSessionDb = typeof rt.db?.getSession === "function" && typeof rt.db?.listSessions === "function";
+  const localOnlyTurn = Boolean(webSearch?.localOnly);
+  const restrictedTurn = Boolean(
+    access?.readOnly ||
+      access?.noCommands ||
+      access?.noNetwork ||
+      access?.noExtensions ||
+      access?.noDesktop ||
+      localOnlyTurn
+  );
+  const canMountCrossSession = Boolean(
+    hasSessionDb &&
+      !isLoomiTurn &&
+      !managed &&
+      !access?.readOnly &&
+      !access?.noExtensions &&
+      !access?.noNetwork &&
+      !localOnlyTurn &&
+      Boolean(project.id?.trim())
+  );
+  const canMountSubagents = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.subagents);
+  const canMountTeamBoard = Boolean(
+    !isLoomiTurn && !managed && !access?.readOnly && !access?.noCommands && rt.teamBoard
+  );
+  const canMountGoal = Boolean(!isLoomiTurn && !managed && !restrictedTurn && rt.goalDriver);
+  const canMountJobs = Boolean(
+    !isLoomiTurn &&
+      !managed &&
+      !access?.readOnly &&
+      !access?.noCommands &&
+      !access?.noNetwork &&
+      !localOnlyTurn &&
+      rt.jobRegistry
+  );
+
+  // Propagate parent turn's TaskAccess / localOnly restrictions into SubagentService for the duration
+  // of this turn so no subagent launched under this session can escalate privileges.
+  const releaseSubagentConstraints = rt.subagents?.bindTurnConstraints?.(
+    sessionId,
+    access || localOnlyTurn ? { access, localOnly: localOnlyTurn } : null
+  );
+  const onTurnAbortReleaseConstraints = () => {
+    releaseSubagentConstraints?.();
+  };
+  signal.addEventListener("abort", onTurnAbortReleaseConstraints, { once: true });
+
   const collab: WorkspaceCollabBindings = {
-    ...(hasSessionDb
+    ...(canMountCrossSession
       ? {
           crossSession: {
             callerSessionId: sessionId,
-            callerTitle: isLoomiTurn ? "Loomi" : rt.db.getSession?.(sessionId)?.title || "Chat",
-            currentProjectId: isLoomiTurn || managed ? undefined : project.id,
+            callerTitle: rt.db.getSession?.(sessionId)?.title || "Chat",
+            currentProjectId: project.id,
             currentHopDepth: Math.max(
               rt.crossSessionGuard?.getActiveHopDepth(sessionId) ?? 0,
               extractCrossSessionHopDepth(trimmed)
@@ -156,13 +201,11 @@ export async function openDirectWorkspace({
           },
         }
       : {}),
-    ...(!isLoomiTurn && !managed && rt.subagents
-      ? { subagents: { sessionId, depth: 0, service: rt.subagents } }
-      : {}),
-    ...(!isLoomiTurn && !managed && rt.teamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
-    ...(!isLoomiTurn && !managed && rt.goalDriver ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
+    ...(canMountSubagents ? { subagents: { sessionId, depth: 0, service: rt.subagents } } : {}),
+    ...(canMountTeamBoard ? { teamBoard: { sessionId, board: rt.teamBoard } } : {}),
+    ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
   };
-  const toolset = await buildApiWorkspaceToolset({
+  const rawToolset = await buildApiWorkspaceToolset({
     access,
     current,
     sessionKey: approvalCacheKey ?? sessionId,
@@ -184,7 +227,7 @@ export async function openDirectWorkspace({
       !isLoomiTurn && !managed && rt.sessionWorkflows
         ? { sessionId, manager: rt.sessionWorkflows }
         : undefined,
-    jobs: !isLoomiTurn && !managed && rt.jobRegistry ? { sessionId, registry: rt.jobRegistry } : undefined,
+    jobs: canMountJobs ? { sessionId, registry: rt.jobRegistry } : undefined,
     collab,
     capabilities: {
       sessionId: !isLoomiTurn && !managed ? sessionId : undefined,
@@ -258,6 +301,7 @@ export async function openDirectWorkspace({
             visionEnabled,
             bridgeEndpoint: bridge.endpoint,
             bridgeToken: bridge.token,
+            observerToken: bridge.observerToken,
             customCliPath,
           });
           if (cuaServer) return { servers: [...configured, cuaServer], managedComputerUse: true };
@@ -276,6 +320,14 @@ export async function openDirectWorkspace({
     },
     signal,
   });
+  const toolset = {
+    ...rawToolset,
+    dispose: async () => {
+      signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
+      releaseSubagentConstraints?.();
+      await rawToolset.dispose();
+    },
+  };
 
   systemParts.push(
     `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
@@ -294,7 +346,7 @@ export async function openDirectWorkspace({
     const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
     if (planPrompt) systemParts.push(planPrompt);
   }
-  if (!isLoomiTurn && !managed && rt.jobRegistry) {
+  if (canMountJobs) {
     systemParts.push(buildBackgroundJobsPrompt());
   }
   const canUsePortablePy =

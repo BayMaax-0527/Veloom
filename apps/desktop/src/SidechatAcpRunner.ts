@@ -1,7 +1,8 @@
-import { AcpGatewaySession } from "@veloom/acp-gateway";
+import { AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
 import { assertAllowedApiRequest, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import type { ProviderId } from "@veloom/shared/Types.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
+import { isPermissiveAcpMode, selectPlanSafeAcpMode } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 
@@ -100,14 +101,27 @@ export async function runDesktopAcpSidechatPrompt(
       timeoutMs: 30_000,
     });
     params.signal.throwIfAborted();
-    await client.applySessionPreferences(
+    const initialConfig = extractProviderConfigState(params.providerId, created.configOptions, created.modes);
+    const safeMode = selectPlanSafeAcpMode(initialConfig.modes, initialConfig.currentModeId);
+    if (!safeMode && isPermissiveAcpMode(initialConfig.currentModeId)) {
+      throw new Error(
+        `ACP provider "${params.providerId}" is in permissive mode "${initialConfig.currentModeId}" and exposes no read-only safe mode for Sidechat.`
+      );
+    }
+    const appliedConfig = await client.applySessionPreferences(
       {
         providerId: params.providerId,
         modelId: normalizedModelId,
+        ...(safeMode ? { modeId: safeMode } : {}),
       },
       created.configOptions,
       created.modes
     );
+    if (isPermissiveAcpMode(appliedConfig.currentModeId)) {
+      throw new Error(
+        `ACP provider "${params.providerId}" remained in permissive mode "${appliedConfig.currentModeId}"; refusing read-only Sidechat turn.`
+      );
+    }
     params.signal.throwIfAborted();
     const combinedPrompt = [params.systemPrompt, params.promptText].filter(Boolean).join("\n\n");
     inPrompt = true;

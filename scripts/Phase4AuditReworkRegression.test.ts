@@ -385,11 +385,11 @@ test("BE-P1-11: SidechatService matches ready ACP parent provider before falling
   assert.equal(acpCalls, 1);
   assert.equal(directCalls, 0);
 
-  // When ACP parent provider is NOT ready, gracefully falls back to Direct API profile!
+  // R1-P0-02: When ACP parent provider is NOT ready, Sidechat fails closed instead of silently leaking to Direct API!
   acpReady = false;
   const res2 = await service.createSidechat({ parentSessionId: "sess-acp", initialPrompt: "Hello 2" });
-  assert.equal(res2.ok, true);
-  assert.equal(directCalls, 1);
+  assert.equal(res2.ok, false);
+  assert.equal(directCalls, 0);
 });
 
 test("BE-P2-2 / BE-P2-3 / BE-P2-4: JobRegistry lossless non-duplicate spill, SessionTrajectory pre-compaction & @session formatting, and SubagentService default/ACP allowlist", async () => {

@@ -1,4 +1,4 @@
-import { AcpGatewaySession } from "@veloom/acp-gateway";
+import { AcpGatewaySession, extractProviderConfigState } from "@veloom/acp-gateway";
 import {
   assertAllowedApiRequest,
   assertAllowedCliProvider,
@@ -8,6 +8,7 @@ import {
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
 import { prepareInteractiveProviderLaunch } from "./AcpProviderLaunchRegistry.js";
+import { isPermissiveAcpMode, selectPlanSafeAcpMode } from "./MainAcpConfig.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { engineSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 import type { SubagentAcpRunParams } from "./SubagentService.js";
@@ -21,6 +22,20 @@ export async function runDesktopAcpSubagent(
   rt: MainRuntime,
   params: SubagentAcpRunParams
 ): Promise<{ text: string; stopReason: string; modelId?: string }> {
+  if (
+    params.localOnly ||
+    params.access?.noNetwork ||
+    params.access?.noCommands ||
+    params.access?.noExtensions ||
+    params.access?.noDesktop
+  ) {
+    throw new Error(
+      "Cannot launch external ACP subagent under localOnly, noNetwork, noCommands, noExtensions, or noDesktop restrictions."
+    );
+  }
+  const enforceReadOnlyMode = Boolean(
+    rt.sessionWorkflows?.getPlanMode(params.rootSessionId) || params.access?.readOnly
+  );
   if (params.providerId) {
     assertAllowedCliProvider({ providerId: params.providerId });
   }
@@ -110,14 +125,30 @@ export async function runDesktopAcpSubagent(
       timeoutMs: 30_000,
     });
     params.signal.throwIfAborted();
+    let safeModeId: string | null = null;
+    if (enforceReadOnlyMode) {
+      const initialConfig = extractProviderConfigState(provider.id, created.configOptions, created.modes);
+      safeModeId = selectPlanSafeAcpMode(initialConfig.modes, initialConfig.currentModeId);
+      if (!safeModeId && isPermissiveAcpMode(initialConfig.currentModeId)) {
+        throw new Error(
+          `ACP provider "${provider.id}" is in permissive mode "${initialConfig.currentModeId}" and exposes no read-only safe mode while Plan Mode / readOnly is active.`
+        );
+      }
+    }
     const appliedConfig = await client.applySessionPreferences(
       {
         providerId: provider.id,
         modelId: normalizedModelId,
+        ...(safeModeId ? { modeId: safeModeId } : {}),
       },
       created.configOptions,
       created.modes
     );
+    if (enforceReadOnlyMode && isPermissiveAcpMode(appliedConfig.currentModeId)) {
+      throw new Error(
+        `ACP provider "${provider.id}" remained in permissive mode "${appliedConfig.currentModeId}"; refusing ACP subagent under Plan Mode / readOnly.`
+      );
+    }
     const confirmedModel = appliedConfig.currentModelId ?? normalizedModelId ?? undefined;
     if (confirmedModel && isBlockedModelId(confirmedModel)) {
       throw new Error(BLOCKED_CLAUDE_POLICY_REASON);

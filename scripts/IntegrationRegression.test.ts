@@ -180,7 +180,11 @@ test("only an approved connector payload executes through scheduled API and ACP 
     await connector.close();
   });
   await client.connect(
-    new StdioClientTransport({ command: connector.definition.command, args: connector.definition.args })
+    new StdioClientTransport({
+      command: connector.definition.command,
+      args: connector.definition.args,
+      env: Object.fromEntries(connector.definition.env.map((e) => [e.name, e.value])),
+    })
   );
   const listed = await client.listTools();
   assert.ok(listed.tools.some((tool) => tool.name === "mcp__fixture__list_receipts"));
@@ -267,7 +271,11 @@ test("closing the ACP relay withdraws a pending authorization", { timeout: 12_00
   const client = new Client({ name: "acp-close", version: "1" });
   try {
     await client.connect(
-      new StdioClientTransport({ command: connector.definition.command, args: connector.definition.args })
+      new StdioClientTransport({
+        command: connector.definition.command,
+        args: connector.definition.args,
+        env: Object.fromEntries(connector.definition.env.map((e) => [e.name, e.value])),
+      })
     );
     const call = client.callTool({
       name: "mcp__fixture__record",
@@ -386,7 +394,11 @@ test("interactive ACP uses the current approval for each call, disambiguates ins
   assert.ok(relay.warnings[0].includes("missing"));
   assert.ok(!JSON.stringify(relay.definition).includes("ReviewConnector"));
   await client.connect(
-    new StdioClientTransport({ command: relay.definition.command, args: relay.definition.args })
+    new StdioClientTransport({
+      command: relay.definition.command,
+      args: relay.definition.args,
+      env: Object.fromEntries(relay.definition.env.map((e) => [e.name, e.value])),
+    })
   );
   const { tools } = await client.listTools();
   assert.equal(tools.length, 6);

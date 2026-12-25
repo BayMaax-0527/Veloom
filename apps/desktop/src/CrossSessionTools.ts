@@ -1,4 +1,5 @@
 import type { ApiToolDefinition, ApiToolExecResult, TurnInbox } from "@veloom/acp-gateway";
+import { historyId, scopedHistory } from "./ConversationHistory.js";
 import type { VeloomDatabase } from "./Database.js";
 import { buildSessionTrajectory } from "./SessionTrajectory.js";
 
@@ -195,7 +196,8 @@ export class CrossSessionDispatchGuard {
   }): CrossSessionDispatchDecision {
     const currentHop = Math.max(
       0,
-      Math.trunc(params.callerHopDepth ?? this.getActiveHopDepth(params.callerSessionId))
+      Math.trunc(params.callerHopDepth ?? 0),
+      this.getActiveHopDepth(params.callerSessionId)
     );
     const nextHopDepth = currentHop + 1;
     if (nextHopDepth > this.maxHopDepth) {
@@ -290,7 +292,9 @@ export interface WorkspaceCrossSessionBinding {
     | "listMessages"
     | "searchMessages"
     | "listSessionUsageEvents"
-  >;
+  > & {
+    historyScope?: VeloomDatabase["historyScope"];
+  };
   getInbox: (sessionId: string) => TurnInbox;
   isSessionActive: (sessionId: string) => boolean;
   isSubagentSession?: (sessionId: string) => boolean;
@@ -320,6 +324,23 @@ export function executeCrossSessionTool(
   binding: WorkspaceCrossSessionBinding
 ): ApiToolExecResult {
   const { db, callerSessionId, callerTitle } = binding;
+  const scopedProjectId = binding.currentProjectId?.trim() || "";
+  const isLoomiCaller = callerSessionId.startsWith("loomi:") || callerSessionId.startsWith("loomi-scope:");
+  if (!scopedProjectId || isLoomiCaller) {
+    return {
+      isError: true,
+      outputText: "Rejected: cross-session tools require a project-scoped interactive chat session.",
+    };
+  }
+
+  const getScopedMessages = (sessionId: string) => {
+    const raw = db.listMessages(sessionId);
+    try {
+      return scopedHistory(raw, db.historyScope?.(sessionId) ?? null);
+    } catch {
+      return [];
+    }
+  };
 
   if (name === LIST_SESSIONS_TOOL_NAME) {
     const projectIdFilter = typeof args.projectId === "string" ? args.projectId.trim() : "";
@@ -332,14 +353,10 @@ export function executeCrossSessionTool(
       )
     );
 
-    const scopedProjectId = binding.currentProjectId?.trim() || "";
-    const projects = scopedProjectId
-      ? projectIdFilter && projectIdFilter !== scopedProjectId
+    const projects =
+      projectIdFilter && projectIdFilter !== scopedProjectId
         ? []
-        : [db.getProject(scopedProjectId)].filter((p): p is NonNullable<typeof p> => Boolean(p))
-      : projectIdFilter
-        ? [db.getProject(projectIdFilter)].filter((p): p is NonNullable<typeof p> => Boolean(p))
-        : db.listProjects();
+        : [db.getProject(scopedProjectId)].filter((p): p is NonNullable<typeof p> => Boolean(p));
 
     const rows: Array<{
       sessionId: string;
@@ -415,7 +432,7 @@ export function executeCrossSessionTool(
       if (!sess || sess.archived) {
         return { isError: true, outputText: `Session "${targetSessionId}" not found or archived.` };
       }
-      if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) {
+      if (sess.projectId !== scopedProjectId) {
         return {
           isError: true,
           outputText: `Rejected: session "${targetSessionId}" belongs to another project.`,
@@ -423,8 +440,7 @@ export function executeCrossSessionTool(
       }
       const proj = db.getProject(sess.projectId);
       const qLower = query.toLowerCase();
-      const hits = db
-        .listMessages(targetSessionId)
+      const hits = getScopedMessages(targetSessionId)
         .filter((m) => m.content.toLowerCase().includes(qLower))
         .slice(-limit)
         .reverse()
@@ -441,13 +457,24 @@ export function executeCrossSessionTool(
       return { outputText: JSON.stringify({ ok: true, query, count: hits.length, hits }, null, 2) };
     }
 
-    const rawHits = db.searchMessages(query, binding.currentProjectId ?? null, limit * 2);
+    const rawHits = db.searchMessages(query, scopedProjectId, limit * 2);
+    const allowedIdsBySession = new Map<string, Set<string>>();
     const filtered = rawHits
       .filter((hit) => {
         if (binding.isSubagentSession?.(hit.sessionId)) return false;
         const sess = db.getSession(hit.sessionId);
         if (!sess || sess.archived) return false;
-        if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) return false;
+        if (sess.projectId !== scopedProjectId) return false;
+        let allowed = allowedIdsBySession.get(hit.sessionId);
+        if (!allowed) {
+          allowed = new Set(getScopedMessages(hit.sessionId).map((m) => historyId(m)));
+          allowedIdsBySession.set(hit.sessionId, allowed);
+        }
+        if (allowed.size > 0 && !allowed.has(hit.messageId)) {
+          // Also match original message id if hit.messageId is the row id while historyId uses originMessageId.
+          const scopedMsgs = getScopedMessages(hit.sessionId);
+          if (!scopedMsgs.some((m) => m.id === hit.messageId)) return false;
+        }
         return true;
       })
       .slice(0, limit);
@@ -468,7 +495,7 @@ export function executeCrossSessionTool(
     if (!sess || sess.archived) {
       return { isError: true, outputText: `Session "${targetSessionId}" not found or archived.` };
     }
-    if (binding.currentProjectId && sess.projectId !== binding.currentProjectId) {
+    if (sess.projectId !== scopedProjectId) {
       return {
         isError: true,
         outputText: `Rejected: session "${targetSessionId}" belongs to another project.`,
@@ -481,7 +508,7 @@ export function executeCrossSessionTool(
         Math.round(typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 10)
       )
     );
-    const messages = db.listMessages(targetSessionId);
+    const messages = getScopedMessages(targetSessionId);
     const usageEvents = db.listSessionUsageEvents(targetSessionId);
     const trajectory = buildSessionTrajectory(targetSessionId, messages, usageEvents);
     const recentTurns = trajectory.turns.slice(-limit);
@@ -547,7 +574,7 @@ export function executeCrossSessionTool(
         outputText: `Rejected: target session "${targetSessionId}" is archived and cannot receive messages.`,
       };
     }
-    if (binding.currentProjectId && target.projectId !== binding.currentProjectId) {
+    if (target.projectId !== scopedProjectId) {
       return {
         isError: true,
         outputText: `Rejected: target session "${targetSessionId}" belongs to another project.`,

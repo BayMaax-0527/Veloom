@@ -91,17 +91,17 @@ test("ComputerUseObserverEntry forwards cua/operation-submit, cua/operation-prep
 
   const prevEnv = {
     ep: process.env.VELOOM_CUA_BRIDGE_ENDPOINT,
-    tok: process.env.VELOOM_CUA_BRIDGE_TOKEN,
+    tok: process.env.VELOOM_CUA_OBSERVER_TOKEN,
     sid: process.env.VELOOM_CUA_SESSION_ID,
   };
   process.env.VELOOM_CUA_BRIDGE_ENDPOINT = sockPath;
-  process.env.VELOOM_CUA_BRIDGE_TOKEN = "obs-token-123";
+  process.env.VELOOM_CUA_OBSERVER_TOKEN = "obs-token-123";
   process.env.VELOOM_CUA_SESSION_ID = "sess-obs-1";
   t.after(() => {
     if (prevEnv.ep === undefined) delete process.env.VELOOM_CUA_BRIDGE_ENDPOINT;
     else process.env.VELOOM_CUA_BRIDGE_ENDPOINT = prevEnv.ep;
-    if (prevEnv.tok === undefined) delete process.env.VELOOM_CUA_BRIDGE_TOKEN;
-    else process.env.VELOOM_CUA_BRIDGE_TOKEN = prevEnv.tok;
+    if (prevEnv.tok === undefined) delete process.env.VELOOM_CUA_OBSERVER_TOKEN;
+    else process.env.VELOOM_CUA_OBSERVER_TOKEN = prevEnv.tok;
     if (prevEnv.sid === undefined) delete process.env.VELOOM_CUA_SESSION_ID;
     else process.env.VELOOM_CUA_SESSION_ID = prevEnv.sid;
   });

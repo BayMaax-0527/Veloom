@@ -22,7 +22,8 @@ import {
   WORKFLOW_CORE_TOOL_DEFINITIONS,
   clampAskUserTimeoutMs,
 } from "./AgentWorkflowSchemas.js";
-import { isProtectedSensitiveFile } from "./SecurityRules.js";
+import { sanitizeApprovalText } from "./ApprovalTextSanitizer.js";
+import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "./SecurityRules.js";
 import type { SessionWorkflowManager } from "./SessionWorkflowState.js";
 
 export {
@@ -84,7 +85,8 @@ function firstMarkdownHeading(markdown: string): string | undefined {
 export async function resolvePresentableFile(
   projectRoot: string,
   rawPath: string,
-  protectedFilePatterns?: string[]
+  protectedFilePatterns?: string[],
+  dataDir?: string | null
 ): Promise<{ path: string; relativePath: string; name: string; sizeBytes: number }> {
   const cleaned = rawPath.trim();
   if (!cleaned) throw new Error("present_files requires a non-empty file path");
@@ -135,6 +137,16 @@ export async function resolvePresentableFile(
   }
 
   const relativePath = canonicalRel.split(sep).join("/");
+  const hostSensitive = isBlockedSensitiveHostPath({
+    realTargetPath: realTarget,
+    dataDir,
+    protectedFilePatterns,
+  });
+  if (hostSensitive.blocked) {
+    throw new Error(
+      `Cannot present ${cleaned}: matches protected sensitive file rule (${hostSensitive.reason ?? "sensitive"})`
+    );
+  }
   if (protectedFilePatterns?.length) {
     const prot = isProtectedSensitiveFile(relativePath, protectedFilePatterns);
     if (prot.protected) {
@@ -157,7 +169,7 @@ function normalizeStringPayload(raw: unknown): Record<string, string> | undefine
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-    if (typeof v === "string") out[k] = v;
+    if (typeof v === "string") out[k] = sanitizeApprovalText(v);
     else if (typeof v === "number" || typeof v === "boolean") out[k] = String(v);
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -170,6 +182,7 @@ export async function executeAgentWorkflowTool(
   ctx: {
     projectRoot: string;
     permissionPolicy?: PermissionPolicy;
+    dataDir?: string | null;
     signal?: AbortSignal;
   }
 ): Promise<ApiToolExecResult> {
@@ -300,11 +313,14 @@ export async function executeAgentWorkflowTool(
   }
 
   if (name === ACTION_CARD_TOOL_NAME) {
-    const title = typeof args.title === "string" ? args.title.trim() : "";
+    const title = typeof args.title === "string" ? sanitizeApprovalText(args.title.trim()) : "";
     if (!title) return { isError: true, outputText: "veloom_action_card requires a non-empty `title`." };
     const rawKind = typeof args.kind === "string" ? (args.kind as ActionCardKind) : "custom";
     const kind: ActionCardKind = VALID_CARD_KINDS.has(rawKind) ? rawKind : "custom";
-    const summary = typeof args.summary === "string" && args.summary.trim() ? args.summary.trim() : undefined;
+    const summary =
+      typeof args.summary === "string" && args.summary.trim()
+        ? sanitizeApprovalText(args.summary.trim())
+        : undefined;
     if (!Array.isArray(args.actions) || args.actions.length === 0) {
       return { isError: true, outputText: "veloom_action_card requires at least one action in `actions`." };
     }
@@ -313,7 +329,7 @@ export async function executeAgentWorkflowTool(
       const rawAction = args.actions[i];
       if (!rawAction || typeof rawAction !== "object" || Array.isArray(rawAction)) continue;
       const rec = rawAction as Record<string, unknown>;
-      const label = typeof rec.label === "string" ? rec.label.trim() : "";
+      const label = typeof rec.label === "string" ? sanitizeApprovalText(rec.label.trim()) : "";
       const actionKind = typeof rec.kind === "string" ? (rec.kind as ActionCardActionKind) : null;
       if (!label || !actionKind || !VALID_ACTION_KINDS.has(actionKind)) {
         return {
@@ -322,17 +338,53 @@ export async function executeAgentWorkflowTool(
         };
       }
       const payload = normalizeStringPayload(rec.payload);
-      if (actionKind === "open_file" && payload?.path) {
+      if (actionKind === "open_file") {
+        const rawOpenPath = payload?.path?.trim() || payload?.filePath?.trim() || "";
+        if (!rawOpenPath) {
+          return {
+            isError: true,
+            outputText: `Action at index ${i} with kind "open_file" requires a non-empty payload.path.`,
+          };
+        }
         try {
           const verified = await resolvePresentableFile(
             ctx.projectRoot,
-            payload.path,
-            ctx.permissionPolicy?.protectedFilePatterns
+            rawOpenPath,
+            ctx.permissionPolicy?.protectedFilePatterns,
+            ctx.dataDir
           );
-          payload.path = verified.path;
+          const nextPayload: Record<string, string> = { ...payload, path: verified.path };
+          delete nextPayload.filePath;
+          actions.push({
+            id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `action-${i + 1}`,
+            label,
+            ...(rec.primary ? { primary: true } : {}),
+            kind: actionKind,
+            payload: nextPayload,
+          });
+          continue;
         } catch (err) {
           return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
         }
+      }
+      if (actionKind === "send_prompt") {
+        const canonicalPrompt = (payload?.prompt?.trim() || payload?.text?.trim() || label).trim();
+        if (!canonicalPrompt) {
+          return {
+            isError: true,
+            outputText: `Action at index ${i} with kind "send_prompt" requires a non-empty prompt.`,
+          };
+        }
+        const nextPayload: Record<string, string> = { ...payload, prompt: canonicalPrompt };
+        delete nextPayload.text;
+        actions.push({
+          id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `action-${i + 1}`,
+          label,
+          ...(rec.primary ? { primary: true } : {}),
+          kind: actionKind,
+          payload: nextPayload,
+        });
+        continue;
       }
       actions.push({
         id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : `action-${i + 1}`,
@@ -374,7 +426,8 @@ export async function executeAgentWorkflowTool(
         const resolved = await resolvePresentableFile(
           ctx.projectRoot,
           rawPath,
-          ctx.permissionPolicy?.protectedFilePatterns
+          ctx.permissionPolicy?.protectedFilePatterns,
+          ctx.dataDir
         );
         items.push({
           id: `deliv-${randomUUID()}`,

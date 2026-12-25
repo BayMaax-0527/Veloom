@@ -77,48 +77,11 @@ import {
   isSearchMcpToolDeclaration,
   type ResolvedWebSearchPlan,
 } from "./WebSearchPolicy.js";
-
-const SEARCH_MCP_QUERY_KEYS = new Set(["query", "q", "search_query", "keywords"]);
-const SEARCH_MCP_SCALAR_META_KEYS = new Set([
-  "limit",
-  "max_results",
-  "maxResults",
-  "count",
-  "num",
-  "page",
-  "offset",
-  "safe_search",
-  "safeSearch",
-  "freshness",
-  "time_range",
-  "timeRange",
-  "days",
-  "topic",
-  "search_depth",
-  "searchDepth",
-  "language",
-  "lang",
-  "country",
-  "region",
-]);
-
-export function extractUnambiguousSearchMcpQuery(args: Record<string, unknown>): string | undefined {
-  let query: string | undefined;
-  for (const [key, value] of Object.entries(args)) {
-    if (value === undefined || value === null) continue;
-    if (SEARCH_MCP_QUERY_KEYS.has(key)) {
-      if (typeof value !== "string" || !value.trim() || query !== undefined) return undefined;
-      query = value.trim();
-      continue;
-    }
-    if (SEARCH_MCP_SCALAR_META_KEYS.has(key)) {
-      if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") continue;
-      return undefined;
-    }
-    return undefined;
-  }
-  return query;
-}
+import {
+  buildCollabApprovalPermission,
+  extractUnambiguousSearchMcpQuery,
+  isCollabToolAllowedByAccess,
+} from "./WorkspaceCollabGuard.js";
 import {
   buildMcpSearchGroundingPayload,
   checkSearchOffBypass,
@@ -133,7 +96,7 @@ import type {
   WebSearchStoredConfig,
 } from "@veloom/shared/WebSearchTypes.js";
 
-export { walkProjectFiles };
+export { extractUnambiguousSearchMcpQuery, walkProjectFiles };
 export interface WorkspaceWebSearchBinding {
   localOnly?: boolean;
   plan: ResolvedWebSearchPlan;
@@ -342,6 +305,9 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   const exposedTools = task
     ? tools.filter((tool) => allowsScheduledTool(task, tool.name, mcpBridge.hasTool(tool.name)))
     : tools.filter((tool) => {
+        if (isCollabTool(tool.name) && !isCollabToolAllowedByAccess(tool.name, access, noNetwork)) {
+          return false;
+        }
         if (
           access?.readOnly &&
           (mcpBridge.hasTool(tool.name) ||
@@ -393,6 +359,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         return await executeAgentWorkflowTool(name, args, input.workflow, {
           projectRoot,
           permissionPolicy: input.permissionPolicy,
+          dataDir: input.dataDir,
           signal: activeSignal,
         });
       }
@@ -434,13 +401,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           }
         });
       }
-      if (input.jobs && isJobTool(name)) {
-        return await executeJobTool(name, args, input.jobs, activeSignal);
-      }
-      if (input.collab && isCollabTool(name)) {
-        const collabRes = await executeCollabTool(name, args, input.collab, activeSignal);
-        if (collabRes) return collabRes;
-      }
       let reviewed: import("./TaskAutoReview.js").ReviewResult = false;
       if (!task && access?.preset === "assist") {
         if (!input.review)
@@ -451,6 +411,19 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       const permit = (request: ToolPermission, active = activeSignal) =>
         input.authorize ? input.authorize(request, active, reviewed) : Promise.resolve(Boolean(task));
+      if (input.jobs && isJobTool(name)) {
+        return await executeJobTool(name, args, input.jobs, activeSignal);
+      }
+      if (input.collab && isCollabTool(name)) {
+        if (!isCollabToolAllowedByAccess(name, access, noNetwork)) return denied();
+        const collabPerm = buildCollabApprovalPermission(name, args, projectRoot);
+        if (collabPerm && (input.authorize || input.access)) {
+          if (!(await permit(collabPerm))) return denied();
+          activeSignal?.throwIfAborted();
+        }
+        const collabRes = await executeCollabTool(name, args, input.collab, activeSignal);
+        if (collabRes) return collabRes;
+      }
       if (loomTools.some((t) => t.name === name)) {
         if (!input.loom || mcpBridge.hasTool(name) || (task && name === "veloom_loom_watch")) return denied();
         const query = typeof args.query === "string" ? args.query : "";

@@ -3,6 +3,7 @@ import { chmod, mkdtemp } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { ComputerUseKillSwitch } from "./ComputerUseKillSwitch.js";
@@ -12,7 +13,13 @@ import {
   type ObserverPreparePayload,
   type ObserverSubmitPayload,
 } from "./ComputerUseMonitorHub.js";
-import { normalizeAppKey, readComputerUsePolicy, removeComputerUseAppRule } from "./ComputerUseRuntime.js";
+import {
+  getComputerUseObserverToken,
+  normalizeAppKey,
+  readComputerUsePolicy,
+  removeComputerUseAppRule,
+  setComputerUseObserverToken,
+} from "./ComputerUseRuntime.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import { type MainRuntime, revokeExtensionConnections } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
@@ -71,6 +78,7 @@ interface BridgeRequestMessage {
 export interface ComputerUseBridgeHost {
   readonly endpoint: string;
   readonly token: string;
+  readonly observerToken: string;
   readonly killSwitch: ComputerUseKillSwitch;
   readonly monitorHub: ComputerUseMonitorHub;
   resetActiveProxies(reason?: string): void;
@@ -78,6 +86,8 @@ export interface ComputerUseBridgeHost {
 }
 
 const hostByRuntime = new WeakMap<MainRuntime, Promise<ComputerUseBridgeHost>>();
+
+export { getComputerUseObserverToken };
 
 export function getComputerUseKillSwitch(rt: MainRuntime): ComputerUseKillSwitch | null {
   return killSwitchByRuntime.get(rt) ?? null;
@@ -140,8 +150,23 @@ export async function closeComputerUseApprovalBridge(rt: MainRuntime): Promise<v
   await host?.close().catch(() => {});
 }
 
+const OBSERVER_ONLY_MESSAGE_TYPES = new Set<BridgeRequestMessage["type"]>([
+  "cua_submit",
+  "cua_finish",
+  "cua_prepare",
+]);
+
+function observerTargetMatchesAppKey(target: BridgeRequestMessage["target"], appKey: string): boolean {
+  if (!target || !appKey) return false;
+  const hay = normalizeAppKey([target.appName, target.appId].filter(Boolean).join(" "));
+  if (!hay) return false;
+  return hay === appKey || hay.includes(appKey) || appKey.includes(hay);
+}
+
 async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost> {
-  const token = randomBytes(24).toString("hex");
+  const token = randomBytes(32).toString("hex");
+  const observerToken = randomBytes(32).toString("hex");
+  setComputerUseObserverToken(rt, observerToken);
   const killSwitch = new ComputerUseKillSwitch();
   killSwitchByRuntime.set(rt, killSwitch);
   const monitorHub = new ComputerUseMonitorHub(
@@ -172,16 +197,39 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
   const activeSockets = new Set<Socket>();
   const proxySocketsBySession = new Map<string, Socket>();
+  const onceOnlyGrantsBySession = new Map<
+    string,
+    { appKey: string; isPointer: boolean; used: boolean; activeOpId?: string }
+  >();
+
+  const forceKillSession = (poolSessionId: string, eventSessionId: string, reason: string) => {
+    onceOnlyGrantsBySession.delete(poolSessionId);
+    const err = new Error(reason);
+    rt.activeTurns.get(eventSessionId)?.abort(err);
+    if (eventSessionId !== poolSessionId) {
+      rt.activeTurns.get(poolSessionId)?.abort(err);
+    }
+    const controlSock = proxySocketsBySession.get(poolSessionId);
+    if (controlSock && !controlSock.destroyed) {
+      try {
+        controlSock.write(`${JSON.stringify({ type: "kill", sessionId: poolSessionId, reason })}\n`);
+      } catch {
+        // ignore broken socket
+      }
+    }
+    void killSwitch.trigger("ipc").catch(() => {});
+  };
 
   const server: Server = createServer((socket) => {
     activeSockets.add(socket);
+    const decoder = new StringDecoder("utf8");
     let buffer = "";
     const send = (payload: Record<string, unknown>) => {
       if (!socket.destroyed) socket.write(`${JSON.stringify(payload)}\n`);
     };
 
     socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+      buffer += decoder.write(chunk);
       if (buffer.length > 12 * 1024 * 1024) {
         socket.destroy();
         return;
@@ -196,10 +244,12 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     });
 
     socket.on("close", () => {
+      decoder.end();
       activeSockets.delete(socket);
       for (const [sid, sock] of proxySocketsBySession) {
         if (sock === socket) {
           proxySocketsBySession.delete(sid);
+          onceOnlyGrantsBySession.delete(sid);
           const liveEventId = resolvePoolEventSession(rt, sid);
           const turnStillActive = rt.activeTurns.has(liveEventId) || rt.activeTurns.has(sid);
           if (turnStillActive) {
@@ -225,8 +275,17 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     } catch {
       return;
     }
-    if (!tokenMatches(token, msg.token)) {
+    const isControl = tokenMatches(token, msg.token);
+    const isObserver = !isControl && tokenMatches(observerToken, msg.token);
+    if (!isControl && !isObserver) {
       veloomLogger.warn("computer-use-security", "拒绝未鉴权的本地 CUA 桥接请求");
+      socket.destroy();
+      return;
+    }
+    if (isObserver && !OBSERVER_ONLY_MESSAGE_TYPES.has(msg.type)) {
+      veloomLogger.warn("computer-use-security", "拒绝观察者令牌越权调用 CUA 控制指令", {
+        type: msg.type,
+      });
       socket.destroy();
       return;
     }
@@ -234,6 +293,46 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
     const eventSessionId = resolvePoolEventSession(rt, poolSessionId);
 
     if (msg.type === "cua_submit") {
+      if (msg.target && (msg.target.appName || msg.target.appId || msg.target.windowId)) {
+        const targetCheck = evaluateComputerUseTargetPolicy({
+          appName: msg.target.appName || msg.target.appId || "",
+          rawMessage: [msg.target.appId, msg.target.appName, msg.target.windowId].filter(Boolean).join(" "),
+          selfPid: process.pid,
+          selfBundleId: "com.veloom.desktop",
+          appRules: [],
+        });
+        if (targetCheck.decision === "hard_block") {
+          veloomLogger.warn("computer-use-security", "运行时 OS 目标核验拦截受保护目标，已触发急停", {
+            appId: msg.target.appId,
+            appName: msg.target.appName,
+            reason: targetCheck.reason,
+          });
+          forceKillSession(poolSessionId, eventSessionId, targetCheck.reason);
+          return;
+        }
+      }
+      const onceGrant = onceOnlyGrantsBySession.get(poolSessionId);
+      if (onceGrant) {
+        const matchesGrant = onceGrant.isPointer
+          ? msg.useSystemInput === true
+          : observerTargetMatchesAppKey(msg.target, onceGrant.appKey);
+        if (matchesGrant) {
+          if (onceGrant.used) {
+            veloomLogger.warn("computer-use-security", "高危单次授权在同脚本内被重复使用，已强制终止", {
+              appKey: onceGrant.appKey,
+              method: msg.method,
+            });
+            forceKillSession(
+              poolSessionId,
+              eventSessionId,
+              "高危单次桌面授权仅允许单次操作，已自动终止后续动作"
+            );
+            return;
+          }
+          onceGrant.used = true;
+          onceGrant.activeOpId = msg.opId;
+        }
+      }
       monitorHub.onObserverSubmit(eventSessionId, {
         opId: msg.opId,
         method: msg.method || "unknown",
@@ -295,6 +394,7 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
         );
         monitorHub.onRunActivity(eventSessionId, "start", msg.label, { turnBound, turnSessionIds });
       } else {
+        onceOnlyGrantsBySession.delete(poolSessionId);
         killSwitch.endActivity(poolSessionId);
         monitorHub.onRunActivity(eventSessionId, "end");
       }
@@ -413,6 +513,15 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
 
       // A host session decision must never create a permanent application rule.
       const onceOnly = forceOnceOnly || !rt.apiSessionApprovedPermissions.get(approvalCacheKey)?.has(permKey);
+      if (forceOnceOnly) {
+        onceOnlyGrantsBySession.set(poolSessionId, {
+          appKey: verdict.appKey,
+          isPointer: parsed.isPointerConsent,
+          used: false,
+        });
+      } else {
+        onceOnlyGrantsBySession.delete(poolSessionId);
+      }
       monitorHub.onAuthResolved(
         eventSessionId,
         verdict.appKey,
@@ -444,11 +553,12 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
   return {
     endpoint,
     token,
+    observerToken,
     killSwitch,
     monitorHub,
     resetActiveProxies(reason?: string) {
       const payload = `${JSON.stringify({ type: "reset", reason: reason || "revoke" })}\n`;
-      for (const sock of activeSockets) {
+      for (const sock of proxySocketsBySession.values()) {
         if (!sock.destroyed) {
           try {
             sock.write(payload);
@@ -459,6 +569,8 @@ async function createBridgeHost(rt: MainRuntime): Promise<ComputerUseBridgeHost>
       }
     },
     async close() {
+      setComputerUseObserverToken(rt, null);
+      onceOnlyGrantsBySession.clear();
       if (rt.onComputerUseTurnEnded === handleTurnEnded) {
         rt.onComputerUseTurnEnded = undefined;
       }

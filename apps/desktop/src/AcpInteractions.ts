@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import type * as acp from "@agentclientprotocol/sdk";
 import type {
@@ -8,11 +9,17 @@ import type {
   ElicitationRequestPayload,
   PermissionPolicy,
 } from "../../../packages/shared/src/Types.js";
+import {
+  isSafeLinearRegexPattern,
+  sanitizeApprovalText,
+  sanitizeJsonForApprovalDisplay,
+} from "./ApprovalTextSanitizer.js";
 import { evaluateShellCommandPolicy } from "./SecurityRules.js";
 import { isPrivateOrReservedIp } from "./WorkspaceToolsExtra.js";
 
 const MAX_TRACKED_MCP_CALLS = 500;
-const MAX_ARGS_PREVIEW_CHARS = 520;
+const MAX_APPROVAL_DETAIL_CHARS = 16_000;
+const MAX_PERM_KEY_RAW_ARGS_CHARS = 1024;
 const MAX_ELICITATION_FIELDS = 50;
 const MAX_ELICITATION_OPTIONS = 200;
 const MAX_ELICITATION_PATTERN_LEN = 256;
@@ -20,8 +27,15 @@ const MAX_ELICITATION_URL_LEN = 2048;
 
 const STRICT_MCP_TITLE_RE = /^mcp\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_:-]+)$/;
 const UNSAFE_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
-// Conservative guard against catastrophic nested quantifiers in untrusted server regexes.
-const NESTED_QUANTIFIER_RE = /\([^()]*[+*][^()]*\)[+*{]/;
+const SHELL_COMMAND_INPUT_KEYS = [
+  "command",
+  "cmd",
+  "Command",
+  "Cmd",
+  "shell_command",
+  "shellCommand",
+  "ShellCommand",
+] as const;
 
 export interface TrackedMcpToolCall {
   toolCallId: string;
@@ -29,6 +43,7 @@ export interface TrackedMcpToolCall {
   tool?: string;
   title?: string;
   argumentsPreview?: string;
+  argumentsKey?: string;
 }
 
 export interface ResolvedMcpApproval {
@@ -57,47 +72,91 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function truncateText(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars)}…`;
+function clipApprovalDetail(text: string, maxChars = MAX_APPROVAL_DETAIL_CHARS): string {
+  const clean = sanitizeApprovalText(text);
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars)}\n…[已截断：原始共 ${clean.length} 字符]`;
+}
+
+function normalizeShellCommandValue(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (const item of value) {
+      if (typeof item === "string") {
+        const trimmed = item.trim();
+        if (trimmed) parts.push(trimmed);
+      } else if (typeof item === "number" || typeof item === "boolean") {
+        parts.push(String(item));
+      }
+    }
+    return parts.join(" ").trim();
+  }
+  return "";
+}
+
+export function extractShellCommandText(rawInput: unknown, fallbackTitle?: string | null): string {
+  if (isRecord(rawInput)) {
+    for (const key of SHELL_COMMAND_INPUT_KEYS) {
+      if (!(key in rawInput)) continue;
+      const extracted = normalizeShellCommandValue(rawInput[key]);
+      if (extracted) return extracted;
+    }
+  }
+  return typeof fallbackTitle === "string" ? fallbackTitle.trim() : "";
 }
 
 function hasShellCommandInput(rawInput: unknown): boolean {
-  if (!isRecord(rawInput)) return false;
-  return (
-    (typeof rawInput.command === "string" && rawInput.command.trim().length > 0) ||
-    (typeof rawInput.cmd === "string" && rawInput.cmd.trim().length > 0) ||
-    (typeof rawInput.Command === "string" && rawInput.Command.trim().length > 0) ||
-    (typeof rawInput.Cmd === "string" && rawInput.Cmd.trim().length > 0) ||
-    (typeof rawInput.shell_command === "string" && rawInput.shell_command.trim().length > 0) ||
-    (typeof rawInput.shellCommand === "string" && rawInput.shellCommand.trim().length > 0) ||
-    (typeof rawInput.ShellCommand === "string" && rawInput.ShellCommand.trim().length > 0)
-  );
+  return extractShellCommandText(rawInput).length > 0;
 }
 
-function formatArgsPreview(raw: unknown): string | undefined {
-  if (raw === undefined || raw === null) return undefined;
+function serializeArgsForApproval(raw: unknown): { preview?: string; key?: string } {
+  if (raw === undefined || raw === null) return {};
   if (typeof raw === "string") {
     const trimmed = raw.trim();
-    return trimmed ? truncateText(trimmed, MAX_ARGS_PREVIEW_CHARS) : undefined;
+    if (!trimmed) return {};
+    const key =
+      trimmed.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? trimmed
+        : `sha256:${createHash("sha256").update(trimmed).digest("hex")}`;
+    return { preview: clipApprovalDetail(trimmed), key };
   }
   try {
-    const serialized = JSON.stringify(raw, null, 2);
-    if (!serialized || serialized === "{}" || serialized === "[]") return undefined;
-    return truncateText(serialized, MAX_ARGS_PREVIEW_CHARS);
+    const rawSerialized = JSON.stringify(raw, null, 2);
+    if (!rawSerialized || rawSerialized === "{}" || rawSerialized === "[]") return {};
+    const key =
+      rawSerialized.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? rawSerialized
+        : `sha256:${createHash("sha256").update(rawSerialized).digest("hex")}`;
+    return {
+      preview: clipApprovalDetail(sanitizeJsonForApprovalDisplay(raw)),
+      key,
+    };
   } catch {
-    return truncateText(String(raw), MAX_ARGS_PREVIEW_CHARS);
+    const fallback = String(raw);
+    const key =
+      fallback.length <= MAX_PERM_KEY_RAW_ARGS_CHARS
+        ? fallback
+        : `sha256:${createHash("sha256").update(fallback).digest("hex")}`;
+    return { preview: clipApprovalDetail(fallback), key };
   }
 }
 
 function extractMcpIdentity(
   rawInput: unknown,
   title?: string | null
-): { server?: string; tool?: string; description?: string; argumentsPreview?: string } {
+): {
+  server?: string;
+  tool?: string;
+  description?: string;
+  argumentsPreview?: string;
+  argumentsKey?: string;
+} {
   let server: string | undefined;
   let tool: string | undefined;
   let description: string | undefined;
   let argumentsPreview: string | undefined;
+  let argumentsKey: string | undefined;
 
   if (isRecord(rawInput)) {
     for (const key of [
@@ -111,7 +170,7 @@ function extractMcpIdentity(
     ]) {
       const val = rawInput[key];
       if (typeof val === "string" && val.trim()) {
-        server = val.trim();
+        server = sanitizeApprovalText(val.trim());
         break;
       }
     }
@@ -119,31 +178,33 @@ function extractMcpIdentity(
     for (const key of ["tool", "toolName", "ToolName", "tool_name", "mcpTool", "mcp_tool", "McpTool"]) {
       const val = rawInput[key];
       if (typeof val === "string" && val.trim()) {
-        tool = val.trim();
+        tool = sanitizeApprovalText(val.trim());
         break;
       }
     }
 
     if (typeof rawInput.description === "string" && rawInput.description.trim()) {
-      description = truncateText(rawInput.description.trim(), MAX_ARGS_PREVIEW_CHARS);
+      description = clipApprovalDetail(rawInput.description.trim());
     }
     for (const key of ["arguments", "Arguments", "tool_arguments", "toolArguments"]) {
       if (key in rawInput && rawInput[key] !== undefined) {
-        argumentsPreview = formatArgsPreview(rawInput[key]);
+        const serialized = serializeArgsForApproval(rawInput[key]);
+        argumentsPreview = serialized.preview;
+        argumentsKey = serialized.key;
         break;
       }
     }
   }
 
   if ((!server || !tool) && typeof title === "string") {
-    const match = STRICT_MCP_TITLE_RE.exec(title.trim());
+    const match = STRICT_MCP_TITLE_RE.exec(sanitizeApprovalText(title).trim());
     if (match) {
       if (!server) server = match[1];
       if (!tool) tool = match[2];
     }
   }
 
-  return { server, tool, description, argumentsPreview };
+  return { server, tool, description, argumentsPreview, argumentsKey };
 }
 
 export function createAcpMcpApprovalTracker() {
@@ -190,8 +251,12 @@ export function createAcpMcpApprovalTracker() {
       toolCallId: id,
       server: parsed.server ?? existing?.server,
       tool: parsed.tool ?? existing?.tool,
-      title: typeof update.title === "string" && update.title.trim() ? update.title.trim() : existing?.title,
+      title:
+        typeof update.title === "string" && update.title.trim()
+          ? sanitizeApprovalText(update.title.trim())
+          : existing?.title,
       argumentsPreview: parsed.argumentsPreview ?? existing?.argumentsPreview,
+      argumentsKey: parsed.argumentsKey ?? existing?.argumentsKey,
     });
   }
 
@@ -213,6 +278,7 @@ export function createAcpMcpApprovalTracker() {
     const server = tracked?.server ?? inline.server;
     const tool = tracked?.tool ?? inline.tool;
     const argsPreview = tracked?.argumentsPreview ?? inline.argumentsPreview;
+    const argsKey = tracked?.argumentsKey ?? inline.argumentsKey;
     const correlated = Boolean(server && tool);
 
     const readableHint = (call?.content ?? [])
@@ -235,7 +301,7 @@ export function createAcpMcpApprovalTracker() {
     } else if (server) {
       title = `MCP 确认：${server}`;
     } else {
-      title = call?.title?.trim() || "MCP 工具调用确认";
+      title = sanitizeApprovalText(call?.title?.trim() || "") || "MCP 工具调用确认";
     }
 
     const summaryParts: string[] = [];
@@ -253,7 +319,7 @@ export function createAcpMcpApprovalTracker() {
     if (inline.description) {
       summaryParts.push(inline.description);
     } else if (readableHint) {
-      summaryParts.push(truncateText(readableHint, MAX_ARGS_PREVIEW_CHARS));
+      summaryParts.push(clipApprovalDetail(readableHint));
     }
     if (argsPreview) {
       summaryParts.push(`参数：${argsPreview}`);
@@ -264,10 +330,10 @@ export function createAcpMcpApprovalTracker() {
       correlated,
       server,
       tool,
-      title,
-      summary: summaryParts.join("\n"),
+      title: sanitizeApprovalText(title),
+      summary: sanitizeApprovalText(summaryParts.join("\n")),
       permKey: correlated
-        ? JSON.stringify(argsPreview ? ["acp_mcp", server, tool, argsPreview] : ["acp_mcp", server, tool])
+        ? JSON.stringify(argsKey ? ["acp_mcp", server, tool, argsKey] : ["acp_mcp", server, tool])
         : null,
     };
   }
@@ -285,14 +351,14 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
   summary: string;
 } {
   const tc = params.toolCall;
-  const title = tc?.title || tc?.kind || "执行操作";
+  const rawTitle = sanitizeApprovalText(tc?.title || tc?.kind || "执行操作").trim() || "执行操作";
   const kind = tc?.kind || "other";
   const isSensitiveNativeKind = kind === "execute" || kind === "edit" || kind === "delete" || kind === "move";
 
   if (!isSensitiveNativeKind) {
     if (
-      title === "veloom_get_canvas_selection" ||
-      title === "mcp.veloom-workspace.veloom_get_canvas_selection"
+      rawTitle === "veloom_get_canvas_selection" ||
+      rawTitle === "mcp.veloom-workspace.veloom_get_canvas_selection"
     ) {
       return {
         title: "读取当前工作台选区",
@@ -301,8 +367,8 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
       };
     }
     if (
-      title === "veloom_propose_mindmap_edit" ||
-      title === "mcp.veloom-workspace.veloom_propose_mindmap_edit"
+      rawTitle === "veloom_propose_mindmap_edit" ||
+      rawTitle === "mcp.veloom-workspace.veloom_propose_mindmap_edit"
     ) {
       return {
         title: "提交思维导图修订建议",
@@ -310,7 +376,7 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
         summary: "允许 AI 向当前思维导图提交结构化修订草稿（需你在画布中勾选确认才会写入）。",
       };
     }
-    if (title === "veloom_propose_edit" || title === "mcp.veloom-workspace.veloom_propose_edit") {
+    if (rawTitle === "veloom_propose_edit" || rawTitle === "mcp.veloom-workspace.veloom_propose_edit") {
       return {
         title: "提交修订草稿",
         kind,
@@ -321,19 +387,26 @@ export function summarizeNativePermission(params: acp.RequestPermissionRequest):
 
   if (kind === "edit" || kind === "delete" || kind === "move") {
     const locPaths = (tc?.locations ?? [])
-      .map((l) => l.path)
+      .map((l) => sanitizeApprovalText(l.path))
       .filter(Boolean)
-      .slice(0, 3);
+      .slice(0, 12);
     const detail = locPaths.length > 0 ? `\n目标路径：${locPaths.join("、")}` : "";
-    return { title, kind, summary: `AI 请求修改、移动或删除本地文件，请确认是否放行。${detail}` };
+    return {
+      title: rawTitle,
+      kind,
+      summary: `AI 请求修改、移动或删除本地文件，请确认是否放行。${detail}`,
+    };
   }
   if (kind === "execute") {
-    const rawInput = tc?.rawInput as { command?: string; cmd?: string } | undefined;
-    const cmdText = String(rawInput?.command ?? rawInput?.cmd ?? tc?.title ?? "").trim();
-    const detail = cmdText ? `\n命令：${truncateText(cmdText, MAX_ARGS_PREVIEW_CHARS)}` : "";
-    return { title, kind, summary: `AI 请求在项目目录内执行命令或工具，请确认是否放行。${detail}` };
+    const cmdText = extractShellCommandText(tc?.rawInput, tc?.title);
+    const detail = cmdText ? `\n命令：${clipApprovalDetail(cmdText)}` : "";
+    return {
+      title: rawTitle,
+      kind,
+      summary: `AI 请求在项目目录内执行命令或工具，请确认是否放行。${detail}`,
+    };
   }
-  return { title, kind, summary: `AI 请求执行「${title}」，请确认是否允许。` };
+  return { title: rawTitle, kind, summary: `AI 请求执行「${rawTitle}」，请确认是否允许。` };
 }
 
 export function getNativePermissionKey(params: acp.RequestPermissionRequest): string | null {
@@ -411,8 +484,7 @@ export function evaluateInteractiveAcpPermission(input: {
     return { decision: "allow", optionId: allowOpt.optionId };
   }
   if (toolKind === "execute") {
-    const rawInput = params.toolCall.rawInput as { command?: string; cmd?: string } | undefined;
-    const cmdText = String(rawInput?.command ?? rawInput?.cmd ?? params.toolCall.title ?? "").trim();
+    const cmdText = extractShellCommandText(params.toolCall.rawInput, params.toolCall.title);
     const verdict = evaluateShellCommandPolicy(cmdText, policy);
     if (verdict.decision === "deny") {
       return { decision: "deny" };
@@ -483,14 +555,7 @@ export function validateElicitationUrl(rawUrl: string): string | null {
 }
 
 export function isSafeElicitationPattern(pattern: string): boolean {
-  if (!pattern || pattern.length > MAX_ELICITATION_PATTERN_LEN) return false;
-  if (NESTED_QUANTIFIER_RE.test(pattern)) return false;
-  try {
-    new RegExp(pattern);
-    return true;
-  } catch {
-    return false;
-  }
+  return isSafeLinearRegexPattern(pattern, MAX_ELICITATION_PATTERN_LEN);
 }
 
 function parseEnumOptions(raw: unknown, enumNames?: unknown): ElicitationEnumOption[] | undefined {
@@ -500,15 +565,21 @@ function parseEnumOptions(raw: unknown, enumNames?: unknown): ElicitationEnumOpt
   for (let i = 0; i < raw.length && out.length < MAX_ELICITATION_OPTIONS; i += 1) {
     const item = raw[i];
     if (typeof item === "string") {
-      const customLabel = names && typeof names[i] === "string" && names[i].trim() ? names[i].trim() : item;
+      const customLabel =
+        names && typeof names[i] === "string" && names[i].trim()
+          ? sanitizeApprovalText(names[i].trim())
+          : sanitizeApprovalText(item);
       out.push({ value: item, label: customLabel });
     } else if (isRecord(item) && typeof item.const === "string") {
       out.push({
         value: item.const,
-        label: typeof item.title === "string" && item.title.trim() ? item.title.trim() : item.const,
+        label:
+          typeof item.title === "string" && item.title.trim()
+            ? sanitizeApprovalText(item.title.trim())
+            : sanitizeApprovalText(item.const),
         description:
           typeof item.description === "string" && item.description.trim()
-            ? item.description.trim()
+            ? sanitizeApprovalText(item.description.trim())
             : undefined,
       });
     }
@@ -554,10 +625,13 @@ function parseSchemaFields(schema: acp.ElicitationSchema | undefined): {
       continue;
     }
 
-    const title = typeof rawProp.title === "string" && rawProp.title.trim() ? rawProp.title.trim() : name;
+    const title =
+      typeof rawProp.title === "string" && rawProp.title.trim()
+        ? sanitizeApprovalText(rawProp.title.trim())
+        : sanitizeApprovalText(name);
     const description =
       typeof rawProp.description === "string" && rawProp.description.trim()
-        ? rawProp.description.trim()
+        ? sanitizeApprovalText(rawProp.description.trim())
         : undefined;
     const meta = isRecord(rawProp._meta) ? rawProp._meta : undefined;
     const codexMeta = meta && isRecord(meta.codex) ? meta.codex : undefined;
@@ -641,11 +715,13 @@ export function parseAcpElicitationRequest(
 ): ParsedElicitationResult {
   const rawToolCallId = "toolCallId" in params ? params.toolCallId : null;
   const toolCallId = typeof rawToolCallId === "string" && rawToolCallId.trim() ? rawToolCallId : null;
-  const toolLabel =
+  const rawToolLabel =
     toolMeta?.server && toolMeta?.tool
       ? `${toolMeta.server} / ${toolMeta.tool}`
       : toolMeta?.server || toolMeta?.title || null;
-  const message = (params.message || "").trim() || "代理需要你确认或补充信息以继续执行。";
+  const toolLabel = rawToolLabel ? sanitizeApprovalText(rawToolLabel).trim() || null : null;
+  const message =
+    sanitizeApprovalText((params.message || "").trim()) || "代理需要你确认或补充信息以继续执行。";
 
   if (params.mode === "form" && "requestedSchema" in params) {
     const schema = isRecord(params.requestedSchema)
@@ -659,12 +735,22 @@ export function parseAcpElicitationRequest(
         detail: `Unsupported required elicitation fields: ${unsupportedRequired.join(", ")}`,
       };
     }
-    const title =
-      (typeof schema?.title === "string" && schema.title.trim()) ||
-      (toolLabel ? `需要你补充信息：${toolLabel}` : "需要你补充信息");
+    const schemaTitle =
+      typeof schema?.title === "string" && schema.title.trim()
+        ? sanitizeApprovalText(schema.title.trim())
+        : "";
+    // Host-authenticated source attribution always takes precedence so untrusted MCP
+    // `schema.title` can never spoof a Veloom/system credential dialog or erase provenance.
+    const title = toolLabel
+      ? schemaTitle
+        ? `需要你补充信息（${toolLabel}）：${schemaTitle}`
+        : `需要你补充信息：${toolLabel}`
+      : schemaTitle
+        ? `外部请求补充信息：${schemaTitle}`
+        : "需要你补充信息";
     const description =
       typeof schema?.description === "string" && schema.description.trim()
-        ? schema.description.trim()
+        ? sanitizeApprovalText(schema.description.trim())
         : undefined;
     return {
       ok: true,

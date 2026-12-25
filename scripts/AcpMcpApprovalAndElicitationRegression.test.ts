@@ -286,7 +286,7 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
   assert.equal(parsedForm.ok, true);
   if (!parsedForm.ok) return;
   assert.equal(parsedForm.payload.mode, "form");
-  assert.equal(parsedForm.payload.title, "应用授权配置");
+  assert.equal(parsedForm.payload.title, "需要你补充信息（computer-use / get_app_state）：应用授权配置");
   assert.equal(parsedForm.payload.fields?.length, 5);
   assert.equal(parsedForm.payload.fields?.find((f) => f.name === "token")?.secret, true);
   assert.equal(parsedForm.payload.fields?.find((f) => f.name === "app")?.options?.length, 2);

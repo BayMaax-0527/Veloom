@@ -1,3 +1,4 @@
+import { sanitizeApprovalText, sanitizeJsonForApprovalDisplay } from "./ApprovalTextSanitizer.js";
 import { checkChartFiles, type ChartWorkspace } from "./ChartWorkspace.js";
 import type { ExternalMcpBridge, ApiToolExecResult } from "../../../packages/acp-gateway/src/Index.js";
 
@@ -78,11 +79,13 @@ export async function callExternalTool(
     !options.scheduled &&
     route.serverId === "plugin:veloom.tool.computer-use:cua";
   if (!managedCuaProxy) {
+    const safeServerName = sanitizeApprovalText(route.serverName).trim() || route.serverId;
+    const safeToolName = sanitizeApprovalText(route.originalToolName).trim() || name;
     const approved = await options.authorize?.(
       {
         kind: "other",
-        title: `${route.serverName} / ${route.originalToolName}`,
-        summary: JSON.stringify(payload, null, 2),
+        title: `${safeServerName} / ${safeToolName}`,
+        summary: sanitizeJsonForApprovalDisplay(payload),
         permKey: JSON.stringify(["mcp", route.serverId, route.originalToolName, route.readTrustKey]),
         rememberKey: JSON.stringify([route.serverId, route.originalToolName, route.readTrustKey, payload]),
         isReadOnly: Boolean(route.readTrustKey),
