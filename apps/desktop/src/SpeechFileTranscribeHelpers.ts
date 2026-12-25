@@ -403,7 +403,7 @@ export async function executeAudioFileTranscription(params: {
     const effectiveTier = await params.installer.resolveEffectiveTier(prefs);
     if (!(await params.installer.isTierReady(effectiveTier))) {
       return makeTranscribeError(
-        "离线语音包尚未下载（当前为本地离线隐私模式，不会自动上传音频至云端），请前往「设置 → 对话与输入 → 语音输入」下载离线模型包。",
+        "离线语音包尚未下载（当前为本地离线隐私模式，不会自动上传音频至云端），请前往「设置 → 语音输入」下载离线模型包。",
         durationSec
       );
     }

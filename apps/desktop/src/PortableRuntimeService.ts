@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { safeSliceUtf16 } from "@veloom/shared/OfficeXmlHelpers.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
@@ -26,29 +27,7 @@ const MAX_TIMEOUT_MS = 300_000;
 const BACKGROUND_HANDOFF_MS = 2_000;
 const MAX_OUTPUT_CHARS = 32_000;
 
-/**
- * Slices a UTF-16 string without splitting a surrogate pair (U+D800–U+DBFF / U+DC00–U+DFFF)
- * at either the start or end boundary, preventing lone surrogates in truncated output.
- */
-export function safeSliceUtf16(str: string, start: number, end: number = str.length): string {
-  let s = Math.max(0, Math.min(Math.trunc(start), str.length));
-  let e = Math.max(s, Math.min(Math.trunc(end), str.length));
-  if (s > 0 && s < str.length) {
-    const code = str.charCodeAt(s);
-    const prev = str.charCodeAt(s - 1);
-    if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
-      s += 1;
-    }
-  }
-  if (e > s && e < str.length) {
-    const prev = str.charCodeAt(e - 1);
-    const next = str.charCodeAt(e);
-    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      e -= 1;
-    }
-  }
-  return str.slice(s, e);
-}
+export { safeSliceUtf16 };
 
 export interface PortableRuntimeServiceHost {
   dataDir: string;

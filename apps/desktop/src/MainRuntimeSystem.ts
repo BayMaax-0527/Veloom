@@ -123,7 +123,6 @@ export async function resolveSystemProxyActive(
     resolveProxy?: (url: string) => Promise<string>;
   }
 ): Promise<boolean> {
-  if (hasProxyEnvConfigured(options?.env)) return true;
   const trimmed = targetUrl.trim();
   if (!trimmed) return false;
   let normalizedHref: string;
@@ -137,16 +136,18 @@ export async function resolveSystemProxyActive(
   let resolver = options?.resolveProxy ?? null;
   if (!resolver) {
     try {
-      if (typeof app?.isReady === "function" && !app.isReady()) return false;
+      if (typeof app?.isReady === "function" && !app.isReady()) {
+        return hasProxyEnvConfigured(options?.env);
+      }
       const defaultSess = session?.defaultSession;
       if (typeof defaultSess?.resolveProxy === "function") {
         resolver = (url: string) => defaultSess.resolveProxy(url);
       }
     } catch {
-      return false;
+      return hasProxyEnvConfigured(options?.env);
     }
   }
-  if (!resolver) return false;
+  if (!resolver) return hasProxyEnvConfigured(options?.env);
   try {
     const pac = await resolver(normalizedHref);
     return isProxyPacResultActive(pac);

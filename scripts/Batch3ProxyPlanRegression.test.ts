@@ -202,6 +202,12 @@ test("R1-P1-01: Dynamic OS system proxy detection via resolveProxy across web_se
   };
   assert.equal(await resolveSystemProxyActive("https://api.search.brave.com/res/v1/web/search"), true);
   assert.equal(await resolveSystemProxyActive("https://direct.example/page"), false);
+  assert.equal(
+    await resolveSystemProxyActive("https://direct.example/page", {
+      env: { HTTPS_PROXY: "http://127.0.0.1:7890" },
+    }),
+    false
+  );
   assert.equal(await resolveSystemProxyActive("not-a-url"), false);
   assert.equal(await resolveSystemProxyActive("file:///etc/passwd"), false);
   assert.ok(probedUrls.includes("https://api.search.brave.com/res/v1/web/search"));
