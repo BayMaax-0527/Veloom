@@ -3,7 +3,12 @@ import { check } from "../../../packages/context-loom/src/core/Contracts.js";
 import { applyPatch } from "../../../packages/context-loom/src/core/DeliveryPrimitives.js";
 import type { LiteFilePlan } from "@veloom/shared/LoomLite.js";
 import { editDocxBuffer, editPptxBuffer } from "@veloom/shared/OfficeInPlaceEditor.js";
-import { loadBoundedOfficeZip, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES } from "@veloom/shared/SafeOfficeZip.js";
+import {
+  loadBoundedOfficeZip,
+  MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
+  readBoundedZipBuffer,
+  type ZipByteTracker,
+} from "@veloom/shared/SafeOfficeZip.js";
 import { maxOfficeBytes, readOfficeText } from "./CoreOffice.js";
 import { previewMove } from "./LiteFileWorkbook.js";
 
@@ -12,24 +17,22 @@ import { previewMove } from "./LiteFileWorkbook.js";
 export async function officeDigest(raw: Buffer) {
   const zip = await loadBoundedOfficeZip(raw, maxOfficeBytes);
   const digest = createHash("sha256");
-  let size = 0;
+  const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   for (const name of Object.keys(zip.files).sort()) {
     const member = zip.files[name];
-    if (member.dir) continue;
-    const payload = createHash("sha256");
-    await new Promise<void>((resolve, reject) => {
-      const stream = member.nodeStream("nodebuffer");
-      stream.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES) {
-          stream.pause();
-          reject(new Error("文件展开大小超出核验范围"));
-        } else payload.update(chunk);
-      });
-      stream.on("error", reject);
-      stream.on("end", resolve);
-    });
-    digest.update(JSON.stringify([name, payload.digest("hex")]));
+    if (!member || member.dir) continue;
+    let memberBytes: Buffer;
+    try {
+      memberBytes = await readBoundedZipBuffer(member, tracker, MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("安全上限")) {
+        throw new Error("文件展开大小超出核验范围");
+      }
+      throw err;
+    }
+    const payload = createHash("sha256").update(memberBytes).digest("hex");
+    digest.update(JSON.stringify([name, payload]));
   }
   return digest.digest("hex");
 }

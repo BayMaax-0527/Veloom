@@ -67,6 +67,8 @@ export type DocxEditOp =
       op: "insert_paragraph_after";
       afterMatchText?: string;
       occurrence?: number;
+      afterTableIndex?: number;
+      atStart?: boolean;
       text: string;
       headingLevel?: 1 | 2 | 3;
     }

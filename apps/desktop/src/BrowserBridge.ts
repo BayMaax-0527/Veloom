@@ -12,7 +12,6 @@ import {
   extractGuestContent,
   inspectLiveDomElement,
   type ManagedGuestRecord,
-  safeOrigin,
   safeWcMeta,
   verifyLiveElementBeforeAct,
 } from "./BrowserBridgeDomOps.js";
@@ -22,20 +21,15 @@ import {
   classifyBrowserHostScope,
   resolveSafeManagedInboxDownload,
 } from "./BrowserBridgePolicy.js";
-
-interface PendingOpenRequest {
-  sessionId: string;
-  url: string;
-  origin: string;
-  resolve: (guestId: number) => void;
-  reject: (err: Error) => void;
-  cleanup: () => void;
-}
-
-interface PendingHumanHandoff {
-  sessionId: string;
-  resolve: (decision: "resumed" | "cancelled") => void;
-}
+import {
+  type PendingHumanHandoff,
+  type PendingOpenRequest,
+  rejectPendingOpensForSession,
+  resolveMatchingPendingOpen,
+  sleepAbortable,
+  waitForGuestLoadSettle,
+  waitForPendingTabOpen,
+} from "./BrowserBridgeWaiters.js";
 
 export interface BrowserBridgeHost {
   openBrowserTab: (url: string) => void;
@@ -77,6 +71,7 @@ export class BrowserBridge {
   private state: BrowserBridgeControlState = { ...IDLE_STATE };
   private pendingHuman: PendingHumanHandoff | null = null;
   private pauseResumeWaiters: Array<(decision: "resumed" | "cancelled") => void> = [];
+  private readonly settleWakeups = new Set<() => void>();
 
   constructor(host: BrowserBridgeHost) {
     this.host = host;
@@ -267,21 +262,7 @@ export class BrowserBridge {
       }
     });
 
-    const guestUrl = safeWcMeta(guest).url;
-    const guestOrigin = safeOrigin(guestUrl);
-    let matchIdx = this.pendingOpens.findIndex(
-      (p) => guestUrl && (p.url === guestUrl || (guestOrigin && p.origin === guestOrigin))
-    );
-    if (matchIdx === -1 && (!guestUrl || guestUrl === "about:blank") && this.pendingOpens.length > 0) {
-      matchIdx = 0;
-    }
-    if (matchIdx >= 0) {
-      const [pending] = this.pendingOpens.splice(matchIdx, 1);
-      if (pending) {
-        pending.cleanup();
-        pending.resolve(id);
-      }
-    }
+    resolveMatchingPendingOpen(this.pendingOpens, id, safeWcMeta(guest).url);
     return true;
   }
 
@@ -355,15 +336,7 @@ export class BrowserBridge {
     const activeSid = this.state.sessionId;
     if (activeSid) {
       this.cancelledSessions.add(activeSid);
-      for (let i = this.pendingOpens.length - 1; i >= 0; i -= 1) {
-        if (this.pendingOpens[i]?.sessionId === activeSid) {
-          const [p] = this.pendingOpens.splice(i, 1);
-          if (p) {
-            p.cleanup();
-            p.reject(new Error("用户已取消浏览器操控。"));
-          }
-        }
-      }
+      rejectPendingOpensForSession(this.pendingOpens, activeSid, "用户已取消浏览器操控。");
     }
     this.resetToIdle("cancelled");
     return this.getState();
@@ -391,10 +364,26 @@ export class BrowserBridge {
     const human = this.pendingHuman;
     this.pendingHuman = null;
     if (human) human.resolve(decision);
-    const waiters = this.pauseResumeWaiters.splice(0);
-    for (const w of waiters) w(decision);
+    for (const w of this.pauseResumeWaiters.splice(0)) w(decision);
+    for (const wake of [...this.settleWakeups]) wake();
     this.state = { ...IDLE_STATE, updatedAt: Date.now() };
     this.host.emitState(this.getState());
+  }
+
+  private async checkPostAwait(
+    sessionId: string,
+    rec: ManagedGuestRecord,
+    signal?: AbortSignal
+  ): Promise<BrowserBridgeActionResult | null> {
+    const ownerErr = this.assertSessionOwnership(sessionId);
+    if (ownerErr) return { ok: false, paused: true, error: ownerErr };
+    if (!(await this.waitIfPaused(sessionId, signal))) {
+      return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
+    }
+    const recheckErr = this.assertSessionOwnership(sessionId);
+    if (recheckErr) return { ok: false, paused: true, error: recheckErr };
+    if (rec.webContents.isDestroyed()) return { ok: false, error: "浏览器标签页已关闭。" };
+    return null;
   }
 
   private async waitIfPaused(sessionId: string, signal?: AbortSignal): Promise<boolean> {
@@ -432,37 +421,6 @@ export class BrowserBridge {
     return candidates[candidates.length - 1] ?? null;
   }
 
-  private async waitForLoadSettle(wc: WebContents, timeoutMs = 15_000, signal?: AbortSignal): Promise<void> {
-    if (wc.isDestroyed() || signal?.aborted) return;
-    const initialUrl = safeWcMeta(wc).url;
-    if (!wc.isLoadingMainFrame() && initialUrl && initialUrl !== "about:blank") return;
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        clearTimeout(blankWaitTimer);
-        signal?.removeEventListener("abort", done);
-        if (!wc.isDestroyed()) {
-          wc.off("did-stop-loading", done);
-          wc.off("did-fail-load", done);
-          wc.off("did-start-loading", onStart);
-        }
-        resolve();
-      };
-      const onStart = () => clearTimeout(blankWaitTimer);
-      const timer = setTimeout(done, timeoutMs);
-      const blankWaitTimer = setTimeout(() => {
-        if (!wc.isDestroyed() && !wc.isLoadingMainFrame()) done();
-      }, 1500);
-      wc.once("did-stop-loading", done);
-      wc.once("did-fail-load", done);
-      wc.once("did-start-loading", onStart);
-      signal?.addEventListener("abort", done, { once: true });
-    });
-  }
-
   async navigate(
     sessionId: string,
     projectRoot: string,
@@ -479,6 +437,8 @@ export class BrowserBridge {
     if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
+    const postEntryOwner = this.assertSessionOwnership(sessionId);
+    if (postEntryOwner) return { ok: false, paused: true, error: postEntryOwner };
 
     const existingId = this.sessionTabs.get(sessionId);
     const existing = existingId !== undefined ? this.guests.get(existingId) : undefined;
@@ -487,41 +447,28 @@ export class BrowserBridge {
     let rec: ManagedGuestRecord;
     try {
       if (shouldOpenNew) {
-        const openedId = await new Promise<number>((resolve, reject) => {
-          if (opts?.signal?.aborted) {
-            reject(new Error("导航已中止。"));
-            return;
-          }
-          const onAbort = () => {
-            const idx = this.pendingOpens.indexOf(entry);
-            if (idx >= 0) this.pendingOpens.splice(idx, 1);
-            entry.cleanup();
-            reject(new Error("等待浏览器标签页已中止。"));
-          };
-          const timer = setTimeout(() => {
-            const idx = this.pendingOpens.indexOf(entry);
-            if (idx >= 0) this.pendingOpens.splice(idx, 1);
-            entry.cleanup();
-            reject(new Error("等待右栏新浏览器标签页就绪超时，请确认主窗口处于打开状态。"));
-          }, 12_000);
-          const entry: PendingOpenRequest = {
-            sessionId,
-            url: safeUrl,
-            origin: safeOrigin(safeUrl),
-            resolve,
-            reject,
-            cleanup: () => {
-              clearTimeout(timer);
-              opts?.signal?.removeEventListener("abort", onAbort);
-            },
-          };
-          opts?.signal?.addEventListener("abort", onAbort, { once: true });
-          this.pendingOpens.push(entry);
-          this.host.openBrowserTab(safeUrl);
+        this.updateState({
+          phase: "controlling",
+          sessionId,
+          tabWebContentsId: null,
+          url: safeUrl,
+          activeAction: "正在打开页面",
+          reason: null,
+        });
+        const openedId = await waitForPendingTabOpen({
+          pendingOpens: this.pendingOpens,
+          sessionId,
+          url: safeUrl,
+          openBrowserTab: (url) => this.host.openBrowserTab(url),
+          signal: opts?.signal,
         });
         const found = this.guests.get(openedId);
-        if (!found) return { ok: false, error: "新建浏览器标签页未注册成功。" };
+        if (!found || found.webContents.isDestroyed()) {
+          return { ok: false, error: "新建浏览器标签页未注册成功或已关闭。" };
+        }
         rec = found;
+        const postOpenErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
+        if (postOpenErr) return postOpenErr;
         this.bindSessionTab(sessionId, openedId);
       } else {
         rec = existing!;
@@ -541,6 +488,8 @@ export class BrowserBridge {
           const code = (err as { errno?: number })?.errno;
           if (code !== -3 && !String(err).includes("ERR_ABORTED")) throw err;
         }
+        const postLoadErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
+        if (postLoadErr) return postLoadErr;
       }
 
       this.updateState({
@@ -551,14 +500,17 @@ export class BrowserBridge {
         activeAction: "等待页面加载",
         reason: null,
       });
-      await this.waitForLoadSettle(rec.webContents, 15_000, opts?.signal);
+      await waitForGuestLoadSettle(rec.webContents, this.settleWakeups, 15_000, opts?.signal);
+      const postSettleErr = await this.checkPostAwait(sessionId, rec, opts?.signal);
+      if (postSettleErr) return postSettleErr;
+
       const { url, title } = safeWcMeta(rec.webContents);
       const landedErr = this.assertSessionUrlAllowed(sessionId, url);
       if (landedErr) {
-        this.updateState({ activeAction: null });
+        if (this.state.sessionId === sessionId) this.updateState({ activeAction: null });
         return { ok: false, error: landedErr };
       }
-      this.updateState({ url, title, activeAction: null });
+      if (this.state.sessionId === sessionId) this.updateState({ url, title, activeAction: null });
       return {
         ok: true,
         tabId: rec.webContents.id,
@@ -567,7 +519,10 @@ export class BrowserBridge {
         recentDownloads: [...rec.recentDownloads],
       };
     } catch (err) {
-      this.updateState({ activeAction: null });
+      if (this.state.sessionId === sessionId) {
+        if (this.state.tabWebContentsId === null) this.resetToIdle("cancelled");
+        else this.updateState({ activeAction: null });
+      }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
@@ -672,9 +627,9 @@ export class BrowserBridge {
     }
 
     const verified = await verifyLiveElementBeforeAct(rec, el, params);
-    if (!verified.ok) {
-      return { ok: false, error: verified.error };
-    }
+    if (!verified.ok) return { ok: false, error: verified.error };
+    const postVerifyErr = await this.checkPostAwait(sessionId, rec, params.signal);
+    if (postVerifyErr) return postVerifyErr;
     const liveUrlErr = this.assertSessionUrlAllowed(sessionId, verified.url);
     if (liveUrlErr) return { ok: false, error: liveUrlErr };
 
@@ -738,41 +693,47 @@ export class BrowserBridge {
 
     if (params.waitForText?.trim()) {
       const needle = params.waitForText.trim();
-      const deadline = Date.now() + Math.min(15_000, Math.max(1000, params.waitMs ?? 8000));
-      while (Date.now() < deadline) {
-        if (params.signal?.aborted || this.cancelledSessions.has(sessionId)) {
-          return { ok: false, paused: true, error: "等待已中止。" };
-        }
-        if (rec.webContents.isDestroyed()) return { ok: false, error: "浏览器标签页已关闭。" };
+      const timeoutMs = Math.min(15_000, Math.max(1000, params.waitMs ?? 8000));
+      let matched = false;
+      let elapsedMs = 0;
+      while (elapsedMs < timeoutMs) {
+        const prePollErr = await this.checkPostAwait(sessionId, rec, params.signal);
+        if (prePollErr) return prePollErr;
+        const stepStart = Date.now();
         const found = await rec.webContents
           .executeJavaScript(`(document.body?.innerText || "").includes(${JSON.stringify(needle)})`)
           .catch(() => false);
-        if (found) break;
-        await new Promise((r) => setTimeout(r, 300));
+        if (found) {
+          matched = true;
+          break;
+        }
+        const postPollErr = await this.checkPostAwait(sessionId, rec, params.signal);
+        if (postPollErr) return postPollErr;
+        const remain = timeoutMs - (elapsedMs + (Date.now() - stepStart));
+        if (remain <= 0) break;
+        await sleepAbortable(Math.min(300, remain), this.settleWakeups, params.signal);
+        elapsedMs += Date.now() - stepStart;
+      }
+      if (!matched) {
+        const finalErr = await this.checkPostAwait(sessionId, rec, params.signal);
+        if (finalErr) return finalErr;
+        const { url, title } = safeWcMeta(rec.webContents);
+        return {
+          ok: false,
+          tabId: rec.webContents.id,
+          url,
+          title,
+          error: `等待页面出现文本「${needle.slice(0, 60)}」超时（${Math.round(timeoutMs / 1000)}s）。`,
+        };
       }
     } else if (params.waitMs && params.waitMs > 0) {
-      const sleepMs = Math.min(10_000, params.waitMs);
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          params.signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, sleepMs);
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        params.signal?.addEventListener("abort", onAbort, { once: true });
-      });
+      await sleepAbortable(Math.min(10_000, params.waitMs), this.settleWakeups, params.signal);
+      const postWaitErr = await this.checkPostAwait(sessionId, rec, params.signal);
+      if (postWaitErr) return postWaitErr;
     }
 
     const { url, title } = safeWcMeta(rec.webContents);
-    return {
-      ok: true,
-      tabId: rec.webContents.id,
-      url,
-      title,
-      recentDownloads: [...rec.recentDownloads],
-    };
+    return { ok: true, tabId: rec.webContents.id, url, title, recentDownloads: [...rec.recentDownloads] };
   }
 
   async extract(

@@ -10,14 +10,54 @@ import {
 type RowDeletion = { startRow: number; count: number };
 type RowInsertion = { insertBeforeRow: number; count: number };
 
+const MAX_EXCEL_ROW = 1_048_576;
+const MAX_EXCEL_COL = 16_384;
+
+function colLettersToNumber(raw: string): number {
+  const letters = raw.replaceAll("$", "").toUpperCase();
+  let col = 0;
+  for (let i = 0; i < letters.length; i += 1) {
+    const code = letters.charCodeAt(i);
+    if (code < 65 || code > 90) return -1;
+    col = col * 26 + (code - 64);
+  }
+  return col;
+}
+
+function assertValidColRef(raw: string, fullRef: string): void {
+  const col = colLettersToNumber(raw);
+  if (col < 1 || col > MAX_EXCEL_COL) {
+    throw new Error(`区域 ${fullRef} 超出 Excel 列上限（XFD）`);
+  }
+}
+
+function assertValidRowBounds(top: number, bottom: number, fullRef: string): void {
+  if (
+    !Number.isSafeInteger(top) ||
+    !Number.isSafeInteger(bottom) ||
+    top < 1 ||
+    bottom < 1 ||
+    top > MAX_EXCEL_ROW ||
+    bottom > MAX_EXCEL_ROW
+  ) {
+    throw new Error(`区域 ${fullRef} 超出 Excel 行上限（${MAX_EXCEL_ROW}）`);
+  }
+}
+
 function remainingRange(ref: string, deletion: RowDeletion): string | undefined {
   // Whole-column ranges like A:A or $B:$D are unaffected by row deletions.
-  if (/^\$?[A-Z]+(?::\$?[A-Z]+)?$/i.test(ref)) return ref;
+  const colOnly = /^(\$?[A-Z]+)(?::(\$?[A-Z]+))?$/i.exec(ref);
+  if (colOnly) {
+    assertValidColRef(colOnly[1], ref);
+    if (colOnly[2]) assertValidColRef(colOnly[2], ref);
+    return ref;
+  }
   // Whole-row ranges like 2:5 or $3:$8
   const rowOnly = /^(\$?)(\d+)(?::(\$?)(\d+))?$/.exec(ref);
   if (rowOnly) {
     const top = Number(rowOnly[2]);
     const bottom = Number(rowOnly[4] ?? rowOnly[2]);
+    assertValidRowBounds(top, bottom, ref);
     const firstDeleted = deletion.startRow;
     const afterDeleted = firstDeleted + deletion.count;
     if (top >= firstDeleted && bottom < afterDeleted) return undefined;
@@ -28,8 +68,11 @@ function remainingRange(ref: string, deletion: RowDeletion): string | undefined 
   }
   const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
   if (!parts) throw new Error(`无法安全调整区域 ${ref}`);
+  assertValidColRef(parts[1], ref);
+  if (parts[3]) assertValidColRef(parts[3], ref);
   const top = Number(parts[2]);
   const bottom = Number(parts[4] ?? parts[2]);
+  assertValidRowBounds(top, bottom, ref);
   const firstDeleted = deletion.startRow;
   const afterDeleted = firstDeleted + deletion.count;
   if (top >= firstDeleted && bottom < afterDeleted) return undefined;
@@ -152,36 +195,74 @@ export async function deleteRows(
   book.changed(sheet.path);
 }
 
-function shiftedRangeForInsert(ref: string, insertion: RowInsertion): string {
-  if (/^\$?[A-Z]+(?::\$?[A-Z]+)?$/i.test(ref)) return ref;
+function shiftedRangeForInsert(
+  ref: string,
+  insertion: RowInsertion,
+  options?: { clampFullColumn?: boolean }
+): string {
+  const colOnly = /^(\$?[A-Z]+)(?::(\$?[A-Z]+))?$/i.exec(ref);
+  if (colOnly) {
+    assertValidColRef(colOnly[1], ref);
+    if (colOnly[2]) assertValidColRef(colOnly[2], ref);
+    return ref;
+  }
+  const clampFullColumn = Boolean(options?.clampFullColumn);
+  const shiftPair = (top: number, bottom: number, hasEnd: boolean): [number, number] => {
+    assertValidRowBounds(top, bottom, ref);
+    const newTop = top >= insertion.insertBeforeRow ? top + insertion.count : top;
+    if (newTop > MAX_EXCEL_ROW) {
+      throw new Error(`插入会把区域 ${ref} 移出 Excel 工作表范围（最大 ${MAX_EXCEL_ROW} 行）`);
+    }
+    if (!hasEnd) return [newTop, newTop];
+    let newBottom = bottom >= insertion.insertBeforeRow ? bottom + insertion.count : bottom;
+    if (clampFullColumn && bottom === MAX_EXCEL_ROW) {
+      newBottom = MAX_EXCEL_ROW;
+    } else if (newBottom > MAX_EXCEL_ROW) {
+      throw new Error(`插入会把区域 ${ref} 移出 Excel 工作表范围（最大 ${MAX_EXCEL_ROW} 行）`);
+    }
+    return [newTop, newBottom];
+  };
+
   const rowOnly = /^(\$?)(\d+)(?::(\$?)(\d+))?$/.exec(ref);
   if (rowOnly) {
     const top = Number(rowOnly[2]);
-    const bottom = Number(rowOnly[4] ?? rowOnly[2]);
-    const newTop = top >= insertion.insertBeforeRow ? top + insertion.count : top;
-    const newBottom = bottom >= insertion.insertBeforeRow ? bottom + insertion.count : bottom;
-    return `${rowOnly[1]}${newTop}${rowOnly[4] !== undefined ? `:${rowOnly[3]}${newBottom}` : ""}`;
+    const hasEnd = rowOnly[4] !== undefined;
+    const bottom = hasEnd ? Number(rowOnly[4]) : top;
+    const [newTop, newBottom] = shiftPair(top, bottom, hasEnd);
+    return `${rowOnly[1]}${newTop}${hasEnd ? `:${rowOnly[3]}${newBottom}` : ""}`;
   }
   const parts = /^(\$?[A-Z]+\$?)(\d+)(?::(\$?[A-Z]+\$?)(\d+))?$/i.exec(ref);
   if (!parts) throw new Error(`无法安全调整区域 ${ref}`);
+  assertValidColRef(parts[1], ref);
+  if (parts[3]) assertValidColRef(parts[3], ref);
   const top = Number(parts[2]);
-  const bottom = Number(parts[4] ?? parts[2]);
-  const newTop = top >= insertion.insertBeforeRow ? top + insertion.count : top;
-  const newBottom = bottom >= insertion.insertBeforeRow ? bottom + insertion.count : bottom;
-  return parts[1] + newTop + (parts[3] ? ":" + parts[3] + newBottom : "");
+  const hasEnd = Boolean(parts[3]);
+  const bottom = hasEnd ? Number(parts[4]) : top;
+  const [newTop, newBottom] = shiftPair(top, bottom, hasEnd);
+  return parts[1] + newTop + (hasEnd ? ":" + parts[3] + newBottom : "");
 }
 
-function adjustRangesForInsert(root: Element, name: string, attr: string, insertion: RowInsertion): void {
+function adjustRangesForInsert(
+  root: Element,
+  name: string,
+  attr: string,
+  insertion: RowInsertion,
+  options?: { clampFullColumn?: boolean }
+): void {
+  const updates: Array<{ node: Element; next: string }> = [];
   for (const node of elements(root, name)) {
     const ref = node.getAttribute(attr);
     if (!ref) continue;
     const result = ref
       .trim()
       .split(/\s+/)
-      .map((part) => shiftedRangeForInsert(part, insertion))
+      .map((part) => shiftedRangeForInsert(part, insertion, options))
       .filter(Boolean)
       .join(" ");
-    if (result) node.setAttribute(attr, result);
+    if (result) updates.push({ node, next: result });
+  }
+  for (const { node, next } of updates) {
+    node.setAttribute(attr, next);
   }
 }
 
@@ -190,38 +271,67 @@ export async function insertRows(
   sheet: SheetPart,
   insertion: RowInsertion
 ): Promise<void> {
+  if (
+    !Number.isSafeInteger(insertion.insertBeforeRow) ||
+    insertion.insertBeforeRow < 1 ||
+    insertion.insertBeforeRow > MAX_EXCEL_ROW ||
+    !Number.isSafeInteger(insertion.count) ||
+    insertion.count < 1 ||
+    insertion.insertBeforeRow + insertion.count - 1 > MAX_EXCEL_ROW
+  ) {
+    throw new Error("插入行数超出 Excel 工作表范围");
+  }
   const root = await book.xml(sheet.path);
+  const sheetData = children(root, "sheetData")[0];
+  const rows = sheetData ? children(sheetData, "row") : [];
+  let checkRunningRow = 0;
+  for (const row of rows) {
+    const number = Number(row.getAttribute("r") || checkRunningRow + 1);
+    checkRunningRow = number;
+    if (number >= insertion.insertBeforeRow && number + insertion.count > MAX_EXCEL_ROW) {
+      throw new Error("插入会把已有数据移出 Excel 工作表范围");
+    }
+  }
+
+  // Validate finite object & rule shifts before mutating XML parts
+  const tableUpdates: Array<{ path: string; table: Element; newRef: string }> = [];
   for (const tablePart of elements(root, "tablePart")) {
     const path = await book.relatedPart(sheet.path, tablePart);
     const table = await book.xml(path);
     const oldRef = table.getAttribute("ref");
     if (!oldRef) continue;
-    const newRef = shiftedRangeForInsert(oldRef, insertion);
+    const newRef = shiftedRangeForInsert(oldRef, insertion, { clampFullColumn: false });
     if (oldRef !== newRef) {
-      table.setAttribute("ref", newRef);
-      for (const name of ["autoFilter", "sortState", "sortCondition"]) {
-        adjustRangesForInsert(table, name, "ref", insertion);
-      }
-      book.changed(path);
+      tableUpdates.push({ path, table, newRef });
     }
   }
-  for (const name of ["mergeCell", "autoFilter", "sortState", "sortCondition", "hyperlink"]) {
-    adjustRangesForInsert(root, name, "ref", insertion);
+
+  for (const name of ["mergeCell", "hyperlink"]) {
+    adjustRangesForInsert(root, name, "ref", insertion, { clampFullColumn: false });
+  }
+  for (const name of ["autoFilter", "sortState", "sortCondition"]) {
+    adjustRangesForInsert(root, name, "ref", insertion, { clampFullColumn: true });
   }
   for (const name of ["conditionalFormatting", "dataValidation", "ignoredError", "protectedRange"]) {
-    adjustRangesForInsert(root, name, "sqref", insertion);
+    adjustRangesForInsert(root, name, "sqref", insertion, { clampFullColumn: true });
+  }
+  for (const { path, table, newRef } of tableUpdates) {
+    table.setAttribute("ref", newRef);
+    for (const name of ["autoFilter", "sortState", "sortCondition"]) {
+      adjustRangesForInsert(table, name, "ref", insertion, { clampFullColumn: true });
+    }
+    book.changed(path);
   }
   const dimension = children(root, "dimension")[0];
   const dimRef = dimension?.getAttribute("ref");
   if (dimension && dimRef) {
-    dimension.setAttribute("ref", shiftedRangeForInsert(dimRef, insertion));
+    dimension.setAttribute("ref", shiftedRangeForInsert(dimRef, insertion, { clampFullColumn: true }));
   }
   let runningRow = 0;
-  for (const row of children(children(root, "sheetData")[0], "row")) {
+  for (const row of rows) {
     const number = Number(row.getAttribute("r") || runningRow + 1);
     runningRow = number;
     if (number < insertion.insertBeforeRow) continue;
-    if (number + insertion.count > 1048576) throw new Error("插入会把已有数据移出 Excel 工作表范围");
     const newRow = String(number + insertion.count);
     row.setAttribute("r", newRow);
     for (const cell of children(row, "c")) {
@@ -265,13 +375,13 @@ function adjustPrintRanges(definition: Element, target: string, change: Structur
         .join(":");
       const moved =
         "insertBeforeRow" in change
-          ? shiftedRangeForInsert(withColumn, change)
+          ? shiftedRangeForInsert(withColumn, change, { clampFullColumn: true })
           : remainingRange(withColumn, change);
       if (moved) output.push(prefix + moved.replaceAll("A", ""));
     } else {
       const moved =
         "insertBeforeRow" in change
-          ? shiftedRangeForInsert(coordinates, change)
+          ? shiftedRangeForInsert(coordinates, change, { clampFullColumn: true })
           : remainingRange(coordinates, change);
       if (moved) output.push(prefix + moved);
     }

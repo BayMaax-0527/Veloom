@@ -57,9 +57,21 @@ export function isLocalHtmlPreviewUrl(rawUrl: string): boolean {
 }
 
 let server: Server | null = null;
+let startingServer: Server | null = null;
 let boundPort = 0;
+let lifecycleGeneration = 0;
 let serverStartPromise: Promise<number> | null = null;
 const grants = new Map<string, PreviewGrant>();
+
+function safeCloseServer(target: Server | null): void {
+  if (!target) return;
+  try {
+    target.closeAllConnections?.();
+    target.close();
+  } catch {
+    // ignore
+  }
+}
 
 function pruneExpiredGrants(now = Date.now()): void {
   for (const [token, grant] of grants.entries()) {
@@ -78,115 +90,163 @@ async function ensureServer(): Promise<number> {
   if (server && boundPort > 0) return boundPort;
   if (serverStartPromise) return serverStartPromise;
 
-  serverStartPromise = (async () => {
-    const s = createServer(async (req, res) => {
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        res.writeHead(405).end();
-        return;
-      }
-      const hostHeader = (req.headers.host ?? "").trim().toLowerCase();
-      if (hostHeader !== `127.0.0.1:${boundPort}`) {
-        res.writeHead(403).end("Forbidden");
-        return;
-      }
-      try {
-        pruneExpiredGrants();
-        const parsed = new URL(req.url || "/", `http://127.0.0.1:${boundPort}`);
-        const segments = parsed.pathname.split("/").filter(Boolean);
-        const token = segments[0] ?? "";
-        const grant = grants.get(token);
-        if (!grant) {
-          res.writeHead(404).end("Not Found");
-          return;
-        }
-        grant.expiresAt = Date.now() + GRANT_TTL_MS;
+  const myGeneration = lifecycleGeneration;
+  let localPort = 0;
+  let localServer: Server | null = null;
 
-        let requested: string;
-        if (segments.length <= 1) {
-          requested = grant.entryFile;
-        } else {
-          const decodedParts: string[] = [];
-          for (const rawSeg of segments.slice(1)) {
-            let dec: string;
-            try {
-              dec = decodeURIComponent(rawSeg);
-            } catch {
-              res.writeHead(404).end("Not Found");
-              return;
-            }
-            if (!isSafeRelativeSegment(dec)) {
-              res.writeHead(404).end("Not Found");
-              return;
-            }
-            decodedParts.push(dec);
-          }
-          requested = resolve(grant.baseDir, ...decodedParts);
-          if (!isContainedPath(requested, grant.baseDir)) {
-            res.writeHead(404).end("Not Found");
-            return;
-          }
-        }
-
-        const realTarget = await realpath(requested);
-        if (!isContainedPath(realTarget, grant.baseDir) || !isContainedPath(realTarget, grant.projectRoot)) {
-          res.writeHead(404).end("Not Found");
+  const startPromise = (async () => {
+    const s = createServer((req, res) => {
+      void (async () => {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.writeHead(405).end();
           return;
         }
-        const sensitive = isBlockedSensitiveHostPath({ realTargetPath: realTarget });
-        if (sensitive.blocked) {
-          res.writeHead(404).end("Not Found");
-          return;
-        }
-        const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()];
-        if (!mime) {
+        const hostHeader = (req.headers.host ?? "").trim().toLowerCase();
+        if (localPort <= 0 || hostHeader !== `127.0.0.1:${localPort}`) {
           res.writeHead(403).end("Forbidden");
           return;
         }
-        const st = await stat(realTarget);
-        if (!st.isFile() || st.size > MAX_SERVED_BYTES) {
-          res.writeHead(404).end("Not Found");
-          return;
+        try {
+          pruneExpiredGrants();
+          const parsed = new URL(req.url || "/", `http://127.0.0.1:${localPort}`);
+          const segments = parsed.pathname.split("/").filter(Boolean);
+          const token = segments[0] ?? "";
+          const grant = grants.get(token);
+          if (!grant) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+          grant.expiresAt = Date.now() + GRANT_TTL_MS;
+
+          let requested: string;
+          if (segments.length <= 1) {
+            requested = grant.entryFile;
+          } else {
+            const decodedParts: string[] = [];
+            for (const rawSeg of segments.slice(1)) {
+              let dec: string;
+              try {
+                dec = decodeURIComponent(rawSeg);
+              } catch {
+                res.writeHead(404).end("Not Found");
+                return;
+              }
+              if (!isSafeRelativeSegment(dec)) {
+                res.writeHead(404).end("Not Found");
+                return;
+              }
+              decodedParts.push(dec);
+            }
+            requested = resolve(grant.baseDir, ...decodedParts);
+            if (!isContainedPath(requested, grant.baseDir)) {
+              res.writeHead(404).end("Not Found");
+              return;
+            }
+          }
+
+          const realTarget = await realpath(requested);
+          if (
+            !isContainedPath(realTarget, grant.baseDir) ||
+            !isContainedPath(realTarget, grant.projectRoot)
+          ) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+          const sensitive = isBlockedSensitiveHostPath({ realTargetPath: realTarget });
+          if (sensitive.blocked) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+          const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()];
+          if (!mime) {
+            res.writeHead(403).end("Forbidden");
+            return;
+          }
+          const st = await stat(realTarget);
+          if (!st.isFile() || st.size > MAX_SERVED_BYTES) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+          const buf = req.method === "HEAD" ? null : await readFile(realTarget);
+          if (buf && buf.byteLength > MAX_SERVED_BYTES) {
+            res.writeHead(404).end("Not Found");
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": mime,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": LOCAL_HTML_PREVIEW_CSP,
+            "Referrer-Policy": "no-referrer",
+            "X-Frame-Options": "DENY",
+            "Cross-Origin-Resource-Policy": "same-origin",
+          });
+          if (req.method === "HEAD") {
+            res.end();
+            return;
+          }
+          res.end(buf);
+        } catch {
+          if (!res.headersSent) {
+            res.writeHead(404).end("Not Found");
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
         }
-        const buf = req.method === "HEAD" ? null : await readFile(realTarget);
-        res.writeHead(200, {
-          "Content-Type": mime,
-          "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
-          "Content-Security-Policy": LOCAL_HTML_PREVIEW_CSP,
-          "Referrer-Policy": "no-referrer",
-          "X-Frame-Options": "DENY",
-          "Cross-Origin-Resource-Policy": "same-origin",
-        });
-        if (req.method === "HEAD") {
-          res.end();
-          return;
-        }
-        res.end(buf);
-      } catch {
-        res.writeHead(404).end("Not Found");
-      }
+      })();
     });
+    localServer = s;
+    startingServer = s;
 
     await new Promise<void>((resolvePromise, rejectPromise) => {
-      s.once("error", rejectPromise);
+      const onStartupError = (err: Error) => {
+        if (startingServer === s) startingServer = null;
+        safeCloseServer(s);
+        rejectPromise(err);
+      };
+      s.once("error", onStartupError);
       s.listen(0, "127.0.0.1", () => {
+        s.off("error", onStartupError);
+        if (myGeneration !== lifecycleGeneration) {
+          if (startingServer === s) startingServer = null;
+          safeCloseServer(s);
+          rejectPromise(new Error("Local HTML preview server closed during startup"));
+          return;
+        }
         const addr = s.address();
         if (addr && typeof addr === "object") {
+          localPort = addr.port;
           boundPort = addr.port;
           server = s;
+          if (startingServer === s) startingServer = null;
+          s.on("error", () => {
+            if (server === s) {
+              server = null;
+              boundPort = 0;
+            }
+            safeCloseServer(s);
+          });
           resolvePromise();
         } else {
+          if (startingServer === s) startingServer = null;
+          safeCloseServer(s);
           rejectPromise(new Error("Failed to bind local HTML preview server"));
         }
       });
     });
-    return boundPort;
+    return localPort;
   })();
 
+  serverStartPromise = startPromise;
   try {
-    return await serverStartPromise;
+    return await startPromise;
   } finally {
-    serverStartPromise = null;
+    if (serverStartPromise === startPromise) {
+      serverStartPromise = null;
+    }
+    if (localServer && startingServer === localServer) {
+      startingServer = null;
+    }
   }
 }
 
@@ -245,16 +305,16 @@ export function revokeProjectHtmlPreviewGrants(projectRoot: string): void {
 }
 
 export function closeLocalHtmlPreviewServer(): void {
+  lifecycleGeneration += 1;
   grants.clear();
   boundPort = 0;
   serverStartPromise = null;
-  if (server) {
-    try {
-      server.closeAllConnections?.();
-      server.close();
-    } catch {
-      // ignore
-    }
-    server = null;
+  const active = server;
+  const pending = startingServer;
+  server = null;
+  startingServer = null;
+  safeCloseServer(active);
+  if (pending && pending !== active) {
+    safeCloseServer(pending);
   }
 }

@@ -72,6 +72,8 @@ const docxEditOpSchema = z.discriminatedUnion("op", [
     op: z.literal("insert_paragraph_after"),
     afterMatchText: z.string().max(100_000).optional(),
     occurrence: z.number().int().min(0).max(50_000).optional(),
+    afterTableIndex: z.number().int().min(0).max(10_000).optional(),
+    atStart: z.boolean().optional(),
     text: z.string().max(100_000),
     headingLevel: headingLevelSchema.optional(),
   }),

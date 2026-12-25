@@ -35,6 +35,28 @@ export type Outcome = { status: DeliveryOutcome; result?: string };
 const loopback = (host: string) => host === "127.0.0.1" || host === "::1";
 const VERIFY_SENT_KEEP_BYTES = 1024 * 1024;
 const OVERSIZED_MARKER = "\n\n[邮件过大，剩余附件内容已跳过]";
+export const SMTP_CONNECT_TIMEOUT_MS = 12_000;
+export const SMTP_STEP_TIMEOUT_MS = 15_000;
+
+export interface SmtpTimeoutOptions {
+  connectTimeoutMs?: number;
+  stepTimeoutMs?: number;
+}
+
+/**
+ * Collects the union of SMTP AUTH mechanisms across all `250-AUTH` / `250 AUTH` lines,
+ * supporting both RFC 4954 space syntax (`250-AUTH PLAIN LOGIN`) and legacy/enterprise
+ * `=` syntax (`250-AUTH=PLAIN LOGIN`, common on Exchange/Coremail/QQ/163).
+ */
+export function parseSmtpAuthMechanisms(capabilities: string): string[] {
+  const mechanisms = new Set<string>();
+  for (const match of capabilities.matchAll(/^250[ -]AUTH(?:\s*=\s*|\s+)([^\r\n]+)/gim)) {
+    for (const token of match[1].toUpperCase().split(/[\s=]+/)) {
+      if (token) mechanisms.add(token);
+    }
+  }
+  return [...mechanisms];
+}
 
 function mailSecret(a: Account): { mode: "xoauth2" | "password"; secret: string } {
   if (a.authType === "xoauth2" && a.oauthAccessToken?.trim()) {
@@ -489,15 +511,27 @@ export async function appendSentCopyBestEffort(
 
 // Require a complete CRLF-terminated reply for exactly one command. A disconnected
 // server's partial "250" is not acceptance. Never relay remote text or SMTP credentials.
-function conversation(socket: net.Socket, signal: AbortSignal) {
+function conversation(socket: net.Socket, signal: AbortSignal, defaultStepTimeoutMs = SMTP_STEP_TIMEOUT_MS) {
   let closing = false;
   let awaiting: { done: (lines: string[]) => void; fail: (e: Error) => void } | undefined;
+  let stepTimer: ReturnType<typeof setTimeout> | undefined;
   let data = "";
-  const error = () => {
+  const clearStepTimer = () => {
+    if (stepTimer !== undefined) {
+      clearTimeout(stepTimer);
+      stepTimer = undefined;
+    }
+  };
+  const failWith = (err: Error) => {
     closing = true;
-    awaiting?.fail(new Error("发信服务连接中断"));
+    clearStepTimer();
+    const current = awaiting;
+    awaiting = undefined;
+    current?.fail(err);
     socket.destroy();
   };
+  const error = () => failWith(new Error("发信服务连接中断"));
+  const onTimeout = () => failWith(new Error("发信服务响应超时"));
   const receive = (chunk: Buffer) => {
     if (!awaiting) return error();
     data += chunk.toString("utf8");
@@ -507,43 +541,45 @@ function conversation(socket: net.Socket, signal: AbortSignal) {
     if (lines.some((s) => !/^\d{3}[ -]/.test(s) || s.slice(0, 3) !== lines[0].slice(0, 3))) return error();
     if (lines.at(-1)?.[3] === "-") return;
     if (lines.slice(0, -1).some((s) => s[3] !== "-")) return error();
+    clearStepTimer();
     const current = awaiting;
     awaiting = undefined;
     data = "";
     current.done(lines);
   };
+  const awaitReply = (send: string | null, timeoutMs: number): Promise<string[]> => {
+    signal.throwIfAborted();
+    check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
+    const boundedMs = Math.max(50, Math.floor(timeoutMs));
+    socket.setTimeout(boundedMs);
+    return new Promise<string[]>((done, fail) => {
+      awaiting = { done, fail };
+      stepTimer = setTimeout(onTimeout, boundedMs);
+      if (send !== null) socket.write(send);
+    });
+  };
   signal.addEventListener("abort", error, { once: true });
-  socket.on("close", error).on("error", error).on("data", receive);
+  socket.setTimeout(Math.max(50, Math.floor(defaultStepTimeoutMs)));
+  socket.on("close", error).on("error", error).on("timeout", onTimeout).on("data", receive);
   return {
     detach() {
-      socket.off("close", error).off("error", error).off("data", receive);
+      clearStepTimer();
+      socket.setTimeout(0);
+      socket.off("close", error).off("error", error).off("timeout", onTimeout).off("data", receive);
       signal.removeEventListener("abort", error);
     },
-    async expect(command: string | null, code: number) {
-      signal.throwIfAborted();
-      check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
-      const lines = await new Promise<string[]>((done, fail) => {
-        awaiting = { done, fail };
-        if (command !== null) socket.write(command + "\r\n");
-      });
+    async expect(command: string | null, code: number, timeoutMs = defaultStepTimeoutMs) {
+      const lines = await awaitReply(command !== null ? command + "\r\n" : null, timeoutMs);
       if (Number(lines[0].slice(0, 3)) !== code) {
         if (/^[45]/.test(lines[0])) throw new Refused();
         throw new Error("未收到完整的发信回执");
       }
       return lines.join("\n");
     },
-    async authXoauth2(token: string) {
-      signal.throwIfAborted();
-      check(!closing && !awaiting && !socket.destroyed, "发信连接不可用");
-      let lines = await new Promise<string[]>((done, fail) => {
-        awaiting = { done, fail };
-        socket.write("AUTH XOAUTH2 " + token + "\r\n");
-      });
+    async authXoauth2(token: string, timeoutMs = defaultStepTimeoutMs) {
+      let lines = await awaitReply("AUTH XOAUTH2 " + token + "\r\n", timeoutMs);
       if (Number(lines[0].slice(0, 3)) === 334) {
-        lines = await new Promise<string[]>((done, fail) => {
-          awaiting = { done, fail };
-          socket.write("\r\n");
-        });
+        lines = await awaitReply("\r\n", timeoutMs);
       }
       if (Number(lines[0].slice(0, 3)) !== 235) {
         if (/^[45]/.test(lines[0])) throw new Refused();
@@ -564,7 +600,8 @@ export async function submitReply(
   ticket: string,
   permit: SubmitGate,
   signal: AbortSignal,
-  files: MailAttachment[] = []
+  files: MailAttachment[] = [],
+  timeouts?: SmtpTimeoutOptions
 ): Promise<Outcome> {
   check(mailRoute(a, b) && m.mail && b.account === m.from && mailbox(m.target), "原邮箱或收件人不可用");
   const ccList = normalizeAndValidateCc(m.mail.cc ?? m.cc ?? [], {
@@ -592,6 +629,8 @@ export async function submitReply(
     "实际邮件内容与审阅稿不一致"
   );
   signal.throwIfAborted();
+  const connectTimeoutMs = Math.max(50, Math.floor(timeouts?.connectTimeoutMs ?? SMTP_CONNECT_TIMEOUT_MS));
+  const stepTimeoutMs = Math.max(50, Math.floor(timeouts?.stepTimeoutMs ?? SMTP_STEP_TIMEOUT_MS));
   const tlsEndpoint = {
     host: a.smtpHost,
     servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost,
@@ -600,10 +639,10 @@ export async function submitReply(
   let socket: net.Socket = a.smtpTls
     ? tls.connect({ ...tlsEndpoint, port: a.smtpPort })
     : net.connect({ host: a.smtpHost, port: a.smtpPort });
-  let smtp = conversation(socket, signal);
+  let smtp = conversation(socket, signal, stepTimeoutMs);
   let sent = false;
   try {
-    await smtp.expect(null, 220);
+    await smtp.expect(null, 220, connectTimeoutMs);
     let capabilities = await smtp.expect("EHLO veloom.local", 250);
     const upgrade = /^250[ -]STARTTLS\s*$/im.test(capabilities);
     // An explicit local relay may be plaintext-only. If it advertises STARTTLS,
@@ -613,15 +652,12 @@ export async function submitReply(
       await smtp.expect("STARTTLS", 220);
       smtp.detach();
       socket = tls.connect({ ...tlsEndpoint, socket });
-      smtp = conversation(socket, signal);
-      await once(socket, "secureConnect", { signal });
+      const tlsSignal = AbortSignal.any([signal, AbortSignal.timeout(connectTimeoutMs)]);
+      await once(socket, "secureConnect", { signal: tlsSignal });
+      smtp = conversation(socket, signal, stepTimeoutMs);
       capabilities = await smtp.expect("EHLO veloom.local", 250);
     }
-    const auth =
-      capabilities
-        .match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1]
-        .toUpperCase()
-        .split(/\s+/) ?? [];
+    const auth = parseSmtpAuthMechanisms(capabilities);
     const encode = (value: string) => Buffer.from(value).toString("base64");
     const cred = mailSecret(a);
     if (cred.mode === "xoauth2") {
@@ -674,7 +710,8 @@ export async function submitStandaloneMail(
   permit: SubmitGate,
   signal: AbortSignal,
   files: MailAttachment[] = [],
-  expectedOutput?: string
+  expectedOutput?: string,
+  timeouts?: SmtpTimeoutOptions
 ): Promise<Outcome> {
   const cred = mailSecret(a);
   check(
@@ -734,6 +771,8 @@ export async function submitStandaloneMail(
     check(readOutput(payload, id, true) === expectedOutput, "附件或邮件正文与审阅内容不一致");
   }
   signal.throwIfAborted();
+  const connectTimeoutMs = Math.max(50, Math.floor(timeouts?.connectTimeoutMs ?? SMTP_CONNECT_TIMEOUT_MS));
+  const stepTimeoutMs = Math.max(50, Math.floor(timeouts?.stepTimeoutMs ?? SMTP_STEP_TIMEOUT_MS));
   const tlsEndpoint = {
     host: a.smtpHost,
     servername: net.isIP(a.smtpHost) ? undefined : a.smtpHost,
@@ -742,10 +781,10 @@ export async function submitStandaloneMail(
   let socket: net.Socket = a.smtpTls
     ? tls.connect({ ...tlsEndpoint, port: a.smtpPort })
     : net.connect({ host: a.smtpHost, port: a.smtpPort });
-  let smtp = conversation(socket, signal);
+  let smtp = conversation(socket, signal, stepTimeoutMs);
   let sent = false;
   try {
-    await smtp.expect(null, 220);
+    await smtp.expect(null, 220, connectTimeoutMs);
     let capabilities = await smtp.expect("EHLO veloom.local", 250);
     const upgrade = /^250[ -]STARTTLS\s*$/im.test(capabilities);
     if (!a.smtpTls && (upgrade || !loopback(a.smtpHost))) {
@@ -753,15 +792,12 @@ export async function submitStandaloneMail(
       await smtp.expect("STARTTLS", 220);
       smtp.detach();
       socket = tls.connect({ ...tlsEndpoint, socket });
-      smtp = conversation(socket, signal);
-      await once(socket, "secureConnect", { signal });
+      const tlsSignal = AbortSignal.any([signal, AbortSignal.timeout(connectTimeoutMs)]);
+      await once(socket, "secureConnect", { signal: tlsSignal });
+      smtp = conversation(socket, signal, stepTimeoutMs);
       capabilities = await smtp.expect("EHLO veloom.local", 250);
     }
-    const auth =
-      capabilities
-        .match(/^250[ -]AUTH\s+([^\r\n]+)/im)?.[1]
-        .toUpperCase()
-        .split(/\s+/) ?? [];
+    const auth = parseSmtpAuthMechanisms(capabilities);
     const encode = (value: string) => Buffer.from(value).toString("base64");
     if (cred.mode === "xoauth2") {
       check(auth.includes("XOAUTH2"), "发信服务不支持 XOAUTH2 认证");

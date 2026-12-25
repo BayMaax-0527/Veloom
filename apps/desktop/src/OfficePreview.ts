@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import mammoth from "mammoth";
@@ -135,6 +137,51 @@ function collectDistinctCjkCodepoints(text: string, limit = 300): Set<number> {
   return out;
 }
 
+let cachedPdfJsAssets: { cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string } | undefined;
+
+function ensureTrailingSlash(dirPath: string): string {
+  return dirPath.endsWith("/") || dirPath.endsWith("\\") ? dirPath : `${dirPath}/`;
+}
+
+/**
+ * Resolves filesystem paths for PDF.js CMaps and standard fonts (matching `DocumentVisual.ts`).
+ * Returns plain filesystem paths (never `file://` URLs) because pdfjs-dist's `NodeBinaryDataFactory`
+ * passes `baseUrl + filename` directly to `fs.promises.readFile`.
+ */
+export function resolveOfficePdfJsAssetOptions(): {
+  cMapUrl?: string;
+  cMapPacked?: boolean;
+  standardFontDataUrl?: string;
+} {
+  if (cachedPdfJsAssets !== undefined) return cachedPdfJsAssets;
+  const candidates: string[] = [];
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resourcesPath) {
+    candidates.push(join(resourcesPath, "pdfjs"));
+    candidates.push(join(resourcesPath, "app.asar.unpacked", "node_modules", "pdfjs-dist"));
+  }
+  try {
+    const req = createRequire(import.meta.url);
+    candidates.push(dirname(req.resolve("pdfjs-dist/package.json")));
+  } catch {
+    // ignore
+  }
+  for (const baseDir of candidates) {
+    const cmapsDir = join(baseDir, "cmaps");
+    const fontsDir = join(baseDir, "standard_fonts");
+    if (existsSync(cmapsDir) && existsSync(fontsDir)) {
+      cachedPdfJsAssets = {
+        cMapUrl: ensureTrailingSlash(cmapsDir),
+        cMapPacked: true,
+        standardFontDataUrl: ensureTrailingSlash(fontsDir),
+      };
+      return cachedPdfJsAssets;
+    }
+  }
+  cachedPdfJsAssets = {};
+  return cachedPdfJsAssets;
+}
+
 export async function assessOfficePdfCjkFidelity(
   sourceText: string,
   pdfBase64: string,
@@ -145,7 +192,12 @@ export async function assessOfficePdfCjkFidelity(
   try {
     const pdfBuf = Buffer.from(pdfBase64, "base64");
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const task = pdfjs.getDocument({ data: new Uint8Array(pdfBuf), useSystemFonts: true, verbosity: 0 });
+    const task = pdfjs.getDocument({
+      data: new Uint8Array(pdfBuf),
+      ...resolveOfficePdfJsAssetOptions(),
+      useSystemFonts: true,
+      verbosity: 0,
+    });
     try {
       const doc = await task.promise;
       const chunks: string[] = [];
@@ -292,8 +344,8 @@ function stripHtmlTags(html: string): string {
 function extractBalancedElements(
   html: string,
   tagNames: ReadonlySet<string>
-): Array<{ tag: string; inner: string }> {
-  const results: Array<{ tag: string; inner: string }> = [];
+): Array<{ tag: string; openTag: string; inner: string }> {
+  const results: Array<{ tag: string; openTag: string; inner: string }> = [];
   const tagRe = /<(\/?)([a-z][a-z0-9]*)\b[^>]*>/gi;
   let pos = 0;
   while (pos < html.length) {
@@ -306,6 +358,7 @@ function extractBalancedElements(
       pos = tagRe.lastIndex;
       continue;
     }
+    const openTag = openMatch[0];
     const innerStart = tagRe.lastIndex;
     let depth = 1;
     let endIdx = -1;
@@ -329,7 +382,7 @@ function extractBalancedElements(
       pos = innerStart;
       continue;
     }
-    results.push({ tag, inner: html.slice(innerStart, innerEnd) });
+    results.push({ tag, openTag, inner: html.slice(innerStart, innerEnd) });
     pos = endIdx;
   }
   return results;
@@ -380,7 +433,15 @@ function collectListItemsRecursive(listHtml: string, ordered: boolean, depth = 0
   return items;
 }
 
-function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
+function parseSpanAttr(openTag: string, attrName: "rowspan" | "colspan", maxSpan: number): number {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"(\\d+)"|'(\\d+)'|(\\d+))`, "i");
+  const m = re.exec(openTag);
+  const raw = Number(m?.[1] ?? m?.[2] ?? m?.[3] ?? 1);
+  if (!Number.isFinite(raw) || raw < 1) return 1;
+  return Math.min(maxSpan, Math.floor(raw));
+}
+
+export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   const blocks: WordBlockPreview[] = [];
   let seq = 0;
 
@@ -419,11 +480,33 @@ function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
       });
     } else if (tag === "table") {
       const rows: string[][] = [];
+      const activeRowSpans: number[] = [];
       for (const tr of extractBalancedElements(inner, new Set(["tr"]))) {
         const rowCells: string[] = [];
+        let col = 0;
+        const fillSpannedColumns = () => {
+          while ((activeRowSpans[col] ?? 0) > 0) {
+            rowCells.push("");
+            activeRowSpans[col] -= 1;
+            col += 1;
+          }
+        };
         for (const cell of extractBalancedElements(tr.inner, new Set(["td", "th"]))) {
+          fillSpannedColumns();
+          const colSpan = parseSpanAttr(cell.openTag, "colspan", 64);
+          const rowSpan = parseSpanAttr(cell.openTag, "rowspan", 1000);
           rowCells.push(stripHtmlTags(cell.inner));
+          for (let offset = 1; offset < colSpan; offset += 1) {
+            rowCells.push("");
+          }
+          if (rowSpan > 1) {
+            for (let offset = 0; offset < colSpan; offset += 1) {
+              activeRowSpans[col + offset] = Math.max(activeRowSpans[col + offset] ?? 0, rowSpan - 1);
+            }
+          }
+          col += colSpan;
         }
+        fillSpannedColumns();
         if (rowCells.length > 0) rows.push(rowCells);
       }
       if (rows.length === 0) continue;
@@ -609,7 +692,12 @@ export async function* readPdfPages(filePath: string, maxPages = Infinity) {
   if (info.size <= 0 || info.size > MAX_PDF_BYTES) return;
   const buf = await readFile(filePath);
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 });
+  const task = pdfjs.getDocument({
+    data: new Uint8Array(buf),
+    ...resolveOfficePdfJsAssetOptions(),
+    useSystemFonts: true,
+    verbosity: 0,
+  });
   try {
     const doc = await task.promise;
     for (let number = 1; number <= Math.min(doc.numPages, maxPages); number++) {

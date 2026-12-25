@@ -36,6 +36,7 @@ const execFileAsync = promisify(execFile);
 
 export interface PortableRuntimeManifestRecord {
   version: number;
+  status?: "ready" | "installing";
   uvVersion: string;
   pythonVersion: string;
   sourceLabel: string;
@@ -165,12 +166,22 @@ export class PortableRuntimeInstaller {
 
   async isReady(): Promise<boolean> {
     const paths = this.getPaths();
-    const [uvOk, pyOk, manifestOk] = await Promise.all([
+    const [uvOk, pyOk, manifestRaw] = await Promise.all([
       fileExists(paths.uvBinaryPath),
       fileExists(paths.venvPythonPath),
-      fileExists(paths.manifestPath),
+      readFile(paths.manifestPath, "utf8").catch(() => null),
     ]);
-    return uvOk && pyOk && manifestOk;
+    if (!uvOk || !pyOk || !manifestRaw) return false;
+    try {
+      const manifest = JSON.parse(manifestRaw) as Partial<PortableRuntimeManifestRecord>;
+      if (manifest.version !== 1) return false;
+      if (manifest.status && manifest.status !== "ready") return false;
+      if (!Array.isArray(manifest.packages) || manifest.packages.length === 0) return false;
+      if (!PORTABLE_CORE_PACKAGES.every((pkg) => manifest.packages!.includes(pkg))) return false;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async inspectStatus(): Promise<PortableRuntimeStatus> {
@@ -471,6 +482,12 @@ export class PortableRuntimeInstaller {
           percent: 48,
           sourceLabel: usedSource,
         });
+        // Invalidate any previous manifest BEFORE clearing venv so an interrupted/failed
+        // reinstall can never leave an old manifest.json paired with an empty/corrupt venv.
+        this.cachedInstalledBytes = null;
+        await rename(paths.manifestPath, join(paths.tmpDir, "manifest.prev.json")).catch(async () => {
+          await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        });
         await this.runUv(
           paths.uvBinaryPath,
           ["venv", paths.venvDir, "--python", PORTABLE_PYTHON_VERSION, "--clear"],
@@ -509,6 +526,7 @@ export class PortableRuntimeInstaller {
         this.cachedInstalledBytes = totalBytes;
         const manifest: PortableRuntimeManifestRecord = {
           version: 1,
+          status: "ready",
           uvVersion: UV_VERSION,
           pythonVersion: PORTABLE_PYTHON_VERSION,
           sourceLabel: usedSource,
@@ -551,6 +569,9 @@ export class PortableRuntimeInstaller {
     source: PortableRuntimeSource = "auto",
     signal?: AbortSignal
   ): Promise<{ ok: boolean; installed: string[]; error?: string }> {
+    if (this.activePromise) {
+      return { ok: false, installed: [], error: "便携分析运行时正在安装或修复中，请稍后再试。" };
+    }
     if (!(await this.isReady())) {
       return { ok: false, installed: [], error: "便携分析运行时尚未安装，请先在设置中一键启用。" };
     }

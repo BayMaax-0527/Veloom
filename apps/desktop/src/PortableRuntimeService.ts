@@ -60,6 +60,8 @@ export interface RunPortablePythonResult {
 export class PortableRuntimeService {
   private readonly host: PortableRuntimeServiceHost;
   readonly installer: PortableRuntimeInstaller;
+  private readonly activeForegroundRuns = new Set<{ abort: () => void }>();
+  private disposed = false;
 
   constructor(host: PortableRuntimeServiceHost) {
     this.host = host;
@@ -67,6 +69,13 @@ export class PortableRuntimeService {
       fetchImpl: host.fetchImpl,
       resolveProxyEnv: host.resolveProxyEnv,
     });
+  }
+
+  private terminateForegroundRuns(): void {
+    for (const run of Array.from(this.activeForegroundRuns)) {
+      this.activeForegroundRuns.delete(run);
+      run.abort();
+    }
   }
 
   async getStatus(): Promise<PortableRuntimeStatus> {
@@ -90,6 +99,7 @@ export class PortableRuntimeService {
   }
 
   async uninstall() {
+    this.terminateForegroundRuns();
     const res = await this.installer.uninstall();
     const status = await this.getStatus();
     return { ...res, status };
@@ -114,6 +124,9 @@ export class PortableRuntimeService {
   }
 
   async runPython(input: RunPortablePythonInput): Promise<RunPortablePythonResult> {
+    if (this.disposed) {
+      return { ok: false, ready: true, error: "Portable runtime service has been disposed." };
+    }
     if (input.signal?.aborted) {
       return { ok: false, ready: true, error: "Python execution aborted by user." };
     }
@@ -155,8 +168,10 @@ export class PortableRuntimeService {
         return { ok: false, ready: true, error: `Access blocked for protected file (${blocked.reason}).` };
       }
     } else if (input.code?.trim()) {
-      await mkdir(paths.tmpDir, { recursive: true });
-      tempScriptPath = join(paths.tmpDir, `run-${randomUUID()}.py`);
+      // Isolate inline script files from installer's `.tmp` directory so concurrent install/cancel cleanup never races.
+      const scriptsTmpDir = join(paths.rootDir, "scripts-tmp");
+      await mkdir(scriptsTmpDir, { recursive: true });
+      tempScriptPath = join(scriptsTmpDir, `run-${randomUUID()}.py`);
       await writeFile(tempScriptPath, input.code, "utf8");
       scriptFile = tempScriptPath;
     } else {
@@ -171,9 +186,15 @@ export class PortableRuntimeService {
       }
     };
 
-    if (input.signal?.aborted) {
+    if (this.disposed || input.signal?.aborted) {
       cleanupTemp();
-      return { ok: false, ready: true, error: "Python execution aborted by user." };
+      return {
+        ok: false,
+        ready: true,
+        error: this.disposed
+          ? "Portable runtime service has been disposed."
+          : "Python execution aborted by user.",
+      };
     }
 
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
@@ -217,6 +238,7 @@ export class PortableRuntimeService {
         }
         if (settled) return;
         killProcessTree(child);
+        cleanupTemp();
         finish({
           ok: false,
           ready: true,
@@ -227,9 +249,19 @@ export class PortableRuntimeService {
       }, timeoutMs);
       hardTimeoutTimer.unref();
 
+      const foregroundHandle = {
+        abort: () => {
+          killProcessTree(child);
+          cleanupTemp();
+          finish({ ok: false, ready: true, error: "Portable runtime service disposed." });
+        },
+      };
+      this.activeForegroundRuns.add(foregroundHandle);
+
       const finish = (result: RunPortablePythonResult) => {
         if (settled) return;
         settled = true;
+        this.activeForegroundRuns.delete(foregroundHandle);
         if (!handedToJob) clearTimeout(hardTimeoutTimer);
         if (handoffTimer) clearTimeout(handoffTimer);
         input.signal?.removeEventListener("abort", onAbort);
@@ -238,6 +270,7 @@ export class PortableRuntimeService {
 
       const onAbort = () => {
         killProcessTree(child);
+        cleanupTemp();
         finish({ ok: false, ready: true, error: "Python execution aborted by user." });
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -247,6 +280,7 @@ export class PortableRuntimeService {
           ? setTimeout(() => {
               if (settled || child.exitCode !== null || child.killed) return;
               handedToJob = true;
+              this.activeForegroundRuns.delete(foregroundHandle);
               child.stdout?.off("data", onStdout);
               child.stderr?.off("data", onStderr);
               const initOut = trimAppend(stdout, stdoutDecoder.end());
@@ -298,6 +332,8 @@ export class PortableRuntimeService {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.installer.cancel();
+    this.terminateForegroundRuns();
   }
 }

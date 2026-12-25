@@ -47,12 +47,59 @@ export interface XlsxInPlaceEditResult {
   summary: string;
 }
 
-function sanitizeSheetName(raw: string): string {
-  const cleaned = raw
-    .replace(/[\\/?*[\]:]/g, " ")
-    .trim()
-    .slice(0, 31);
-  return cleaned || "Sheet1";
+export type ExcelSheetNameValidationErrorCode =
+  "empty" | "too_long" | "invalid_chars" | "leading_or_trailing_quote" | "reserved_history" | "duplicate";
+
+export type ExcelSheetNameValidationResult =
+  { ok: true; name: string } | { ok: false; code: ExcelSheetNameValidationErrorCode; error: string };
+
+const EXCEL_INVALID_SHEET_NAME_CHARS_RE = /[\\/?*[\]:\u0000-\u001f\u007f]/;
+
+/**
+ * Validates an Excel worksheet name against OOXML / Microsoft Excel rules without
+ * silently mutating invalid characters (preventing op-batch name mismatch crashes).
+ */
+export function validateExcelSheetName(
+  raw: string,
+  existingNames: readonly string[] = [],
+  currentName?: string
+): ExcelSheetNameValidationResult {
+  const name = String(raw ?? "").trim();
+  if (!name) {
+    return { ok: false, code: "empty", error: "工作表名称不能为空" };
+  }
+  if (name.length > 31) {
+    return { ok: false, code: "too_long", error: `工作表名称不能超过 31 个字符：${name}` };
+  }
+  if (EXCEL_INVALID_SHEET_NAME_CHARS_RE.test(name)) {
+    return {
+      ok: false,
+      code: "invalid_chars",
+      error: `工作表名称「${name}」包含 Excel 禁止字符（\\ / ? * [ ] : 或控制字符）`,
+    };
+  }
+  if (/^'|'$/.test(name)) {
+    return {
+      ok: false,
+      code: "leading_or_trailing_quote",
+      error: `工作表名称「${name}」不能以单引号开头或结尾`,
+    };
+  }
+  if (name.toLowerCase() === "history") {
+    return { ok: false, code: "reserved_history", error: `工作表名称不能使用保留名：${name}` };
+  }
+  const lowered = name.toLowerCase();
+  const currentLowered = currentName?.toLowerCase();
+  if (
+    existingNames.some((existing) => {
+      const candidate = existing.toLowerCase();
+      if (currentLowered !== undefined && existing === currentName) return false;
+      return candidate === lowered;
+    })
+  ) {
+    return { ok: false, code: "duplicate", error: `工作表「${name}」已存在` };
+  }
+  return { ok: true, name };
 }
 
 /**
@@ -121,15 +168,16 @@ export async function editXlsxBuffer(
   const summaryParts: string[] = [];
   const skippedOps: number[] = [];
 
-  const validateName = (name: string, current?: Element) => {
-    if (
-      elements(catalog, "sheet").some(
-        (s) => s !== current && s.getAttribute("name")?.toLowerCase() === name.toLowerCase()
-      )
-    ) {
-      throw new Error(`工作表「${name}」已存在`);
+  const validateName = (rawName: string, current?: Element): string => {
+    const existingNames = elements(catalog, "sheet")
+      .filter((s) => s !== current)
+      .map((s) => s.getAttribute("name") ?? "")
+      .filter(Boolean);
+    const checked = validateExcelSheetName(rawName, existingNames);
+    if (!checked.ok) {
+      throw new Error(checked.error);
     }
-    if (/^'|'$/.test(name) || name.toLowerCase() === "history") throw new Error(`无效的工作表名：${name}`);
+    return checked.name;
   };
 
   for (const [index, op] of ops.entries()) {
@@ -139,8 +187,7 @@ export async function editXlsxBuffer(
     }
     if (op.op === "add_sheet") {
       const rawSheetName = op.sheet ?? op.name ?? "";
-      const name = sanitizeSheetName(String(rawSheetName));
-      validateName(name);
+      const name = validateName(String(rawSheetName));
       const sheet = await workbook.addSheet(name);
       const cells = await cellsOf(sheet);
       if (op.headers?.length) {
@@ -214,8 +261,7 @@ export async function editXlsxBuffer(
       summaryParts.push(`${sheet.name} 在第 ${beforeRow} 行前插入 ${count} 行`);
     } else if (op.op === "rename_sheet") {
       const rawNewName = op.newName ?? op.to ?? "";
-      const name = sanitizeSheetName(String(rawNewName));
-      validateName(name, sheet.entry);
+      const name = validateName(String(rawNewName), sheet.entry);
       if (name === sheet.name) {
         skippedOps.push(index + 1);
         continue;
@@ -559,7 +605,7 @@ export async function editDocxBuffer(
         replacements += 1;
         appliedOps += 1;
       } else {
-        warnings.push(`未找到待更新段落：「${String(op.matchText ?? "").slice(0, 48)}」`);
+        warnings.push(res.warning ?? `未找到待更新段落：「${String(op.matchText ?? "").slice(0, 48)}」`);
       }
       continue;
     }
@@ -570,13 +616,15 @@ export async function editDocxBuffer(
       const res = insertDocxParagraphAfter(docXml, text, {
         afterMatchText: op.afterMatchText,
         occurrence: op.occurrence,
+        afterTableIndex: op.afterTableIndex,
+        atStart: op.atStart,
         headingLevel: op.headingLevel,
       });
       if (res.inserted) {
         xmlCache.set("word/document.xml", res.xml);
         appendedParagraphs += 1;
         appliedOps += 1;
-        if (!res.matchedAnchor && op.afterMatchText) {
+        if (!res.matchedAnchor && (op.afterMatchText || op.afterTableIndex !== undefined)) {
           warnings.push(`未精确匹配插入锚点，已追加到文档末尾`);
         }
       }
@@ -610,7 +658,8 @@ export async function editDocxBuffer(
         appliedOps += 1;
       } else {
         warnings.push(
-          `未定位到目标单元格：表格 #${op.tableIndex + 1} (${op.rowIndex + 1}, ${op.colIndex + 1})`
+          res.warning ??
+            `未定位到目标单元格：表格 #${op.tableIndex + 1} (${op.rowIndex + 1}, ${op.colIndex + 1})`
         );
       }
       continue;
