@@ -1,6 +1,6 @@
 import { isChatCandidate } from "@veloom/shared/ApiChatModels.js";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -63,9 +63,29 @@ function protocolLabel(protocol: ApiProtocol, t: (key: I18nKey) => string): stri
   return t("sp.api.protocolOpenAiCompat");
 }
 
+export function allocateUniqueApiProfileId(baseId: string, existingIds: Iterable<string>): string {
+  const used = new Set<string>();
+  for (const raw of existingIds) {
+    const normalized = raw.trim().toLowerCase().replace(/^api:/, "");
+    if (normalized) used.add(normalized);
+  }
+  const base =
+    baseId
+      .trim()
+      .toLowerCase()
+      .replace(/^api:/, "")
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || `custom-${Date.now().toString(36).slice(-4)}`;
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
+}
+
 export interface SettingsApiProfileFormProps {
   initialProfile: ApiProviderProfile | null;
   initialPreset?: ApiVendorPreset | null;
+  existingProfileIds?: readonly string[];
   keychainEncrypted: boolean;
   suggestSetAsDefault?: boolean;
   onCancel: () => void;
@@ -81,6 +101,7 @@ export interface SettingsApiProfileFormProps {
 export function SettingsApiProfileForm({
   initialProfile,
   initialPreset = null,
+  existingProfileIds,
   keychainEncrypted,
   suggestSetAsDefault = false,
   onCancel,
@@ -99,6 +120,20 @@ export function SettingsApiProfileForm({
   const [activePreset, setActivePreset] = useState<ApiVendorPreset | null>(matchedPreset);
 
   const [editingApiId] = useState<string | null>(initialProfile?.id ?? null);
+  const [loadedExistingIds, setLoadedExistingIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (editingApiId || typeof window.veloom?.providers?.listApiProfiles !== "function") return;
+    let active = true;
+    void window.veloom.providers
+      .listApiProfiles()
+      .then((list) => {
+        if (active && Array.isArray(list)) setLoadedExistingIds(list.map((p) => p.id));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [editingApiId]);
   const [apiName, setApiName] = useState(initialProfile?.name ?? initialPreset?.name ?? "");
   const [apiProtocol, setApiProtocol] = useState<ApiProtocol>(
     initialProfile?.protocol ?? initialPreset?.protocol ?? "openai-compatible"
@@ -254,20 +289,15 @@ export function SettingsApiProfileForm({
     setManualModelInput("");
   }
 
-  function buildDraftApiProfile(): ApiProviderProfile {
+  function buildDraftApiProfile(overrideExistingIds?: readonly string[]): ApiProviderProfile {
     const cleanUrl = sanitizeDraftBaseUrl(apiBaseUrl, apiProtocol).url;
     const orderedModels = uniqueNonEmpty([...(defaultModel ? [defaultModel] : []), ...selectedModels]);
     const effectiveDefault =
       defaultModel && orderedModels.includes(defaultModel) ? defaultModel : (orderedModels[0] ?? "");
     const thoughtLevels = uniqueNonEmpty(apiThoughtText.split(/[\n,]+/));
     const displayName = apiName.trim() || activePreset?.label || t("sp.api.customApiFallback");
-    const slug =
-      editingApiId ||
-      displayName
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "") ||
-      `custom-${Date.now().toString(36).slice(-4)}`;
+    const knownExistingIds = overrideExistingIds ?? [...(existingProfileIds ?? []), ...loadedExistingIds];
+    const slug = editingApiId || allocateUniqueApiProfileId(displayName, knownExistingIds);
     return {
       id: slug,
       name: displayName,
@@ -359,18 +389,18 @@ export function SettingsApiProfileForm({
   async function handleSaveApiProfile(e: React.FormEvent) {
     e.preventDefault();
     if (saving || credentialIssue) return;
-    const draft = buildDraftApiProfile();
-    if (!draft.baseUrl) {
+    const initialDraft = buildDraftApiProfile();
+    if (!initialDraft.baseUrl) {
       setAdvancedOpen(true);
       onNotice(t("sp.api.fillBaseUrl"));
       return;
     }
-    if (draft.models.length === 0 || !defaultModel) {
-      onNotice(draft.models.length > 0 ? t("sp.api.notChat") : t("sp.api.requireOneModel"));
+    if (initialDraft.models.length === 0 || !defaultModel) {
+      onNotice(initialDraft.models.length > 0 ? t("sp.api.notChat") : t("sp.api.requireOneModel"));
       return;
     }
     try {
-      assertAllowedApiProfile(draft);
+      assertAllowedApiProfile(initialDraft);
     } catch (error) {
       setAdvancedOpen(true);
       onNotice(error instanceof Error ? error.message : String(error));
@@ -378,8 +408,17 @@ export function SettingsApiProfileForm({
     }
     setSaving(true);
     try {
+      let draft = initialDraft;
+      if (!editingApiId && typeof window.veloom?.providers?.listApiProfiles === "function") {
+        const latest = await window.veloom.providers.listApiProfiles().catch(() => null);
+        if (Array.isArray(latest)) {
+          const mergedIds = [...(existingProfileIds ?? []), ...latest.map((p) => p.id)];
+          draft = buildDraftApiProfile(mergedIds);
+        }
+      }
       const updated = await window.veloom.providers.upsertApiProfile(draft);
-      await onSaved(updated, draft.name, draft, setAsDefaultChat);
+      const persisted = updated.find((p) => p.id === draft.id) ?? draft;
+      await onSaved(updated, persisted.name, persisted, setAsDefaultChat);
     } catch (error) {
       onNotice(error instanceof Error ? error.message : String(error));
     } finally {

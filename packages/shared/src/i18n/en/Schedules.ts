@@ -245,4 +245,8 @@ export const EN_SCHEDULES = {
     "Click “Authorize” above first to allow the local engine to run in the background",
   "sk.createTask": "Create Task",
   "sk.removeItem": "Remove {item}",
+  "sk.discardInvalidTitle": "Discard unsaved invalid changes?",
+  "sk.discardInvalidDesc":
+    "Current edits cannot be auto-saved ({reason}). Closing now will discard your changes.",
+  "sk.discardChanges": "Discard changes",
 } as const;

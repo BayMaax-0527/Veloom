@@ -52,9 +52,19 @@ export function LoomiDialog() {
   const chatKeyRef = useRef(drafts.chatKey);
   chatKeyRef.current = drafts.chatKey;
   const visible = useRef(true);
+  const mountedRef = useRef(true);
   const pinnedRef = useRef(false);
   const speechActiveRef = useRef(false);
   const pickingFilesRef = useRef(false);
+  const openingExternalUrlRef = useRef(false);
+  const pendingRef = useRef<"chat" | "create" | undefined>(pending);
+  pendingRef.current = pending;
+  const executionRef = useRef<LiteExecution | undefined>(execution);
+  executionRef.current = execution;
+  const pendingPermissionsRef = useRef<PermissionRequestPayload[]>(pendingPermissions);
+  pendingPermissionsRef.current = pendingPermissions;
+  const pendingElicitationsRef = useRef<ElicitationRequestPayload[]>(pendingElicitations);
+  pendingElicitationsRef.current = pendingElicitations;
   const cancelSpeechRef = useRef<(() => void) | null>(null);
   const loadSeqRef = useRef(0);
   const visit = useRef(0);
@@ -135,9 +145,21 @@ export function LoomiDialog() {
 
   useEffect(() => {
     let active = true;
+    mountedRef.current = true;
+    function hasActiveFlow() {
+      return Boolean(
+        pendingRef.current ||
+          executionRef.current ||
+          activeRequestIdRef.current ||
+          pendingPermissionsRef.current.length > 0 ||
+          pendingElicitationsRef.current.length > 0 ||
+          openingExternalUrlRef.current
+      );
+    }
     async function load() {
       const seq = ++loadSeqRef.current;
       visible.current = true;
+      openingExternalUrlRef.current = false;
       try {
         const ctx = await loomiPopup.context();
         if (!active || seq !== loadSeqRef.current) return;
@@ -173,14 +195,15 @@ export function LoomiDialog() {
         if (ctx.pendingElicitations) setPendingElicitations(ctx.pendingElicitations);
         const running = ctx.executions?.find((item) => item.origin === "popup");
         resumed.current = running?.requestId;
-        setExecution((previous) =>
-          previous &&
-          running &&
-          previous.requestId === running.requestId &&
-          previous.sequence > running.sequence
+        setExecution((previous) => {
+          if (!running && previous && previous.requestId === activeRequestIdRef.current) return previous;
+          return previous &&
+            running &&
+            previous.requestId === running.requestId &&
+            previous.sequence > running.sequence
             ? previous
-            : running
-        );
+            : running;
+        });
         const nextPinned = Boolean(ctx.pinned);
         pinnedRef.current = nextPinned;
         setPinned(nextPinned);
@@ -207,7 +230,10 @@ export function LoomiDialog() {
       setError("");
     }
     function onBlur() {
-      if (!pinnedRef.current && !pickingFilesRef.current && !speechActiveRef.current) clear();
+      visible.current = false;
+      if (!pinnedRef.current && !pickingFilesRef.current && !speechActiveRef.current && !hasActiveFlow()) {
+        clear();
+      }
     }
     function onEscape(event: KeyboardEvent) {
       if (
@@ -226,10 +252,11 @@ export function LoomiDialog() {
     }
     function visibility() {
       if (document.hidden) {
+        visible.current = false;
         cancelSpeechRef.current?.();
         dismissedMainEpochRef.current = lastMainEpochRef.current;
         setPendingSelection(null);
-        if (!pinnedRef.current) clear();
+        if (!pinnedRef.current && !hasActiveFlow()) clear();
       }
     }
     void load();
@@ -250,6 +277,20 @@ export function LoomiDialog() {
         );
       } else if (ev.type === "elicitation_resolved") {
         setPendingElicitations((prev) => prev.filter((item) => item.requestId !== ev.requestId));
+      } else if (ev.type === "app_state_restored") {
+        resumed.current = undefined;
+        activeRequestIdRef.current = undefined;
+        stoppedIdsRef.current.clear();
+        openingExternalUrlRef.current = false;
+        visit.current++;
+        setPending(undefined);
+        setExecution(undefined);
+        setPendingPermissions([]);
+        setPendingElicitations([]);
+        setQuestion("");
+        setReply(undefined);
+        setError("");
+        if (visible.current) void load();
       }
     });
     const unsubExternalSelection = loomiPopup.onExternalSelection?.((ev) => {
@@ -270,6 +311,7 @@ export function LoomiDialog() {
     });
     return () => {
       active = false;
+      mountedRef.current = false;
       unsubEvent?.();
       unsubExternalSelection?.();
       unsubLocale?.();
@@ -326,7 +368,7 @@ export function LoomiDialog() {
           paths: paths.length ? paths : undefined,
         });
         todoRequest.current = null;
-        if (visible.current && visit.current === origin) {
+        if (mountedRef.current && visit.current === origin) {
           setQuestion("");
           setReply({
             text: translate("loomi.popup.todoSaved", { title: created.title }),
@@ -340,7 +382,7 @@ export function LoomiDialog() {
         }
         return true;
       } catch (e) {
-        if (visible.current && visit.current === origin)
+        if (mountedRef.current && visit.current === origin)
           setError(formatIpcError(e, translate("loomi.popup.todoFailed")));
         return false;
       } finally {
@@ -365,15 +407,15 @@ export function LoomiDialog() {
       setReply(undefined);
       try {
         const result = await loomiPopup.chat(text, domain ?? "work", { ...options, requestId: id });
-        if (visible.current && (visit.current === origin || resumed.current === id)) {
+        if (mountedRef.current && (visit.current === origin || resumed.current === id)) {
           setReply(result);
-          requestAnimationFrame(() => answer.current?.scrollTo({ top: 0 }));
+          if (visible.current) requestAnimationFrame(() => answer.current?.scrollTo({ top: 0 }));
         }
         return true;
       } catch (e) {
         const userStopped = stoppedIdsRef.current.has(id);
         stoppedIdsRef.current.delete(id);
-        if (!userStopped && visible.current && (visit.current === origin || resumed.current === id))
+        if (!userStopped && mountedRef.current && (visit.current === origin || resumed.current === id))
           setError(formatIpcError(e, translate("loomi.popup.chatFailed")));
         return false;
       } finally {
@@ -388,13 +430,15 @@ export function LoomiDialog() {
 
   const loomiName = getLoomiDisplayName(context?.appearance);
   const activeSessionKey = requestId ? `loomi:${requestId}` : null;
-  const activePermQueue = activeSessionKey
+  const matchedPermQueue = activeSessionKey
     ? pendingPermissions.filter((item) => item.sessionId === activeSessionKey)
     : [];
+  const activePermQueue = matchedPermQueue.length > 0 ? matchedPermQueue : pendingPermissions;
   const activePerm = activePermQueue[0];
-  const activeElicitQueue = activeSessionKey
+  const matchedElicitQueue = activeSessionKey
     ? pendingElicitations.filter((item) => item.sessionId === activeSessionKey)
     : [];
+  const activeElicitQueue = matchedElicitQueue.length > 0 ? matchedElicitQueue : pendingElicitations;
   const activeElicit = activeElicitQueue[0];
 
   async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
@@ -469,7 +513,7 @@ export function LoomiDialog() {
             </button>
           </div>
         </header>
-        {(reply || agent.pending || error) && (
+        {(reply || agent.pending || error || activePerm || activeElicit) && (
           <div ref={answer} className={styles.reply} role="status">
             {question && (
               <div className={common.user} aria-label={t("loomi.popup.yourMessage")}>
@@ -503,8 +547,15 @@ export function LoomiDialog() {
                   respondPopupElicitation(activeElicit.sessionId, reqId, decision)
                 }
                 onOpenExternalUrl={async (url) => {
-                  const res = await window.veloom?.files?.openExternalUrl?.(url);
-                  return Boolean(res?.ok);
+                  openingExternalUrlRef.current = true;
+                  try {
+                    const res = await window.veloom?.files?.openExternalUrl?.(url);
+                    if (!res?.ok) openingExternalUrlRef.current = false;
+                    return Boolean(res?.ok);
+                  } catch {
+                    openingExternalUrlRef.current = false;
+                    return false;
+                  }
                 }}
               />
             )}

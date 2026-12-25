@@ -271,7 +271,17 @@ export function SettingsCliAddDialog({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="vl-cli-dialog-mask" />
-        <Dialog.Content className="vl-cli-dialog-panel" aria-describedby={undefined}>
+        <Dialog.Content
+          className="vl-cli-dialog-panel"
+          aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (target?.closest?.(".xterm") || activeEl?.closest?.(".xterm")) {
+              e.preventDefault();
+            }
+          }}
+        >
           <div className="vl-cli-dialog-head">
             <div>
               <Dialog.Title className="vl-cli-dialog-title">{t("sp.cliAdd.title")}</Dialog.Title>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronRight,
@@ -81,19 +81,44 @@ export function SettingsNetworkEnvSection({
   const { t } = useT();
   const [envProbe, setEnvProbe] = useState<RuntimeEnvProbeResult | null>(null);
   const [probingEnv, setProbingEnv] = useState(false);
+  const [savingEnv, setSavingEnv] = useState(false);
   const [newVarKey, setNewVarKey] = useState("");
   const [newVarVal, setNewVarVal] = useState("");
   const [showNewVarVal, setShowNewVarVal] = useState(false);
+  const mountedRef = useRef(true);
+  const pickingDirRef = useRef(false);
+  const inFlightEnvRef = useRef(0);
+  const envQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const latestRuntimeEnvRef = useRef<{
+    extraPathDirs: string[];
+    customVars: Record<string, string>;
+  }>({
+    extraPathDirs: preferences.runtimeEnv?.extraPathDirs ?? [],
+    customVars: preferences.runtimeEnv?.customVars ?? {},
+  });
+  if (inFlightEnvRef.current === 0) {
+    latestRuntimeEnvRef.current = {
+      extraPathDirs: preferences.runtimeEnv?.extraPathDirs ?? [],
+      customVars: preferences.runtimeEnv?.customVars ?? {},
+    };
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const runEnvProbe = useCallback(async () => {
     setProbingEnv(true);
     try {
       const res = await window.veloom.settings.getRuntimeEnvCheck();
-      setEnvProbe(res);
+      if (mountedRef.current) setEnvProbe(res);
     } catch {
       // ignore probe errors
     } finally {
-      setProbingEnv(false);
+      if (mountedRef.current) setProbingEnv(false);
     }
   }, []);
 
@@ -107,19 +132,91 @@ export function SettingsNetworkEnvSection({
   const readyToolCount = (envProbe?.tools ?? []).filter((tool) => tool.available).length;
   const totalToolCount = envProbe?.tools?.length ?? 0;
 
+  function enqueueRuntimeEnvMutation(
+    build: (current: { extraPathDirs: string[]; customVars: Record<string, string> }) => {
+      patch: AppPreferencesPatch;
+      nextEnv: { extraPathDirs: string[]; customVars: Record<string, string> };
+    } | null,
+    onSuccess?: () => void
+  ): Promise<void> {
+    inFlightEnvRef.current += 1;
+    setSavingEnv(true);
+    const execute = async () => {
+      try {
+        const plan = build(latestRuntimeEnvRef.current);
+        if (!plan) return;
+        const saved = await onUpdatePreferences(plan.patch);
+        latestRuntimeEnvRef.current = saved?.runtimeEnv
+          ? {
+              extraPathDirs: saved.runtimeEnv.extraPathDirs ?? [],
+              customVars: saved.runtimeEnv.customVars ?? {},
+            }
+          : plan.nextEnv;
+        if (mountedRef.current) onSuccess?.();
+      } catch (err) {
+        if (mountedRef.current) {
+          onNotice?.(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        inFlightEnvRef.current = Math.max(0, inFlightEnvRef.current - 1);
+        if (mountedRef.current) setSavingEnv(inFlightEnvRef.current > 0);
+      }
+    };
+    const next = envQueueRef.current.then(execute, execute);
+    envQueueRef.current = next;
+    return next;
+  }
+
   async function handleAddPathDir() {
-    const picked = await window.veloom.settings.pickDirectory(t("sc.net.pickPathTitle"));
-    if (!picked) return;
-    if (extraPathDirs.includes(picked)) {
-      onNotice?.(t("sc.net.pathDuplicate"));
+    if (savingEnv || pickingDirRef.current) return;
+    pickingDirRef.current = true;
+    let picked: string | null = null;
+    try {
+      picked = await window.veloom.settings.pickDirectory(t("sc.net.pickPathTitle"));
+    } catch (err) {
+      if (mountedRef.current) onNotice?.(err instanceof Error ? err.message : String(err));
       return;
+    } finally {
+      pickingDirRef.current = false;
     }
-    await onUpdatePreferences({ runtimeEnv: { extraPathDirs: [...extraPathDirs, picked] } });
-    onNotice?.(t("sc.net.pathAdded"));
-    void runEnvProbe();
+    if (!picked || !mountedRef.current) return;
+    const chosen = picked;
+    await enqueueRuntimeEnvMutation(
+      (current) => {
+        if (current.extraPathDirs.includes(chosen)) {
+          onNotice?.(t("sc.net.pathDuplicate"));
+          return null;
+        }
+        const nextDirs = [...current.extraPathDirs, chosen];
+        return {
+          patch: { runtimeEnv: { extraPathDirs: nextDirs } },
+          nextEnv: { ...current, extraPathDirs: nextDirs },
+        };
+      },
+      () => {
+        onNotice?.(t("sc.net.pathAdded"));
+        void runEnvProbe();
+      }
+    );
+  }
+
+  function handleRemovePathDir(dir: string) {
+    void enqueueRuntimeEnvMutation(
+      (current) => {
+        const nextDirs = current.extraPathDirs.filter((d) => d !== dir);
+        return {
+          patch: { runtimeEnv: { extraPathDirs: nextDirs } },
+          nextEnv: { ...current, extraPathDirs: nextDirs },
+        };
+      },
+      () => {
+        void runEnvProbe();
+      }
+    );
   }
 
   async function handleAddEnvVar() {
+    if (savingEnv) return;
     const k = newVarKey.trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
       onNotice?.(t("sc.net.envInvalidKey"));
@@ -129,16 +226,33 @@ export function SettingsNetworkEnvSection({
       onNotice?.(t("settings.secret.envBlockedKey", { key: k }));
       return;
     }
-    const next = { ...customVars, [k]: newVarVal };
-    try {
-      await onUpdatePreferences({ runtimeEnv: { customVars: next } });
-      setNewVarKey("");
-      setNewVarVal("");
-      setShowNewVarVal(false);
-      onNotice?.(t("sc.net.envSaved", { key: k }));
-    } catch (err) {
-      onNotice?.(err instanceof Error ? err.message : String(err));
-    }
+    const val = newVarVal;
+    await enqueueRuntimeEnvMutation(
+      (current) => {
+        const nextVars = { ...current.customVars, [k]: val };
+        return {
+          patch: { runtimeEnv: { customVars: nextVars } },
+          nextEnv: { ...current, customVars: nextVars },
+        };
+      },
+      () => {
+        setNewVarKey("");
+        setNewVarVal("");
+        setShowNewVarVal(false);
+        onNotice?.(t("sc.net.envSaved", { key: k }));
+      }
+    );
+  }
+
+  function handleRemoveEnvVar(key: string) {
+    void enqueueRuntimeEnvMutation((current) => {
+      const nextVars = { ...current.customVars };
+      delete nextVars[key];
+      return {
+        patch: { runtimeEnv: { customVars: nextVars } },
+        nextEnv: { ...current, customVars: nextVars },
+      };
+    });
   }
 
   const sections = (
@@ -236,7 +350,12 @@ export function SettingsNetworkEnvSection({
                   <div className="vl-setting-label">{t("sc.net.extraPathLabel")}</div>
                   <p>{t("sc.net.extraPathDesc")}</p>
                 </div>
-                <button type="button" className="vl-modal-pill-btn" onClick={() => void handleAddPathDir()}>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={savingEnv}
+                  onClick={() => void handleAddPathDir()}
+                >
                   <FolderPlus size={13} />
                   <span>{t("sc.common.addDir")}</span>
                 </button>
@@ -249,13 +368,10 @@ export function SettingsNetworkEnvSection({
                       <button
                         type="button"
                         className="icon-btn-sm"
+                        disabled={savingEnv}
                         data-tooltip={t("sc.net.removePathDir", { dir })}
                         aria-label={t("sc.net.removePathDir", { dir })}
-                        onClick={() => {
-                          void onUpdatePreferences({
-                            runtimeEnv: { extraPathDirs: extraPathDirs.filter((d) => d !== dir) },
-                          }).then(() => runEnvProbe());
-                        }}
+                        onClick={() => handleRemovePathDir(dir)}
                       >
                         <X size={13} />
                       </button>
@@ -277,15 +393,10 @@ export function SettingsNetworkEnvSection({
                       <button
                         type="button"
                         className="icon-btn-sm"
+                        disabled={savingEnv}
                         data-tooltip={t("sc.net.deleteEnvVar", { key: k })}
                         aria-label={t("sc.net.deleteEnvVar", { key: k })}
-                        onClick={() => {
-                          const next = { ...customVars };
-                          delete next[k];
-                          void onUpdatePreferences({ runtimeEnv: { customVars: next } }).catch((err) => {
-                            onNotice?.(err instanceof Error ? err.message : String(err));
-                          });
-                        }}
+                        onClick={() => handleRemoveEnvVar(k)}
                       >
                         <X size={13} />
                       </button>
@@ -337,7 +448,7 @@ export function SettingsNetworkEnvSection({
                 <button
                   type="button"
                   className="vl-modal-pill-btn"
-                  disabled={!newVarKey.trim()}
+                  disabled={savingEnv || !newVarKey.trim()}
                   onClick={() => void handleAddEnvVar()}
                 >
                   <Plus size={13} />

@@ -238,4 +238,7 @@ export const ZH_SCHEDULES = {
   "sk.createBlockedNativeTitle": "请先点击上方「立即授权」允许本机引擎后台运行",
   "sk.createTask": "创建任务",
   "sk.removeItem": "移除 {item}",
+  "sk.discardInvalidTitle": "放弃无法保存的修改？",
+  "sk.discardInvalidDesc": "当前草稿未通过校验（{reason}），无法自动保存。直接关闭将丢失本次修改。",
+  "sk.discardChanges": "放弃修改",
 } as const;

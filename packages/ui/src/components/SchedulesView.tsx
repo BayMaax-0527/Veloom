@@ -33,7 +33,7 @@ import {
   getRunStatusLabel,
   formatScheduleTime,
 } from "./ScheduleRunDetails.js";
-import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
+import { ScheduleTaskEditor, type ScheduleEditorDraftGuard } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -114,6 +114,10 @@ function ScheduleWorkspace({
 }: Props & { project: ProjectRecord }) {
   const { t } = useT();
   const [tasks, setTasks] = useState<ScheduledTaskRecord[]>([]);
+  const tasksRef = useRef<ScheduledTaskRecord[]>(tasks);
+  tasksRef.current = tasks;
+  const editorGuardRef = useRef<ScheduleEditorDraftGuard | null>(null);
+  const leavingEditorRef = useRef(false);
   const [runs, setRuns] = useState<ProjectRun[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -177,6 +181,7 @@ function ScheduleWorkspace({
         window.veloom.schedules.listProjectRuns(project.id),
       ]);
       if (!alive.current || requestVersion.current !== version) return;
+      tasksRef.current = taskList;
       setTasks(taskList);
       setRuns(historyList);
       onTasksChange?.(taskList);
@@ -233,12 +238,32 @@ function ScheduleWorkspace({
     if (panelIdentity && panelIdentity !== "new") closeButton.current?.focus({ preventScroll: true });
   }, [panelIdentity]);
 
-  function openPanel(next: Panel, button: HTMLElement) {
-    opener.current = button;
-    setPanel(next);
-    setFeedback(null);
+  const handleDraftGuardChange = useCallback((guard: ScheduleEditorDraftGuard | null) => {
+    editorGuardRef.current = guard;
+  }, []);
+
+  async function confirmLeaveEditor(): Promise<boolean> {
+    const guard = editorGuardRef.current;
+    if (!guard || !guard.dirty) return true;
+    if (leavingEditorRef.current) return false;
+    leavingEditorRef.current = true;
+    try {
+      if (guard.invalidReason) {
+        return await confirmAction({
+          title: t("sk.discardInvalidTitle"),
+          description: t("sk.discardInvalidDesc", { reason: guard.invalidReason }),
+          confirmLabel: t("sk.discardChanges"),
+          tone: "danger",
+        });
+      }
+      await guard.flush();
+      return true;
+    } finally {
+      leavingEditorRef.current = false;
+    }
   }
-  function closePanel() {
+
+  function finishClosePanel() {
     setPanel(null);
     setSearchExpanded(false);
     onClearSelection?.();
@@ -246,6 +271,32 @@ function ScheduleWorkspace({
       if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
       else heading.current?.focus({ preventScroll: true });
     });
+  }
+
+  function openPanel(next: Panel, button: HTMLElement) {
+    const keepsSameTaskEditor = panel?.kind === "task" && next.kind === "task" && next.id === panel.id;
+    if (!keepsSameTaskEditor && editorGuardRef.current?.dirty) {
+      void confirmLeaveEditor().then((ok) => {
+        if (!ok || !alive.current) return;
+        opener.current = button;
+        setPanel(next);
+        setFeedback(null);
+      });
+      return;
+    }
+    opener.current = button;
+    setPanel(next);
+    setFeedback(null);
+  }
+  function closePanel(skipGuard = false) {
+    if (!skipGuard && editorGuardRef.current?.dirty) {
+      void confirmLeaveEditor().then((ok) => {
+        if (!ok || !alive.current) return;
+        finishClosePanel();
+      });
+      return;
+    }
+    finishClosePanel();
   }
   async function taskAction(task: ScheduledTaskRecord, action: "run" | "stop" | "toggle" | "delete") {
     if (activeActions.current.has(task.id)) return;
@@ -748,7 +799,7 @@ function ScheduleWorkspace({
                   className="vl-settings-close"
                   aria-label={t("sk.closeDetailsAria")}
                   title={t("sk.closeDetailsTitle")}
-                  onClick={closePanel}
+                  onClick={() => closePanel()}
                 >
                   <X size={16} />
                 </button>
@@ -766,13 +817,17 @@ function ScheduleWorkspace({
                 defaultModelId={defaultModelId}
                 defaultThoughtLevel={defaultThoughtLevel}
                 hidden={panel?.kind === "task" && panel.tab === "runs"}
-                onCancel={closePanel}
+                onCancel={() => closePanel(true)}
+                onDraftGuardChange={handleDraftGuardChange}
                 onSaved={(saved, opts) => {
-                  if (!alive.current) return;
                   if (opts?.auto) {
-                    setTasks((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
+                    const next = tasksRef.current.map((item) => (item.id === saved.id ? saved : item));
+                    tasksRef.current = next;
+                    if (alive.current) setTasks(next);
+                    onTasksChange?.(next);
                     return;
                   }
+                  if (!alive.current) return;
                   setPanel((current) => (current === panel ? null : current));
                   setFeedback({ message: t("sk.taskCreated", { name: saved.name }) });
                   void refresh();

@@ -207,6 +207,12 @@ export function SettingsModal({
           className="vl-settings-panel"
           aria-describedby={undefined}
           onEscapeKeyDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            const activeEl = document.activeElement as HTMLElement | null;
+            if (target?.closest?.(".xterm") || activeEl?.closest?.(".xterm")) {
+              e.preventDefault();
+              return;
+            }
             if (searchQuery.trim()) {
               e.preventDefault();
               setSearchQuery("");

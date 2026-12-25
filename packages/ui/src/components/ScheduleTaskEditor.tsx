@@ -97,6 +97,12 @@ function isMindMap(entry: FileEntry) {
   return isMindMapFileName(entry.name);
 }
 
+export interface ScheduleEditorDraftGuard {
+  dirty: boolean;
+  invalidReason: string | null;
+  flush: () => Promise<boolean>;
+}
+
 interface EditorProps {
   project: ProjectRecord;
   task?: ScheduledTaskRecord;
@@ -108,6 +114,7 @@ interface EditorProps {
   defaultThoughtLevel?: string | null;
   onCancel: () => void;
   onSaved: (saved: ScheduledTaskRecord, opts?: { auto?: boolean }) => void;
+  onDraftGuardChange?: (guard: ScheduleEditorDraftGuard | null) => void;
   hidden: boolean;
 }
 
@@ -141,6 +148,7 @@ function ActiveTaskEditor({
   defaultThoughtLevel,
   onCancel,
   onSaved,
+  onDraftGuardChange,
   hidden,
 }: EditorProps) {
   const { t } = useT();
@@ -366,6 +374,15 @@ function ActiveTaskEditor({
   const existingDirty = Boolean(
     task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current
   );
+  const invalidReason =
+    task && existingDirty && !canSave
+      ? blockReason ||
+        (needsNative
+          ? t("sk.nativeAuthBanner", { provider: providerLabel })
+          : task.lastRunStatus === "running"
+            ? t("sk.waitRunFinishToSave")
+            : t("sk.blockTimingInvalid"))
+      : null;
 
   const persistExistingTask = useCallback(async () => {
     if (!task || !canSave) return;
@@ -374,22 +391,31 @@ function ActiveTaskEditor({
     if (sig === lastSavedSigRef.current) return;
     const saved = await window.veloom.schedules.upsert(input);
     lastSavedSigRef.current = sig;
-    if (mounted.current) {
-      setError("");
-      onSaved(saved, { auto: true });
-    }
+    if (mounted.current) setError("");
+    onSaved(saved, { auto: true });
   }, [task, canSave, buildTaskInput, onSaved]);
 
   const { saving: autoSaving, flushNow: flushExistingSave } = useDebouncedAutoSave({
     dirty: existingDirty,
     changeKey: formSignature,
     enabled: Boolean(task && canSave),
+    failWhenDisabled: Boolean(invalidReason),
     delayMs: 650,
+    scope: "schedule",
     onSave: persistExistingTask,
+    onBlockedFlush: () => {
+      if (mounted.current && invalidReason) setError(invalidReason);
+    },
     onError: (reason) => {
       if (mounted.current) setError(reason instanceof Error ? reason.message : String(reason));
     },
   });
+
+  useEffect(() => {
+    if (!onDraftGuardChange) return;
+    onDraftGuardChange(task ? { dirty: existingDirty, invalidReason, flush: flushExistingSave } : null);
+    return () => onDraftGuardChange(null);
+  }, [onDraftGuardChange, task, existingDirty, invalidReason, flushExistingSave]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -838,12 +864,14 @@ function ActiveTaskEditor({
               </button>
             )}
             {task ? (
-              <span className="vl-sched-block-hint">
+              <span className="vl-sched-block-hint" role={invalidReason ? "alert" : undefined}>
                 {autoSaving
                   ? t("sk.saving")
-                  : existingDirty
-                    ? t("sk.pendingAutoSave")
-                    : t("sk.changesAutoSaved")}
+                  : invalidReason
+                    ? invalidReason
+                    : existingDirty
+                      ? t("sk.pendingAutoSave")
+                      : t("sk.changesAutoSaved")}
               </span>
             ) : (
               !needsNative && blockReason && <span className="vl-sched-block-hint">{blockReason}</span>

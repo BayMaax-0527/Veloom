@@ -46,10 +46,17 @@ export function unfinished(work: LiteWorkView) {
 export function useProactiveAgent(active: boolean, refreshSignal: number, projectId?: string | null) {
   const { t } = useT();
   const [view, setView] = useState<LiteView>();
-  const [pending, setPending] = useState<LiteRequest["op"]>();
+  const [actionPending, setActionPending] = useState<LiteRequest["op"]>();
+  const [chatPending, setChatPending] = useState(false);
+  const [submittingChatKey, setSubmittingChatKey] = useState<string | null>(null);
   const [pendingChat, setPendingChat] =
     useState<Pick<LiteTurn, "requestId" | "text" | "domain" | "createdAt" | "attachments">>();
-  const [error, setError] = useState("");
+  const [error, setErrorState] = useState("");
+  const backgroundErrorRef = useRef(false);
+  const setError = useCallback((next: string) => {
+    backgroundErrorRef.current = false;
+    setErrorState(next);
+  }, []);
   const [filter, setFilter] = useState<AgentFilter>("all");
   const [selection, select] = useState<AgentSelection>();
   const [limit, setLimit] = useState(60);
@@ -64,7 +71,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   const stoppedRequests = useRef(new Set<string>());
   const generation = useRef(0);
   const searchSeq = useRef(0);
-  const writing = useRef(false);
+  const chatWriting = useRef(false);
+  const actionWriting = useRef(false);
   const windowAnchorRef = useRef<AgentTurnTarget | null>(null);
   windowAnchorRef.current = windowAnchor;
   // The host already counts permitted turns beyond the window. If it reached
@@ -100,7 +108,11 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         const newerCount = (next.window.newerCount ?? 0) + arrived;
         setView({ ...next, window: { ...next.window, newerCount, hasNewer: newerCount > 0 } });
       } else setView(next);
-      setError("");
+      if (backgroundErrorRef.current) {
+        backgroundErrorRef.current = false;
+      } else {
+        setErrorState("");
+      }
     } catch (e) {
       if (token !== generation.current) return;
       setError(formatIpcError(e, translate("ah.agent.loadFailed")));
@@ -217,7 +229,7 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
     visible.current = active;
     if (!active) {
       setView(undefined);
-      if (!writing.current) setPendingChat(undefined);
+      if (!chatWriting.current) setPendingChat(undefined);
       setBrief(undefined);
       return;
     }
@@ -238,11 +250,13 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   }, [active, refresh, jumpToTurn]);
   const run = useCallback(
     async (request: LiteRequest) => {
-      if (writing.current || !visible.current) return false;
-      writing.current = true;
+      const isChat = request.op === "chat";
+      const lockRef = isChat ? chatWriting : actionWriting;
+      if (lockRef.current || !visible.current) return false;
+      lockRef.current = true;
       const token = ++generation.current;
-      setPending(request.op);
-      if (request.op === "chat") {
+      if (isChat) {
+        setChatPending(true);
         historyEdge.current = null;
         setWindowAnchor(null);
         windowAnchorRef.current = null;
@@ -255,11 +269,14 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
           domain: request.domain ?? "work",
           createdAt: Date.now(),
         });
+      } else {
+        setActionPending(request.op);
       }
-      setError("");
+      backgroundErrorRef.current = false;
+      setErrorState("");
       try {
         const next = await getVeloomClient().loom2.core.lite(request);
-        if (request.op === "chat" && request.focusedCardId) {
+        if (isChat && request.focusedCardId) {
           const successor = next.cards.find(
             (c) => c.facets.execution?.previousCardId === request.focusedCardId
           );
@@ -272,24 +289,32 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
           }
         }
         // An onUpdated event during an IPC round trip can supersede its snapshot.
-        if (token === generation.current && limit === 60 && !windowAnchorRef.current) setView(next);
-        else if (visible.current) await refresh();
+        if (token === generation.current && limit === 60 && !windowAnchorRef.current) {
+          if (visible.current) setView(next);
+        } else if (visible.current) {
+          await refresh();
+        }
         return true;
       } catch (e) {
-        const reqId = request.op === "chat" ? request.requestId : undefined;
+        const reqId = isChat ? request.requestId : undefined;
         const userStopped = Boolean(reqId && stoppedRequests.current.has(reqId));
         if (reqId) stoppedRequests.current.delete(reqId);
         if (userStopped) {
           if (visible.current) await refresh();
-        } else if (visible.current) {
-          setError(formatIpcError(e, translate("ah.agent.actionIncomplete")));
+        } else {
+          if (!visible.current) backgroundErrorRef.current = true;
+          setErrorState(formatIpcError(e, translate("ah.agent.actionIncomplete")));
         }
         return false;
       } finally {
-        if (request.op === "chat" && request.requestId) stoppedRequests.current.delete(request.requestId);
-        writing.current = false;
-        setPending(undefined);
-        if (request.op === "chat") setPendingChat(undefined);
+        if (isChat && request.requestId) stoppedRequests.current.delete(request.requestId);
+        lockRef.current = false;
+        if (isChat) {
+          setChatPending(false);
+          setPendingChat(undefined);
+        } else {
+          setActionPending(undefined);
+        }
       }
     },
     [refresh, limit]
@@ -304,7 +329,8 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
         await refresh();
       } catch (e) {
         stoppedRequests.current.delete(requestId);
-        if (visible.current) setError(formatIpcError(e, translate("ah.agent.stopFailed")));
+        if (!visible.current) backgroundErrorRef.current = true;
+        setErrorState(formatIpcError(e, translate("ah.agent.stopFailed")));
       }
     },
     [refresh]
@@ -358,7 +384,10 @@ export function useProactiveAgent(active: boolean, refreshSignal: number, projec
   const focusWork = useCallback((workId: string) => focus({ workId }), [focus]);
   return {
     view,
-    pending,
+    pending: actionPending,
+    chatPending,
+    submittingChatKey,
+    setSubmittingChatKey,
     pendingChat,
     product,
     stop,

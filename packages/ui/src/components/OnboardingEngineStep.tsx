@@ -14,6 +14,7 @@ import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { API_VENDOR_CATALOG, sanitizeDraftBaseUrl } from "./ApiProviderCatalog.js";
 import { DEFER_ORGANIZING, modelChoice, useProviderOptions } from "./CoreSettingsModels.js";
+import { allocateUniqueApiProfileId } from "./SettingsApiProfileForm.js";
 import { VeloomBrandMark } from "./VeloomBrandMark.js";
 
 const QUICK_VENDOR_IDS = ["deepseek", "openai", "gemini", "ollama"] as const;
@@ -149,9 +150,22 @@ export function OnboardingEngineStep({
         }
         baseUrl = normalized.href.replace(/\/+$/, "");
       }
+      const listedProfiles =
+        typeof veloom.providers?.listApiProfiles === "function"
+          ? await veloom.providers.listApiProfiles().catch(() => [])
+          : [];
+      const existingIds = new Set<string>(listedProfiles.map((p) => p.id));
+      for (const p of providers) {
+        if (p.kind === "api") {
+          existingIds.add(p.apiProfileId || p.id.replace(/^api:/, ""));
+        }
+      }
+      const uniqueId = allocateUniqueApiProfileId(activeVendor.id, existingIds);
+      const suffixMatch = uniqueId !== activeVendor.id ? uniqueId.match(/-(\d+)$/) : null;
+      const profileName = suffixMatch ? `${activeVendor.name} (${suffixMatch[1]})` : activeVendor.name;
       const profile: ApiProviderProfile = {
-        id: activeVendor.id,
-        name: activeVendor.name,
+        id: uniqueId,
+        name: profileName,
         protocol: activeVendor.protocol,
         baseUrl,
         apiKey: isOllama ? "" : rawValue,

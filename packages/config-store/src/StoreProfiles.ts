@@ -451,11 +451,30 @@ export async function readApiProfilesOp(
   return decoded;
 }
 
+export function allocateUniqueApiProfileId(baseId: string, existingIds: Iterable<string>): string {
+  const used = new Set<string>();
+  for (const raw of existingIds) {
+    const normalized = raw.trim().toLowerCase().replace(/^api:/, "");
+    if (normalized) used.add(normalized);
+  }
+  const base =
+    baseId
+      .trim()
+      .toLowerCase()
+      .replace(/^api:/, "")
+      .replace(/[^a-z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+  if (!used.has(base)) return base;
+  let suffix = 2;
+  while (used.has(`${base}-${suffix}`)) suffix += 1;
+  return `${base}-${suffix}`;
+}
+
 export function upsertApiProfileOp(
   apiProvidersPath: string,
   secretCodec: SecretCodec | undefined,
   serialize: <T>(operation: () => Promise<T>) => Promise<T>,
-  input: ApiProviderProfile
+  input: ApiProviderProfile & { createNew?: boolean }
 ): Promise<ApiProviderProfile[]> {
   return serialize(async () => {
     assertAllowedApiProfile({
@@ -465,13 +484,20 @@ export function upsertApiProfileOp(
       models: input.models,
       headers: input.headers,
     });
-    const cleanId =
-      input.id
-        .trim()
-        .toLowerCase()
-        .replace(/^api:/, "")
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
+    const rawId = input.id.trim();
+    const shouldAllocateUnique = Boolean(input.createNew) || !rawId;
+    const baseId = rawId || input.name || `api-${randomUUID().slice(0, 6)}`;
+    const cleanId = shouldAllocateUnique
+      ? allocateUniqueApiProfileId(
+          baseId,
+          list.map((p) => p.id)
+        )
+      : baseId
+          .toLowerCase()
+          .replace(/^api:/, "")
+          .replace(/[^a-z0-9._-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
     const cleanName = input.name.trim() || cleanId;
     const cleanModels = Array.from(
       new Set([
@@ -492,7 +518,6 @@ export function upsertApiProfileOp(
       enabled: input.enabled !== false,
       headers: input.headers,
     };
-    const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
     const idx = list.findIndex((p) => p.id === cleanId);
     if (idx >= 0) {
       const prev = list[idx]!;

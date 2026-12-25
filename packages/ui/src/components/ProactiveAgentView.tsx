@@ -131,6 +131,22 @@ function Timeline({
       startedAt: pendingChat.createdAt,
       sequence: 0,
     });
+  const matchedSessionIds = new Set(executions.map((e) => `loomi:${e.requestId}`));
+  const matchedPermRequestIds = new Set(
+    (permissions ?? []).filter((item) => matchedSessionIds.has(item.sessionId)).map((item) => item.requestId)
+  );
+  const matchedElicitRequestIds = new Set(
+    (requests ?? []).filter((item) => matchedSessionIds.has(item.sessionId)).map((item) => item.requestId)
+  );
+  const unmatchedPermissions = (permissions ?? []).filter(
+    (item) => !matchedSessionIds.has(item.sessionId) && !matchedPermRequestIds.has(item.requestId)
+  );
+  const unmatchedRequests = (requests ?? []).filter(
+    (item) => !matchedSessionIds.has(item.sessionId) && !matchedElicitRequestIds.has(item.requestId)
+  );
+  const fallbackPerm = unmatchedPermissions[0];
+  const fallbackRequest = unmatchedRequests[0];
+
   const showPending =
     pendingChat &&
     (!pendingChat.requestId ||
@@ -395,6 +411,27 @@ function Timeline({
             </article>
           );
         })}
+        {((fallbackPerm && respondPermission) || (fallbackRequest && respond)) && (
+          <article className={styles.turn} data-testid="loomi-fallback-approvals">
+            {fallbackPerm && respondPermission && (
+              <LoomiPermissionCard
+                key={fallbackPerm.requestId}
+                request={fallbackPerm}
+                queueCount={unmatchedPermissions.length}
+                onRespond={respondPermission}
+              />
+            )}
+            {fallbackRequest && respond && (
+              <ElicitationCard
+                key={fallbackRequest.requestId}
+                request={fallbackRequest}
+                queueCount={unmatchedRequests.length}
+                onDecision={(requestId, decision) => respond(fallbackRequest.sessionId, requestId, decision)}
+                onOpenExternalUrl={async (url) => Boolean((await client.files.openExternalUrl(url))?.ok)}
+              />
+            )}
+          </article>
+        )}
       </div>
       <SelectionActionPopover
         containerRef={host}
@@ -586,7 +623,11 @@ export function ProactiveAgentView(props: LoomiProps) {
     }
   }
   const loomiName = getLoomiDisplayName(loomiAppearance);
-  const empty = !view?.turns.length && !agent.pendingChat && !view?.executions?.length;
+  const hasPendingApprovals = Boolean(
+    (props.permissions?.length && props.respondPermission) || (props.requests?.length && props.respond)
+  );
+  const empty =
+    !view?.turns.length && !agent.pendingChat && !view?.executions?.length && !hasPendingApprovals;
   const issue = agent.error || loadError || (enabled && (snapshot.options.unavailable || view?.gaps[0]));
   const isHistorical = view?.window?.mode === "around";
   const newerCount = view?.window?.newerCount ?? 0;
@@ -691,8 +732,31 @@ export function ProactiveAgentView(props: LoomiProps) {
       {!view ? (
         <div role="status" className={styles.empty}>
           {agent.error ? t("loomi.unavailable") : t("loomi.loading")}
+          {hasPendingApprovals && (
+            <div className={styles.timeline} data-testid="loomi-fallback-approvals">
+              {props.permissions?.[0] && props.respondPermission && (
+                <LoomiPermissionCard
+                  key={props.permissions[0].requestId}
+                  request={props.permissions[0]}
+                  queueCount={props.permissions.length}
+                  onRespond={props.respondPermission}
+                />
+              )}
+              {props.requests?.[0] && props.respond && (
+                <ElicitationCard
+                  key={props.requests[0].requestId}
+                  request={props.requests[0]}
+                  queueCount={props.requests.length}
+                  onDecision={(requestId, decision) =>
+                    props.respond!(props.requests![0]!.sessionId, requestId, decision)
+                  }
+                  onOpenExternalUrl={async (url) => Boolean((await client.files.openExternalUrl(url))?.ok)}
+                />
+              )}
+            </div>
+          )}
         </div>
-      ) : view.turns.length || agent.pendingChat || view.executions?.length ? (
+      ) : view.turns.length || agent.pendingChat || view.executions?.length || hasPendingApprovals ? (
         <Timeline
           agent={agent}
           turns={view.turns}

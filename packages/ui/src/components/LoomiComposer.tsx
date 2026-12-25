@@ -58,7 +58,19 @@ export { attachFiles };
 
 type Conversation = LoomiComposerDrafts &
   Partial<
-    Pick<AgentController, "card" | "work" | "setBrief" | "create" | "setFilter" | "product" | "focus">
+    Pick<
+      AgentController,
+      | "card"
+      | "work"
+      | "setBrief"
+      | "create"
+      | "setFilter"
+      | "product"
+      | "focus"
+      | "chatPending"
+      | "submittingChatKey"
+      | "setSubmittingChatKey"
+    >
   > &
   Pick<AgentController, "run">;
 type ComposerProps = Pick<
@@ -111,7 +123,11 @@ export function LoomiComposer({
   const templateUndoRef = useRef<TemplateUndoSnapshot | null>(null);
   const { saving, setSaving, locked } = agent;
   const [reading, setReading] = useState(0);
-  const [submittingChatKey, setSubmittingChatKey] = useState<string | null>(null);
+  const [localSubmittingChatKey, setLocalSubmittingChatKey] = useState<string | null>(null);
+  const submittingChatKey = agent.setSubmittingChatKey
+    ? (agent.submittingChatKey ?? null)
+    : localSubmittingChatKey;
+  const setSubmittingChatKey = agent.setSubmittingChatKey ?? setLocalSubmittingChatKey;
   const [expanded, setExpanded] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [caretPos, setCaretPos] = useState(0);
@@ -146,7 +162,8 @@ export function LoomiComposer({
       copies: item.kind === "file" ? { ...prev.copies, [item.path]: "" } : prev.copies,
     }));
   };
-  const pending = saving || !!agent.pending || (!!focused && !agent.focusedDomain);
+  const chatBusy = Boolean(agent.chatPending || agent.pending === "chat");
+  const pending = saving || (chat ? chatBusy : Boolean(agent.pending)) || (!!focused && !agent.focusedDomain);
   const speech = useSpeechRecorder({
     value: input,
     onChange: setInput,

@@ -46,6 +46,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayName);
   const inputRef = useRef<HTMLInputElement>(null);
+  const namePillRef = useRef<HTMLButtonElement>(null);
   const draftRef = useRef(draft);
   const editingRef = useRef(editing);
   const cancelledRef = useRef(false);
@@ -69,13 +70,14 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
     input.focus();
     input.select();
     const onNativeKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
       cancelledRef.current = true;
       editingRef.current = false;
       setEditing(false);
       setDraft(displayNameRef.current);
+      requestAnimationFrame(() => namePillRef.current?.focus({ preventScroll: true }));
     };
     input.addEventListener("keydown", onNativeKeyDown);
     return () => input.removeEventListener("keydown", onNativeKeyDown);
@@ -140,7 +142,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
                 }}
                 onBlur={commitEdit}
                 onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     commitEdit();
@@ -151,6 +153,7 @@ export function LoomiAppearancePicker({ value, onChange }: LoomiAppearancePicker
             </div>
           ) : (
             <button
+              ref={namePillRef}
               type="button"
               className={styles.namePill}
               aria-label={t("lc.appear.renameCurrentAria", { name: displayName })}

@@ -60,10 +60,11 @@ export function sendEvent(rt: MainRuntime, event: StreamEvent): void {
     ) {
       return;
     }
+    const isResolved = event.type === "elicitation_resolved" || event.type === "permission_resolved";
     if (
       rt.loomiPopup &&
       !rt.loomiPopup.isDestroyed() &&
-      rt.loomCore?.isPopupLoomiSession?.(resolvePoolEventSession(rt, event.sessionId))
+      (isResolved || rt.loomCore?.isPopupLoomiSession?.(resolvePoolEventSession(rt, event.sessionId)))
     ) {
       sendTypedRendererEvent(rt.loomiPopup, "veloom:event", event);
     }

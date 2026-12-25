@@ -51,10 +51,12 @@ export interface UseDebouncedAutoSaveOptions {
   isDirty?: () => boolean;
   getChangeKey?: () => unknown;
   enabled?: boolean;
+  failWhenDisabled?: boolean;
   autoEnabled?: boolean;
   delayMs?: number;
   scope?: AutoSaveScope;
   onSave: () => Promise<void>;
+  onBlockedFlush?: () => void;
   onError?: (error: unknown) => void;
 }
 
@@ -79,7 +81,14 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
     const checkDirty = () => (latest.current.isDirty ? latest.current.isDirty() : latest.current.dirty);
     const readKey = () =>
       latest.current.getChangeKey ? latest.current.getChangeKey() : latest.current.changeKey;
-    if (!checkDirty() || latest.current.enabled === false) return Promise.resolve(true);
+    if (!checkDirty()) return Promise.resolve(true);
+    if (latest.current.enabled === false) {
+      if (latest.current.failWhenDisabled) {
+        latest.current.onBlockedFlush?.();
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(true);
+    }
 
     // Every caller, including navigation, waits for edits made during the first write.
     const work = Promise.resolve().then(async () => {
@@ -92,6 +101,9 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
           await snapshot.onSave();
         } while (checkDirty() && latest.current.enabled !== false && !Object.is(readKey(), savedKey));
         if (checkDirty() && !Object.is(readKey(), savedKey)) {
+          if (latest.current.enabled === false && latest.current.failWhenDisabled) {
+            latest.current.onBlockedFlush?.();
+          }
           return false;
         }
         if (mounted.current) setLastSavedAt(Date.now());

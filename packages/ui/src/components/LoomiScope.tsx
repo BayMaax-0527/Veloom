@@ -761,7 +761,7 @@ export function LoomiScope({
                 <span>{t("lc.scope.managePlugins")}</span>
               </button>
             )}
-            <button type="button" className={styles.footerLink} onClick={() => settings("models")}>
+            <button type="button" className={styles.footerLink} onClick={() => settings("sources")}>
               <span>{t("lc.scope.moreRules")}</span>
               <ArrowUpRight size={13} aria-hidden />
             </button>

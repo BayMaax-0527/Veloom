@@ -123,19 +123,22 @@ export function Popover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        const focusable = anchorRef.current?.querySelector<HTMLElement>("button, [tabindex]");
-        focusable?.focus();
-      }
+      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      const focusable = anchorRef.current?.querySelector<HTMLElement>("button, [tabindex]");
+      focusable?.focus();
     };
+    const panelEl = panelRef.current;
     document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    panelEl?.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      panelEl?.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown);
     };
   }, [isOpen, setOpen]);
 

@@ -57,6 +57,14 @@ export function SettingsCliAuthPanel({
   const [copiedCode, setCopiedCode] = useState(false);
   const sessionRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
+  const startSeqRef = useRef(0);
+  const startingRef = useRef(false);
+  const earlyEventsRef = useRef<CliAuthEvent[]>([]);
+  const previousSessionIdsRef = useRef(new Set<string>());
+  const terminalSessionIdsRef = useRef(new Set<string>());
+  const onAuthCompletedRef = useRef(onAuthCompleted);
+  onAuthCompletedRef.current = onAuthCompleted;
+  const copiedTimerRef = useRef<number | null>(null);
   const chunkSeqRef = useRef(0);
   const logRef = useRef<HTMLPreElement | null>(null);
 
@@ -82,8 +90,16 @@ export function SettingsCliAuthPanel({
 
   useEffect(() => {
     const unsubscribe = window.veloom.providers.onCliAuthEvent((ev: CliAuthEvent) => {
-      if (ev.providerId !== providerId) return;
+      if (!mountedRef.current || ev.providerId !== providerId) return;
+      if (previousSessionIdsRef.current.has(ev.sessionId)) return;
       if (sessionRef.current && ev.sessionId !== sessionRef.current) return;
+      if (!sessionRef.current && !startingRef.current && terminalSessionIdsRef.current.has(ev.sessionId)) {
+        return;
+      }
+      if (startingRef.current) {
+        if (earlyEventsRef.current.length >= 500) earlyEventsRef.current.shift();
+        earlyEventsRef.current.push(ev);
+      }
 
       if (ev.authUrl) setAuthUrl(ev.authUrl);
       if (ev.deviceCode) setDeviceCode(ev.deviceCode);
@@ -100,27 +116,39 @@ export function SettingsCliAuthPanel({
         setPhase("running");
         if (ev.message) setStatusMessage(ev.message);
       } else if (ev.phase === "authenticated") {
+        terminalSessionIdsRef.current.add(ev.sessionId);
+        previousSessionIdsRef.current.add(ev.sessionId);
+        sessionRef.current = null;
         setPhase("authenticated");
         setStatusMessage(ev.message || t("sp.cliAuth.authCompleted", { label: providerLabel }));
         setSessionId(null);
-        void onAuthCompleted?.(true);
+        void onAuthCompletedRef.current?.(true);
       } else if (ev.phase === "completed") {
+        terminalSessionIdsRef.current.add(ev.sessionId);
+        previousSessionIdsRef.current.add(ev.sessionId);
+        sessionRef.current = null;
         setPhase("idle");
         setStatusMessage(ev.message || t("sp.cliAuth.processEnded"));
         setSessionId(null);
-        void onAuthCompleted?.(false);
+        void onAuthCompletedRef.current?.(false);
       } else if (ev.phase === "canceled") {
+        terminalSessionIdsRef.current.add(ev.sessionId);
+        previousSessionIdsRef.current.add(ev.sessionId);
+        sessionRef.current = null;
         setPhase("idle");
         setStatusMessage(t("sp.cliAuth.authCanceled"));
         setSessionId(null);
       } else if (ev.phase === "error") {
+        terminalSessionIdsRef.current.add(ev.sessionId);
+        previousSessionIdsRef.current.add(ev.sessionId);
+        sessionRef.current = null;
         setPhase("error");
         setStatusMessage(ev.error || t("sp.cliAuth.authFailed"));
         setSessionId(null);
       }
     });
     return unsubscribe;
-  }, [providerId, providerLabel, onAuthCompleted, t]);
+  }, [providerId, providerLabel, t]);
 
   useEffect(() => {
     if (autoStart) {
@@ -132,15 +160,34 @@ export function SettingsCliAuthPanel({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      startSeqRef.current += 1;
+      startingRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
       const sid = sessionRef.current;
       if (sid && typeof window.veloom?.providers?.cancelCliAuth === "function") {
         sessionRef.current = null;
+        previousSessionIdsRef.current.add(sid);
         void window.veloom.providers.cancelCliAuth(sid).catch(() => {});
       }
     };
   }, []);
 
   async function handleStartAuth() {
+    const prevSid = sessionRef.current;
+    if (prevSid) {
+      sessionRef.current = null;
+      previousSessionIdsRef.current.add(prevSid);
+      setSessionId(null);
+      if (typeof window.veloom?.providers?.cancelCliAuth === "function") {
+        void window.veloom.providers.cancelCliAuth(prevSid).catch(() => {});
+      }
+    }
+    const seq = ++startSeqRef.current;
+    startingRef.current = true;
+    earlyEventsRef.current = [];
     setPhase("running");
     setStatusMessage(
       interactiveLogin
@@ -155,15 +202,29 @@ export function SettingsCliAuthPanel({
     setLogs("");
     try {
       const res = await window.veloom.providers.startCliAuth(providerId);
-      if (!mountedRef.current) {
-        if (res.ok && res.sessionId && typeof window.veloom?.providers?.cancelCliAuth === "function") {
+      if (seq === startSeqRef.current) startingRef.current = false;
+      if (!mountedRef.current || seq !== startSeqRef.current) {
+        if (
+          res.ok &&
+          res.sessionId &&
+          !terminalSessionIdsRef.current.has(res.sessionId) &&
+          typeof window.veloom?.providers?.cancelCliAuth === "function"
+        ) {
+          previousSessionIdsRef.current.add(res.sessionId);
           void window.veloom.providers.cancelCliAuth(res.sessionId).catch(() => {});
         }
         return;
       }
+      const matchingEarly = earlyEventsRef.current.filter(
+        (ev) => !res.sessionId || ev.sessionId === res.sessionId
+      );
+      earlyEventsRef.current = [];
+      const alreadyTerminated = Boolean(res.sessionId && terminalSessionIdsRef.current.has(res.sessionId));
       if (!res.ok) {
-        setPhase("error");
-        setStatusMessage(res.error || t("sp.cliAuth.cannotStart"));
+        if (!alreadyTerminated) {
+          setPhase("error");
+          setStatusMessage(res.error || t("sp.cliAuth.cannotStart"));
+        }
         return;
       }
       if (res.authUrl) setAuthUrl(res.authUrl);
@@ -171,23 +232,40 @@ export function SettingsCliAuthPanel({
       setSupportsInput(Boolean(res.supportsInput));
       if (res.ptyMode) setPtyMode(true);
       if (res.status === "already_authenticated") {
-        setPhase("authenticated");
-        setStatusMessage(res.message || t("sp.cliAuth.alreadyAuthed", { label: providerLabel }));
-        setSessionId(null);
-        await onAuthCompleted?.(true);
+        if (!alreadyTerminated) {
+          setPhase("authenticated");
+          setStatusMessage(res.message || t("sp.cliAuth.alreadyAuthed", { label: providerLabel }));
+          sessionRef.current = null;
+          setSessionId(null);
+          await onAuthCompletedRef.current?.(true);
+        }
         return;
       }
       if (res.status === "manual_required") {
-        setPhase("idle");
-        setStatusMessage(res.message || t("sp.cliAuth.manualHint"));
+        if (!alreadyTerminated) {
+          setPhase("idle");
+          setStatusMessage(res.message || t("sp.cliAuth.manualHint"));
+          sessionRef.current = null;
+          setSessionId(null);
+        }
+        return;
+      }
+      if (alreadyTerminated) {
+        sessionRef.current = null;
         setSessionId(null);
         return;
       }
       sessionRef.current = res.sessionId ?? null;
       setSessionId(res.sessionId ?? null);
-      if (res.message) setStatusMessage(res.message);
+      if (res.message && !matchingEarly.some((ev) => Boolean(ev.message))) {
+        setStatusMessage(res.message);
+      }
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (seq === startSeqRef.current) {
+        startingRef.current = false;
+        earlyEventsRef.current = [];
+      }
+      if (!mountedRef.current || seq !== startSeqRef.current) return;
       setPhase("error");
       setStatusMessage(err instanceof Error ? err.message : String(err));
     }
@@ -197,47 +275,82 @@ export function SettingsCliAuthPanel({
     setChecking(true);
     try {
       const res = await window.veloom.providers.checkCliAuth(providerId);
+      if (!mountedRef.current) return;
       if (res.authStatus === "authenticated") {
         setPhase("authenticated");
         setStatusMessage(res.detail || t("sp.cliAuth.authActive", { label: providerLabel }));
-        if (sessionId) {
-          await window.veloom.providers.cancelCliAuth(sessionId);
+        const sid = sessionRef.current;
+        if (sid) {
+          sessionRef.current = null;
+          previousSessionIdsRef.current.add(sid);
           setSessionId(null);
+          await window.veloom.providers.cancelCliAuth(sid).catch(() => {});
         }
-        await onAuthCompleted?.(true);
+        await onAuthCompletedRef.current?.(true);
       } else if (res.authStatus === "needs_login") {
         setStatusMessage(res.detail || t("sp.cliAuth.notDetected"));
       } else {
         setStatusMessage(res.detail || t("sp.cliAuth.noProbeInterface"));
-        await onAuthCompleted?.(false);
+        await onAuthCompletedRef.current?.(false);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setStatusMessage(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setChecking(false);
+      if (mountedRef.current) setChecking(false);
     }
   }
 
   async function handleCancelAuth() {
-    if (sessionId) {
-      await window.veloom.providers.cancelCliAuth(sessionId);
+    const sid = sessionRef.current;
+    sessionRef.current = null;
+    startSeqRef.current += 1;
+    startingRef.current = false;
+    earlyEventsRef.current = [];
+    if (sid) {
+      previousSessionIdsRef.current.add(sid);
       setSessionId(null);
+      try {
+        await window.veloom.providers.cancelCliAuth(sid);
+      } catch (err) {
+        if (mountedRef.current) {
+          setPhase("error");
+          setStatusMessage(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
     }
+    if (!mountedRef.current) return;
     setPhase("idle");
     setStatusMessage(t("sp.cliAuth.authCanceled"));
   }
 
   async function handleSendInput(e: React.FormEvent) {
     e.preventDefault();
-    if (!sessionId) return;
-    await window.veloom.providers.sendCliAuthInput(sessionId, replyInput);
-    setReplyInput("");
+    const sid = sessionRef.current;
+    if (!sid) return;
+    try {
+      await window.veloom.providers.sendCliAuthInput(sid, replyInput);
+      if (mountedRef.current) setReplyInput("");
+    } catch (err) {
+      if (mountedRef.current) {
+        setStatusMessage(err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   async function handleCopyDeviceCode() {
     if (!deviceCode) return;
     try {
       await navigator.clipboard.writeText(deviceCode);
+      if (!mountedRef.current) return;
       setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 1800);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        if (mountedRef.current) setCopiedCode(false);
+      }, 1800);
     } catch {
       // ignore clipboard failures
     }
@@ -264,7 +377,7 @@ export function SettingsCliAuthPanel({
             data-tooltip={t("sp.cliAuth.collapsePanel")}
             aria-label={t("sp.cliAuth.collapsePanel")}
             onClick={() => {
-              if (sessionId) void handleCancelAuth();
+              if (sessionRef.current || startingRef.current) void handleCancelAuth();
               onClose();
             }}
           >
@@ -364,12 +477,12 @@ export function SettingsCliAuthPanel({
             active={phase === "running" && Boolean(sessionId)}
             onData={(data) => {
               if (sessionRef.current) {
-                void window.veloom.providers.sendCliAuthInput(sessionRef.current, data, true);
+                void window.veloom.providers.sendCliAuthInput(sessionRef.current, data, true).catch(() => {});
               }
             }}
             onResize={(cols, rows) => {
               if (sessionRef.current) {
-                void window.veloom.providers.resizeCliAuth(sessionRef.current, cols, rows);
+                void window.veloom.providers.resizeCliAuth(sessionRef.current, cols, rows).catch(() => {});
               }
             }}
           />

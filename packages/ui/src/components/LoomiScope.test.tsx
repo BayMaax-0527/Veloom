@@ -212,7 +212,7 @@ describe("Loomi 视野（轻量控制中心卡片 + 设置页完整治理）", (
     signal(2);
     click(/更多范围与规则/);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(onSettings).toHaveBeenCalledWith("models");
+    expect(onSettings).toHaveBeenCalledWith("sources");
     signal(3);
     click(/添加来源/);
     expect(screen.getByRole("dialog")).toBeTruthy();

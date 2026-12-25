@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import {
   isSupportedLocalePreference,
   resolveLocalePreference,
@@ -18,7 +18,7 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
   const { onTogglePalette, onToggleSettings } = params;
   const veloom = useVeloomClient();
 
-  const [preferences, setPreferences] = useState<AppPreferences>(() => {
+  const [preferences, setPreferencesState] = useState<AppPreferences>(() => {
     let next = DEFAULT_PREFERENCES;
     try {
       const savedTheme = window.localStorage.getItem("veloom:theme");
@@ -40,6 +40,72 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
     syncDocumentLocale(resolved);
     return next;
   });
+
+  const preferencesRef = useRef<AppPreferences>(preferences);
+  preferencesRef.current = preferences;
+  const latestSavedRef = useRef<AppPreferences | null>(null);
+  const updateSeqRef = useRef(0);
+  const latestAppliedSeqRef = useRef(0);
+  const updateQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingOptimisticRef = useRef<{
+    theme?: { seq: number; value: ThemePreference };
+    loomiAppearance?: { seq: number; value: AppPreferences["loomiAppearance"] };
+  }>({});
+
+  const overlayPendingOptimistic = useCallback((base: AppPreferences): AppPreferences => {
+    const pending = pendingOptimisticRef.current;
+    if (!pending.theme && !pending.loomiAppearance) return base;
+    return {
+      ...base,
+      ...(pending.theme ? { theme: pending.theme.value } : {}),
+      ...(pending.loomiAppearance ? { loomiAppearance: pending.loomiAppearance.value } : {}),
+    };
+  }, []);
+
+  const setPreferences = useCallback(
+    (action: SetStateAction<AppPreferences>) => {
+      if (typeof action === "function") {
+        setPreferencesState((prev) => {
+          const next = action(prev);
+          preferencesRef.current = next;
+          return next;
+        });
+      } else {
+        latestSavedRef.current = action;
+        const merged = overlayPendingOptimistic(action);
+        preferencesRef.current = merged;
+        setPreferencesState(merged);
+      }
+    },
+    [overlayPendingOptimistic]
+  );
+
+  const applySavedPreferences = useCallback(
+    (saved: AppPreferences, seq: number) => {
+      if (seq < latestAppliedSeqRef.current) return;
+      latestAppliedSeqRef.current = seq;
+      latestSavedRef.current = saved;
+      const pending = pendingOptimisticRef.current;
+      if (pending.theme && pending.theme.seq <= seq) delete pending.theme;
+      if (pending.loomiAppearance && pending.loomiAppearance.seq <= seq) delete pending.loomiAppearance;
+      const merged = overlayPendingOptimistic(saved);
+      preferencesRef.current = merged;
+      setPreferencesState(merged);
+    },
+    [overlayPendingOptimistic]
+  );
+
+  const enqueueSetPreferences = useCallback(
+    (patch: AppPreferencesPatch): Promise<AppPreferences> => {
+      const run = updateQueueRef.current.then(
+        () => veloom.settings.setPreferences(patch),
+        () => veloom.settings.setPreferences(patch)
+      );
+      updateQueueRef.current = run.catch(() => {});
+      return run;
+    },
+    [veloom]
+  );
 
   const [systemTheme, setSystemTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
@@ -132,52 +198,67 @@ export function useAppPreferences(params: { onTogglePalette: () => void; onToggl
 
   const handleUpdatePreferences = useCallback(
     async (patch: AppPreferencesPatch) => {
-      let prevAppearance: AppPreferences["loomiAppearance"] | undefined;
+      const seq = ++updateSeqRef.current;
+      const prevAppearance = preferencesRef.current.loomiAppearance;
       if (patch.loomiAppearance) {
-        const appearancePatch = patch.loomiAppearance;
-        setPreferences((prev) => {
-          prevAppearance = prev.loomiAppearance;
-          return {
-            ...prev,
-            loomiAppearance: normalizeLoomiAppearance(
-              appearancePatch,
-              normalizeLoomiAppearance(prev.loomiAppearance)
-            ),
-          };
+        const nextAppearance = normalizeLoomiAppearance(
+          patch.loomiAppearance,
+          normalizeLoomiAppearance(prevAppearance)
+        );
+        pendingOptimisticRef.current.loomiAppearance = { seq, value: nextAppearance };
+        setPreferencesState((prev) => {
+          const next = { ...prev, loomiAppearance: nextAppearance };
+          preferencesRef.current = next;
+          return next;
         });
       }
       try {
-        const saved = await veloom.settings.setPreferences(patch);
-        setPreferences(saved);
+        const saved = await enqueueSetPreferences(patch);
+        applySavedPreferences(saved, seq);
         return saved;
       } catch (err) {
-        if (patch.loomiAppearance) {
-          setPreferences((cur) => ({ ...cur, loomiAppearance: prevAppearance }));
+        if (patch.loomiAppearance && pendingOptimisticRef.current.loomiAppearance?.seq === seq) {
+          delete pendingOptimisticRef.current.loomiAppearance;
+          const rollbackAppearance = latestSavedRef.current
+            ? latestSavedRef.current.loomiAppearance
+            : prevAppearance;
+          setPreferencesState((cur) => {
+            const next = { ...cur, loomiAppearance: rollbackAppearance };
+            preferencesRef.current = next;
+            return next;
+          });
         }
         throw err;
       }
     },
-    [veloom]
+    [applySavedPreferences, enqueueSetPreferences]
   );
 
   const handleChangeThemePreference = useCallback(
     (next: ThemePreference) => {
-      let prevTheme: ThemePreference | null = null;
-      setPreferences((prev) => {
-        prevTheme = prev.theme;
-        return { ...prev, theme: next };
+      const seq = ++updateSeqRef.current;
+      const prevTheme = preferencesRef.current.theme;
+      pendingOptimisticRef.current.theme = { seq, value: next };
+      setPreferencesState((prev) => {
+        const updated = { ...prev, theme: next };
+        preferencesRef.current = updated;
+        return updated;
       });
-      void veloom.settings
-        .setPreferences({ theme: next })
-        .then(setPreferences)
+      void enqueueSetPreferences({ theme: next })
+        .then((saved) => applySavedPreferences(saved, seq))
         .catch(() => {
-          if (prevTheme) {
-            const rollback = prevTheme;
-            setPreferences((cur) => (cur.theme === next ? { ...cur, theme: rollback } : cur));
+          if (pendingOptimisticRef.current.theme?.seq === seq) {
+            delete pendingOptimisticRef.current.theme;
+            const rollback = latestSavedRef.current?.theme ?? prevTheme;
+            setPreferencesState((cur) => {
+              const updated = cur.theme === next ? { ...cur, theme: rollback } : cur;
+              preferencesRef.current = updated;
+              return updated;
+            });
           }
         });
     },
-    [veloom]
+    [applySavedPreferences, enqueueSetPreferences]
   );
 
   return {

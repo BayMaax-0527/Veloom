@@ -9,7 +9,7 @@ import {
 } from "@veloom/shared";
 import { Loader2, LogIn, RefreshCw, Terminal } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
@@ -76,9 +76,24 @@ export function PluginsWorkbenchDetailConfig({
   const [cliEditDesc, setCliEditDesc] = useState("");
   const [cliEditInstructions, setCliEditInstructions] = useState("");
   const [settingDrafts, setSettingDrafts] = useState<Record<string, string>>({});
+  const settingDraftsRef = useRef<Record<string, string>>({});
+  settingDraftsRef.current = settingDrafts;
+  const dirtyFieldsRef = useRef<Set<string>>(new Set());
+  const hydratedEntryKeyRef = useRef<string | null>(null);
+  const [syncNonce, setSyncNonce] = useState(0);
   const hasCliBrowserLogin = Boolean(entry.manifest?.cli?.loginArgs?.length);
   const [cliAdvancedOpen, setCliAdvancedOpen] = useState(!hasCliBrowserLogin);
   const [lastCliEntryKey, setLastCliEntryKey] = useState(entry.key);
+
+  function markDirty(field: string) {
+    dirtyFieldsRef.current.add(field);
+  }
+
+  function clearDirtyFields(predicate: (field: string) => boolean) {
+    for (const field of Array.from(dirtyFieldsRef.current)) {
+      if (predicate(field)) dirtyFieldsRef.current.delete(field);
+    }
+  }
 
   if (lastCliEntryKey !== entry.key) {
     setLastCliEntryKey(entry.key);
@@ -113,43 +128,78 @@ export function PluginsWorkbenchDetailConfig({
     : "";
 
   useEffect(() => {
-    setInlineOAuthClientId(mcpOAuthClientId);
-    setInlineOAuthClientSecret(mcpOAuthClientSecret);
-    setInlineOAuthScopes(mcpOAuthScopes);
-    setInlineOAuthCallbackPort(mcpOAuthCallbackPort);
-  }, [mcpOAuthClientId, mcpOAuthClientSecret, mcpOAuthScopes, mcpOAuthCallbackPort]);
+    const entryChanged = hydratedEntryKeyRef.current !== entry.key;
+    if (entryChanged) {
+      hydratedEntryKeyRef.current = entry.key;
+      dirtyFieldsRef.current.clear();
+    }
+    const isDirty = (field: string) => !entryChanged && dirtyFieldsRef.current.has(field);
 
-  useEffect(() => {
+    if (!isDirty("oauthClientId")) setInlineOAuthClientId(mcpOAuthClientId);
+    if (!isDirty("oauthClientSecret")) setInlineOAuthClientSecret(mcpOAuthClientSecret);
+    if (!isDirty("oauthScopes")) setInlineOAuthScopes(mcpOAuthScopes);
+    if (!isDirty("oauthCallbackPort")) setInlineOAuthCallbackPort(mcpOAuthCallbackPort);
+
     const keys = structuredEnvSignature ? structuredEnvSignature.split("|") : [];
     if (entry.mcpServer) {
-      setInlineMcpUrl(entry.mcpServer.url ?? "");
-      setInlineMcpCommand(entry.mcpServer.command ?? "");
-      setInlineMcpArgs(JSON.stringify(entry.mcpServer.args ?? []));
+      if (!isDirty("mcpUrl")) setInlineMcpUrl(entry.mcpServer.url ?? "");
+      if (!isDirty("mcpCommand")) setInlineMcpCommand(entry.mcpServer.command ?? "");
+      if (!isDirty("mcpArgs")) setInlineMcpArgs(JSON.stringify(entry.mcpServer.args ?? []));
       const rawEnv = entry.mcpServer.env ?? {};
       if (keys.length > 0) {
         const keySet = new Set(keys);
-        const structured: Record<string, string> = {};
         const leftover: Record<string, string> = {};
-        for (const k of keys) structured[k] = rawEnv[k] ?? "";
         for (const [k, v] of Object.entries(rawEnv)) {
           if (!keySet.has(k)) leftover[k] = v;
         }
-        setStructuredEnvValues(structured);
-        setExtraMcpEnv(formatKeyValueLines(leftover, "="));
+        setStructuredEnvValues((prev) => {
+          const next: Record<string, string> = {};
+          for (const k of keys) {
+            next[k] = isDirty(`env:${k}`) ? (prev[k] ?? "") : (rawEnv[k] ?? "");
+          }
+          return next;
+        });
+        if (!isDirty("extraMcpEnv")) setExtraMcpEnv(formatKeyValueLines(leftover, "="));
       } else {
-        setStructuredEnvValues({});
-        setExtraMcpEnv(formatKeyValueLines(rawEnv, "="));
+        if (entryChanged) setStructuredEnvValues({});
+        if (!isDirty("extraMcpEnv")) setExtraMcpEnv(formatKeyValueLines(rawEnv, "="));
       }
-      setInlineMcpHeaders(formatKeyValueLines(entry.mcpServer.headers, ":"));
+      if (!isDirty("mcpHeaders")) setInlineMcpHeaders(formatKeyValueLines(entry.mcpServer.headers, ":"));
     }
     if (entry.manifest?.cli) {
-      setCliEditCommand(entry.manifest.settings?.cliCommand?.trim() || entry.manifest.cli.command);
-      setCliEditVersionArgs(JSON.stringify(entry.manifest.cli.versionArgs ?? ["--version"]));
-      setCliEditDesc(entry.manifest.description);
-      setCliEditInstructions("");
+      if (!isDirty("cliCommand")) {
+        setCliEditCommand(entry.manifest.settings?.cliCommand?.trim() || entry.manifest.cli.command);
+      }
+      if (!isDirty("cliVersionArgs")) {
+        setCliEditVersionArgs(JSON.stringify(entry.manifest.cli.versionArgs ?? ["--version"]));
+      }
+      if (!isDirty("cliDesc")) setCliEditDesc(entry.manifest.description);
+      if (entryChanged || !isDirty("cliInstructions")) setCliEditInstructions("");
     }
-    setSettingDrafts({ ...(entry.manifest?.settings ?? {}) });
-  }, [entry.key, entry.enabled, entry.mcpServer, entry.manifest, settingsSignature, structuredEnvSignature]);
+    const nextSettings = entry.manifest?.settings ?? {};
+    setSettingDrafts((prev) => {
+      if (entryChanged) return { ...nextSettings };
+      const merged: Record<string, string> = { ...nextSettings };
+      for (const field of dirtyFieldsRef.current) {
+        if (field.startsWith("setting:")) {
+          const k = field.slice("setting:".length);
+          if (Object.hasOwn(prev, k)) merged[k] = prev[k]!;
+        }
+      }
+      return merged;
+    });
+  }, [
+    entry.key,
+    entry.mcpServer,
+    entry.manifest,
+    settingsSignature,
+    structuredEnvSignature,
+    mcpOAuthClientId,
+    mcpOAuthClientSecret,
+    mcpOAuthScopes,
+    mcpOAuthCallbackPort,
+    syncNonce,
+  ]);
 
   async function preserveLoomEdits() {
     if (await saveBeforeLoomScopeChange()) return true;
@@ -218,7 +268,15 @@ export function PluginsWorkbenchDetailConfig({
       enabled: srv.enabled,
     });
     setBearerTokenDraft("");
+    clearDirtyFields(
+      (field) =>
+        field.startsWith("mcp") ||
+        field.startsWith("oauth") ||
+        field === "extraMcpEnv" ||
+        field.startsWith("env:")
+    );
     await onReloadExtensions();
+    setSyncNonce((n) => n + 1);
     return true;
   }
 
@@ -248,7 +306,9 @@ export function PluginsWorkbenchDetailConfig({
         showNotice(res.error || t("pc.detailConfig.ghCliImportFailed"), "error");
         return;
       }
+      dirtyFieldsRef.current.delete("mcpHeaders");
       await onReloadExtensions();
+      setSyncNonce((n) => n + 1);
       recheckWithSavedConfig(entry.key);
       showNotice(t("pc.detailConfig.ghCliImportSuccess", { name: entry.displayName }));
     } catch (err) {
@@ -291,7 +351,11 @@ export function PluginsWorkbenchDetailConfig({
       }
       invalidateAuth(entry.key);
       await window.veloom.extensions.updatePluginSetting(entry.manifest!.id, fieldKey, value.trim());
+      if (settingDraftsRef.current[fieldKey] === value) {
+        dirtyFieldsRef.current.delete(`setting:${fieldKey}`);
+      }
       await onReloadExtensions();
+      setSyncNonce((n) => n + 1);
       recheckWithSavedConfig(entry.key);
       showNotice(
         entry.manifest?.senseSources?.length
@@ -329,19 +393,37 @@ export function PluginsWorkbenchDetailConfig({
               loggingIn={loggingIn}
               importingGhCli={importingGhCli}
               inlineMcpUrl={inlineMcpUrl}
-              onChangeUrl={setInlineMcpUrl}
+              onChangeUrl={(val) => {
+                markDirty("mcpUrl");
+                setInlineMcpUrl(val);
+              }}
               bearerTokenDraft={bearerTokenDraft}
               onChangeBearerToken={setBearerTokenDraft}
               inlineOAuthClientId={inlineOAuthClientId}
-              onChangeOAuthClientId={setInlineOAuthClientId}
+              onChangeOAuthClientId={(val) => {
+                markDirty("oauthClientId");
+                setInlineOAuthClientId(val);
+              }}
               inlineOAuthClientSecret={inlineOAuthClientSecret}
-              onChangeOAuthClientSecret={setInlineOAuthClientSecret}
+              onChangeOAuthClientSecret={(val) => {
+                markDirty("oauthClientSecret");
+                setInlineOAuthClientSecret(val);
+              }}
               inlineOAuthScopes={inlineOAuthScopes}
-              onChangeOAuthScopes={setInlineOAuthScopes}
+              onChangeOAuthScopes={(val) => {
+                markDirty("oauthScopes");
+                setInlineOAuthScopes(val);
+              }}
               inlineOAuthCallbackPort={inlineOAuthCallbackPort}
-              onChangeOAuthCallbackPort={setInlineOAuthCallbackPort}
+              onChangeOAuthCallbackPort={(val) => {
+                markDirty("oauthCallbackPort");
+                setInlineOAuthCallbackPort(val);
+              }}
               inlineMcpHeaders={inlineMcpHeaders}
-              onChangeHeaders={setInlineMcpHeaders}
+              onChangeHeaders={(val) => {
+                markDirty("mcpHeaders");
+                setInlineMcpHeaders(val);
+              }}
               onOpenBrowserLogin={
                 onOpenLogin ? () => void runAction(entry.key, () => onOpenLogin(true)) : undefined
               }
@@ -359,16 +441,26 @@ export function PluginsWorkbenchDetailConfig({
               credentialsUnavailable={entry.mcpServer.credentialsUnavailable}
               structuredKeys={structuredEnvKeys}
               structuredValues={structuredEnvValues}
-              onChangeStructuredKey={(key, val) =>
-                setStructuredEnvValues((prev) => ({ ...prev, [key]: val }))
-              }
+              onChangeStructuredKey={(key, val) => {
+                markDirty(`env:${key}`);
+                setStructuredEnvValues((prev) => ({ ...prev, [key]: val }));
+              }}
               homepageUrl={entry.homepageUrl ?? entry.marketplaceItem?.homepageUrl}
               inlineMcpCommand={inlineMcpCommand}
-              onChangeCommand={setInlineMcpCommand}
+              onChangeCommand={(val) => {
+                markDirty("mcpCommand");
+                setInlineMcpCommand(val);
+              }}
               inlineMcpArgs={inlineMcpArgs}
-              onChangeArgs={setInlineMcpArgs}
+              onChangeArgs={(val) => {
+                markDirty("mcpArgs");
+                setInlineMcpArgs(val);
+              }}
               extraMcpEnv={extraMcpEnv}
-              onChangeExtraEnv={setExtraMcpEnv}
+              onChangeExtraEnv={(val) => {
+                markDirty("extraMcpEnv");
+                setExtraMcpEnv(val);
+              }}
               onOpenExternalUrl={(url) => void window.veloom.files.openExternalUrl(url)}
             />
           )}
@@ -445,7 +537,10 @@ export function PluginsWorkbenchDetailConfig({
                 <input
                   type="text"
                   value={cliEditCommand}
-                  onChange={(e) => setCliEditCommand(e.target.value)}
+                  onChange={(e) => {
+                    markDirty("cliCommand");
+                    setCliEditCommand(e.target.value);
+                  }}
                 />
               </label>
               <label className="vl-field">
@@ -453,20 +548,33 @@ export function PluginsWorkbenchDetailConfig({
                 <input
                   type="text"
                   value={cliEditVersionArgs}
-                  onChange={(e) => setCliEditVersionArgs(e.target.value)}
+                  onChange={(e) => {
+                    markDirty("cliVersionArgs");
+                    setCliEditVersionArgs(e.target.value);
+                  }}
                 />
               </label>
             </div>
             <label className="vl-field">
               <span>{t("pc.cli.descLabel")}</span>
-              <input type="text" value={cliEditDesc} onChange={(e) => setCliEditDesc(e.target.value)} />
+              <input
+                type="text"
+                value={cliEditDesc}
+                onChange={(e) => {
+                  markDirty("cliDesc");
+                  setCliEditDesc(e.target.value);
+                }}
+              />
             </label>
             <label className="vl-field">
               <span>{t("pc.detailConfig.cliInstructionsLabel")}</span>
               <textarea
                 rows={3}
                 value={cliEditInstructions}
-                onChange={(e) => setCliEditInstructions(e.target.value)}
+                onChange={(e) => {
+                  markDirty("cliInstructions");
+                  setCliEditInstructions(e.target.value);
+                }}
                 placeholder={t("pc.detailConfig.cliInstructionsPlaceholder")}
               />
             </label>
@@ -490,7 +598,9 @@ export function PluginsWorkbenchDetailConfig({
                       showNotice(res.error || t("error.saveFailed"), "error");
                       return;
                     }
+                    clearDirtyFields((field) => field.startsWith("cli"));
                     await onReloadExtensions();
+                    setSyncNonce((n) => n + 1);
                     recheckWithSavedConfig(entry.key);
                     showNotice(t("pc.detailConfig.localCliSaved"));
                   })
@@ -571,6 +681,7 @@ export function PluginsWorkbenchDetailConfig({
                         disabled={!entry.enabled || Boolean(checkingAuth)}
                         onChange={(e) => {
                           const nextVal = e.target.value;
+                          markDirty(`setting:${field.key}`);
                           setSettingDrafts((prev) => ({ ...prev, [field.key]: nextVal }));
                           void handleSaveDeclarativeSetting(field.key, nextVal, field.label);
                         }}
@@ -616,7 +727,10 @@ export function PluginsWorkbenchDetailConfig({
                     activeProfile={activeProfileVal}
                     disabled={!entry.enabled}
                     saving={busyKeys.has(`${entry.key}:setting:${field.key}`)}
-                    onChange={(nextVal) => setSettingDrafts((prev) => ({ ...prev, [field.key]: nextVal }))}
+                    onChange={(nextVal) => {
+                      markDirty(`setting:${field.key}`);
+                      setSettingDrafts((prev) => ({ ...prev, [field.key]: nextVal }));
+                    }}
                     onSave={(nextVal) => handleSaveDeclarativeSetting(field.key, nextVal, field.label)}
                   />
                 );
@@ -630,7 +744,10 @@ export function PluginsWorkbenchDetailConfig({
                       type="text"
                       value={currentValue}
                       placeholder={field.placeholder}
-                      onChange={(e) => setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      onChange={(e) => {
+                        markDirty(`setting:${field.key}`);
+                        setSettingDrafts((prev) => ({ ...prev, [field.key]: e.target.value }));
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                           e.preventDefault();
@@ -683,7 +800,10 @@ export function PluginsWorkbenchDetailConfig({
                     <input
                       type="text"
                       value={cliEditCommand}
-                      onChange={(e) => setCliEditCommand(e.target.value)}
+                      onChange={(e) => {
+                        markDirty("cliCommand");
+                        setCliEditCommand(e.target.value);
+                      }}
                       placeholder={entry.manifest.cli.command}
                     />
                     <button
@@ -699,7 +819,9 @@ export function PluginsWorkbenchDetailConfig({
                             "cliCommand",
                             cliEditCommand.trim() || entry.manifest!.cli!.command
                           );
+                          dirtyFieldsRef.current.delete("cliCommand");
                           await onReloadExtensions();
+                          setSyncNonce((n) => n + 1);
                           recheckWithSavedConfig(entry.key);
                           showNotice(t("pc.detailConfig.cliPathSaved", { name: entry.displayName }));
                         })

@@ -310,7 +310,7 @@ export function PluginsWorkbenchView({
     if (!activeDetail || activeDetail.kind !== "installed") return;
     const entry = activeDetail.entry;
     if (!entry.enabled) return;
-    if (authProbes[entry.key] || authRequests.current.has(entry.key)) return;
+    if (currentAuthProbes.current[entry.key] || authRequests.current.has(entry.key)) return;
     if (
       entry.mcpServer ||
       entry.manifest?.cli ||

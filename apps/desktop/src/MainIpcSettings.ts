@@ -53,7 +53,8 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     return { ok: true, clearedSessions: cleared };
   });
   handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic());
-  handle("veloom:settings:setPreferences", async (_e, patch: AppPreferencesPatch) => {
+  let preferencesChain: Promise<unknown> = Promise.resolve();
+  const applySetPreferences = async (patch: AppPreferencesPatch) => {
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
@@ -122,6 +123,14 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       }
     }
     return maskAppPreferencesForIpc(updated);
+  };
+  handle("veloom:settings:setPreferences", (_e, patch: AppPreferencesPatch) => {
+    const run = preferencesChain.then(
+      () => applySetPreferences(patch),
+      () => applySetPreferences(patch)
+    );
+    preferencesChain = run.catch(() => {});
+    return run;
   });
   handle("veloom:settings:pickCliExecutable", async () => {
     const result = await dialog.showOpenDialog({
