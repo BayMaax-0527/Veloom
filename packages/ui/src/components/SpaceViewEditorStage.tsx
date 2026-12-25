@@ -182,14 +182,13 @@ export function SpaceViewEditorStage({
     handler(fileQuestion(openFile, selectedText ? { ...anchor, selectedText } : anchor), openFile.path);
   }
 
-  function createFromOpenFile(nodeIds?: string[]) {
+  function sendOpenFileToAi(nodeIds?: string[]) {
     const scopedNodes = nodeIds && nodeIds.length > 0 ? nodeIds : undefined;
     const sourceLabel = scopedNodes
       ? t("sf.stage.selectedBranchLabel", { name: openFile.name, count: scopedNodes.length })
       : openFile.name;
     onAskAiInChat("", openFile.path, {
       nodeIds: scopedNodes,
-      promptIntent: "create",
       sourceLabel,
     });
   }
@@ -412,7 +411,7 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
-            onCreateFromMap={(nodeIds) => createFromOpenFile(nodeIds)}
+            onCreateFromMap={(nodeIds) => sendOpenFileToAi(nodeIds)}
             onReload={() => onReloadFromDisk(true)}
             filePath={openFile.path}
             relativePath={openFile.relativePath}
@@ -658,7 +657,6 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             onBack={onReturnToDirectory}
             onAskHere={(selectedText: string) => askAboutFile(onAskAiInChat, selectedText)}
-            onCreateFromDocument={() => createFromOpenFile()}
             value={fileContent}
             documentTitle={openFile.name}
             documentFilePath={openFile.path}

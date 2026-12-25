@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.js";
+import { fileQuestion } from "./SpaceViewHelpers.js";
 import {
   MarkdownDocAudioOverlay,
   MarkdownDocDictationCapsule,
@@ -191,6 +192,23 @@ describe("Markdown dictation V2 & Audio overlay UI", () => {
 
     playSpy.mockRestore();
     pauseSpy.mockRestore();
+  });
+
+  it("unifies document AI entry to '发给 AI' without boilerplate when unanchored", () => {
+    const file = {
+      name: "Plan.md",
+      path: "/workspace/Plan.md",
+      relativePath: "Plan.md",
+      isDirectory: false,
+      size: 120,
+      ext: ".md",
+    };
+    expect(fileQuestion(file)).toBe("");
+    expect(fileQuestion(file, { selectedText: "核心结论" })).toContain("核心结论");
+
+    render(<MarkdownEditorHeader {...baseToolbarProps} onTriggerAskHere={vi.fn()} />);
+    expect(screen.getAllByRole("button", { name: /发给 AI|Send to AI/i }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /以此创作|Create from/i })).toBeNull();
   });
 });
 

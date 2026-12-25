@@ -82,7 +82,6 @@ interface Props {
   onSelectionChange?: (selectedText: string) => void;
   onAskAiForSelection?: (selectedText: string, instruction?: string, selectionStart?: number) => void;
   onAskHere?: (selectedText: string) => void;
-  onCreateFromDocument?: () => void;
   onRewriteDocument?: () => void;
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
@@ -133,7 +132,6 @@ function MarkdownEditorDocument({
   onSelectionChange,
   onAskAiForSelection,
   onAskHere,
-  onCreateFromDocument,
   onRewriteDocument,
   rewriteDocumentLabel,
   rewriteDocumentActive = false,
@@ -629,16 +627,6 @@ function MarkdownEditorDocument({
         onOpenImageUpload={managed ? undefined : () => fileImageInputRef.current?.click()}
         onBrowseAiChanges={handleBrowseAiChanges}
         onOpenInlineAiReply={onOpenInlineAiReply}
-        onTriggerCreateFromDocument={
-          onCreateFromDocument
-            ? () => {
-                void (async () => {
-                  if (dirty && !(await handleSave())) return;
-                  onCreateFromDocument();
-                })();
-              }
-            : undefined
-        }
         onTriggerRewriteDocument={onRewriteDocument}
         rewriteDocumentLabel={rewriteDocumentLabel}
         rewriteDocumentActive={rewriteDocumentActive}

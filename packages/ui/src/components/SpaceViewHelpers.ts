@@ -294,7 +294,7 @@ export function fileQuestion(file: FileEntry, anchor?: CanvasAnchor): string {
     .filter(Boolean)
     .join(" · ");
   const selection = anchor?.selectedText?.trim();
-  if (!location && !selection) return t("sf.cat.questionFile", { path: file.relativePath });
+  if (!location && !selection) return "";
   const quote = selection ? `\n> ${selection.slice(0, 600)}\n` : "";
   return location
     ? t("sf.cat.questionSelectionAt", { path: file.relativePath, location, quote })

@@ -334,10 +334,10 @@ function AppChatComposerSeat({
           autoFocus={quickMode === "bar"}
           placeholder={
             quickMode === "bar"
-              ? quickSources.some((s) => s.reference?.promptIntent === "create")
-                ? tr("ah.composer.quickPlaceholderCreate")
-                : quickSources.some((s) => s.kind === "todo")
-                  ? tr("ah.composer.quickPlaceholderTodo")
+              ? quickSources.some((s) => s.kind === "todo")
+                ? tr("ah.composer.quickPlaceholderTodo")
+                : quickSources.length > 0
+                  ? tr("ah.composer.quickPlaceholderWithContext")
                   : tr("ah.composer.quickPlaceholderDefault")
               : undefined
           }

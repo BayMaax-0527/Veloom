@@ -181,7 +181,7 @@ export const EN_MINDMAP_SURFACE_CHARTS = {
     "Regarding the selected data point ({summary}) in chart file `{path}`, please help me analyze or refine the chart:",
   "ms.chart.askFilePrompt": "Please inspect project chart file `{path}` ({title}):",
   "ms.chart.askSelectedBtn": "Ask about selection",
-  "ms.chart.askHereBtn": "Ask here",
+  "ms.chart.askHereBtn": "Send to AI",
   "ms.chart.previewToolbarAria": "Chart file preview toolbar",
   "ms.chart.capsuleRows": " · {count} rows",
   "ms.chart.viewOrSourceAria": "Chart view or source",
@@ -233,9 +233,8 @@ export const EN_MINDMAP_SURFACE_CHARTS = {
 
   // Mindmap toolbars & actions
   "ms.mm.aiRewriteSelected": "AI Rewrite Selected Nodes",
-  "ms.mm.createFromSelectionTitle":
-    "Create freely (PPT / Doc / HTML, etc.) using the selected branch, images, and attachments",
-  "ms.mm.createFromMap": "Create from Map",
+  "ms.mm.createFromSelectionTitle": "Send selected branch with its images and attachments to AI",
+  "ms.mm.createFromMap": "Send to AI",
   "ms.mm.nodeCount": "{count} nodes",
   "ms.mm.addFrameForSelectedTitle": "Group selected nodes in a frame",
   "ms.mm.addFrame": "Add Frame",

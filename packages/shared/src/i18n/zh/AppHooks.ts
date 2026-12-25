@@ -130,6 +130,7 @@ export const ZH_APP_HOOKS = {
   "ah.timeline.chatReply": "对话回复",
   "ah.timeline.codePlaceholder": "[代码]",
   "ah.timeline.attachmentPreview": "[附件] {names}",
+  "ah.composer.quickPlaceholderWithContext": "基于已带入内容，告诉 AI 想做什么…",
   "ah.composer.quickPlaceholderCreate": "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…",
   "ah.composer.quickPlaceholderTodo":
     "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…",

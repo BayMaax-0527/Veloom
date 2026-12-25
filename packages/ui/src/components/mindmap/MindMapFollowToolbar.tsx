@@ -12,11 +12,11 @@ import {
   Paperclip,
   Pencil,
   Rows3,
+  SendHorizontal,
   Slash,
   Sparkles,
   Trash2,
   Unlink,
-  Wand2,
   Waypoints,
 } from "lucide-react";
 import type { MindMapDocument, MindMapNode } from "../../../../shared/src/Mindmap.js";
@@ -138,7 +138,7 @@ export function MindMapFollowToolbar(props: MindMapFollowToolbarProps) {
           aria-label={t("ms.mm.createFromMap")}
           onClick={onCreateFromSelection}
         >
-          <Wand2 size={14} />
+          <SendHorizontal size={14} />
         </button>
       )}
       <span className="mm-follow-sep" />

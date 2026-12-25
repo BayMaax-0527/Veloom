@@ -401,13 +401,6 @@ function MindMapInner({
         onExport={(format) => void handleExport(format)}
         onOpenKeysDialog={() => setDialog({ kind: "keys" })}
         onAskHere={onAskHere}
-        onCreateFromMap={
-          onCreateFromMap
-            ? () => {
-                void triggerCreateFromMap(undefined);
-              }
-            : undefined
-        }
       />
 
       <MindMapRecoveryAndModeBanners

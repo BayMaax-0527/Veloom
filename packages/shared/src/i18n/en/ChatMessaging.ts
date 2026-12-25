@@ -223,7 +223,7 @@ export const EN_CHAT_MESSAGING = {
 
   // SpreadsheetPreview
   "cm.sheet.askAi": "Ask AI",
-  "cm.sheet.askHere": "Ask here",
+  "cm.sheet.askHere": "Send to AI",
   "cm.sheet.askRangePrompt":
     "For range `{range}` in spreadsheet `{path}`:\n```\n{preview}\n```\n\nPlease help analyze or update the data in this range:",
   "cm.sheet.backToFiles": "Back to file list",

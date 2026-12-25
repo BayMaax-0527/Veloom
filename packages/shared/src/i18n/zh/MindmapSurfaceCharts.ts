@@ -179,7 +179,7 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
     "关于图表文件 `{path}` 中选中的数据项（{summary}），请帮我深入分析或调整图表：",
   "ms.chart.askFilePrompt": "请查看项目图表文件 `{path}`（{title}）：",
   "ms.chart.askSelectedBtn": "追问选中项",
-  "ms.chart.askHereBtn": "在此询问",
+  "ms.chart.askHereBtn": "发给 AI",
   "ms.chart.previewToolbarAria": "图表文件预览工具栏",
   "ms.chart.capsuleRows": " · {count} 行",
   "ms.chart.viewOrSourceAria": "图表视图或源码",
@@ -231,8 +231,8 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
 
   // Mindmap toolbars & actions
   "ms.mm.aiRewriteSelected": "AI 改写所选节点",
-  "ms.mm.createFromSelectionTitle": "以所选分支及其中图片、附件为提示词自由创作（PPT / 文档 / HTML 等）",
-  "ms.mm.createFromMap": "以此创作",
+  "ms.mm.createFromSelectionTitle": "将所选分支及其中图片、附件发给 AI",
+  "ms.mm.createFromMap": "发给 AI",
   "ms.mm.nodeCount": "{count} 个节点",
   "ms.mm.addFrameForSelectedTitle": "为所选节点添加外框",
   "ms.mm.addFrame": "添加外框",

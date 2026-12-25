@@ -114,7 +114,7 @@ export const EN_MARKDOWN_RICH = {
   "mr.header.moreActions": "More document actions",
   "mr.header.createFromDoc": "Create from this",
   "mr.header.aiOrganize": "AI Organize",
-  "mr.header.askHere": "Ask here",
+  "mr.header.askHere": "Send to AI",
   "mr.header.outline": "Outline",
   "mr.header.outlineOpen": "Outline is open",
   "mr.header.modeRich": "Visual editor",

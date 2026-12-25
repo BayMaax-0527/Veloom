@@ -21,7 +21,6 @@ import {
   Sparkles,
   Spline,
   Undo2,
-  Wand2,
   Waypoints,
 } from "lucide-react";
 import {
@@ -84,7 +83,6 @@ export interface MindMapToolbarProps {
   onExport: (format: MindMapExportFormat) => void;
   onOpenKeysDialog: () => void;
   onAskHere?: () => void;
-  onCreateFromMap?: () => void;
 }
 
 export function MindMapToolbar(props: MindMapToolbarProps) {
@@ -129,7 +127,6 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
     onExport,
     onOpenKeysDialog,
     onAskHere,
-    onCreateFromMap,
   } = props;
 
   const { t } = useT();
@@ -147,19 +144,6 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
   }));
 
   const headerItems: ToolbarActionItem[] = [
-    ...(onCreateFromMap
-      ? [
-          {
-            id: "create-from-map",
-            label: t("ms.mm.createFromMap"),
-            icon: <Wand2 size={14} />,
-            display: "pill" as const,
-            priority: 10,
-            menuOnly: editing,
-            onSelect: onCreateFromMap,
-          },
-        ]
-      : []),
     ...(onAskHere
       ? [
           {
@@ -167,7 +151,7 @@ export function MindMapToolbar(props: MindMapToolbarProps) {
             label: t("ms.chart.askHereBtn"),
             icon: <Sparkles size={14} />,
             display: "pill" as const,
-            priority: 20,
+            priority: 10,
             menuOnly: editing,
             onSelect: onAskHere,
           },

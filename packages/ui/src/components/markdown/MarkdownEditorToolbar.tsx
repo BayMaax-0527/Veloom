@@ -83,7 +83,6 @@ export interface MarkdownEditorHeaderProps {
   onOpenImageUpload?: () => void;
   onBrowseAiChanges: () => void;
   onOpenInlineAiReply?: () => void;
-  onTriggerCreateFromDocument?: () => void;
   onTriggerRewriteDocument?: () => void;
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
@@ -138,7 +137,6 @@ export function MarkdownEditorHeader({
   onOpenImageUpload,
   onBrowseAiChanges,
   onOpenInlineAiReply,
-  onTriggerCreateFromDocument,
   onTriggerRewriteDocument,
   rewriteDocumentLabel,
   rewriteDocumentActive = false,
@@ -177,19 +175,6 @@ export function MarkdownEditorHeader({
 
   const headerItems: ToolbarActionItem[] = [
     ...(embeddedActions ?? []),
-    ...(onTriggerCreateFromDocument
-      ? [
-          {
-            id: "create-from-doc",
-            label: t("mr.header.createFromDoc"),
-            icon: <Wand2 size={14} />,
-            display: "pill" as const,
-            priority: 10,
-            menuOnly: mode !== "preview",
-            onSelect: onTriggerCreateFromDocument,
-          },
-        ]
-      : []),
     ...(onTriggerRewriteDocument
       ? [
           {

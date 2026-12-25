@@ -221,7 +221,7 @@ export const ZH_CHAT_MESSAGING = {
 
   // SpreadsheetPreview
   "cm.sheet.askAi": "询问 AI",
-  "cm.sheet.askHere": "在此询问",
+  "cm.sheet.askHere": "发给 AI",
   "cm.sheet.askRangePrompt":
     "针对表格 `{path}` 的选区 `{range}`：\n```\n{preview}\n```\n\n请帮我分析或修改该区域数据：",
   "cm.sheet.backToFiles": "返回文件列表",

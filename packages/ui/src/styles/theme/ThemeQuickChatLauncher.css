@@ -732,6 +732,28 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   line-height: 1.4;
 }
 
+.vl-quick-source-compact {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: var(--vl-text-xs);
+  color: var(--vl-ink-2);
+}
+
+.vl-quick-source-compact svg {
+  flex-shrink: 0;
+}
+
+.vl-quick-source-compact-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .vl-quick-source details {
   flex: 1;
   min-width: 0;

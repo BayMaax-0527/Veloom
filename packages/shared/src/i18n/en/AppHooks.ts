@@ -138,6 +138,7 @@ export const EN_APP_HOOKS = {
   "ah.timeline.chatReply": "Chat Reply",
   "ah.timeline.codePlaceholder": "[Code]",
   "ah.timeline.attachmentPreview": "[Attachment] {names}",
+  "ah.composer.quickPlaceholderWithContext": "Tell AI what to do with the attached context…",
   "ah.composer.quickPlaceholderCreate":
     "Tell AI what to create from this source, e.g., an 8-slide presentation…",
   "ah.composer.quickPlaceholderTodo":

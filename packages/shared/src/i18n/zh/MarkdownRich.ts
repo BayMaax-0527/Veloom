@@ -114,7 +114,7 @@ export const ZH_MARKDOWN_RICH = {
   "mr.header.moreActions": "更多文档操作",
   "mr.header.createFromDoc": "以此创作",
   "mr.header.aiOrganize": "AI 整理",
-  "mr.header.askHere": "在此询问",
+  "mr.header.askHere": "发给 AI",
   "mr.header.outline": "标题大纲",
   "mr.header.outlineOpen": "标题大纲已打开",
   "mr.header.modeRich": "可视化编辑",

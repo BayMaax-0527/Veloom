@@ -1,6 +1,6 @@
 import type React from "react";
 import { useState } from "react";
-import { CheckSquare, ChevronRight, Expand, FileText, Minimize2, Pin, PinOff, Wand2, X } from "lucide-react";
+import { CheckSquare, ChevronRight, Expand, FileText, Minimize2, Pin, PinOff, X } from "lucide-react";
 import type {
   ProviderConfigState,
   ProviderId,
@@ -108,39 +108,14 @@ export function AppQuickChat(props: AppQuickChatProps) {
         aria-label={t("ah.quick.sourcesAria")}
       >
         {quickSources.map((source) => {
-          const isCreate = source.reference?.promptIntent === "create" && !source.text;
           const isTodo = source.kind === "todo";
+          const hasDetails = Boolean(source.text.trim());
           return (
             <div
-              className={`vl-quick-source${isCreate ? " is-create" : ""}${isTodo ? " is-todo" : ""}`}
+              className={`vl-quick-source${isTodo ? " is-todo" : ""}`}
               key={source.actionId || source.reference?.path || source.label}
             >
-              {isCreate ? (
-                <div className="vl-quick-create-body">
-                  <div
-                    className="vl-quick-create-head"
-                    title={source.reference?.nodeIds ? source.reference.name : source.label}
-                  >
-                    <Wand2 size={13} />
-                    <span className="vl-quick-create-title">
-                      {source.reference?.nodeIds ? source.reference.name : source.label}
-                    </span>
-                    <span className="vl-quick-create-tag">{t("ah.quick.createMaterialTag")}</span>
-                  </div>
-                  <div className="vl-quick-create-hint">
-                    {source.reference?.nodeIds ? (
-                      <MindMapBranchLabel
-                        reference={source.reference}
-                        label={t("ah.quick.branchSelectedHint", {
-                          count: source.reference.nodeIds.length,
-                        })}
-                      />
-                    ) : (
-                      t("ah.quick.createHint")
-                    )}
-                  </div>
-                </div>
-              ) : (
+              {hasDetails ? (
                 <details>
                   <summary title={source.label}>
                     {isTodo ? <CheckSquare size={13} /> : <FileText size={13} />}
@@ -149,6 +124,20 @@ export function AppQuickChat(props: AppQuickChatProps) {
                   </summary>
                   <p>{source.text}</p>
                 </details>
+              ) : (
+                <div
+                  className="vl-quick-source-compact"
+                  title={source.reference?.nodeIds ? source.reference.name : source.label}
+                >
+                  {isTodo ? <CheckSquare size={13} /> : <FileText size={13} />}
+                  <span className="vl-quick-source-compact-label">
+                    {source.reference?.nodeIds ? (
+                      <MindMapBranchLabel reference={source.reference} label={source.label} />
+                    ) : (
+                      source.label
+                    )}
+                  </span>
+                </div>
               )}
               <button
                 type="button"

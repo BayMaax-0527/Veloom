@@ -16,7 +16,7 @@ export const EN_SPACE = {
   "sf.common.showInFinder": "Reveal in Finder",
   "sf.common.clearSearch": "Clear search",
   "sf.common.clearAnchor": "Clear anchor",
-  "sf.common.askHere": "Ask here",
+  "sf.common.askHere": "Send to AI",
   "sf.common.askAiTargetedEdit": "Ask AI to edit",
   "sf.common.backToFiles": "Back to files",
   "sf.common.readOnlyPreview": "Read-only preview",
@@ -516,7 +516,7 @@ export const EN_SPACE = {
   "sf.picker.insertWithCount": "Insert Attachments ({count})",
   "sf.picker.insertBtn": "Insert Attachments",
   "sf.picker.manageHint":
-    "Creating from these files automatically extracts text from PDF / Office / spreadsheets / HTML / code and images",
+    "Automatically extracts text and images from PDF, Office, spreadsheets, HTML, and code when sent to AI",
   "sf.picker.cat.all": "All",
   "sf.picker.cat.markdown": "Markdown",
   "sf.picker.cat.mindmap": "Mind Maps",
