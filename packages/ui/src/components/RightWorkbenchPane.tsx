@@ -89,6 +89,66 @@ export function upsertBoundedBrowserTab(
   return { tabs: [...prev, tab], nextActiveId: tab.id };
 }
 
+export function resolveTabsAfterFileDeleted(
+  snapshot: readonly RightTabItem[],
+  activeTabId: string,
+  activeSessionId: string | null | undefined,
+  targetPath: string,
+  isDirectory: boolean
+): {
+  changed: boolean;
+  deletedPaths: string[];
+  nextTabs: RightTabItem[];
+  nextActiveId: string;
+  createdGuide: Extract<RightTabItem, { kind: "guide" }> | null;
+} {
+  const prefix = `${targetPath.replace(/\/+$/, "")}/`;
+  const matchesDeleted = (t: RightTabItem) =>
+    t.kind === "preview" && (!isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix));
+  const deletedPaths: string[] = [];
+  const remaining: RightTabItem[] = [];
+  for (const tab of snapshot) {
+    if (tab.kind === "preview" && matchesDeleted(tab)) deletedPaths.push(tab.entry.path);
+    else remaining.push(tab);
+  }
+  if (deletedPaths.length === 0) {
+    return {
+      changed: false,
+      deletedPaths,
+      nextTabs: [...snapshot],
+      nextActiveId: activeTabId,
+      createdGuide: null,
+    };
+  }
+  const visibleBefore = filterTabsForSession(snapshot, activeSessionId);
+  const nextVisible = filterTabsForSession(remaining, activeSessionId);
+  if (nextVisible.length === 0) {
+    const guide = createGuideTab();
+    return {
+      changed: true,
+      deletedPaths,
+      nextTabs: [...remaining, guide],
+      nextActiveId: guide.id,
+      createdGuide: guide,
+    };
+  }
+  if (nextVisible.some((t) => t.id === activeTabId)) {
+    return {
+      changed: true,
+      deletedPaths,
+      nextTabs: remaining,
+      nextActiveId: activeTabId,
+      createdGuide: null,
+    };
+  }
+  const prevIdx = visibleBefore.findIndex((t) => t.id === activeTabId);
+  const fallback =
+    prevIdx >= 0
+      ? (nextVisible[Math.max(0, Math.min(prevIdx - 1, nextVisible.length - 1))] ?? nextVisible[0]!)
+      : nextVisible[0]!;
+  return { changed: true, deletedPaths, nextTabs: remaining, nextActiveId: fallback.id, createdGuide: null };
+}
+
 interface RightWorkbenchPaneProps {
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
@@ -556,11 +616,12 @@ export function RightWorkbenchPane({
     }
 
     const snapshot = tabsRef.current;
-    const visibleBefore = filterTabsForSession(snapshot, activeSessionId);
+    const currentSessionId = activeSessionIdRef.current;
+    const visibleBefore = filterTabsForSession(snapshot, currentSessionId);
     const visibleIdx = visibleBefore.findIndex((t) => t.id === tabId);
     const nextVisible = filterTabsForSession(
       snapshot.filter((t) => t.id !== tabId),
-      activeSessionId
+      currentSessionId
     );
     setTabs((prev) => prev.filter((t) => t.id !== tabId));
     if (nextVisible.length === 0) {
@@ -609,32 +670,33 @@ export function RightWorkbenchPane({
   );
 
   const handleFileDeleted = useCallback((targetPath: string, isDirectory: boolean) => {
+    const currentSessionId = activeSessionIdRef.current;
+    const outcome = resolveTabsAfterFileDeleted(
+      tabsRef.current,
+      activeTabIdRef.current,
+      currentSessionId,
+      targetPath,
+      isDirectory
+    );
+    if (!outcome.changed) return;
+    for (const deletedPath of outcome.deletedPaths) {
+      clearEditorDraft(deletedPath, "md");
+      clearEditorDraft(deletedPath, "map");
+    }
     const prefix = `${targetPath.replace(/\/+$/, "")}/`;
     const matchesDeleted = (t: RightTabItem) => {
       if (t.kind !== "preview") return false;
       return !isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix);
     };
-    const snapshot = tabsRef.current;
-    const remaining = snapshot.filter((t) => !matchesDeleted(t));
-    if (remaining.length === snapshot.length) return;
-    for (const t of snapshot) {
-      if (t.kind === "preview" && matchesDeleted(t)) {
-        clearEditorDraft(t.entry.path, "md");
-        clearEditorDraft(t.entry.path, "map");
-      }
-    }
-    if (remaining.length === 0) {
-      const g = createGuideTab();
-      setTabs([g]);
-      setActiveTabId(g.id);
-      return;
-    }
     setTabs((prev) => {
       const filtered = prev.filter((t) => !matchesDeleted(t));
-      return filtered.length > 0 ? filtered : [createGuideTab()];
+      if (outcome.createdGuide && filterTabsForSession(filtered, currentSessionId).length === 0) {
+        return [...filtered, outcome.createdGuide];
+      }
+      return filtered;
     });
-    if (!remaining.some((t) => t.id === activeTabIdRef.current)) {
-      setActiveTabId(remaining[0].id);
+    if (outcome.nextActiveId !== activeTabIdRef.current) {
+      setActiveTabId(outcome.nextActiveId);
     }
   }, []);
 

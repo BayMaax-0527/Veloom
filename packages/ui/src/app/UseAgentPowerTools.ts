@@ -278,10 +278,25 @@ export function useAgentPowerTools(
   const mountedRef = useRef(true);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const sidechatsRef = useRef<SidechatThread[]>([]);
 
   const jobsSeqRef = useRef(0);
   const sidechatsSeqRef = useRef(0);
   const trajectorySeqRef = useRef(0);
+
+  const updateSidechats = useCallback(
+    (updater: SidechatThread[] | ((prev: SidechatThread[]) => SidechatThread[])) => {
+      if (typeof updater === "function") {
+        const next = updater(sidechatsRef.current);
+        sidechatsRef.current = next;
+        setSidechats(next);
+        return;
+      }
+      sidechatsRef.current = updater;
+      setSidechats(updater);
+    },
+    []
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -313,6 +328,7 @@ export function useAgentPowerTools(
             if (cancelled || !mountedRef.current) return;
             const currentSid = activeSessionIdRef.current;
             if (!currentSid) {
+              jobsSeqRef.current += 1;
               setJobs([]);
               return;
             }
@@ -321,6 +337,7 @@ export function useAgentPowerTools(
             const filtered = payload.sessionId
               ? incoming
               : incoming.filter((job) => job.sessionId === currentSid);
+            jobsSeqRef.current += 1;
             setJobs(filtered);
           })
         : undefined;
@@ -330,7 +347,21 @@ export function useAgentPowerTools(
         ? agent.onSidechatEvent((event) => {
             if (cancelled || !mountedRef.current) return;
             const currentSid = activeSessionIdRef.current;
-            setSidechats((prev) => applySidechatStreamEvent(prev, event, currentSid));
+            const eventParentSid =
+              event.type === "thread_created" || event.type === "thread_updated"
+                ? event.thread.parentSessionId
+                : event.parentSessionId;
+            if (!currentSid || eventParentSid !== currentSid) return;
+            const isThreadMutation =
+              event.type === "thread_created" ||
+              event.type === "thread_updated" ||
+              event.type === "thread_closed";
+            const hasTargetThread =
+              !isThreadMutation && sidechatsRef.current.some((thread) => thread.id === event.sidechatId);
+            if (isThreadMutation || hasTargetThread) {
+              sidechatsSeqRef.current += 1;
+            }
+            updateSidechats((prev) => applySidechatStreamEvent(prev, event, currentSid));
           })
         : undefined;
 
@@ -339,7 +370,7 @@ export function useAgentPowerTools(
       unsubJobs?.();
       unsubSidechat?.();
     };
-  }, [agent]);
+  }, [agent, updateSidechats]);
 
   // Fetch per-session jobs & sidechats and reset view/trajectory on session switch
   useEffect(() => {
@@ -354,13 +385,13 @@ export function useAgentPowerTools(
 
     if (!activeSessionId) {
       setJobs([]);
-      setSidechats([]);
+      updateSidechats([]);
       setActivityPanelOpenState(false);
       return;
     }
 
     setJobs((prev) => (prev.length > 0 && prev[0]?.sessionId === activeSessionId ? prev : []));
-    setSidechats((prev) => (prev.length > 0 && prev[0]?.parentSessionId === activeSessionId ? prev : []));
+    updateSidechats((prev) => (prev.length > 0 && prev[0]?.parentSessionId === activeSessionId ? prev : []));
 
     if (!agent) return;
 
@@ -399,7 +430,7 @@ export function useAgentPowerTools(
           ) {
             return;
           }
-          setSidechats(Array.isArray(list) ? list : []);
+          updateSidechats(Array.isArray(list) ? list : []);
         })
         .catch(() => {
           if (
@@ -407,11 +438,11 @@ export function useAgentPowerTools(
             sidechatsSeqRef.current === sidechatsSeq &&
             activeSessionIdRef.current === activeSessionId
           ) {
-            setSidechats([]);
+            updateSidechats([]);
           }
         });
     }
-  }, [activeSessionId, agent]);
+  }, [activeSessionId, agent, updateSidechats]);
 
   const fetchTrajectory = useCallback(
     async (sessionId: string) => {
@@ -493,6 +524,7 @@ export function useAgentPowerTools(
       if (!agent || typeof agent.killJob !== "function") return { ok: false, error: "unavailable" };
       const res = await agent.killJob(jobId);
       if (mountedRef.current && res?.ok && res.job && res.job.sessionId === activeSessionIdRef.current) {
+        jobsSeqRef.current += 1;
         setJobs((prev) => prev.map((item) => (item.id === res.job!.id ? res.job! : item)));
       }
       return res ?? { ok: false };
@@ -516,11 +548,12 @@ export function useAgentPowerTools(
         res.thread &&
         res.thread.parentSessionId === activeSessionIdRef.current
       ) {
-        setSidechats((prev) => upsertSidechatThread(prev, res.thread!));
+        sidechatsSeqRef.current += 1;
+        updateSidechats((prev) => upsertSidechatThread(prev, res.thread!));
       }
       return res ?? { ok: false };
     },
-    [agent]
+    [agent, updateSidechats]
   );
 
   const sendSidechatMessage = useCallback(
@@ -533,11 +566,12 @@ export function useAgentPowerTools(
       }
       const res = await agent.sendSidechatMessage(sidechatId, text);
       if (mountedRef.current && res?.thread && res.thread.parentSessionId === activeSessionIdRef.current) {
-        setSidechats((prev) => upsertSidechatThread(prev, res.thread!));
+        sidechatsSeqRef.current += 1;
+        updateSidechats((prev) => upsertSidechatThread(prev, res.thread!));
       }
       return res ?? { ok: false };
     },
-    [agent]
+    [agent, updateSidechats]
   );
 
   const stopSidechat = useCallback(
@@ -553,11 +587,12 @@ export function useAgentPowerTools(
       if (!agent || typeof agent.closeSidechat !== "function") return { ok: false, closed: false };
       const res = await agent.closeSidechat(sidechatId);
       if (mountedRef.current && res?.ok) {
-        setSidechats((prev) => prev.filter((item) => item.id !== sidechatId));
+        sidechatsSeqRef.current += 1;
+        updateSidechats((prev) => prev.filter((item) => item.id !== sidechatId));
       }
       return res ?? { ok: false, closed: false };
     },
-    [agent]
+    [agent, updateSidechats]
   );
 
   const runningJobsCount = useMemo(() => jobs.filter((job) => job.status === "running").length, [jobs]);

@@ -82,8 +82,14 @@ export function useRightPaneState({
   const [selectedScheduleRunId, setSelectedScheduleRunId] = useState<string | null>(null);
   const [scheduleCreateSignal, setScheduleCreateSignal] = useState(0);
 
+  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
+  const noProjectRightTabsRef = useRef<WorkbenchTabs | null>(null);
+
   useEffect(() => {
     setSelectedScheduleRunId(null);
+    if (activeProjectId) {
+      noProjectRightTabsRef.current = null;
+    }
   }, [activeProjectId]);
 
   const [rightPaneOpenByScope, setRightPaneOpenByScope] = useState<Record<string, boolean>>({});
@@ -129,20 +135,37 @@ export function useRightPaneState({
     [activeProjectIdRef, activeSessionRef, setRightPaneOpenForScope]
   );
 
-  const promoteDraftRightPane = useCallback((projectId: string | null, sessionId: string) => {
-    const draftKey = resolveChatRightPaneScopeKey(projectId, null);
-    const sessionKey = resolveChatRightPaneScopeKey(projectId, sessionId);
-    setRightPaneOpenByScope((prev) => {
-      const wasOpen = Boolean(prev[draftKey]);
-      if (!wasOpen && !(draftKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[draftKey];
-      if (wasOpen) next[sessionKey] = true;
-      return next;
-    });
-  }, []);
+  const promoteDraftRightPane = useCallback(
+    (projectId: string | null, sessionId: string) => {
+      const draftKey = resolveChatRightPaneScopeKey(projectId, null);
+      const sessionKey = resolveChatRightPaneScopeKey(projectId, sessionId);
+      const targetProjectId = activeProjectIdRef.current;
+      if (
+        projectId === null &&
+        targetProjectId &&
+        noProjectRightTabsRef.current &&
+        noProjectRightTabsRef.current.tabs.length > 0 &&
+        !rightTabsByProject.current.has(targetProjectId)
+      ) {
+        rightTabsByProject.current.set(targetProjectId, noProjectRightTabsRef.current);
+        noProjectRightTabsRef.current = null;
+      }
+      setRightPaneOpenByScope((prev) => {
+        const wasOpen = Boolean(prev[draftKey]);
+        if (!wasOpen && !(draftKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[draftKey];
+        if (wasOpen) next[sessionKey] = true;
+        return next;
+      });
+    },
+    [activeProjectIdRef]
+  );
 
   const clearDraftRightPane = useCallback((projectId: string | null) => {
+    if (projectId === null) {
+      noProjectRightTabsRef.current = null;
+    }
     const draftKey = resolveChatRightPaneScopeKey(projectId, null);
     setRightPaneOpenByScope((prev) => {
       if (!(draftKey in prev)) return prev;
@@ -187,11 +210,14 @@ export function useRightPaneState({
   const [requestedSidechat, setRequestedSidechat] = useState<SidechatTabRequest | null>(null);
   const [requestedSubagent, setRequestedSubagent] = useState<SubagentTabRequest | null>(null);
   const [activeRightTabId, setActiveRightTabId] = useState<string>("");
-  const rightTabsByProject = useRef(new Map<string, WorkbenchTabs>());
 
   const saveRightTabs = useCallback(
     (state: WorkbenchTabs) => {
-      if (activeProjectId) rightTabsByProject.current.set(activeProjectId, state);
+      if (activeProjectId) {
+        rightTabsByProject.current.set(activeProjectId, state);
+      } else {
+        noProjectRightTabsRef.current = state;
+      }
       setActiveRightTabId((prev) => (prev === state.activeTabId ? prev : state.activeTabId));
     },
     [activeProjectId]

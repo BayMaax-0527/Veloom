@@ -43,6 +43,16 @@ export function SidechatTab({
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mountedRef = useRef(true);
+  const threadIdRef = useRef<string | null>(thread?.id ?? null);
+  threadIdRef.current = thread?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const sendError = sendErrorState && sendErrorState.threadId === thread?.id ? sendErrorState.message : null;
   const isRunning = Boolean(thread?.running || submitting);
@@ -88,23 +98,39 @@ export function SidechatTab({
 
   const handleSubmit = async () => {
     if (!thread || isRunning || speech.active) return;
-    const text = draft.trim();
+    const rawDraft = draft;
+    const text = rawDraft.trim();
     if (!text) return;
-    setDraft("");
+    const targetThreadId = thread.id;
     setSendErrorState(null);
     setSubmitting(true);
     try {
-      const res = await onSendMessage(thread.id, text);
-      if (res && !res.ok && res.error) {
-        setSendErrorState({ threadId: thread.id, message: res.error });
+      const res = await onSendMessage(targetThreadId, text);
+      if (!mountedRef.current) return;
+      if (res && !res.ok) {
+        setSendErrorState({
+          threadId: targetThreadId,
+          message: res.error || t("apt.sidechat.sendFailedToast"),
+        });
+        if (threadIdRef.current === targetThreadId) {
+          setDraft((cur) => (cur.trim() ? cur : rawDraft));
+        }
+        return;
+      }
+      if (threadIdRef.current === targetThreadId) {
+        setDraft((cur) => (cur === rawDraft || cur.trim() === text ? "" : cur));
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setSendErrorState({
-        threadId: thread.id,
+        threadId: targetThreadId,
         message: err instanceof Error ? err.message : t("apt.sidechat.sendFailedToast"),
       });
+      if (threadIdRef.current === targetThreadId) {
+        setDraft((cur) => (cur.trim() ? cur : rawDraft));
+      }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 

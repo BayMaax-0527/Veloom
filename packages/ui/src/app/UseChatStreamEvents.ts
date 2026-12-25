@@ -17,6 +17,7 @@ import type {
   UsageInfo,
 } from "@veloom/shared";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
+import { resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
 const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
 const BROWSER_OPEN_MAX_BURST = 4;
@@ -62,6 +63,7 @@ export interface UseChatStreamEventsParams {
   setPluginAuthProbes: React.Dispatch<React.SetStateAction<Record<string, PluginAuthProbeResult>>>;
   setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
   setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
+  messagesFetchSeqRef?: React.MutableRefObject<number>;
 }
 
 export function useChatStreamEvents(params: UseChatStreamEventsParams) {
@@ -133,7 +135,14 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
   const [pendingElicitationsBySession, setPendingElicitationsBySession] = useState<
     Record<string, ElicitationRequestPayload[]>
   >({});
-  const messagesFetchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
   const onAppStateRestoredRef = useRef(onAppStateRestored);
@@ -280,11 +289,24 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(null);
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
-            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(hydrateEphemeralGrounding(msgs));
-            }
-          });
+          void window.veloom.sessions
+            .getMessages(ev.sessionId)
+            .then((msgs) => {
+              if (
+                mountedRef.current &&
+                seq === messagesFetchSeqRef.current &&
+                activeSessionRef.current === ev.sessionId
+              ) {
+                const hydrated = hydrateEphemeralGrounding(msgs);
+                setMessages((prev) =>
+                  hydrated.length ||
+                  !prev.some((m) => m.id.startsWith("local-") && m.sessionId === ev.sessionId)
+                    ? hydrated
+                    : prev
+                );
+              }
+            })
+            .catch(() => {});
         }
         return;
       }
@@ -394,11 +416,18 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "session_compacted") {
         if (ev.sessionId === activeSessionRef.current) {
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
-            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(msgs);
-            }
-          });
+          void window.veloom.sessions
+            .getMessages(ev.sessionId)
+            .then((msgs) => {
+              if (
+                mountedRef.current &&
+                seq === messagesFetchSeqRef.current &&
+                activeSessionRef.current === ev.sessionId
+              ) {
+                setMessages(hydrateEphemeralGrounding(msgs));
+              }
+            })
+            .catch(() => {});
         }
         return;
       }
@@ -459,11 +488,18 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         });
         if (ev.sessionId === activeSessionRef.current) {
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions.getMessages(ev.sessionId).then((messages) => {
-            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(hydrateEphemeralGrounding(messages));
-            }
-          });
+          void window.veloom.sessions
+            .getMessages(ev.sessionId)
+            .then((messages) => {
+              if (
+                mountedRef.current &&
+                seq === messagesFetchSeqRef.current &&
+                activeSessionRef.current === ev.sessionId
+              ) {
+                setMessages(hydrateEphemeralGrounding(messages));
+              }
+            })
+            .catch(() => {});
         }
         if (activeProjectId) {
           const capturedProjectId = activeProjectId;
@@ -477,6 +513,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "app_state_restored") {
+        messagesFetchSeqRef.current += 1;
         liveTurnsRef.current = {};
         ephemeralGroundingRef.current.clear();
         setLiveTurns({});
@@ -532,11 +569,18 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(ev.error);
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions.getMessages(ev.sessionId).then((msgs) => {
-            if (seq === messagesFetchSeqRef.current && activeSessionRef.current === ev.sessionId) {
-              setMessages(msgs);
-            }
-          });
+          void window.veloom.sessions
+            .getMessages(ev.sessionId)
+            .then((msgs) => {
+              if (
+                mountedRef.current &&
+                seq === messagesFetchSeqRef.current &&
+                activeSessionRef.current === ev.sessionId
+              ) {
+                setMessages(hydrateEphemeralGrounding(msgs));
+              }
+            })
+            .catch(() => {});
         }
       }
     });

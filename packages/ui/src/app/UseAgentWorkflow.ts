@@ -97,6 +97,9 @@ export function useAgentWorkflow(
 
   const workflowSeqRef = useRef(0);
   const queueSeqRef = useRef(0);
+  const statusesSeqRef = useRef(0);
+  const interruptedSeqRef = useRef(0);
+  const livePatchedStatusSessionsRef = useRef<Set<string>>(new Set());
   const seenMarkerRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -108,6 +111,10 @@ export function useAgentWorkflow(
 
   // Synchronize global statuses & interrupted recovery list
   useEffect(() => {
+    const statusesSeq = ++statusesSeqRef.current;
+    const interruptedSeq = ++interruptedSeqRef.current;
+    livePatchedStatusSessionsRef.current.clear();
+
     if (!agent) {
       setSessionStatuses(EMPTY_STATUSES);
       setInterruptedSessions([]);
@@ -126,7 +133,21 @@ export function useAgentWorkflow(
       void agent
         .listSessionStatuses()
         .then((statuses) => {
-          applyStatuses(statuses ?? EMPTY_STATUSES);
+          if (cancelled || !mountedRef.current || statusesSeqRef.current !== statusesSeq) return;
+          const fetched = statuses ?? EMPTY_STATUSES;
+          if (livePatchedStatusSessionsRef.current.size === 0) {
+            applyStatuses(fetched);
+            return;
+          }
+          setSessionStatuses((prev) => {
+            const merged: Record<string, SessionStatusInfo> = { ...fetched };
+            for (const sid of livePatchedStatusSessionsRef.current) {
+              const cur = prev[sid];
+              if (cur) merged[sid] = cur;
+            }
+            publishSharedStatuses(merged);
+            return merged;
+          });
         })
         .catch(() => {});
     }
@@ -135,9 +156,8 @@ export function useAgentWorkflow(
       void agent
         .listInterrupted()
         .then((items) => {
-          if (!cancelled && mountedRef.current) {
-            setInterruptedSessions(Array.isArray(items) ? items : []);
-          }
+          if (cancelled || !mountedRef.current || interruptedSeqRef.current !== interruptedSeq) return;
+          setInterruptedSessions(Array.isArray(items) ? items : []);
         })
         .catch(() => {});
     }
@@ -145,6 +165,9 @@ export function useAgentWorkflow(
     const unsubStatuses =
       typeof agent.onSessionStatusesUpdated === "function"
         ? agent.onSessionStatusesUpdated((statuses) => {
+            if (cancelled || !mountedRef.current) return;
+            statusesSeqRef.current += 1;
+            livePatchedStatusSessionsRef.current.clear();
             applyStatuses(statuses ?? EMPTY_STATUSES);
           })
         : undefined;
@@ -152,9 +175,9 @@ export function useAgentWorkflow(
     const unsubRecovery =
       typeof agent.onRecoveryUpdated === "function"
         ? agent.onRecoveryUpdated(({ items }) => {
-            if (!cancelled && mountedRef.current) {
-              setInterruptedSessions(Array.isArray(items) ? items : []);
-            }
+            if (cancelled || !mountedRef.current) return;
+            interruptedSeqRef.current += 1;
+            setInterruptedSessions(Array.isArray(items) ? items : []);
           })
         : undefined;
 
@@ -163,9 +186,11 @@ export function useAgentWorkflow(
         ? agent.onWorkflowUpdated((snapshot) => {
             if (cancelled || !mountedRef.current || !snapshot) return;
             if (snapshot.sessionId === activeSessionIdRef.current) {
+              workflowSeqRef.current += 1;
               setWorkflow(snapshot);
             }
             if (snapshot.status) {
+              livePatchedStatusSessionsRef.current.add(snapshot.sessionId);
               setSessionStatuses((prev) => {
                 const updated = { ...prev, [snapshot.sessionId]: snapshot.status };
                 publishSharedStatuses(updated);
@@ -180,6 +205,7 @@ export function useAgentWorkflow(
         ? agent.onInboxUpdated(({ sessionId, snapshot }) => {
             if (cancelled || !mountedRef.current) return;
             if (sessionId === activeSessionIdRef.current) {
+              queueSeqRef.current += 1;
               setQueue(snapshot ?? EMPTY_QUEUE);
             }
           })
@@ -282,6 +308,7 @@ export function useAgentWorkflow(
       .markSessionSeen(targetSessionId)
       .then((res) => {
         if (!mountedRef.current || !res?.ok || !res.status) return;
+        livePatchedStatusSessionsRef.current.add(targetSessionId);
         setSessionStatuses((prev) => {
           const updated = { ...prev, [targetSessionId]: res.status };
           publishSharedStatuses(updated);
@@ -301,9 +328,11 @@ export function useAgentWorkflow(
   const applyWorkflowResult = useCallback((sessionId: string, snapshot?: SessionWorkflowSnapshot) => {
     if (!mountedRef.current || !snapshot) return;
     if (activeSessionIdRef.current === sessionId) {
+      workflowSeqRef.current += 1;
       setWorkflow(snapshot);
     }
     if (snapshot.status) {
+      livePatchedStatusSessionsRef.current.add(sessionId);
       setSessionStatuses((prev) => {
         const updated = { ...prev, [sessionId]: snapshot.status };
         publishSharedStatuses(updated);
@@ -315,6 +344,7 @@ export function useAgentWorkflow(
   const applyQueueResult = useCallback((sessionId: string, snapshot?: TurnInboxSnapshot) => {
     if (!mountedRef.current || !snapshot) return;
     if (activeSessionIdRef.current === sessionId) {
+      queueSeqRef.current += 1;
       setQueue(snapshot);
     }
   }, []);
@@ -421,6 +451,7 @@ export function useAgentWorkflow(
       }
       const res = await agent.resumeInterrupted(sessionId);
       if (res?.ok && mountedRef.current) {
+        interruptedSeqRef.current += 1;
         setInterruptedSessions((prev) => prev.filter((item) => item.sessionId !== sessionId));
       }
       return { ok: Boolean(res?.ok), error: res?.error };
@@ -433,6 +464,7 @@ export function useAgentWorkflow(
       if (!agent || typeof agent.dismissInterrupted !== "function") return { ok: false };
       const res = await agent.dismissInterrupted(sessionId);
       if (res?.ok && mountedRef.current) {
+        interruptedSeqRef.current += 1;
         setInterruptedSessions((prev) => prev.filter((item) => item.sessionId !== sessionId));
       }
       return { ok: Boolean(res?.ok), dismissed: res?.dismissed };
@@ -507,18 +539,23 @@ export function useAgentSessionStatuses(
   useEffect(() => {
     if (override || sharedStatusOwners > 0 || !client?.agent) return;
     let cancelled = false;
+    let seq = 0;
+    const fetchSeq = ++seq;
     if (typeof client.agent.listSessionStatuses === "function") {
       void client.agent
         .listSessionStatuses()
         .then((statuses) => {
-          if (!cancelled) setFallback(statuses ?? EMPTY_STATUSES);
+          if (!cancelled && seq === fetchSeq) setFallback(statuses ?? EMPTY_STATUSES);
         })
         .catch(() => {});
     }
     const unsub =
       typeof client.agent.onSessionStatusesUpdated === "function"
         ? client.agent.onSessionStatusesUpdated((statuses) => {
-            if (!cancelled) setFallback(statuses ?? EMPTY_STATUSES);
+            if (!cancelled) {
+              seq += 1;
+              setFallback(statuses ?? EMPTY_STATUSES);
+            }
           })
         : undefined;
     return () => {

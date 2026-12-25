@@ -1,3 +1,4 @@
+import type React from "react";
 import { useEffect, useRef } from "react";
 import type {
   AppPreferences,
@@ -14,6 +15,42 @@ import type {
 import { DEFAULT_ORG, DEFAULT_PREFERENCES } from "./AppTypes.js";
 import { partitionPrunableEmptySessions } from "./EmptySessionGuard.js";
 import { loadPersistedWorkspace, loadSessionDraft } from "./WorkspaceSessionStorage.js";
+
+const activeSendingSessionCounts = new Map<string, number>();
+
+export function markSessionSending(sessionId: string): void {
+  if (!sessionId) return;
+  activeSendingSessionCounts.set(sessionId, (activeSendingSessionCounts.get(sessionId) ?? 0) + 1);
+}
+
+export function unmarkSessionSending(sessionId: string): void {
+  if (!sessionId) return;
+  const current = activeSendingSessionCounts.get(sessionId) ?? 0;
+  if (current <= 1) activeSendingSessionCounts.delete(sessionId);
+  else activeSendingSessionCounts.set(sessionId, current - 1);
+}
+
+export function isSessionSending(sessionId: string): boolean {
+  return (activeSendingSessionCounts.get(sessionId) ?? 0) > 0;
+}
+
+const sharedMessagesFetchSeqBySessionRef = new WeakMap<
+  React.MutableRefObject<string | null>,
+  React.MutableRefObject<number>
+>();
+
+export function resolveSharedMessagesFetchSeqRef(
+  activeSessionRef: React.MutableRefObject<string | null>,
+  explicitRef?: React.MutableRefObject<number>
+): React.MutableRefObject<number> {
+  if (explicitRef) return explicitRef;
+  let seqRef = sharedMessagesFetchSeqBySessionRef.get(activeSessionRef);
+  if (!seqRef) {
+    seqRef = { current: 0 };
+    sharedMessagesFetchSeqBySessionRef.set(activeSessionRef, seqRef);
+  }
+  return seqRef;
+}
 
 export interface UseWorkspaceBootstrapParams {
   setOnboardingOpen: (open: boolean) => void;
@@ -47,6 +84,9 @@ export interface UseWorkspaceBootstrapParams {
   hydrateEphemeralGrounding?: (messages: MessageRecord[]) => MessageRecord[];
   setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
   streamingSessionIds?: ReadonlySet<string>;
+  protectedSessionIds?: ReadonlySet<string>;
+  sendingKey?: string | null;
+  messagesFetchSeqRef?: React.MutableRefObject<number>;
   hasDraftAttachments?: (projectId: string | null, sessionId: string | null) => boolean;
 }
 
@@ -82,8 +122,13 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setMessages,
     setShowJumpBottom,
     streamingSessionIds,
+    protectedSessionIds,
+    sendingKey,
+    messagesFetchSeqRef: explicitMessagesFetchSeqRef,
     hasDraftAttachments,
   } = params;
+
+  const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, explicitMessagesFetchSeqRef);
 
   // Initial app data bootstrap
   useEffect(() => {
@@ -204,11 +249,22 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Sessions & conversation organization for active project
   const prevSessionsProjectRef = useRef<string | null>(null);
-  const emptySessionGuardsRef = useRef({ streamingSessionIds, hasDraftAttachments });
-  emptySessionGuardsRef.current = { streamingSessionIds, hasDraftAttachments };
+  const emptySessionGuardsRef = useRef({
+    streamingSessionIds,
+    protectedSessionIds,
+    sendingKey,
+    hasDraftAttachments,
+  });
+  emptySessionGuardsRef.current = {
+    streamingSessionIds,
+    protectedSessionIds,
+    sendingKey,
+    hasDraftAttachments,
+  };
   useEffect(() => {
     if (!activeProjectId) {
       prevSessionsProjectRef.current = null;
+      messagesFetchSeqRef.current += 1;
       setSessions([]);
       setOrganization(DEFAULT_ORG);
       setActiveSessionId(null);
@@ -227,8 +283,25 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
       if (cancelled) return;
       let list = rawList;
       if (!filteringByQuery) {
+        const effectiveProtectedIds = new Set<string>(
+          emptySessionGuardsRef.current.streamingSessionIds ?? []
+        );
+        if (emptySessionGuardsRef.current.protectedSessionIds) {
+          for (const sid of emptySessionGuardsRef.current.protectedSessionIds) {
+            effectiveProtectedIds.add(sid);
+          }
+        }
+        const liveSendingKey = emptySessionGuardsRef.current.sendingKey;
+        if (liveSendingKey && !liveSendingKey.startsWith("new:")) {
+          effectiveProtectedIds.add(liveSendingKey);
+        }
+        if (activeSessionRef.current) effectiveProtectedIds.add(activeSessionRef.current);
+        if (pendingJumpSessionIdRef.current) effectiveProtectedIds.add(pendingJumpSessionIdRef.current);
+        for (const sid of activeSendingSessionCounts.keys()) {
+          effectiveProtectedIds.add(sid);
+        }
         const { kept, prunable } = partitionPrunableEmptySessions(activeProjectId, rawList, {
-          protectedSessionIds: emptySessionGuardsRef.current.streamingSessionIds,
+          protectedSessionIds: effectiveProtectedIds,
           readDraftText: (scopeKey) => {
             try {
               const [pid, sid] = JSON.parse(scopeKey) as [string | null, string | null];
@@ -268,6 +341,7 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
 
   // Messages for active session
   useEffect(() => {
+    const seq = ++messagesFetchSeqRef.current;
     if (!activeSessionId) {
       setMessages([]);
       return;
@@ -276,16 +350,21 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setShowJumpBottom(false);
     let live = true;
     setMessages((previous) => previous.filter((m) => m.sessionId === activeSessionId));
-    void window.veloom.sessions.getMessages(activeSessionId).then((result) => {
-      if (live && activeSessionRef.current === activeSessionId) {
-        const hydrated = params.hydrateEphemeralGrounding ? params.hydrateEphemeralGrounding(result) : result;
-        setMessages((prev) =>
-          hydrated.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
-            ? hydrated
-            : prev
-        );
-      }
-    });
+    void window.veloom.sessions
+      .getMessages(activeSessionId)
+      .then((result) => {
+        if (live && seq === messagesFetchSeqRef.current && activeSessionRef.current === activeSessionId) {
+          const hydrated = params.hydrateEphemeralGrounding
+            ? params.hydrateEphemeralGrounding(result)
+            : result;
+          setMessages((prev) =>
+            hydrated.length || !prev.some((m) => m.id.startsWith("local-") && m.sessionId === activeSessionId)
+              ? hydrated
+              : prev
+          );
+        }
+      })
+      .catch(() => {});
     setErrorText(null);
     return () => {
       live = false;

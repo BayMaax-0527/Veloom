@@ -28,7 +28,7 @@ import { getVeloomClient } from "../services/VeloomClient.js";
 import { AppChatTimeline } from "./AppChatTimeline.js";
 import type { AppState } from "./UseAppState.js";
 import { useT } from "./UseLocale.js";
-import { saveSessionDraft } from "./WorkspaceSessionStorage.js";
+import { loadSessionDraft, saveSessionDraft } from "./WorkspaceSessionStorage.js";
 
 export interface QuickComposerSlots {
   sources?: React.ReactNode;
@@ -152,31 +152,93 @@ function AppChatComposerSeat({
     });
   }, [activeSessionId, agentWorkflow, planMode, setInput]);
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const busySubmittingSessionsRef = useRef<Set<string>>(new Set());
+
+  const clearSubmittedDraft = useCallback(
+    (targetProjectId: string | null, targetSessionId: string, rawInput: string) => {
+      const submittedTrimmed = rawInput.trim();
+      if (
+        mountedRef.current &&
+        activeProjectIdRef.current === targetProjectId &&
+        activeSessionIdRef.current === targetSessionId
+      ) {
+        setInput((prev) => (prev === rawInput || prev.trim() === submittedTrimmed ? "" : prev));
+      }
+      if (loadSessionDraft(targetProjectId, targetSessionId).trim() === submittedTrimmed) {
+        saveSessionDraft(targetProjectId, targetSessionId, "");
+      }
+    },
+    [setInput]
+  );
+
   const handleBusySubmit = useCallback(() => {
     if (inline) return;
-    const trimmed = input.trim();
+    const rawInput = input;
+    const trimmed = rawInput.trim();
     const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
     if (sideMatch && app.handleStartSidechat) {
       if (!activeSessionId) {
         pushFloatingToast(tr("apt.sidechat.noSessionToast"));
         return;
       }
-      setInput("");
-      saveSessionDraft(activeProjectId, activeSessionId, "");
-      void app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined });
+      if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
+      const targetProjectId = activeProjectId;
+      const targetSessionId = activeSessionId;
+      busySubmittingSessionsRef.current.add(targetSessionId);
+      void Promise.resolve(app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined }))
+        .then((rawRes: unknown) => {
+          if (rawRes && typeof rawRes === "object" && "ok" in rawRes && !(rawRes as { ok?: boolean }).ok) {
+            const errMsg =
+              "error" in rawRes && typeof (rawRes as { error?: unknown }).error === "string"
+                ? (rawRes as { error: string }).error
+                : tr("ah.sendFailed");
+            pushFloatingToast(errMsg, { tone: "error" });
+            return;
+          }
+          clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
+        })
+        .catch((err) => {
+          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+        })
+        .finally(() => {
+          busySubmittingSessionsRef.current.delete(targetSessionId);
+        });
       return;
     }
     if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
       if (!activeSessionId) {
-        void app.handleControlSlashCommand(trimmed);
+        void Promise.resolve(app.handleControlSlashCommand(trimmed)).catch((err) => {
+          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+        });
         return;
       }
-      void app.handleControlSlashCommand(trimmed).then((handled) => {
-        if (handled) {
-          setInput((prev) => (prev.trim() === trimmed ? "" : prev));
-          saveSessionDraft(activeProjectId, activeSessionId, "");
-        }
-      });
+      if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
+      const targetProjectId = activeProjectId;
+      const targetSessionId = activeSessionId;
+      busySubmittingSessionsRef.current.add(targetSessionId);
+      void Promise.resolve(app.handleControlSlashCommand(trimmed))
+        .then((handled) => {
+          if (handled) {
+            clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
+          }
+        })
+        .catch((err) => {
+          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+        })
+        .finally(() => {
+          busySubmittingSessionsRef.current.delete(targetSessionId);
+        });
       return;
     }
     const canRouteNativeInbox = Boolean(
@@ -186,12 +248,13 @@ function AppChatComposerSeat({
       chatMemory.enqueueFollowUp();
       return;
     }
+    const targetProjectId = activeProjectId;
     const sid = activeSessionId!;
+    if (busySubmittingSessionsRef.current.has(sid)) return;
     const mode = effectiveBusyMode;
     const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
     const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
-    setInput("");
-    saveSessionDraft(activeProjectId, sid, "");
+    busySubmittingSessionsRef.current.add(sid);
     const promise = (async () => {
       if (planPromptCmd) {
         const planRes = await agentWorkflow.setPlanMode(sid, true);
@@ -201,13 +264,21 @@ function AppChatComposerSeat({
         ? agentWorkflow.queueFollowup(sid, outgoingText)
         : agentWorkflow.steer(sid, outgoingText);
     })();
-    void promise.then((res) => {
-      if (!res.ok) {
-        pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
-      } else {
+    void promise
+      .then((res) => {
+        if (!res.ok) {
+          pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
+          return;
+        }
+        clearSubmittedDraft(targetProjectId, sid, rawInput);
         pushFloatingToast(tr(mode === "queue" ? "aw.busy.queuedToast" : "aw.busy.steeredToast"));
-      }
-    });
+      })
+      .catch((err) => {
+        pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+      })
+      .finally(() => {
+        busySubmittingSessionsRef.current.delete(sid);
+      });
   }, [
     inline,
     input,
@@ -215,7 +286,7 @@ function AppChatComposerSeat({
     attachments.length,
     chatMemory,
     effectiveBusyMode,
-    setInput,
+    clearSubmittedDraft,
     activeProjectId,
     agentWorkflow,
     app.handleStartSidechat,

@@ -175,6 +175,8 @@ export function SubagentTab({
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
+  const subagentIdRef = useRef<string | null>(subagent?.id ?? null);
+  subagentIdRef.current = subagent?.id ?? null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -196,22 +198,36 @@ export function SubagentTab({
 
   const handleSubmit = async () => {
     if (!subagent || submitting) return;
-    const text = draft.trim();
+    const rawDraft = draft;
+    const text = rawDraft.trim();
     if (!text) return;
-    setDraft("");
+    const targetAgentId = subagent.id;
     setErrorState(null);
     setSubmitting(true);
     try {
-      const res = await onSendMessage(subagent.id, text);
-      if (mountedRef.current && res && !res.ok && res.error) {
-        setErrorState({ agentId: subagent.id, message: res.error });
+      const res = await onSendMessage(targetAgentId, text);
+      if (!mountedRef.current) return;
+      if (res && !res.ok) {
+        setErrorState({
+          agentId: targetAgentId,
+          message: res.error || t("ac.subagentTab.sendFailed"),
+        });
+        if (subagentIdRef.current === targetAgentId) {
+          setDraft((cur) => (cur.trim() ? cur : rawDraft));
+        }
+        return;
+      }
+      if (subagentIdRef.current === targetAgentId) {
+        setDraft((cur) => (cur === rawDraft || cur.trim() === text ? "" : cur));
       }
     } catch (err) {
-      if (mountedRef.current) {
-        setErrorState({
-          agentId: subagent.id,
-          message: err instanceof Error ? err.message : t("ac.subagentTab.sendFailed"),
-        });
+      if (!mountedRef.current) return;
+      setErrorState({
+        agentId: targetAgentId,
+        message: err instanceof Error ? err.message : t("ac.subagentTab.sendFailed"),
+      });
+      if (subagentIdRef.current === targetAgentId) {
+        setDraft((cur) => (cur.trim() ? cur : rawDraft));
       }
     } finally {
       if (mountedRef.current) setSubmitting(false);

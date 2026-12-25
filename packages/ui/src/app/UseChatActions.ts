@@ -8,6 +8,7 @@ import {
 import { runInlineAiRewriteAction } from "./UseChatInlineRewrite.js";
 import { createSendingSession } from "./ChatSendSession.js";
 import { useSyncDraftProvider } from "./UseAppRestoreSync.js";
+import { markSessionSending, unmarkSessionSending } from "./UseWorkspaceBootstrap.js";
 import { useCallback, useRef, useState } from "react";
 import {
   briefTurnIssue,
@@ -548,6 +549,7 @@ export function useChatActions(params: UseChatActionsParams) {
       return;
     }
     const initialKey = activeSessionId ?? "new:" + (activeProjectId ?? "personal");
+    const prevDraftProjectId = activeProjectId;
     let projectId = activeProjectId;
     if (isStreaming || sending.current.has(initialKey)) return;
     if (!hasChatPayload(inline ? quickInput : text, sentAttachments, inline ? quickSources : undefined))
@@ -556,6 +558,11 @@ export function useChatActions(params: UseChatActionsParams) {
     sending.current.add(ownedKey);
     setSendingKey(initialKey);
     let sessionId = activeSessionId;
+    let markedSendingSessionId: string | null = null;
+    if (sessionId && !brief) {
+      markSessionSending(sessionId);
+      markedSendingSessionId = sessionId;
+    }
     let optimisticId: string | undefined;
     try {
       if (sentAttachments.some(invalidMindMapBranch)) {
@@ -593,6 +600,9 @@ export function useChatActions(params: UseChatActionsParams) {
           (expected && !params.access.allows(sentAttachments))
         )
           return;
+        if (markedSendingSessionId) unmarkSessionSending(markedSendingSessionId);
+        markSessionSending(finalSession.id);
+        markedSendingSessionId = finalSession.id;
         if (ensuredProject) {
           activeProjectPathRef.current = ensuredProject.path;
           displayedProjectId.current = ensuredProject.id;
@@ -605,7 +615,7 @@ export function useChatActions(params: UseChatActionsParams) {
         if (!brief && !activeSessionId && currentProviderId.startsWith("api:"))
           params.taskMenu?.bindDraft(finalSession.id, projectId);
         if (!brief && !activeSessionId) {
-          params.promoteDraftRightPane?.(projectId, finalSession.id);
+          params.promoteDraftRightPane?.(prevDraftProjectId, finalSession.id);
         }
         setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
         setActiveSessionId(finalSession.id);
@@ -696,6 +706,7 @@ export function useChatActions(params: UseChatActionsParams) {
       }
     } finally {
       stopWatching?.();
+      if (markedSendingSessionId) unmarkSessionSending(markedSendingSessionId);
       sending.current.delete(ownedKey);
       setSendingKey((previous) => (previous === ownedKey ? null : previous));
     }

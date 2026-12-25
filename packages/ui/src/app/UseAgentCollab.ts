@@ -88,6 +88,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
             if (cancelled || !mountedRef.current) return;
             const currentSid = activeSessionIdRef.current;
             if (!currentSid || payload.parentSessionId !== currentSid) return;
+            subagentsSeqRef.current += 1;
             setSubagents(Array.isArray(payload.subagents) ? payload.subagents : []);
           })
         : undefined;
@@ -98,6 +99,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
             if (cancelled || !mountedRef.current) return;
             const currentSid = activeSessionIdRef.current;
             if (!currentSid || !board || board.sessionId !== currentSid) return;
+            teamBoardSeqRef.current += 1;
             setTeamBoard(board);
           })
         : undefined;
@@ -108,6 +110,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
             if (cancelled || !mountedRef.current) return;
             const currentSid = activeSessionIdRef.current;
             if (!currentSid || payload.sessionId !== currentSid) return;
+            goalSeqRef.current += 1;
             setGoal(payload.goal ?? null);
           })
         : undefined;
@@ -234,6 +237,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.interruptSubagent(agentId);
       if (mountedRef.current && res?.agent && res.agent.parentSessionId === activeSessionIdRef.current) {
+        subagentsSeqRef.current += 1;
         setSubagents((prev) => upsertSubagent(prev, res.agent!));
       }
       return res ?? { ok: false };
@@ -251,6 +255,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.sendSubagentMessage(agentId, text);
       if (mountedRef.current && res?.agent && res.agent.parentSessionId === activeSessionIdRef.current) {
+        subagentsSeqRef.current += 1;
         setSubagents((prev) => upsertSubagent(prev, res.agent!));
       }
       return res ?? { ok: false };
@@ -268,6 +273,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.setTeamMode(sessionId, enabled);
       if (mountedRef.current && res?.board && res.board.sessionId === activeSessionIdRef.current) {
+        teamBoardSeqRef.current += 1;
         setTeamBoard(res.board);
       }
       return res ?? { ok: false, board: emptyTeamBoard(sessionId) };
@@ -295,6 +301,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.createGoal(sessionId, objective, maxRounds);
       if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+        goalSeqRef.current += 1;
         setGoal(res.goal);
       }
       return res ?? { ok: false };
@@ -312,6 +319,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.updateGoal(sessionId, patch);
       if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+        goalSeqRef.current += 1;
         setGoal(res.goal);
       }
       return res ?? { ok: false };
@@ -326,6 +334,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.pauseGoal(sessionId);
       if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+        goalSeqRef.current += 1;
         setGoal(res.goal);
       }
       return res ?? { ok: false };
@@ -340,6 +349,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.resumeGoal(sessionId);
       if (mountedRef.current && res?.ok && res.goal && res.goal.sessionId === activeSessionIdRef.current) {
+        goalSeqRef.current += 1;
         setGoal(res.goal);
       }
       return res ?? { ok: false };
@@ -354,6 +364,7 @@ export function useAgentCollab(activeSessionId: string | null): AgentCollabContr
       }
       const res = await agent.clearGoal(sessionId);
       if (mountedRef.current && res?.ok && activeSessionIdRef.current === sessionId) {
+        goalSeqRef.current += 1;
         setGoal(null);
       }
       return res ?? { ok: false, cleared: false };
