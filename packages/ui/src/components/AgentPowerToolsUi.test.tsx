@@ -208,7 +208,7 @@ function SidechatPopoverHarness({
 }
 
 describe("Phase 3B DSH Workbench UI", () => {
-  it("renders idle icon button vs active glowing Session Island pill with live count", () => {
+  it("renders idle icon button vs active compact flowing-pulse icon without text pill bloat", () => {
     const onToggle = vi.fn();
     const { rerender } = render(
       <SessionActivityToggle runningJobs={0} runningSidechats={0} open={false} onToggle={onToggle} />
@@ -216,6 +216,7 @@ describe("Phase 3B DSH Workbench UI", () => {
 
     const idleBtn = screen.getByRole("button", { name: "打开会话活动面板" });
     expect(idleBtn.getAttribute("data-island-state")).toBe("idle");
+    expect(idleBtn.querySelector("[data-activity-flow='true']")).toBeNull();
     expect(screen.queryByText(/运行中/)).toBeNull();
     fireEvent.click(idleBtn);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -223,11 +224,15 @@ describe("Phase 3B DSH Workbench UI", () => {
     rerender(<SessionActivityToggle runningJobs={2} runningSidechats={1} open={false} onToggle={onToggle} />);
     const activeBtn = screen.getByRole("button", { name: "会话活动：运行中 3 项" });
     expect(activeBtn.getAttribute("data-island-state")).toBe("active");
-    expect(screen.getByText("运行中 3")).toBeTruthy();
+    expect(activeBtn.querySelector("[data-activity-flow='true']")).not.toBeNull();
+    expect(screen.queryByText("运行中 3")).toBeNull();
 
     setActiveLocale("en-US");
     rerender(<SessionActivityToggle runningJobs={1} runningSidechats={1} open onToggle={onToggle} />);
-    expect(screen.getByText("Running 2")).toBeTruthy();
+    const enBtn = screen.getByRole("button", { name: "Session activity: 2 running" });
+    expect(enBtn.getAttribute("data-island-state")).toBe("active");
+    expect(enBtn.querySelector("[data-activity-flow='true']")).not.toBeNull();
+    expect(screen.queryByText("Running 2")).toBeNull();
 
     expect(formatActivityDuration(4200)).toBe("4.2s");
     expect(formatActivityDuration(10700)).toBe("11s");
@@ -354,72 +359,115 @@ describe("Phase 3B DSH Workbench UI", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("renders SidechatTab with quote pill, streaming stop, IME guard, and insert-to-composer", async () => {
+  it("renders SidechatTab aligned with Main Chat (frameless reply, ThoughtBlockView, icon actions, no top streaming bar, voice input, circular stop)", async () => {
     const onSendMessage = vi.fn(async () => ({ ok: true }));
     const onStop = vi.fn(async () => ({ ok: true, stopped: true }));
     const onInsert = vi.fn();
     const onCloseTab = vi.fn();
 
-    const { rerender } = render(
-      <SidechatTab
-        thread={SAMPLE_SIDECHAT}
-        active
-        onSendMessage={onSendMessage}
-        onStop={onStop}
-        onInsertToComposer={onInsert}
-        onCloseTab={onCloseTab}
-      />
-    );
-
-    // Quote preview pill & Markdown reply rendered, zero duplicate header close button
-    expect(screen.getByText(SAMPLE_SIDECHAT.quoteText!)).toBeTruthy();
-    expect(screen.getByText("full jitter")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "关闭旁白标签" })).toBeNull();
-
-    // One-click Insert to Composer button
-    fireEvent.click(screen.getByRole("button", { name: "插入主输入框" }));
-    expect(onInsert).toHaveBeenCalledWith(SAMPLE_SIDECHAT.messages[1]!.content);
-    expect(screen.getByText("已插入")).toBeTruthy();
-
-    // IME composing guard prevents accidental send
-    const input = screen.getByRole("textbox", { name: "旁白追问输入框" });
-    fireEvent.change(input, { target: { value: "What about max retries?" } });
-    fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
-    expect(onSendMessage).not.toHaveBeenCalled();
-
-    // Non-composing Enter sends message
-    fireEvent.keyDown(input, { key: "Enter", isComposing: false });
-    await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith("side-1", "What about max retries?"));
-
-    // Streaming state shows streaming badge and Stop button
-    const streamingThread: SidechatThread = {
-      ...SAMPLE_SIDECHAT,
-      running: true,
-      messages: [
-        ...SAMPLE_SIDECHAT.messages,
-        {
-          id: "sm-3",
-          role: "assistant",
-          content: "Streaming partial answer…",
-          createdAt: 1_700_000_009_000,
-          status: "streaming",
-        },
-      ],
+    const prevVeloom = (window as unknown as { veloom?: unknown }).veloom;
+    const mockSpeech = {
+      getStatus: vi.fn(async () => ({
+        state: "ready",
+        preferences: { engine: "local_sensevoice", inputDeviceId: null },
+        cloudProfiles: [],
+      })),
+      checkMicPermission: vi.fn(async () => ({ granted: true })),
+      startSession: vi.fn(async () => ({ ok: false, error: "noop" })),
+      pushAudioChunk: vi.fn(async () => ({ ok: true })),
+      stopSession: vi.fn(async () => ({ ok: true, text: "" })),
+      cancelSession: vi.fn(async () => ({ ok: true })),
+      onSessionEvent: vi.fn(() => () => {}),
+      onInstallProgress: vi.fn(() => () => {}),
     };
-    rerender(
-      <SidechatTab
-        thread={streamingThread}
-        active
-        onSendMessage={onSendMessage}
-        onStop={onStop}
-        onInsertToComposer={onInsert}
-        onCloseTab={onCloseTab}
-      />
-    );
+    (window as unknown as { veloom?: unknown }).veloom = {
+      ...(typeof prevVeloom === "object" && prevVeloom ? prevVeloom : {}),
+      speech: mockSpeech,
+    };
 
-    expect(screen.getAllByText("生成中…").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "停止" }));
-    await waitFor(() => expect(onStop).toHaveBeenCalledWith("side-1"));
+    try {
+      const threadWithThought: SidechatThread = {
+        ...SAMPLE_SIDECHAT,
+        messages: [
+          SAMPLE_SIDECHAT.messages[0]!,
+          {
+            ...SAMPLE_SIDECHAT.messages[1]!,
+            thought: "Compare full jitter vs equal jitter under burst load.",
+          },
+        ],
+      };
+
+      const { container, rerender } = render(
+        <SidechatTab
+          thread={threadWithThought}
+          active
+          onSendMessage={onSendMessage}
+          onStop={onStop}
+          onInsertToComposer={onInsert}
+          onCloseTab={onCloseTab}
+        />
+      );
+
+      // Quote preview pill, frameless assistant reply, Main Chat ThoughtBlockView, and voice mic button
+      expect(screen.getByText(SAMPLE_SIDECHAT.quoteText!)).toBeTruthy();
+      expect(screen.getByText("full jitter")).toBeTruthy();
+      expect(container.querySelector(".msg-assistant.frameless")).not.toBeNull();
+      expect(container.querySelector(".tl-thought")).not.toBeNull();
+      expect(screen.getByRole("button", { name: /语音输入/ })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "关闭旁白标签" })).toBeNull();
+
+      // Main-Chat-aligned bottom action bar: Copy + Insert icon actions
+      expect(screen.getByRole("button", { name: "复制" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "插入主输入框" }));
+      expect(onInsert).toHaveBeenCalledWith(SAMPLE_SIDECHAT.messages[1]!.content);
+      expect(screen.getByRole("button", { name: "已插入" })).toBeTruthy();
+
+      // IME composing guard prevents accidental send
+      const input = screen.getByRole("textbox", { name: "旁白追问输入框" });
+      fireEvent.change(input, { target: { value: "What about max retries?" } });
+      fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+      expect(onSendMessage).not.toHaveBeenCalled();
+
+      // Non-composing Enter sends message
+      fireEvent.keyDown(input, { key: "Enter", isComposing: false });
+      await waitFor(() => expect(onSendMessage).toHaveBeenCalledWith("side-1", "What about max retries?"));
+
+      // Streaming state: NO top rp-subtoolbar badge, inline Main-Chat tail status & circular stop button
+      const streamingThread: SidechatThread = {
+        ...threadWithThought,
+        running: true,
+        messages: [
+          ...threadWithThought.messages,
+          {
+            id: "sm-3",
+            role: "assistant",
+            content: "Streaming partial answer…",
+            createdAt: 1_700_000_009_000,
+            status: "streaming",
+          },
+        ],
+      };
+      rerender(
+        <SidechatTab
+          thread={streamingThread}
+          active
+          onSendMessage={onSendMessage}
+          onStop={onStop}
+          onInsertToComposer={onInsert}
+          onCloseTab={onCloseTab}
+        />
+      );
+
+      expect(container.querySelector(".rp-subtoolbar")).toBeNull();
+      expect(screen.getAllByText("生成中…").length).toBe(1);
+      const stopBtn = screen.getByRole("button", { name: "停止" });
+      expect(stopBtn.classList.contains("composer-send-circle")).toBe(true);
+      expect(stopBtn.classList.contains("is-stop")).toBe(true);
+      fireEvent.click(stopBtn);
+      await waitFor(() => expect(onStop).toHaveBeenCalledWith("side-1"));
+    } finally {
+      (window as unknown as { veloom?: unknown }).veloom = prevVeloom;
+    }
   });
 
   it("renders TrajectoryView runtime stats, multi-currency cost pills, and turn click-to-jump", () => {

@@ -60,8 +60,15 @@ export interface SessionActivityToggleProps {
 }
 
 /**
- * Header toggle that stays a quiet icon button when idle and morphs into a
- * glowing Session Island pill displaying live active count when work is running.
+ * Left-to-right Activity waveform geometry matching Lucide's Activity glyph so
+ * the active blue pulse sweeps naturally from left to right along the polyline.
+ */
+const ACTIVITY_POLYLINE_PATH =
+  "M2 12h2.49a2 2 0 0 0 1.92-1.46l2.35-8.36a.25.25 0 0 1 .48 0l5.52 19.64a.25.25 0 0 0 .48 0l2.35-8.36A2 2 0 0 1 19.52 12H22";
+
+/**
+ * Header toggle that stays a compact icon button in both idle and active states,
+ * showing a flowing blue pulse along the activity polyline while work is running.
  */
 export function SessionActivityToggle({
   runningJobs,
@@ -78,11 +85,7 @@ export function SessionActivityToggle({
   return (
     <button
       type="button"
-      className={[
-        styles.islandBtn,
-        isActive ? styles.islandBtnActive : "",
-        !isActive && open ? styles.islandBtnOpen : "",
-      ]
+      className={[styles.islandBtn, isActive ? styles.islandBtnActive : "", open ? styles.islandBtnOpen : ""]
         .filter(Boolean)
         .join(" ")}
       data-island-state={isActive ? "active" : "idle"}
@@ -93,11 +96,30 @@ export function SessionActivityToggle({
       aria-expanded={open}
       onClick={onToggle}
     >
-      {isActive ? <span className={styles.islandPulseDot} aria-hidden="true" /> : null}
-      <Activity size={15} strokeWidth={1.8} aria-hidden="true" />
-      {isActive ? (
-        <span className={styles.islandLabel}>{t("apt.island.runningCount", { count: activeCount })}</span>
-      ) : null}
+      <svg
+        className={styles.activitySvg}
+        width="15"
+        height="15"
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path
+          d={ACTIVITY_POLYLINE_PATH}
+          pathLength={100}
+          className={isActive ? styles.activityTrackActive : styles.activityTrack}
+        />
+        {isActive ? (
+          <path
+            d={ACTIVITY_POLYLINE_PATH}
+            pathLength={100}
+            data-activity-flow="true"
+            className={styles.activityFlow}
+          />
+        ) : null}
+      </svg>
     </button>
   );
 }

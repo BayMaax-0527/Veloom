@@ -1,33 +1,26 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  /* ── Header Toggle / Glowing Session Island ── */
+  /* ── Header Toggle / Compact Animated Activity Icon ── */
   .islandBtn {
     -webkit-app-region: no-drag;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--vl-space-1-5);
+    width: var(--vl-control-md);
     height: var(--vl-control-md);
-    min-width: var(--vl-control-md);
-    padding: 0 var(--vl-space-1-5);
+    padding: 0;
     border-radius: var(--vl-radius-sm);
     border: var(--vl-border-width) solid transparent;
     background: transparent;
     color: var(--vl-icon);
-    font-family: var(--sans);
-    font-size: var(--vl-text-xs);
-    font-weight: var(--vl-weight-medium);
     line-height: 1;
-    white-space: nowrap;
     cursor: pointer;
     flex-shrink: 0;
     transition:
       background var(--vl-duration-normal) var(--vl-ease),
       border-color var(--vl-duration-normal) var(--vl-ease),
       color var(--vl-duration-normal) var(--vl-ease),
-      box-shadow var(--vl-duration-normal) var(--vl-ease),
-      padding var(--vl-duration-normal) var(--vl-ease),
       transform var(--vl-duration-fast) var(--vl-ease);
   }
 
@@ -52,47 +45,62 @@
   }
 
   .islandBtnActive {
-    padding: 0 10px;
-    border-radius: var(--vl-radius-pill);
-    border-color: var(--vl-accent-border);
-    background: var(--vl-accent-soft);
     color: var(--vl-accent);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--vl-accent) 22%, transparent),
-      0 0 14px -2px color-mix(in srgb, var(--vl-accent) 34%, transparent);
   }
 
   .islandBtnActive:hover {
-    background: color-mix(in srgb, var(--vl-accent) 16%, var(--vl-bg));
-    border-color: var(--vl-accent);
+    background: var(--vl-hover);
     color: var(--vl-accent);
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--vl-accent) 34%, transparent),
-      0 0 18px -2px color-mix(in srgb, var(--vl-accent) 44%, transparent);
   }
 
-  .islandPulseDot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--vl-accent);
+  .activitySvg {
+    display: block;
+    overflow: visible;
     flex-shrink: 0;
-    animation: aptIslandPulse 1.6s ease-in-out infinite;
   }
 
-  .islandLabel {
-    font-variant-numeric: tabular-nums;
+  .activityTrack {
+    stroke: currentColor;
+    stroke-width: 1.8;
   }
 
-  @keyframes aptIslandPulse {
-    0%,
-    100% {
-      opacity: 1;
-      transform: scale(1);
+  .activityTrackActive {
+    stroke: color-mix(in srgb, var(--vl-accent) 26%, var(--vl-icon));
+    stroke-width: 1.8;
+  }
+
+  .activityFlow {
+    stroke: var(--vl-accent);
+    stroke-width: 2.05;
+    stroke-dasharray: 34 100;
+    stroke-dashoffset: 34;
+    filter: drop-shadow(0 0 2px color-mix(in srgb, var(--vl-accent) 52%, transparent));
+    animation: aptActivityFlow 1.55s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  }
+
+  @keyframes aptActivityFlow {
+    0% {
+      stroke-dashoffset: 34;
+      opacity: 0.45;
     }
-    50% {
-      opacity: 0.4;
-      transform: scale(0.8);
+    12% {
+      opacity: 1;
+    }
+    88% {
+      opacity: 1;
+    }
+    100% {
+      stroke-dashoffset: -100;
+      opacity: 0.45;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .activityFlow {
+      animation: none;
+      stroke-dasharray: none;
+      stroke-dashoffset: 0;
+      opacity: 1;
     }
   }
 

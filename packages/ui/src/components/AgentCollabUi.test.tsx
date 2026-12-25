@@ -612,6 +612,7 @@ describe("Phase 4B DSH Multi-Agent, @ Session Reference & Continuous Goal UI", (
     );
     const island = screen.getByRole("button", { name: "会话活动：运行中 2 项" });
     expect(island.getAttribute("data-island-state")).toBe("active");
-    expect(screen.getByText("运行中 2")).toBeTruthy();
+    expect(island.querySelector("[data-activity-flow='true']")).not.toBeNull();
+    expect(screen.queryByText("运行中 2")).toBeNull();
   });
 });
