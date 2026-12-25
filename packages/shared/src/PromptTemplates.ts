@@ -1,3 +1,5 @@
+import { t, type VeloomLocale } from "./I18n.js";
+
 export type BuiltInPromptTemplateId = "weekly" | "polish_email" | "contract_review";
 
 export interface PromptTemplateItem {
@@ -11,9 +13,14 @@ export interface PromptTemplateItem {
   updatedAt: string;
 }
 
+export type PromptTemplateConflictSourceKind =
+  "builtin" | "engine_command" | "skill_project" | "skill_plugin" | "skill_local" | "template";
+
 export interface PromptTemplateConflict {
   kind: "builtin" | "engine_command" | "skill" | "template";
+  sourceKind: PromptTemplateConflictSourceKind;
   name: string;
+  templateTitle?: string;
   sourceLabel: string;
 }
 
@@ -41,6 +48,7 @@ export const KNOWN_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "learn",
   "boost",
   "btw",
+  "side",
   "review",
   "review-branch",
   "review-commit",
@@ -156,6 +164,26 @@ export function normalizeCommandKey(raw: string): string {
   return cleaned;
 }
 
+export function formatPromptTemplateConflictSource(
+  conflict: Pick<PromptTemplateConflict, "sourceKind" | "templateTitle">,
+  locale?: VeloomLocale
+): string {
+  switch (conflict.sourceKind) {
+    case "builtin":
+      return t("template.conflictSource.builtin", undefined, locale);
+    case "engine_command":
+      return t("template.conflictSource.engineCommand", undefined, locale);
+    case "skill_project":
+      return t("template.conflictSource.skillProject", undefined, locale);
+    case "skill_plugin":
+      return t("template.conflictSource.skillPlugin", undefined, locale);
+    case "skill_local":
+      return t("template.conflictSource.skillLocal", undefined, locale);
+    case "template":
+      return t("template.conflictSource.template", { title: conflict.templateTitle ?? "" }, locale);
+  }
+}
+
 export function detectPromptTemplateConflicts(
   rawTrigger: string,
   context: {
@@ -164,42 +192,55 @@ export function detectPromptTemplateConflicts(
     skills?: ReadonlyArray<{ name: string; scope?: string }>;
     templates?: ReadonlyArray<PromptTemplateItem>;
     excludeTemplateId?: string;
+    locale?: VeloomLocale;
   }
 ): PromptTemplateConflict[] {
   const key = normalizePromptTemplateTrigger(rawTrigger);
   if (!key) return [];
   const conflicts: PromptTemplateConflict[] = [];
   const seen = new Set<string>();
-  const push = (item: PromptTemplateConflict) => {
-    const dedup = `${item.kind}:${item.name}:${item.sourceLabel}`;
+  const push = (item: Omit<PromptTemplateConflict, "sourceLabel">) => {
+    const dedup = `${item.kind}:${item.sourceKind}:${item.name}:${item.templateTitle ?? ""}`;
     if (seen.has(dedup)) return;
     seen.add(dedup);
-    conflicts.push(item);
+    conflicts.push({
+      ...item,
+      sourceLabel: formatPromptTemplateConflictSource(item, context.locale),
+    });
   };
 
   const builtins = context.builtinCommands ? new Set(context.builtinCommands) : KNOWN_BUILTIN_SLASH_COMMANDS;
   if (builtins.has(key)) {
-    push({ kind: "builtin", name: `/${key}`, sourceLabel: "内置命令" });
+    push({ kind: "builtin", sourceKind: "builtin", name: `/${key}` });
   }
 
   for (const cmd of context.engineCommands ?? []) {
     if (normalizeCommandKey(cmd.name) === key && !builtins.has(key)) {
-      push({ kind: "engine_command", name: `/${cmd.name.replace(/^\/+/, "")}`, sourceLabel: "引擎命令" });
+      push({
+        kind: "engine_command",
+        sourceKind: "engine_command",
+        name: `/${cmd.name.replace(/^\/+/, "")}`,
+      });
     }
   }
 
   for (const sk of context.skills ?? []) {
     if (normalizeCommandKey(sk.name) === key) {
-      const sourceLabel =
-        sk.scope === "project" ? "工作区技能" : sk.scope === "plugin" ? "插件技能" : "本地技能";
-      push({ kind: "skill", name: `/${sk.name.replace(/^\/+/, "")}`, sourceLabel });
+      const sourceKind: PromptTemplateConflictSourceKind =
+        sk.scope === "project" ? "skill_project" : sk.scope === "plugin" ? "skill_plugin" : "skill_local";
+      push({ kind: "skill", sourceKind, name: `/${sk.name.replace(/^\/+/, "")}` });
     }
   }
 
   for (const tpl of context.templates ?? []) {
     if (context.excludeTemplateId && tpl.id === context.excludeTemplateId) continue;
     if (normalizePromptTemplateTrigger(tpl.trigger) === key) {
-      push({ kind: "template", name: `/${tpl.trigger}`, sourceLabel: `已有模板「${tpl.title}」` });
+      push({
+        kind: "template",
+        sourceKind: "template",
+        name: `/${tpl.trigger}`,
+        templateTitle: tpl.title,
+      });
     }
   }
 

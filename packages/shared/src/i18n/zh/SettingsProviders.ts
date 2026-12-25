@@ -75,7 +75,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.usage.adapterAvailable": "适配器可用",
   "sp.usage.adapterUnavailable": "适配器未就绪",
   "sp.usage.notInstalled": "未安装",
-  "sp.usage.cliNotInPath": "未在 PATH 中检测到该官方 CLI（可在「设置 → 模型与引擎」指定路径）",
+  "sp.usage.cliNotInPath": "未在 PATH 中检测到该官方 CLI（可在「设置 → 模型与用量」指定路径）",
   "sp.usage.cliAuthReceipt": "CLI 状态回执 · {status}",
   "sp.usage.cliArchivedSessions": "本机归档会话 · {count}",
   "sp.usage.cliArchiveDisk": "本机归档占用 · {size}",
@@ -217,6 +217,10 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.providers.apiConnected": "已连通（{ms} ms）· 返回：「{preview}」",
   "sp.providers.editModelsConfig": "编辑模型与配置",
   "sp.providers.deleteProfileAria": "删除 {name}",
+  "sp.providers.deleteConfirmTitle": "删除直连 API 配置「{name}」？",
+  "sp.providers.deleteConfirmDesc":
+    "将永久移除该配置及保存在系统钥匙串中的 API Key 与自定义请求头；若默认对话、Loomi 或定时任务正在使用该配置，需另行指定模型。",
+  "sp.providers.deleteProfileFailed": "删除 API 配置失败",
 
   // SettingsCliAddDialog
   "sp.cliAdd.installFailed": "安装失败",

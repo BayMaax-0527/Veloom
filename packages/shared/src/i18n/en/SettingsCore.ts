@@ -35,8 +35,8 @@ export const EN_SETTINGS_CORE = {
   "sc.general.scFindInChat": "Find in chat / timeline",
   "sc.general.scOpenSettings": "Open Settings",
   "sc.general.scSwitchNav": "Switch primary navigation",
-  "sc.general.scSummaryWithLoomi": "⌘K Search · ⌘N New Chat · {shortcut} {loomiName}",
-  "sc.general.scSummaryDefault": "⌘K Search · ⌘N New Chat · ⌘, Settings",
+  "sc.general.scSummaryWithLoomi": "{search} Search · {newChat} New Chat · {shortcut} {loomiName}",
+  "sc.general.scSummaryDefault": "{search} Search · {newChat} New Chat · {settings} Settings",
 
   // SettingsNotificationsSection
   "sc.notif.chatBgDesc":

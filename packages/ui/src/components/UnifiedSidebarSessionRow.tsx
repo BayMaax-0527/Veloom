@@ -3,6 +3,7 @@ import { Archive, Check, Loader2, MoreHorizontal, Pencil, Pin, Trash2 } from "lu
 import { createPortal } from "react-dom";
 import type { ConversationOrganization, SessionRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 
 export interface PortalMenuPosition {
   id: string;
@@ -245,7 +246,16 @@ export function UnifiedSidebarSessionRow({
                   className="vl-menu-item danger"
                   onClick={() => {
                     onCloseRowMenu();
-                    void onDeleteSession(item.id);
+                    void (async () => {
+                      const confirmed = await confirmAction({
+                        title: t("sidebar.deleteChatConfirmTitle", { title: displayTitle }),
+                        description: t("sidebar.deleteChatConfirmDesc"),
+                        confirmLabel: t("sidebar.deleteChat"),
+                        tone: "danger",
+                      });
+                      if (!confirmed) return;
+                      await onDeleteSession(item.id);
+                    })();
                   }}
                 >
                   <Trash2 size={13} />

@@ -379,7 +379,7 @@ export const ZH_CHAT_CONTROLS = {
 
   // UseSpeechRecorder
   "cc.speech.noCloudProfile":
-    "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与引擎」配置有效密钥，或改用本地离线语音。",
+    "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与用量」配置有效密钥，或改用本地离线语音。",
   "cc.speech.noMicPermission": "未获得麦克风权限，请在系统设置「隐私与安全性 → 麦克风」中允许 Veloom。",
   "cc.speech.startRecognitionFailed": "启动语音识别失败",
   "cc.speech.micAccessDenied": "未获得麦克风访问权限，请检查系统隐私设置。",

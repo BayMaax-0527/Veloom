@@ -23,6 +23,7 @@ import {
   VeloomClientProvider,
 } from "../services/VeloomClient.js";
 import { Composer } from "./Composer.js";
+import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { LoomiDialog } from "./LoomiDialog.js";
 import { ProactiveAgentView } from "./ProactiveAgentView.js";
 import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
@@ -169,6 +170,7 @@ describe("B3-04 Prompt Templates (Settings CRUD, conflict resolution, and shared
     render(
       <VeloomClientProvider client={client}>
         <SettingsHost initialPrefs={initialPrefs} patches={patches} />
+        <ConfirmDialogHost />
       </VeloomClientProvider>
     );
 
@@ -196,8 +198,16 @@ describe("B3-04 Prompt Templates (Settings CRUD, conflict resolution, and shared
     await screen.findByText("/vendor-audit");
     expect(patches.at(-1)?.promptTemplates?.some((item) => item.trigger === "vendor-audit")).toBe(true);
 
-    // Edit and delete built-in template
+    // Deleting a template requires confirmation (R4-P2-21): cancel keeps it, confirm deletes it
     fireEvent.click(screen.getByRole("button", { name: "删除 合同审阅" }));
+    await screen.findByText(/删除提示词模板「合同审阅」/);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText(/删除提示词模板「合同审阅」/)).toBeNull());
+    expect(screen.getByText("/contract-review")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 合同审阅" }));
+    await screen.findByText(/删除提示词模板「合同审阅」/);
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
     await waitFor(() => expect(screen.queryByText("/contract-review")).toBeNull());
 
     // Restore defaults brings back missing built-in without dropping custom vendor-audit

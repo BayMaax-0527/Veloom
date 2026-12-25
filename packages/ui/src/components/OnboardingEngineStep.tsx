@@ -439,6 +439,7 @@ export function OnboardingEngineStep({
                 disabled={connectingApi}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     void handleConnectInlineApi();

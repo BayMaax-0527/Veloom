@@ -422,6 +422,7 @@ function ScheduleWorkspace({
         className="schedule-shell"
         data-panel={hasPanel || undefined}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (
             hasPanel &&
             event.key === "Escape" &&
@@ -513,6 +514,7 @@ function ScheduleWorkspace({
                       if (!search.trim()) setSearchExpanded(false);
                     }}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                       if (event.key === "Escape") {
                         event.preventDefault();
                         setSearch("");

@@ -535,7 +535,9 @@ export function OnboardingWizard({
                     <p className="vl-onboarding-row-sub">
                       {effectiveEnterMode === "enter"
                         ? t("settings.general.enterOnboardingEnter")
-                        : t("settings.general.enterOnboardingCmd")}
+                        : t("settings.general.enterOnboardingCmd", {
+                            key: formatAcceleratorLabel("CommandOrControl+Enter"),
+                          })}
                     </p>
                   </div>
                   <div
@@ -565,7 +567,7 @@ export function OnboardingWizard({
                         void onUpdatePreferences?.({ enterKeyMode: "cmd_enter" });
                       }}
                     >
-                      ⌘Enter
+                      {formatAcceleratorLabel("CommandOrControl+Enter")}
                     </button>
                   </div>
                 </div>

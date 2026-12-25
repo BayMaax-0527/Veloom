@@ -27,7 +27,7 @@ export const EN_ONBOARDING = {
   "onboarding.step3DescSuffix": "anytime for the quick popup.",
   "onboarding.enableLoomTitle": "Enable Loomi proactive organizing",
   "onboarding.enableLoomDeferred":
-    "Model organizing is paused; choose an organizing model later in Settings → Loomi",
+    "Model organizing is paused; choose an organizing model later in Settings → Loomi → Models & Readers",
   "onboarding.enableLoomDesc": "Processes authorized sources only; every external message requires approval",
   "onboarding.reminderCadence": "Reminder cadence",
   "onboarding.reminderInstant": "Instant",

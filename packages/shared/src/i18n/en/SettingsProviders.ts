@@ -224,6 +224,10 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.providers.apiConnected": "Connected ({ms} ms) · Reply: “{preview}”",
   "sp.providers.editModelsConfig": "Edit Models & Config",
   "sp.providers.deleteProfileAria": "Delete {name}",
+  "sp.providers.deleteConfirmTitle": "Delete Direct API provider “{name}”?",
+  "sp.providers.deleteConfirmDesc":
+    "This permanently removes this profile along with its keychain-stored API key and custom headers. Chats, Loomi, or schedules using it will need another provider.",
+  "sp.providers.deleteProfileFailed": "Failed to delete API profile",
 
   // SettingsCliAddDialog
   "sp.cliAdd.installFailed": "Installation failed",

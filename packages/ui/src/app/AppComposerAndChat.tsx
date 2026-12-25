@@ -460,7 +460,7 @@ function AppChatComposerSeat({
             app.openSettings("providers", { providersTab: "acp" });
           }}
           onOpenSpeechSettings={() => {
-            app.openSettings("chat");
+            app.openSettings("speech");
           }}
           onSend={() => void actions.handleSend(inline)}
           onQueueSend={!inline ? handleBusySubmit : undefined}

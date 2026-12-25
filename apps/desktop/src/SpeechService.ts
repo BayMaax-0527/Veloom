@@ -654,7 +654,8 @@ export class SpeechService {
     if (!chosen) {
       return {
         ok: false,
-        error: "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「模型与引擎」配置，或改用本地离线语音。",
+        error:
+          "未找到可用的 OpenAI 或 Gemini 直连 API 配置，请先在「设置 → 模型与用量」配置，或改用本地离线语音。",
       };
     }
 

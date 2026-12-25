@@ -390,7 +390,7 @@ export const EN_CHAT_CONTROLS = {
 
   // UseSpeechRecorder
   "cc.speech.noCloudProfile":
-    "No usable OpenAI or Gemini Direct API profile found. Add a valid key in Settings → Models & Engines, or switch to offline voice.",
+    "No usable OpenAI or Gemini Direct API profile found. Add a valid key in Settings → Models & Usage, or switch to offline voice.",
   "cc.speech.noMicPermission":
     "Microphone permission denied. Allow Veloom in System Settings → Privacy & Security → Microphone.",
   "cc.speech.startRecognitionFailed": "Failed to start speech recognition",

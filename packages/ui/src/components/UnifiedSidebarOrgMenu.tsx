@@ -15,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import type { ConversationGroup, ConversationOrganization } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import type { PortalMenuPosition } from "./UnifiedSidebarSessionRow.js";
 
 export interface UnifiedSidebarOrgMenuProps {
@@ -263,7 +264,16 @@ export function UnifiedSidebarGroupMenu({
               className="vl-menu-item danger"
               onClick={() => {
                 onCloseGroupMenu();
-                void onRemoveGroup(group.id);
+                void (async () => {
+                  const confirmed = await confirmAction({
+                    title: t("sidebar.deleteGroupConfirmTitle", { name: group.name }),
+                    description: t("sidebar.deleteGroupConfirmDesc"),
+                    confirmLabel: t("sidebar.deleteGroup"),
+                    tone: "danger",
+                  });
+                  if (!confirmed) return;
+                  await onRemoveGroup(group.id);
+                })();
               }}
             >
               <Trash2 size={13} />

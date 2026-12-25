@@ -5,27 +5,88 @@ import type { AppPreferences, AppPreferencesPatch } from "@veloom/shared/Types";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 
-export function formatAcceleratorLabel(accel: string | null | undefined): string {
-  if (!accel) return translate("loomi.shortcut.off");
-  return accel
-    .replaceAll("CommandOrControl", "⌘")
-    .replaceAll("Command", "⌘")
-    .replaceAll("Control", "⌃")
-    .replaceAll("Alt", "⌥")
-    .replaceAll("Option", "⌥")
-    .replaceAll("Shift", "⇧")
-    .replaceAll("Space", "Space")
-    .replaceAll("+", "");
+export function isMacPlatform(): boolean {
+  if (typeof navigator !== "undefined") {
+    const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+    const platform = navigator.platform || uaData?.platform || "";
+    if (platform) return /mac|darwin/i.test(platform);
+    const ua = navigator.userAgent || "";
+    if (/mac|darwin/i.test(ua)) return true;
+    if (/win|linux|x11|cros/i.test(ua)) return false;
+  }
+  if (typeof process !== "undefined" && typeof process.platform === "string") {
+    return process.platform === "darwin";
+  }
+  return true;
 }
 
-function eventToElectronAccelerator(event: KeyboardEvent): string | null {
+export function formatAcceleratorLabel(
+  accel: string | null | undefined,
+  mac: boolean = isMacPlatform()
+): string {
+  if (!accel) return translate("loomi.shortcut.off");
+  const parts = accel.split("+").filter(Boolean);
+  if (mac) {
+    return parts
+      .map((part) => {
+        switch (part) {
+          case "CommandOrControl":
+          case "CmdOrCtrl":
+          case "Command":
+          case "Cmd":
+          case "Meta":
+          case "Super":
+            return "⌘";
+          case "Control":
+          case "Ctrl":
+            return "⌃";
+          case "Alt":
+          case "Option":
+            return "⌥";
+          case "Shift":
+            return "⇧";
+          default:
+            return part;
+        }
+      })
+      .join("");
+  }
+  return parts
+    .map((part) => {
+      switch (part) {
+        case "CommandOrControl":
+        case "CmdOrCtrl":
+        case "Control":
+        case "Ctrl":
+          return "Ctrl";
+        case "Command":
+        case "Cmd":
+        case "Meta":
+        case "Super":
+          return "Super";
+        case "Alt":
+        case "Option":
+          return "Alt";
+        case "Shift":
+          return "Shift";
+        default:
+          return part;
+      }
+    })
+    .join("+");
+}
+
+export function eventToElectronAccelerator(
+  event: KeyboardEvent,
+  mac: boolean = isMacPlatform()
+): string | null {
   const mods: string[] = [];
   if (event.metaKey && event.ctrlKey) {
-    mods.push("Command", "Control");
-  } else if (event.metaKey) {
+    mods.push(mac ? "Command" : "Super", "Control");
+  } else if (mac ? event.metaKey : event.ctrlKey) {
     mods.push("CommandOrControl");
-  } else if (event.ctrlKey) {
-    mods.push("Control");
+  } else if (mac ? event.ctrlKey : event.metaKey) {
+    mods.push(mac ? "Control" : "Super");
   }
   if (event.altKey) mods.push("Alt");
   if (event.shiftKey) mods.push("Shift");
@@ -93,6 +154,7 @@ export function LoomiShortcut({
   onNotice?: (message: string | null) => void;
 }) {
   const { t } = useT();
+  const mac = isMacPlatform();
   const [recordingShortcut, setRecordingShortcut] = useState(false);
 
   useEffect(() => {
@@ -104,16 +166,16 @@ export function LoomiShortcut({
         setRecordingShortcut(false);
         return;
       }
-      const accel = eventToElectronAccelerator(event);
+      const accel = eventToElectronAccelerator(event, mac);
       if (!accel) return;
       setRecordingShortcut(false);
       void onUpdatePreferences({ globalShortcut: accel })
-        .then(() => onNotice?.(t("loomi.shortcut.updated", { shortcut: formatAcceleratorLabel(accel) })))
+        .then(() => onNotice?.(t("loomi.shortcut.updated", { shortcut: formatAcceleratorLabel(accel, mac) })))
         .catch((err) => onNotice?.(formatIpcError(err, t("loomi.shortcut.registerFailed"))));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recordingShortcut, onUpdatePreferences, onNotice, t]);
+  }, [recordingShortcut, onUpdatePreferences, onNotice, t, mac]);
 
   const shortcutPresets = new Set(["Alt+Space", "CommandOrControl+Shift+Space", null]);
   const isCustomShortcut =
@@ -128,8 +190,12 @@ export function LoomiShortcut({
       <div className="vl-loomi-shortcut-controls">
         <div className="vl-segmented" role="tablist" aria-label={t("loomi.shortcut.aria")}>
           {[
-            { label: "⌥Space", value: "Alt+Space", mono: true },
-            { label: "⌘⇧Space", value: "CommandOrControl+Shift+Space", mono: true },
+            { label: formatAcceleratorLabel("Alt+Space", mac), value: "Alt+Space", mono: true },
+            {
+              label: formatAcceleratorLabel("CommandOrControl+Shift+Space", mac),
+              value: "CommandOrControl+Shift+Space",
+              mono: true,
+            },
             { label: t("loomi.shortcut.offShort"), value: null, mono: false },
           ].map((opt) => (
             <button
@@ -159,7 +225,7 @@ export function LoomiShortcut({
             {recordingShortcut
               ? t("loomi.shortcut.pressKeys")
               : isCustomShortcut
-                ? formatAcceleratorLabel(preferences.globalShortcut)
+                ? formatAcceleratorLabel(preferences.globalShortcut, mac)
                 : t("loomi.shortcut.record")}
           </span>
         </button>

@@ -14,7 +14,7 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
@@ -222,6 +222,7 @@ export function summarizeAddableSources(
 interface DrawerProps {
   options: CoreOptions;
   locked: boolean;
+  open?: boolean;
   installedPlugins?: readonly InstalledPluginEntry[];
   writeOnlyInstances: ReadonlySet<string>;
   onMarkWriteOnly: (instance: string) => void;
@@ -233,6 +234,7 @@ interface DrawerProps {
 export function LoomiScopeAddDrawer({
   options,
   locked,
+  open = true,
   installedPlugins,
   writeOnlyInstances,
   onMarkWriteOnly,
@@ -242,6 +244,19 @@ export function LoomiScopeAddDrawer({
 }: DrawerProps) {
   const { t } = useT();
   const form = options.selection;
+  const selectionRef = useRef<CoreSelection>(options.selection);
+  selectionRef.current = options.selection;
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const modelMode = describeLoomiModelMode(options);
   const [probing, setProbing] = useState<string | null>(null);
   const [probeIssues, setProbeIssues] = useState<Record<string, string>>({});
@@ -264,7 +279,7 @@ export function LoomiScopeAddDrawer({
   }
 
   async function handleQuickAddConnector(base: ConnectorReadOption) {
-    if (probing || locked) return;
+    if (probing || lockedRef.current || !openRef.current) return;
     setProbing(base.instance);
     setProbeIssues((prev) => {
       if (!prev[base.instance]) return prev;
@@ -277,7 +292,9 @@ export function LoomiScopeAddDrawer({
         base,
         await getVeloomClient().loom2.core.inspectConnector(base.instance)
       );
-      const grantedSet = new Set((form.connectors ?? []).map(grantIdentity));
+      if (!mountedRef.current || !openRef.current) return;
+      const latestForm = selectionRef.current;
+      const grantedSet = new Set((latestForm.connectors ?? []).map(grantIdentity));
       const byAccount = new Map<string, Array<{ grant: ConnectorReadGrant; label: string }>>();
       for (const row of checked) {
         if (row.grant && !row.unavailable && !grantedSet.has(grantIdentity(row.grant))) {
@@ -315,7 +332,9 @@ export function LoomiScopeAddDrawer({
           delete next[base.instance];
           return next;
         });
-        onPatch(chooseAccountGrants(form, only.grants, true));
+        if (!lockedRef.current) {
+          onPatch(chooseAccountGrants(latestForm, only.grants, true));
+        }
         return;
       }
       if (accounts.length > 1) {
@@ -329,7 +348,7 @@ export function LoomiScopeAddDrawer({
         }));
         return;
       }
-      const hadExisting = Boolean(form.connectors?.some((g) => g.instance === base.instance));
+      const hadExisting = Boolean(latestForm.connectors?.some((g) => g.instance === base.instance));
       const firstIssue =
         checked.find((r) => r.unavailable)?.unavailable ||
         (hadExisting ? t("lc.add.allAuthorizedHint") : t("lc.add.noReadonlyFound"));
@@ -340,6 +359,7 @@ export function LoomiScopeAddDrawer({
         setProbeIssues((prev) => ({ ...prev, [base.instance]: firstIssue }));
       }
     } catch (err) {
+      if (!mountedRef.current || !openRef.current) return;
       const msg = formatIpcError(err, t("lc.add.connectFailed"));
       if (isWriteOnlyToolIssue(msg)) {
         onMarkWriteOnly(base.instance);
@@ -348,7 +368,7 @@ export function LoomiScopeAddDrawer({
         setProbeIssues((prev) => ({ ...prev, [base.instance]: msg }));
       }
     } finally {
-      setProbing(null);
+      if (mountedRef.current) setProbing(null);
     }
   }
 
@@ -595,7 +615,7 @@ export function LoomiScopeAddDrawer({
                           disabled={locked}
                           aria-label={t("lc.add.addAccountAria", { title: item.title, account: acc.label })}
                           onClick={() => {
-                            onPatch(chooseAccountGrants(form, acc.grants, true));
+                            onPatch(chooseAccountGrants(selectionRef.current, acc.grants, true));
                             setMultiAccounts((prev) => {
                               const rem = (prev[item.id] ?? []).filter((a) => a.key !== acc.key);
                               const next = { ...prev };

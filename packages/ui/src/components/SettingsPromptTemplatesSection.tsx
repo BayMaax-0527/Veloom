@@ -2,6 +2,7 @@ import type { I18nKey } from "@veloom/shared/I18n.js";
 import {
   cloneDefaultPromptTemplates,
   detectPromptTemplateConflicts,
+  formatPromptTemplateConflictSource,
   normalizePromptTemplateTrigger,
   type PromptTemplateItem,
 } from "@veloom/shared/PromptTemplates.js";
@@ -15,6 +16,7 @@ import { AlertTriangle, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import styles from "./SettingsPromptTemplatesSection.module.css";
 
 export interface SettingsPromptTemplatesSectionProps {
@@ -57,7 +59,7 @@ export function SettingsPromptTemplatesSection({
   skills: propSkills,
   onNotice,
 }: SettingsPromptTemplatesSectionProps) {
-  const { t } = useT();
+  const { locale, t } = useT();
   const client = useOptionalVeloomClient();
   const templates = useMemo(() => preferences.promptTemplates ?? [], [preferences.promptTemplates]);
   const [loadedSkills, setLoadedSkills] = useState<Array<Pick<SkillInfo, "name" | "scope">>>([]);
@@ -99,8 +101,9 @@ export function SettingsPromptTemplatesSection({
         skills: activeSkills,
         templates,
         excludeTemplateId: draft.editingId ?? undefined,
+        locale,
       }),
-    [activeSkills, draft.editingId, draft.trigger, engineCommands, templates]
+    [activeSkills, draft.editingId, draft.trigger, engineCommands, locale, templates]
   );
   const hasDuplicateTemplate = editorConflicts.some((c) => c.kind === "template");
 
@@ -194,6 +197,13 @@ export function SettingsPromptTemplatesSection({
   }
 
   async function handleDelete(item: PromptTemplateItem) {
+    const confirmed = await confirmAction({
+      title: t("template.deleteConfirmTitle", { title: item.title }),
+      description: t("template.deleteConfirmDesc", { trigger: item.trigger }),
+      confirmLabel: t("template.delete"),
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       const nextList = templates.filter((tpl) => tpl.id !== item.id);
@@ -206,6 +216,10 @@ export function SettingsPromptTemplatesSection({
         setDraft(EMPTY_DRAFT);
       }
       onNotice?.(t("template.noticeDeleted", { trigger: item.trigger }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t("template.errDeleteFailed");
+      setFormError(message);
+      onNotice?.(message);
     } finally {
       setSaving(false);
     }
@@ -227,6 +241,10 @@ export function SettingsPromptTemplatesSection({
         promptTemplatesCustomized: true,
       });
       onNotice?.(t("template.noticeRestored", { count: defaultsToAdd.length }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t("template.errRestoreFailed");
+      setFormError(message);
+      onNotice?.(message);
     } finally {
       setSaving(false);
     }
@@ -346,7 +364,12 @@ export function SettingsPromptTemplatesSection({
                     <code>/{normalizedTrigger}</code>
                     {t("sc.tpl.conflictDetected", {
                       list: editorConflicts
-                        .map((c) => t("sc.tpl.conflictItem", { source: c.sourceLabel, name: c.name }))
+                        .map((c) =>
+                          t("sc.tpl.conflictItem", {
+                            source: formatPromptTemplateConflictSource(c, locale),
+                            name: c.name,
+                          })
+                        )
                         .join(t("sc.tpl.hintSep")),
                     })}
                   </span>
@@ -396,6 +419,7 @@ export function SettingsPromptTemplatesSection({
                 skills: activeSkills,
                 templates,
                 excludeTemplateId: item.id,
+                locale,
               });
               return (
                 <div key={item.id} className={styles.card}>
@@ -407,7 +431,8 @@ export function SettingsPromptTemplatesSection({
                         {item.builtInId && <span className={styles.badge}>{t("template.builtInBadge")}</span>}
                         {conflicts.length > 0 && (
                           <span className={styles.conflictBadge}>
-                            {t("template.conflictBadge")} · {conflicts.map((c) => c.sourceLabel).join("/")}
+                            {t("template.conflictBadge")} ·{" "}
+                            {conflicts.map((c) => formatPromptTemplateConflictSource(c, locale)).join("/")}
                           </span>
                         )}
                       </div>

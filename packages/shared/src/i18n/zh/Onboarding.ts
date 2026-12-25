@@ -24,7 +24,7 @@ export const ZH_ONBOARDING = {
   "onboarding.step3DescPrefix": "挑一个喜欢的灵体伙伴，定好提醒节奏，随时按",
   "onboarding.step3DescSuffix": "呼出小窗。",
   "onboarding.enableLoomTitle": "启用 Loomi",
-  "onboarding.enableLoomDeferred": "模型整理已暂停，可稍后在「设置 → Loomi」选择整理模型",
+  "onboarding.enableLoomDeferred": "模型整理已暂停，可稍后在「设置 → Loomi → 模型与阅读器」选择整理模型",
   "onboarding.enableLoomDesc": "仅处理授权来源，任何外发消息与邮件均需本人签发",
   "onboarding.reminderCadence": "提醒节拍",
   "onboarding.reminderInstant": "及时提醒",

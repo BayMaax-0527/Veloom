@@ -193,6 +193,8 @@ export const EN_COMMON = {
   "sidebar.groupActions": "Group actions",
   "sidebar.renameGroup": "Rename group",
   "sidebar.deleteGroup": "Delete group",
+  "sidebar.deleteGroupConfirmTitle": "Delete group “{name}”?",
+  "sidebar.deleteGroupConfirmDesc": "Only the group is removed; chats inside will move back to Ungrouped.",
   "sidebar.archivedSuffix": " · Archived",
   "sidebar.moreActions": "More actions",
   "sidebar.rename": "Rename",
@@ -202,6 +204,9 @@ export const EN_COMMON = {
   "sidebar.pin": "Pin chat",
   "sidebar.moveToGroup": "Move to group",
   "sidebar.deleteChat": "Delete chat",
+  "sidebar.deleteChatConfirmTitle": "Delete chat “{title}”?",
+  "sidebar.deleteChatConfirmDesc":
+    "All messages in this conversation will be permanently removed and cannot be undone.",
   "sidebar.emptySearch": "No matching chats",
   "sidebar.emptyArchive": "No archived chats",
   "sidebar.emptyStart": "Click “New Chat” to start",

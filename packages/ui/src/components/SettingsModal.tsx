@@ -24,6 +24,7 @@ import {
   getLoomiDisplayName,
   type AppPreferences,
   type AppPreferencesPatch,
+  type AvailableCommandItem,
   type ProjectRecord,
   type ProviderInfo,
   type ThemePreference,
@@ -60,6 +61,7 @@ interface SettingsModalProps {
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   project: ProjectRecord | null;
   providers: ProviderInfo[];
+  engineCommands?: ReadonlyArray<Pick<AvailableCommandItem, "name">>;
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
   onOpenPlugins?: () => void;
@@ -140,6 +142,7 @@ export function SettingsModal({
   onUpdatePreferences,
   project,
   providers,
+  engineCommands,
   onRefreshProviders,
   onPickProject,
   onOpenPlugins,
@@ -207,6 +210,10 @@ export function SettingsModal({
           className="vl-settings-panel"
           aria-describedby={undefined}
           onEscapeKeyDown={(e) => {
+            if (e.isComposing || e.keyCode === 229) {
+              e.preventDefault();
+              return;
+            }
             const target = e.target as HTMLElement | null;
             const activeEl = document.activeElement as HTMLElement | null;
             if (target?.closest?.(".xterm") || activeEl?.closest?.(".xterm")) {
@@ -402,6 +409,7 @@ export function SettingsModal({
                 onUpdatePreferences={onUpdatePreferences}
                 project={project}
                 providers={providers}
+                engineCommands={engineCommands}
                 onRefreshProviders={onRefreshProviders}
                 onPickProject={onPickProject}
                 onReopenOnboarding={

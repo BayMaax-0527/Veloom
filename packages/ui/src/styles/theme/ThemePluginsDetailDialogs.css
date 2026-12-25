@@ -354,6 +354,26 @@
   font-size: var(--vl-text-sm);
   font-family: inherit;
   outline: none;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.vl-field input:focus,
+.vl-field select:focus,
+.vl-field textarea:focus,
+.vl-mp-add-source-form input:focus {
+  border-color: var(--vl-border-l4);
+  box-shadow: var(--vl-capsule-shadow);
+}
+
+.vl-field input:focus-visible,
+.vl-field select:focus-visible,
+.vl-field textarea:focus-visible,
+.vl-mp-add-source-form input:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--vl-border-l4);
 }
 
 .vl-field select {
@@ -462,6 +482,11 @@
 .vl-dropdown-item:hover,
 .vl-dropdown-item[data-highlighted] {
   background: var(--vl-hover);
+}
+
+.vl-dropdown-item:focus-visible {
+  outline: 2px solid var(--vl-focus-ring);
+  outline-offset: -2px;
 }
 
 .vl-dropdown-item.danger {

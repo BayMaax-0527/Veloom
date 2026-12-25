@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import {
   Activity,
@@ -29,6 +30,7 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { API_VENDOR_CATALOG, type ApiVendorPreset } from "./ApiProviderCatalog.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { LightUsageSection } from "./LightUsageSection.js";
 import type { LoomiSettings } from "./SettingsLoomiControls.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
@@ -859,8 +861,19 @@ export function SettingsProvidersSection({
                               className="vl-modal-text-btn is-danger"
                               aria-label={t("sp.providers.deleteProfileAria", { name: prof.name })}
                               onClick={async () => {
-                                setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
-                                await onRefreshProviders();
+                                const confirmed = await confirmAction({
+                                  title: t("sp.providers.deleteConfirmTitle", { name: prof.name }),
+                                  description: t("sp.providers.deleteConfirmDesc"),
+                                  confirmLabel: t("sp.common.delete"),
+                                  tone: "danger",
+                                });
+                                if (!confirmed) return;
+                                try {
+                                  setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
+                                  await onRefreshProviders();
+                                } catch (err) {
+                                  onNotice(formatIpcError(err, t("sp.providers.deleteProfileFailed")));
+                                }
                               }}
                             >
                               <Trash2 size={13} />

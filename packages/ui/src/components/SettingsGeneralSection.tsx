@@ -13,7 +13,7 @@ import {
   type ThemePreference,
 } from "../../../shared/src/Types.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
-import { formatAcceleratorLabel } from "./LoomiShortcut.js";
+import { formatAcceleratorLabel, isMacPlatform } from "./LoomiShortcut.js";
 
 interface SettingsGeneralSectionProps {
   themePreference: ThemePreference;
@@ -26,17 +26,18 @@ interface SettingsGeneralSectionProps {
 function buildShortcutCheatsheet(
   loomiName: string,
   loomiShortcutLabel: string,
+  mac: boolean,
   t: (key: I18nKey, params?: Record<string, string | number>) => string
 ) {
   return [
-    { label: t("sc.general.scGlobalSearch"), keys: "⌘K" },
-    { label: t("sc.general.scFullText"), keys: "⌘⇧F" },
-    { label: t("sc.general.scNewChat"), keys: "⌘N" },
-    { label: t("sc.general.scRightPane"), keys: "⌘\\" },
+    { label: t("sc.general.scGlobalSearch"), keys: formatAcceleratorLabel("CommandOrControl+K", mac) },
+    { label: t("sc.general.scFullText"), keys: formatAcceleratorLabel("CommandOrControl+Shift+F", mac) },
+    { label: t("sc.general.scNewChat"), keys: formatAcceleratorLabel("CommandOrControl+N", mac) },
+    { label: t("sc.general.scRightPane"), keys: formatAcceleratorLabel("CommandOrControl+\\", mac) },
     { label: t("sc.general.scLoomiPopup", { loomiName }), keys: loomiShortcutLabel },
-    { label: t("sc.general.scFindInChat"), keys: "⌘F" },
-    { label: t("sc.general.scOpenSettings"), keys: "⌘," },
-    { label: t("sc.general.scSwitchNav"), keys: "⌘1~5" },
+    { label: t("sc.general.scFindInChat"), keys: formatAcceleratorLabel("CommandOrControl+F", mac) },
+    { label: t("sc.general.scOpenSettings"), keys: formatAcceleratorLabel("CommandOrControl+,", mac) },
+    { label: t("sc.general.scSwitchNav"), keys: formatAcceleratorLabel("CommandOrControl+1~5", mac) },
   ];
 }
 
@@ -48,12 +49,26 @@ export function SettingsGeneralSection({
   onReopenOnboarding,
 }: SettingsGeneralSectionProps) {
   const { t } = useT();
+  const mac = isMacPlatform();
   const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
-  const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut);
-  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, t);
+  const loomiShortcutLabel = formatAcceleratorLabel(preferences.globalShortcut, mac);
+  const shortcutCheatsheet = buildShortcutCheatsheet(loomiName, loomiShortcutLabel, mac, t);
+  const searchShortcut = formatAcceleratorLabel("CommandOrControl+K", mac);
+  const newChatShortcut = formatAcceleratorLabel("CommandOrControl+N", mac);
+  const settingsShortcut = formatAcceleratorLabel("CommandOrControl+,", mac);
+  const cmdEnterLabel = formatAcceleratorLabel("CommandOrControl+Enter", mac);
   const shortcutSummary = preferences.globalShortcut
-    ? t("sc.general.scSummaryWithLoomi", { shortcut: loomiShortcutLabel, loomiName })
-    : t("sc.general.scSummaryDefault");
+    ? t("sc.general.scSummaryWithLoomi", {
+        search: searchShortcut,
+        newChat: newChatShortcut,
+        shortcut: loomiShortcutLabel,
+        loomiName,
+      })
+    : t("sc.general.scSummaryDefault", {
+        search: searchShortcut,
+        newChat: newChatShortcut,
+        settings: settingsShortcut,
+      });
   const localePreference: LocalePreference = preferences.locale ?? "system";
 
   function handleChangeLocale(next: LocalePreference) {
@@ -273,7 +288,7 @@ export function SettingsGeneralSection({
                 className="vl-segmented-tab"
                 onClick={() => void onUpdatePreferences({ enterKeyMode: "cmd_enter" })}
               >
-                <span>⌘Enter</span>
+                <span>{cmdEnterLabel}</span>
               </button>
             </div>
           </div>

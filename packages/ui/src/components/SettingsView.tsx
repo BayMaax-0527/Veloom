@@ -4,6 +4,7 @@ import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   AppPreferences,
   AppPreferencesPatch,
+  AvailableCommandItem,
   ProjectRecord,
   ProviderInfo,
   ThemePreference,
@@ -63,6 +64,7 @@ interface Props {
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   project: ProjectRecord | null;
   providers: ProviderInfo[];
+  engineCommands?: ReadonlyArray<Pick<AvailableCommandItem, "name">>;
   onRefreshProviders: () => Promise<void>;
   onPickProject?: () => Promise<void>;
   onReopenOnboarding?: () => void;
@@ -87,6 +89,7 @@ export function SettingsView({
   onUpdatePreferences,
   project,
   providers,
+  engineCommands,
   onRefreshProviders,
   onPickProject,
   onReopenOnboarding,
@@ -191,6 +194,7 @@ export function SettingsView({
               preferences={preferences}
               onUpdatePreferences={onUpdatePreferences}
               projectPath={project?.path ?? null}
+              engineCommands={engineCommands}
               onNotice={handleNotice}
             />
           </div>

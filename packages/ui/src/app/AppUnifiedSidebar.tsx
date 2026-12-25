@@ -1,6 +1,6 @@
 import { type I18nKey, t as translate } from "@veloom/shared/I18n.js";
 import type React from "react";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import type {
   ConversationOrganization,
   LoomiAppearanceConfig,
@@ -121,6 +121,11 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
     refreshSessions,
   } = props;
 
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+
   const sessionStatuses = useAgentSessionStatuses(sessionStatusesOverride);
   const getSessionStatus = useCallback(
     (sessionId: string): SidebarSessionStatus | null =>
@@ -199,9 +204,15 @@ export function AppUnifiedSidebar(props: AppUnifiedSidebarProps) {
         try {
           await window.veloom.sessions.delete(id);
           onClearSessionRightPane?.(id);
-          const fallbackId = sessions.find((s) => s.id !== id)?.id ?? null;
+          const remaining = sessionsRef.current.filter((s) => s.id !== id);
+          sessionsRef.current = remaining;
+          const currentProjectId = activeProjectIdRef.current;
+          const fallbackId =
+            remaining.find((s) => !currentProjectId || s.projectId === currentProjectId)?.id ??
+            remaining[0]?.id ??
+            null;
           setSessions((prev) => prev.filter((s) => s.id !== id));
-          if (activeSessionId === id) setActiveSessionId(fallbackId);
+          setActiveSessionId((prevActive) => (prevActive === id ? fallbackId : prevActive));
         } catch (error) {
           reportSidebarError(t("ah.sidebar.actDeleteChat"), error);
         }

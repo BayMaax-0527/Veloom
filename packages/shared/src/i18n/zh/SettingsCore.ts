@@ -33,8 +33,8 @@ export const ZH_SETTINGS_CORE = {
   "sc.general.scFindInChat": "对话内搜索",
   "sc.general.scOpenSettings": "打开应用设置",
   "sc.general.scSwitchNav": "主导航快速切换",
-  "sc.general.scSummaryWithLoomi": "⌘K 搜索 · ⌘N 新对话 · {shortcut} 呼出 {loomiName}",
-  "sc.general.scSummaryDefault": "⌘K 搜索 · ⌘N 新对话 · ⌘, 设置",
+  "sc.general.scSummaryWithLoomi": "{search} 搜索 · {newChat} 新对话 · {shortcut} 呼出 {loomiName}",
+  "sc.general.scSummaryDefault": "{search} 搜索 · {newChat} 新对话 · {settings} 设置",
 
   // SettingsNotificationsSection
   "sc.notif.chatBgDesc":

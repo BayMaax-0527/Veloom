@@ -255,6 +255,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const skipRestoreFocusRef = useRef(false);
 
   const trimmedQuery = query.trim();
   const globalResolved =
@@ -290,13 +291,16 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) {
+      const shouldSkip = skipRestoreFocusRef.current;
+      skipRestoreFocusRef.current = false;
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (prev && prev.isConnected) {
+      if (!shouldSkip && prev && prev.isConnected) {
         requestAnimationFrame(() => prev.focus());
       }
       return;
     }
+    skipRestoreFocusRef.current = false;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setMode(projectRoot && initialMode === "content" ? "content" : "all");
     setQuery(initialQuery);
@@ -499,6 +503,8 @@ export function CommandPalette({
   if (!open) return null;
 
   function runEntry(entry: PaletteEntry) {
+    skipRestoreFocusRef.current = true;
+    previousFocusRef.current = null;
     onClose();
     if (entry.kind === "action") {
       entry.action.onRun();
@@ -519,7 +525,7 @@ export function CommandPalette({
         aria-label={t("palette.dialogAria")}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Escape") {
             e.preventDefault();
             onClose();

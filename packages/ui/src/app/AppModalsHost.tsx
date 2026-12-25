@@ -84,6 +84,12 @@ export function AppModalsHost({ app }: { app: AppState }) {
   const loomRefOn = activeSession ? Boolean(activeSession.loomReferenceEnabled) : draftLoomRef;
   const loomiAppearance = prefs.preferences.loomiAppearance;
   const loomiName = getLoomiDisplayName(loomiAppearance);
+  const activeEngineCommands = useMemo(() => {
+    if (activeSessionId && app.stream.commandsBySession[activeSessionId]?.providerId === currentProviderId) {
+      return app.stream.commandsBySession[activeSessionId]!.commands;
+    }
+    return app.currentProviderConfig?.commands ?? [];
+  }, [activeSessionId, app.stream.commandsBySession, currentProviderId, app.currentProviderConfig?.commands]);
 
   const defaultTodoDomain = prefs.preferences.agent?.defaultTodoDomain ?? "work";
 
@@ -303,6 +309,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
     }
     if (rec.kind === "todo") {
       if (!(await nav.setNavTab("loom"))) return;
+      app.setRightPaneOpenForScope("loomi", true);
       app.agent.focusWork(rec.targetId);
       return;
     }
@@ -445,6 +452,7 @@ export function AppModalsHost({ app }: { app: AppState }) {
         onUpdatePreferences={prefs.handleUpdatePreferences}
         project={activeProject}
         providers={providers}
+        engineCommands={activeEngineCommands}
         onRefreshProviders={actions.refreshProviders}
         onPickProject={actions.handlePickProject}
         onOpenPlugins={nav.openPluginHome}

@@ -721,6 +721,7 @@ export function SettingsApiProfileForm({
               value={manualModelInput}
               onChange={(e) => setManualModelInput(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   handleAddManualModels();
