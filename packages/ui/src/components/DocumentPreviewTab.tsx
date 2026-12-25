@@ -29,6 +29,7 @@ import {
   formatPreviewFileSize,
 } from "./DocumentPreviewHeader.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -755,9 +756,13 @@ function DocumentPreviewFile({
           />
         ) : isImage && imageData ? (
           <div className="dp-image-view">
-            <div className="dp-image-stage">
-              <img src={imageData.dataUrl} alt={entry.name} style={{ zoom: imageZoom }} />
-            </div>
+            <ImageZoomStage
+              src={imageData.dataUrl}
+              alt={entry.name}
+              compact
+              zoom={imageZoom}
+              onZoomChange={setImageZoom}
+            />
             <footer className="vl-viewer-statusbar">
               <span className="vl-viewer-statusbar-left">{mediaMeta || t("cm.doc.imageLabel")}</span>
               <span className="vl-viewer-statusbar-right">

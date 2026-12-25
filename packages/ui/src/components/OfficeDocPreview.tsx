@@ -18,6 +18,8 @@ import type {
 } from "../../../shared/src/Types.js";
 import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { CanvasZoomBar } from "./CanvasZoomBar.js";
+import zoomStyles from "./CanvasZoomBar.module.css";
 import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -97,14 +99,29 @@ export function OfficeDocPreview({
   // Passive search-jump target for Word
   const [locatedWordBlockId, setLocatedWordBlockId] = useState<string | null>(null);
 
-  // PPT anchor state
+  // PPT anchor & canvas zoom state
   const [slideIdx, setSlideIdx] = useState(0);
   const [selectedSlideBlock, setSelectedSlideBlock] = useState<PptBlockPreview | null>(null);
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
+  const [pptZoom, setPptZoom] = useState(1);
+  const [pptFitMode, setPptFitMode] = useState(true);
+  const [pptStageDims, setPptStageDims] = useState({ w: 0, h: 0 });
 
   const selectedElement = useRef<HTMLDivElement>(null);
   const pptStageRef = useRef<HTMLDivElement>(null);
   const notifyAnchor = useEffectEvent(onAnchorChange);
+
+  useEffect(() => {
+    if (data.kind !== "ppt" || viewMode === "pdf") return;
+    const el = pptStageRef.current;
+    if (!el) return;
+    const sync = () => setPptStageDims({ w: el.clientWidth, h: el.clientHeight });
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [data.kind, viewMode]);
 
   useEffect(() => {
     const word =
@@ -287,6 +304,20 @@ export function OfficeDocPreview({
       selectedText: fullText,
     });
   }
+
+  const pptAspect = data.aspectRatio && data.aspectRatio > 0 ? data.aspectRatio : 16 / 9;
+  const pptBaseW =
+    pptStageDims.w > 0 ? Math.min(960, Math.max(280, pptStageDims.w - (compact ? 24 : 40))) : 960;
+  const pptAvailH = pptStageDims.h > 0 ? Math.max(180, pptStageDims.h - (compact ? 28 : 44)) : 0;
+  const pptFitZoom =
+    viewMode === "canvas" && pptAvailH > 0
+      ? Math.max(0.4, Math.min(1, Number(((pptAvailH * pptAspect) / pptBaseW).toFixed(2))))
+      : 1;
+  const activePptZoom = pptFitMode ? pptFitZoom : pptZoom;
+  const pptDisplayWidth =
+    viewMode === "canvas" && pptStageDims.w > 0 && Math.abs(activePptZoom - 1) > 0.001
+      ? Math.round(pptBaseW * activePptZoom)
+      : undefined;
 
   return (
     <div className={`office-wrap${compact ? " compact" : ""}`}>
@@ -510,93 +541,124 @@ export function OfficeDocPreview({
         </div>
       )}
 
-      <div className="ppt-stage-scroll" ref={pptStageRef}>
-        {!currentSlide ? (
-          <div className="space-empty">{t("sf.office.pptEmpty")}</div>
-        ) : (
-          <>
-            {viewMode === "canvas" ? (
-              <PptSlideCanvas
-                slide={currentSlide}
-                aspectRatio={data.aspectRatio ?? 16 / 9}
-                selectedBlockId={selectedSlideBlock?.id ?? null}
-                anchoredWholeSlide={anchorWholeSlide}
-                selectedBlockRef={selectedElement}
-                onSelectBlock={handleSelectSlideBlock}
-              />
-            ) : (
-              <div
-                className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
-                style={{ aspectRatio: String(data.aspectRatio ?? 16 / 9) }}
-              >
-                {(() => {
-                  const structuredBlocks = currentSlide.blocks.filter(
-                    (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
-                  );
-                  if (structuredBlocks.length === 0) {
-                    return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
-                  }
-                  return (
-                    <div className="ppt-slide-blocks">
-                      {structuredBlocks.map((block, bIdx) => {
-                        const isSelected = selectedSlideBlock?.id === block.id;
-                        return (
-                          <div
-                            key={block.id}
-                            ref={isSelected ? selectedElement : undefined}
-                            className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
-                            onClick={() => handleSelectSlideBlock(block)}
-                          >
-                            <span className="ppt-block-tag">#{bIdx + 1}</span>
-                            {block.kind === "table" && block.rows ? (
-                              <div className="md-table-wrap" style={{ margin: 0 }}>
-                                <table className="md-table">
-                                  <tbody>
-                                    {block.rows.map((row, ri) => (
-                                      <tr key={ri}>
-                                        {row.map((cell, ci) =>
-                                          ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                        )}
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            ) : block.kind === "image" && block.imageDataUrl ? (
-                              <img
-                                src={block.imageDataUrl}
-                                alt={block.text || t("sf.office.slideImageAlt")}
-                                style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
-                              />
-                            ) : (
-                              <div className="ppt-block-text">{block.text}</div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-
-            {currentSlide.notes && (
-              <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
-                <div className="ppt-notes-head">
-                  <StickyNote size={12} />
-                  <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
+      <div className={zoomStyles.stageHost}>
+        <div className="ppt-stage-scroll" ref={pptStageRef}>
+          {!currentSlide ? (
+            <div className="space-empty">{t("sf.office.pptEmpty")}</div>
+          ) : (
+            <>
+              {viewMode === "canvas" ? (
+                <PptSlideCanvas
+                  slide={currentSlide}
+                  aspectRatio={pptAspect}
+                  displayWidth={pptDisplayWidth}
+                  selectedBlockId={selectedSlideBlock?.id ?? null}
+                  anchoredWholeSlide={anchorWholeSlide}
+                  selectedBlockRef={selectedElement}
+                  onSelectBlock={handleSelectSlideBlock}
+                />
+              ) : (
+                <div
+                  className={`ppt-slide-card ${anchorWholeSlide ? "anchored" : ""}`}
+                  style={{
+                    aspectRatio: String(pptAspect),
+                    ...(Math.abs(activePptZoom - 1) > 0.001 ? { zoom: activePptZoom } : {}),
+                  }}
+                >
+                  {(() => {
+                    const structuredBlocks = currentSlide.blocks.filter(
+                      (b) => !b.decorative && (b.text.trim() || b.kind === "table" || b.kind === "image")
+                    );
+                    if (structuredBlocks.length === 0) {
+                      return <div className="space-empty">{t("sf.office.slideNoTextOrTable")}</div>;
+                    }
+                    return (
+                      <div className="ppt-slide-blocks">
+                        {structuredBlocks.map((block, bIdx) => {
+                          const isSelected = selectedSlideBlock?.id === block.id;
+                          return (
+                            <div
+                              key={block.id}
+                              ref={isSelected ? selectedElement : undefined}
+                              className={`ppt-block kind-${block.kind} ${isSelected ? "selected" : ""}`}
+                              onClick={() => handleSelectSlideBlock(block)}
+                            >
+                              <span className="ppt-block-tag">#{bIdx + 1}</span>
+                              {block.kind === "table" && block.rows ? (
+                                <div className="md-table-wrap" style={{ margin: 0 }}>
+                                  <table className="md-table">
+                                    <tbody>
+                                      {block.rows.map((row, ri) => (
+                                        <tr key={ri}>
+                                          {row.map((cell, ci) =>
+                                            ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
+                                          )}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              ) : block.kind === "image" && block.imageDataUrl ? (
+                                <img
+                                  src={block.imageDataUrl}
+                                  alt={block.text || t("sf.office.slideImageAlt")}
+                                  style={{ maxWidth: "100%", maxHeight: 240, objectFit: "contain" }}
+                                />
+                              ) : (
+                                <div className="ppt-block-text">{block.text}</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
-                <div className="ppt-notes-body">{currentSlide.notes}</div>
-              </div>
-            )}
-          </>
+              )}
+
+              {currentSlide.notes && (
+                <div className="ppt-notes-card" ref={anchorWholeSlide ? selectedElement : undefined}>
+                  <div className="ppt-notes-head">
+                    <StickyNote size={12} />
+                    <span>{t("sf.office.speakerNotes", { page: currentSlide.slideNumber })}</span>
+                  </div>
+                  <div className="ppt-notes-body">{currentSlide.notes}</div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {currentSlide && (
+          <CanvasZoomBar
+            zoom={activePptZoom}
+            minZoom={0.4}
+            maxZoom={2.5}
+            fitActive={pptFitMode}
+            compact={compact}
+            onZoomIn={() => {
+              setPptFitMode(false);
+              setPptZoom(Math.min(2.5, Number((activePptZoom + 0.15).toFixed(2))));
+            }}
+            onZoomOut={() => {
+              setPptFitMode(false);
+              setPptZoom(Math.max(0.4, Number((activePptZoom - 0.15).toFixed(2))));
+            }}
+            onReset={() => {
+              setPptFitMode(false);
+              setPptZoom(1);
+            }}
+            onFit={() => {
+              setPptFitMode(true);
+              setPptZoom(pptFitZoom);
+            }}
+          />
         )}
       </div>
 
       {currentSlide && (selectedSlideBlock || anchorWholeSlide) && (
         <FloatingSelectionBar
           boundaryRef={pptStageRef}
-          repositionKey={`${currentSlide.slideNumber}:${selectedSlideBlock?.id ?? "whole"}`}
+          repositionKey={`${currentSlide.slideNumber}:${selectedSlideBlock?.id ?? "whole"}:${activePptZoom}`}
           getAnchor={() =>
             rectToFloatingAnchor(
               selectedElement.current?.getBoundingClientRect() ??

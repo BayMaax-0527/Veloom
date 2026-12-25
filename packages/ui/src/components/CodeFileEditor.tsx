@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 import { Compartment, EditorState } from "@codemirror/state";
 import { exportHtmlDocument, openLocalHtmlInBrowser } from "./CodeFileHtmlActions.js";
-import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
+import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
 import {
   Decoration,
   type DecorationSet,
@@ -821,19 +822,20 @@ export function CodeFileEditor({
 
       <div className="vl-code-editor-body" ref={bodyHostRef}>
         {viewKind === "preview" && isHtml ? (
-          <SandboxHtmlFrame
-            key={previewKey}
-            className="vl-html-preview-frame"
+          <HtmlPreviewStage
+            frameKey={previewKey}
             title={t("sf.code.htmlPreviewTitle", { fileName })}
             html={draft}
-            mode="raw"
+            compact={compact}
           />
         ) : viewKind === "preview" && isSvg && svgDataUrl ? (
-          <div className="dp-image-view">
-            <div className="dp-image-stage">
-              <img src={svgDataUrl} alt={fileName} style={{ zoom: svgZoom }} />
-            </div>
-          </div>
+          <ImageZoomStage
+            src={svgDataUrl}
+            alt={fileName}
+            compact={compact}
+            zoom={svgZoom}
+            onZoomChange={setSvgZoom}
+          />
         ) : viewKind === "tree" && isJson ? (
           <CodeFileEditorJsonTree
             parsedJson={parsedJson}

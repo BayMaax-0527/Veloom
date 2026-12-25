@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, Edit3, FileText, Loader2 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { CanvasZoomBar } from "./CanvasZoomBar.js";
+import zoomStyles from "./CanvasZoomBar.module.css";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
   PdfAnnotationLayer,
@@ -713,67 +715,82 @@ export function PdfPreview({
         />
       )}
 
-      <div className="pdf-stage" ref={stageRef}>
-        {loading ? (
-          <div className="tl-waiting" style={{ margin: "32px auto" }}>
-            <Loader2 size={14} className="spin" />
-            <span>{t("sf.pdf.rendering")}</span>
-          </div>
-        ) : error ? (
-          <div className="error-banner" style={{ margin: 16 }}>
-            {error}
-          </div>
-        ) : (
-          <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
-            <canvas ref={canvasRef} className="pdf-canvas" />
-            <PdfAnnotationLayer
-              annotations={workbench.annotations}
-              pageNumber={pageNumber}
-              editMode={isEditable && workbench.editMode}
-              saving={workbench.saving}
-              selectedId={workbench.selectedAnnotationId}
-              onSelect={workbench.setSelectedAnnotationId}
-              onDelete={(item) => void workbench.deleteAnnotation(item)}
-            />
-            {quoteAnchor &&
-              quoteAnchor.page === pageNumber &&
-              quoteAnchor.rects.map((rect, idx) => (
+      <div className={zoomStyles.stageHost}>
+        <div className="pdf-stage" ref={stageRef}>
+          {loading ? (
+            <div className="tl-waiting" style={{ margin: "32px auto" }}>
+              <Loader2 size={14} className="spin" />
+              <span>{t("sf.pdf.rendering")}</span>
+            </div>
+          ) : error ? (
+            <div className="error-banner" style={{ margin: 16 }}>
+              {error}
+            </div>
+          ) : (
+            <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
+              <canvas ref={canvasRef} className="pdf-canvas" />
+              <PdfAnnotationLayer
+                annotations={workbench.annotations}
+                pageNumber={pageNumber}
+                editMode={isEditable && workbench.editMode}
+                saving={workbench.saving}
+                selectedId={workbench.selectedAnnotationId}
+                onSelect={workbench.setSelectedAnnotationId}
+                onDelete={(item) => void workbench.deleteAnnotation(item)}
+              />
+              {quoteAnchor &&
+                quoteAnchor.page === pageNumber &&
+                quoteAnchor.rects.map((rect, idx) => (
+                  <div
+                    key={`quote-${idx}`}
+                    ref={idx === 0 ? firstQuoteRectRef : undefined}
+                    className="pdf-quote-hit"
+                    style={{
+                      left: `${rect.x * 100}%`,
+                      top: `${rect.y * 100}%`,
+                      width: `${rect.w * 100}%`,
+                      height: `${rect.h * 100}%`,
+                    }}
+                  />
+                ))}
+              {pageHighlightRects.map((item) => (
                 <div
-                  key={`quote-${idx}`}
-                  ref={idx === 0 ? firstQuoteRectRef : undefined}
-                  className="pdf-quote-hit"
+                  key={item.key}
+                  className={`pdf-search-hit ${item.isActive ? "active" : ""}`}
                   style={{
-                    left: `${rect.x * 100}%`,
-                    top: `${rect.y * 100}%`,
-                    width: `${rect.w * 100}%`,
-                    height: `${rect.h * 100}%`,
+                    left: `${item.rect.x * 100}%`,
+                    top: `${item.rect.y * 100}%`,
+                    width: `${item.rect.w * 100}%`,
+                    height: `${item.rect.h * 100}%`,
                   }}
                 />
               ))}
-            {pageHighlightRects.map((item) => (
-              <div
-                key={item.key}
-                className={`pdf-search-hit ${item.isActive ? "active" : ""}`}
-                style={{
-                  left: `${item.rect.x * 100}%`,
-                  top: `${item.rect.y * 100}%`,
-                  width: `${item.rect.w * 100}%`,
-                  height: `${item.rect.h * 100}%`,
-                }}
-              />
-            ))}
-            {displayRect && (
-              <div
-                className="pdf-region-box"
-                style={{
-                  left: `${displayRect.x * 100}%`,
-                  top: `${displayRect.y * 100}%`,
-                  width: `${displayRect.w * 100}%`,
-                  height: `${displayRect.h * 100}%`,
-                }}
-              />
-            )}
-          </div>
+              {displayRect && (
+                <div
+                  className="pdf-region-box"
+                  style={{
+                    left: `${displayRect.x * 100}%`,
+                    top: `${displayRect.y * 100}%`,
+                    width: `${displayRect.w * 100}%`,
+                    height: `${displayRect.h * 100}%`,
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        {!loading && !error && (
+          <CanvasZoomBar
+            zoom={zoom}
+            minZoom={0.5}
+            maxZoom={2.2}
+            fitActive={Math.abs(zoom - 1) < 0.001}
+            compact={compact}
+            onZoomIn={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            onZoomOut={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            onReset={() => setZoom(1)}
+            onFit={() => setZoom(1)}
+          />
         )}
       </div>
 

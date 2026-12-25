@@ -6,7 +6,8 @@ import { useT } from "../app/UseLocale.js";
 import { exportHtmlDocument } from "./CodeFileHtmlActions.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { pushFloatingToast } from "./FloatingToast.js";
-import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
+import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./charts/VeloomChartCard.js";
@@ -180,13 +181,9 @@ export function ArtifactPreviewTab({
             </div>
           </div>
         ) : lang === "html" ? (
-          <SandboxHtmlFrame className="vl-html-preview-frame" title={title} html={code} mode="raw" />
+          <HtmlPreviewStage title={title} html={code} compact />
         ) : (
-          <div className="dp-image-view">
-            <div className="dp-image-stage">
-              <img src={svgSrc} alt={title} />
-            </div>
-          </div>
+          <ImageZoomStage src={svgSrc} alt={title} compact />
         )}
       </div>
       <footer className="vl-viewer-statusbar">

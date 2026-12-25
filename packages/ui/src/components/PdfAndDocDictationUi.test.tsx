@@ -3,8 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
+import { CanvasZoomBar } from "./CanvasZoomBar.js";
 import { Composer } from "./Composer.js";
 import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
+import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
 import { MarkdownSelectionBar } from "./markdown/MarkdownEditorOverlays.js";
 import { layoutMindMap } from "./mindmap/Layout.js";
 import { MindMapSelectionFloatBar } from "./mindmap/MindMapOverlays.js";
@@ -601,5 +604,78 @@ describe("PDF Bidirectional Editing Workbench UI", () => {
     } finally {
       pane.remove();
     }
+  });
+
+  it("CanvasZoomBar supports zoom in/out/reset/fit and hide/restore toggle across PPT, Image, and HTML previews", () => {
+    const onZoomIn = vi.fn();
+    const onZoomOut = vi.fn();
+    const onReset = vi.fn();
+    const onFit = vi.fn();
+    render(
+      <CanvasZoomBar
+        zoom={1.15}
+        fitActive={false}
+        onZoomIn={onZoomIn}
+        onZoomOut={onZoomOut}
+        onReset={onReset}
+        onFit={onFit}
+      />
+    );
+    expect(screen.getByText("115%")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /放大|Zoom in/i }));
+    fireEvent.click(screen.getByRole("button", { name: /缩小|Zoom out/i }));
+    fireEvent.click(screen.getByRole("button", { name: /重置为 100%|Reset to 100%/i }));
+    fireEvent.click(screen.getByRole("button", { name: /适应画布|Fit to canvas/i }));
+    expect(onZoomIn).toHaveBeenCalledOnce();
+    expect(onZoomOut).toHaveBeenCalledOnce();
+    expect(onReset).toHaveBeenCalledOnce();
+    expect(onFit).toHaveBeenCalledOnce();
+
+    // Hide collapses bar to single restore button; clicking restore brings back full controls
+    fireEvent.click(screen.getByRole("button", { name: /隐藏缩放条|Hide zoom bar/i }));
+    expect(screen.queryByText("115%")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /显示缩放条|Show zoom bar/i }));
+    expect(screen.getByText("115%")).toBeTruthy();
+
+    // ImageZoomStage & HtmlPreviewStage mount CanvasZoomBar cleanly
+    cleanup();
+    render(<ImageZoomStage src="data:image/png;base64,iVBORw0KGgo=" alt="sample" />);
+    expect(screen.getByRole("toolbar", { name: /画布缩放控制|Canvas zoom controls/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /放大|Zoom in/i }));
+    expect(screen.getByText("120%")).toBeTruthy();
+
+    cleanup();
+    render(<HtmlPreviewStage html="<html><body><h1>Demo</h1></body></html>" title="demo.html" />);
+    expect(screen.getByRole("toolbar", { name: /画布缩放控制|Canvas zoom controls/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /放大|Zoom in/i }));
+    expect(screen.getByText("115%")).toBeTruthy();
+
+    // PPT canvas & structured modes both render CanvasZoomBar
+    cleanup();
+    render(
+      <OfficeDocPreview
+        relativePath="deck.pptx"
+        fileName="deck.pptx"
+        data={{
+          kind: "ppt",
+          aspectRatio: 16 / 9,
+          pptSlides: [
+            {
+              slideNumber: 1,
+              title: "Slide 1",
+              notes: "",
+              blocks: [{ id: "b1", kind: "title", text: "Hello", box: { x: 0.1, y: 0.1, w: 0.8, h: 0.2 } }],
+            },
+          ],
+        }}
+        onAnchorChange={vi.fn()}
+        onAskAi={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("toolbar", { name: /画布缩放控制|Canvas zoom controls/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "结构" }));
+    expect(screen.getByRole("toolbar", { name: /画布缩放控制|Canvas zoom controls/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /放大|Zoom in/i }));
+    expect(screen.getByText("115%")).toBeTruthy();
   });
 });

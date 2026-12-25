@@ -27,6 +27,7 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import type { FileMenuItem } from "./FileActionMenu.js";
+import { ImageZoomStage } from "./ImageZoomStage.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
@@ -631,13 +632,12 @@ export function SpaceViewEditorStage({
                 />
               </div>
             ) : (
-              <div className="dp-image-stage">
-                <img
-                  src={buildLocalMediaUrl(project.path, openFile.path)}
-                  alt={openFile.name}
-                  style={{ zoom: mediaZoom }}
-                />
-              </div>
+              <ImageZoomStage
+                src={buildLocalMediaUrl(project.path, openFile.path)}
+                alt={openFile.name}
+                zoom={mediaZoom}
+                onZoomChange={onChangeMediaZoom}
+              />
             )}
             <footer className="vl-viewer-statusbar">
               <span className="vl-viewer-statusbar-left">

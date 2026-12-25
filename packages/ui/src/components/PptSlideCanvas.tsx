@@ -44,6 +44,7 @@ function buildSurfaceStyle(
 interface PptSlideCanvasProps {
   slide: PptSlidePreview;
   aspectRatio?: number;
+  displayWidth?: number;
   selectedBlockId?: string | null;
   anchoredWholeSlide?: boolean;
   selectedBlockRef?: React.RefObject<HTMLDivElement | null>;
@@ -53,6 +54,7 @@ interface PptSlideCanvasProps {
 export function PptSlideCanvas({
   slide,
   aspectRatio = 16 / 9,
+  displayWidth,
   selectedBlockId,
   anchoredWholeSlide = false,
   selectedBlockRef,
@@ -94,10 +96,14 @@ export function PptSlideCanvas({
     };
   }, []);
 
-  const scale = measuredWidth > 0 ? measuredWidth / baseW : 0.5;
+  const effectiveWidth = displayWidth && displayWidth > 0 ? displayWidth : measuredWidth;
+  const scale = effectiveWidth > 0 ? effectiveWidth / baseW : 0.5;
   const frameStyle: React.CSSProperties =
-    measuredWidth > 0
-      ? { height: Math.max(120, Math.round(baseH * scale)) }
+    effectiveWidth > 0
+      ? {
+          height: Math.max(120, Math.round(baseH * scale)),
+          ...(displayWidth && displayWidth > 0 ? { width: displayWidth, maxWidth: "none" } : {}),
+        }
       : { aspectRatio: String(baseW / baseH) };
 
   const stageStyle: React.CSSProperties = {
