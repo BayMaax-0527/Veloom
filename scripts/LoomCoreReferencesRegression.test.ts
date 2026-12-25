@@ -117,7 +117,7 @@ async function turns() {
       syncNewDraftsFromDisk = no, sendAppNavigate = no, requestDirectPermission = no;
     export const loadSkillContext = async () => ({ skills: [], prompt: "" });
     export const buildApiWorkspaceToolset = async () => ({
-      tools: [], executeTool: no, dispose: async () => {}, mcpWarnings: [],
+      tools: [], getTools: () => [], executeTool: no, dispose: async () => {}, mcpWarnings: [],
     });
     export const compactSessionHistory = async () => ({ ok: false, compactedCount: 0 });
     export const ensureLiveSession = async () => {
@@ -150,9 +150,11 @@ async function turns() {
       return inbox;
     };
     export const syncLiveAcpSessionForPlanMode = async () => {};
+    export const resolveSystemProxyActive = async () => false;
   `);
   const mocks = new Set([
     "./MainRuntime.js",
+    "./MainRuntimeSystem.js",
     "./MainWindow.js",
     "./MainAcpConfig.js",
     "./MainAcpSession.js",

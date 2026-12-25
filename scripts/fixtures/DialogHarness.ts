@@ -31,7 +31,7 @@ const fixture =
     };
     export const buildApiWorkspaceToolset = async () => {
       transport.buildTools?.();
-      return {tools: [], executeTool: no, dispose: async () => {}, mcpWarnings: []};
+      return {tools: [], getTools: () => [], executeTool: no, dispose: async () => {}, mcpWarnings: []};
     };
     export const compactSessionHistory = async () => ({ ok: false, compactedCount: 0 });
     export const ensureLiveSession = async (rt, id) => {
@@ -40,6 +40,7 @@ const fixture =
       return entry;
     };
     export const syncLiveAcpSessionForPlanMode = async () => {};
+    export const resolveSystemProxyActive = async () => false;
     export const extractAcpPromptUsage = () => ({});
     export const getOrCreateTurnInbox = (rt, sessionId) => {
       if (!rt.turnInboxes) rt.turnInboxes = new Map();
@@ -67,6 +68,7 @@ const fixture =
 `);
 const mocks = new Set([
   "./MainRuntime.js",
+  "./MainRuntimeSystem.js",
   "./MainWindow.js",
   "./MainAcpConfig.js",
   "./MainAcpSession.js",

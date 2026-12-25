@@ -20,6 +20,7 @@ async function loadRunner() {
     export const sent = [], control = {};
     export function electronFetch(_, {body}) { sent.push(body); }
     export const engineSpawnEnv = () => ({}), extractAcpPromptUsage = () => ({});
+    export const resolveSystemProxyActive = async () => false;
     export const computeBudgetStatus = () => ({});
     export const isApiProviderId = id => id.startsWith("api:"), extractApiProfileId = id => id.slice(4);
     export async function runApiTurn({messages, fetchImpl}) {
@@ -45,6 +46,7 @@ async function loadRunner() {
   const stubs = new Set([
     "electron",
     "./MainRuntime.js",
+    "./MainRuntimeSystem.js",
     "./SettingsSystemIpc.js",
     "./MainIpcCliAgents.js",
     "./AcpProviderLaunchRegistry.js",

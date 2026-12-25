@@ -5,6 +5,7 @@ import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./Collab
 import { requestDirectPermission } from "./DirectPermission.js";
 import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { electronFetch, markAppWritten, syncNewDraftsFromDisk, type MainRuntime } from "./MainRuntime.js";
+import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
@@ -140,9 +141,6 @@ export async function runDesktopDirectSubagent(
       : {}),
   };
 
-  const systemProxyActive =
-    childAccess?.noNetwork || params.localOnly ? false : await resolveSubagentSystemProxyActive();
-
   const toolset = await buildApiWorkspaceToolset({
     access: childAccess,
     sessionKey: params.agentId,
@@ -153,7 +151,7 @@ export async function runDesktopDirectSubagent(
     draftsDir: rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
-    ...(systemProxyActive ? { proxyEnabled: true } : {}),
+    resolveProxyActive: resolveSystemProxyActive,
     skills: skillContext.skills,
     cliPlugins: isRestricted ? [] : skillContext.cli,
     jobs:

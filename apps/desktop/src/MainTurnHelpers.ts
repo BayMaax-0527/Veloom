@@ -299,17 +299,15 @@ export function handlePlanSlashCommand(
   } else {
     rt.db.setSessionPlanMode(sessionId, parsed.enabled);
   }
-  const planSyncPromise = parsed.enabled
-    ? syncLiveAcpSessionForPlanMode(rt, sessionId, true).catch(() => {})
-    : undefined;
+  const planSyncPromise = syncLiveAcpSessionForPlanMode(rt, sessionId, parsed.enabled).catch(() => {});
   const updatedSession = rt.db.getSession(sessionId);
   if (updatedSession) {
     sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
   }
   if (!parsed.prompt && !hasAttachments) {
-    return { handled: true, text: "", ...(planSyncPromise ? { planSyncPromise } : {}) };
+    return { handled: true, text: "", planSyncPromise };
   }
-  return { handled: false, text: parsed.prompt, ...(planSyncPromise ? { planSyncPromise } : {}) };
+  return { handled: false, text: parsed.prompt, planSyncPromise };
 }
 
 export function handleGoalSlashCommand(

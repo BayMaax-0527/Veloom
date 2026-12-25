@@ -17,6 +17,7 @@ import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
 import type { AgentSelection, AgentTurnTarget } from "./UseProactiveAgent.js";
+import { resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
 export interface UseChatSecondaryActionsParams {
   taskMenu?: import("../components/TaskAccessMenu.js").TaskMenu;
@@ -65,6 +66,7 @@ export interface UseChatSecondaryActionsParams {
   focusLoomSelection?: (target?: AgentSelection) => void;
   focusLoomTurn?: (target: AgentTurnTarget) => Promise<{ found: boolean }>;
   flashSessionToast: (msg: string) => void;
+  messagesFetchSeqRef?: React.MutableRefObject<number>;
 }
 
 export function createChatSecondaryActions(params: UseChatSecondaryActionsParams) {
@@ -106,6 +108,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     focusTodoAction,
     flashSessionToast,
   } = params;
+
+  const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
 
   function countSubsequentUserTurns(messageId: string): number {
     const idx = messages.findIndex((m) => m.id === messageId);
@@ -211,8 +215,9 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         setErrorText(res.error || t("ah.chat.compactFailed"));
         return;
       }
+      const seq = ++messagesFetchSeqRef.current;
       const nextMsgs = await window.veloom.sessions.getMessages(targetSessionId);
-      if (activeSessionRef.current !== targetSessionId) return;
+      if (seq !== messagesFetchSeqRef.current || activeSessionRef.current !== targetSessionId) return;
       setMessages(nextMsgs);
       flashSessionToast(
         "extractiveFallback" in res && res.extractiveFallback

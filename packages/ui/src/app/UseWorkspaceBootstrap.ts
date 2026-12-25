@@ -40,10 +40,13 @@ const sharedMessagesFetchSeqBySessionRef = new WeakMap<
 >();
 
 export function resolveSharedMessagesFetchSeqRef(
-  activeSessionRef: React.MutableRefObject<string | null>,
+  activeSessionRef: React.MutableRefObject<string | null> | undefined,
   explicitRef?: React.MutableRefObject<number>
 ): React.MutableRefObject<number> {
   if (explicitRef) return explicitRef;
+  if (!activeSessionRef || typeof activeSessionRef !== "object") {
+    return { current: 0 };
+  }
   let seqRef = sharedMessagesFetchSeqBySessionRef.get(activeSessionRef);
   if (!seqRef) {
     seqRef = { current: 0 };

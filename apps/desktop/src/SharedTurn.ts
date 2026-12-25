@@ -336,7 +336,7 @@ export async function openDirectWorkspace({
   const toolset = {
     ...rawToolset,
     get tools() {
-      return rawToolset.getTools();
+      return typeof rawToolset.getTools === "function" ? rawToolset.getTools() : rawToolset.tools;
     },
     dispose: async () => {
       signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
