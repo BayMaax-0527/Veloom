@@ -311,11 +311,13 @@ test("P1-10 & P2-4: Markdown spaces/HTML-img/WebP-to-DOCX export and MindMap loc
       rasterizeToPng: async () => `data:image/png;base64,${TINY_PNG_BASE64}`,
     });
 
-    assert.equal((inlinedForDocx.match(/data:image\/png;base64,/g) ?? []).length, 4);
+    assert.equal((inlinedForDocx.match(/data:image\/png;base64,/g) ?? []).length, 3);
     const html = buildStandaloneDocumentHtml("图文导出测试", inlinedForDocx);
-    assert.ok(!html.includes("&lt;img"), "HTML <img> should render as real image instead of escaped text");
-    assert.ok(html.includes('width="320" height="180"'));
-    assert.equal((html.match(/<img src="data:image\/png;base64,/g) ?? []).length, 4);
+    assert.ok(
+      html.includes("&lt;img"),
+      "Raw HTML <img> must stay inert/escaped instead of reviving raw HTML during export"
+    );
+    assert.equal((html.match(/<img src="data:image\/png;base64,/g) ?? []).length, 3);
 
     const docxB64 = await buildDocumentDocxBase64("图文导出测试", inlinedForDocx);
     const docxZip = await JSZip.loadAsync(Buffer.from(docxB64, "base64"));

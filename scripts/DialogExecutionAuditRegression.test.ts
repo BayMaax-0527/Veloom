@@ -568,6 +568,18 @@ test("Batch 6C: desktop and shared runtime helpers honor en-US locale parity and
       summary: "Access keychain",
       options: [],
     }),
+    false
+  );
+  assert.equal(
+    isComputerUsePermissionRequest({
+      requestId: "r3",
+      sessionId: "s-en",
+      title: 'High-risk confirmation: control "Keychain Access"',
+      kind: "execute",
+      summary: "Access keychain",
+      options: [],
+      cua: { targetApp: "Keychain Access", highRisk: true },
+    }),
     true
   );
   assert.equal(

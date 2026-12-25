@@ -35,7 +35,7 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
             archive: "https://example.com/agy-darwin-arm64.tar.gz",
             cmd: "./agy",
             args: ["acp"],
-            sha256: "abc123",
+            sha256: "abc1230000000000000000000000000000000000000000000000000000000000",
           },
         },
       },
@@ -115,7 +115,7 @@ test("ACP catalog deduplicates flagship vendors and enriches curated binary inst
   const agyExtras = curatedInstallExtras.get("antigravity") ?? [];
   assert.equal(agyExtras.length, 1);
   assert.equal(agyExtras[0].kind, "binary_archive");
-  assert.equal(agyExtras[0].binarySha256, "abc123");
+  assert.equal(agyExtras[0].binarySha256, "abc1230000000000000000000000000000000000000000000000000000000000");
 
   const dynamicIds = dynamicRecipes.map((r) => r.id);
   assert.deepEqual(dynamicIds, ["cline", "goose", "mistral-vibe"]);

@@ -287,6 +287,7 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
   if (!parsedForm.ok) return;
   assert.equal(parsedForm.payload.mode, "form");
   assert.equal(parsedForm.payload.title, "需要你补充信息（computer-use / get_app_state）：应用授权配置");
+  assert.equal(parsedForm.payload.sourceLabel, "computer-use / get_app_state");
   assert.equal(parsedForm.payload.fields?.length, 5);
   assert.equal(parsedForm.payload.fields?.find((f) => f.name === "token")?.secret, true);
   assert.equal(parsedForm.payload.fields?.find((f) => f.name === "app")?.options?.length, 2);
@@ -313,9 +314,11 @@ test("P1: parseAcpElicitationRequest and buildAcpElicitationResponse handle form
     const res = parseAcpElicitationRequest(
       { sessionId: "sess-1", mode: "url", elicitationId: "el-1", url: safeUrl, message: "请完成登录" },
       "req-url",
-      "sess-1"
+      "sess-1",
+      { toolCallId: "call-url", server: "oauth-mcp", tool: "authorize" }
     );
     assert.equal(res.ok, true, `expected safe url to pass: ${safeUrl}`);
+    if (res.ok) assert.equal(res.payload.sourceLabel, "oauth-mcp / authorize");
   }
   for (const unsafeUrl of [
     "javascript:alert(1)",

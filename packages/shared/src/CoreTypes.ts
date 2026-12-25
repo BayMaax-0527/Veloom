@@ -718,6 +718,7 @@ export interface ElicitationRequestPayload {
   message: string;
   description?: string;
   toolCallId?: string | null;
+  sourceLabel?: string;
   fields?: ElicitationFieldSpec[];
   url?: string;
   elicitationId?: string;

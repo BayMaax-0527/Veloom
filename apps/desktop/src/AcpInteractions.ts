@@ -762,6 +762,7 @@ export function parseAcpElicitationRequest(
         message,
         description,
         toolCallId,
+        ...(toolLabel ? { sourceLabel: toolLabel } : {}),
         fields,
       },
     };
@@ -786,6 +787,7 @@ export function parseAcpElicitationRequest(
         title: toolLabel ? `外部链接授权：${toolLabel}` : "外部链接授权确认",
         message,
         toolCallId,
+        ...(toolLabel ? { sourceLabel: toolLabel } : {}),
         url: safeNormalizedUrl,
         elicitationId,
       },
