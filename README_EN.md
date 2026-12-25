@@ -12,7 +12,7 @@
 
 *`Vela` (catch the wind) + `Loom` (weave context) — Gather context from plugins, MCP, local folders, email, and calendar to organize, connect, infer todos, and pre-draft proposals & replies locally.*
 
-[简体中文](README.md) · **English** · [llms.txt](llms.txt)
+[简体中文](README.md) · **English** · [Changelog](CHANGELOG.md) · [llms.txt](llms.txt)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)

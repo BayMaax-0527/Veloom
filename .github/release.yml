@@ -1,0 +1,27 @@
+# GitHub Release Notes auto-categorization configuration
+# Focused on major capability upgrades & important fixes (filtering out trivial style/chore noise).
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - style
+      - chore
+    authors:
+      - dependabot
+  categories:
+    - title: "Core Capabilities / 核心能力提升"
+      labels:
+        - capability
+        - enhancement
+        - feat
+    - title: "Execution Core & Architecture / 执行内核与架构演进"
+      labels:
+        - architecture
+        - workflow
+    - title: "Security & Reliability / 安全与稳定性"
+      labels:
+        - security
+        - bug
+    - title: "Other Notable Changes / 其他重要变更"
+      labels:
+        - "*"

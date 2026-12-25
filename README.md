@@ -12,7 +12,7 @@
 
 *`Vela`（借风）+ `Loom`（编织）—— 从插件、MCP、本地文件夹、邮件与日历汇聚上下文，自动归纳关联、推演待办并预制方案与草稿*
 
-**简体中文** · [English](README_EN.md) · [llms.txt](llms.txt)
+**简体中文** · [English](README_EN.md) · [更新日志](CHANGELOG.md) · [llms.txt](llms.txt)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
