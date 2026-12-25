@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { access, lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import {
   degrees,
   PDFArray,
   PDFCheckBox,
   PDFDict,
-  type PDFDocument,
+  PDFDocument,
   PDFDropdown,
   PDFHexString,
   PDFName,
@@ -27,54 +27,235 @@ import type { PdfAnnotationItem, PdfFormFieldItem, PdfRegionRect } from "@veloom
 import { isContainedPath } from "./SecurityRules.js";
 
 export const MAX_PDF_READ_BYTES = 120 * 1024 * 1024;
+export const ENCRYPTED_PDF_EDIT_ERROR =
+  "Encrypted or permission-restricted PDFs cannot be safely edited or saved because pdf-lib cannot decrypt content streams. Unlock/decrypt the PDF first.";
+export const CJK_FONT_EMBED_UNAVAILABLE_ERROR =
+  "Unable to embed a system Unicode/CJK font for non-ASCII PDF text. Refusing to overwrite your text with an ASCII fallback; install a CJK font (e.g. PingFang, STHeiti, Songti, Noto Sans CJK, or Microsoft YaHei) or use ASCII text.";
 
-const CJK_FONT_CANDIDATES = [
-  "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-  "/Library/Fonts/Arial Unicode.ttf",
-  "/System/Library/Fonts/Supplemental/STSong.ttf",
-  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.otf",
-  "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
-  "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
-  "/usr/share/fonts/truetype/arphic/uming.ttf",
-  "C:\\Windows\\Fonts\\simhei.ttf",
-  "C:\\Windows\\Fonts\\simkai.ttf",
-  "C:\\Windows\\Fonts\\simfang.ttf",
-  "C:\\Windows\\Fonts\\msyh.ttf",
-];
+export async function readValidatedPdfBytes(absPath: string, displayLabel?: string): Promise<Buffer> {
+  const label = displayLabel || basename(absPath);
+  if (extname(absPath).toLowerCase() !== ".pdf") {
+    throw new Error(`Expected a .pdf file, received "${label}".`);
+  }
+  const info = await stat(absPath);
+  if (!info.isFile()) {
+    throw new Error(`Target is not a regular file: "${label}".`);
+  }
+  if (info.size > MAX_PDF_READ_BYTES) {
+    throw new Error(
+      `PDF file "${label}" exceeds the 120 MB limit (${Math.round(info.size / (1024 * 1024))} MB).`
+    );
+  }
+  return readFile(absPath);
+}
 
-let cachedCjkFontPath: string | null | undefined;
+/**
+ * Loads a PDF for editing/copying and rejects encrypted or permission-restricted
+ * PDFs immediately so `ignoreEncryption: true` never writes blank or corrupted pages.
+ */
+export async function loadEditablePdfDocument(
+  bytes: Uint8Array | Buffer,
+  displayLabel?: string
+): Promise<PDFDocument> {
+  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  if (doc.isEncrypted) {
+    const prefix = displayLabel ? `${displayLabel}: ` : "";
+    throw new Error(`${prefix}${ENCRYPTED_PDF_EDIT_ERROR}`);
+  }
+  return doc;
+}
 
-async function findSystemCjkFontPath(): Promise<string | null> {
-  if (cachedCjkFontPath !== undefined) return cachedCjkFontPath;
-  for (const candidate of CJK_FONT_CANDIDATES) {
-    if (candidate.toLowerCase().endsWith(".ttc")) continue;
+function buildDefaultCjkFontCandidates(): string[] {
+  const winFontsDir = join(process.env.WINDIR || "C:\\Windows", "Fonts");
+  if (process.platform === "darwin") {
+    return [
+      "/System/Library/Fonts/PingFang.ttc",
+      "/System/Library/Fonts/STHeiti Light.ttc",
+      "/System/Library/Fonts/STHeiti Medium.ttc",
+      "/System/Library/Fonts/Supplemental/Songti.ttc",
+      "/System/Library/Fonts/Hiragino Sans GB.ttc",
+      "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+      "/Library/Fonts/Arial Unicode.ttf",
+    ];
+  }
+  if (process.platform === "win32") {
+    return [
+      join(winFontsDir, "msyh.ttc"),
+      join(winFontsDir, "msyh.ttf"),
+      join(winFontsDir, "simsun.ttc"),
+      join(winFontsDir, "Deng.ttf"),
+      join(winFontsDir, "simhei.ttf"),
+      join(winFontsDir, "simkai.ttf"),
+      join(winFontsDir, "simfang.ttf"),
+      join(winFontsDir, "YuGothR.ttc"),
+      join(winFontsDir, "malgun.ttf"),
+    ];
+  }
+  return [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.otf",
+    "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
+    "/usr/share/fonts/truetype/arphic/uming.ttc",
+    "/usr/share/fonts/truetype/arphic/uming.ttf",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+  ];
+}
+
+interface FontkitFaceLike {
+  postscriptName?: string;
+  hasGlyphForCodePoint?: (cp: number) => boolean;
+}
+
+interface FontkitCollectionLike {
+  fonts?: FontkitFaceLike[];
+}
+
+function collectNonAsciiCodePoints(text: string): number[] {
+  const seen = new Set<number>();
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && cp > 0x7e) seen.add(cp);
+  }
+  return [...seen];
+}
+
+function countSupportedCodePoints(face: FontkitFaceLike, codePoints: number[]): number {
+  if (typeof face.hasGlyphForCodePoint !== "function") return codePoints.length;
+  let count = 0;
+  for (const cp of codePoints) {
+    if (face.hasGlyphForCodePoint(cp)) count += 1;
+  }
+  return count;
+}
+
+function scoreTtcFacePreference(postscriptName: string | undefined): number {
+  const name = postscriptName ?? "";
+  let score = 0;
+  if (name.startsWith(".")) score -= 20;
+  if (/(?:^|[-_])(SC|GB|CHS|CN)(?:$|[-_])/i.test(name) || /YaHei|SimSun|Songti-SC|HeitiSC/i.test(name)) {
+    score += 10;
+  }
+  if (/(?:Regular|Light|W3|Medium|Normal)$/i.test(name)) score += 5;
+  if (/Black|Heavy|Bold/i.test(name)) score -= 3;
+  return score;
+}
+
+function selectBestFontFace(parsed: unknown, nonAsciiCodePoints: number[]): FontkitFaceLike {
+  const collection = parsed as FontkitCollectionLike | null;
+  if (!collection || !Array.isArray(collection.fonts) || collection.fonts.length === 0) {
+    return parsed as FontkitFaceLike;
+  }
+  let best = collection.fonts[0]!;
+  let bestCoverage = countSupportedCodePoints(best, nonAsciiCodePoints);
+  let bestPref = scoreTtcFacePreference(best.postscriptName);
+  for (let i = 1; i < collection.fonts.length; i += 1) {
+    const face = collection.fonts[i]!;
+    const coverage = countSupportedCodePoints(face, nonAsciiCodePoints);
+    const pref = scoreTtcFacePreference(face.postscriptName);
+    if (coverage > bestCoverage || (coverage === bestCoverage && pref > bestPref)) {
+      best = face;
+      bestCoverage = coverage;
+      bestPref = pref;
+    }
+  }
+  return best;
+}
+
+function createCollectionAwareFontkit(nonAsciiCodePoints: number[]) {
+  return {
+    create(buffer: Buffer | Uint8Array, postscriptName?: string) {
+      const parsed = (
+        fontkit as unknown as {
+          create: (buf: Buffer | Uint8Array, psName?: string) => unknown;
+        }
+      ).create(buffer, postscriptName);
+      return selectBestFontFace(parsed, nonAsciiCodePoints);
+    },
+  };
+}
+
+let cachedExistingCjkFonts: string[] | undefined;
+
+async function findExistingSystemCjkFontPaths(customCandidates?: readonly string[]): Promise<string[]> {
+  if (customCandidates !== undefined) {
+    const found: string[] = [];
+    for (const candidate of customCandidates) {
+      try {
+        await access(candidate);
+        found.push(candidate);
+      } catch {
+        // candidate unavailable
+      }
+    }
+    return found;
+  }
+  if (cachedExistingCjkFonts !== undefined) return cachedExistingCjkFonts;
+  const found: string[] = [];
+  for (const candidate of buildDefaultCjkFontCandidates()) {
     try {
       await access(candidate);
-      cachedCjkFontPath = candidate;
-      return candidate;
+      found.push(candidate);
     } catch {
       // try next candidate
     }
   }
-  cachedCjkFontPath = null;
-  return null;
+  cachedExistingCjkFonts = found;
+  return found;
+}
+
+export interface EmbedFontOptions {
+  fontCandidates?: readonly string[];
 }
 
 export async function embedFontForText(
   doc: PDFDocument,
-  text: string
-): Promise<{ font: PDFFont; isStandardFont: boolean; unicodeFallbackUsed: boolean }> {
-  const needsUnicode = /[^\x20-\x7e\r\n\t]/.test(text);
+  text: string,
+  options?: EmbedFontOptions
+): Promise<{ font: PDFFont; isStandardFont: boolean; unicodeFallbackUsed: boolean; fontPath?: string }> {
+  const nonAsciiCodePoints = collectNonAsciiCodePoints(text);
+  const needsUnicode = nonAsciiCodePoints.length > 0;
   if (needsUnicode) {
-    const fontPath = await findSystemCjkFontPath();
-    if (fontPath) {
+    const candidates = await findExistingSystemCjkFontPaths(options?.fontCandidates);
+    const wrapper = createCollectionAwareFontkit(nonAsciiCodePoints);
+    let partialCandidate: { path: string; bytes: Buffer; coverage: number } | null = null;
+
+    for (const fontPath of candidates) {
       try {
-        doc.registerFontkit(fontkit);
         const fontBytes = await readFile(fontPath);
+        const face = wrapper.create(fontBytes);
+        const coverage = countSupportedCodePoints(face, nonAsciiCodePoints);
+        if (coverage === 0) continue;
+        if (coverage < nonAsciiCodePoints.length) {
+          if (!partialCandidate || coverage > partialCandidate.coverage) {
+            partialCandidate = { path: fontPath, bytes: fontBytes, coverage };
+          }
+          continue;
+        }
+        doc.registerFontkit(wrapper as unknown as Parameters<PDFDocument["registerFontkit"]>[0]);
         const font = await doc.embedFont(fontBytes, { subset: true });
-        return { font, isStandardFont: false, unicodeFallbackUsed: false };
+        return { font, isStandardFont: false, unicodeFallbackUsed: false, fontPath };
       } catch {
-        // fallback below
+        // try next candidate
+      }
+    }
+
+    if (partialCandidate) {
+      try {
+        doc.registerFontkit(wrapper as unknown as Parameters<PDFDocument["registerFontkit"]>[0]);
+        const font = await doc.embedFont(partialCandidate.bytes, { subset: true });
+        return {
+          font,
+          isStandardFont: false,
+          unicodeFallbackUsed: false,
+          fontPath: partialCandidate.path,
+        };
+      } catch {
+        // fall through to standard font report
       }
     }
   }
@@ -94,7 +275,10 @@ export function parseCheckboxValue(val: unknown): boolean {
 
 export function sanitizeAsciiFallback(text: string, isStandardFont: boolean): string {
   if (!isStandardFont) return text;
-  return text.replace(/[^\x20-\x7e]/g, " ").trim() || "VELOOM";
+  if (/[^\x20-\x7e\r\n\t]/.test(text)) {
+    throw new Error(CJK_FONT_EMBED_UNAVAILABLE_ERROR);
+  }
+  return text;
 }
 
 function clamp01(n: number): number {
@@ -313,6 +497,7 @@ export async function applyPdfWatermarkHeaderFooter(
     footer?: string;
     pageNumbers?: boolean;
     opacity?: number;
+    fontCandidates?: readonly string[];
   }
 ): Promise<{ pageCount: number; unicodeFallbackUsed: boolean }> {
   const watermark = (opts.watermark ?? "").trim();
@@ -321,7 +506,16 @@ export async function applyPdfWatermarkHeaderFooter(
   const pageNumbers = Boolean(opts.pageNumbers);
   const opacity = Math.max(0.05, Math.min(0.8, Number(opts.opacity) || 0.22));
   const allText = `${watermark} ${header} ${footer}`;
-  const { font, isStandardFont: isStd, unicodeFallbackUsed } = await embedFontForText(doc, allText);
+  const {
+    font,
+    isStandardFont: isStd,
+    unicodeFallbackUsed,
+  } = await embedFontForText(doc, allText, {
+    fontCandidates: opts.fontCandidates,
+  });
+  if (unicodeFallbackUsed) {
+    throw new Error(CJK_FONT_EMBED_UNAVAILABLE_ERROR);
+  }
   const pages = doc.getPages();
   const total = pages.length;
 
@@ -366,7 +560,7 @@ export async function applyPdfWatermarkHeaderFooter(
       });
     }
   });
-  return { pageCount: total, unicodeFallbackUsed };
+  return { pageCount: total, unicodeFallbackUsed: false };
 }
 
 export async function applyPdfFormFields(
@@ -410,9 +604,10 @@ export async function applyPdfFormFields(
   }
   if (/[^\x20-\x7e\r\n\t]/.test(allTextValues)) {
     const { font, unicodeFallbackUsed } = await embedFontForText(doc, allTextValues);
-    if (!unicodeFallbackUsed) {
-      form.updateFieldAppearances(font);
+    if (unicodeFallbackUsed) {
+      throw new Error(CJK_FONT_EMBED_UNAVAILABLE_ERROR);
     }
+    form.updateFieldAppearances(font);
   }
   if (flatten) form.flatten();
   return { filled, missing };
@@ -421,6 +616,8 @@ export async function applyPdfFormFields(
 export interface WritePdfAtomicallyOptions {
   projectRoot?: string;
   recheck?: () => Promise<void>;
+  /** Set true ONLY when the caller already holds `withPdfWriteLock` for the exact canonical target path. */
+  lockHeld?: boolean;
 }
 
 async function assertNoSymlinkSegments(baseDir: string, relDir: string): Promise<void> {
@@ -528,15 +725,27 @@ async function verifyPdfWriteTarget(
   };
 }
 
+/**
+ * Acquires the cross-process advisory write lock (`withPathWriteLock`) on the
+ * verified canonical path for a PDF target so full read-modify-write workflows
+ * are serialized without lost updates.
+ */
+export async function withPdfWriteLock<T>(
+  targetPath: string,
+  fn: () => Promise<T>,
+  options?: Pick<WritePdfAtomicallyOptions, "projectRoot" | "recheck">
+): Promise<T> {
+  await options?.recheck?.();
+  const initial = await verifyPdfWriteTarget(targetPath, options?.projectRoot, true);
+  return withPathWriteLock(initial.realTargetPath, fn);
+}
+
 export async function writePdfBytesAtomicallyWithTrash(
   targetPath: string,
   bytes: Uint8Array,
   options?: WritePdfAtomicallyOptions
 ): Promise<void> {
-  await options?.recheck?.();
-  const initial = await verifyPdfWriteTarget(targetPath, options?.projectRoot, true);
-
-  await withPathWriteLock(initial.realTargetPath, async () => {
+  const commit = async (): Promise<void> => {
     await options?.recheck?.();
     const verified = await verifyPdfWriteTarget(targetPath, options?.projectRoot, true);
     const tempPath = join(verified.realTargetDir, `.veloom-pdf-${randomUUID()}.tmp.pdf`);
@@ -565,5 +774,12 @@ export async function writePdfBytesAtomicallyWithTrash(
       await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       throw err;
     }
-  });
+  };
+
+  if (options?.lockHeld) {
+    await commit();
+    return;
+  }
+
+  await withPdfWriteLock(targetPath, commit, options);
 }

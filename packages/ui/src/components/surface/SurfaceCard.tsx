@@ -25,6 +25,261 @@ import { type SurfaceBridge, useSurfaceSession } from "./SurfaceSession.js";
 import { chatScope, stageReference } from "./SurfaceReferences.js";
 import styles from "./Surface.module.css";
 
+const CANONICAL_EXPORT_LAYER_ORDER = "@layer tokens, base, vendor, components, themes, overrides;";
+const SURFACE_EXPORT_CSS_BUDGET = 400_000;
+
+function splitSelectorList(selectorText: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  for (let i = 0; i < selectorText.length; i += 1) {
+    const ch = selectorText[i]!;
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const slice = selectorText.slice(start, i).trim();
+      if (slice) parts.push(slice);
+      start = i + 1;
+    }
+  }
+  const tail = selectorText.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function stripNotPseudoArgs(selector: string): string {
+  let out = "";
+  let i = 0;
+  while (i < selector.length) {
+    if (selector.startsWith(":not(", i)) {
+      let depth = 1;
+      i += 5;
+      while (i < selector.length && depth > 0) {
+        if (selector[i] === "(") depth += 1;
+        else if (selector[i] === ")") depth -= 1;
+        i += 1;
+      }
+      continue;
+    }
+    out += selector[i]!;
+    i += 1;
+  }
+  return out;
+}
+
+function selectorBranchMatchesSnapshot(
+  branch: string,
+  cssText: string,
+  usedClasses: ReadonlySet<string>,
+  usedDataAttrs: ReadonlySet<string>
+): boolean {
+  const trimmed = branch.trim();
+  if (!trimmed) return false;
+
+  const withoutNot = stripNotPseudoArgs(trimmed);
+  const dataAttrsInBranch: string[] = [];
+  const withoutAttrBlocks = withoutNot.replace(/\[([^\]]*)\]/g, (_m, inner: string) => {
+    const attrName =
+      inner
+        .trim()
+        .split(/[\s=~|^$*]/)[0]
+        ?.toLowerCase() ?? "";
+    if (attrName.startsWith("data-")) dataAttrsInBranch.push(attrName);
+    return "";
+  });
+
+  const classesInBranch: string[] = [];
+  const classRe = /\.([A-Za-z_-][A-Za-z0-9_-]*)/g;
+  let m = classRe.exec(withoutAttrBlocks);
+  while (m !== null) {
+    classesInBranch.push(m[1]!);
+    m = classRe.exec(withoutAttrBlocks);
+  }
+
+  if (classesInBranch.length > 0) {
+    return classesInBranch.every((cls) => usedClasses.has(cls));
+  }
+
+  if (/^(?::root|html|\[data-theme\b)/i.test(trimmed)) {
+    return /--(?:vl-|font-|mono\b)|color-scheme\s*:/i.test(cssText);
+  }
+
+  if (dataAttrsInBranch.length > 0) {
+    return dataAttrsInBranch.some((attr) => attr !== "data-theme" && usedDataAttrs.has(attr));
+  }
+
+  return false;
+}
+
+function isGroupingRule(rule: CSSRule): rule is CSSRule & { cssRules: CSSRuleList } {
+  return "cssRules" in rule && rule.cssRules != null;
+}
+
+function isStyleRule(rule: CSSRule): rule is CSSStyleRule {
+  return "selectorText" in rule && typeof (rule as CSSStyleRule).selectorText === "string";
+}
+
+function isKeyframesRule(rule: CSSRule): rule is CSSKeyframesRule {
+  return (
+    "name" in rule &&
+    typeof (rule as CSSKeyframesRule).name === "string" &&
+    rule.cssText.startsWith("@keyframes")
+  );
+}
+
+function extractReferencedKeyframes(cssText: string, out: Set<string>): void {
+  const animRe = /animation(?:-name)?\s*:\s*([^;{}]+)/gi;
+  let m = animRe.exec(cssText);
+  while (m !== null) {
+    const tokens = m[1]!.split(/[\s,]+/);
+    for (const token of tokens) {
+      const clean = token.trim();
+      if (/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(clean)) out.add(clean);
+    }
+    m = animRe.exec(cssText);
+  }
+}
+
+function filterCssRulesRecursive(
+  rules: ArrayLike<CSSRule>,
+  usedClasses: ReadonlySet<string>,
+  usedDataAttrs: ReadonlySet<string>,
+  keyframesMap: Map<string, string>,
+  referencedKeyframes: Set<string>
+): string[] {
+  const matched: string[] = [];
+  for (let i = 0; i < rules.length; i += 1) {
+    const rule = rules[i];
+    if (!rule) continue;
+    const text = rule.cssText;
+    if (!text || text.startsWith("@import")) continue;
+
+    if (isKeyframesRule(rule)) {
+      keyframesMap.set(rule.name, text);
+      continue;
+    }
+
+    if (isStyleRule(rule)) {
+      const branches = splitSelectorList(rule.selectorText);
+      if (branches.some((b) => selectorBranchMatchesSnapshot(b, text, usedClasses, usedDataAttrs))) {
+        matched.push(text);
+        extractReferencedKeyframes(text, referencedKeyframes);
+      }
+      continue;
+    }
+
+    if (isGroupingRule(rule)) {
+      const inner = filterCssRulesRecursive(
+        rule.cssRules,
+        usedClasses,
+        usedDataAttrs,
+        keyframesMap,
+        referencedKeyframes
+      );
+      if (inner.length > 0) {
+        const braceIdx = text.indexOf("{");
+        if (braceIdx > 0) {
+          const prelude = text.slice(0, braceIdx).trim();
+          matched.push(`${prelude} {\n${inner.join("\n")}\n}`);
+        } else {
+          matched.push(...inner);
+        }
+      }
+    }
+  }
+  return matched;
+}
+
+/**
+ * Selectively collects CSS rules actually used by the exported Surface snapshot
+ * across all loaded stylesheets (including lazy CSS Modules emitted after
+ * `index-*.css`), so large global `Theme.css` sheets never starve Surface/Chart
+ * styles out of the export budget.
+ */
+export function collectSurfaceExportCss(
+  rootClasses: Iterable<string>,
+  cloneEl: Element,
+  styleSheets: ArrayLike<CSSStyleSheet>,
+  maxBytes = SURFACE_EXPORT_CSS_BUDGET
+): string {
+  const usedClasses = new Set<string>();
+  for (const raw of rootClasses) {
+    for (const token of raw.split(/\s+/)) {
+      if (token) usedClasses.add(token);
+    }
+  }
+  const usedDataAttrs = new Set<string>(["data-veloom-surface", "data-embedded"]);
+  const collectElementTokens = (el: Element) => {
+    for (const cls of Array.from(el.classList)) {
+      if (cls) usedClasses.add(cls);
+    }
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.name.startsWith("data-")) usedDataAttrs.add(attr.name.toLowerCase());
+    }
+  };
+  collectElementTokens(cloneEl);
+  for (const el of Array.from(cloneEl.querySelectorAll("*"))) {
+    collectElementTokens(el);
+  }
+
+  const keyframesMap = new Map<string, string>();
+  const referencedKeyframes = new Set<string>();
+  const sheetChunks: Array<{ isEntryBundle: boolean; css: string }> = [];
+
+  for (let s = 0; s < styleSheets.length; s += 1) {
+    const sheet = styleSheets[s];
+    if (!sheet) continue;
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    const matched = filterCssRulesRecursive(
+      rules,
+      usedClasses,
+      usedDataAttrs,
+      keyframesMap,
+      referencedKeyframes
+    );
+    if (matched.length === 0) continue;
+    const href = typeof sheet.href === "string" ? sheet.href : "";
+    const isEntryBundle = /\/index-[^/]+\.css(?:[?#]|$)/i.test(href);
+    sheetChunks.push({ isEntryBundle, css: matched.join("\n") });
+  }
+
+  const keyframeRules: string[] = [];
+  for (const name of referencedKeyframes) {
+    const kf = keyframesMap.get(name);
+    if (kf) keyframeRules.push(kf);
+  }
+
+  const allInCascadeOrder = [...sheetChunks.map((c) => c.css), ...keyframeRules];
+  const totalLen = allInCascadeOrder.reduce((sum, item) => sum + item.length + 1, 0);
+  if (totalLen <= maxBytes) {
+    return allInCascadeOrder.join("\n");
+  }
+
+  // If filtered rules ever exceed budget, prioritize lazy CSS Modules (Surface/Chart/Primitives)
+  // over the global entry bundle so component styles are never starved.
+  const prioritized = [
+    ...sheetChunks.filter((c) => !c.isEntryBundle).map((c) => c.css),
+    ...keyframeRules,
+    ...sheetChunks.filter((c) => c.isEntryBundle).map((c) => c.css),
+  ];
+  const kept: string[] = [];
+  let len = 0;
+  for (const chunk of prioritized) {
+    if (len + chunk.length > maxBytes) continue;
+    kept.push(chunk);
+    len += chunk.length + 1;
+  }
+  return kept.join("\n");
+}
+
 interface SurfaceProps {
   code: string;
   bridge: SurfaceBridge;
@@ -190,30 +445,18 @@ function Panel({
         if (val) tokenDecls.push(`${prop}:${val};`);
       }
     }
-    const collectedCss: string[] = [];
-    let cssLen = 0;
-    for (const sheet of Array.from(document.styleSheets)) {
-      let rules: CSSRuleList;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        continue;
-      }
-      for (const rule of Array.from(rules)) {
-        const text = rule.cssText;
-        if (!text || text.startsWith("@import")) continue;
-        if (cssLen + text.length > 400_000) break;
-        collectedCss.push(text);
-        cssLen += text.length;
-      }
-      if (cssLen >= 400_000) break;
-    }
+    const collectedCss = collectSurfaceExportCss(
+      [styles.panel, styles.panelBody],
+      clone,
+      document.styleSheets
+    );
     const themeAttr = rootEl.dataset.theme === "dark" ? "dark" : "light";
     const safeTitle = displayTitle.replace(/[<>&"]/g, (ch) =>
       ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === "&" ? "&amp;" : "&quot;"
     );
-    const safeCss = collectedCss.join("\n").replace(/<\/style>/gi, "<\\/style>");
-    const snapshotHtml = `<!doctype html><html data-theme="${themeAttr}"><head><meta charset="utf-8"><title>${safeTitle}</title><style>:root{${tokenDecls.join("")}}${safeCss}\nbody{margin:24px;background:var(--vl-bg);color:var(--vl-ink);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;font-size:14px}h1.vl-export-title{font-size:18px;font-weight:600;margin:0 0 12px;color:var(--vl-ink)}</style></head><body><h1 class="vl-export-title">${safeTitle}</h1><section class="${styles.panel}" data-veloom-surface="ui" data-embedded="true"><div class="${styles.panelBody}">${clone.innerHTML}</div></section></body></html>`;
+    const safeCss = collectedCss.replace(/<\/style>/gi, "<\\/style>");
+    const toneAttr = rootTone ? ` data-tone="${rootTone}"` : "";
+    const snapshotHtml = `<!doctype html><html data-theme="${themeAttr}"><head><meta charset="utf-8"><title>${safeTitle}</title><style>${CANONICAL_EXPORT_LAYER_ORDER}\n@layer base{*,*::before,*::after{box-sizing:border-box}}\n:root{${tokenDecls.join("")}}\n${safeCss}\nbody{margin:24px;background:var(--vl-bg);color:var(--vl-ink);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;font-size:14px}h1.vl-export-title{font-size:18px;font-weight:600;margin:0 0 12px;color:var(--vl-ink)}</style></head><body><h1 class="vl-export-title">${safeTitle}</h1><section class="${styles.panel}" data-veloom-surface="ui"${toneAttr} data-embedded="true"><div class="${styles.panelBody}">${clone.innerHTML}</div></section></body></html>`;
     void exportHtmlDocument(snapshotHtml, displayTitle, format, (msg) => setNotice(msg));
   };
 

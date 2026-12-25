@@ -7,6 +7,7 @@ import {
   type ZipByteTracker,
 } from "@veloom/shared/SafeOfficeZip.js";
 import { isBlockedSensitiveHostPath, isContainedPath, isProtectedSensitiveFile } from "./SecurityRules.js";
+import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
 
 export const DOCUMENT_RENDER_TOOL_NAME = "veloom_document_render";
 export const DOCUMENT_CONVERT_TOOL_NAME = "veloom_document_convert";
@@ -305,7 +306,12 @@ export async function detectPdfPageCount(pdfPath: string): Promise<number | null
   try {
     const buf = await readFile(pdfPath);
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const task = pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, verbosity: 0 });
+    const task = pdfjs.getDocument({
+      data: new Uint8Array(buf),
+      ...resolvePdfJsNodeAssetOptions(),
+      useSystemFonts: true,
+      verbosity: 0,
+    });
     try {
       const doc = await task.promise;
       return doc.numPages;

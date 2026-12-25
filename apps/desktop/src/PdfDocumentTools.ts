@@ -19,9 +19,13 @@ import {
   applyPdfWatermarkHeaderFooter,
   extractPdfAnnotations,
   extractPdfFormFields,
+  loadEditablePdfDocument,
   MAX_PDF_READ_BYTES,
+  readValidatedPdfBytes,
+  withPdfWriteLock,
   writePdfBytesAtomicallyWithTrash,
 } from "./PdfLibHelpers.js";
+import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
 import {
   assessPdfTextLayer,
   extractScannedPdfFallback,
@@ -64,7 +68,15 @@ type PdfJsDocHandle = {
 
 async function loadPdfJs() {
   const pdfjs = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as unknown as {
-    getDocument: (src: { data: Uint8Array; useSystemFonts?: boolean; disableFontFace?: boolean }) => {
+    getDocument: (src: {
+      data: Uint8Array;
+      cMapUrl?: string;
+      cMapPacked?: boolean;
+      standardFontDataUrl?: string;
+      useSystemFonts?: boolean;
+      disableFontFace?: boolean;
+      verbosity?: number;
+    }) => {
       promise: Promise<PdfJsDocHandle>;
       destroy?: () => Promise<void>;
     };
@@ -189,8 +201,10 @@ async function readPdfTool(
   const pdfjs = await loadPdfJs();
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(rawBuf),
+    ...resolvePdfJsNodeAssetOptions(),
     disableFontFace: true,
     useSystemFonts: true,
+    verbosity: 0,
   });
   let jsDoc: PdfJsDocHandle | null = null;
   let outlineTitles: string[] = [];
@@ -266,9 +280,31 @@ async function readPdfTool(
   };
 }
 
-async function writePdfSafely(
+function createPdfWriteRecheck(targetPath: string, ctx: PdfDocumentToolContext): () => Promise<void> {
+  return async (): Promise<void> => {
+    const rawInfo = await lstat(targetPath).catch(() => null);
+    if (rawInfo?.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite or trash symlink target: ${targetPath}`);
+    }
+    if (rawInfo && !rawInfo.isFile()) {
+      throw new Error(`Target is not a regular file: ${targetPath}`);
+    }
+    const verified = await resolveAuthorizedOfficePath({
+      projectRoot: ctx.projectRoot,
+      rawPath: targetPath,
+      mode: "write",
+      allowMissing: true,
+      authorizedLocalPaths: ctx.authorizedLocalPaths,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    });
+    if (extname(verified.path).toLowerCase() !== ".pdf") {
+      throw new Error(`Output path must end with .pdf: ${verified.relativePath}`);
+    }
+  };
+}
+
+async function approvePdfWrite(
   targetPath: string,
-  bytes: Uint8Array,
   ctx: PdfDocumentToolContext,
   summary: string
 ): Promise<ApiToolExecResult | null> {
@@ -297,34 +333,48 @@ async function writePdfSafely(
   if (ctx.signal?.aborted) {
     return { isError: true, outputText: "PDF operation aborted." };
   }
-
-  const recheck = async (): Promise<void> => {
-    const rawInfo = await lstat(targetPath).catch(() => null);
-    if (rawInfo?.isSymbolicLink()) {
-      throw new Error(`Refusing to overwrite or trash symlink target: ${targetPath}`);
-    }
-    if (rawInfo && !rawInfo.isFile()) {
-      throw new Error(`Target is not a regular file: ${targetPath}`);
-    }
-    const verified = await resolveAuthorizedOfficePath({
-      projectRoot: ctx.projectRoot,
-      rawPath: targetPath,
-      mode: "write",
-      allowMissing: true,
-      authorizedLocalPaths: ctx.authorizedLocalPaths,
-      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
-    });
-    if (extname(verified.path).toLowerCase() !== ".pdf") {
-      throw new Error(`Output path must end with .pdf: ${verified.relativePath}`);
-    }
-  };
-
-  await writePdfBytesAtomicallyWithTrash(targetPath, bytes, {
-    projectRoot: ctx.projectRoot,
-    recheck,
-  });
-  ctx.onWrite(targetPath);
   return null;
+}
+
+type PreparedPdfEdit =
+  | { error: ApiToolExecResult }
+  | {
+      bytes: Uint8Array;
+      summary: string;
+      payload: Record<string, unknown>;
+    };
+
+async function runLockedPdfEditWrite(params: {
+  targetPath: string;
+  ctx: PdfDocumentToolContext;
+  recomputeUnderLock: boolean;
+  prepare: () => Promise<PreparedPdfEdit>;
+}): Promise<ApiToolExecResult> {
+  const initial = await params.prepare();
+  if ("error" in initial) return initial.error;
+
+  const denied = await approvePdfWrite(params.targetPath, params.ctx, initial.summary);
+  if (denied) return denied;
+
+  const recheck = createPdfWriteRecheck(params.targetPath, params.ctx);
+  const finalResult = await withPdfWriteLock(
+    params.targetPath,
+    async () => {
+      const committed = params.recomputeUnderLock ? await params.prepare() : initial;
+      if ("error" in committed) return committed.error;
+      await writePdfBytesAtomicallyWithTrash(params.targetPath, committed.bytes, {
+        projectRoot: params.ctx.projectRoot,
+        recheck,
+        lockHeld: true,
+      });
+      return { outputText: JSON.stringify(committed.payload) } satisfies ApiToolExecResult;
+    },
+    { projectRoot: params.ctx.projectRoot, recheck }
+  );
+  if (!finalResult.isError) {
+    params.ctx.onWrite(params.targetPath);
+  }
+  return finalResult;
 }
 
 function defaultPdfOutputForSource(
@@ -355,14 +405,28 @@ async function editPdfTool(
     return { isError: true, outputText: `Unsupported PDF action "${action}".` };
   }
 
-  const resolveRead = (p: string) =>
-    resolveAuthorizedOfficePath({
+  const resolveRead = async (p: string) => {
+    const resolved = await resolveAuthorizedOfficePath({
       projectRoot: ctx.projectRoot,
       rawPath: p,
       mode: "read",
       authorizedLocalPaths: ctx.authorizedLocalPaths,
       protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
     });
+    if (extname(resolved.path).toLowerCase() !== ".pdf") {
+      throw new Error(`Expected a .pdf file, received "${resolved.relativePath}".`);
+    }
+    const info = await stat(resolved.path);
+    if (!info.isFile()) {
+      throw new Error(`Target is not a regular file: "${resolved.relativePath}".`);
+    }
+    if (info.size > MAX_PDF_READ_BYTES) {
+      throw new Error(
+        `PDF file "${resolved.relativePath}" exceeds the 120 MB read limit (${Math.round(info.size / (1024 * 1024))} MB).`
+      );
+    }
+    return resolved;
+  };
   const resolveWrite = async (p: string) => {
     const out = await resolveAuthorizedOfficePath({
       projectRoot: ctx.projectRoot,
@@ -392,185 +456,195 @@ async function editPdfTool(
           ? args.outputPath.trim()
           : defaultPdfOutputForSource(sources[0]!, ctx.projectRoot, "merge");
       const outResolved = await resolveWrite(outSpec);
+      const isInPlace = sources.some((src) => src.path === outResolved.path);
 
-      const merged = await PDFDocument.create();
-      for (const src of sources) {
-        const bytes = await readFile(src.path);
-        const loaded = await PDFDocument.load(bytes, { ignoreEncryption: true });
-        const copied = await merged.copyPages(loaded, loaded.getPageIndices());
-        for (const page of copied) merged.addPage(page);
-      }
-      const outBytes = await merged.save();
-      const denied = await writePdfSafely(
-        outResolved.path,
-        outBytes,
+      return await runLockedPdfEditWrite({
+        targetPath: outResolved.path,
         ctx,
-        `合并 ${sources.length} 份 PDF（共 ${merged.getPageCount()} 页）`
-      );
-      if (denied) return denied;
-      return {
-        outputText: JSON.stringify({
-          ok: true,
-          action,
-          path: outResolved.relativePath,
-          pageCount: merged.getPageCount(),
-          bytes: outBytes.length,
-        }),
-      };
+        recomputeUnderLock: isInPlace,
+        prepare: async () => {
+          const merged = await PDFDocument.create();
+          for (const src of sources) {
+            const bytes = await readValidatedPdfBytes(src.path, src.relativePath);
+            const loaded = await loadEditablePdfDocument(bytes, src.relativePath);
+            const copied = await merged.copyPages(loaded, loaded.getPageIndices());
+            for (const page of copied) merged.addPage(page);
+          }
+          const outBytes = await merged.save();
+          return {
+            bytes: outBytes,
+            summary: `合并 ${sources.length} 份 PDF（共 ${merged.getPageCount()} 页）`,
+            payload: {
+              ok: true,
+              action,
+              path: outResolved.relativePath,
+              pageCount: merged.getPageCount(),
+              bytes: outBytes.length,
+            },
+          };
+        },
+      });
     }
 
     const rawPath = typeof args.path === "string" ? args.path : "";
     const src = await resolveRead(rawPath);
-    const srcBytes = await readFile(src.path);
     const outSpec =
       typeof args.outputPath === "string" && args.outputPath.trim()
         ? args.outputPath.trim()
         : defaultPdfOutputForSource(src, ctx.projectRoot, action);
     const outResolved = await resolveWrite(outSpec);
+    const isInPlace = src.path === outResolved.path;
 
     if (action === "split" || action === "extract_pages") {
-      const loaded = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
-      const selected = parsePdfPageSelection(args.pages, loaded.getPageCount());
-      if (selected.length === 0) {
-        return {
-          isError: true,
-          outputText: `No valid pages selected from total ${loaded.getPageCount()} pages.`,
-        };
-      }
-      const nextDoc = await PDFDocument.create();
-      const copied = await nextDoc.copyPages(
-        loaded,
-        selected.map((p) => p - 1)
-      );
-      for (const page of copied) nextDoc.addPage(page);
-      const outBytes = await nextDoc.save();
-      const denied = await writePdfSafely(
-        outResolved.path,
-        outBytes,
+      return await runLockedPdfEditWrite({
+        targetPath: outResolved.path,
         ctx,
-        `从 ${src.relativePath} 提取 ${selected.length} 页`
-      );
-      if (denied) return denied;
-      return {
-        outputText: JSON.stringify({
-          ok: true,
-          action,
-          path: outResolved.relativePath,
-          pages: selected,
-          pageCount: nextDoc.getPageCount(),
-          bytes: outBytes.length,
-        }),
-      };
+        recomputeUnderLock: isInPlace,
+        prepare: async () => {
+          const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
+          const loaded = await loadEditablePdfDocument(srcBytes, src.relativePath);
+          const selected = parsePdfPageSelection(args.pages, loaded.getPageCount());
+          if (selected.length === 0) {
+            return {
+              error: {
+                isError: true,
+                outputText: `No valid pages selected from total ${loaded.getPageCount()} pages.`,
+              },
+            };
+          }
+          const nextDoc = await PDFDocument.create();
+          const copied = await nextDoc.copyPages(
+            loaded,
+            selected.map((p) => p - 1)
+          );
+          for (const page of copied) nextDoc.addPage(page);
+          const outBytes = await nextDoc.save();
+          return {
+            bytes: outBytes,
+            summary: `从 ${src.relativePath} 提取 ${selected.length} 页`,
+            payload: {
+              ok: true,
+              action,
+              path: outResolved.relativePath,
+              pages: selected,
+              pageCount: nextDoc.getPageCount(),
+              bytes: outBytes.length,
+            },
+          };
+        },
+      });
     }
 
     if (action === "reorder_rotate_delete") {
-      const loaded = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
-      const total = loaded.getPageCount();
-      const deleteSet = new Set(parsePdfPageSelection(args.deletePages, total));
-      const baseOrder =
-        Array.isArray(args.order) && args.order.length > 0
-          ? parsePdfPageSelection(args.order, total)
-          : Array.from({ length: total }, (_, i) => i + 1);
-      const finalOrder = baseOrder.filter((p) => !deleteSet.has(p));
-      if (finalOrder.length === 0) {
-        return { isError: true, outputText: "Cannot delete all pages from PDF." };
-      }
-      const rotations =
-        args.rotations && typeof args.rotations === "object"
-          ? (args.rotations as Record<string, unknown>)
-          : {};
-      const nextDoc = await PDFDocument.create();
-      const copied = await nextDoc.copyPages(
-        loaded,
-        finalOrder.map((p) => p - 1)
-      );
-      copied.forEach((page, i) => {
-        const origPageNum = finalOrder[i]!;
-        const degVal = Number(rotations[String(origPageNum)] ?? 0);
-        if (Number.isFinite(degVal) && degVal % 90 === 0 && degVal !== 0) {
-          const normalizedAngle = (((page.getRotation().angle + degVal) % 360) + 360) % 360;
-          page.setRotation(degrees(normalizedAngle));
-        }
-        nextDoc.addPage(page);
-      });
-      const outBytes = await nextDoc.save();
-      const denied = await writePdfSafely(
-        outResolved.path,
-        outBytes,
+      return await runLockedPdfEditWrite({
+        targetPath: outResolved.path,
         ctx,
-        `重排/旋转/删页（输出 ${finalOrder.length} 页）`
-      );
-      if (denied) return denied;
-      return {
-        outputText: JSON.stringify({
-          ok: true,
-          action,
-          path: outResolved.relativePath,
-          pageCount: finalOrder.length,
-          bytes: outBytes.length,
-        }),
-      };
+        recomputeUnderLock: isInPlace,
+        prepare: async () => {
+          const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
+          const loaded = await loadEditablePdfDocument(srcBytes, src.relativePath);
+          const total = loaded.getPageCount();
+          const deleteSet = new Set(parsePdfPageSelection(args.deletePages, total));
+          const baseOrder =
+            Array.isArray(args.order) && args.order.length > 0
+              ? parsePdfPageSelection(args.order, total)
+              : Array.from({ length: total }, (_, i) => i + 1);
+          const finalOrder = baseOrder.filter((p) => !deleteSet.has(p));
+          if (finalOrder.length === 0) {
+            return { error: { isError: true, outputText: "Cannot delete all pages from PDF." } };
+          }
+          const rotations =
+            args.rotations && typeof args.rotations === "object"
+              ? (args.rotations as Record<string, unknown>)
+              : {};
+          const nextDoc = await PDFDocument.create();
+          const copied = await nextDoc.copyPages(
+            loaded,
+            finalOrder.map((p) => p - 1)
+          );
+          copied.forEach((page, i) => {
+            const origPageNum = finalOrder[i]!;
+            const degVal = Number(rotations[String(origPageNum)] ?? 0);
+            if (Number.isFinite(degVal) && degVal % 90 === 0 && degVal !== 0) {
+              const normalizedAngle = (((page.getRotation().angle + degVal) % 360) + 360) % 360;
+              page.setRotation(degrees(normalizedAngle));
+            }
+            nextDoc.addPage(page);
+          });
+          const outBytes = await nextDoc.save();
+          return {
+            bytes: outBytes,
+            summary: `重排/旋转/删页（输出 ${finalOrder.length} 页）`,
+            payload: {
+              ok: true,
+              action,
+              path: outResolved.relativePath,
+              pageCount: finalOrder.length,
+              bytes: outBytes.length,
+            },
+          };
+        },
+      });
     }
 
-    const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
-
     if (action === "watermark_header_footer") {
-      const { pageCount: total, unicodeFallbackUsed } = await applyPdfWatermarkHeaderFooter(doc, {
-        watermark: typeof args.watermark === "string" ? args.watermark : "",
-        header: typeof args.header === "string" ? args.header : "",
-        footer: typeof args.footer === "string" ? args.footer : "",
-        pageNumbers: Boolean(args.pageNumbers),
-        opacity: Number(args.opacity) || 0.22,
-      });
-
-      const outBytes = await doc.save();
-      const denied = await writePdfSafely(
-        outResolved.path,
-        outBytes,
+      return await runLockedPdfEditWrite({
+        targetPath: outResolved.path,
         ctx,
-        `添加水印/页眉页脚（${total} 页）`
-      );
-      if (denied) return denied;
-      return {
-        outputText: JSON.stringify({
-          ok: true,
-          action,
-          path: outResolved.relativePath,
-          pageCount: total,
-          bytes: outBytes.length,
-          ...(unicodeFallbackUsed
-            ? {
-                warning:
-                  "System CJK TrueType font unavailable; non-ASCII characters were replaced with ASCII fallback.",
-              }
-            : {}),
-        }),
-      };
+        recomputeUnderLock: isInPlace,
+        prepare: async () => {
+          const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
+          const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);
+          const { pageCount: total } = await applyPdfWatermarkHeaderFooter(doc, {
+            watermark: typeof args.watermark === "string" ? args.watermark : "",
+            header: typeof args.header === "string" ? args.header : "",
+            footer: typeof args.footer === "string" ? args.footer : "",
+            pageNumbers: Boolean(args.pageNumbers),
+            opacity: Number(args.opacity) || 0.22,
+          });
+          const outBytes = await doc.save();
+          return {
+            bytes: outBytes,
+            summary: `添加水印/页眉页脚（${total} 页）`,
+            payload: {
+              ok: true,
+              action,
+              path: outResolved.relativePath,
+              pageCount: total,
+              bytes: outBytes.length,
+            },
+          };
+        },
+      });
     }
 
     if (action === "fill_form") {
-      const fieldsArg =
-        args.fields && typeof args.fields === "object" ? (args.fields as Record<string, unknown>) : {};
-      const { filled, missing } = await applyPdfFormFields(doc, fieldsArg, Boolean(args.flatten));
-      const outBytes = await doc.save();
-      const denied = await writePdfSafely(
-        outResolved.path,
-        outBytes,
+      return await runLockedPdfEditWrite({
+        targetPath: outResolved.path,
         ctx,
-        `填写 PDF 表单（已填 ${filled.length} 项）`
-      );
-      if (denied) return denied;
-      return {
-        outputText: JSON.stringify({
-          ok: true,
-          action,
-          path: outResolved.relativePath,
-          filled,
-          missing,
-          flattened: Boolean(args.flatten),
-          bytes: outBytes.length,
-        }),
-      };
+        recomputeUnderLock: isInPlace,
+        prepare: async () => {
+          const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
+          const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);
+          const fieldsArg =
+            args.fields && typeof args.fields === "object" ? (args.fields as Record<string, unknown>) : {};
+          const { filled, missing } = await applyPdfFormFields(doc, fieldsArg, Boolean(args.flatten));
+          const outBytes = await doc.save();
+          return {
+            bytes: outBytes,
+            summary: `填写 PDF 表单（已填 ${filled.length} 项）`,
+            payload: {
+              ok: true,
+              action,
+              path: outResolved.relativePath,
+              filled,
+              missing,
+              flattened: Boolean(args.flatten),
+              bytes: outBytes.length,
+            },
+          };
+        },
+      });
     }
 
     // action === "annotate"
@@ -578,101 +652,113 @@ async function editPdfTool(
     if (rawAnnots.length === 0) {
       return { isError: true, outputText: "annotate requires at least one entry in 'annotations'." };
     }
-    const pages = doc.getPages();
-    let addedCount = 0;
-    const skippedQuotes: Array<{ page: number; quote: string }> = [];
-
-    const needsQuoteSearch = rawAnnots.some((raw) => {
-      if (!raw || typeof raw !== "object") return false;
-      const item = raw as { rect?: unknown; quote?: unknown };
-      return !Array.isArray(item.rect) && typeof item.quote === "string" && item.quote.trim().length > 0;
-    });
-    let quoteLoadingTask: { promise: Promise<PdfJsDocHandle>; destroy?: () => Promise<void> } | null = null;
-    let quoteJsDoc: PdfJsDocHandle | null = null;
-    try {
-      if (needsQuoteSearch) {
-        const pdfjs = await loadPdfJs();
-        quoteLoadingTask = pdfjs.getDocument({
-          data: new Uint8Array(srcBytes),
-          disableFontFace: true,
-          useSystemFonts: true,
-        });
-        quoteJsDoc = await quoteLoadingTask.promise;
-      }
-
-      for (const raw of rawAnnots) {
-        if (!raw || typeof raw !== "object") continue;
-        const item = raw as {
-          page?: number;
-          kind?: "highlight" | "note";
-          quote?: string;
-          note?: string;
-          rect?: number[];
-          author?: string;
-        };
-        const pageNum = Math.floor(Number(item.page) || 0);
-        if (pageNum < 1 || pageNum > pages.length) continue;
-        const page = pages[pageNum - 1]!;
-        const { width, height } = page.getSize();
-        const kind = item.kind === "note" ? "note" : "highlight";
-        let rect: [number, number, number, number] | null = null;
-        const trimmedQuote = typeof item.quote === "string" ? item.quote.trim() : "";
-        if (
-          Array.isArray(item.rect) &&
-          item.rect.length === 4 &&
-          item.rect.every((n) => Number.isFinite(n))
-        ) {
-          rect = [item.rect[0]!, item.rect[1]!, item.rect[2]!, item.rect[3]!];
-        } else if (quoteJsDoc && trimmedQuote) {
-          rect = await locateQuoteRectOnLoadedDoc(quoteJsDoc, pageNum, trimmedQuote);
-          if (!rect && kind === "highlight") {
-            skippedQuotes.push({ page: pageNum, quote: trimmedQuote });
-            continue;
-          }
-        }
-        if (!rect) {
-          rect =
-            kind === "note"
-              ? [width - 56, height - 56, width - 32, height - 32]
-              : [48, height - 72, Math.min(width - 48, 320), height - 52];
-        }
-        const contents =
-          typeof item.note === "string" ? item.note : typeof item.quote === "string" ? item.quote : "";
-        const author = typeof item.author === "string" && item.author.trim() ? item.author.trim() : "Veloom";
-
-        appendStandardPdfAnnotation(doc, page, { kind, rect, contents, author });
-        addedCount += 1;
-      }
-    } finally {
-      await quoteJsDoc?.cleanup?.().catch(() => {});
-      await (quoteLoadingTask?.destroy?.() ?? quoteJsDoc?.destroy?.() ?? Promise.resolve()).catch(() => {});
-    }
-
-    if (addedCount === 0) {
-      return {
-        isError: true,
-        outputText: `No valid annotations could be applied (document has ${pages.length} pages).`,
-      };
-    }
-
-    const outBytes = await doc.save();
-    const denied = await writePdfSafely(
-      outResolved.path,
-      outBytes,
+    return await runLockedPdfEditWrite({
+      targetPath: outResolved.path,
       ctx,
-      `写入 ${addedCount} 条标准 PDF 审阅批注`
-    );
-    if (denied) return denied;
-    return {
-      outputText: JSON.stringify({
-        ok: true,
-        action,
-        path: outResolved.relativePath,
-        addedAnnotations: addedCount,
-        ...(skippedQuotes.length > 0 ? { skippedQuotes } : {}),
-        bytes: outBytes.length,
-      }),
-    };
+      recomputeUnderLock: isInPlace,
+      prepare: async () => {
+        const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
+        const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);
+        const pages = doc.getPages();
+        let addedCount = 0;
+        const skippedQuotes: Array<{ page: number; quote: string }> = [];
+
+        const needsQuoteSearch = rawAnnots.some((raw) => {
+          if (!raw || typeof raw !== "object") return false;
+          const item = raw as { rect?: unknown; quote?: unknown };
+          return !Array.isArray(item.rect) && typeof item.quote === "string" && item.quote.trim().length > 0;
+        });
+        let quoteLoadingTask: { promise: Promise<PdfJsDocHandle>; destroy?: () => Promise<void> } | null =
+          null;
+        let quoteJsDoc: PdfJsDocHandle | null = null;
+        try {
+          if (needsQuoteSearch) {
+            const pdfjs = await loadPdfJs();
+            quoteLoadingTask = pdfjs.getDocument({
+              data: new Uint8Array(srcBytes),
+              ...resolvePdfJsNodeAssetOptions(),
+              disableFontFace: true,
+              useSystemFonts: true,
+              verbosity: 0,
+            });
+            quoteJsDoc = await quoteLoadingTask.promise;
+          }
+
+          for (const raw of rawAnnots) {
+            if (!raw || typeof raw !== "object") continue;
+            const item = raw as {
+              page?: number;
+              kind?: "highlight" | "note";
+              quote?: string;
+              note?: string;
+              rect?: number[];
+              author?: string;
+            };
+            const pageNum = Math.floor(Number(item.page) || 0);
+            if (pageNum < 1 || pageNum > pages.length) continue;
+            const page = pages[pageNum - 1]!;
+            const { width, height } = page.getSize();
+            const kind = item.kind === "note" ? "note" : "highlight";
+            let rect: [number, number, number, number] | null = null;
+            const trimmedQuote = typeof item.quote === "string" ? item.quote.trim() : "";
+            if (
+              Array.isArray(item.rect) &&
+              item.rect.length === 4 &&
+              item.rect.every((n) => Number.isFinite(n))
+            ) {
+              rect = [item.rect[0]!, item.rect[1]!, item.rect[2]!, item.rect[3]!];
+            } else if (quoteJsDoc && trimmedQuote) {
+              rect = await locateQuoteRectOnLoadedDoc(quoteJsDoc, pageNum, trimmedQuote);
+              if (!rect && kind === "highlight") {
+                skippedQuotes.push({ page: pageNum, quote: trimmedQuote });
+                continue;
+              }
+            }
+            if (!rect) {
+              rect =
+                kind === "note"
+                  ? [width - 56, height - 56, width - 32, height - 32]
+                  : [48, height - 72, Math.min(width - 48, 320), height - 52];
+            }
+            const contents =
+              typeof item.note === "string" ? item.note : typeof item.quote === "string" ? item.quote : "";
+            const author =
+              typeof item.author === "string" && item.author.trim() ? item.author.trim() : "Veloom";
+
+            appendStandardPdfAnnotation(doc, page, { kind, rect, contents, author });
+            addedCount += 1;
+          }
+        } finally {
+          await quoteJsDoc?.cleanup?.().catch(() => {});
+          await (quoteLoadingTask?.destroy?.() ?? quoteJsDoc?.destroy?.() ?? Promise.resolve()).catch(
+            () => {}
+          );
+        }
+
+        if (addedCount === 0) {
+          return {
+            error: {
+              isError: true,
+              outputText: `No valid annotations could be applied (document has ${pages.length} pages).`,
+            },
+          };
+        }
+
+        const outBytes = await doc.save();
+        return {
+          bytes: outBytes,
+          summary: `写入 ${addedCount} 条标准 PDF 审阅批注`,
+          payload: {
+            ok: true,
+            action,
+            path: outResolved.relativePath,
+            addedAnnotations: addedCount,
+            ...(skippedQuotes.length > 0 ? { skippedQuotes } : {}),
+            bytes: outBytes.length,
+          },
+        };
+      },
+    });
   } catch (err) {
     return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
   }

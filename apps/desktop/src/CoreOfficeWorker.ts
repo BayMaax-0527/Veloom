@@ -1,10 +1,9 @@
 // Runs in its own bounded thread. No file names, URLs, model input or private environment are supplied.
-import { createRequire } from "node:module";
-import { dirname, join, posix } from "node:path";
-import { pathToFileURL } from "node:url";
+import { posix } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { crc32, inflateRawSync } from "node:zlib";
 import { DOMParser } from "@xmldom/xmldom";
+import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const limit = 128000;
@@ -409,24 +408,9 @@ function presentation(parts: Parts, out: Text) {
   }
 }
 
-function resolvePdfJsAssetUrls(): { cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string } {
-  try {
-    const req = createRequire(import.meta.url);
-    const pkgDir = dirname(req.resolve("pdfjs-dist/package.json"));
-    const ensureSlash = (u: string) => (u.endsWith("/") ? u : `${u}/`);
-    return {
-      cMapUrl: ensureSlash(pathToFileURL(join(pkgDir, "cmaps")).href),
-      cMapPacked: true,
-      standardFontDataUrl: ensureSlash(pathToFileURL(join(pkgDir, "standard_fonts")).href),
-    };
-  } catch {
-    return {};
-  }
-}
-
 async function pdf(bytes: Uint8Array, out: Text) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = resolvePdfJsAssetUrls();
+  const assets = resolvePdfJsNodeAssetOptions();
   const job = pdfjs.getDocument({
     data: bytes,
     ...assets,

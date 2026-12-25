@@ -1,10 +1,91 @@
-import { dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 const uiRoot = dirname(fileURLToPath(import.meta.url));
 const CANONICAL_LAYER_ORDER = "@layer tokens,base,vendor,components,themes,overrides;";
+const PDFJS_ASSET_SUBDIRS = [
+  { subdir: "cmaps", extRe: /\.bcmap$/i },
+  { subdir: "standard_fonts", extRe: /\.(?:pfb|ttf|otf)$/i },
+] as const;
+
+function resolvePdfJsPackageDir(): string | null {
+  try {
+    const req = createRequire(import.meta.url);
+    return dirname(req.resolve("pdfjs-dist/package.json"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Exposes `pdfjs-dist/cmaps/` and `pdfjs-dist/standard_fonts/` under `pdfjs/`
+ * in both Vite dev server and `dist/ui/` production builds so `PdfPreview.tsx`
+ * renders CJK CIDFont PDFs and non-embedded standard fonts offline without
+ * bloating JS/CSS chunks.
+ */
+function bundlePdfJsAssetsPlugin(): Plugin {
+  return {
+    name: "veloom-bundle-pdfjs-assets",
+    generateBundle() {
+      const pkgDir = resolvePdfJsPackageDir();
+      if (!pkgDir) return;
+      for (const { subdir, extRe } of PDFJS_ASSET_SUBDIRS) {
+        const absDir = join(pkgDir, subdir);
+        if (!existsSync(absDir)) continue;
+        for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+          a.name.localeCompare(b.name)
+        )) {
+          if (!entry.isFile() || !extRe.test(entry.name)) continue;
+          this.emitFile({
+            type: "asset",
+            fileName: `pdfjs/${subdir}/${entry.name}`,
+            source: readFileSync(join(absDir, entry.name)),
+          });
+        }
+      }
+    },
+    configureServer(server) {
+      const pkgDir = resolvePdfJsPackageDir();
+      if (!pkgDir) return;
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url?.split(/[?#]/)[0] ?? "";
+        const match = /^\/pdfjs\/(cmaps|standard_fonts)\/([^/]+)$/.exec(rawUrl);
+        if (!match) {
+          next();
+          return;
+        }
+        const subdir = match[1] as "cmaps" | "standard_fonts";
+        let decodedName: string;
+        try {
+          decodedName = decodeURIComponent(match[2]!);
+        } catch {
+          res.statusCode = 400;
+          res.end();
+          return;
+        }
+        const spec = PDFJS_ASSET_SUBDIRS.find((item) => item.subdir === subdir);
+        const safeName = basename(decodedName);
+        if (!spec || safeName !== decodedName || safeName.includes("..") || !spec.extRe.test(safeName)) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        const filePath = join(pkgDir, subdir, safeName);
+        if (!existsSync(filePath)) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        res.setHeader("Content-Type", "application/octet-stream");
+        res.end(readFileSync(filePath));
+      });
+    },
+  };
+}
 
 /**
  * Guarantees Veloom's canonical CSS Cascade Layer order survives Vite 8 / LightningCSS
@@ -85,7 +166,7 @@ const sharedSrcRoot = resolve(uiRoot, "../shared/src");
 export default defineConfig({
   root: uiRoot,
   base: "./",
-  plugins: [react(), enforceCascadeLayerOrderPlugin()],
+  plugins: [react(), bundlePdfJsAssetsPlugin(), enforceCascadeLayerOrderPlugin()],
   resolve: {
     alias: [
       {

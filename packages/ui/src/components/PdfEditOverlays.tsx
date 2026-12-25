@@ -168,6 +168,7 @@ interface PdfPageOrganizerPanelProps {
   numPages: number;
   currentPage: number;
   saving: boolean;
+  reloadNonce?: number;
   onJumpPage: (page: number) => void;
   onApply: (opts: {
     order: number[];
@@ -183,6 +184,7 @@ export function PdfPageOrganizerPanel({
   numPages,
   currentPage,
   saving,
+  reloadNonce = 0,
   onJumpPage,
   onApply,
   onExtract,
@@ -198,7 +200,7 @@ export function PdfPageOrganizerPanel({
   useEffect(() => {
     setDraft(Array.from({ length: numPages }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
     setSelectedSet(new Set());
-  }, [numPages]);
+  }, [numPages, reloadNonce]);
 
   const hasChanges = useMemo(() => {
     if (draft.length !== numPages) return true;
@@ -251,11 +253,16 @@ export function PdfPageOrganizerPanel({
     for (const item of draft) {
       if (item.rotation !== 0) rotations[String(item.origPage)] = item.rotation;
     }
-    await onApply({
+    const nextPageCount = draft.length;
+    const ok = await onApply({
       order: draft.map((d) => d.origPage),
       deletePages,
       rotations,
     });
+    if (ok) {
+      setDraft(Array.from({ length: nextPageCount }, (_, i) => ({ origPage: i + 1, rotation: 0 })));
+      setSelectedSet(new Set());
+    }
   }
 
   const selectedOrigPages = draft.map((d) => d.origPage).filter((p) => selectedSet.has(p));

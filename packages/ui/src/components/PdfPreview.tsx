@@ -37,6 +37,31 @@ import { useT } from "../app/UseLocale.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+export function resolveBrowserPdfJsAssetOptions(baseHrefOverride?: string): {
+  cMapUrl: string;
+  cMapPacked: true;
+  standardFontDataUrl: string;
+} {
+  const baseHref =
+    baseHrefOverride ??
+    (typeof window !== "undefined" && window.location?.href && window.location.href !== "about:blank"
+      ? window.location.href
+      : "http://localhost/");
+  const resolveDir = (rel: string): string => {
+    try {
+      const href = new URL(rel, baseHref).href;
+      return href.endsWith("/") ? href : `${href}/`;
+    } catch {
+      return rel.endsWith("/") ? rel : `${rel}/`;
+    }
+  };
+  return {
+    cMapUrl: resolveDir("./pdfjs/cmaps/"),
+    cMapPacked: true,
+    standardFontDataUrl: resolveDir("./pdfjs/standard_fonts/"),
+  };
+}
+
 interface Props {
   relativePath: string;
   fileName?: string;
@@ -98,7 +123,9 @@ export function PdfPreview({
   const [stageWidth, setStageWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [docLoadNonce, setDocLoadNonce] = useState(0);
   const lastLoadedFileKeyRef = useRef<string | null>(null);
+  const activeDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const pageNumberRef = useRef(1);
   pageNumberRef.current = pageNumber;
 
@@ -142,8 +169,19 @@ export function PdfPreview({
     let cancelled = false;
     const isSameFile = lastLoadedFileKeyRef.current === docIdentity;
     lastLoadedFileKeyRef.current = docIdentity;
+    if (renderTaskRef.current) {
+      try {
+        renderTaskRef.current.cancel();
+      } catch {
+        // ignore
+      }
+      renderTaskRef.current = null;
+    }
+    activeDocRef.current = null;
+    currentPageRef.current = null;
+    currentViewportRef.current = null;
+    setPdfDoc(null);
     if (!isSameFile) {
-      setPdfDoc(null);
       setNumPages(0);
       setLoading(true);
       setQuoteAnchor(null);
@@ -160,8 +198,13 @@ export function PdfPreview({
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
     try {
       const bytes = base64ToUint8Array(pdfBase64);
-      loadingTask = pdfjsLib.getDocument({ data: bytes });
+      loadingTask = pdfjsLib.getDocument({
+        data: bytes,
+        ...resolveBrowserPdfJsAssetOptions(),
+      });
     } catch (err) {
+      setPdfDoc(null);
+      setNumPages(0);
       setError(err instanceof Error ? err.message : translate("sf.pdf.decodeFailed"));
       setLoading(false);
       return;
@@ -172,14 +215,19 @@ export function PdfPreview({
           void doc.cleanup();
           return;
         }
+        activeDocRef.current = doc;
+        setError(null);
         setPdfDoc(doc);
         setNumPages(doc.numPages);
+        setDocLoadNonce((prev) => prev + 1);
         const preservedPage = isSameFile ? Math.max(1, Math.min(doc.numPages, pageNumberRef.current)) : 1;
         setPageNumber(preservedPage);
       })
       .catch((err) => {
         if (!cancelled) {
+          activeDocRef.current = null;
           setPdfDoc(null);
+          setNumPages(0);
           setError(err instanceof Error ? err.message : translate("sf.pdf.loadFailed"));
         }
       })
@@ -189,6 +237,7 @@ export function PdfPreview({
 
     return () => {
       cancelled = true;
+      activeDocRef.current = null;
       void loadingTask?.destroy();
     };
   }, [pdfBase64, docIdentity]);
@@ -266,10 +315,10 @@ export function PdfPreview({
           await prevTask.promise.catch(() => {});
           if (renderTaskRef.current === prevTask) renderTaskRef.current = null;
         }
-        if (cancelled) return;
+        if (cancelled || activeDocRef.current !== pdfDoc) return;
 
         const page = await pdfDoc.getPage(pageNumber);
-        if (cancelled) return;
+        if (cancelled || activeDocRef.current !== pdfDoc) return;
         currentPageRef.current = page;
 
         const baseViewport = page.getViewport({ scale: 1 });
@@ -303,11 +352,16 @@ export function PdfPreview({
         await task.promise;
         if (!cancelled && renderTaskRef.current === task) {
           canvas.dataset.renderedPage = String(pageNumber);
+          setError(null);
           setRenderedPage(pageNumber);
         }
         if (renderTaskRef.current === task) renderTaskRef.current = null;
       } catch (err) {
-        if (!cancelled && !(err instanceof Error && err.name === "RenderingCancelledException")) {
+        if (
+          !cancelled &&
+          activeDocRef.current === pdfDoc &&
+          !(err instanceof Error && err.name === "RenderingCancelledException")
+        ) {
           setError(err instanceof Error ? err.message : translate("sf.pdf.renderPageFailed"));
         }
       }
@@ -666,6 +720,7 @@ export function PdfPreview({
           numPages={numPages}
           currentPage={pageNumber}
           saving={workbench.saving}
+          reloadNonce={docLoadNonce + workbench.docRevision}
           onJumpPage={goPage}
           onApply={workbench.applyPageChanges}
           onExtract={workbench.extractPages}

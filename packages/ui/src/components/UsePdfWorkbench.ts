@@ -27,6 +27,7 @@ export interface PdfWorkbenchController {
   setActivePanel: (panel: PdfEditPanel) => void;
   togglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
   saving: boolean;
+  docRevision: number;
   annotations: PdfAnnotationItem[];
   formFields: PdfFormFieldItem[];
   selectedAnnotationId: string | null;
@@ -71,6 +72,7 @@ export function usePdfWorkbench({
   const [editMode, setEditModeRaw] = useState(false);
   const [activePanel, setActivePanel] = useState<PdfEditPanel>("none");
   const [saving, setSaving] = useState(false);
+  const [docRevision, setDocRevision] = useState(0);
   const [annotations, setAnnotations] = useState<PdfAnnotationItem[]>([]);
   const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export function usePdfWorkbench({
     setEditModeRaw(false);
     setActivePanel("none");
     setSelectedAnnotationId(null);
+    setDocRevision(0);
   }, [filePath]);
 
   const refreshInspect = useCallback(async () => {
@@ -139,6 +142,7 @@ export function usePdfWorkbench({
         }
         toast.success(successMessage(res));
         if (reloadInPlace && !payload.saveAsCopy) {
+          setDocRevision((prev) => prev + 1);
           await onReloadFromDisk?.();
           await refreshInspect();
         }
@@ -287,6 +291,7 @@ export function usePdfWorkbench({
     setActivePanel,
     togglePanel,
     saving,
+    docRevision,
     annotations,
     formFields,
     selectedAnnotationId,
