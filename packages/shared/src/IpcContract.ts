@@ -119,8 +119,6 @@ export interface VeloomInvokeContractMap {
   "veloom:webSearch:setConfig": FnContract<VeloomApi["webSearch"]["setConfig"]>;
   "veloom:webSearch:testProvider": FnContract<VeloomApi["webSearch"]["testProvider"]>;
   "veloom:webSearch:getStatus": FnContract<VeloomApi["webSearch"]["getStatus"]>;
-  "veloom:webSearch:grantSession": FnContract<VeloomApi["webSearch"]["grantSession"]>;
-  "veloom:webSearch:revokeSession": FnContract<VeloomApi["webSearch"]["revokeSession"]>;
   "veloom:chat:respondElicitation": FnContract<VeloomApi["chat"]["respondElicitation"]>;
   "veloom:settings:getPermissionPolicy": FnContract<VeloomApi["settings"]["getPermissionPolicy"]>;
   "veloom:settings:setPermissionPolicy": FnContract<VeloomApi["settings"]["setPermissionPolicy"]>;
@@ -164,12 +162,10 @@ export interface VeloomInvokeContractMap {
   "veloom:cua:openPermissionSettings": FnContract<VeloomApi["computerUse"]["openPermissionSettings"]>;
   "veloom:cua:revealHelper": FnContract<VeloomApi["computerUse"]["revealHelper"]>;
   "veloom:cua:setRoutePolicy": FnContract<VeloomApi["computerUse"]["setRoutePolicy"]>;
-  "veloom:cua:setAppRule": FnContract<VeloomApi["computerUse"]["setAppRule"]>;
   "veloom:cua:removeAppRule": FnContract<VeloomApi["computerUse"]["removeAppRule"]>;
   "veloom:cua:emergencyStop": FnContract<VeloomApi["computerUse"]["emergencyStop"]>;
   "veloom:cua:getMonitorSnapshot": FnContract<VeloomApi["computerUse"]["getMonitorSnapshot"]>;
   "veloom:cua:bringWindowToFront": FnContract<VeloomApi["computerUse"]["bringWindowToFront"]>;
-  "veloom:cua:revokeSessionGrant": FnContract<VeloomApi["computerUse"]["revokeSessionGrant"]>;
   "veloom:cua:setOverlayVisible": FnContract<VeloomApi["computerUse"]["setOverlayVisible"]>;
   "veloom:cua:dismissMonitor": FnContract<VeloomApi["computerUse"]["dismissMonitor"]>;
 

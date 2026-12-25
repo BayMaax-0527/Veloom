@@ -72,6 +72,9 @@ export interface SidechatAcpRunnerParams {
   onThoughtDelta: (text: string) => void;
 }
 
+export const DEFAULT_MAX_SIDECHATS_PER_SESSION = 16;
+export const DEFAULT_MAX_TOTAL_SIDECHATS = 64;
+
 export interface SidechatServiceOptions {
   getSession: (sessionId: string) => SessionRecord | null | undefined;
   getProjectPath: (projectId: string) => string | null | undefined;
@@ -87,6 +90,8 @@ export interface SidechatServiceOptions {
   isAcpProviderReady?: (providerId: ProviderId) => Promise<boolean>;
   runDirectPrompt?: (params: SidechatDirectRunnerParams) => Promise<{ stopReason: string }>;
   runAcpPrompt?: (params: SidechatAcpRunnerParams) => Promise<{ stopReason: string }>;
+  maxThreadsPerSession?: number;
+  maxTotalThreads?: number;
 }
 
 /**
@@ -101,9 +106,59 @@ export class SidechatService {
   private readonly activeExecutions = new Set<Promise<void>>();
   private disposeGeneration = 0;
   private readonly opts: SidechatServiceOptions;
+  private readonly maxThreadsPerSession: number;
+  private readonly maxTotalThreads: number;
 
   constructor(options: SidechatServiceOptions) {
     this.opts = options;
+    this.maxThreadsPerSession = Math.max(
+      1,
+      Math.trunc(options.maxThreadsPerSession ?? DEFAULT_MAX_SIDECHATS_PER_SESSION)
+    );
+    this.maxTotalThreads = Math.max(
+      this.maxThreadsPerSession,
+      Math.trunc(options.maxTotalThreads ?? DEFAULT_MAX_TOTAL_SIDECHATS)
+    );
+  }
+
+  private evictSettledThreads(parentSessionId?: string, protectThreadId?: string): void {
+    const sortByLru = (a: InternalSidechatThread, b: InternalSidechatThread) =>
+      a.updatedAt - b.updatedAt || a.createdAt - b.createdAt;
+    const evictThread = (target: InternalSidechatThread) => {
+      if (!this.threads.delete(target.id)) return;
+      this.emit({
+        type: "thread_closed",
+        sidechatId: target.id,
+        parentSessionId: target.parentSessionId,
+      });
+    };
+
+    if (parentSessionId) {
+      const sessionThreads = [...this.threads.values()].filter((t) => t.parentSessionId === parentSessionId);
+      if (sessionThreads.length > this.maxThreadsPerSession) {
+        const candidates = sessionThreads
+          .filter((t) => !t.activeAbort && t.id !== protectThreadId)
+          .sort(sortByLru);
+        let overflow = sessionThreads.length - this.maxThreadsPerSession;
+        for (const candidate of candidates) {
+          if (overflow <= 0) break;
+          evictThread(candidate);
+          overflow -= 1;
+        }
+      }
+    }
+
+    if (this.threads.size > this.maxTotalThreads) {
+      const candidates = [...this.threads.values()]
+        .filter((t) => !t.activeAbort && t.id !== protectThreadId)
+        .sort(sortByLru);
+      let overflow = this.threads.size - this.maxTotalThreads;
+      for (const candidate of candidates) {
+        if (overflow <= 0) break;
+        evictThread(candidate);
+        overflow -= 1;
+      }
+    }
   }
 
   async createSidechat(
@@ -157,6 +212,7 @@ export class SidechatService {
     };
 
     this.threads.set(thread.id, thread);
+    this.evictSettledThreads(parentSessionId, thread.id);
     const snapshot = this.toPublicThread(thread);
     this.emit({ type: "thread_created", thread: snapshot });
 
@@ -396,6 +452,7 @@ export class SidechatService {
       }
       if (stillOpen) {
         this.emit({ type: "thread_updated", thread: this.toPublicThread(thread) });
+        this.evictSettledThreads(thread.parentSessionId, thread.id);
       }
     }
 

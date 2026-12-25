@@ -184,27 +184,21 @@ export function getUsageStats(
   const whereParts: string[] = [];
   const params: Array<string | number> = [];
   if (sinceIso) {
-    whereParts.push("created_at >= ?");
+    whereParts.push("u.created_at >= ?");
     params.push(sinceIso);
   }
   if (projectId) {
-    whereParts.push("project_id = ?");
+    whereParts.push("u.project_id = ?");
     params.push(projectId);
   }
   const whereClause = whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
-
-  const rows = db
-    .prepare(
-      `SELECT id, session_id, project_id, source, provider_id, model_id,
-              input_tokens, output_tokens, thought_tokens, cached_tokens, total_tokens,
-              COALESCE(tokens_reported, total_tokens > 0 OR input_tokens > 0 OR output_tokens > 0) AS tokens_reported,
-              context_used, context_size, cost_amount, cost_currency, charges,
-              COALESCE(search_count, 0) AS search_count, duration_ms, created_at
-       FROM usage_events LEFT JOIN usage_breakdowns ON usage_breakdowns.usage_id=usage_events.id
-       ${whereClause}
-       ORDER BY created_at DESC`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
+  const whereAnd = (extra: string): string =>
+    whereClause ? `${whereClause} AND ${extra}` : `WHERE ${extra}`;
+  const reportedSql =
+    "COALESCE(u.tokens_reported, (u.total_tokens > 0 OR u.input_tokens > 0 OR u.output_tokens > 0)) != 0";
+  const modelExpr =
+    "CASE WHEN u.model_id IS NOT NULL AND u.model_id != '' THEN u.model_id ELSE '默认模型' END";
+  const dayExpr = "COALESCE(date(u.created_at, 'localtime'), substr(u.created_at, 1, 10))";
 
   const totals = {
     turns: 0,
@@ -232,10 +226,170 @@ export function getUsageStats(
   let totalDurationMs = 0;
   const compensation: Record<string, number> = Object.create(null);
 
-  const providerMap = new Map<ProviderId, UsageProviderBreakdown & { _durationSum: number }>();
-  const modelMap = new Map<string, UsageModelBreakdown>();
-  const dailyMap = new Map<string, UsageDailyPoint>();
+  const summaryRows = db
+    .prepare(
+      `SELECT
+         CASE WHEN u.provider_id LIKE 'api:%' THEN 1 ELSE 0 END AS is_api,
+         COUNT(*) AS turns,
+         SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
+         SUM(CASE WHEN u.source IN ('loom_manual', 'loom_auto', 'loom_post_chat') THEN 1 ELSE 0 END) AS loom_turns,
+         SUM(CASE WHEN u.source NOT IN ('schedule', 'loom_manual', 'loom_auto', 'loom_post_chat') THEN 1 ELSE 0 END) AS chat_turns,
+         SUM(CASE WHEN u.cost_amount IS NULL OR UPPER(COALESCE(u.cost_currency, '')) != 'USD' THEN 1 ELSE 0 END) AS usd_unverified_turns,
+         SUM(CASE WHEN u.source IN ('loom_manual', 'loom_auto', 'loom_post_chat')
+                  AND (u.cost_amount IS NULL OR UPPER(COALESCE(u.cost_currency, '')) != 'USD') THEN 1 ELSE 0 END) AS loom_usd_unverified_turns,
+         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(u.thought_tokens), 0) AS thought_tokens,
+         COALESCE(SUM(u.cached_tokens), 0) AS cached_tokens,
+         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+         COALESCE(SUM(CASE WHEN COALESCE(u.search_count, 0) > 0 THEN ROUND(u.search_count) ELSE 0 END), 0) AS search_count,
+         COALESCE(SUM(u.duration_ms), 0) AS duration_ms,
+         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns
+       FROM usage_events u
+       ${whereClause}
+       GROUP BY is_api`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
 
+  for (const r of summaryRows) {
+    const isApi = Number(r.is_api ?? 0) === 1;
+    const turns = Number(r.turns ?? 0);
+    const totalTokens = Number(r.total_tokens ?? 0);
+    const reportedTokenTurns = Number(r.reported_token_turns ?? 0);
+    totals.turns += turns;
+    totals.scheduleRuns += Number(r.schedule_runs ?? 0);
+    totals.loomTurns += Number(r.loom_turns ?? 0);
+    totals.chatTurns += Number(r.chat_turns ?? 0);
+    totals.usdUnverifiedTurns += Number(r.usd_unverified_turns ?? 0);
+    totals.loomUsdUnverifiedTurns += Number(r.loom_usd_unverified_turns ?? 0);
+    totals.inputTokens += Number(r.input_tokens ?? 0);
+    totals.outputTokens += Number(r.output_tokens ?? 0);
+    totals.thoughtTokens += Number(r.thought_tokens ?? 0);
+    totals.cachedTokens += Number(r.cached_tokens ?? 0);
+    totals.totalTokens += totalTokens;
+    totals.searchCount += Math.max(0, Math.round(Number(r.search_count ?? 0)));
+    totals.reportedTokenTurns += reportedTokenTurns;
+    totalDurationMs += Number(r.duration_ms ?? 0);
+    if (!isApi) {
+      cliOnlyTotals.turns += turns;
+      cliOnlyTotals.totalTokens += totalTokens;
+      cliOnlyTotals.reportedTokenTurns += reportedTokenTurns;
+    }
+  }
+  totals.avgDurationMs = totals.turns > 0 ? Math.round(totalDurationMs / totals.turns) : 0;
+
+  const maxCtxRow = db
+    .prepare(
+      `SELECT u.context_used, u.context_size
+       FROM usage_events u
+       ${whereAnd("u.context_used > 0")}
+       ORDER BY u.context_used DESC, u.created_at DESC
+       LIMIT 1`
+    )
+    .get(...params) as { context_used?: number; context_size?: number } | undefined;
+  if (maxCtxRow) {
+    totals.maxContextUsed = Number(maxCtxRow.context_used ?? 0);
+    totals.maxContextSize = Number(maxCtxRow.context_size ?? 0);
+  }
+
+  const providerMap = new Map<ProviderId, UsageProviderBreakdown>();
+  const providerRows = db
+    .prepare(
+      `SELECT
+         u.provider_id,
+         COUNT(*) AS turns,
+         SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
+         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(u.thought_tokens), 0) AS thought_tokens,
+         COALESCE(SUM(u.cached_tokens), 0) AS cached_tokens,
+         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+         COALESCE(SUM(u.duration_ms), 0) AS duration_ms,
+         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns,
+         MAX(u.created_at) AS last_used_at
+       FROM usage_events u
+       ${whereClause}
+       GROUP BY u.provider_id`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  for (const r of providerRows) {
+    const providerId = String(r.provider_id) as ProviderId;
+    const turns = Number(r.turns ?? 0);
+    const durationSum = Number(r.duration_ms ?? 0);
+    providerMap.set(providerId, {
+      providerId,
+      kind: providerId.startsWith("api:") ? "api" : "acp",
+      turns,
+      scheduleRuns: Number(r.schedule_runs ?? 0),
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      thoughtTokens: Number(r.thought_tokens ?? 0),
+      cachedTokens: Number(r.cached_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      maxContextUsed: 0,
+      maxContextSize: 0,
+      ...emptyUsageRollup(),
+      reportedTokenTurns: Number(r.reported_token_turns ?? 0),
+      avgDurationMs: turns > 0 ? Math.round(durationSum / turns) : 0,
+      lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
+    });
+  }
+
+  const providerCtxRows = db
+    .prepare(
+      `WITH ranked_ctx AS (
+         SELECT u.provider_id, u.context_used, u.context_size,
+                ROW_NUMBER() OVER (PARTITION BY u.provider_id ORDER BY u.context_used DESC, u.created_at DESC) AS rn
+         FROM usage_events u
+         ${whereAnd("u.context_used > 0")}
+       )
+       SELECT provider_id, context_used, context_size FROM ranked_ctx WHERE rn = 1`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+  for (const r of providerCtxRows) {
+    const item = providerMap.get(String(r.provider_id) as ProviderId);
+    if (item) {
+      item.maxContextUsed = Number(r.context_used ?? 0);
+      item.maxContextSize = Number(r.context_size ?? 0);
+    }
+  }
+
+  const modelMap = new Map<string, UsageModelBreakdown>();
+  const modelRows = db
+    .prepare(
+      `SELECT
+         u.provider_id,
+         ${modelExpr} AS model_id,
+         COUNT(*) AS turns,
+         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns,
+         MAX(u.created_at) AS last_used_at
+       FROM usage_events u
+       ${whereClause}
+       GROUP BY u.provider_id, ${modelExpr}`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  for (const r of modelRows) {
+    const providerId = String(r.provider_id) as ProviderId;
+    const modelId = String(r.model_id);
+    modelMap.set(`${providerId}::${modelId}`, {
+      providerId,
+      modelId,
+      turns: Number(r.turns ?? 0),
+      inputTokens: Number(r.input_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0),
+      totalTokens: Number(r.total_tokens ?? 0),
+      ...emptyUsageRollup(),
+      reportedTokenTurns: Number(r.reported_token_turns ?? 0),
+      lastUsedAt: r.last_used_at ? String(r.last_used_at) : null,
+    });
+  }
+
+  const dailyMap = new Map<string, UsageDailyPoint>();
   if (daysSpan > 0) {
     for (let i = daysSpan - 1; i >= 0; i -= 1) {
       const key = formatLocalDate(localDayStart(i));
@@ -251,114 +405,25 @@ export function getUsageStats(
     }
   }
 
-  for (const r of rows) {
-    const providerId = String(r.provider_id) as ProviderId;
-    const isApi = providerId.startsWith("api:");
-    const source = usageSource(r.source);
-    const modelId = r.model_id ? String(r.model_id) : "默认模型";
-    const inputTokens = Number(r.input_tokens ?? 0);
-    const outputTokens = Number(r.output_tokens ?? 0);
-    const thoughtTokens = Number(r.thought_tokens ?? 0);
-    const cachedTokens = Number(r.cached_tokens ?? 0);
-    const totalTokens = Number(r.total_tokens ?? 0);
-    const contextUsed = Number(r.context_used ?? 0);
-    const contextSize = Number(r.context_size ?? 0);
-    const reported = Boolean(r.tokens_reported);
-    const costAmount = r.cost_amount != null ? Number(r.cost_amount) : null;
-    const costCurrency = r.cost_currency ? String(r.cost_currency).toUpperCase() : null;
-    const charges = parseUsageCharges(r.charges);
-    const applyReceipt = (target: UsageRollup, correction?: Record<string, number>) => {
-      addUsageReceipt(target, reported, costAmount, costCurrency, correction);
-      for (const [currency, amount] of Object.entries(charges))
-        addUsageReceipt(target, false, amount, currency, correction);
-    };
-    const searchCount = Math.max(0, Math.round(Number(r.search_count ?? 0)));
-    const durationMs = Number(r.duration_ms ?? 0);
-    const createdAt = String(r.created_at);
+  const dailyRows = db
+    .prepare(
+      `SELECT
+         ${dayExpr} AS day_key,
+         COUNT(*) AS turns,
+         SUM(CASE WHEN u.source = 'schedule' THEN 1 ELSE 0 END) AS schedule_runs,
+         COALESCE(SUM(u.total_tokens), 0) AS total_tokens,
+         COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+         COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+         COALESCE(SUM(CASE WHEN ${reportedSql} THEN 1 ELSE 0 END), 0) AS reported_token_turns
+       FROM usage_events u
+       ${whereClause}
+       GROUP BY day_key`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
 
-    totals.turns += 1;
-    if (source === "schedule") totals.scheduleRuns += 1;
-    else if (source === "chat") totals.chatTurns += 1;
-    else totals.loomTurns += 1;
-    // Count before the recent-events view is truncated. Tokens do not prove a dollar charge.
-    if (costAmount === null || costCurrency !== "USD") {
-      totals.usdUnverifiedTurns++;
-      if (source.startsWith("loom_")) totals.loomUsdUnverifiedTurns++;
-    }
-    totals.inputTokens += inputTokens;
-    totals.outputTokens += outputTokens;
-    totals.thoughtTokens += thoughtTokens;
-    totals.cachedTokens += cachedTokens;
-    totals.totalTokens += totalTokens;
-    totals.searchCount += searchCount;
-    if (contextUsed > totals.maxContextUsed) {
-      totals.maxContextUsed = contextUsed;
-      totals.maxContextSize = contextSize;
-    }
-    applyReceipt(totals, compensation);
-    totalDurationMs += durationMs;
-
-    if (!isApi) {
-      cliOnlyTotals.turns += 1;
-      cliOnlyTotals.totalTokens += totalTokens;
-      applyReceipt(cliOnlyTotals);
-    }
-
-    const pItem = providerMap.get(providerId) ?? {
-      providerId,
-      kind: isApi ? "api" : "acp",
-      turns: 0,
-      scheduleRuns: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      thoughtTokens: 0,
-      cachedTokens: 0,
-      totalTokens: 0,
-      maxContextUsed: 0,
-      maxContextSize: 0,
-      ...emptyUsageRollup(),
-      avgDurationMs: 0,
-      lastUsedAt: null,
-      _durationSum: 0,
-    };
-    pItem.turns += 1;
-    if (source === "schedule") pItem.scheduleRuns += 1;
-    pItem.inputTokens += inputTokens;
-    pItem.outputTokens += outputTokens;
-    pItem.thoughtTokens += thoughtTokens;
-    pItem.cachedTokens += cachedTokens;
-    pItem.totalTokens += totalTokens;
-    if (contextUsed > pItem.maxContextUsed) {
-      pItem.maxContextUsed = contextUsed;
-      pItem.maxContextSize = contextSize;
-    }
-    applyReceipt(pItem);
-    pItem._durationSum += durationMs;
-    if (!pItem.lastUsedAt || createdAt > pItem.lastUsedAt) pItem.lastUsedAt = createdAt;
-    providerMap.set(providerId, pItem);
-
-    const mKey = `${providerId}::${modelId}`;
-    const mItem = modelMap.get(mKey) ?? {
-      providerId,
-      modelId,
-      turns: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      ...emptyUsageRollup(),
-      lastUsedAt: null,
-    };
-    mItem.turns += 1;
-    mItem.inputTokens += inputTokens;
-    mItem.outputTokens += outputTokens;
-    mItem.totalTokens += totalTokens;
-    applyReceipt(mItem);
-    if (!mItem.lastUsedAt || createdAt > mItem.lastUsedAt) mItem.lastUsedAt = createdAt;
-    modelMap.set(mKey, mItem);
-
-    const dt = new Date(createdAt);
-    const dayKey = Number.isNaN(dt.getTime()) ? createdAt.slice(0, 10) : formatLocalDate(dt);
-    const dItem = dailyMap.get(dayKey) ?? {
+  for (const r of dailyRows) {
+    const dayKey = String(r.day_key);
+    const existing = dailyMap.get(dayKey) ?? {
       date: dayKey,
       turns: 0,
       scheduleRuns: 0,
@@ -367,16 +432,87 @@ export function getUsageStats(
       outputTokens: 0,
       ...emptyUsageRollup(),
     };
-    dItem.turns += 1;
-    if (source === "schedule") dItem.scheduleRuns += 1;
-    dItem.totalTokens += totalTokens;
-    dItem.inputTokens += inputTokens;
-    dItem.outputTokens += outputTokens;
-    applyReceipt(dItem);
-    dailyMap.set(dayKey, dItem);
+    existing.turns += Number(r.turns ?? 0);
+    existing.scheduleRuns += Number(r.schedule_runs ?? 0);
+    existing.totalTokens += Number(r.total_tokens ?? 0);
+    existing.inputTokens += Number(r.input_tokens ?? 0);
+    existing.outputTokens += Number(r.output_tokens ?? 0);
+    existing.reportedTokenTurns += Number(r.reported_token_turns ?? 0);
+    dailyMap.set(dayKey, existing);
   }
 
-  totals.avgDurationMs = totals.turns > 0 ? Math.round(totalDurationMs / totals.turns) : 0;
+  const applyGroupedCost = (
+    providerId: ProviderId,
+    modelId: string,
+    dayKey: string,
+    currency: string,
+    amount: number
+  ) => {
+    addUsageReceipt(totals, false, amount, currency, compensation);
+    if (!providerId.startsWith("api:")) {
+      addUsageReceipt(cliOnlyTotals, false, amount, currency);
+    }
+    const pItem = providerMap.get(providerId);
+    if (pItem) addUsageReceipt(pItem, false, amount, currency);
+    const mItem = modelMap.get(`${providerId}::${modelId}`);
+    if (mItem) addUsageReceipt(mItem, false, amount, currency);
+    const dItem = dailyMap.get(dayKey);
+    if (dItem) addUsageReceipt(dItem, false, amount, currency);
+  };
+
+  // Exact fixed-point nanodollar aggregation in SQL avoids IEEE-754 drift across thousands of sub-cent charges
+  // while preserving sub-nanodollar and large-amount residuals without pulling raw rows into JS.
+  const singleCurrencyCostRows = db
+    .prepare(
+      `SELECT
+         u.provider_id,
+         ${modelExpr} AS model_id,
+         ${dayExpr} AS day_key,
+         UPPER(u.cost_currency) AS currency,
+         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) ELSE 0 END) AS scaled_int,
+         SUM(CASE WHEN ABS(u.cost_amount) < 10000 THEN (u.cost_amount - CAST(ROUND(u.cost_amount * 1000000000) AS INTEGER) / 1000000000.0) ELSE u.cost_amount END) AS residual
+       FROM usage_events u
+       ${whereAnd("u.cost_amount IS NOT NULL AND u.cost_currency IS NOT NULL AND u.cost_currency != ''")}
+       GROUP BY u.provider_id, ${modelExpr}, day_key, UPPER(u.cost_currency)`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  for (const r of singleCurrencyCostRows) {
+    const providerId = String(r.provider_id) as ProviderId;
+    const modelId = String(r.model_id);
+    const dayKey = String(r.day_key);
+    const currency = String(r.currency).toUpperCase();
+    const scaledInt = Number(r.scaled_int ?? 0);
+    const residual = Number(r.residual ?? 0);
+    const amount = scaledInt / 1_000_000_000 + residual;
+    if (Number.isFinite(amount)) {
+      applyGroupedCost(providerId, modelId, dayKey, currency, amount);
+    }
+  }
+
+  // Only rows that actually carry multi-currency JSON breakdowns are read into JS for safe parsing.
+  const breakdownRows = db
+    .prepare(
+      `SELECT
+         u.provider_id,
+         ${modelExpr} AS model_id,
+         ${dayExpr} AS day_key,
+         b.charges
+       FROM usage_breakdowns b
+       INNER JOIN usage_events u ON u.id = b.usage_id
+       ${whereClause}`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  for (const r of breakdownRows) {
+    const charges = parseUsageCharges(r.charges);
+    const providerId = String(r.provider_id) as ProviderId;
+    const modelId = String(r.model_id);
+    const dayKey = String(r.day_key);
+    for (const [currency, amount] of Object.entries(charges)) {
+      applyGroupedCost(providerId, modelId, dayKey, currency, amount);
+    }
+  }
 
   // Local SQLite historical activity metrics (sessions, messages, scheduled runs)
   const sessWhere: string[] = [];
@@ -395,35 +531,37 @@ export function getUsageStats(
     )
     .get(...sessParams) as { cnt: number };
 
-  const msgWhere: string[] = [];
-  const msgParams: Array<string> = [];
-  if (sinceIso) {
-    msgWhere.push("m.created_at >= ?");
-    msgParams.push(sinceIso);
-  }
-  if (projectId) {
-    msgWhere.push("s.project_id = ?");
-    msgParams.push(projectId);
-  }
-  const msgRow = db
-    .prepare(
-      `SELECT COUNT(*) AS total_cnt,
-              SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant_cnt
-       FROM messages m
-       JOIN sessions s ON s.id = m.session_id
-       ${msgWhere.length ? `WHERE ${msgWhere.join(" AND ")}` : ""}`
-    )
-    .get(...msgParams) as { total_cnt: number; assistant_cnt: number | null };
+  const msgRow = projectId
+    ? (db
+        .prepare(
+          `SELECT COUNT(*) AS total_cnt,
+                  SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant_cnt
+           FROM messages m
+           JOIN sessions s ON s.id = m.session_id
+           WHERE s.project_id = ?${sinceIso ? " AND m.created_at >= ?" : ""}`
+        )
+        .get(...(sinceIso ? [projectId, sinceIso] : [projectId])) as {
+        total_cnt: number;
+        assistant_cnt: number | null;
+      })
+    : (db
+        .prepare(
+          `SELECT COUNT(*) AS total_cnt,
+                  SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant_cnt
+           FROM messages m
+           ${sinceIso ? "WHERE m.created_at >= ?" : ""}`
+        )
+        .get(...(sinceIso ? [sinceIso] : [])) as { total_cnt: number; assistant_cnt: number | null });
 
   const runWhere: string[] = [];
   const runParams: Array<string> = [];
-  if (sinceIso) {
-    runWhere.push("started_at >= ?");
-    runParams.push(sinceIso);
-  }
   if (projectId) {
     runWhere.push("project_id = ?");
     runParams.push(projectId);
+  }
+  if (sinceIso) {
+    runWhere.push("started_at >= ?");
+    runParams.push(sinceIso);
   }
   const runRow = db
     .prepare(
@@ -435,12 +573,9 @@ export function getUsageStats(
     )
     .get(...runParams) as { total_cnt: number; ok_cnt: number | null; fail_cnt: number | null };
 
-  const byProvider: UsageProviderBreakdown[] = Array.from(providerMap.values())
-    .map(({ _durationSum, ...item }) => ({
-      ...item,
-      avgDurationMs: item.turns > 0 ? Math.round(_durationSum / item.turns) : 0,
-    }))
-    .sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
+  const byProvider: UsageProviderBreakdown[] = Array.from(providerMap.values()).sort(
+    (a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns
+  );
 
   const byModel = Array.from(modelMap.values()).sort(
     (a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns
@@ -448,7 +583,21 @@ export function getUsageStats(
 
   const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
 
-  const recentEvents = rows.slice(0, 30).map((r) => ({
+  const recentRows = db
+    .prepare(
+      `SELECT u.id, u.source, u.provider_id, u.model_id,
+              u.input_tokens, u.output_tokens, u.total_tokens,
+              COALESCE(u.tokens_reported, u.total_tokens > 0 OR u.input_tokens > 0 OR u.output_tokens > 0) AS tokens_reported,
+              u.context_used, u.context_size, u.cost_amount, u.cost_currency,
+              COALESCE(u.search_count, 0) AS search_count, u.duration_ms, u.created_at
+       FROM usage_events u
+       ${whereClause}
+       ORDER BY u.created_at DESC
+       LIMIT 30`
+    )
+    .all(...params) as Array<Record<string, unknown>>;
+
+  const recentEvents = recentRows.map((r) => ({
     id: String(r.id),
     tokensReported: Boolean(r.tokens_reported),
     source: usageSource(r.source),

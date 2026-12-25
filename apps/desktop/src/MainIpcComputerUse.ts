@@ -20,7 +20,6 @@ import {
   readComputerUsePolicy,
   removeComputerUseAppRule,
   setComputerUseRoutePolicy,
-  upsertComputerUseAppRule,
 } from "./ComputerUseRuntime.js";
 import { closeAllLiveSessions, type MainRuntime } from "./MainRuntime.js";
 import { installManagedNpmCliPackageForRuntime } from "./PluginRuntimePrerequisites.js";
@@ -117,23 +116,6 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
   );
 
   handle(
-    "veloom:cua:setAppRule",
-    async (
-      _e,
-      appName: string,
-      decision: "always_allow" | "always_deny"
-    ): Promise<ComputerUseStatusSnapshot> => {
-      await upsertComputerUseAppRule(rt.dataDir, appName, decision);
-      if (decision === "always_deny") {
-        await clearComputerUseAppGrantState(rt, appName);
-      }
-      const ks = getComputerUseKillSwitch(rt);
-      return getComputerUseStatus(rt, Boolean(ks?.isActive()));
-    },
-    { argsSchema: z.tuple([z.string().trim().min(1).max(256), z.enum(["always_allow", "always_deny"])]) }
-  );
-
-  handle(
     "veloom:cua:removeAppRule",
     async (_e, appKey: string): Promise<ComputerUseStatusSnapshot> => {
       await removeComputerUseAppRule(rt.dataDir, appKey);
@@ -194,21 +176,6 @@ export function registerComputerUseIpc(rt: MainRuntime): void {
         }),
       ]),
     }
-  );
-
-  handle(
-    "veloom:cua:revokeSessionGrant",
-    async (_e, appKey: string): Promise<{ ok: boolean }> => {
-      const hub = getComputerUseMonitorHub(rt);
-      if (hub) {
-        await hub.revokeSessionGrant(appKey);
-      } else {
-        await removeComputerUseAppRule(rt.dataDir, appKey).catch(() => {});
-        await clearComputerUseAppGrantState(rt, appKey);
-      }
-      return { ok: true };
-    },
-    { argsSchema: z.tuple([z.string().trim().min(1).max(256)]) }
   );
 
   handle(

@@ -1,5 +1,99 @@
+import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
+import { basename, dirname, join, posix as posixPath, resolve, win32 as win32Path } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { veloomLogger } from "./VeloomLogger.js";
+
+export function verifyDatabaseIntegrity(db: DatabaseSync): { ok: boolean; detail: string } {
+  try {
+    const row = db.prepare("PRAGMA quick_check(1);").get() as Record<string, unknown> | undefined;
+    const result = row ? String(Object.values(row)[0] ?? "") : "";
+    return { ok: result.toLowerCase() === "ok", detail: result || "unknown" };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Moves a corrupted SQLite file (and its WAL/SHM sidecars) into backups/corrupted/ without permanent deletion. */
+export function quarantineCorruptedDatabase(dbPath: string): string | null {
+  if (!dbPath || dbPath === ":memory:" || !existsSync(dbPath)) return null;
+  const quarantineDir = join(dirname(dbPath), "backups", "corrupted");
+  mkdirSync(quarantineDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const target = join(quarantineDir, `${basename(dbPath)}.${stamp}.corrupt`);
+  renameSync(dbPath, target);
+  for (const suffix of ["-wal", "-shm"]) {
+    const sidecar = `${dbPath}${suffix}`;
+    if (existsSync(sidecar)) {
+      try {
+        renameSync(sidecar, `${target}${suffix}`);
+      } catch {
+        // ignore missing or locked sidecar
+      }
+    }
+  }
+  veloomLogger.error("db-integrity", "已隔离损坏的 SQLite 数据库文件", { dbPath, target });
+  return target;
+}
+
+/**
+ * Normalizes a filesystem path for cross-platform project identity comparison:
+ * - Resolves lexical segments and (when on the current host and present on disk) symlinks.
+ * - Strips redundant trailing separators while preserving root paths (`/` and `C:\`).
+ * - Applies case-insensitive folding on case-insensitive platforms (`win32` and `darwin`).
+ */
+export function normalizeProjectPathForCompare(
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const trimmed = targetPath.trim();
+  if (!trimmed) return "";
+  let candidate = trimmed;
+  if (platform === process.platform) {
+    candidate = resolve(candidate);
+    try {
+      candidate = realpathSync(candidate);
+    } catch {
+      // Directory may not exist yet (e.g. unit tests or unmounted volume); fall back to lexical path.
+    }
+  }
+  if (platform === "win32") {
+    const normalized = win32Path.normalize(candidate.replace(/\//g, "\\"));
+    const stripped = /^[A-Za-z]:\\+$/.test(normalized)
+      ? `${normalized.slice(0, 2)}\\`
+      : normalized.replace(/\\+$/, "");
+    return stripped.toLowerCase();
+  }
+  const normalized = posixPath.normalize(candidate);
+  const stripped = normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+  return platform === "darwin" ? stripped.toLowerCase() : stripped;
+}
+
+/**
+ * Idempotently creates composite and partial SQLite scale indexes across fresh,
+ * migrated, and backup-restored desktop databases.
+ */
+export function ensureScaleIndexes(db: DatabaseSync): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_usage_events_session
+      ON usage_events(session_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_task_runs_project
+      ON scheduled_task_runs(project_id, started_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_sessions_project_order
+      ON sessions(project_id, sort_order ASC, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_created
+      ON messages(created_at DESC, role);
+  `);
+  const hasRunningState = Boolean(
+    db.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'running_state'").get()
+  );
+  if (hasRunningState) {
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_sessions_running
+        ON sessions(updated_at DESC)
+        WHERE running_state IS NOT NULL AND archived = 0;
+    `);
+  }
+}
 
 export interface FtsState {
   available: boolean;
@@ -44,6 +138,7 @@ export function runTransaction<T>(db: DatabaseSync, fn: () => T): T {
 }
 
 export function initFtsIndex(db: DatabaseSync): FtsState {
+  ensureScaleIndexes(db);
   const state: FtsState = { available: false, usesTrigram: false };
   try {
     const existing = db

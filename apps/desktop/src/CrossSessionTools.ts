@@ -463,7 +463,10 @@ export function executeCrossSessionTool(
       return { outputText: JSON.stringify({ ok: true, query, count: hits.length, hits }, null, 2) };
     }
 
-    const rawHits = db.searchMessages(query, scopedProjectId, limit * 2);
+    const rawHits = db.searchMessages(query, scopedProjectId, limit * 2, {
+      projectId: scopedProjectId,
+      excludeArchived: true,
+    });
     const allowedIdsBySession = new Map<string, Set<string>>();
     const filtered = rawHits
       .filter((hit) => {

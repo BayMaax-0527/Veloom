@@ -365,25 +365,6 @@ export interface VeloomApi {
       modelId?: string | null;
       localOnlyMaterial?: boolean;
     }) => Promise<import("./WebSearchTypes.js").WebSearchStatusSnapshot>;
-    grantSession: (input: {
-      sessionId: string;
-      projectId: string;
-      providerId: ProviderId;
-      modelId?: string | null;
-      serviceId: string;
-      approvalMode?: import("./WebSearchTypes.js").WebSearchApprovalMode;
-    }) => Promise<{
-      ok: boolean;
-      grant?: import("./WebSearchTypes.js").WebSearchSessionGrant;
-      error?: string;
-    }>;
-    revokeSession: (input: {
-      sessionId: string;
-      projectId?: string;
-      providerId?: ProviderId;
-      modelId?: string | null;
-      serviceId?: string;
-    }) => Promise<{ ok: boolean; revokedCount: number }>;
   };
   extensions: {
     listMcpServers: () => Promise<McpServerConfig[]>;
@@ -394,7 +375,6 @@ export interface VeloomApi {
     listPlugins: () => Promise<PluginManifest[]>;
     togglePlugin: (id: string, enabled: boolean) => Promise<PluginManifest[]>;
     updatePluginSetting: (id: string, key: string, value: string) => Promise<PluginManifest[]>;
-    importPluginFolder: () => Promise<{ ok: boolean; plugins?: PluginManifest[]; error?: string }>;
     importSmartPluginFolder: () => Promise<{
       ok: boolean;
       kind?: "plugin" | "skill-pack";
@@ -764,10 +744,6 @@ export interface VeloomApi {
     setRoutePolicy: (
       routePolicy: import("./ComputerUseTypes.js").ComputerUseRoutePolicy
     ) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
-    setAppRule: (
-      appName: string,
-      decision: import("./ComputerUseTypes.js").ComputerUseAppDecision
-    ) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     removeAppRule: (appKey: string) => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     emergencyStop: () => Promise<{ ok: boolean; abortedCount: number }>;
     getMonitorSnapshot: () => Promise<import("./ComputerUseTypes.js").ComputerUseMonitorSnapshot>;
@@ -776,7 +752,6 @@ export interface VeloomApi {
       appName: string;
       windowId?: string;
     }) => Promise<{ ok: boolean; error?: string }>;
-    revokeSessionGrant: (appKey: string) => Promise<{ ok: boolean }>;
     setOverlayVisible: (visible: boolean) => Promise<{ ok: boolean }>;
     dismissMonitor: () => Promise<{ ok: boolean }>;
     onMonitorSnapshot: (

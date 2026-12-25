@@ -52,6 +52,10 @@ export {
   type WaitSubagentResult,
 };
 
+export const DEFAULT_MAX_SETTLED_SUBAGENTS_PER_SESSION = 24;
+export const DEFAULT_MAX_TOTAL_SUBAGENTS = 96;
+const DEFAULT_MAX_SESSION_GENERATIONS = 1024;
+
 export class SubagentService {
   private readonly agents = new Map<string, InternalSubagent>();
   private readonly sessionConstraints = new Map<string, SubagentExecutionConstraints>();
@@ -62,10 +66,92 @@ export class SubagentService {
   private pendingLaunchCount = 0;
   private readonly opts: SubagentServiceOptions;
   readonly maxDepth: number;
+  private readonly maxSettledPerSession: number;
+  private readonly maxTotalAgents: number;
+  private readonly maxSessionGenerations: number;
 
-  constructor(options: SubagentServiceOptions) {
+  constructor(
+    options: SubagentServiceOptions & {
+      maxSettledPerSession?: number;
+      maxTotalAgents?: number;
+      maxSessionGenerations?: number;
+    }
+  ) {
     this.opts = options;
     this.maxDepth = Math.max(1, Math.min(6, Math.round(options.maxDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH)));
+    this.maxSettledPerSession = Math.max(
+      1,
+      Math.trunc(options.maxSettledPerSession ?? DEFAULT_MAX_SETTLED_SUBAGENTS_PER_SESSION)
+    );
+    this.maxTotalAgents = Math.max(
+      this.maxSettledPerSession,
+      Math.trunc(options.maxTotalAgents ?? DEFAULT_MAX_TOTAL_SUBAGENTS)
+    );
+    this.maxSessionGenerations = Math.max(
+      1,
+      Math.trunc(options.maxSessionGenerations ?? DEFAULT_MAX_SESSION_GENERATIONS)
+    );
+  }
+
+  private bumpSessionGeneration(rootSessionId: string): void {
+    const next = (this.sessionGenerations.get(rootSessionId) ?? 0) + 1;
+    if (this.sessionGenerations.has(rootSessionId)) this.sessionGenerations.delete(rootSessionId);
+    this.sessionGenerations.set(rootSessionId, next);
+    while (this.sessionGenerations.size > this.maxSessionGenerations) {
+      const oldest = this.sessionGenerations.keys().next();
+      if (oldest.done) break;
+      this.sessionGenerations.delete(oldest.value);
+    }
+  }
+
+  private hasRunningChild(agentId: string): boolean {
+    for (const candidate of this.agents.values()) {
+      if (candidate.parentSessionId === agentId && candidate.status === "running") return true;
+    }
+    return false;
+  }
+
+  private evictSettledAgents(rootSessionId: string, protectAgentId?: string): void {
+    const sortByLru = (a: InternalSubagent, b: InternalSubagent) =>
+      a.updatedAt - b.updatedAt || a.createdAt - b.createdAt;
+    const isEvictable = (agent: InternalSubagent) =>
+      agent.status !== "running" && agent.id !== protectAgentId && !this.hasRunningChild(agent.id);
+    const affectedOtherRoots = new Set<string>();
+    const dropAgent = (target: InternalSubagent) => {
+      if (!this.agents.delete(target.id)) return;
+      target.inbox.clear();
+      target.pendingParentMessageIds.clear();
+      if (target.rootSessionId !== rootSessionId) {
+        affectedOtherRoots.add(target.rootSessionId);
+      }
+    };
+
+    const sessionSettled = [...this.agents.values()].filter(
+      (a) => a.rootSessionId === rootSessionId && a.status !== "running"
+    );
+    if (sessionSettled.length > this.maxSettledPerSession) {
+      const candidates = sessionSettled.filter(isEvictable).sort(sortByLru);
+      let overflow = sessionSettled.length - this.maxSettledPerSession;
+      for (const candidate of candidates) {
+        if (overflow <= 0) break;
+        dropAgent(candidate);
+        overflow -= 1;
+      }
+    }
+
+    if (this.agents.size > this.maxTotalAgents) {
+      const candidates = [...this.agents.values()].filter(isEvictable).sort(sortByLru);
+      let overflow = this.agents.size - this.maxTotalAgents;
+      for (const candidate of candidates) {
+        if (overflow <= 0) break;
+        dropAgent(candidate);
+        overflow -= 1;
+      }
+    }
+
+    for (const otherRoot of affectedOtherRoots) {
+      this.emitUpdated(otherRoot);
+    }
   }
 
   bindTurnConstraints(sessionId: string, constraints: SubagentExecutionConstraints | null): () => void {
@@ -347,6 +433,7 @@ export class SubagentService {
       };
 
       this.agents.set(id, agent);
+      this.evictSettledAgents(rootSessionId, id);
       this.emitUpdated(rootSessionId);
       this.startBackgroundExecution(agent);
       return { ok: true, agent: toSubagentSummary(agent) };
@@ -518,7 +605,7 @@ export class SubagentService {
 
   disposeSession(rootSessionId: string): void {
     this.sessionConstraints.delete(rootSessionId);
-    this.sessionGenerations.set(rootSessionId, (this.sessionGenerations.get(rootSessionId) ?? 0) + 1);
+    this.bumpSessionGeneration(rootSessionId);
     const matching = [...this.agents.values()].filter(
       (a) => a.rootSessionId === rootSessionId || a.parentSessionId === rootSessionId
     );
@@ -671,6 +758,7 @@ export class SubagentService {
         // never crash settlement
       }
     }
+    this.evictSettledAgents(agent.rootSessionId, agent.id);
     this.emitUpdated(agent.rootSessionId);
   }
 

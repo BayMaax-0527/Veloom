@@ -430,8 +430,6 @@ const api: VeloomApi = {
     setConfig: (patch) => invokeContract("veloom:webSearch:setConfig", patch),
     testProvider: (input) => invokeContract("veloom:webSearch:testProvider", input),
     getStatus: (input) => invokeContract("veloom:webSearch:getStatus", input),
-    grantSession: (input) => invokeContract("veloom:webSearch:grantSession", input),
-    revokeSession: (input) => invokeContract("veloom:webSearch:revokeSession", input),
   },
   extensions: {
     listMcpServers: () => ipcRenderer.invoke("veloom:ext:listMcp"),
@@ -446,7 +444,6 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:ext:togglePlugin", id, enabled),
     updatePluginSetting: (id: string, key: string, value: string) =>
       ipcRenderer.invoke("veloom:ext:updatePluginSetting", id, key, value),
-    importPluginFolder: () => ipcRenderer.invoke("veloom:ext:importPlugin"),
     importSmartPluginFolder: () => ipcRenderer.invoke("veloom:ext:importSmartPlugin"),
     createCliPlugin: (input) => ipcRenderer.invoke("veloom:ext:createCliPlugin", input),
     deletePlugin: (id: string) => ipcRenderer.invoke("veloom:ext:deletePlugin", id),
@@ -694,12 +691,10 @@ const api: VeloomApi = {
     openPermissionSettings: (kind) => invokeContract("veloom:cua:openPermissionSettings", kind),
     revealHelper: () => invokeContract("veloom:cua:revealHelper"),
     setRoutePolicy: (routePolicy) => invokeContract("veloom:cua:setRoutePolicy", routePolicy),
-    setAppRule: (appName, decision) => invokeContract("veloom:cua:setAppRule", appName, decision),
     removeAppRule: (appKey) => invokeContract("veloom:cua:removeAppRule", appKey),
     emergencyStop: () => invokeContract("veloom:cua:emergencyStop"),
     getMonitorSnapshot: () => invokeContract("veloom:cua:getMonitorSnapshot"),
     bringWindowToFront: (input) => invokeContract("veloom:cua:bringWindowToFront", input),
-    revokeSessionGrant: (appKey) => invokeContract("veloom:cua:revokeSessionGrant", appKey),
     setOverlayVisible: (visible) => invokeContract("veloom:cua:setOverlayVisible", visible),
     dismissMonitor: () => invokeContract("veloom:cua:dismissMonitor"),
     onMonitorSnapshot: (listener) => subscribePushEvent("veloom:cua:monitor", listener),
@@ -711,11 +706,7 @@ const api: VeloomApi = {
 
 const popup = process.argv.includes("--veloom-loomi-popup");
 const { pickFiles, submit, getDroppedFilePaths } = api.quickInbox;
-const {
-  getStatus: getWebSearchStatus,
-  grantSession: grantWebSearchSession,
-  revokeSession: revokeWebSearchSession,
-} = api.webSearch;
+const { getStatus: getWebSearchStatus } = api.webSearch;
 contextBridge.exposeInMainWorld(
   "veloom",
   popup
@@ -723,8 +714,6 @@ contextBridge.exposeInMainWorld(
         loomiPopup: api.loomiPopup,
         webSearch: {
           getStatus: getWebSearchStatus,
-          grantSession: grantWebSearchSession,
-          revokeSession: revokeWebSearchSession,
         },
         surface: { app: api.surface.app, state: api.surface.state },
         quickInbox: { pickFiles, submit, getDroppedFilePaths },

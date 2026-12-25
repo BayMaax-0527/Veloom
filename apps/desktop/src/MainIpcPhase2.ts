@@ -1,26 +1,15 @@
-import { isApiProviderId } from "@veloom/acp-gateway";
 import type {
   ModelRetryExecuteRequest,
   ModelRetryPreviewRequest,
   ProviderId,
-  WebSearchApprovalMode,
   WebSearchConfigPatch,
   WebSearchProviderId,
 } from "@veloom/shared/Types.js";
 import { executeModelSwitchRetry, previewModelSwitchRetry } from "./ChatBranchRetry.js";
-import {
-  bumpSessionRevision,
-  electronFetch,
-  invalidateTaskApprovals,
-  type MainRuntime,
-} from "./MainRuntime.js";
+import { electronFetch, invalidateTaskApprovals, type MainRuntime } from "./MainRuntime.js";
 import { hasProxyEnvConfigured, resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import {
-  buildTurnWebSearchScope,
-  canonicalLoomiWebSearchScope,
-  resolveRuntimeWebSearchStatus,
-} from "./WebSearchTurnRuntime.js";
+import { canonicalLoomiWebSearchScope, resolveRuntimeWebSearchStatus } from "./WebSearchTurnRuntime.js";
 import { resolveWebSearchProbeUrl } from "./WorkspaceToolsExtra.js";
 import { testHostWebSearch } from "./WorkspaceWebSearch.js";
 
@@ -112,86 +101,6 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         localOnlyMaterial,
         displayCompliant: !canon.isLoomi,
       });
-    }
-  );
-
-  handleMainOrLoomi(
-    "veloom:webSearch:grantSession",
-    async (
-      _event,
-      input: {
-        sessionId: string;
-        projectId: string;
-        providerId: ProviderId;
-        modelId?: string | null;
-        serviceId: string;
-        approvalMode?: WebSearchApprovalMode;
-      }
-    ) => {
-      const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId);
-      const localOnly = await isProjectLocalOnly(rt, canon.projectId);
-      if (localOnly) {
-        return {
-          ok: false,
-          error: "仅本机资料项目不支持会话级自动搜索授权，请使用逐次确认并预览公开查询。",
-        };
-      }
-      const status = await resolveRuntimeWebSearchStatus({
-        rt,
-        sessionId: canon.sessionId,
-        projectId: canon.projectId,
-        providerId: input.providerId,
-        modelId: input.modelId ?? null,
-        localOnlyMaterial: false,
-        displayCompliant: !canon.isLoomi,
-      });
-      const service = status.services.find((s) => s.id === input.serviceId && s.available);
-      if (!service) {
-        return { ok: false, error: "所选搜索服务当前不可用，无法授予会话级权限。" };
-      }
-      const profiles = isApiProviderId(input.providerId)
-        ? await rt.configStore.listApiProfiles().catch(() => [])
-        : [];
-      const profileId = isApiProviderId(input.providerId) ? input.providerId.slice(4) : null;
-      const profile = profileId ? (profiles.find((p) => p.id === profileId && p.enabled) ?? null) : null;
-      const scope = buildTurnWebSearchScope({
-        rt,
-        sessionId: canon.sessionId,
-        projectId: canon.projectId,
-        providerId: input.providerId,
-        modelId: input.modelId ?? profile?.defaultModel ?? null,
-        profile,
-      });
-      const grant = rt.webSearchGrants.grant({
-        scope,
-        service,
-        approvalMode: input.approvalMode ?? "session",
-      });
-      return { ok: true, grant };
-    }
-  );
-
-  handleMainOrLoomi(
-    "veloom:webSearch:revokeSession",
-    async (
-      _event,
-      input: {
-        sessionId: string;
-        projectId?: string;
-        providerId?: ProviderId;
-        modelId?: string | null;
-        serviceId?: string;
-      }
-    ) => {
-      const canon = canonicalLoomiWebSearchScope(input.sessionId, input.projectId ?? "");
-      bumpSessionRevision(rt, input.sessionId);
-      if (canon.sessionId !== input.sessionId) {
-        bumpSessionRevision(rt, canon.sessionId);
-      }
-      const revokedCanonical = rt.webSearchGrants.revokeSession(canon.sessionId);
-      const revokedRaw =
-        canon.sessionId !== input.sessionId ? rt.webSearchGrants.revokeSession(input.sessionId) : false;
-      return { ok: true, revokedCount: (revokedCanonical ? 1 : 0) + (revokedRaw ? 1 : 0) };
     }
   );
 

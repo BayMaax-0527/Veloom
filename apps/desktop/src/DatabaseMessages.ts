@@ -24,6 +24,11 @@ export interface MessageSearchHit {
   createdAt: string;
 }
 
+export interface SearchMessagesOptions {
+  projectId?: string | null;
+  excludeArchived?: boolean;
+}
+
 export interface MessageInput {
   sessionId: string;
   role: MessageRecord["role"];
@@ -340,21 +345,38 @@ export function searchMessagesRows(
   fts: FtsState,
   query: string,
   preferredProjectId?: string | null,
-  limit = 12
+  limit = 12,
+  options?: SearchMessagesOptions
 ): MessageSearchHit[] {
   const trimmed = query.trim();
   if (!trimmed || limit <= 0) return [];
+  const hardProjectId = options?.projectId?.trim() || null;
+  const excludeArchived = options?.excludeArchived === true;
+  const effectivePreferredProjectId = preferredProjectId ?? hardProjectId ?? "";
 
   const findMatches = (useFts: boolean): MessageSearchHit[] => {
     const source = useFts ? "JOIN messages_fts ON messages_fts.message_id = m.id" : "";
     const predicate = useFts ? "messages_fts MATCH ?" : "m.content LIKE ? ESCAPE '\\'";
     const term = useFts ? `"${trimmed.replace(/"/g, '""')}"` : `%${escapeLikePattern(trimmed)}%`;
+    const filterClauses = ["p.hidden = 0"];
+    const filterParams: Array<string | number> = [];
+    if (hardProjectId) {
+      filterClauses.push("s.project_id = ?");
+      filterParams.push(hardProjectId);
+    }
+    if (excludeArchived) {
+      filterClauses.push("s.archived = 0");
+    }
     const rows = db
       .prepare(`
         WITH ranked AS (
           SELECT m.rowid AS message_rowid,
                  row_number() OVER (PARTITION BY m.session_id ORDER BY m.created_at DESC, m.rowid DESC) AS position
-          FROM messages m ${source} WHERE ${predicate}
+          FROM messages m
+          ${source}
+          JOIN sessions s ON s.id = m.session_id
+          JOIN projects p ON p.id = s.project_id
+          WHERE ${predicate} AND ${filterClauses.join(" AND ")}
         )
         SELECT m.id AS message_id, m.session_id, s.project_id, m.content, m.role, m.created_at,
                s.title AS session_title, p.name AS project_name
@@ -362,11 +384,11 @@ export function searchMessagesRows(
         JOIN messages m ON m.rowid = ranked.message_rowid
         JOIN sessions s ON s.id = m.session_id
         JOIN projects p ON p.id = s.project_id
-        WHERE ranked.position = 1 AND p.hidden = 0
+        WHERE ranked.position = 1
         ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END, m.created_at DESC, m.rowid DESC
         LIMIT ?
       `)
-      .all(term, preferredProjectId ?? "", limit) as Array<Record<string, string>>;
+      .all(term, ...filterParams, effectivePreferredProjectId, limit) as Array<Record<string, string>>;
     return rows.map((r) => ({
       messageId: r.message_id,
       sessionId: r.session_id,
@@ -396,8 +418,8 @@ export function searchMessagesRows(
     .concat(additional)
     .sort(
       (a, b) =>
-        Number(b.projectId === preferredProjectId) - Number(a.projectId === preferredProjectId) ||
-        b.createdAt.localeCompare(a.createdAt)
+        Number(b.projectId === effectivePreferredProjectId) -
+          Number(a.projectId === effectivePreferredProjectId) || b.createdAt.localeCompare(a.createdAt)
     )
     .slice(0, limit);
 }

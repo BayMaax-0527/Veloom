@@ -349,11 +349,12 @@ export function finishTaskRun(
 }
 
 export function listTaskRuns(db: DatabaseSync, taskId: string, limit = 20): ScheduledTaskRunRecord[] {
+  const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
   const rows = db
     .prepare(
       "SELECT * FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?"
     )
-    .all(taskId, limit) as Array<Record<string, unknown>>;
+    .all(taskId, safeLimit) as Array<Record<string, unknown>>;
   return rows.map((r) => mapTaskRun(r));
 }
 
@@ -362,6 +363,7 @@ export function listProjectTaskRuns(
   projectId: string,
   limit = 40
 ): Array<ScheduledTaskRunRecord & { taskName: string }> {
+  const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit)));
   const rows = db
     .prepare(
       `SELECT r.*, t.name AS task_name
@@ -371,7 +373,7 @@ export function listProjectTaskRuns(
        ORDER BY r.started_at DESC, r.rowid DESC
        LIMIT ?`
     )
-    .all(projectId, limit) as Array<Record<string, unknown>>;
+    .all(projectId, safeLimit) as Array<Record<string, unknown>>;
   return rows.map((r) => ({
     ...mapTaskRun(r),
     taskName: r.task_name ? String(r.task_name) : "已删除任务",

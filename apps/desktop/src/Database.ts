@@ -2,8 +2,8 @@ import { deriveInheritedHistoryScope, parseHistoryScope } from "./ConversationHi
 import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   ConversationGroup,
@@ -26,7 +26,14 @@ import type {
   UsageRange,
   UsageStatsSummary,
 } from "@veloom/shared/Types.js";
-import { deleteSessionFts, indexMessageFts, runTransaction, type FtsState } from "./DatabaseSchema.js";
+import {
+  deleteSessionFts,
+  indexMessageFts,
+  normalizeProjectPathForCompare,
+  runTransaction,
+  verifyDatabaseIntegrity,
+  type FtsState,
+} from "./DatabaseSchema.js";
 import { migrateDatabase } from "./DatabaseMigrations.js";
 import { veloomLogger } from "./VeloomLogger.js";
 import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
@@ -76,45 +83,15 @@ import {
   markMessageBlocksRow,
   type MessageInput,
   type MessageSearchHit,
+  type SearchMessagesOptions,
   replaceSessionMessagesWithCompactionRows,
   replaceTurnFromRows,
   searchMessagesRows,
 } from "./DatabaseMessages.js";
 
-export type { MessageInput, MessageSearchHit } from "./DatabaseMessages.js";
+export type { MessageInput, MessageSearchHit, SearchMessagesOptions } from "./DatabaseMessages.js";
 export type { InterruptedSessionRow } from "./DatabaseSessionRuntime.js";
-
-export function verifyDatabaseIntegrity(db: DatabaseSync): { ok: boolean; detail: string } {
-  try {
-    const row = db.prepare("PRAGMA quick_check(1);").get() as Record<string, unknown> | undefined;
-    const result = row ? String(Object.values(row)[0] ?? "") : "";
-    return { ok: result.toLowerCase() === "ok", detail: result || "unknown" };
-  } catch (error) {
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/** Moves a corrupted SQLite file (and its WAL/SHM sidecars) into backups/corrupted/ without permanent deletion. */
-export function quarantineCorruptedDatabase(dbPath: string): string | null {
-  if (!dbPath || dbPath === ":memory:" || !existsSync(dbPath)) return null;
-  const quarantineDir = join(dirname(dbPath), "backups", "corrupted");
-  mkdirSync(quarantineDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const target = join(quarantineDir, `${basename(dbPath)}.${stamp}.corrupt`);
-  renameSync(dbPath, target);
-  for (const suffix of ["-wal", "-shm"]) {
-    const sidecar = `${dbPath}${suffix}`;
-    if (existsSync(sidecar)) {
-      try {
-        renameSync(sidecar, `${target}${suffix}`);
-      } catch {
-        // ignore missing or locked sidecar
-      }
-    }
-  }
-  veloomLogger.error("db-integrity", "已隔离损坏的 SQLite 数据库文件", { dbPath, target });
-  return target;
-}
+export { quarantineCorruptedDatabase, verifyDatabaseIntegrity } from "./DatabaseSchema.js";
 
 export class VeloomDatabase {
   private readonly db: DatabaseSync;
@@ -208,14 +185,27 @@ export class VeloomDatabase {
 
   upsertProject(name: string, folderPath: string): ProjectRecord {
     const now = new Date().toISOString();
-    const r = this.db
-      .prepare(`
-      INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at, hidden = 0
-      RETURNING id, name, path, created_at, last_opened_at
-    `)
-      .get(randomUUID(), name, folderPath, now, now) as Record<string, string>;
-    return this.mapProject(r);
+    const targetKey = normalizeProjectPathForCompare(folderPath);
+    return runTransaction(this.db, () => {
+      const existing = this.db
+        .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects")
+        .all() as Array<Record<string, string>>;
+      const matched = existing.find((row) => normalizeProjectPathForCompare(row.path) === targetKey);
+      if (matched) {
+        this.db
+          .prepare("UPDATE projects SET last_opened_at = ?, hidden = 0 WHERE id = ?")
+          .run(now, matched.id);
+        return this.mapProject({ ...matched, last_opened_at: now });
+      }
+      const r = this.db
+        .prepare(`
+        INSERT INTO projects (id, name, path, created_at, last_opened_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at, hidden = 0
+        RETURNING id, name, path, created_at, last_opened_at
+      `)
+        .get(randomUUID(), name, folderPath, now, now) as Record<string, string>;
+      return this.mapProject(r);
+    });
   }
 
   getProject(projectId: string, options: { includeHidden?: boolean } = {}): ProjectRecord | null {
@@ -246,11 +236,11 @@ export class VeloomDatabase {
     const pattern = `%${escapeLikePattern(trimmed)}%`;
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT ${VeloomDatabase.SESSION_COLUMNS_S},
-                         (SELECT COUNT(*) FROM messages m2 WHERE m2.session_id = s.id) AS message_count
+        `SELECT ${VeloomDatabase.SESSION_COLUMNS_S},
+                (SELECT COUNT(*) FROM messages m2 WHERE m2.session_id = s.id) AS message_count
          FROM sessions s
-         LEFT JOIN messages m ON m.session_id = s.id
-         WHERE s.project_id = ? AND (s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')
+         WHERE s.project_id = ?
+           AND (s.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.content LIKE ? ESCAPE '\\'))
          ORDER BY s.sort_order ASC, s.updated_at DESC`
       )
       .all(projectId, pattern, pattern) as Array<Record<string, unknown>>;
@@ -810,8 +800,13 @@ export class VeloomDatabase {
     return addMessageRow(this.db, this.fts, params);
   }
 
-  searchMessages(query: string, preferredProjectId?: string | null, limit = 12): MessageSearchHit[] {
-    return searchMessagesRows(this.db, this.fts, query, preferredProjectId, limit);
+  searchMessages(
+    query: string,
+    preferredProjectId?: string | null,
+    limit = 12,
+    options?: SearchMessagesOptions
+  ): MessageSearchHit[] {
+    return searchMessagesRows(this.db, this.fts, query, preferredProjectId, limit, options);
   }
 
   replaceSessionMessagesWithCompaction(

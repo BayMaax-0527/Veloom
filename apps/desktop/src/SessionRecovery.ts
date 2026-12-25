@@ -5,6 +5,7 @@ import { veloomLogger } from "./VeloomLogger.js";
 
 export const CRASH_LOOP_WINDOW_MS = 90_000;
 export const CRASH_LOOP_THRESHOLD = 2;
+export const DEFAULT_MAX_TRACKED_RECOVERY_SESSIONS = 1024;
 
 export const INTERRUPTED_RESUME_PROMPT =
   "Continue from where the previous interrupted run stopped. Inspect the latest workspace state and any interrupted tool results before taking further actions.";
@@ -12,6 +13,7 @@ export const INTERRUPTED_RESUME_PROMPT =
 export interface SessionRecoveryManagerOptions {
   getDb: () => VeloomDatabase | undefined;
   onUpdated?: (items: InterruptedSessionRecord[]) => void;
+  maxTrackedSessions?: number;
 }
 
 /**
@@ -25,8 +27,42 @@ export class SessionRecoveryManager {
   private readonly records = new Map<string, InterruptedSessionRecord>();
   private readonly crashHistory = new Map<string, number[]>();
   private readonly runGenerations = new Map<string, number>();
+  private readonly maxTrackedSessions: number;
 
-  constructor(private readonly options: SessionRecoveryManagerOptions) {}
+  constructor(private readonly options: SessionRecoveryManagerOptions) {
+    this.maxTrackedSessions = Math.max(
+      1,
+      Math.trunc(options.maxTrackedSessions ?? DEFAULT_MAX_TRACKED_RECOVERY_SESSIONS)
+    );
+  }
+
+  private setRunGeneration(sessionId: string, generation: number): void {
+    if (this.runGenerations.has(sessionId)) this.runGenerations.delete(sessionId);
+    this.runGenerations.set(sessionId, generation);
+    while (this.runGenerations.size > this.maxTrackedSessions) {
+      const oldest = this.runGenerations.keys().next();
+      if (oldest.done) break;
+      this.runGenerations.delete(oldest.value);
+    }
+  }
+
+  private setCrashHistory(sessionId: string, timestamps: number[], now = Date.now()): void {
+    if (this.crashHistory.has(sessionId)) this.crashHistory.delete(sessionId);
+    this.crashHistory.set(sessionId, timestamps);
+    if (this.crashHistory.size <= this.maxTrackedSessions) return;
+    for (const [id, list] of this.crashHistory) {
+      if (id === sessionId) continue;
+      if (!list.some((ts) => Number.isFinite(ts) && now - ts <= CRASH_LOOP_WINDOW_MS)) {
+        this.crashHistory.delete(id);
+      }
+      if (this.crashHistory.size <= this.maxTrackedSessions) return;
+    }
+    while (this.crashHistory.size > this.maxTrackedSessions) {
+      const oldest = this.crashHistory.keys().next();
+      if (oldest.done) break;
+      this.crashHistory.delete(oldest.value);
+    }
+  }
 
   markTurnRunning(
     sessionId: string,
@@ -38,7 +74,7 @@ export class SessionRecoveryManager {
       phase?: SessionRunningState["phase"];
     }
   ): void {
-    this.runGenerations.set(sessionId, (this.runGenerations.get(sessionId) ?? 0) + 1);
+    this.setRunGeneration(sessionId, (this.runGenerations.get(sessionId) ?? 0) + 1);
     const db = this.options.getDb();
     if (!db) return;
     const now = input.startedAt ?? Date.now();
@@ -141,7 +177,7 @@ export class SessionRecoveryManager {
             ? uniqueRecent
             : [runningState.reconciledAt]
           : [...uniqueRecent, now];
-      this.crashHistory.set(sessionId, crashTimestamps);
+      this.setCrashHistory(sessionId, crashTimestamps, now);
 
       const canAutoResume = crashTimestamps.length < CRASH_LOOP_THRESHOLD;
       const interruptedAt = runningState.reconciledAt ?? now;
@@ -188,6 +224,8 @@ export class SessionRecoveryManager {
   dismiss(sessionId: string): boolean {
     const db = this.options.getDb();
     const existedInMemory = this.records.delete(sessionId);
+    this.crashHistory.delete(sessionId);
+    this.runGenerations.delete(sessionId);
     let existedInDb = false;
     if (db) {
       try {
@@ -202,6 +240,10 @@ export class SessionRecoveryManager {
       return true;
     }
     return false;
+  }
+
+  disposeSession(sessionId: string): void {
+    this.dismiss(sessionId);
   }
 
   /**
@@ -231,7 +273,7 @@ export class SessionRecoveryManager {
       const merged = Array.from(
         new Set([...(this.crashHistory.get(sessionId) ?? []), ...dbRunningState.priorCrashTimestamps])
       );
-      this.crashHistory.set(sessionId, merged);
+      this.setCrashHistory(sessionId, merged);
     }
     const genBefore = this.runGenerations.get(sessionId) ?? 0;
     this.records.delete(sessionId);
@@ -297,7 +339,7 @@ export class SessionRecoveryManager {
     const recent = (this.crashHistory.get(sessionId) ?? []).filter(
       (ts) => Number.isFinite(ts) && now - ts <= CRASH_LOOP_WINDOW_MS
     );
-    if (recent.length > 0) this.crashHistory.set(sessionId, recent);
+    if (recent.length > 0) this.setCrashHistory(sessionId, recent, now);
     else this.crashHistory.delete(sessionId);
     return recent;
   }

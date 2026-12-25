@@ -18,6 +18,28 @@ import { PHASE4_IPC_SCHEMAS } from "./IpcSchemasPhase4.js";
 import { AGENT_IPC_SCHEMAS, agentRuntimePreferencesSchema } from "./IpcAgentSchemas.js";
 import { CUA_IPC_SCHEMAS } from "./IpcCuaSchemas.js";
 
+function omitSchemas(
+  source: Readonly<Record<string, z.ZodType>>,
+  omittedKeys: readonly string[]
+): Record<string, z.ZodType> {
+  const drop = new Set(omittedKeys);
+  const filtered: Record<string, z.ZodType> = {};
+  for (const [key, schema] of Object.entries(source)) {
+    if (!drop.has(key)) filtered[key] = schema;
+  }
+  return filtered;
+}
+
+const ACTIVE_CUA_IPC_SCHEMAS = omitSchemas(CUA_IPC_SCHEMAS, [
+  "veloom:cua:setAppRule",
+  "veloom:cua:revokeSessionGrant",
+]);
+
+const ACTIVE_PHASE2_IPC_SCHEMAS = omitSchemas(PHASE2_IPC_SCHEMAS, [
+  "veloom:webSearch:grantSession",
+  "veloom:webSearch:revokeSession",
+]);
+
 const nonEmptyStr = z.string().min(1);
 const boundedId = z.string().min(1).max(512);
 const nullableStr = z.string().nullish();
@@ -563,10 +585,11 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:providers:listMentionContext": z.tuple([nonEmptyStr, nullableStr]),
   "veloom:providers:upsertApiProfile": z.tuple([
     z.looseObject({
-      id: z.string().optional(),
-      name: z.string().optional(),
+      id: z.string(),
+      name: z.string(),
       protocol: z.enum(["openai-compatible", "gemini"]),
       baseUrl: z.string(),
+      apiKey: z.string(),
     }),
   ]),
   "veloom:providers:testApiProfile": z.tuple([
@@ -620,7 +643,6 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   // --- MainIpcPlugins & MainIpcPluginConnectors ---
   "veloom:ext:listMcp": emptyTuple,
   "veloom:ext:listPlugins": emptyTuple,
-  "veloom:ext:importPlugin": emptyTuple,
   "veloom:ext:importSmartPlugin": emptyTuple,
   "veloom:ext:importSkill": emptyTuple,
   "veloom:ext:listMarketplaceSources": emptyTuple,
@@ -847,7 +869,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     boundedId.optional(),
   ]),
   "veloom:loomi:listProjectFiles": emptyTuple,
-  ...CUA_IPC_SCHEMAS,
+  ...ACTIVE_CUA_IPC_SCHEMAS,
   "veloom:quickInbox:pickFiles": emptyTuple,
   "veloom:sessions:exportDocx": z.tuple([
     z.looseObject({
@@ -906,7 +928,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       componentStack: z.string().max(4000).optional(),
     }),
   ]),
-  ...PHASE2_IPC_SCHEMAS,
+  ...ACTIVE_PHASE2_IPC_SCHEMAS,
   ...PHASE3_IPC_SCHEMAS,
   ...PHASE4_IPC_SCHEMAS,
   ...AGENT_IPC_SCHEMAS,

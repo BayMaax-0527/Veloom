@@ -9,6 +9,8 @@ import {
   type TurnInbox,
   expandSearchBinDirs,
 } from "@veloom/acp-gateway";
+import { BoundedLruMap, BoundedLruSet } from "@veloom/shared/LlmResilience.js";
+export { BoundedLruMap, BoundedLruSet };
 import { type ConfigStore, DEFAULT_APP_PREFERENCES } from "../../../packages/config-store/src/Store.js";
 import type { DocumentScope } from "../../../packages/shared/src/DocumentReader.js";
 import type {
@@ -98,6 +100,14 @@ export {
   unwatchProjectFile,
   watchProjectFile,
 } from "./MainRuntimeWorkspace.js";
+
+export const RUNTIME_LRU_LIMITS = {
+  selectedExternalPaths: 512,
+  authorizedChatLocalPaths: 1024,
+  knownDraftIds: 2048,
+  autoTitleEligibleSessions: 512,
+  sessionRevisions: 4096,
+} as const;
 
 export interface LiveSessionEntry {
   authorizationFile?: string;
@@ -253,9 +263,9 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     legacyDraftsFile: join(dataDir, "pending-drafts.json"),
     workspaceMcpScript: join(appRoot, "dist", "workspace-mcp", "server.js"),
     bundledPluginsDir: join(appRoot, "plugins"),
-    selectedExternalPaths: new Set<string>(),
-    authorizedChatLocalPaths: new Set<string>(),
-    knownDraftIds: new Set<string>(),
+    selectedExternalPaths: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.selectedExternalPaths),
+    authorizedChatLocalPaths: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.authorizedChatLocalPaths),
+    knownDraftIds: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.knownDraftIds),
     resolvingDrafts: new Set<string>(),
     liveSessions: new Map<string, LiveSessionEntry>(),
     loomiStreams: new Map(),
@@ -283,7 +293,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     >(),
     providerConfigCache: new ProviderConfigCache(),
     sessionConfigUpdates: new Map(),
-    autoTitleEligibleSessions: new Set<string>(),
+    autoTitleEligibleSessions: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.autoTitleEligibleSessions),
     terminalManager: null as unknown as TerminalSessionManager,
     cliAgentInstaller: null as unknown as CliAgentInstaller,
     cliAgentAuth: null as unknown as CliAgentAuthManager,
@@ -314,7 +324,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     activeFileWatcher: null,
     fileWatchers: new Map<string, ActiveFileWatcher>(),
     liveSessionRevision: 0,
-    sessionRevisions: new Map<string, number>(),
+    sessionRevisions: new BoundedLruMap<string, number>(RUNTIME_LRU_LIMITS.sessionRevisions),
     deferredSessionReloads: new Set<string>(),
     extensionConnections: new AbortController(),
     cachedPreferences: DEFAULT_APP_PREFERENCES,
@@ -463,6 +473,43 @@ export async function revokeExtensionConnections(
   await closeAllLiveSessions(rt, options);
 }
 
+const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
+
+export function buildNormalizedPathEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  prependDirs: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
+  const out: NodeJS.ProcessEnv = {};
+  const existing: string[] = [];
+  let pathKey = isWin ? "Path" : "PATH";
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (isWin ? key.toLowerCase() === "path" : key === "PATH") {
+      if (isWin && key !== "PATH") pathKey = key;
+      if (typeof value === "string" && value.trim()) existing.push(value);
+      continue;
+    }
+    out[key] = value;
+  }
+  out[pathKey] = Array.from(
+    new Set([...prependDirs.filter(Boolean), ...existing.flatMap((v) => v.split(sep)).filter(Boolean)])
+  ).join(sep);
+  return out;
+}
+
+export function buildProbeExecSpec(
+  cliPath: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): { file: string; args: string[] } | null {
+  if (platform !== "win32" || !/\.(?:cmd|bat)$/i.test(cliPath)) return { file: cliPath, args: [...args] };
+  if (WIN_CMD_META_RE.test(cliPath) || args.some((arg) => WIN_CMD_META_RE.test(arg))) return null;
+  return { file: env.ComSpec || env.COMSPEC || "cmd.exe", args: ["/d", "/c", cliPath, ...args] };
+}
+
 export async function probeLocalCliCommand(
   command: string,
   versionArgs: string[] = ["--version"],
@@ -478,38 +525,43 @@ export async function probeLocalCliCommand(
       error: checked.error,
     };
   }
-  const clean = checked.command;
-  const args = checked.versionArgs;
-  const pathSep = platformAdapter.pathDelimiter;
+  const { command: clean, versionArgs: args } = checked;
   const extraPaths = Array.from(
     new Set([...expandSearchBinDirs(extraSearchDirs), ...platformAdapter.extraSystemBinDirs()])
   );
-  const mergedPath = Array.from(
-    new Set([...extraPaths, ...(process.env.PATH ? process.env.PATH.split(pathSep) : [])])
-  )
-    .filter(Boolean)
-    .join(pathSep);
-  const env = { ...process.env, PATH: mergedPath };
+  const env = buildNormalizedPathEnv(process.env, extraPaths);
+  const isFile = (p: string) =>
+    stat(p)
+      .then((s) => s.isFile())
+      .catch(() => false);
 
   let cliPath: string | null = null;
   if (isAbsolute(clean)) {
-    const ok = await stat(clean)
-      .then((s) => s.isFile())
-      .catch(() => false);
-    if (ok) cliPath = clean;
+    if (await isFile(clean)) cliPath = clean;
   } else {
     try {
-      const { stdout } = await execFileAsync(platformAdapter.whichCommand, [clean], { env, timeout: 4000 });
-      cliPath = stdout.trim().split(/\r?\n/)[0] || null;
+      const { stdout } = await execFileAsync(platformAdapter.whichCommand, [clean], {
+        env,
+        timeout: 4000,
+        windowsHide: true,
+      });
+      const lines = stdout
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      cliPath =
+        (platformAdapter.isWindows
+          ? lines.find((line) => /\.(?:exe|cmd|bat|com)$/i.test(line))
+          : undefined) ??
+        lines[0] ??
+        null;
     } catch {
       const names = platformAdapter.executableCandidates(clean);
       outer: for (const dir of extraPaths) {
         for (const name of names) {
           const candidate = join(dir, name);
-          const ok = await stat(candidate)
-            .then((s) => s.isFile())
-            .catch(() => false);
-          if (ok) {
+          if (await isFile(candidate)) {
             cliPath = candidate;
             break outer;
           }
@@ -527,14 +579,19 @@ export async function probeLocalCliCommand(
       error: `本机未检测到命令 ${clean}`,
     };
   }
-
   let version: string | null = null;
-  try {
-    const { stdout, stderr } = await execFileAsync(cliPath, args, { env, timeout: 4000 });
-    const raw = (stdout || stderr || "").trim().split(/\r?\n/)[0] ?? "";
-    version = raw.slice(0, 80) || null;
-  } catch {
-    version = null;
+  const spec = buildProbeExecSpec(cliPath, args, env);
+  if (spec) {
+    try {
+      const { stdout, stderr } = await execFileAsync(spec.file, spec.args, {
+        env,
+        timeout: 4000,
+        windowsHide: true,
+      });
+      version = ((stdout || stderr || "").trim().split(/\r?\n/)[0] ?? "").slice(0, 80) || null;
+    } catch {
+      version = null;
+    }
   }
   return { command: clean, installed: true, cliPath, version };
 }

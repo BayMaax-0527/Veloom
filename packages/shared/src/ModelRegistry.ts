@@ -68,8 +68,31 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     pricingPerMillionUsd: { input: 1.25, output: 10.0, cachedInput: 0.125 },
   },
   {
+    id: "gpt-5-mini",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 400_000,
+    maxOutputTokens: 128_000,
+    supportsReasoning: true,
+    supportsVision: true,
+    supportsTools: true,
+    thoughtLevels: ["low", "medium", "high"],
+    pricingPerMillionUsd: { input: 0.25, output: 2.0, cachedInput: 0.025 },
+  },
+  {
+    id: "gpt-5-nano",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 400_000,
+    maxOutputTokens: 128_000,
+    supportsReasoning: true,
+    supportsVision: true,
+    supportsTools: true,
+    thoughtLevels: ["low", "medium", "high"],
+    pricingPerMillionUsd: { input: 0.05, output: 0.4, cachedInput: 0.005 },
+  },
+  {
     id: "gpt-4.1",
-    aliases: ["gpt-4.1-mini", "gpt-4.1-nano"],
     family: "openai",
     protocol: "openai-compatible",
     contextWindow: 1_047_576,
@@ -80,8 +103,29 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     pricingPerMillionUsd: { input: 2.0, output: 8.0, cachedInput: 0.5 },
   },
   {
+    id: "gpt-4.1-mini",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 1_047_576,
+    maxOutputTokens: 32_768,
+    supportsReasoning: false,
+    supportsVision: true,
+    supportsTools: true,
+    pricingPerMillionUsd: { input: 0.4, output: 1.6, cachedInput: 0.1 },
+  },
+  {
+    id: "gpt-4.1-nano",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 1_047_576,
+    maxOutputTokens: 32_768,
+    supportsReasoning: false,
+    supportsVision: true,
+    supportsTools: true,
+    pricingPerMillionUsd: { input: 0.1, output: 0.4, cachedInput: 0.025 },
+  },
+  {
     id: "gpt-4o",
-    aliases: ["gpt-4o-mini"],
     family: "openai",
     protocol: "openai-compatible",
     contextWindow: 128_000,
@@ -92,8 +136,31 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     pricingPerMillionUsd: { input: 2.5, output: 10.0, cachedInput: 1.25 },
   },
   {
+    id: "gpt-4o-mini",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 128_000,
+    maxOutputTokens: 16_384,
+    supportsReasoning: false,
+    supportsVision: true,
+    supportsTools: true,
+    pricingPerMillionUsd: { input: 0.15, output: 0.6, cachedInput: 0.075 },
+  },
+  {
+    id: "o3",
+    family: "openai",
+    protocol: "openai-compatible",
+    contextWindow: 200_000,
+    maxOutputTokens: 100_000,
+    supportsReasoning: true,
+    supportsVision: true,
+    supportsTools: true,
+    thoughtLevels: ["low", "medium", "high"],
+    pricingPerMillionUsd: { input: 2.0, output: 8.0, cachedInput: 0.5 },
+  },
+  {
     id: "o3-mini",
-    aliases: ["o3", "o4-mini"],
+    aliases: ["o4-mini"],
     family: "openai",
     protocol: "openai-compatible",
     contextWindow: 200_000,
@@ -159,7 +226,6 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
   },
   {
     id: "gemini-2.5-flash",
-    aliases: ["gemini-2.5-flash-lite"],
     family: "gemini",
     protocol: "gemini",
     contextWindow: 1_048_576,
@@ -169,6 +235,18 @@ export const MODEL_REGISTRY: readonly ModelSpec[] = [
     supportsTools: true,
     thoughtLevels: ["off", "low", "medium", "high"],
     pricingPerMillionUsd: { input: 0.15, output: 0.6, cachedInput: 0.0375 },
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    family: "gemini",
+    protocol: "gemini",
+    contextWindow: 1_048_576,
+    maxOutputTokens: 65_536,
+    supportsReasoning: true,
+    supportsVision: true,
+    supportsTools: true,
+    thoughtLevels: ["off", "low", "medium", "high"],
+    pricingPerMillionUsd: { input: 0.1, output: 0.4, cachedInput: 0.025 },
   },
 
   // DeepSeek
@@ -331,6 +409,31 @@ export function normalizeModelKey(rawModelId: string): string {
   return bare.replace(/-(?:(?:20\d{6}|\d{4,6})|(?:preview|exp)(?:-\d+)*|latest)$/i, "");
 }
 
+const TIER_MODIFIER_TOKEN_RE = /(?:^|[-_:@])(?:mini|nano|lite|micro|tiny|flash|pro|ultra|max)(?:$|[-_:@])/i;
+const REASONING_MODIFIER_TOKEN_RE = /(?:^|[-_:@])(?:reasoner|reasoning|thinking|r1)(?:$|[-_:@])/i;
+
+function matchesPrefixWithBoundary(target: string, candidate: string, spec: ModelSpec): boolean {
+  if (!target.startsWith(candidate)) return false;
+  if (target.length === candidate.length) return true;
+  const nextChar = target[candidate.length];
+  // Require a strict token delimiter (never '.' or alphanumeric) so e.g.
+  // "deepseek-v3.2-reasoner" cannot match "deepseek-v3" and "qwen2.50" cannot match "qwen2.5".
+  if (nextChar !== "-" && nextChar !== "_" && nextChar !== ":" && nextChar !== "@") {
+    return false;
+  }
+  const suffix = target.slice(candidate.length);
+  // Prevent cheaper or distinct tier variants (e.g. "*-mini", "*-nano", "*-lite", "*-pro")
+  // from inheriting an unrelated flagship tier's pricing or capabilities.
+  if (TIER_MODIFIER_TOKEN_RE.test(suffix)) {
+    return false;
+  }
+  // Prevent reasoning variants (e.g. "deepseek-v3-reasoner") from matching a non-reasoning spec.
+  if (!spec.supportsReasoning && REASONING_MODIFIER_TOKEN_RE.test(suffix)) {
+    return false;
+  }
+  return true;
+}
+
 export function findModelSpec(modelId: string | null | undefined): ModelSpec | null {
   if (!modelId || !modelId.trim()) return null;
   const raw = modelId.trim().toLowerCase();
@@ -342,12 +445,15 @@ export function findModelSpec(modelId: string | null | undefined): ModelSpec | n
     if (spec.aliases?.some((a) => a === raw || a === normalized)) return spec;
   }
 
-  // 2. Longest prefix match across canonical IDs and aliases
+  // 2. Longest token-boundary prefix match across canonical IDs and aliases
   let best: { spec: ModelSpec; len: number } | null = null;
   for (const spec of MODEL_REGISTRY) {
     const candidates = [spec.id, ...(spec.aliases ?? [])];
     for (const cand of candidates) {
-      if ((normalized.startsWith(cand) || raw.startsWith(cand)) && (!best || cand.length > best.len)) {
+      if (
+        (matchesPrefixWithBoundary(normalized, cand, spec) || matchesPrefixWithBoundary(raw, cand, spec)) &&
+        (!best || cand.length > best.len)
+      ) {
         best = { spec, len: cand.length };
       }
     }

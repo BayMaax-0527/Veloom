@@ -435,8 +435,6 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           activeService: null,
           sessionGrant: null,
         }),
-        grantSession: async () => ({ ok: true }),
-        revokeSession: async () => ({ ok: true, revokedCount: 0 }),
       },
       overrides.webSearch
     ),
@@ -726,7 +724,6 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           updatedAt: 0,
         }),
         bringWindowToFront: async () => ({ ok: true }),
-        revokeSessionGrant: async () => ({ ok: true }),
         setOverlayVisible: async () => ({ ok: true }),
         dismissMonitor: async () => ({ ok: true }),
         onMonitorSnapshot: () => () => {},

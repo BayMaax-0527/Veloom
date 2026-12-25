@@ -172,6 +172,7 @@ export interface CircuitBreakerOptions {
   failureThreshold?: number;
   cooldownMs?: number;
   now?: () => number;
+  maxBuckets?: number;
 }
 
 export interface CircuitStateSnapshot {
@@ -208,24 +209,109 @@ export function normalizeEndpointKey(rawUrl: string): string {
   }
 }
 
+export const DEFAULT_MAX_CIRCUIT_BREAKER_BUCKETS = 256;
+
+/**
+ * Bounded Set subclass with O(1) LRU eviction on `add`.
+ * Drop-in compatible with `Set<T>` and safe during iteration (`has` does not mutate order).
+ */
+export class BoundedLruSet<T> extends Set<T> {
+  readonly maxEntries: number;
+
+  constructor(maxEntries: number, entries?: Iterable<T> | null) {
+    super();
+    this.maxEntries = Math.max(1, Math.trunc(maxEntries));
+    if (entries) {
+      for (const item of entries) this.add(item);
+    }
+  }
+
+  override add(value: T): this {
+    if (super.has(value)) super.delete(value);
+    super.add(value);
+    while (this.size > this.maxEntries) {
+      const oldest = this.values().next();
+      if (oldest.done) break;
+      super.delete(oldest.value);
+    }
+    return this;
+  }
+}
+
+/**
+ * Bounded Map subclass with O(1) LRU eviction on `set`.
+ * Drop-in compatible with `Map<K, V>` and safe during iteration (`get` does not mutate order).
+ */
+export class BoundedLruMap<K, V> extends Map<K, V> {
+  readonly maxEntries: number;
+
+  constructor(maxEntries: number, entries?: readonly (readonly [K, V])[] | null) {
+    super();
+    this.maxEntries = Math.max(1, Math.trunc(maxEntries));
+    if (entries) {
+      for (const [k, v] of entries) this.set(k, v);
+    }
+  }
+
+  override set(key: K, value: V): this {
+    if (super.has(key)) super.delete(key);
+    super.set(key, value);
+    while (this.size > this.maxEntries) {
+      const oldest = this.keys().next();
+      if (oldest.done) break;
+      super.delete(oldest.value);
+    }
+    return this;
+  }
+}
+
 export class EndpointCircuitBreaker {
   private readonly failureThreshold: number;
   private readonly cooldownMs: number;
   private readonly now: () => number;
+  private readonly maxBuckets: number;
   private readonly buckets = new Map<string, EndpointBucket>();
 
   constructor(options: CircuitBreakerOptions = {}) {
     this.failureThreshold = Math.max(1, options.failureThreshold ?? 5);
     this.cooldownMs = Math.max(100, options.cooldownMs ?? 30_000);
     this.now = options.now ?? (() => Date.now());
+    this.maxBuckets = Math.max(1, Math.trunc(options.maxBuckets ?? DEFAULT_MAX_CIRCUIT_BREAKER_BUCKETS));
+  }
+
+  get bucketCount(): number {
+    return this.buckets.size;
+  }
+
+  private evictIfNeeded(): void {
+    if (this.buckets.size < this.maxBuckets) return;
+    const nowMs = this.now();
+    // Prefer evicting closed or cooldown-expired idle buckets before touching active open circuits.
+    for (const [key, bucket] of this.buckets) {
+      const closedOrExpired =
+        bucket.openedAt === null || (!bucket.halfOpenInFlight && nowMs - bucket.openedAt >= this.cooldownMs);
+      if (closedOrExpired) {
+        this.buckets.delete(key);
+        if (this.buckets.size < this.maxBuckets) return;
+      }
+    }
+    while (this.buckets.size >= this.maxBuckets) {
+      const oldest = this.buckets.keys().next();
+      if (oldest.done) break;
+      this.buckets.delete(oldest.value);
+    }
   }
 
   private getBucket(endpoint: string): EndpointBucket {
     let bucket = this.buckets.get(endpoint);
-    if (!bucket) {
-      bucket = { consecutiveFailures: 0, openedAt: null, halfOpenInFlight: false };
+    if (bucket) {
+      this.buckets.delete(endpoint);
       this.buckets.set(endpoint, bucket);
+      return bucket;
     }
+    this.evictIfNeeded();
+    bucket = { consecutiveFailures: 0, openedAt: null, halfOpenInFlight: false };
+    this.buckets.set(endpoint, bucket);
     return bucket;
   }
 
@@ -259,8 +345,11 @@ export class EndpointCircuitBreaker {
 
   beforeRequest(rawUrlOrKey: string): void {
     const endpoint = normalizeEndpointKey(rawUrlOrKey);
-    const bucket = this.getBucket(endpoint);
-    if (bucket.openedAt === null) return;
+    const bucket = this.buckets.get(endpoint);
+    if (!bucket || bucket.openedAt === null) return;
+
+    this.buckets.delete(endpoint);
+    this.buckets.set(endpoint, bucket);
 
     const elapsed = this.now() - bucket.openedAt;
     if (elapsed < this.cooldownMs) {
@@ -274,11 +363,7 @@ export class EndpointCircuitBreaker {
 
   recordSuccess(rawUrlOrKey: string): void {
     const endpoint = normalizeEndpointKey(rawUrlOrKey);
-    const bucket = this.buckets.get(endpoint);
-    if (!bucket) return;
-    bucket.consecutiveFailures = 0;
-    bucket.openedAt = null;
-    bucket.halfOpenInFlight = false;
+    this.buckets.delete(endpoint);
   }
 
   recordFailure(rawUrlOrKey: string): void {

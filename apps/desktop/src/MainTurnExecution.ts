@@ -27,16 +27,11 @@ import {
   matterSelectionKey,
 } from "../../../packages/shared/src/MatterAttachment.js";
 import {
-  applyStreamEventToBlocks,
   extractLegacySummaryFromBlocks,
+  MutableTimelineAccumulator,
   sanitizeBlocksForPersistence,
 } from "../../../packages/shared/src/Timeline.js";
-import type {
-  MessageRecord,
-  PromptAttachment,
-  StreamEvent,
-  TimelineBlock,
-} from "../../../packages/shared/src/Types.js";
+import type { MessageRecord, PromptAttachment, StreamEvent } from "../../../packages/shared/src/Types.js";
 import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { bindMatterDestination, type MatterDestination, prepareChatMatters } from "./ChatMatterReferences.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
@@ -406,13 +401,13 @@ async function executeReservedChatTurn(
       errorMessage,
       !brief && Boolean(sess.loomReferenceEnabled)
     );
-  let blocks: TimelineBlock[] = [];
+  const blockAccumulator = new MutableTimelineAccumulator();
   let accToolSearchCount = 0;
   let accNativeSearchCount = 0;
   let roundNativeGroundingCount = 0;
   const totalTurnSearchCount = () => accToolSearchCount + accNativeSearchCount + roundNativeGroundingCount;
   const emitTurnEvent = (event: StreamEvent) => {
-    blocks = applyStreamEventToBlocks(blocks, event);
+    blockAccumulator.apply(event);
     sendEvent(rt, event);
   };
   const preparedWebSearch =
@@ -690,9 +685,7 @@ async function executeReservedChatTurn(
       try {
         result = await executeDirectTurn(history);
       } catch (turnErr) {
-        const hasModelOutput = blocks.some(
-          (b) => b.type === "text" || b.type === "thought" || b.type === "tool"
-        );
+        const hasModelOutput = blockAccumulator.hasModelOutput();
         if (
           rt.cachedPreferences.agent?.autoCompactEnabled === false ||
           handoff.notice ||
@@ -722,7 +715,8 @@ async function executeReservedChatTurn(
       }
 
       if (!brief) await syncNewDraftsFromDisk(rt);
-      const persistedBlocks = sanitizeBlocksForPersistence(blocks);
+      const currentBlocks = blockAccumulator.getBlocks();
+      const persistedBlocks = sanitizeBlocksForPersistence(currentBlocks);
       const summary = extractLegacySummaryFromBlocks(persistedBlocks);
       const wasCancelled = signal.aborted || result.stopReason === "cancelled";
       if (wasCancelled) {
@@ -732,7 +726,7 @@ async function executeReservedChatTurn(
           rt,
           sessionId,
           providerId: sess.providerId,
-          rawBlocks: blocks,
+          rawBlocks: currentBlocks,
           handoffNotice: handoff.notice,
           commitCancelled: () => commitDirectScope({ unverified: true }),
         });
@@ -786,7 +780,7 @@ async function executeReservedChatTurn(
           rt,
           sessionId,
           providerId: sess.providerId,
-          rawBlocks: blocks,
+          rawBlocks: blockAccumulator.getBlocks(),
           handoffNotice: handoff.notice,
           commitCancelled: () => commitDirectScope({ unverified: true }),
         });

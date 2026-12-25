@@ -7,6 +7,319 @@ function nextBlockId(prefix: string): string {
   return `${prefix}-${blockSeq}`;
 }
 
+function mergeWebGroundingPayload(
+  prev: Extract<TimelineBlock, { type: "web_grounding" }>["grounding"],
+  incoming: Extract<TimelineBlock, { type: "web_grounding" }>["grounding"]
+): Extract<TimelineBlock, { type: "web_grounding" }>["grounding"] {
+  const mergedCitations = [...prev.citations];
+  const seen = new Set(mergedCitations.map((c) => `${c.url}|${c.startOffset ?? ""}|${c.endOffset ?? ""}`));
+  for (const item of incoming.citations) {
+    const key = `${item.url}|${item.startOffset ?? ""}|${item.endOffset ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      mergedCitations.push(item);
+    }
+  }
+  const mergedQueries = Array.from(new Set([...(prev.queries ?? []), ...(incoming.queries ?? [])]));
+  const mergedSuggestions = [...(prev.searchSuggestions ?? []), ...(incoming.searchSuggestions ?? [])].filter(
+    (chip, i, arr) => arr.findIndex((other) => other.url === chip.url && other.label === chip.label) === i
+  );
+  return {
+    ...prev,
+    ...incoming,
+    queries: mergedQueries.length ? mergedQueries : undefined,
+    citations: mergedCitations,
+    searchSuggestions: mergedSuggestions.length ? mergedSuggestions : undefined,
+    searchSuggestionsHtml: incoming.searchSuggestionsHtml ?? prev.searchSuggestionsHtml,
+    persistAllowed: prev.persistAllowed && incoming.persistAllowed,
+    searchCount:
+      incoming.channelKind === "native"
+        ? Math.max(prev.searchCount, incoming.searchCount)
+        : prev.searchCount + incoming.searchCount,
+  };
+}
+
+/**
+ * In-place mutable timeline accumulator for non-React host turn execution.
+ * Eliminates O(T*B) array shallow copies and linear tool/plan/compaction scans
+ * while preserving exact block parity with immutable `applyStreamEventToBlocks`.
+ */
+export class MutableTimelineAccumulator {
+  private readonly blocks: TimelineBlock[] = [];
+  private loomRecallIdx = -1;
+  private readonly toolIndexById = new Map<string, number>();
+  private readonly planIndexById = new Map<string, number>();
+  private readonly compactionIndexById = new Map<string, number>();
+  private readonly groundingIndexByProvider = new Map<string, number>();
+  private tailBlock: Extract<TimelineBlock, { type: "text" | "thought" }> | null = null;
+  private readonly tailChunks: string[] = [];
+  private seenModelOutput = false;
+
+  private flushTail(): void {
+    if (!this.tailBlock || this.tailChunks.length === 0) return;
+    const delta = this.tailChunks.length === 1 ? this.tailChunks[0]! : this.tailChunks.join("");
+    this.tailBlock.text = this.tailBlock.text ? this.tailBlock.text + delta : delta;
+    this.tailChunks.length = 0;
+  }
+
+  private closeTail(): void {
+    this.flushTail();
+    this.tailBlock = null;
+  }
+
+  private shiftIndices(delta: number): void {
+    for (const [k, idx] of this.toolIndexById) this.toolIndexById.set(k, idx + delta);
+    for (const [k, idx] of this.planIndexById) this.planIndexById.set(k, idx + delta);
+    for (const [k, idx] of this.compactionIndexById) this.compactionIndexById.set(k, idx + delta);
+    for (const [k, idx] of this.groundingIndexByProvider) this.groundingIndexByProvider.set(k, idx + delta);
+  }
+
+  private rebuildIndices(): void {
+    this.loomRecallIdx = -1;
+    this.toolIndexById.clear();
+    this.planIndexById.clear();
+    this.compactionIndexById.clear();
+    this.groundingIndexByProvider.clear();
+    for (let i = 0; i < this.blocks.length; i += 1) {
+      const b = this.blocks[i]!;
+      if (b.type === "loom_recall" && this.loomRecallIdx === -1) this.loomRecallIdx = i;
+      else if (b.type === "tool") this.toolIndexById.set(b.tool.toolCallId, i);
+      else if (b.type === "plan") this.planIndexById.set(b.planId, i);
+      else if (b.type === "compaction") this.compactionIndexById.set(b.compactionId, i);
+      else if (b.type === "web_grounding") this.groundingIndexByProvider.set(b.grounding.provider, i);
+    }
+  }
+
+  apply(event: StreamEvent): void {
+    if (event.type === "thought_delta" || event.type === "text_delta") {
+      if (!event.text) return;
+      this.seenModelOutput = true;
+      const targetType = event.type === "thought_delta" ? "thought" : "text";
+      const last = this.blocks[this.blocks.length - 1];
+      if (last && last.type === targetType) {
+        if (this.tailBlock !== last) {
+          this.flushTail();
+          this.tailBlock = last;
+        }
+        this.tailChunks.push(event.text);
+        return;
+      }
+      this.closeTail();
+      const block: Extract<TimelineBlock, { type: "text" | "thought" }> = {
+        id: nextBlockId(targetType),
+        type: targetType,
+        text: "",
+      };
+      this.blocks.push(block);
+      this.tailBlock = block;
+      this.tailChunks.push(event.text);
+      return;
+    }
+
+    if (event.type === "loom_recall") {
+      if (!event.hits.length && !event.linkedClues.length) return;
+      const existing = this.loomRecallIdx !== -1 ? this.blocks[this.loomRecallIdx] : undefined;
+      const nextBlock: TimelineBlock = {
+        id: existing ? existing.id : nextBlockId("loom-recall"),
+        type: "loom_recall",
+        hits: event.hits,
+        linkedClues: event.linkedClues,
+      };
+      if (this.loomRecallIdx !== -1) {
+        this.blocks[this.loomRecallIdx] = nextBlock;
+      } else {
+        this.blocks.unshift(nextBlock);
+        this.shiftIndices(1);
+        this.loomRecallIdx = 0;
+      }
+      return;
+    }
+
+    if (event.type === "image_block") {
+      if (!event.dataBase64 && !event.url && !event.localPath) return;
+      this.closeTail();
+      this.blocks.push({
+        id: nextBlockId("image"),
+        type: "image",
+        mimeType: event.mimeType || "image/png",
+        ...(event.dataBase64 ? { dataBase64: event.dataBase64 } : {}),
+        ...(event.url ? { url: event.url } : {}),
+        ...(event.localPath ? { localPath: event.localPath } : {}),
+        ...(event.relativePath ? { relativePath: event.relativePath } : {}),
+        ...(event.byteSize !== undefined ? { byteSize: event.byteSize } : {}),
+        ...(event.storageScope ? { storageScope: event.storageScope } : {}),
+        ...(event.alt ? { alt: event.alt } : {}),
+      });
+      return;
+    }
+
+    if (event.type === "tool_call") {
+      this.seenModelOutput = true;
+      const idx = this.toolIndexById.get(event.tool.toolCallId);
+      if (idx !== undefined) {
+        const existing = this.blocks[idx];
+        if (existing && existing.type === "tool") {
+          existing.tool = mergeToolCall(existing.tool, event.tool);
+          return;
+        }
+      }
+      this.closeTail();
+      this.blocks.push({ id: `tool-${event.tool.toolCallId}`, type: "tool", tool: event.tool });
+      this.toolIndexById.set(event.tool.toolCallId, this.blocks.length - 1);
+      return;
+    }
+
+    if (event.type === "tool_call_update") {
+      this.seenModelOutput = true;
+      const idx = this.toolIndexById.get(event.toolCallId);
+      if (idx !== undefined) {
+        const existing = this.blocks[idx];
+        if (existing && existing.type === "tool") {
+          existing.tool = mergeToolCall(existing.tool, {
+            toolCallId: event.toolCallId,
+            title: event.title ?? existing.tool.title,
+            name: event.name ?? existing.tool.name,
+            kind: event.kind ?? existing.tool.kind,
+            status: event.status ?? existing.tool.status,
+            locations: event.locations ?? existing.tool.locations,
+            inputPreview: event.inputPreview ?? existing.tool.inputPreview,
+            outputPreview: event.outputPreview ?? existing.tool.outputPreview,
+            diffs: event.diffs ?? existing.tool.diffs,
+            images: event.images ?? existing.tool.images,
+          });
+          return;
+        }
+      }
+      this.closeTail();
+      const synthesized: ToolCallItem = {
+        toolCallId: event.toolCallId,
+        title: event.title ?? event.name ?? t("rt.timeline.fallbackToolTitle"),
+        name: event.name,
+        kind: event.kind ?? "other",
+        status: event.status ?? "in_progress",
+        locations: event.locations,
+        inputPreview: event.inputPreview,
+        outputPreview: event.outputPreview,
+        diffs: event.diffs,
+        images: event.images,
+      };
+      this.blocks.push({ id: `tool-${event.toolCallId}`, type: "tool", tool: synthesized });
+      this.toolIndexById.set(event.toolCallId, this.blocks.length - 1);
+      return;
+    }
+
+    if (event.type === "plan_update") {
+      const idx = this.planIndexById.get(event.planId);
+      const updatedBlock: TimelineBlock = {
+        id: idx !== undefined ? this.blocks[idx]!.id : `plan-${event.planId}`,
+        type: "plan",
+        planId: event.planId,
+        format: event.format,
+        entries: event.entries,
+        markdown: event.markdown,
+        path: event.path,
+      };
+      if (idx !== undefined) {
+        this.blocks[idx] = updatedBlock;
+        return;
+      }
+      this.closeTail();
+      this.blocks.push(updatedBlock);
+      this.planIndexById.set(event.planId, this.blocks.length - 1);
+      return;
+    }
+
+    if (event.type === "plan_removed") {
+      const idx = this.planIndexById.get(event.planId);
+      if (idx === undefined) return;
+      this.closeTail();
+      this.blocks.splice(idx, 1);
+      this.rebuildIndices();
+      return;
+    }
+
+    if (event.type === "notice") {
+      this.closeTail();
+      this.blocks.push({
+        id: nextBlockId("notice"),
+        type: "notice",
+        severity: event.severity,
+        title: event.title,
+        description: event.description,
+      });
+      return;
+    }
+
+    if (event.type === "compaction_update") {
+      const idx = this.compactionIndexById.get(event.compactionId);
+      if (idx !== undefined) {
+        const existing = this.blocks[idx];
+        if (existing && existing.type === "compaction") {
+          existing.status = event.status || existing.status;
+          existing.summary =
+            event.summary !== undefined
+              ? event.summary
+              : event.summaryDelta
+                ? existing.summary + event.summaryDelta
+                : existing.summary;
+          if (event.error !== undefined) existing.error = event.error;
+          return;
+        }
+      }
+      this.closeTail();
+      this.blocks.push({
+        id: `compaction-${event.compactionId}`,
+        type: "compaction",
+        compactionId: event.compactionId,
+        status: event.status,
+        summary: event.summary ?? event.summaryDelta ?? "",
+        error: event.error,
+      });
+      this.compactionIndexById.set(event.compactionId, this.blocks.length - 1);
+      return;
+    }
+
+    if (event.type === "web_grounding") {
+      const idx = this.groundingIndexByProvider.get(event.grounding.provider);
+      if (idx !== undefined) {
+        const existing = this.blocks[idx];
+        if (existing && existing.type === "web_grounding") {
+          existing.grounding = mergeWebGroundingPayload(existing.grounding, event.grounding);
+          return;
+        }
+      }
+      this.closeTail();
+      this.blocks.push({
+        id: nextBlockId("web-grounding"),
+        type: "web_grounding",
+        grounding: event.grounding,
+      });
+      this.groundingIndexByProvider.set(event.grounding.provider, this.blocks.length - 1);
+    }
+  }
+
+  hasModelOutput(): boolean {
+    return this.seenModelOutput;
+  }
+
+  getBlocks(): TimelineBlock[] {
+    this.flushTail();
+    return this.blocks;
+  }
+
+  reset(): void {
+    this.blocks.length = 0;
+    this.loomRecallIdx = -1;
+    this.toolIndexById.clear();
+    this.planIndexById.clear();
+    this.compactionIndexById.clear();
+    this.groundingIndexByProvider.clear();
+    this.tailBlock = null;
+    this.tailChunks.length = 0;
+    this.seenModelOutput = false;
+  }
+}
+
 export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamEvent): TimelineBlock[] {
   if (event.type === "loom_recall") {
     if (!event.hits.length && !event.linkedClues.length) return blocks;
@@ -199,44 +512,10 @@ export function applyStreamEventToBlocks(blocks: TimelineBlock[], event: StreamE
     if (existingIdx !== -1) {
       const existing = blocks[existingIdx];
       if (existing.type === "web_grounding") {
-        const mergedCitations = [...existing.grounding.citations];
-        const seen = new Set(
-          mergedCitations.map((c) => `${c.url}|${c.startOffset ?? ""}|${c.endOffset ?? ""}`)
-        );
-        for (const item of event.grounding.citations) {
-          const key = `${item.url}|${item.startOffset ?? ""}|${item.endOffset ?? ""}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            mergedCitations.push(item);
-          }
-        }
-        const mergedQueries = Array.from(
-          new Set([...(existing.grounding.queries ?? []), ...(event.grounding.queries ?? [])])
-        );
-        const mergedSuggestions = [
-          ...(existing.grounding.searchSuggestions ?? []),
-          ...(event.grounding.searchSuggestions ?? []),
-        ].filter(
-          (chip, i, arr) =>
-            arr.findIndex((other) => other.url === chip.url && other.label === chip.label) === i
-        );
         const next = blocks.slice();
         next[existingIdx] = {
           ...existing,
-          grounding: {
-            ...existing.grounding,
-            ...event.grounding,
-            queries: mergedQueries.length ? mergedQueries : undefined,
-            citations: mergedCitations,
-            searchSuggestions: mergedSuggestions.length ? mergedSuggestions : undefined,
-            searchSuggestionsHtml:
-              event.grounding.searchSuggestionsHtml ?? existing.grounding.searchSuggestionsHtml,
-            persistAllowed: existing.grounding.persistAllowed && event.grounding.persistAllowed,
-            searchCount:
-              event.grounding.channelKind === "native"
-                ? Math.max(existing.grounding.searchCount, event.grounding.searchCount)
-                : existing.grounding.searchCount + event.grounding.searchCount,
-          },
+          grounding: mergeWebGroundingPayload(existing.grounding, event.grounding),
         };
         return next;
       }

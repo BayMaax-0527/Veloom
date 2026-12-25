@@ -157,23 +157,6 @@ export function registerPluginsIpc(rt: MainRuntime): void {
     },
     { argsSchema: z.tuple([z.string().min(1), z.string().min(1), z.string()]) }
   );
-  handle("veloom:ext:importPlugin", async () => {
-    const result = await dialog.showOpenDialog({
-      title: "选择包含 plugin.json 的本地插件目录",
-      properties: ["openDirectory"],
-    });
-    if (result.canceled || result.filePaths.length === 0) {
-      return { ok: false };
-    }
-    try {
-      const plugins = decoratePlugins(await rt.configStore.importPluginFromDir(result.filePaths[0]));
-      await rt.loomCore?.sourceChanged?.("plugin");
-      await closeAllLiveSessions(rt, { preserveActiveTurns: true });
-      return { ok: true, plugins };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
   handle("veloom:ext:importSmartPlugin", async () => {
     const result = await dialog.showOpenDialog({
       title: "选择本地插件目录（支持 plugin.json 或 SKILL.md 技能文件夹/技能集群）",
