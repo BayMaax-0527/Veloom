@@ -583,6 +583,12 @@ export const EN_SPACE = {
   "sf.officeEdit.redo": "Redo",
   "sf.officeEdit.saved": "Saved in place",
   "sf.officeEdit.saveFailed": "Save failed",
+  "sf.officeEdit.saveNoneApplied":
+    "No edits could be applied to the original file; your draft has been preserved",
+  "sf.officeEdit.savePartialWarning":
+    "Only {applied} of {total} edits were applied; your draft is kept open for review",
+  "sf.officeEdit.saveCompletedWithWarnings":
+    "Some edits triggered warnings; your draft is kept open for review",
   "sf.officeEdit.unsavedCount": "{count} unsaved",
   "sf.officeEdit.cleanStatus": "Lightweight Edit · Lossless",
   "sf.officeEdit.editModeActive": "Edit Mode",

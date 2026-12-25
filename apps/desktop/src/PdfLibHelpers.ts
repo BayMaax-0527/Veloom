@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { access, lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import {
   degrees,
@@ -21,8 +21,10 @@ import {
   type PDFFont,
   type PDFPage,
 } from "pdf-lib";
+import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PdfAnnotationItem, PdfFormFieldItem, PdfRegionRect } from "@veloom/shared";
+import { isContainedPath } from "./SecurityRules.js";
 
 export const MAX_PDF_READ_BYTES = 120 * 1024 * 1024;
 
@@ -416,20 +418,152 @@ export async function applyPdfFormFields(
   return { filled, missing };
 }
 
-export async function writePdfBytesAtomicallyWithTrash(targetPath: string, bytes: Uint8Array): Promise<void> {
-  await mkdir(dirname(targetPath), { recursive: true });
-  const tempPath = join(dirname(targetPath), `.veloom-pdf-${randomUUID()}.tmp.pdf`);
-  try {
-    await writeFile(tempPath, bytes);
-    const existsNow = await lstat(targetPath)
-      .then(() => true)
-      .catch(() => false);
-    if (existsNow) {
-      await moveToSystemTrash(targetPath);
+export interface WritePdfAtomicallyOptions {
+  projectRoot?: string;
+  recheck?: () => Promise<void>;
+}
+
+async function assertNoSymlinkSegments(baseDir: string, relDir: string): Promise<void> {
+  if (!relDir) return;
+  let cursor = baseDir;
+  for (const seg of relDir.split(sep).filter(Boolean)) {
+    cursor = join(cursor, seg);
+    const segStat = await lstat(cursor).catch(() => null);
+    if (!segStat) break;
+    if (segStat.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symlinked directory: ${cursor}`);
     }
-    await rename(tempPath, targetPath);
-  } catch (err) {
-    await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-    throw err;
+    if (!segStat.isDirectory()) {
+      throw new Error(`Target parent is not a directory: ${cursor}`);
+    }
   }
+}
+
+async function verifyPdfWriteTarget(
+  targetPath: string,
+  projectRoot: string | undefined,
+  createDirs: boolean
+): Promise<{
+  realTargetDir: string;
+  realTargetPath: string;
+  existingRegularFile: boolean;
+  existingMode: number;
+}> {
+  const fileName = basename(targetPath);
+  if (!fileName || fileName === "." || fileName === "..") {
+    throw new Error(`Invalid target PDF path: ${targetPath}`);
+  }
+
+  if (projectRoot) {
+    const resolvedRoot = resolve(projectRoot);
+    const realRoot = await realpath(resolvedRoot);
+    const resolvedTargetDir = resolve(dirname(targetPath));
+    let relDir: string;
+    if (isContainedPath(resolvedTargetDir, realRoot)) {
+      relDir = relative(realRoot, resolvedTargetDir);
+    } else if (isContainedPath(resolvedTargetDir, resolvedRoot)) {
+      relDir = relative(resolvedRoot, resolvedTargetDir);
+    } else {
+      throw new Error(`Target directory escapes authorized workspace: ${targetPath}`);
+    }
+    await assertNoSymlinkSegments(realRoot, relDir);
+    const canonicalDir = relDir ? join(realRoot, relDir) : realRoot;
+    if (createDirs) {
+      await mkdir(canonicalDir, { recursive: true });
+    }
+    await assertNoSymlinkSegments(realRoot, relDir);
+    const realTargetDir = await realpath(canonicalDir);
+    if (!isContainedPath(realTargetDir, realRoot)) {
+      throw new Error(`Target directory escapes authorized workspace: ${targetPath}`);
+    }
+    const realTargetPath = join(realTargetDir, fileName);
+    if (!isContainedPath(realTargetPath, realRoot) || realTargetPath === realRoot) {
+      throw new Error(`Target file path escapes authorized workspace: ${targetPath}`);
+    }
+    const targetLstat = await lstat(realTargetPath).catch(() => null);
+    if (targetLstat) {
+      if (targetLstat.isSymbolicLink()) {
+        throw new Error(`Refusing to overwrite or trash symlink target: ${targetPath}`);
+      }
+      if (!targetLstat.isFile()) {
+        throw new Error(`Refusing to overwrite non-regular file target: ${targetPath}`);
+      }
+      const realFile = await realpath(realTargetPath);
+      if (!isContainedPath(realFile, realRoot) || realFile === realRoot) {
+        throw new Error(`Target file escapes authorized workspace: ${targetPath}`);
+      }
+    }
+    return {
+      realTargetDir,
+      realTargetPath,
+      existingRegularFile: Boolean(targetLstat),
+      existingMode: targetLstat ? targetLstat.mode & 0o777 : 0o600,
+    };
+  }
+
+  const parentDir = dirname(targetPath);
+  const parentLstat = await lstat(parentDir).catch(() => null);
+  if (parentLstat?.isSymbolicLink()) {
+    throw new Error(`Refusing to write through symlinked directory: ${parentDir}`);
+  }
+  if (createDirs) {
+    await mkdir(parentDir, { recursive: true });
+  }
+  const realTargetDir = await realpath(parentDir);
+  const realTargetPath = join(realTargetDir, fileName);
+  const targetLstat = await lstat(realTargetPath).catch(() => null);
+  if (targetLstat) {
+    if (targetLstat.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite or trash symlink target: ${targetPath}`);
+    }
+    if (!targetLstat.isFile()) {
+      throw new Error(`Refusing to overwrite non-regular file target: ${targetPath}`);
+    }
+  }
+  return {
+    realTargetDir,
+    realTargetPath,
+    existingRegularFile: Boolean(targetLstat),
+    existingMode: targetLstat ? targetLstat.mode & 0o777 : 0o600,
+  };
+}
+
+export async function writePdfBytesAtomicallyWithTrash(
+  targetPath: string,
+  bytes: Uint8Array,
+  options?: WritePdfAtomicallyOptions
+): Promise<void> {
+  await options?.recheck?.();
+  const initial = await verifyPdfWriteTarget(targetPath, options?.projectRoot, true);
+
+  await withPathWriteLock(initial.realTargetPath, async () => {
+    await options?.recheck?.();
+    const verified = await verifyPdfWriteTarget(targetPath, options?.projectRoot, true);
+    const tempPath = join(verified.realTargetDir, `.veloom-pdf-${randomUUID()}.tmp.pdf`);
+    try {
+      const fh = await open(tempPath, "wx", verified.existingMode || 0o600);
+      try {
+        await fh.writeFile(bytes);
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      await options?.recheck?.();
+      const preCommit = await verifyPdfWriteTarget(targetPath, options?.projectRoot, false);
+      if (preCommit.realTargetPath !== verified.realTargetPath) {
+        throw new Error(`Target path changed during PDF write: ${targetPath}`);
+      }
+      if (preCommit.existingRegularFile) {
+        await moveToSystemTrash(preCommit.realTargetPath);
+      }
+      const postTrashInfo = await lstat(preCommit.realTargetPath).catch(() => null);
+      if (postTrashInfo) {
+        throw new Error(`Target path reappeared unexpectedly before atomic rename: ${targetPath}`);
+      }
+      await rename(tempPath, preCommit.realTargetPath);
+    } catch (err) {
+      await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+      throw err;
+    }
+  });
 }

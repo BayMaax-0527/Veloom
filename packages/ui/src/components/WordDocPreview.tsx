@@ -296,6 +296,27 @@ export function WordDocPreview({
         projectRoot,
         ops,
       });
+      const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
+      const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
+      const detail = warnings.join("; ") || res?.error?.trim() || "";
+      if (appliedOps === 0) {
+        const base = t("sf.officeEdit.saveNoneApplied");
+        setSaveError(detail ? `${base}: ${detail}` : base);
+        return;
+      }
+      if (appliedOps !== undefined && appliedOps < ops.length) {
+        const base = t("sf.officeEdit.savePartialWarning", {
+          applied: appliedOps,
+          total: ops.length,
+        });
+        setSaveError(detail ? `${base}: ${detail}` : base);
+        return;
+      }
+      if (warnings.length > 0) {
+        const base = t("sf.officeEdit.saveCompletedWithWarnings");
+        setSaveError(`${base}: ${warnings.join("; ")}`);
+        return;
+      }
       if (!res?.ok) {
         throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
       }

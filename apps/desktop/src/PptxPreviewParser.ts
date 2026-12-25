@@ -24,6 +24,7 @@ import {
 } from "./PptxTextStyle.js";
 import {
   attrLocal,
+  attrRelId,
   boolAttr,
   DEFAULT_COLOR_MAP,
   DEFAULT_THEME_COLORS,
@@ -255,7 +256,7 @@ async function extractSpTreeBlocks(opts: {
       const chartEl = elementsByLocal(node, "chart")[0];
       if (chartEl && xfrmRes.box) {
         let chartTitle = "";
-        const chartRelId = attrLocal(chartEl, "id");
+        const chartRelId = attrRelId(chartEl);
         const chartRel = chartRelId ? rels.get(chartRelId) : undefined;
         if (chartRel) {
           const chartEntry = findZipEntry(zip, chartRel.target);
@@ -454,7 +455,7 @@ export async function parseStyledPptxSlides(filePath: string): Promise<{
 
     const presRels = await readPartRelations(zip, "ppt/presentation.xml", tracker);
     for (const sldId of elementsByLocal(presRoot, "sldId")) {
-      const rId = attrLocal(sldId, "id");
+      const rId = attrRelId(sldId);
       const rel = rId ? presRels.get(rId) : undefined;
       if (rel?.target) slidePaths.push(rel.target);
     }

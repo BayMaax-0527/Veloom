@@ -1,11 +1,24 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { OfficePreviewData, SpreadsheetPreviewData } from "../../../shared/src/Types.js";
+import type {
+  OfficePreviewData,
+  OfficeWorkbenchEditInput,
+  OfficeWorkbenchEditResult,
+  SpreadsheetPreviewData,
+} from "../../../shared/src/Types.js";
 import { OfficeDocPreview } from "./OfficeDocPreview.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
-function installMockVeloomEditOffice() {
-  const editOffice = vi.fn().mockResolvedValue({ ok: true, appliedOps: 1 });
+function installMockVeloomEditOffice(
+  impl?: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>
+) {
+  const editOffice = vi.fn(
+    impl ??
+      (async (input: OfficeWorkbenchEditInput): Promise<OfficeWorkbenchEditResult> => ({
+        ok: true,
+        appliedOps: input.ops.length,
+      }))
+  );
   const existing = (window as unknown as { veloom?: Record<string, unknown> }).veloom ?? {};
   const existingFiles = (existing.files as Record<string, unknown> | undefined) ?? {};
   (window as unknown as { veloom: Record<string, unknown> }).veloom = {
@@ -210,6 +223,41 @@ describe("Word (.docx) lightweight editing UI", () => {
     );
     expect(onReloadFromDisk).toHaveBeenCalledTimes(1);
   });
+
+  it("R1-P0-04: stays in edit mode, displays warning, and preserves draft on partial save or warnings", async () => {
+    const editOffice = installMockVeloomEditOffice(async () => ({
+      ok: true,
+      appliedOps: 1,
+      warnings: ["Anchor not matched for paragraph 2"],
+    }));
+    const onReloadFromDisk = vi.fn().mockResolvedValue(true);
+
+    render(
+      <OfficeDocPreview
+        relativePath="docs/spec.docx"
+        fileName="spec.docx"
+        filePath="/proj/docs/spec.docx"
+        projectRoot="/proj"
+        onReloadFromDisk={onReloadFromDisk}
+        data={sampleWord}
+        onAnchorChange={vi.fn()}
+        onAskAi={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑|Edit/i }));
+    fireEvent.change(screen.getByDisplayValue("第一段内容"), { target: { value: "保留的未落盘草稿" } });
+    fireEvent.change(screen.getByDisplayValue("张三"), { target: { value: "王五" } });
+    fireEvent.click(screen.getByRole("button", { name: /保存|Save/i }));
+
+    await waitFor(() => expect(editOffice).toHaveBeenCalledTimes(1));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Anchor not matched for paragraph 2");
+    expect(onReloadFromDisk).not.toHaveBeenCalled();
+    // Draft text and edit mode remain intact
+    expect(screen.getByDisplayValue("保留的未落盘草稿")).toBeTruthy();
+    expect(screen.getByDisplayValue("王五")).toBeTruthy();
+  });
 });
 
 describe("PowerPoint (.pptx) lightweight editing UI", () => {
@@ -290,5 +338,82 @@ describe("PowerPoint (.pptx) lightweight editing UI", () => {
       ])
     );
     expect(onReloadFromDisk).toHaveBeenCalledTimes(1);
+  });
+
+  it("R1-P0-03: merges edited title, multi-line bullets, and speaker notes directly into add_slide op", async () => {
+    const editOffice = installMockVeloomEditOffice();
+    const onReloadFromDisk = vi.fn().mockResolvedValue(true);
+
+    render(
+      <OfficeDocPreview
+        relativePath="decks/pitch.pptx"
+        fileName="pitch.pptx"
+        filePath="/proj/decks/pitch.pptx"
+        projectRoot="/proj"
+        onReloadFromDisk={onReloadFromDisk}
+        data={samplePpt}
+        onAnchorChange={vi.fn()}
+        onAskAi={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑|Edit/i }));
+    fireEvent.click(screen.getByRole("button", { name: /新增页|Add Slide/i }));
+
+    // Edit newly added slide's title, body (multi-line), and speaker notes
+    const textareas = screen.getAllByRole("textbox");
+    fireEvent.change(textareas[0]!, { target: { value: "新增汇报页" } });
+    fireEvent.change(textareas[1]!, { target: { value: "第一条核心结论\n第二条行动计划" } });
+    fireEvent.change(textareas[2]!, { target: { value: "新增页演讲备注" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /保存|Save/i }));
+
+    await waitFor(() => expect(editOffice).toHaveBeenCalledTimes(1));
+    const payload = editOffice.mock.calls[0]![0];
+    expect(payload.kind).toBe("pptx");
+    expect(payload.ops).toEqual([
+      {
+        op: "add_slide",
+        afterSlide: 1,
+        title: "新增汇报页",
+        bullets: ["第一条核心结论", "第二条行动计划"],
+        notes: "新增页演讲备注",
+      },
+    ]);
+    expect(onReloadFromDisk).toHaveBeenCalledTimes(1);
+  });
+
+  it("R1-P0-04: preserves PPT edit mode and draft when backend returns appliedOps=0 or warnings", async () => {
+    const editOffice = installMockVeloomEditOffice(async () => ({
+      ok: false,
+      appliedOps: 0,
+      warnings: ["Slide shape anchor not found"],
+      error: "Slide shape anchor not found",
+    }));
+    const onReloadFromDisk = vi.fn().mockResolvedValue(true);
+
+    render(
+      <OfficeDocPreview
+        relativePath="decks/pitch.pptx"
+        fileName="pitch.pptx"
+        filePath="/proj/decks/pitch.pptx"
+        projectRoot="/proj"
+        onReloadFromDisk={onReloadFromDisk}
+        data={samplePpt}
+        onAnchorChange={vi.fn()}
+        onAskAi={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /编辑|Edit/i }));
+    fireEvent.change(screen.getByDisplayValue("封面标题"), { target: { value: "重要草稿标题" } });
+    fireEvent.click(screen.getByRole("button", { name: /^保存$|^Save$/i }));
+
+    await waitFor(() => expect(editOffice).toHaveBeenCalledTimes(1));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Slide shape anchor not found");
+    expect(onReloadFromDisk).not.toHaveBeenCalled();
+    // Editor stays mounted and user's edited draft is intact
+    expect(screen.getByDisplayValue("重要草稿标题")).toBeTruthy();
   });
 });

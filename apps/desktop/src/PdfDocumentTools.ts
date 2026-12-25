@@ -278,13 +278,14 @@ async function writePdfSafely(
   if (extname(targetPath).toLowerCase() !== ".pdf") {
     return { isError: true, outputText: `Output path must end with .pdf: ${targetPath}` };
   }
-  let exists = false;
-  try {
-    await lstat(targetPath);
-    exists = true;
-  } catch {
-    exists = false;
+  const preInfo = await lstat(targetPath).catch(() => null);
+  if (preInfo?.isSymbolicLink()) {
+    return { isError: true, outputText: `Refusing to overwrite or trash symlink target: ${targetPath}` };
   }
+  if (preInfo && !preInfo.isFile()) {
+    return { isError: true, outputText: `Target is not a regular file: ${targetPath}` };
+  }
+  const exists = Boolean(preInfo);
   const approved = await ctx.permit({
     title: exists ? `覆盖 PDF 文件：${targetPath}` : `生成 PDF 文件：${targetPath}`,
     kind: "edit",
@@ -297,7 +298,31 @@ async function writePdfSafely(
     return { isError: true, outputText: "PDF operation aborted." };
   }
 
-  await writePdfBytesAtomicallyWithTrash(targetPath, bytes);
+  const recheck = async (): Promise<void> => {
+    const rawInfo = await lstat(targetPath).catch(() => null);
+    if (rawInfo?.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite or trash symlink target: ${targetPath}`);
+    }
+    if (rawInfo && !rawInfo.isFile()) {
+      throw new Error(`Target is not a regular file: ${targetPath}`);
+    }
+    const verified = await resolveAuthorizedOfficePath({
+      projectRoot: ctx.projectRoot,
+      rawPath: targetPath,
+      mode: "write",
+      allowMissing: true,
+      authorizedLocalPaths: ctx.authorizedLocalPaths,
+      protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+    });
+    if (extname(verified.path).toLowerCase() !== ".pdf") {
+      throw new Error(`Output path must end with .pdf: ${verified.relativePath}`);
+    }
+  };
+
+  await writePdfBytesAtomicallyWithTrash(targetPath, bytes, {
+    projectRoot: ctx.projectRoot,
+    recheck,
+  });
   ctx.onWrite(targetPath);
   return null;
 }

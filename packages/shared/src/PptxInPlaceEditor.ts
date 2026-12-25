@@ -130,21 +130,22 @@ function buildDrawingParagraphXml(
   const b = opts?.bold ? ' b="1"' : "";
   const clr = opts?.color ?? "1E293B";
   const bullet = Boolean(opts?.bullet);
-  const prefix = bullet ? "\u2022  " : "";
+  const bulletXml = bullet ? '<a:buChar char="\u2022"/>' : "<a:buNone/>";
   return (
     '<a:p><a:pPr algn="l" marL="' +
     (bullet ? "228600" : "0") +
     '" indent="' +
     (bullet ? "-171450" : "0") +
-    '"><a:spcAft><a:spcPts val="1000"/></a:spcAft></a:pPr>' +
-    '<a:r><a:rPr lang="zh-CN" sz="' +
+    '"><a:spcAft><a:spcPts val="1000"/></a:spcAft>' +
+    bulletXml +
+    '</a:pPr><a:r><a:rPr lang="zh-CN" sz="' +
     sz +
     '"' +
     b +
     ' dirty="0"><a:solidFill><a:srgbClr val="' +
     clr +
     '"/></a:solidFill><a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:rPr><a:t>' +
-    encodeXmlText(prefix + text) +
+    encodeXmlText(text) +
     "</a:t></a:r></a:p>"
   );
 }
@@ -188,10 +189,8 @@ const TX_BODY_RE = /<p:txBody\b[^>]*>([\s\S]*?)<\/p:txBody>/;
 function rewriteTxBody(spXml: string, nextParas: string): string {
   return spXml.replace(TX_BODY_RE, (full, inner: string) => {
     const openTag = /^<p:txBody\b[^>]*>/.exec(full)?.[0] ?? "<p:txBody>";
-    const bodyPr =
-      /<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner)?.[0] ?? "<a:bodyPr/>";
-    const lstStyle =
-      /<a:lstStyle\b[^>]*\/>|<a:lstStyle\b[^>]*>[\s\S]*?<\/a:lstStyle>/.exec(inner)?.[0] ?? "<a:lstStyle/>";
+    const bodyPr = /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(inner)?.[0] ?? "<a:bodyPr/>";
+    const lstStyle = /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(inner)?.[0] ?? "<a:lstStyle/>";
     return `${openTag}${bodyPr}${lstStyle}${nextParas}</p:txBody>`;
   });
 }
@@ -373,9 +372,9 @@ export async function editPptxBuffer(
   const replaceSldIdLst = (xml: string, rebuiltLst: string): string => {
     const sldIdLstRe = /<p:sldIdLst(?:\s[^>]*)?\/>|<p:sldIdLst(?:\s[^>]*)?>[\s\S]*?<\/p:sldIdLst>/;
     if (sldIdLstRe.test(xml)) {
-      return xml.replace(sldIdLstRe, "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst>");
+      return xml.replace(sldIdLstRe, () => `<p:sldIdLst>${rebuiltLst}</p:sldIdLst>`);
     }
-    return xml.replace(/<\/p:presentation>/, "<p:sldIdLst>" + rebuiltLst + "</p:sldIdLst></p:presentation>");
+    return xml.replace(/<\/p:presentation>/, () => `<p:sldIdLst>${rebuiltLst}</p:sldIdLst></p:presentation>`);
   };
 
   const ensureSlideNotes = async (slidePath: string, notesText: string): Promise<void> => {
@@ -679,10 +678,6 @@ export async function editPptxBuffer(
           return spXml;
         }
         matched = true;
-        const bodyPr =
-          /<a:bodyPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:bodyPr>)/.exec(txMatch[1]!)?.[0] ?? "<a:bodyPr/>";
-        const lstStyle =
-          /<a:lstStyle\b[^>]*?(?:\/>|>[\s\S]*?<\/a:lstStyle>)/.exec(txMatch[1]!)?.[0] ?? "<a:lstStyle/>";
         const pPr = /<a:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:pPr>)/.exec(txMatch[1]!)?.[0] ?? "";
         const rPr = /<a:rPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:rPr>)/.exec(txMatch[1]!)?.[0] ?? "";
         const lines = String(rawOp.newText ?? "")
@@ -691,10 +686,7 @@ export async function editPptxBuffer(
         const rebuiltParas = lines
           .map((line) => `<a:p>${pPr}<a:r>${rPr}<a:t>${encodeXmlText(line)}</a:t></a:r></a:p>`)
           .join("");
-        return spXml.replace(
-          /<p:txBody\b[^>]*>[\s\S]*?<\/p:txBody>/,
-          `<p:txBody>${bodyPr}${lstStyle}${rebuiltParas}</p:txBody>`
-        );
+        return rewriteTxBody(spXml, rebuiltParas);
       });
       if (matched) {
         writeZipXml(target.slidePath, nextXml);

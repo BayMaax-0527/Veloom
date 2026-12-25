@@ -42,6 +42,7 @@ interface EditablePptSlide {
   baselineNotes: string;
   background?: string;
   blocks: EditablePptBlock[];
+  addedOpIndex?: number;
 }
 
 interface PptEditSnapshot {
@@ -69,7 +70,9 @@ function nextPptUid(): string {
 function cloneSnapshot(snap: PptEditSnapshot): PptEditSnapshot {
   return {
     activeIndex: snap.activeIndex,
-    committedOps: [...snap.committedOps],
+    committedOps: snap.committedOps.map((op) =>
+      op.op === "add_slide" ? { ...op, bullets: op.bullets ? [...op.bullets] : undefined } : { ...op }
+    ),
     slides: snap.slides.map((s) => ({
       ...s,
       blocks: s.blocks.map((b) => ({
@@ -109,10 +112,42 @@ function createInitialPptHistory(slides: PptSlidePreview[], initialIndex: number
   };
 }
 
-function collectPendingTextAndNotesOps(slides: EditablePptSlide[]): PptxEditOp[] {
+function mergeAddedSlideIntoOp(
+  op: Extract<PptxEditOp, { op: "add_slide" }>,
+  slide: EditablePptSlide
+): Extract<PptxEditOp, { op: "add_slide" }> {
+  const titleBlock = slide.blocks.find((b) => !b.decorative && b.kind === "title");
+  const bodyBlock = slide.blocks.find((b) => !b.decorative && b.kind === "text");
+  const nextTitle = titleBlock ? titleBlock.text : slide.title;
+  const nextBullets = bodyBlock
+    ? bodyBlock.text
+        .replace(/\r\n?/g, "\n")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    : op.bullets;
+  const nextNotes = slide.notes.trim() ? slide.notes : undefined;
+  const merged: Extract<PptxEditOp, { op: "add_slide" }> = {
+    ...op,
+    title: nextTitle,
+    bullets: nextBullets,
+  };
+  if (nextNotes !== undefined) {
+    merged.notes = nextNotes;
+  } else {
+    delete merged.notes;
+  }
+  return merged;
+}
+
+function collectPendingTextAndNotesOps(
+  slides: EditablePptSlide[],
+  skipSlideUids?: ReadonlySet<string>
+): PptxEditOp[] {
   const ops: PptxEditOp[] = [];
   for (let sIdx = 0; sIdx < slides.length; sIdx += 1) {
     const slide = slides[sIdx]!;
+    if (skipSlideUids?.has(slide.uid)) continue;
     const slideNumber = sIdx + 1;
     const editableBlocks = slide.blocks.filter(
       (b) => !b.decorative && (b.kind === "title" || b.kind === "text") && b.baselineText.trim()
@@ -148,12 +183,49 @@ function collectPendingTextAndNotesOps(slides: EditablePptSlide[]): PptxEditOp[]
   return ops;
 }
 
-function flushTextEditsIntoSnapshot(snap: PptEditSnapshot): PptEditSnapshot {
+function compilePptSnapshotOps(snap: PptEditSnapshot): PptxEditOp[] {
+  const mergedCommitted: PptxEditOp[] = snap.committedOps.map((op) =>
+    op.op === "add_slide" ? { ...op, bullets: op.bullets ? [...op.bullets] : undefined } : { ...op }
+  );
+  const mergedSlideUids = new Set<string>();
+  for (const slide of snap.slides) {
+    if (typeof slide.addedOpIndex !== "number") continue;
+    const existingOp = mergedCommitted[slide.addedOpIndex];
+    if (existingOp?.op === "add_slide") {
+      mergedCommitted[slide.addedOpIndex] = mergeAddedSlideIntoOp(existingOp, slide);
+      mergedSlideUids.add(slide.uid);
+    }
+  }
+  return [...mergedCommitted, ...collectPendingTextAndNotesOps(snap.slides, mergedSlideUids)];
+}
+
+function flushTextEditsIntoSnapshot(snap: PptEditSnapshot, freezeSlideUid?: string): PptEditSnapshot {
   const next = cloneSnapshot(snap);
-  const pending = collectPendingTextAndNotesOps(next.slides);
+  const skipUids = new Set<string>();
+  for (const s of next.slides) {
+    if (typeof s.addedOpIndex !== "number") continue;
+    const existingOp = next.committedOps[s.addedOpIndex];
+    if (existingOp?.op !== "add_slide") continue;
+    const mergedOp = mergeAddedSlideIntoOp(existingOp, s);
+    next.committedOps[s.addedOpIndex] = mergedOp;
+    skipUids.add(s.uid);
+    if (freezeSlideUid === s.uid) {
+      s.baselineNotes = s.notes;
+      for (const b of s.blocks) {
+        if (!b.decorative && b.kind === "text") {
+          b.baselineText = (mergedOp.bullets ?? []).join("\n");
+        } else {
+          b.baselineText = b.text;
+        }
+      }
+      s.addedOpIndex = undefined;
+    }
+  }
+  const pending = collectPendingTextAndNotesOps(next.slides, skipUids);
   if (pending.length > 0) {
     next.committedOps.push(...pending);
     for (const s of next.slides) {
+      if (skipUids.has(s.uid)) continue;
       s.baselineNotes = s.notes;
       for (const b of s.blocks) {
         b.baselineText = b.text;
@@ -216,10 +288,7 @@ export function PptLightweightEditor({
   const slideIdx = Math.max(0, Math.min(currentSlides.length - 1, history.current.activeIndex));
   const currentSlide = currentSlides[slideIdx];
 
-  const allOps = useMemo(
-    () => [...history.current.committedOps, ...collectPendingTextAndNotesOps(currentSlides)],
-    [currentSlides, history.current.committedOps]
-  );
+  const allOps = useMemo(() => compilePptSnapshotOps(history.current), [history.current]);
   const unsavedCount = allOps.length;
 
   const setActiveIndex = useCallback((idx: number) => {
@@ -249,26 +318,30 @@ export function PptLightweightEditor({
     setSaveError("");
   }, []);
 
-  const applyStructuralOp = useCallback((mutator: (next: PptEditSnapshot) => void) => {
-    lastEditKeyRef.current = null;
-    setHistory((prev) => {
-      const flushed = flushTextEditsIntoSnapshot(prev.current);
-      mutator(flushed);
-      renumberSlides(flushed.slides);
-      return {
-        current: flushed,
-        undoStack: [...prev.undoStack.slice(-49), cloneSnapshot(prev.current)],
-        redoStack: [],
-      };
-    });
-    setSaveError("");
-  }, []);
+  const applyStructuralOp = useCallback(
+    (mutator: (next: PptEditSnapshot) => void, freezeSlideUid?: string) => {
+      lastEditKeyRef.current = null;
+      setHistory((prev) => {
+        const flushed = flushTextEditsIntoSnapshot(prev.current, freezeSlideUid);
+        mutator(flushed);
+        renumberSlides(flushed.slides);
+        return {
+          current: flushed,
+          undoStack: [...prev.undoStack.slice(-49), cloneSnapshot(prev.current)],
+          redoStack: [],
+        };
+      });
+      setSaveError("");
+    },
+    []
+  );
 
   const handleAddSlide = useCallback(() => {
     const newTitle = t("sf.officeEdit.pptx.newSlideTitle");
     const newBody = t("sf.officeEdit.pptx.newSlideBody");
     applyStructuralOp((snap) => {
       const insertAfter = snap.slides.length > 0 ? snap.activeIndex + 1 : 0;
+      const addedOpIndex = snap.committedOps.length;
       snap.committedOps.push({
         op: "add_slide",
         title: newTitle,
@@ -281,6 +354,7 @@ export function PptLightweightEditor({
         title: newTitle,
         notes: "",
         baselineNotes: "",
+        addedOpIndex,
         blocks: [
           { id: `${nextPptUid()}-title`, kind: "title", text: newTitle, baselineText: newTitle },
           { id: `${nextPptUid()}-body`, kind: "text", text: newBody, baselineText: newBody },
@@ -301,6 +375,7 @@ export function PptLightweightEditor({
       const copy: EditablePptSlide = {
         ...src,
         uid: nextPptUid(),
+        addedOpIndex: undefined,
         blocks: src.blocks.map((b) => ({
           ...b,
           rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
@@ -308,7 +383,7 @@ export function PptLightweightEditor({
       };
       snap.slides.splice(snap.activeIndex + 1, 0, copy);
       snap.activeIndex = snap.activeIndex + 1;
-    });
+    }, currentSlide.uid);
   }, [applyStructuralOp, currentSlide]);
 
   const handleMoveSlide = useCallback(
@@ -378,6 +453,27 @@ export function PptLightweightEditor({
         projectRoot,
         ops: allOps,
       });
+      const warnings = (res?.warnings ?? []).map((w) => w.trim()).filter(Boolean);
+      const appliedOps = typeof res?.appliedOps === "number" ? res.appliedOps : undefined;
+      const detail = warnings.join("; ") || res?.error?.trim() || "";
+      if (appliedOps === 0) {
+        const base = t("sf.officeEdit.saveNoneApplied");
+        setSaveError(detail ? `${base}: ${detail}` : base);
+        return;
+      }
+      if (appliedOps !== undefined && appliedOps < allOps.length) {
+        const base = t("sf.officeEdit.savePartialWarning", {
+          applied: appliedOps,
+          total: allOps.length,
+        });
+        setSaveError(detail ? `${base}: ${detail}` : base);
+        return;
+      }
+      if (warnings.length > 0) {
+        const base = t("sf.officeEdit.saveCompletedWithWarnings");
+        setSaveError(`${base}: ${warnings.join("; ")}`);
+        return;
+      }
       if (!res?.ok) {
         throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
       }

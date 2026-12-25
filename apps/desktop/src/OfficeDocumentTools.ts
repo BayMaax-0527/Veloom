@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { ApiMaterialImage, ApiToolExecResult } from "@veloom/acp-gateway";
+import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
@@ -27,6 +28,7 @@ import {
   type ConvertIsolatedParams,
   type ConvertIsolatedResult,
 } from "./OfficeProcessRunner.js";
+import { isContainedPath } from "./SecurityRules.js";
 
 export {
   DOCUMENT_CONVERT_TOOL_NAME,
@@ -83,6 +85,199 @@ function makePageImage(
     imageId: `${relativePath}:p${pageNo}:${revision}`,
     label: `${fileName} (page ${pageNo})`,
   };
+}
+
+async function assertNoSymlinkDirSegments(baseDir: string, relDir: string): Promise<void> {
+  if (!relDir) return;
+  let cursor = baseDir;
+  for (const seg of relDir.split(sep).filter(Boolean)) {
+    cursor = join(cursor, seg);
+    const segStat = await lstat(cursor).catch(() => null);
+    if (!segStat) break;
+    if (segStat.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symlinked directory: ${cursor}`);
+    }
+    if (!segStat.isDirectory()) {
+      throw new Error(`Target parent is not a directory: ${cursor}`);
+    }
+  }
+}
+
+async function verifyOfficeWriteTarget(params: {
+  projectRoot: string;
+  targetPath: string;
+  allowMissing: boolean;
+  createDirs: boolean;
+  allowMissingDir?: boolean;
+  protectedFilePatterns?: string[];
+}): Promise<{
+  realTargetDir: string;
+  realTargetPath: string;
+  existingRegularFile: boolean;
+  existingMode: number;
+}> {
+  const fileName = basename(params.targetPath);
+  if (!fileName || fileName === "." || fileName === "..") {
+    throw new Error(`Invalid output document path: ${params.targetPath}`);
+  }
+  const rawInfo = await lstat(params.targetPath).catch(() => null);
+  if (rawInfo?.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite or trash symlink target: ${params.targetPath}`);
+  }
+  if (rawInfo && !rawInfo.isFile()) {
+    throw new Error(`Target is not a regular file: ${params.targetPath}`);
+  }
+  await resolveAuthorizedOfficePath({
+    projectRoot: params.projectRoot,
+    rawPath: params.targetPath,
+    mode: "write",
+    allowMissing: params.allowMissing,
+    protectedFilePatterns: params.protectedFilePatterns,
+  });
+
+  const resolvedRoot = resolve(params.projectRoot);
+  const realRoot = await realpath(resolvedRoot);
+  const resolvedTargetDir = resolve(dirname(params.targetPath));
+  let relDir: string;
+  if (isContainedPath(resolvedTargetDir, realRoot)) {
+    relDir = relative(realRoot, resolvedTargetDir);
+  } else if (isContainedPath(resolvedTargetDir, resolvedRoot)) {
+    relDir = relative(resolvedRoot, resolvedTargetDir);
+  } else {
+    throw new Error(`Target directory escapes authorized workspace: ${params.targetPath}`);
+  }
+
+  await assertNoSymlinkDirSegments(realRoot, relDir);
+  const canonicalDir = relDir ? join(realRoot, relDir) : realRoot;
+  if (params.createDirs) {
+    await mkdir(canonicalDir, { recursive: true });
+  } else if (params.allowMissingDir) {
+    const dirExists = await lstat(canonicalDir)
+      .then(() => true)
+      .catch(() => false);
+    if (!dirExists) {
+      const plannedTargetPath = join(canonicalDir, fileName);
+      if (!isContainedPath(plannedTargetPath, realRoot) || plannedTargetPath === realRoot) {
+        throw new Error(`Target file path escapes authorized workspace: ${params.targetPath}`);
+      }
+      return {
+        realTargetDir: canonicalDir,
+        realTargetPath: plannedTargetPath,
+        existingRegularFile: false,
+        existingMode: 0o600,
+      };
+    }
+  }
+  await assertNoSymlinkDirSegments(realRoot, relDir);
+  const realTargetDir = await realpath(canonicalDir);
+  if (!isContainedPath(realTargetDir, realRoot)) {
+    throw new Error(`Target directory escapes authorized workspace: ${params.targetPath}`);
+  }
+  const realTargetPath = join(realTargetDir, fileName);
+  if (!isContainedPath(realTargetPath, realRoot) || realTargetPath === realRoot) {
+    throw new Error(`Target file path escapes authorized workspace: ${params.targetPath}`);
+  }
+
+  const targetLstat = await lstat(realTargetPath).catch(() => null);
+  if (targetLstat) {
+    if (targetLstat.isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite or trash symlink target: ${params.targetPath}`);
+    }
+    if (!targetLstat.isFile()) {
+      throw new Error(`Target is not a regular file: ${params.targetPath}`);
+    }
+    const realFile = await realpath(realTargetPath);
+    if (!isContainedPath(realFile, realRoot) || realFile === realRoot) {
+      throw new Error(`Target file escapes authorized workspace: ${params.targetPath}`);
+    }
+  } else if (!params.allowMissing) {
+    throw new Error(`Document not found: ${params.targetPath}`);
+  }
+
+  return {
+    realTargetDir,
+    realTargetPath,
+    existingRegularFile: Boolean(targetLstat),
+    existingMode: targetLstat ? targetLstat.mode & 0o777 : 0o600,
+  };
+}
+
+async function copyFileExclusively(srcPath: string, stagePath: string, mode: number): Promise<void> {
+  const outHandle = await open(stagePath, "wx", mode || 0o600);
+  try {
+    const inHandle = await open(srcPath, "r");
+    try {
+      const chunk = Buffer.allocUnsafe(256 * 1024);
+      let position = 0;
+      for (;;) {
+        const { bytesRead } = await inHandle.read(chunk, 0, chunk.length, position);
+        if (bytesRead === 0) break;
+        await outHandle.write(chunk, 0, bytesRead);
+        position += bytesRead;
+      }
+    } finally {
+      await inHandle.close();
+    }
+    await outHandle.sync();
+  } finally {
+    await outHandle.close();
+  }
+}
+
+async function stageAndReplaceWorkspaceFile(params: {
+  projectRoot: string;
+  targetPath: string;
+  sourceTempPath: string;
+  allowMissing: boolean;
+  protectedFilePatterns?: string[];
+  stagePrefix: string;
+}): Promise<string> {
+  const initial = await verifyOfficeWriteTarget({
+    projectRoot: params.projectRoot,
+    targetPath: params.targetPath,
+    allowMissing: params.allowMissing,
+    createDirs: params.allowMissing,
+    protectedFilePatterns: params.protectedFilePatterns,
+  });
+
+  return withPathWriteLock(initial.realTargetPath, async () => {
+    const verified = await verifyOfficeWriteTarget({
+      projectRoot: params.projectRoot,
+      targetPath: params.targetPath,
+      allowMissing: params.allowMissing,
+      createDirs: params.allowMissing,
+      protectedFilePatterns: params.protectedFilePatterns,
+    });
+    const stagePath = join(
+      verified.realTargetDir,
+      `${params.stagePrefix}-${Date.now()}-${randomUUID().slice(0, 8)}-${basename(verified.realTargetPath)}`
+    );
+    try {
+      await copyFileExclusively(params.sourceTempPath, stagePath, verified.existingMode);
+      const preCommit = await verifyOfficeWriteTarget({
+        projectRoot: params.projectRoot,
+        targetPath: params.targetPath,
+        allowMissing: params.allowMissing,
+        createDirs: false,
+        protectedFilePatterns: params.protectedFilePatterns,
+      });
+      if (preCommit.realTargetPath !== verified.realTargetPath) {
+        throw new Error(`Target path changed during Office write: ${params.targetPath}`);
+      }
+      if (preCommit.existingRegularFile) {
+        await moveToSystemTrash(preCommit.realTargetPath);
+      }
+      const postTrashInfo = await lstat(preCommit.realTargetPath).catch(() => null);
+      if (postTrashInfo) {
+        throw new Error(`Target path reappeared unexpectedly before atomic rename: ${params.targetPath}`);
+      }
+      await rename(stagePath, preCommit.realTargetPath);
+      return preCommit.realTargetPath;
+    } catch (stageErr) {
+      await moveToSystemTrash(stagePath).catch(() => {});
+      throw stageErr;
+    }
+  });
 }
 
 export async function executeOfficeDocumentTool(
@@ -359,12 +554,25 @@ export async function executeOfficeDocumentTool(
       };
     }
 
+    const preDestInfo = await lstat(dest.path).catch(() => null);
+    if (preDestInfo?.isSymbolicLink()) {
+      return {
+        isError: true,
+        outputText: `Refusing to overwrite or trash symlink target: ${dest.relativePath}`,
+      };
+    }
+    if (preDestInfo && !preDestInfo.isFile()) {
+      return { isError: true, outputText: `Target is not a regular file: ${dest.relativePath}` };
+    }
+
     if (
       !(await ctx.permit({
         kind: "edit",
         title: `Convert document to .${targetFormat}: ${dest.relativePath}`,
-        summary: `${source.relativePath} -> ${dest.relativePath}`,
-        file: { path: dest.path, create: true },
+        summary: preDestInfo
+          ? `${source.relativePath} -> ${dest.relativePath} (existing file will be moved to Trash)`
+          : `${source.relativePath} -> ${dest.relativePath}`,
+        file: { path: dest.path, create: !preDestInfo },
         permKey: JSON.stringify([
           "document_convert",
           ctx.projectRoot,
@@ -379,23 +587,44 @@ export async function executeOfficeDocumentTool(
 
     const workDir = await mkdtemp(join(tmpdir(), "veloom-doc-convert-"));
     try {
+      const verifiedSource = await resolveAuthorizedOfficePath({
+        projectRoot: ctx.projectRoot,
+        rawPath,
+        mode: "read",
+        authorizedLocalPaths: ctx.authorizedLocalPaths,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      });
+      await verifyOfficeWriteTarget({
+        projectRoot: ctx.projectRoot,
+        targetPath: dest.path,
+        allowMissing: true,
+        createDirs: false,
+        allowMissingDir: true,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      });
       const converted = await convertDoc({
         sofficePath: soffice,
-        inputPath: source.path,
+        inputPath: verifiedSource.path,
         convertTo: targetFormat,
         outDir: workDir,
         signal: ctx.signal,
       });
-      await mkdir(dirname(dest.path), { recursive: true });
-      await copyFile(converted.outputPath, dest.path);
-      const outStat = await stat(dest.path);
-      ctx.onWrite(dest.path);
+      const writtenPath = await stageAndReplaceWorkspaceFile({
+        projectRoot: ctx.projectRoot,
+        targetPath: dest.path,
+        sourceTempPath: converted.outputPath,
+        allowMissing: true,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        stagePrefix: ".veloom-convert",
+      });
+      const outStat = await stat(writtenPath);
+      ctx.onWrite(writtenPath);
       return {
         outputText: JSON.stringify(
           {
             ok: true,
             sourcePath: source.relativePath,
-            outputPath: dest.path,
+            outputPath: writtenPath,
             relativePath: dest.relativePath,
             targetFormat,
             bytes: outStat.size,
@@ -403,8 +632,11 @@ export async function executeOfficeDocumentTool(
           null,
           2
         ),
-        locations: [{ path: dest.path }],
+        locations: [{ path: writtenPath }],
       };
+    } catch (err) {
+      if (ctx.signal?.aborted) throw err;
+      return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
@@ -466,32 +698,36 @@ export async function executeOfficeDocumentTool(
     const format = ext.slice(1);
     const workDir = await mkdtemp(join(tmpdir(), "veloom-doc-recalc-"));
     try {
+      const verifiedBeforeConvert = await verifyOfficeWriteTarget({
+        projectRoot: ctx.projectRoot,
+        targetPath: target.path,
+        allowMissing: false,
+        createDirs: false,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+      });
       const converted = await convertDoc({
         sofficePath: soffice,
-        inputPath: target.path,
+        inputPath: verifiedBeforeConvert.realTargetPath,
         convertTo: format,
         outDir: workDir,
         signal: ctx.signal,
       });
-      const stagePath = join(
-        dirname(target.path),
-        `.veloom-recalc-${Date.now()}-${randomUUID().slice(0, 8)}-${basename(target.path)}`
-      );
-      try {
-        await copyFile(converted.outputPath, stagePath);
-        await rename(stagePath, target.path);
-      } catch (stageErr) {
-        await moveToSystemTrash(stagePath).catch(() => {});
-        throw stageErr;
-      }
-      const outStat = await stat(target.path);
-      const formulaErrors = await scanXlsxCachedFormulaErrors(target.path);
-      ctx.onWrite(target.path);
+      const writtenPath = await stageAndReplaceWorkspaceFile({
+        projectRoot: ctx.projectRoot,
+        targetPath: target.path,
+        sourceTempPath: converted.outputPath,
+        allowMissing: false,
+        protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
+        stagePrefix: ".veloom-recalc",
+      });
+      const outStat = await stat(writtenPath);
+      const formulaErrors = await scanXlsxCachedFormulaErrors(writtenPath);
+      ctx.onWrite(writtenPath);
       return {
         outputText: JSON.stringify(
           {
             ok: true,
-            path: target.path,
+            path: writtenPath,
             relativePath: target.relativePath,
             format,
             bytes: outStat.size,
@@ -501,8 +737,11 @@ export async function executeOfficeDocumentTool(
           null,
           2
         ),
-        locations: [{ path: target.path }],
+        locations: [{ path: writtenPath }],
       };
+    } catch (err) {
+      if (ctx.signal?.aborted) throw err;
+      return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }

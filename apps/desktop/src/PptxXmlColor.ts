@@ -152,6 +152,21 @@ export function attrLocal(el: Element | null | undefined, localName: string): st
   return null;
 }
 
+export function attrRelId(el: Element | null | undefined, localName = "id"): string | null {
+  if (!el) return null;
+  for (const attr of Array.from(el.attributes)) {
+    if (
+      attr.localName === localName &&
+      (attr.prefix === "r" ||
+        attr.name.startsWith("r:") ||
+        attr.namespaceURI?.endsWith("/relationships") === true)
+    ) {
+      return attr.value;
+    }
+  }
+  return null;
+}
+
 export function numAttr(el: Element | null | undefined, name: string): number | undefined {
   const raw = attrLocal(el, name);
   if (raw === null || raw === "") return undefined;
