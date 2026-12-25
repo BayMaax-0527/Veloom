@@ -854,7 +854,9 @@ export function PdfPreview({
         <PdfAnchorSelectionBar
           relativePath={relativePath}
           anchor={anchor}
+          zoom={zoom}
           boundaryRef={stageRef}
+          observeRef={canvasBoxRef}
           getAnchor={() => {
             const box = canvasBoxRef.current?.getBoundingClientRect();
             if (!box || box.width <= 0 || box.height <= 0) return null;

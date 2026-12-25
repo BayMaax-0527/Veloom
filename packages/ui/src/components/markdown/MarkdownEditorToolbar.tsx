@@ -55,7 +55,8 @@ export interface MarkdownEditorHeaderProps {
   documentBadge?: string;
   dirty: boolean;
   saving: boolean;
-  savedTip: boolean;
+  /** @deprecated Unused; kept optional for legacy callers. */
+  savedTip?: boolean;
   copiedAll: boolean;
   exporting: boolean;
   recoveryPending: boolean;
@@ -109,7 +110,6 @@ export function MarkdownEditorHeader({
   documentBadge,
   dirty,
   saving,
-  savedTip,
   copiedAll,
   exporting,
   recoveryPending,

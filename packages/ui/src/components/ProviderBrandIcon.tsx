@@ -2,24 +2,45 @@ import { useEffect, useId, useState } from "react";
 import { Cpu, KeyRound } from "lucide-react";
 import type { ProviderInfo } from "../../../shared/src/CoreTypes.js";
 import {
+  buildCachedPluginIconUrl,
+  PLUGIN_ICON_PROXY_ORIGIN,
+} from "../../../shared/src/PluginMarketplaceTypes.js";
+import { tryGetVeloomClient } from "../services/VeloomClient.js";
+import {
   resolveProviderBrand,
   type ProviderBrandId,
   type ProviderBrandInput,
 } from "./ProviderBrandResolver.js";
 import { PROVIDER_BRAND_SVGS } from "./ProviderBrandSvgData.js";
 
+const MAX_REMOTE_ICON_CACHE = 256;
 const remoteIconStatus = new Map<string, "ok" | "error">();
 const remoteIconWaiters = new Map<string, Set<() => void>>();
 
-function sanitizeRemoteIconUrl(raw?: string | null): string | null {
+function rememberRemoteIconStatus(url: string, state: "ok" | "error"): void {
+  if (remoteIconStatus.has(url)) remoteIconStatus.delete(url);
+  else if (remoteIconStatus.size >= MAX_REMOTE_ICON_CACHE) {
+    const oldest = remoteIconStatus.keys().next().value;
+    if (oldest) remoteIconStatus.delete(oldest);
+  }
+  remoteIconStatus.set(url, state);
+}
+
+/**
+ * Resolves a provider icon URL into a local cached `veloom-media://plugin-icon/` URL
+ * so the high-privilege renderer never fetches external `https://` resources directly.
+ */
+export function resolveProxiedBrandIconUrl(raw?: string | null, useLocalIconCache = false): string | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512 || !trimmed.startsWith("https://")) return null;
-  if (/["'()\\]/.test(trimmed)) return null;
+  if (!trimmed || trimmed.length > 512 || /["'()\\]/.test(trimmed)) return null;
+  if (trimmed.startsWith(`${PLUGIN_ICON_PROXY_ORIGIN}/`)) return trimmed;
+  if (!trimmed.startsWith("https://")) return null;
+  if (!useLocalIconCache) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
-    return parsed.toString();
+    return buildCachedPluginIconUrl([parsed.toString()]);
   } catch {
     return null;
   }
@@ -46,7 +67,7 @@ function useRemoteIconLoaded(url: string | null): boolean {
     const img = new Image();
     img.referrerPolicy = "no-referrer";
     const finish = (state: "ok" | "error") => {
-      remoteIconStatus.set(url, state);
+      rememberRemoteIconStatus(url, state);
       const pending = remoteIconWaiters.get(url);
       remoteIconWaiters.delete(url);
       pending?.forEach((fn) => fn());
@@ -148,27 +169,26 @@ export function ProviderBrandIcon({
           : null
     );
 
+  const useLocalIconCache = Boolean(tryGetVeloomClient());
   const rawRemoteUrl = explicitIconUrl ?? (provider && "iconUrl" in provider ? provider.iconUrl : null);
-  const remoteUrl = resolvedBrand ? null : sanitizeRemoteIconUrl(rawRemoteUrl);
-  const remoteLoaded = useRemoteIconLoaded(remoteUrl);
+  const proxiedUrl = resolvedBrand ? null : resolveProxiedBrandIconUrl(rawRemoteUrl, useLocalIconCache);
+  const remoteLoaded = useRemoteIconLoaded(proxiedUrl);
 
   if (resolvedBrand) {
     return <BuiltInBrandSvg brandId={resolvedBrand} size={size} className={className} />;
   }
 
-  if (remoteUrl && remoteLoaded) {
-    const maskCss = `url("${remoteUrl}")`;
+  if (proxiedUrl && remoteLoaded) {
     return (
-      <span
-        className={
-          className ? `vl-brand-icon vl-brand-remote-icon ${className}` : "vl-brand-icon vl-brand-remote-icon"
-        }
-        style={{
-          width: size,
-          height: size,
-          maskImage: maskCss,
-          WebkitMaskImage: maskCss,
-        }}
+      <img
+        src={proxiedUrl}
+        width={size}
+        height={size}
+        alt=""
+        referrerPolicy="no-referrer"
+        decoding="async"
+        className={className ? `vl-brand-icon ${className}` : "vl-brand-icon"}
+        style={{ width: size, height: size, objectFit: "contain" }}
         aria-hidden="true"
       />
     );

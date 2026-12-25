@@ -359,7 +359,6 @@ export const EN_MINDMAP_SURFACE_CHARTS = {
   "ms.mm.aiReviewFullUpdate": "Full map update",
   "ms.mm.aiReviewBatchCount": "{count} batches pending",
   "ms.mm.aiReviewCollapse": "Hide details",
-  "ms.mm.aiReviewExpand": "Show details",
   "ms.mm.aiReviewReject": "Reject",
   "ms.mm.aiReviewApplying": "Applying…",
   "ms.mm.aiReviewApplySelected": "Apply selected ({count})",

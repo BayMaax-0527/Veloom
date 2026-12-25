@@ -230,10 +230,6 @@
     background: var(--vl-loomi-amber-soft);
     color: var(--vl-loomi-amber-ink);
   }
-  .tagDanger {
-    background: var(--vl-loomi-red-soft);
-    color: var(--vl-loomi-red-ink);
-  }
   .tagPurple {
     background: var(--vl-loomi-purple-soft);
     color: var(--vl-loomi-purple-ink);
@@ -885,15 +881,6 @@
   .btnAccent:hover:not(:disabled) {
     background: color-mix(in srgb, var(--vl-loomi-blue-ink) 16%, transparent);
     color: var(--vl-loomi-blue-ink);
-  }
-  .btnSuccessSoft {
-    background: var(--vl-loomi-green-soft);
-    border-color: var(--vl-loomi-green-border);
-    color: var(--vl-loomi-green-ink);
-  }
-  .btnSuccessSoft:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--vl-loomi-green-ink) 18%, var(--vl-loomi-green-soft));
-    color: var(--vl-loomi-green-ink);
   }
   .btnXs {
     height: 22px;

@@ -129,19 +129,6 @@ export const EN_DESKTOP_RUNTIME = {
   "rt.dialog.restoreBackupFilterName": "Veloom Backup Archive",
   "rt.dialog.exportDiagTitle": "Export Sanitized Diagnostics Report",
   "rt.dialog.mdReportFilterName": "Markdown Report",
-  "rt.dialog.coreExportRiskTitle": "Review Export Scope",
-  "rt.dialog.coreExportContinue": "Continue Export",
-  "rt.dialog.coreExportRiskMsg": "{count} document(s) may contain sensitive information",
-  "rt.dialog.coreExportRiskMore": " and more",
-  "rt.dialog.coreExportRiskDetail":
-    "{sample}{more}\nExported titles and body text keep their original content. Check folder sharing permissions and review recipients before forwarding.",
-  "rt.dialog.coreExportPickPreviewTitle": "Save Review Preview as Markdown Copy",
-  "rt.dialog.coreExportPickDocsTitle": "Export {count} Markdown Document(s)",
-  "rt.dialog.coreExportButton": "Export to This Folder",
-  "rt.dialog.coreExportPreviewMsg":
-    "Exports only the saved preview. Name collisions add a numeric suffix. Nothing is sent or marked complete.",
-  "rt.dialog.coreExportDocsMsg":
-    "Saves each document as a separate file. Name collisions add a numeric suffix without overwriting.",
   "rt.dialog.crashMainTitle": "Veloom Main Process Error",
   "rt.dialog.crashMainMsg":
     "The main process encountered an unexpected error. Save your work and restart Veloom.",

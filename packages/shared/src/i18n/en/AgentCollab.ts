@@ -23,7 +23,6 @@ export const EN_AGENT_COLLAB = {
   "ac.subagentTab.tabAria": "Subagent workbench tab",
   "ac.subagentTab.parentFallback": "Parent Session",
   "ac.subagentTab.lineageAria": "Subagent lineage breadcrumb",
-  "ac.subagentTab.closeTabAria": "Close subagent tab",
   "ac.subagentTab.missingTitle": "Subagent not found",
   "ac.subagentTab.emptyTitle": "No messages from this subagent yet",
   "ac.subagentTab.emptyHint": "Send a message below to guide or cold-resume this subagent.",

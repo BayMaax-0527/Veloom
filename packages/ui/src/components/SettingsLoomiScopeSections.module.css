@@ -23,7 +23,7 @@
 
   .headerBadgeWarn {
     background: var(--vl-warn-soft);
-    color: var(--vl-warn-label);
+    color: var(--vl-warning-ink);
   }
 
   .headerBadgeDanger {
@@ -277,7 +277,7 @@
     display: block;
     margin-top: 4px;
     font-size: var(--vl-text-xs);
-    color: var(--vl-warn-label);
+    color: var(--vl-warning-ink);
   }
 
   .sourceActions {
@@ -382,7 +382,7 @@
     gap: 4px;
     padding: 10px 18px;
     background: var(--vl-warn-soft);
-    color: var(--vl-warn-label);
+    color: var(--vl-warning-ink);
     font-size: var(--vl-text-xs);
     line-height: 1.5;
     border-bottom: var(--vl-border-width) solid var(--vl-modal-hair);
@@ -445,7 +445,7 @@
     margin: 2px 0 0;
     font-size: var(--vl-text-xs);
     line-height: 1.5;
-    color: var(--vl-warn-label);
+    color: var(--vl-warning-ink);
   }
 
   .diagRowActions {

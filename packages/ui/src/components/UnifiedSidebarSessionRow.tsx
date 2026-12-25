@@ -1,5 +1,7 @@
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import { Archive, Check, Loader2, MoreHorizontal, Pencil, Pin, Trash2 } from "lucide-react";
+import type React from "react";
+import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationOrganization, SessionRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
@@ -62,7 +64,59 @@ export function UnifiedSidebarSessionRow({
   onReorderSession,
 }: UnifiedSidebarSessionRowProps) {
   const { locale, t } = useT();
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const menuOpen = openRowMenu?.id === item.id;
+  const wasOpenRef = useRef(false);
+  const skipFocusReturnRef = useRef(false);
+
+  useEffect(() => {
+    if (menuOpen) {
+      wasOpenRef.current = true;
+      skipFocusReturnRef.current = false;
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (!skipFocusReturnRef.current) {
+        triggerRef.current?.focus();
+      }
+      skipFocusReturnRef.current = false;
+    }
+  }, [menuOpen]);
+
+  function handleMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRowMenu();
+      triggerRef.current?.focus();
+      return;
+    }
+    if (event.key === "Tab") {
+      onCloseRowMenu();
+      return;
+    }
+    const items = menuRef.current
+      ? Array.from(menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+      : [];
+    if (items.length === 0) return;
+    const idx = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(idx + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(idx <= 0 ? items.length : idx) - 1]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  }
+
   const displayTitle = formatSessionTitle(item.title, locale);
   const statusToneClass = sessionStatus ? SESSION_STATUS_TONE_CLASS[sessionStatus.tone] : null;
   const statusAccessibleLabel = sessionStatus?.title ?? sessionStatus?.label;
@@ -144,12 +198,14 @@ export function UnifiedSidebarSessionRow({
       <div className="vl-session-actions" data-popover-root>
         <div className="vl-popover-anchor">
           <button
+            ref={triggerRef}
             type="button"
             className="vl-icon-button vl-icon-button-xs"
             title={t("sidebar.moreActions")}
             aria-label={t("sidebar.moreActions")}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
             onClick={(e) => {
               e.stopPropagation();
               const estimatedH =
@@ -164,6 +220,11 @@ export function UnifiedSidebarSessionRow({
             openRowMenu &&
             createPortal(
               <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                aria-label={t("sidebar.moreActions")}
+                tabIndex={-1}
                 className="vl-menu vl-menu-portal"
                 data-popover-root
                 style={{
@@ -171,11 +232,14 @@ export function UnifiedSidebarSessionRow({
                   bottom: openRowMenu.bottom,
                   left: openRowMenu.left,
                 }}
+                onKeyDown={handleMenuKeyDown}
               >
                 <button
                   type="button"
+                  role="menuitem"
                   className="vl-menu-item"
                   onClick={() => {
+                    skipFocusReturnRef.current = true;
                     onCloseRowMenu();
                     onStartRename(item, displayTitle);
                   }}
@@ -185,6 +249,7 @@ export function UnifiedSidebarSessionRow({
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   className="vl-menu-item"
                   onClick={() => {
                     onCloseRowMenu();
@@ -197,6 +262,7 @@ export function UnifiedSidebarSessionRow({
                 {!item.archived && (
                   <button
                     type="button"
+                    role="menuitem"
                     className="vl-menu-item"
                     onClick={() => {
                       onCloseRowMenu();
@@ -210,10 +276,13 @@ export function UnifiedSidebarSessionRow({
 
                 {organization.groups.length > 0 && (
                   <>
-                    <div className="vl-menu-sep" />
-                    <div className="vl-menu-label">{t("sidebar.moveToGroup")}</div>
+                    <div className="vl-menu-sep" role="separator" />
+                    <div className="vl-menu-label" role="presentation">
+                      {t("sidebar.moveToGroup")}
+                    </div>
                     <button
                       type="button"
+                      role="menuitem"
                       className="vl-menu-item"
                       onClick={() => {
                         onCloseRowMenu();
@@ -227,6 +296,7 @@ export function UnifiedSidebarSessionRow({
                       <button
                         key={g.id}
                         type="button"
+                        role="menuitem"
                         className="vl-menu-item"
                         onClick={() => {
                           onCloseRowMenu();
@@ -240,11 +310,13 @@ export function UnifiedSidebarSessionRow({
                   </>
                 )}
 
-                <div className="vl-menu-sep" />
+                <div className="vl-menu-sep" role="separator" />
                 <button
                   type="button"
+                  role="menuitem"
                   className="vl-menu-item danger"
                   onClick={() => {
+                    skipFocusReturnRef.current = true;
                     onCloseRowMenu();
                     void (async () => {
                       const confirmed = await confirmAction({

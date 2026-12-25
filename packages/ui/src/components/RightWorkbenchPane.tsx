@@ -15,8 +15,10 @@ import {
 import { isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
 import type {
   CanvasDraftRecord,
+  EnterKeyMode,
   FileEntry,
   PromptAttachment,
+  ProviderId,
   SearchLocation,
   SidechatThread,
 } from "../../../shared/src/Types.js";
@@ -26,9 +28,10 @@ import type { AgentController } from "../app/UseProactiveAgent.js";
 import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
-import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
+import { canReviewDraftFile, clearEditorDraft, migrateEditorDraft } from "./EditorDrafts.js";
 import { FloatingToastViewport, pushFloatingToast, ToastScopeProvider } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
+import { sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
 import { RightWorkbenchSendToAiPill } from "./RightWorkbenchSendToAiPill.js";
 import { RightWorkbenchTabBody } from "./RightWorkbenchTabBody.js";
 import { RightWorkbenchTabStrip } from "./RightWorkbenchTabStrip.js";
@@ -50,6 +53,7 @@ import {
   upsertSubagentTab,
   type WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
+import { subscribeProjectFileDeleted } from "./SpaceViewHelpers.js";
 
 export type {
   ArtifactPreviewRequest,
@@ -59,6 +63,14 @@ export type {
   SubagentTabRequest,
   WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
+
+const ARTIFACT_TITLE_KEYS = {
+  "veloom-ui": "dr.pane.artUi",
+  "veloom-app": "dr.pane.artApp",
+  "veloom-chart": "dr.pane.artChart",
+  svg: "dr.pane.artSvg",
+  html: "dr.pane.artHtml",
+} as const;
 
 export const MAX_RIGHT_BROWSER_TABS = 12;
 
@@ -188,8 +200,11 @@ interface RightWorkbenchPaneProps {
     text: string
   ) => Promise<{ ok: boolean; error?: string } | void>;
   onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
+  /** @deprecated No-op retained for existing host callers. */
   onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertSidechatReply?: (text: string) => void;
+  enterKeyMode?: EnterKeyMode;
+  getProviderLabel?: (providerId: ProviderId | null | undefined) => string;
   subagentCollab?: RightWorkbenchSubagentCollabProps;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   fullscreen: boolean;
@@ -244,8 +259,9 @@ export function RightWorkbenchPane({
   sidechats,
   onSendSidechatMessage,
   onStopSidechat,
-  onCloseSidechat,
   onInsertSidechatReply,
+  enterKeyMode,
+  getProviderLabel,
   subagentCollab,
   fileChangedSignal,
   fullscreen,
@@ -284,6 +300,7 @@ export function RightWorkbenchPane({
   }, [tabs, activeTabId, onTabsChange]);
   const tabSendActionRef = useRef<(() => Promise<boolean> | boolean) | null>(null);
   const lastClearedSendTabIdRef = useRef<string | null>(activeTabId);
+  const [registeredSendTabId, setRegisteredSendTabId] = useState<string | null>(null);
 
   // Clear stale Send-to-AI callback synchronously during render when switching tabs
   // so the newly active child's useEffect can register its callback right after commit.
@@ -294,6 +311,8 @@ export function RightWorkbenchPane({
 
   const registerActiveTabSendAction = useCallback((fn: (() => Promise<boolean> | boolean) | null) => {
     tabSendActionRef.current = fn;
+    const next = fn ? activeTabIdRef.current : null;
+    setRegisteredSendTabId((prev) => (prev === next ? prev : next));
   }, []);
 
   const loomiMode = Boolean(loomiAgent);
@@ -386,7 +405,10 @@ export function RightWorkbenchPane({
   }, []);
 
   const openBrowserTab = useCallback((url = "", replaceGuideId?: string) => {
-    const tab = createBrowserTabItem(url);
+    const trimmed = url.trim();
+    const safeUrl = trimmed ? sanitizeSafeHttpUrl(trimmed) : "";
+    if (trimmed && !safeUrl) return;
+    const tab = createBrowserTabItem(safeUrl ?? "");
     const snapshot = tabsRef.current;
     const { tabs: nextTabs, nextActiveId } = upsertBoundedBrowserTab(
       snapshot,
@@ -504,17 +526,7 @@ export function RightWorkbenchPane({
       isSurfaceArtifact && normalizedLocation
         ? `artifact:${requestedArtifact.lang}:${JSON.stringify([normalizedLocation.owner, normalizedLocation.slot])}`
         : `artifact:${requestedArtifact.seq}`;
-    const title =
-      requestedArtifact.title ||
-      (requestedArtifact.lang === "veloom-ui"
-        ? translate("dr.pane.artUi")
-        : requestedArtifact.lang === "veloom-app"
-          ? translate("dr.pane.artApp")
-          : requestedArtifact.lang === "veloom-chart"
-            ? translate("dr.pane.artChart")
-            : requestedArtifact.lang === "svg"
-              ? translate("dr.pane.artSvg")
-              : translate("dr.pane.artHtml"));
+    const title = requestedArtifact.title || translate(ARTIFACT_TITLE_KEYS[requestedArtifact.lang]);
     const nextTab: RightTabItem = {
       id,
       kind: "artifact",
@@ -523,12 +535,11 @@ export function RightWorkbenchPane({
       location: normalizedLocation,
       title,
     };
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === id)) {
-        return prev.map((t) => (t.id === id ? nextTab : t));
-      }
-      return appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current);
-    });
+    setTabs((prev) =>
+      prev.some((t) => t.id === id)
+        ? prev.map((t) => (t.id === id ? nextTab : t))
+        : appendOrReplaceSoleGuideTab(prev, nextTab, activeSessionIdRef.current)
+    );
     setActiveTabId(id);
     onConsumeRequestedArtifact?.();
   }, [requestedArtifact, onConsumeRequestedArtifact]);
@@ -538,49 +549,44 @@ export function RightWorkbenchPane({
     if (!requestedWebUrl) return;
     const targetUrl = typeof requestedWebUrl === "string" ? requestedWebUrl : requestedWebUrl.url;
     const targetSeq = typeof requestedWebUrl === "string" ? undefined : requestedWebUrl.seq;
-    let isAllowed = !targetUrl;
-    if (targetUrl) {
-      try {
-        const parsed = new URL(targetUrl);
-        isAllowed =
-          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-          !parsed.username &&
-          !parsed.password;
-      } catch {
-        isAllowed = false;
-      }
-    }
-    if (isAllowed) {
+    if (!targetUrl || sanitizeSafeHttpUrl(targetUrl)) {
       const onlyGuideId = findSoleVisibleGuideTabId(tabsRef.current, activeSessionIdRef.current) ?? undefined;
       openBrowserTab(targetUrl, onlyGuideId);
     }
     onConsumeRequestedWebUrl?.(targetSeq);
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
 
+  const matchesCurrentSession = (sid?: string | null) =>
+    !sid || activeSessionIdRef.current === undefined || sid === activeSessionIdRef.current;
+
   // Open Plan Review preview tab inside Right Workbench (native tab, zero fixed portal)
   useEffect(() => {
     if (!requestedPlanReview) return;
     setTabs((prev) => upsertPlanPreviewTab(prev, requestedPlanReview).tabs);
-    setActiveTabId(`plan_preview:${requestedPlanReview.reviewId}`);
+    if (matchesCurrentSession(requestedPlanReview.sessionId)) {
+      setActiveTabId(`plan_preview:${requestedPlanReview.reviewId}`);
+    }
     onConsumeRequestedPlanReview?.();
   }, [requestedPlanReview, onConsumeRequestedPlanReview]);
 
   // Open native Sidechat tab inside Right Workbench
   useEffect(() => {
     if (!requestedSidechat) return;
-    setTabs((prev) => upsertSidechatTab(prev, requestedSidechat, activeSessionId).tabs);
-    setActiveTabId(`sidechat:${requestedSidechat.sidechatId}`);
+    setTabs((prev) => upsertSidechatTab(prev, requestedSidechat, activeSessionIdRef.current).tabs);
+    if (matchesCurrentSession(requestedSidechat.sessionId)) {
+      setActiveTabId(`sidechat:${requestedSidechat.sidechatId}`);
+    }
     onConsumeRequestedSidechat?.();
-  }, [requestedSidechat, activeSessionId, onConsumeRequestedSidechat]);
+  }, [requestedSidechat, onConsumeRequestedSidechat]);
 
   // Open native Subagent tab inside Right Workbench
   useEffect(() => {
     const req = subagentCollab?.requestedSubagent;
     if (!req) return;
-    setTabs((prev) => upsertSubagentTab(prev, req, activeSessionId).tabs);
-    setActiveTabId(`subagent:${req.subagentId}`);
+    setTabs((prev) => upsertSubagentTab(prev, req, activeSessionIdRef.current).tabs);
+    if (matchesCurrentSession(req.sessionId)) setActiveTabId(`subagent:${req.subagentId}`);
     subagentCollab?.onConsumeRequestedSubagent?.();
-  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent, activeSessionId]);
+  }, [subagentCollab?.requestedSubagent, subagentCollab?.onConsumeRequestedSubagent]);
 
   useEffect(() => {
     if (!resolvedPlanReview) return;
@@ -617,6 +623,8 @@ export function RightWorkbenchPane({
           tone: "danger",
         });
         if (!discard) return;
+        clearEditorDraft(target.entry.path, "md");
+        clearEditorDraft(target.entry.path, "map");
       }
     }
 
@@ -629,6 +637,7 @@ export function RightWorkbenchPane({
       currentSessionId
     );
     setTabs((prev) => prev.filter((t) => t.id !== tabId));
+    if (visibleIdx < 0) return;
     if (nextVisible.length === 0) {
       setActiveTabId("");
       onCollapse();
@@ -649,9 +658,18 @@ export function RightWorkbenchPane({
         if (t.kind !== "preview") continue;
         const updatedPath = movedPath(t.entry.path, change);
         if (updatedPath !== t.entry.path) {
-          clearEditorDraft(t.entry.path, "md");
-          clearEditorDraft(t.entry.path, "map");
-          if (currentActive === t.id) nextActiveId = `preview:${updatedPath}`;
+          if (t.dirty) {
+            migrateEditorDraft(t.entry.path, updatedPath, "md");
+            migrateEditorDraft(t.entry.path, updatedPath, "map");
+          } else {
+            clearEditorDraft(t.entry.path, "md");
+            clearEditorDraft(t.entry.path, "map");
+          }
+          const nextTabId = `preview:${updatedPath}`;
+          for (const [sid, remembered] of activeTabBySessionRef.current) {
+            if (remembered === t.id) activeTabBySessionRef.current.set(sid, nextTabId);
+          }
+          if (currentActive === t.id) nextActiveId = nextTabId;
         }
       }
       setTabs((prev) =>
@@ -665,7 +683,7 @@ export function RightWorkbenchPane({
             id: `preview:${updatedPath}`,
             title: nextEntry.name,
             entry: nextEntry,
-            dirty: false,
+            dirty: t.dirty,
           };
         })
       );
@@ -676,14 +694,17 @@ export function RightWorkbenchPane({
 
   const handleFileDeleted = useCallback((targetPath: string, isDirectory: boolean) => {
     const currentSessionId = activeSessionIdRef.current;
+    const prevActiveId = activeTabIdRef.current;
     const outcome = resolveTabsAfterFileDeleted(
       tabsRef.current,
-      activeTabIdRef.current,
+      prevActiveId,
       currentSessionId,
       targetPath,
       isDirectory
     );
     if (!outcome.changed) return;
+    tabsRef.current = outcome.nextTabs;
+    activeTabIdRef.current = outcome.nextActiveId;
     for (const deletedPath of outcome.deletedPaths) {
       clearEditorDraft(deletedPath, "md");
       clearEditorDraft(deletedPath, "map");
@@ -701,7 +722,7 @@ export function RightWorkbenchPane({
       }
       return filtered;
     });
-    if (outcome.nextActiveId !== activeTabIdRef.current) {
+    if (outcome.nextActiveId !== prevActiveId) {
       setActiveTabId(outcome.nextActiveId);
     }
   }, []);
@@ -774,6 +795,12 @@ export function RightWorkbenchPane({
   useProjectPathChange(({ root, from, to, directory }) => {
     if (sameWorkspacePath(root, projectRoot)) handleFileRenamed(from, to, directory);
   });
+  useEffect(() => {
+    if (!projectRoot) return;
+    return subscribeProjectFileDeleted((detail) => {
+      if (sameWorkspacePath(detail.root, projectRoot)) handleFileDeleted(detail.path, detail.directory);
+    });
+  }, [projectRoot, handleFileDeleted]);
 
   const activePreviewEntry = activeTab?.kind === "preview" ? activeTab.entry : null;
   const activePreviewPath = activePreviewEntry?.path ?? null;
@@ -785,7 +812,7 @@ export function RightWorkbenchPane({
           !isSpreadsheetExt(activePreviewEntry.ext) &&
           !isImageMediaExt(activePreviewEntry.ext) &&
           !isVideoMediaExt(activePreviewEntry.ext) &&
-          canReviewDraftFile(activePreviewEntry.name)))
+          canReviewDraftFile(activePreviewEntry.ext)))
   );
   const activeTabHasOwnDrafts = Boolean(
     activePreviewPath &&
@@ -894,8 +921,9 @@ export function RightWorkbenchPane({
             sidechats={sidechats}
             onSendSidechatMessage={onSendSidechatMessage}
             onStopSidechat={onStopSidechat}
-            onCloseSidechat={onCloseSidechat}
             onInsertSidechatReply={onInsertSidechatReply}
+            enterKeyMode={enterKeyMode}
+            getProviderLabel={getProviderLabel}
             subagentCollab={subagentCollab}
             onCloseTab={(tabId) => void closeTab(tabId)}
             onRegisterActiveTabSendAction={registerActiveTabSendAction}
@@ -906,6 +934,7 @@ export function RightWorkbenchPane({
             activeTab={!agentTab ? activeTab : null}
             activeTabId={activeTabId}
             tabSendActionRef={tabSendActionRef}
+            hasRegisteredSendAction={registeredSendTabId === activeTabId}
             onAskAiForSelection={onAskAiForSelection}
             onAttachFileToChat={onAttachFileToChat}
           />

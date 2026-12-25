@@ -87,6 +87,7 @@ export function SpaceOrganizerPanel({
   const springDirRef = useRef<string | null>(null);
   const springTimerRef = useRef<number | null>(null);
   const flashTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const treeRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -114,7 +115,14 @@ export function SpaceOrganizerPanel({
   useEffect(() => {
     return () => {
       clearSpringState();
-      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
     };
   }, [clearSpringState]);
 
@@ -204,7 +212,11 @@ export function SpaceOrganizerPanel({
       if (parentDir !== project.path) {
         expandFolder(parentDir);
       }
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = window.setTimeout(() => {
+        focusTimerRef.current = null;
+        inputRef.current?.focus();
+      }, 0);
     },
     [project.path, expandFolder]
   );

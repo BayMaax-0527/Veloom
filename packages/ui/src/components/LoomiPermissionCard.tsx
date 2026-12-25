@@ -1,5 +1,7 @@
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import {
   extractCuaTargetAppName,
@@ -32,6 +34,32 @@ export function LoomiPermissionCard({
 }: LoomiPermissionCardProps) {
   const { locale, t } = useT();
   const { inCooldown, buttonsDisabled, runGuarded } = usePermissionActionGuard(request.requestId, cooldownMs);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [request.requestId]);
+
+  async function decide(optionId: string | null) {
+    setSubmitError(null);
+    await runGuarded(async () => {
+      try {
+        await onRespond(request.sessionId, request.requestId, optionId);
+      } catch (err) {
+        if (mountedRef.current) {
+          setSubmitError(formatIpcError(err, t("error.permissionSubmitFailed")));
+        }
+      }
+    });
+  }
 
   // CUA & high-risk classification relies strictly on host-authenticated `request.cua`.
   const isCuaRequest = isComputerUsePermissionRequest(request);
@@ -122,6 +150,20 @@ export function LoomiPermissionCard({
           </pre>
         </div>
       )}
+      {submitError && (
+        <div className={styles.body}>
+          <div
+            role="alert"
+            style={{
+              color: "var(--vl-danger)",
+              fontSize: "var(--vl-text-xs)",
+              lineHeight: 1.45,
+            }}
+          >
+            {submitError}
+          </div>
+        </div>
+      )}
       <div className={styles.foot}>
         <div className={styles.footLeft}>
           {inCooldown
@@ -137,9 +179,7 @@ export function LoomiPermissionCard({
               type="button"
               disabled={buttonsDisabled}
               className={optionButtonClass(opt.kind)}
-              onClick={() =>
-                void runGuarded(() => onRespond(request.sessionId, request.requestId, opt.optionId))
-              }
+              onClick={() => void decide(opt.optionId)}
             >
               {optionLabel(opt)}
             </button>

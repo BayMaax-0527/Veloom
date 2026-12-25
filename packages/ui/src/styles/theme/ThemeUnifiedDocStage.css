@@ -163,18 +163,6 @@
   margin-top: -6px;
 }
 
-.word-block-idx {
-  position: absolute;
-  right: calc(100% + 4px);
-  top: 8px;
-  width: 24px;
-  min-width: 0;
-  padding-top: 0;
-  text-align: right;
-  opacity: 0.65;
-  pointer-events: none;
-}
-
 .office-wrap.compact .word-block {
   padding: 4px 8px;
   margin-inline: -8px;
@@ -539,11 +527,6 @@
   color: var(--vl-muted);
 }
 
-.selection-bar {
-  padding: 6px 20px;
-  border-top: var(--vl-border-width) solid var(--vl-modal-hair);
-}
-
 /* Clear Floating Bottom-Right V-Orb ONLY Where Quick Chat Actually Mounts (Never inside .right-pane) */
 body:has(.vl-quick-chat:not([data-pinned])) .space-page .mde-statusbar,
 body:has(.vl-quick-chat:not([data-pinned])) .space-page .mm-statusbar,
@@ -554,25 +537,15 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .mde-statu
   padding-right: 68px;
 }
 
-body:has(.vl-quick-chat:not([data-pinned])) .space-page .selection-bar,
-body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection-bar {
-  padding-right: 68px;
-}
-
 .right-pane .mde-statusbar,
 .right-pane .mm-statusbar,
 .right-pane .sheet-footer,
 .right-pane .vl-viewer-statusbar,
-.right-pane .selection-bar,
 .mde-root.compact .mde-statusbar,
-.mde-root.compact .selection-bar,
 .mm-wrap.compact .mm-statusbar,
 .office-wrap.compact .vl-viewer-statusbar,
-.office-wrap.compact .selection-bar,
 .pdf-wrap.compact .vl-viewer-statusbar,
-.pdf-wrap.compact .selection-bar,
-.sheet-wrap.compact .sheet-footer,
-.sheet-wrap.compact .selection-bar {
+.sheet-wrap.compact .sheet-footer {
   padding-inline: 12px;
 }
 
@@ -794,11 +767,7 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   padding: 14px 0;
 }
 
-/* Lift Send-to-AI Pill Above Active Selection Bar & Hide In Fullscreen */
-.rp-content-shell:has(.selection-bar) .rp-send-ai {
-  bottom: 82px;
-}
-
+/* Hide Send-to-AI Pill In Fullscreen */
 .right-pane.fullscreen .rp-send-ai {
   display: none;
 }

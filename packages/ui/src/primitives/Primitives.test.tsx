@@ -19,10 +19,7 @@ import {
   Icon,
   Input,
   Popover,
-  SearchInput,
   Select,
-  SettingRow,
-  SettingSection,
   Switch,
   Tabs,
   TabsContent,
@@ -135,25 +132,24 @@ describe("Veloom UI Primitives", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Input marks aria-invalid and SearchInput clears text via clear button", () => {
-    function SearchHarness() {
+  it("Input marks aria-invalid and updates controlled value cleanly", () => {
+    function InputHarness() {
       const [query, setQuery] = useState("脉络");
       return (
         <div>
           <Input aria-label="端口" invalid defaultValue="bad" />
-          <SearchInput aria-label="筛选列表" value={query} onValueChange={setQuery} />
+          <Input aria-label="筛选列表" pill value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       );
     }
 
-    render(<SearchHarness />);
+    render(<InputHarness />);
     expect(screen.getByLabelText("端口").getAttribute("aria-invalid")).toBe("true");
     const search = screen.getByLabelText("筛选列表") as HTMLInputElement;
     expect(search.value).toBe("脉络");
 
-    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    fireEvent.change(search, { target: { value: "" } });
     expect(search.value).toBe("");
-    expect(screen.queryByRole("button", { name: "清空搜索" })).toBeNull();
   });
 
   it("Popover toggles open state, closes on Escape and outside pointerdown", () => {
@@ -204,21 +200,19 @@ describe("Veloom UI Primitives", () => {
     expect(screen.getByTestId("decorative-icon").getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("Select, SettingSection/SettingRow, and Card compose cleanly with accessible controls", () => {
+  it("Select and Card compose cleanly with accessible controls", () => {
     const onChange = vi.fn();
     render(
-      <SettingSection title="Network" description="Search service defaults" ariaLabel="Network settings">
-        <SettingRow label="Search Channel" description="Choose preferred public search channel">
-          <Select aria-label="Search Channel" defaultValue="auto" onChange={(e) => onChange(e.target.value)}>
-            <option value="auto">Auto</option>
-            <option value="host">Host</option>
-          </Select>
-        </SettingRow>
+      <div>
+        <Select aria-label="Search Channel" defaultValue="auto" onChange={(e) => onChange(e.target.value)}>
+          <option value="auto">Auto</option>
+          <option value="host">Host</option>
+        </Select>
         <Card tone="tinted" padding="sm">
           <CardHeader title="Brave Search" subtitle="Structured public web search" />
           <CardBody>Configured</CardBody>
         </Card>
-      </SettingSection>
+      </div>
     );
 
     const select = screen.getByRole("combobox", { name: "Search Channel" }) as HTMLSelectElement;

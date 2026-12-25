@@ -11,6 +11,7 @@ import { installMockVeloomClient } from "../services/VeloomClient.js";
 import { ConfirmDialogHost } from "./ConfirmDialog.js";
 import { RightWorkbenchPane } from "./RightWorkbenchPane.js";
 import { SpaceView } from "./SpaceView.js";
+import { publishProjectFileDeleted } from "./SpaceViewHelpers.js";
 import { spaceSelection } from "./SpaceSelection.js";
 
 vi.mock("./RightWorkbenchTabBody.js", () => ({ RightWorkbenchTabBody: () => null }));
@@ -386,5 +387,58 @@ describe("Space and session drafts", () => {
     expect(selection.files).toEqual([quote]);
     expect(selection.hidden.size).toBe(2);
     expect(selection.paths.length).toBe(3);
+  });
+
+  it("closes matching RightWorkbenchPane preview tabs on Space project-file-deleted events without dangling activeTabId", () => {
+    const tabs = vi.fn();
+    render(
+      <RightWorkbenchPane
+        projectRoot={project.path}
+        visible={true}
+        fullscreen={false}
+        initialState={{
+          tabs: [
+            {
+              id: "preview:" + quote.path,
+              kind: "preview",
+              title: quote.name,
+              entry: quote,
+              initialMode: "preview",
+            },
+            {
+              id: "preview:" + scope.path,
+              kind: "preview",
+              title: scope.name,
+              entry: scope,
+              initialMode: "preview",
+            },
+          ],
+          activeTabId: "preview:" + quote.path,
+        }}
+        onTabsChange={tabs}
+        onToggleFullscreen={noop}
+        onCollapse={noop}
+        onRefreshDrafts={async () => {}}
+        drafts={[]}
+        onAskAiForSelection={noop}
+      />
+    );
+
+    // Different project root is ignored
+    act(() => {
+      publishProjectFileDeleted({ root: "/other-project", path: quote.path, directory: false });
+    });
+    expect(tabs.mock.calls.at(-1)?.[0].tabs).toHaveLength(2);
+
+    // Same-tick batch + duplicate delete closes both preview tabs and lands on one valid guide tab
+    act(() => {
+      publishProjectFileDeleted({ root: project.path, path: quote.path, directory: false });
+      publishProjectFileDeleted({ root: project.path, path: quote.path, directory: false });
+      publishProjectFileDeleted({ root: project.path, path: scope.path, directory: false });
+    });
+    const latest = tabs.mock.calls.at(-1)?.[0];
+    expect(latest.tabs).toHaveLength(1);
+    expect(latest.tabs[0].kind).toBe("guide");
+    expect(latest.activeTabId).toBe(latest.tabs[0].id);
   });
 });

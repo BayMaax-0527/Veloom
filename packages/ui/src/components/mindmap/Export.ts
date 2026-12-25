@@ -1,5 +1,6 @@
 import { getActiveLocale, t } from "@veloom/shared/I18n.js";
 import {
+  sanitizeMindMapWebUrl,
   serializeMindMapToPlaybook,
   type MindMapDocument,
   type MindMapNode,
@@ -399,9 +400,14 @@ export async function exportMindMapToFile(
       .map((n) => {
         const items: string[] = [];
         if (n.url) {
-          items.push(
-            `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(n.url)}">${escapeXml(n.url)}</a>`
-          );
+          const safeUrl = sanitizeMindMapWebUrl(n.url);
+          if (safeUrl) {
+            items.push(
+              `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(safeUrl)}">${escapeXml(safeUrl)}</a>`
+            );
+          } else {
+            items.push(`<code>${escapeXml(n.url)}</code>`);
+          }
         }
         if (n.filePath) {
           items.push(`<code>${escapeXml(n.filePath)}</code>`);
@@ -409,19 +415,29 @@ export async function exportMindMapToFile(
         for (const ref of n.refs ?? []) {
           if (ref.target === n.url || ref.target === n.filePath) continue;
           if (ref.kind === "url") {
-            items.push(
-              `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(ref.target)}">${escapeXml(ref.label || ref.target)}</a>`
-            );
+            const safeRefUrl = sanitizeMindMapWebUrl(ref.target);
+            if (safeRefUrl) {
+              items.push(
+                `<a target="_blank" rel="noopener noreferrer" href="${escapeXml(safeRefUrl)}">${escapeXml(ref.label || safeRefUrl)}</a>`
+              );
+            } else {
+              items.push(
+                `<code>${escapeXml(ref.label ? `${ref.label} (${ref.target})` : ref.target)}</code>`
+              );
+            }
           } else {
             items.push(`<code>${escapeXml(ref.label ? `${ref.label} (${ref.target})` : ref.target)}</code>`);
           }
         }
-        return `<li><strong>${escapeXml(n.label)}</strong> · ${items.join(" · ")}</li>`;
+        return items.length > 0
+          ? `<li><strong>${escapeXml(n.label)}</strong> · ${items.join(" · ")}</li>`
+          : "";
       })
+      .filter(Boolean)
       .join("");
 
     const html =
-      `<!doctype html><html lang="${getActiveLocale()}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<!doctype html><html lang="${getActiveLocale()}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none';"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${escapeXml(rootTitle)}</title>` +
       `<style>body{max-width:1200px;margin:32px auto;padding:0 24px;color:#18181b;font:15px/1.65 -apple-system,'PingFang SC',sans-serif}svg{display:block;width:100%;height:auto;border:1px solid #e4e4e7;border-radius:12px}details{margin-top:20px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#f7f7f7;padding:14px;border-radius:8px}a{color:#2563eb;overflow-wrap:anywhere}</style>` +
       `<main><h1>${escapeXml(rootTitle)}</h1>${svg.xml}` +

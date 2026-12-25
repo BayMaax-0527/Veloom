@@ -164,10 +164,38 @@ export const blockAnchor = createState("veloomBlockAnchor", {
   parse: (value) => (typeof value === "string" && BLOCK_ANCHOR_PATTERN.test(value) ? value : ""),
 });
 
+const UNSAFE_DOCUMENT_URL_CHARS_RE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+function isSafeHttpWebUrl(trimmed: string): boolean {
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeDocumentUrl(url: string): boolean {
   const trimmed = (url || "").trim();
-  if (!trimmed) return false;
-  if (/^(?:https?:\/\/|mailto:|file:\/\/|#|\/|\.\.?\/)/i.test(trimmed)) return true;
+  if (!trimmed || UNSAFE_DOCUMENT_URL_CHARS_RE.test(trimmed)) return false;
+  if (/^https?:\/\//i.test(trimmed)) return isSafeHttpWebUrl(trimmed);
+  if (/^(?:mailto:|file:\/\/|#|\/|\.\.?\/)/i.test(trimmed)) return true;
+  return false;
+}
+
+/**
+ * Strict URL allowlist for standalone exported HTML documents: permits only
+ * valid HTTP(S) without embedded credentials, `mailto:`, and `#fragment` anchors.
+ * Explicitly blocks `file://` (including UNC shares) and all unknown URI schemes.
+ */
+export function isSafeStandaloneExportUrl(url: string): boolean {
+  const trimmed = (url || "").trim();
+  if (!trimmed || UNSAFE_DOCUMENT_URL_CHARS_RE.test(trimmed)) return false;
+  if (/^https?:\/\//i.test(trimmed)) return isSafeHttpWebUrl(trimmed);
+  if (/^(?:mailto:|#)/i.test(trimmed)) return true;
   return false;
 }
 

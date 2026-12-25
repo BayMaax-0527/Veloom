@@ -16,138 +16,19 @@ import {
   matterAttachmentHandle,
   type MatterTurnTarget,
 } from "../../../shared/src/MatterAttachment.js";
-import type {
-  AppPreferences,
-  CanvasDraftRecord,
-  SearchLocation,
-  MessageRecord,
-  PermissionRequestPayload,
-  ProjectRecord,
-  PromptAttachment,
-  ProviderConfigState,
-  ProviderId,
-  ProviderInfo,
-  SessionRecord,
-} from "../../../shared/src/Types.js";
-import type { WorkbenchTabs } from "../components/RightWorkbenchPane.js";
-import type { SpaceCategory } from "../components/SpaceView.js";
-import {
-  addReference,
-  type AppNavTab,
-  type InlineAiTaskState,
-  type QuickSourceItem,
-  type SpaceLocation,
-} from "./AppTypes.js";
+import type { MessageRecord, ProjectRecord, ProviderId } from "../../../shared/src/Types.js";
+import { addReference } from "./AppTypes.js";
 import { createChatSecondaryActions } from "./UseChatSecondaryActions.js";
-import { useRejectedChatDraft, type MatterAccess, type SetChatAttachments } from "./UseMatterDrafts.js";
-import type { useChatText, useChatSessionMemory } from "./UseChatSessionMemory.js";
+import { useRejectedChatDraft } from "./UseMatterDrafts.js";
 import { invalidMindMapBranch } from "../components/mindmap/MindMapBranchSelection.js";
 import { MIND_MAP_BRANCH_ERROR } from "../../../shared/src/Mindmap.js";
 import { hasChatPayload, parseControlSlashCommand } from "../components/ComposerHelpers.js";
+import { clearProjectEditorDrafts } from "../components/EditorDrafts.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
+import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
+import type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
-export interface UseChatActionsParams {
-  activeSession: SessionRecord | null;
-  taskMenu?: import("../components/TaskAccessMenu.js").TaskMenu;
-  visibleModelId: string | null;
-  access: MatterAccess;
-  refreshMatterAccess: () => Promise<void>;
-  restoreText: ReturnType<typeof useChatText>["restore"];
-  restoreQuickText: ReturnType<typeof useChatText>["restore"];
-  retainUnsent: ReturnType<typeof useChatSessionMemory>["retainUnsent"];
-  navTab: AppNavTab;
-  preferences: AppPreferences;
-  providers: ProviderInfo[];
-  setProviders: React.Dispatch<React.SetStateAction<ProviderInfo[]>>;
-  activeProject: ProjectRecord | null;
-  activeProjectId: string | null;
-  activeProjectPathRef: React.MutableRefObject<string | undefined>;
-  displayedProjectId: React.MutableRefObject<string | null>;
-  setProjects: React.Dispatch<React.SetStateAction<ProjectRecord[]>>;
-  setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
-  sessions: SessionRecord[];
-  setSessions: React.Dispatch<React.SetStateAction<SessionRecord[]>>;
-  activeSessionId: string | null;
-  setActiveSessionId: React.Dispatch<React.SetStateAction<string | null>>;
-  activeSessionRef: React.MutableRefObject<string | null>;
-  searchQuery: string;
-  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
-  pendingJumpSessionIdRef: React.MutableRefObject<string | null>;
-  messages?: MessageRecord[];
-  setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
-  currentProviderId: ProviderId;
-  currentModelId: string | null;
-  currentThoughtLevel: string | null;
-  currentModeId: string | null;
-  draftProviderId: ProviderId;
-  setDraftProviderId: React.Dispatch<React.SetStateAction<ProviderId>>;
-  draftModelId: string | null;
-  setDraftModelId: React.Dispatch<React.SetStateAction<string | null>>;
-  draftThoughtLevel: string | null;
-  setDraftThoughtLevel: React.Dispatch<React.SetStateAction<string | null>>;
-  draftModeId: string | null;
-  setDraftModeId: React.Dispatch<React.SetStateAction<string | null>>;
-  draftLoomRef: boolean;
-  setDraftLoomRef: React.Dispatch<React.SetStateAction<boolean>>;
-  setProviderConfigs: React.Dispatch<React.SetStateAction<Partial<Record<ProviderId, ProviderConfigState>>>>;
-  setLoadingConfig: React.Dispatch<React.SetStateAction<boolean>>;
-  hasNativeCompactCommand: boolean;
-  isStreaming: boolean;
-  input: string;
-  matterSuggestion?: string;
-  setInput: React.Dispatch<React.SetStateAction<string>>;
-  attachments: PromptAttachment[];
-  setAttachments: SetChatAttachments;
-  quickInput: string;
-  setQuickInput: React.Dispatch<React.SetStateAction<string>>;
-  quickAttachments: PromptAttachment[];
-  setQuickAttachments: React.Dispatch<React.SetStateAction<PromptAttachment[]>>;
-  quickSources: QuickSourceItem[];
-  setQuickSources: React.Dispatch<React.SetStateAction<QuickSourceItem[]>>;
-  quickPrompt: () => string;
-  setQuickOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setQuickShowTranscript: React.Dispatch<React.SetStateAction<boolean>>;
-  setQuickPinned: React.Dispatch<React.SetStateAction<boolean>>;
-  inlineAiTasksByFile: Record<string, InlineAiTaskState>;
-  setInlineAiTasksByFile: React.Dispatch<React.SetStateAction<Record<string, InlineAiTaskState>>>;
-  pendingPermission: PermissionRequestPayload | null;
-  setPendingPermissionsBySession: React.Dispatch<
-    React.SetStateAction<Record<string, PermissionRequestPayload[]>>
-  >;
-  setDrafts: React.Dispatch<React.SetStateAction<CanvasDraftRecord[]>>;
-  setErrorText: React.Dispatch<React.SetStateAction<string | null>>;
-  setSessionToast: React.Dispatch<React.SetStateAction<string | null>>;
-  setMessageTarget: React.Dispatch<
-    React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
-  >;
-  setShowJumpBottom: React.Dispatch<React.SetStateAction<boolean>>;
-  stickToBottomRef: React.MutableRefObject<boolean>;
-  setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
-  setRightPaneOpenForScope?: (
-    scopeKey: import("./UseRightPaneState.js").RightPaneScopeKey | null,
-    next: React.SetStateAction<boolean>
-  ) => void;
-  setChatRightPaneOpen?: (next: React.SetStateAction<boolean>, sessionId?: string | null) => void;
-  promoteDraftRightPane?: (projectId: string | null, sessionId: string) => void;
-  setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
-  setNavTab: (tab: AppNavTab, projectId?: string | null) => Promise<boolean>;
-  saveBeforeProjectChange: (removingId?: string) => Promise<boolean>;
-  recordVisit: () => void;
-  openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
-  openInboxDate: (date: string) => void;
-  focusTodoAction: (actionId: string) => void;
-  focusLoomSelection?: (target?: import("./UseProactiveAgent.js").AgentSelection) => void;
-  focusLoomTurn?: (target: import("./UseProactiveAgent.js").AgentTurnTarget) => Promise<{ found: boolean }>;
-  rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
-  spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
-  forgetProjectDrafts: (projectId: string) => void;
-  onOpenSidechat?: (input?: {
-    initialPrompt?: string;
-    quoteText?: string;
-    sourceMessageId?: string;
-  }) => Promise<void> | void;
-  onControlSlashCommand?: (rawText: string) => Promise<boolean>;
-}
+export type { UseChatActionsParams } from "./UseChatActionsTypes.js";
 
 export function useChatActions(params: UseChatActionsParams) {
   const {
@@ -219,6 +100,8 @@ export function useChatActions(params: UseChatActionsParams) {
   } = params;
 
   const sending = useRef(new Set<string>());
+  const isStreamingRef = useRef(isStreaming);
+  isStreamingRef.current = isStreaming;
   const recoverChatDraft = useRejectedChatDraft(params);
   const creatingSession = useRef(false);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
@@ -300,29 +183,35 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftLoomRef((v) => !v);
       return true;
     }
-    const current = sessions.find((s) => s.id === activeSessionId);
+    const targetSessionId = activeSessionId;
+    const current = sessions.find((s) => s.id === targetSessionId);
     const prevEnabled = Boolean(current?.loomReferenceEnabled);
     const next = !prevEnabled;
     setSessions((prev) =>
-      prev.map((s) => (s.id === activeSessionId ? { ...s, loomReferenceEnabled: next } : s))
+      prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: next } : s))
     );
     try {
-      const res = await window.veloom.sessions.updateConfig(activeSessionId, {
+      const res = await window.veloom.sessions.updateConfig(targetSessionId, {
         loomReferenceEnabled: next,
       });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (!next) forgetHint();
-      setSessionToast(next ? t("ah.chat.loomRefEnabledToast") : t("ah.chat.loomRefDisabledToast"));
+      if (activeSessionRef.current === targetSessionId) {
+        if (!next) forgetHint();
+        setSessionToast(next ? t("ah.chat.loomRefEnabledToast") : t("ah.chat.loomRefDisabledToast"));
+      }
       return true;
     } catch (reason) {
       setSessions((prev) =>
-        prev.map((s) => (s.id === activeSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
+        prev.map((s) => (s.id === targetSessionId ? { ...s, loomReferenceEnabled: prevEnabled } : s))
       );
-      setErrorText(reason instanceof Error ? reason.message : String(reason));
+      if (activeSessionRef.current === targetSessionId) {
+        setErrorText(reason instanceof Error ? reason.message : String(reason));
+      }
       return false;
     }
   }, [
     activeSessionId,
+    activeSessionRef,
     draftLoomRef,
     isStreaming,
     sessions,
@@ -346,15 +235,60 @@ export function useChatActions(params: UseChatActionsParams) {
 
   async function handleRemoveProject(projectId: string) {
     if (!(await saveBeforeProjectChange(projectId))) return;
+    let removedProjectPath = activeProject?.id === projectId ? activeProject.path : undefined;
+    if (!removedProjectPath) {
+      const existingProjects = await window.veloom.projects.list().catch(() => []);
+      removedProjectPath = existingProjects.find((p) => p.id === projectId)?.path;
+    }
+    const knownSessionIds = new Set<string>(
+      sessions.filter((s) => s.projectId === projectId).map((s) => s.id)
+    );
+    const listedSessions = await window.veloom.sessions.list(projectId).catch(() => []);
+    for (const s of listedSessions) knownSessionIds.add(s.id);
+    const removedSessionIds = [...knownSessionIds];
+
     await window.veloom.projects.remove(projectId);
     rightTabsByProject.current.delete(projectId);
     spacesByProject.current.delete(projectId);
+    params.clearDraftRightPane?.(projectId);
+    params.setRightPaneOpenForScope?.(`chat:draft:${projectId}`, false);
+    for (const sid of removedSessionIds) {
+      params.clearSessionRightPane?.(sid);
+      params.setRightPaneOpenForScope?.(`chat:session:${sid}`, false);
+    }
     params.forgetProjectDrafts(projectId);
+    clearProjectSessionDrafts(projectId, removedSessionIds);
+    if (removedProjectPath) clearProjectEditorDrafts(removedProjectPath);
     const list = await window.veloom.projects.list();
     setProjects(list);
     if (displayedProjectId.current === projectId) {
       setActiveProjectId(list[0]?.id ?? null);
     }
+  }
+
+  function resetDraftSession() {
+    const preferredProvider =
+      preferences.defaultProviderId &&
+      providers.some((p) => p.id === preferences.defaultProviderId && (p.ready || p.credentialsUnavailable))
+        ? preferences.defaultProviderId
+        : currentProviderId;
+    const preferredModel =
+      preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
+    const preferredThought =
+      preferredProvider === preferences.defaultProviderId
+        ? preferences.defaultThoughtLevel
+        : currentThoughtLevel;
+    const preferredMode = preferences.defaultModesByProvider?.[preferredProvider] ?? null;
+    const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
+    setDraftProviderId?.(preferredProvider);
+    setDraftModelId?.(preferredModel);
+    setDraftThoughtLevel?.(preferredThought);
+    setDraftModeId?.(preferredMode);
+    setDraftLoomRef?.(defaultLoom);
+    setErrorText?.(null);
+    setMessageTarget(null);
+    if (activeSessionRef) activeSessionRef.current = null;
+    setActiveSessionId(null);
   }
 
   async function handleNewSession() {
@@ -364,28 +298,8 @@ export function useChatActions(params: UseChatActionsParams) {
     try {
       if (!(await setNavTab("chat"))) return;
       if (displayedProjectId.current !== projectId) return;
-      const preferredProvider =
-        preferences.defaultProviderId &&
-        providers.some((p) => p.id === preferences.defaultProviderId && (p.ready || p.credentialsUnavailable))
-          ? preferences.defaultProviderId
-          : currentProviderId;
-      const preferredModel =
-        preferredProvider === preferences.defaultProviderId ? preferences.defaultModelId : currentModelId;
-      const preferredThought =
-        preferredProvider === preferences.defaultProviderId
-          ? preferences.defaultThoughtLevel
-          : currentThoughtLevel;
-      const preferredMode = preferences.defaultModesByProvider?.[preferredProvider] ?? null;
-      const defaultLoom = Boolean(preferences.defaultLoomReferenceEnabled);
-      setDraftProviderId?.(preferredProvider);
-      setDraftModelId?.(preferredModel);
-      setDraftThoughtLevel?.(preferredThought);
-      setDraftModeId?.(preferredMode);
-      setDraftLoomRef?.(defaultLoom);
       if (navTab === "chat" && activeSessionId) recordVisit();
-      setErrorText?.(null);
-      setMessageTarget(null);
-      setActiveSessionId(null);
+      resetDraftSession();
     } finally {
       creatingSession.current = false;
     }
@@ -400,16 +314,19 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftModeId(preferences.defaultModesByProvider?.[providerId] ?? null);
       return true;
     }
+    const targetSessionId = activeSessionId;
     setLoadingConfig(true);
     try {
-      const res = await window.veloom.sessions.updateConfig(activeSessionId, { providerId });
+      const res = await window.veloom.sessions.updateConfig(targetSessionId, { providerId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config) {
+      if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config! }));
       }
       return true;
     } catch (reason) {
-      setErrorText(reason instanceof Error ? reason.message : String(reason));
+      if (activeSessionRef.current === targetSessionId) {
+        setErrorText(reason instanceof Error ? reason.message : String(reason));
+      }
       return false;
     } finally {
       setLoadingConfig(false);
@@ -422,14 +339,17 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftModelId(modelId);
       return;
     }
+    const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(activeSessionId, { modelId });
+      const res = await window.veloom.sessions.updateConfig(targetSessionId, { modelId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config) {
+      if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
       }
     } catch (error) {
-      flashSessionToast(error instanceof Error ? error.message : String(error));
+      if (activeSessionRef.current === targetSessionId) {
+        flashSessionToast(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -439,14 +359,17 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftThoughtLevel(thoughtLevel);
       return;
     }
+    const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(activeSessionId, { thoughtLevel });
+      const res = await window.veloom.sessions.updateConfig(targetSessionId, { thoughtLevel });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config) {
+      if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
       }
     } catch (error) {
-      flashSessionToast(error instanceof Error ? error.message : String(error));
+      if (activeSessionRef.current === targetSessionId) {
+        flashSessionToast(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -456,14 +379,17 @@ export function useChatActions(params: UseChatActionsParams) {
       setDraftModeId(modeId);
       return;
     }
+    const targetSessionId = activeSessionId;
     try {
-      const res = await window.veloom.sessions.updateConfig(activeSessionId, { modeId });
+      const res = await window.veloom.sessions.updateConfig(targetSessionId, { modeId });
       setSessions((prev) => prev.map((s) => (s.id === res.session.id ? res.session : s)));
-      if (res.config) {
+      if (res.config && activeSessionRef.current === targetSessionId) {
         setProviderConfigs((prev) => ({ ...prev, [res.session.providerId]: res.config! }));
       }
     } catch (error) {
-      flashSessionToast(error instanceof Error ? error.message : String(error));
+      if (activeSessionRef.current === targetSessionId) {
+        flashSessionToast(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -761,6 +687,7 @@ export function useChatActions(params: UseChatActionsParams) {
 
   const secondary = createChatSecondaryActions({
     ...params,
+    isStreamingRef,
     sendingRef: sending,
     compactingSession,
     setCompactingSession,
@@ -779,6 +706,7 @@ export function useChatActions(params: UseChatActionsParams) {
     handleToggleLoomReference,
     handlePickProject,
     handleRemoveProject,
+    resetDraftSession,
     handleNewSession,
     handleSelectProvider,
     handleSelectModel,

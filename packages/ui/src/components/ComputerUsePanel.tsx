@@ -17,7 +17,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import styles from "./ComputerUsePanel.module.css";
@@ -65,15 +65,26 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
   const [status, setStatus] = useState<ComputerUseStatusSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const statusSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++statusSeqRef.current;
     try {
       const next = await client.computerUse.getStatus();
+      if (!mountedRef.current || seq !== statusSeqRef.current) return;
       setStatus(next);
     } catch {
       // ignore if unavailable in detached preview
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === statusSeqRef.current) setLoading(false);
     }
   }, [client.computerUse]);
 
@@ -87,46 +98,56 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
   async function handleRoutePolicy(nextPolicy: ComputerUseRoutePolicy) {
     if (busy || !status || status.routePolicy === nextPolicy) return;
     setBusy(true);
+    const seq = ++statusSeqRef.current;
     try {
       const next = await client.computerUse.setRoutePolicy(nextPolicy);
-      setStatus(next);
-      onNotice?.(t("sp.cua.routeUpdated"));
+      if (mountedRef.current && seq === statusSeqRef.current) {
+        setStatus(next);
+        onNotice?.(t("sp.cua.routeUpdated"));
+      }
     } catch {
-      onNotice?.(t("sp.cua.routeUpdateFailed"), "error");
+      if (mountedRef.current) onNotice?.(t("sp.cua.routeUpdateFailed"), "error");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
   async function handleRemoveRule(appKey: string, appName: string) {
     if (busy) return;
     setBusy(true);
+    const seq = ++statusSeqRef.current;
     try {
       const next = await client.computerUse.removeAppRule(appKey);
-      setStatus(next);
-      onNotice?.(t("sp.cua.ruleRevoked", { app: appName }));
+      if (mountedRef.current && seq === statusSeqRef.current) {
+        setStatus(next);
+        onNotice?.(t("sp.cua.ruleRevoked", { app: appName }));
+      }
     } catch {
-      onNotice?.(t("sp.cua.ruleRevokeFailed"), "error");
+      if (mountedRef.current) onNotice?.(t("sp.cua.ruleRevokeFailed"), "error");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
   async function handleInstallRuntime() {
     if (busy) return;
     setBusy(true);
+    const seq = ++statusSeqRef.current;
     try {
       const res = await client.computerUse.installRuntime();
-      setStatus(res.status);
+      if (!mountedRef.current) return;
+      if (seq === statusSeqRef.current) setStatus(res.status);
       if (res.ok) {
         onNotice?.(t("sp.cua.runtimeReadyNotice"));
       } else {
         onNotice?.(res.error || t("sp.cua.runtimeInstallFailedHint"), "error");
       }
     } catch (err) {
-      onNotice?.(err instanceof Error ? err.message : t("sp.cua.runtimeInstallFailed"), "error");
+      if (mountedRef.current) {
+        onNotice?.(err instanceof Error ? err.message : t("sp.cua.runtimeInstallFailed"), "error");
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -135,13 +156,13 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     setBusy(true);
     try {
       const res = await client.computerUse.openPermissionSettings(kind);
-      if (res.copiedPath) {
+      if (mountedRef.current && res.copiedPath) {
         onNotice?.(t("sp.cua.openPermCopiedNotice"));
       }
     } catch {
-      onNotice?.(t("sp.cua.openPermFailed"), "error");
+      if (mountedRef.current) onNotice?.(t("sp.cua.openPermFailed"), "error");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -150,17 +171,19 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
     if (!target) return;
     try {
       await navigator.clipboard.writeText(target);
-      onNotice?.(t("sp.cua.copyPathNotice"));
+      if (mountedRef.current) onNotice?.(t("sp.cua.copyPathNotice"));
     } catch {
-      onNotice?.(t("sp.cua.copyPathFailed"), "error");
+      if (mountedRef.current) onNotice?.(t("sp.cua.copyPathFailed"), "error");
     }
   }
 
   async function handleEmergencyStop() {
     if (busy) return;
     setBusy(true);
+    statusSeqRef.current += 1;
     try {
       const res = await client.computerUse.emergencyStop();
+      if (!mountedRef.current) return;
       onNotice?.(
         res.abortedCount > 0
           ? t("sp.cua.emergencyStopped", { count: res.abortedCount })
@@ -168,9 +191,9 @@ export function ComputerUsePanel({ mode, onNotice }: ComputerUsePanelProps) {
       );
       await refresh();
     } catch {
-      onNotice?.(t("sp.cua.emergencyStopFailed"), "error");
+      if (mountedRef.current) onNotice?.(t("sp.cua.emergencyStopFailed"), "error");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 

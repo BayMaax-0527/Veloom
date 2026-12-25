@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ArrowUpRight, ChevronRight, FolderPlus, Plus, RotateCcw, ShieldAlert, X } from "lucide-react";
 import type { PermissionPolicy } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { ComputerUsePanel } from "./ComputerUsePanel.js";
 
@@ -103,6 +104,7 @@ function RuleTagEditor({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               addRule();

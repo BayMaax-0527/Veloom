@@ -35,14 +35,4 @@
     padding: 8px;
     overflow: hidden;
   }
-
-  .loading {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 224px;
-    gap: 8px;
-    font-size: var(--vl-text-xs);
-    color: var(--vl-ink-2);
-  }
 }

@@ -94,8 +94,8 @@ export function matchesEngineScope(
   return scope === activeProviderId;
 }
 
-const SAFE_AVATAR_URL =
-  /^(?:veloom-media:\/\/|https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
+const SAFE_LOCAL_AVATAR_URL =
+  /^(?:veloom-media:\/\/|data:image\/(?:png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,)/i;
 
 const MAX_LOADED_AVATAR_MEMO = 512;
 const loadedAvatarUrls = new Set<string>();
@@ -137,14 +137,21 @@ export function PluginAvatar({
     const remoteHttps: string[] = [];
     let firstRemoteIdx = -1;
     for (const raw of [logoUrl, ...(logoFallbacks ?? [])]) {
-      if (!raw || seen.has(raw) || !SAFE_AVATAR_URL.test(raw)) continue;
-      seen.add(raw);
-      if (useLocalIconCache && /^https:\/\//i.test(raw)) {
-        if (firstRemoteIdx === -1) firstRemoteIdx = out.length;
-        remoteHttps.push(raw);
-      } else {
-        out.push(raw);
+      const trimmed = raw?.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      if (/^https:\/\//i.test(trimmed)) {
+        seen.add(trimmed);
+        // Never emit raw https:// image requests from the high-privilege renderer;
+        // only resolve external HTTPS icons through the main-process veloom-media proxy.
+        if (useLocalIconCache) {
+          if (firstRemoteIdx === -1) firstRemoteIdx = out.length;
+          remoteHttps.push(trimmed);
+        }
+        continue;
       }
+      if (!SAFE_LOCAL_AVATAR_URL.test(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
     }
     if (useLocalIconCache && remoteHttps.length > 0) {
       const proxied = buildCachedPluginIconUrl(remoteHttps);
@@ -156,16 +163,15 @@ export function PluginAvatar({
   }, [logoUrl, logoFallbacks, useLocalIconCache]);
 
   const candidatesKey = candidates.join("\n");
-  const prevKeyRef = useRef(candidatesKey);
-  const [candidateIdx, setCandidateIdx] = useState(0);
-  const [imgState, setImgState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    idx: number;
+    status: "loading" | "loaded" | "failed";
+  }>(() => ({ key: candidatesKey, idx: 0, status: "loading" }));
   const imgRef = useRef<HTMLImageElement | null>(null);
 
-  if (prevKeyRef.current !== candidatesKey) {
-    prevKeyRef.current = candidatesKey;
-    if (candidateIdx !== 0) setCandidateIdx(0);
-    if (imgState !== "loading") setImgState("loading");
-  }
+  const candidateIdx = loadState.key === candidatesKey ? loadState.idx : 0;
+  const imgState = loadState.key === candidatesKey ? loadState.status : "loading";
 
   const currentUrl = candidates[candidateIdx];
   const isDataUri = Boolean(currentUrl?.startsWith("data:"));
@@ -177,12 +183,11 @@ export function PluginAvatar({
   const advanceOrFail = useCallback(() => {
     if (currentUrl) loadedAvatarUrls.delete(currentUrl);
     if (candidateIdx + 1 < candidates.length) {
-      setCandidateIdx((idx) => idx + 1);
-      setImgState("loading");
+      setLoadState({ key: candidatesKey, idx: candidateIdx + 1, status: "loading" });
     } else {
-      setImgState("failed");
+      setLoadState({ key: candidatesKey, idx: candidateIdx, status: "failed" });
     }
-  }, [candidateIdx, candidates.length, currentUrl]);
+  }, [candidateIdx, candidates.length, candidatesKey, currentUrl]);
 
   // Hydrate synchronously cached images & advance past stalling direct hosts if another fallback exists.
   useEffect(() => {
@@ -193,16 +198,29 @@ export function PluginAvatar({
         advanceOrFail();
       } else {
         rememberLoadedAvatarUrl(currentUrl);
-        setImgState("loaded");
+        setLoadState({ key: candidatesKey, idx: candidateIdx, status: "loaded" });
       }
       return;
     }
     if (isCachedProxy || candidateIdx + 1 >= candidates.length) return;
     const timer = window.setTimeout(() => {
-      setCandidateIdx((idx) => (idx === candidateIdx ? idx + 1 : idx));
+      setLoadState((prev) =>
+        prev.key === candidatesKey && prev.idx === candidateIdx
+          ? { key: candidatesKey, idx: candidateIdx + 1, status: "loading" }
+          : prev
+      );
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [currentUrl, isDataUri, isCachedProxy, imgState, candidateIdx, candidates.length, advanceOrFail]);
+  }, [
+    currentUrl,
+    isDataUri,
+    isCachedProxy,
+    imgState,
+    candidateIdx,
+    candidates.length,
+    candidatesKey,
+    advanceOrFail,
+  ]);
 
   const bg = pickPluginAccent(name, brandColor);
   const letter = (name.trim()[0] || "P").toUpperCase();
@@ -239,7 +257,7 @@ export function PluginAvatar({
               advanceOrFail();
             } else {
               rememberLoadedAvatarUrl(currentUrl);
-              setImgState("loaded");
+              setLoadState({ key: candidatesKey, idx: candidateIdx, status: "loaded" });
             }
           }}
           onError={advanceOrFail}

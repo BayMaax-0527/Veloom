@@ -1,6 +1,6 @@
 import type { ActionCardAction, ActionCardItem } from "@veloom/shared";
 import { CheckCircle2, FileText, Send, Settings, Sparkles, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button, Card, CardBody, CardHeader } from "../primitives/Index.js";
 import { sanitizeTrustDisplayText } from "./ComputerUseAuthCard.js";
@@ -195,23 +195,56 @@ export function ActionCardTail({
   const { t } = useT();
   const [busyCardIds, setBusyCardIds] = useState<ReadonlySet<string>>(() => new Set());
   const [blockedErrorByCard, setBlockedErrorByCard] = useState<Record<string, string>>({});
+  const busyCardIdsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const visibleCards = cards.filter((card) => card.status !== "dismissed");
   if (visibleCards.length === 0) return null;
 
-  const handleActionClick = async (card: ActionCardItem, action: ActionCardAction) => {
-    if (busyCardIds.has(card.id)) return;
-    setBusyCardIds((prev) => new Set(prev).add(card.id));
+  const runWithCardLock = async (
+    cardId: string,
+    work: () => Promise<{ ok: boolean; error?: string } | void> | void
+  ) => {
+    if (busyCardIdsRef.current.has(cardId)) return;
+    busyCardIdsRef.current.add(cardId);
+    setBusyCardIds(new Set(busyCardIdsRef.current));
     setBlockedErrorByCard((prev) => {
-      if (!(card.id in prev)) return prev;
+      if (!(cardId in prev)) return prev;
       const next = { ...prev };
-      delete next[card.id];
+      delete next[cardId];
       return next;
     });
     try {
+      const res = await work();
+      if (mountedRef.current && res && typeof res === "object" && "ok" in res && !res.ok && res.error) {
+        setBlockedErrorByCard((prev) => ({ ...prev, [cardId]: res.error! }));
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setBlockedErrorByCard((prev) => ({
+          ...prev,
+          [cardId]: err instanceof Error ? err.message : t("ah.sendFailed"),
+        }));
+      }
+    } finally {
+      busyCardIdsRef.current.delete(cardId);
+      if (mountedRef.current) {
+        setBusyCardIds(new Set(busyCardIdsRef.current));
+      }
+    }
+  };
+
+  const handleActionClick = (card: ActionCardItem, action: ActionCardAction) =>
+    runWithCardLock(card.id, async () => {
       if (action.kind === "dismiss") {
-        await onResolveCard(card.id, { status: "dismissed", actionId: action.id });
-        return;
+        return onResolveCard(card.id, { status: "dismissed", actionId: action.id });
       }
 
       if (action.kind === "open_file") {
@@ -220,14 +253,15 @@ export function ActionCardTail({
         const rawPath = action.payload?.path ?? "";
         const resolved = resolveSafeActionCardFilePath(rawPath, projectRoot, protectedFilePatterns);
         if (!resolved) {
-          setBlockedErrorByCard((prev) => ({ ...prev, [card.id]: t("chat.actionCard.fileBlocked") }));
+          if (mountedRef.current) {
+            setBlockedErrorByCard((prev) => ({ ...prev, [card.id]: t("chat.actionCard.fileBlocked") }));
+          }
           return;
         }
         const rawLine = action.payload?.line ? Number.parseInt(action.payload.line, 10) : undefined;
         const line = rawLine && Number.isFinite(rawLine) && rawLine > 0 ? rawLine : undefined;
         onOpenFile?.(resolved, line);
-        await onResolveCard(card.id, { status: "applied", actionId: action.id });
-        return;
+        return onResolveCard(card.id, { status: "applied", actionId: action.id });
       }
 
       if (action.kind === "send_prompt") {
@@ -235,22 +269,22 @@ export function ActionCardTail({
         if (promptText) {
           onSendPrompt?.(promptText);
         }
-        await onResolveCard(card.id, { status: "applied", actionId: action.id });
-        return;
+        return onResolveCard(card.id, { status: "applied", actionId: action.id });
       }
 
       if (action.kind === "open_settings") {
         onOpenSettings?.(action.payload?.section || undefined);
-        await onResolveCard(card.id, { status: "applied", actionId: action.id });
+        return onResolveCard(card.id, { status: "applied", actionId: action.id });
       }
-    } finally {
-      setBusyCardIds((prev) => {
-        const next = new Set(prev);
-        next.delete(card.id);
-        return next;
-      });
-    }
-  };
+    });
+
+  const handleDismissClick = (card: ActionCardItem, dismissAction?: ActionCardAction) =>
+    runWithCardLock(card.id, () =>
+      onResolveCard(
+        card.id,
+        dismissAction ? { status: "dismissed", actionId: dismissAction.id } : { status: "dismissed" }
+      )
+    );
 
   return (
     <div className={styles.tailRoot} role="region" aria-label={t("aw.actionCard.regionAria")}>
@@ -311,14 +345,7 @@ export function ActionCardTail({
                   disabled={isBusy}
                   title={t("aw.actionCard.dismissAria")}
                   aria-label={t("aw.actionCard.dismissAria")}
-                  onClick={() =>
-                    void onResolveCard(
-                      card.id,
-                      dismissAction
-                        ? { status: "dismissed", actionId: dismissAction.id }
-                        : { status: "dismissed" }
-                    )
-                  }
+                  onClick={() => void handleDismissClick(card, dismissAction)}
                 >
                   <X size={13} />
                 </Button>

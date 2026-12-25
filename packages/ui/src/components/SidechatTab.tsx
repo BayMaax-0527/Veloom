@@ -1,7 +1,8 @@
-import type { SearchLocation, SidechatThread } from "@veloom/shared";
+import type { EnterKeyMode, ProviderId, SearchLocation, SidechatThread } from "@veloom/shared";
 import { ArrowUp, Check, Copy, CornerDownLeft, MessagesSquare, Quote, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { resolveProviderDisplayLabel, useWorkbenchComposerContext } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -14,10 +15,12 @@ export interface SidechatTabProps {
   thread: SidechatThread | null;
   active: boolean;
   projectRoot?: string | null;
+  enterKeyMode?: EnterKeyMode;
+  getProviderLabel?: (providerId: ProviderId | null | undefined) => string;
   onSendMessage: (sidechatId: string, text: string) => Promise<{ ok: boolean; error?: string } | void>;
   onStop: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
-  onCloseThread?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertToComposer: (text: string) => void;
+  /** @deprecated No-op retained for existing test callers. */
   onCloseTab?: () => void;
   onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
@@ -27,6 +30,8 @@ export function SidechatTab({
   thread,
   active,
   projectRoot,
+  enterKeyMode,
+  getProviderLabel,
   onSendMessage,
   onStop,
   onInsertToComposer,
@@ -34,6 +39,10 @@ export function SidechatTab({
   onOpenWebUrl,
 }: SidechatTabProps) {
   const { locale, t } = useT();
+  const workbenchCtx = useWorkbenchComposerContext();
+  const effectiveEnterKeyMode: EnterKeyMode = enterKeyMode ?? workbenchCtx.enterKeyMode ?? "enter";
+  const formatProviderLabel =
+    getProviderLabel ?? workbenchCtx.getProviderLabel ?? ((id) => resolveProviderDisplayLabel([], id));
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -75,15 +84,20 @@ export function SidechatTab({
     endRef.current?.scrollIntoView({ block: "end" });
   }, [active, streamSignature]);
 
+  const speechActive = speech.active;
+  const speechPhase = speech.phase;
+  const cancelSpeech = speech.cancel;
+  const stopSpeech = speech.stop;
+
   useEffect(() => {
-    if (!thread && speech.active) {
-      void speech.cancel();
-    } else if (!active && speech.phase === "starting") {
-      void speech.cancel();
-    } else if (!active && speech.phase === "recording") {
-      void speech.stop();
+    if (!thread && speechActive) {
+      void cancelSpeech();
+    } else if (!active && speechPhase === "starting") {
+      void cancelSpeech();
+    } else if (!active && speechPhase === "recording") {
+      void stopSpeech();
     }
-  }, [thread, active, speech]);
+  }, [thread, active, speechActive, speechPhase, cancelSpeech, stopSpeech]);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -146,9 +160,13 @@ export function SidechatTab({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void handleSubmit();
+    if (e.key === "Enter") {
+      const shouldSend =
+        effectiveEnterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
+      if (shouldSend) {
+        e.preventDefault();
+        void handleSubmit();
+      }
     }
   };
 
@@ -239,7 +257,7 @@ export function SidechatTab({
                 })()
               : undefined;
             const metaParts: string[] = [];
-            if (thread.providerId) metaParts.push(thread.providerId);
+            if (thread.providerId) metaParts.push(formatProviderLabel(thread.providerId));
             const showCancelled = msg.status === "cancelled";
 
             return (

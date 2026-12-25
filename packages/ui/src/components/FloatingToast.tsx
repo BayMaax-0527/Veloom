@@ -155,6 +155,7 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
     storeItems.filter((item) => item.scope === scope)
   );
   const mountedRef = useRef(true);
+  const localHoveredRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -167,6 +168,13 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
     return () => {
       mountedRef.current = false;
       listeners.delete(listener);
+      for (const id of localHoveredRef.current) {
+        hoveredIds.delete(id);
+        if (storeItems.some((item) => item.id === id)) {
+          scheduleDismiss(id, 1400);
+        }
+      }
+      localHoveredRef.current.clear();
     };
   }, [scope]);
 
@@ -180,10 +188,12 @@ export function FloatingToastViewport({ scope }: { scope: ToastScope }) {
           role={item.tone === "error" ? "alert" : "status"}
           className={`vl-floating-toast is-${item.tone}`}
           onMouseEnter={() => {
+            localHoveredRef.current.add(item.id);
             hoveredIds.add(item.id);
             clearToastTimer(item.id);
           }}
           onMouseLeave={() => {
+            localHoveredRef.current.delete(item.id);
             hoveredIds.delete(item.id);
             scheduleDismiss(item.id, 1400);
           }}

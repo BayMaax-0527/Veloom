@@ -93,7 +93,7 @@ export const ZH_LOOMI_TODO = {
   "lt.models.currentUsing": "当前使用",
   "lt.models.engineUnavailable": "所选引擎不可用，不会自动换用其他模型。",
   "lt.models.deferredNotice": "已暂停依赖模型的整理，请先选择引擎。",
-  "lt.models.noDefaultEngine": "请直接选择整理引擎，或先在「对话与输入」指定默认引擎。",
+  "lt.models.noDefaultEngine": "请直接选择整理引擎，或先在「对话与执行」指定默认引擎。",
   "lt.models.noSourcesUsingScreen": "暂无来源使用此初筛设置。",
   "lt.models.loadModelsFailed": "无法读取模型列表，已保留原有选择。",
   "lt.models.engineAria": "{prefix}引擎",

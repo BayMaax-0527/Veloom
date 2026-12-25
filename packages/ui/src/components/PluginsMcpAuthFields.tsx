@@ -64,8 +64,8 @@ export function PluginsHttpMcpAuthFields({
   onOpenExternalUrl,
   onCopyCallbackUri,
 }: PluginsHttpMcpAuthFieldsProps) {
-  const { t } = useT();
-  const tokenGuide = resolveRemoteMcpTokenGuide(inlineMcpUrl || server.url, homepageUrl);
+  const { t, locale } = useT();
+  const tokenGuide = resolveRemoteMcpTokenGuide(inlineMcpUrl || server.url, homepageUrl, locale);
   const supportsDirectDcrOAuth = Boolean(
     authProbe?.canOpenLoginWindow && !authProbe?.requiresOAuthClientConfig
   );
@@ -167,7 +167,7 @@ export function PluginsHttpMcpAuthFields({
       )}
 
       <label className="vl-field">
-        <span>Remote MCP URL</span>
+        <span>{t("pc.detail.infoEndpoint")}</span>
         <input
           type="url"
           value={inlineMcpUrl}
@@ -291,7 +291,7 @@ export function PluginsStdioMcpAuthFields({
   onChangeExtraEnv,
   onOpenExternalUrl,
 }: PluginsStdioMcpAuthFieldsProps) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const credNotice = credentialsUnavailable ? (
     <div className="tl-notice" data-severity="warning" role="alert">
       <AlertTriangle size={14} aria-hidden="true" />
@@ -336,7 +336,7 @@ export function PluginsStdioMcpAuthFields({
   }
 
   const firstGuideWithUrl = structuredKeys
-    .map((key) => resolveEnvKeyGuide(key, homepageUrl))
+    .map((key) => resolveEnvKeyGuide(key, homepageUrl, locale))
     .find((guide) => Boolean(guide.browserUrl));
 
   return (
@@ -360,7 +360,7 @@ export function PluginsStdioMcpAuthFields({
           </div>
         )}
         {structuredKeys.map((key) => {
-          const guide = resolveEnvKeyGuide(key, homepageUrl);
+          const guide = resolveEnvKeyGuide(key, homepageUrl, locale);
           return (
             <label className="vl-field" key={key}>
               <span>{guide.label}</span>

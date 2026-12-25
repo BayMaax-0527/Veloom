@@ -1,6 +1,4 @@
 import React from "react";
-import { Search, X } from "lucide-react";
-import { useT } from "../app/UseLocale.js";
 import styles from "./Input.module.css";
 
 export type InputSize = "sm" | "md" | "lg";
@@ -62,45 +60,5 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
       />
       {trailing ? <span className={styles.slot}>{trailing}</span> : null}
     </span>
-  );
-});
-
-export interface SearchInputProps extends Omit<InputProps, "leading" | "trailing" | "value" | "onChange"> {
-  value: string;
-  onValueChange: (value: string) => void;
-  clearLabel?: string;
-}
-
-export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(function SearchInput(
-  { value, onValueChange, clearLabel, pill = true, size = "md", disabled, ...rest },
-  ref
-) {
-  const { t } = useT();
-  const resolvedClearLabel = clearLabel ?? t("ah.clearSearch");
-  return (
-    <Input
-      ref={ref}
-      type="search"
-      pill={pill}
-      size={size}
-      disabled={disabled}
-      value={value}
-      onChange={(e) => onValueChange(e.target.value)}
-      leading={<Search size={14} strokeWidth={1.75} />}
-      trailing={
-        value && !disabled ? (
-          <button
-            type="button"
-            data-vl-primitive="input-clear"
-            className={styles.clearBtn}
-            aria-label={resolvedClearLabel}
-            onClick={() => onValueChange("")}
-          >
-            <X size={12} strokeWidth={2} aria-hidden="true" />
-          </button>
-        ) : undefined
-      }
-      {...rest}
-    />
   );
 });

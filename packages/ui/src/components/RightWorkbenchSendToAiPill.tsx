@@ -10,6 +10,7 @@ interface RightWorkbenchSendToAiPillProps {
   activeTab: RightTabItem | null;
   activeTabId: string;
   tabSendActionRef: React.MutableRefObject<(() => Promise<boolean> | boolean) | null>;
+  hasRegisteredSendAction?: boolean;
   onAskAiForSelection: (promptText: string, reference?: PromptAttachment) => void;
   onAttachFileToChat?: (attachment: PromptAttachment) => void;
 }
@@ -18,6 +19,7 @@ export function RightWorkbenchSendToAiPill({
   activeTab,
   activeTabId,
   tabSendActionRef,
+  hasRegisteredSendAction,
   onAskAiForSelection,
   onAttachFileToChat,
 }: RightWorkbenchSendToAiPillProps) {
@@ -38,17 +40,23 @@ export function RightWorkbenchSendToAiPill({
 
   if (!activeTab) return null;
 
+  const changesReady =
+    hasRegisteredSendAction !== undefined ? hasRegisteredSendAction : Boolean(tabSendActionRef.current);
+  const registeredTabReady = hasRegisteredSendAction !== undefined ? hasRegisteredSendAction : true;
+
   const canSend =
     (activeTab.kind === "preview" && Boolean(onAttachFileToChat)) ||
-    (activeTab.kind === "changes" && Boolean(onAskAiForSelection)) ||
-    (activeTab.kind === "terminal" && Boolean(onAskAiForSelection)) ||
+    (activeTab.kind === "changes" && Boolean(onAskAiForSelection) && changesReady) ||
+    (activeTab.kind === "terminal" && Boolean(onAskAiForSelection) && registeredTabReady) ||
     (activeTab.kind === "artifact" &&
       activeTab.lang !== "veloom-ui" &&
       activeTab.lang !== "veloom-app" &&
-      Boolean(onAskAiForSelection)) ||
+      Boolean(onAskAiForSelection) &&
+      registeredTabReady) ||
     (activeTab.kind === "browser" &&
       Boolean(activeTab.currentUrl || activeTab.initialUrl) &&
-      Boolean(onAskAiForSelection));
+      Boolean(onAskAiForSelection) &&
+      registeredTabReady);
   if (!canSend) return null;
 
   const sendLabel =

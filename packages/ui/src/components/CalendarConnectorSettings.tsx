@@ -57,6 +57,8 @@ export function CalendarConnectorSettings({
   const [testingCal, setTestingCal] = useState(false);
   const [calTestResult, setCalTestResult] = useState<CalendarFeedTestResult | null>(null);
   const [savingCal, setSavingCal] = useState(false);
+  const [calActionError, setCalActionError] = useState<string | null>(null);
+  const [busyFeedIds, setBusyFeedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [macCalLoading, setMacCalLoading] = useState(false);
   const [macCalList, setMacCalList] = useState<MacCalendarListResult | null>(null);
 
@@ -113,6 +115,7 @@ export function CalendarConnectorSettings({
     setCalAllowsWrite(undefined);
     setCalDomain("work");
     setCalTestResult(null);
+    setCalActionError(null);
   }
 
   function startEditCalendar(feed: CalendarFeedConfig) {
@@ -131,6 +134,7 @@ export function CalendarConnectorSettings({
     setCalAllowsWrite(feed.allowsWrite);
     setCalDomain(feed.domainScope === "personal" ? "personal" : "work");
     setCalTestResult(null);
+    setCalActionError(null);
     setShowCalForm(true);
   }
 
@@ -223,9 +227,10 @@ export function CalendarConnectorSettings({
   async function handleSaveCalendar(event: React.FormEvent) {
     event.preventDefault();
     if (!calName.trim() || (!effectiveCalLocation && !calIdentifier)) return;
-    if (editingCalId && !(await saveBeforeLoomScopeChange())) return;
+    setCalActionError(null);
     setSavingCal(true);
     try {
+      if (editingCalId && !(await saveBeforeLoomScopeChange())) return;
       const client = getVeloomClient();
       await client.extensions.upsertCalendarFeed({
         id: editingCalId,
@@ -244,40 +249,63 @@ export function CalendarConnectorSettings({
       await onReload();
       onChanged?.();
     } catch (err) {
-      setCalTestResult({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      setCalActionError(err instanceof Error && err.message.trim() ? err.message : t("error.saveFailed"));
     } finally {
       setSavingCal(false);
     }
   }
 
   async function handleToggleCalendar(feed: CalendarFeedConfig) {
-    if (feed.enabled && !(await saveBeforeLoomScopeChange())) return;
-    const client = getVeloomClient();
-    await client.extensions.upsertCalendarFeed({
-      id: feed.id,
-      name: feed.name,
-      sourceKind: feed.sourceKind,
-      location: feed.location,
-      calendarIdentifier: feed.calendarIdentifier,
-      sourceTitle: feed.sourceTitle,
-      sourceIdentifier: feed.sourceIdentifier,
-      allowsWrite: feed.allowsWrite,
-      enabled: !feed.enabled,
-      domainScope: feed.domainScope === "personal" ? "personal" : "work",
-    });
-    await onReload();
-    onChanged?.();
+    if (busyFeedIds.has(feed.id)) return;
+    setCalActionError(null);
+    setBusyFeedIds((prev) => new Set(prev).add(feed.id));
+    try {
+      if (feed.enabled && !(await saveBeforeLoomScopeChange())) return;
+      const client = getVeloomClient();
+      await client.extensions.upsertCalendarFeed({
+        id: feed.id,
+        name: feed.name,
+        sourceKind: feed.sourceKind,
+        location: feed.location,
+        calendarIdentifier: feed.calendarIdentifier,
+        sourceTitle: feed.sourceTitle,
+        sourceIdentifier: feed.sourceIdentifier,
+        allowsWrite: feed.allowsWrite,
+        enabled: !feed.enabled,
+        domainScope: feed.domainScope === "personal" ? "personal" : "work",
+      });
+      await onReload();
+      onChanged?.();
+    } catch (err) {
+      setCalActionError(err instanceof Error && err.message.trim() ? err.message : t("error.actionFailed"));
+    } finally {
+      setBusyFeedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(feed.id);
+        return next;
+      });
+    }
   }
 
   async function handleDeleteCalendar(id: string) {
-    if (!(await saveBeforeLoomScopeChange())) return;
-    const client = getVeloomClient();
-    await client.extensions.deleteCalendarFeed(id);
-    await onReload();
-    onChanged?.();
+    if (busyFeedIds.has(id)) return;
+    setCalActionError(null);
+    setBusyFeedIds((prev) => new Set(prev).add(id));
+    try {
+      if (!(await saveBeforeLoomScopeChange())) return;
+      const client = getVeloomClient();
+      await client.extensions.deleteCalendarFeed(id);
+      await onReload();
+      onChanged?.();
+    } catch (err) {
+      setCalActionError(err instanceof Error && err.message.trim() ? err.message : t("error.actionFailed"));
+    } finally {
+      setBusyFeedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
   }
 
   const calTestPassedDetail = calTestResult?.ok
@@ -309,6 +337,12 @@ export function CalendarConnectorSettings({
       </div>
 
       <p className={styles.intro}>{t("pc.cal.intro")}</p>
+
+      {calActionError && !showCalForm && (
+        <div className="lv2-callout danger" role="alert">
+          {calActionError}
+        </div>
+      )}
 
       {showCalForm && (
         <form className={`lv2-thought-block ${styles.form}`} onSubmit={(e) => void handleSaveCalendar(e)}>
@@ -505,8 +539,17 @@ export function CalendarConnectorSettings({
             )}
           </div>
 
+          {calActionError && (
+            <div className="lv2-callout danger" role="alert">
+              {calActionError}
+            </div>
+          )}
+
           {calTestResult && (
-            <div className={calTestResult.ok ? "lv2-toast" : "lv2-callout danger"} role="status">
+            <div
+              className={calTestResult.ok ? "lv2-toast" : "lv2-callout danger"}
+              role={calTestResult.ok ? "status" : "alert"}
+            >
               {calTestResult.ok ? (
                 <span>
                   <CheckCircle2 size={13} className={styles.statusIcon} />
@@ -595,6 +638,7 @@ export function CalendarConnectorSettings({
                   <button
                     type="button"
                     className="lv2-btn sm"
+                    disabled={busyFeedIds.has(feed.id)}
                     onClick={() => void handleToggleCalendar(feed)}
                   >
                     {feed.enabled ? t("pc.common.disable") : t("pc.common.enable")}
@@ -602,6 +646,7 @@ export function CalendarConnectorSettings({
                   <button
                     type="button"
                     className="lv2-btn sm danger"
+                    disabled={busyFeedIds.has(feed.id)}
                     data-tooltip={t("pc.cal.deleteAria", { name: feed.name })}
                     aria-label={t("pc.cal.deleteAria", { name: feed.name })}
                     onClick={() => void handleDeleteCalendar(feed.id)}

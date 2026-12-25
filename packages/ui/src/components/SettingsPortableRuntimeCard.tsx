@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
 import type {
   PortableRuntimeProgress,
@@ -23,11 +23,24 @@ export function SettingsPortableRuntimeCard({
   const [progress, setProgress] = useState<PortableRuntimeProgress | null>(null);
   const [source, setSource] = useState<PortableRuntimeSource>("auto");
   const [busy, setBusy] = useState<"install" | "uninstall" | null>(null);
+  const mountedRef = useRef(true);
+  const statusSeqRef = useRef(0);
+  const onRuntimeChangedRef = useRef(onRuntimeChanged);
+  onRuntimeChangedRef.current = onRuntimeChanged;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadStatus = useCallback(async () => {
     if (typeof window.veloom?.portableRuntime?.getStatus !== "function") return;
+    const seq = ++statusSeqRef.current;
     try {
       const next = await window.veloom.portableRuntime.getStatus();
+      if (!mountedRef.current || seq !== statusSeqRef.current) return;
       setStatus(next);
       if (
         next.progress &&
@@ -48,15 +61,17 @@ export function SettingsPortableRuntimeCard({
     void loadStatus();
     if (typeof window.veloom?.portableRuntime?.onInstallProgress !== "function") return;
     return window.veloom.portableRuntime.onInstallProgress((evt) => {
+      if (!mountedRef.current) return;
+      statusSeqRef.current += 1;
       setProgress(evt);
       if (evt.state === "ready" || evt.state === "error" || evt.state === "not_installed") {
         void loadStatus();
         if (evt.state === "ready" || evt.state === "not_installed") {
-          onRuntimeChanged?.();
+          onRuntimeChangedRef.current?.();
         }
       }
     });
-  }, [loadStatus, onRuntimeChanged]);
+  }, [loadStatus]);
 
   async function handleInstall() {
     if (busy || typeof window.veloom?.portableRuntime?.install !== "function") return;

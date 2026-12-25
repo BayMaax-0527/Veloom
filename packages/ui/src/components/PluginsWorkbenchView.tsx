@@ -108,7 +108,8 @@ export function PluginsWorkbenchView({
     new Map()
   );
   const [repeatProbes, setRepeatProbes] = useState<readonly string[]>([]);
-  const [loggingInKey, setLoggingInKey] = useState<string | null>(null);
+  const pendingLogins = useRef(new Set<string>());
+  const [loggingInKeys, setLoggingInKeys] = useState<ReadonlySet<string>>(() => new Set());
   const toast = useFloatingToast();
 
   const workbenchRef = useRef<HTMLDivElement | null>(null);
@@ -131,6 +132,7 @@ export function PluginsWorkbenchView({
   const dialogOrigin = useRef<HTMLElement | null>(null);
   function openDialog(show: () => void) {
     dialogOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDialogNotice(null);
     show();
   }
   function restoreDialogFocus(event: Event) {
@@ -144,6 +146,9 @@ export function PluginsWorkbenchView({
   const [mcpModalOpen, setMcpModalOpen] = useState(false);
   const [mcpPrefill, setMcpPrefill] = useState<{ name: string; nonce: number } | null>(null);
   const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [dialogNotice, setDialogNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  const anyDialogOpenRef = useRef(false);
+  anyDialogOpenRef.current = sourceManagerOpen || mcpModalOpen || cliModalOpen;
   const [speechStatus, setSpeechStatus] = useState<SpeechRuntimeStatus | null>(null);
   const [speechProgress, setSpeechProgress] = useState<SpeechInstallProgress | null>(null);
 
@@ -209,7 +214,9 @@ export function PluginsWorkbenchView({
 
   const showNotice = useCallback(
     (text: string, kind: "info" | "error" = "info") => {
-      if (mounted.current) toast.show(text, { tone: kind === "error" ? "error" : "info" });
+      if (!mounted.current) return;
+      toast.show(text, { tone: kind === "error" ? "error" : "info" });
+      if (anyDialogOpenRef.current) setDialogNotice({ kind, text });
     },
     [toast]
   );
@@ -411,8 +418,10 @@ export function PluginsWorkbenchView({
   }
 
   async function handleOpenLogin(entry: InstalledPluginEntry, openExternal = true) {
+    if (pendingLogins.current.has(entry.key)) return;
     const request = startAuthRequest(entry.key, false, true);
-    setLoggingInKey(entry.key);
+    pendingLogins.current.add(entry.key);
+    setLoggingInKeys(new Set(pendingLogins.current));
     const origin = latestView.current;
     try {
       const targetKind = entry.mcpServer
@@ -459,7 +468,8 @@ export function PluginsWorkbenchView({
       if (request.current()) showNotice(errorMessage(err), "error");
     } finally {
       request.finish();
-      setLoggingInKey((cur) => (cur === entry.key ? null : cur));
+      pendingLogins.current.delete(entry.key);
+      if (mounted.current) setLoggingInKeys(new Set(pendingLogins.current));
     }
   }
 
@@ -533,15 +543,19 @@ export function PluginsWorkbenchView({
   }
 
   async function handleImportLocalPlugin() {
-    const res = await window.veloom.extensions.importSmartPluginFolder();
-    if (!res.ok) {
-      if (res.error) showNotice(res.error, "error");
-      return;
-    }
-    await onReloadExtensions();
-    showNotice(
-      res.kind === "skill-pack" ? t("pc.workbench.importedSkillPack") : t("pc.workbench.importedLocalPlugin")
-    );
+    await runAction("import-local-plugin", async () => {
+      const res = await window.veloom.extensions.importSmartPluginFolder();
+      if (!res.ok) {
+        if (res.error) showNotice(res.error, "error");
+        return;
+      }
+      await onReloadExtensions();
+      showNotice(
+        res.kind === "skill-pack"
+          ? t("pc.workbench.importedSkillPack")
+          : t("pc.workbench.importedLocalPlugin")
+      );
+    });
   }
 
   function handleMarketSearchChange(value: string) {
@@ -581,9 +595,11 @@ export function PluginsWorkbenchView({
 
   async function handleCancelSpeechInstall() {
     if (typeof window.veloom?.speech?.cancelInstall !== "function") return;
-    await window.veloom.speech.cancelInstall();
-    await refreshSpeechStatus();
-    showNotice(t("pc.workbench.speechInstallCanceled"));
+    await runAction("cancel-speech", async () => {
+      await window.veloom.speech.cancelInstall();
+      await refreshSpeechStatus();
+      showNotice(t("pc.workbench.speechInstallCanceled"));
+    });
   }
 
   async function handleUninstallSpeech() {
@@ -822,8 +838,10 @@ export function PluginsWorkbenchView({
           providers={providers}
           loadingCatalog={loadingCatalog}
           onRefresh={async () => {
-            await onReloadExtensions();
-            await onRefreshCatalog(true);
+            await runAction("refresh-installed", async () => {
+              await onReloadExtensions();
+              await onRefreshCatalog(true);
+            });
           }}
           onOpenDetail={openInstalledDetail}
           onOpenMarketplace={() => onSelectView({ kind: "marketplace", category: null })}
@@ -845,7 +863,7 @@ export function PluginsWorkbenchView({
           onToggleConfigOpen={() => setConfigOpen((v) => !v)}
           authProbes={authProbes}
           checkingAuth={checkingAuth}
-          loggingInKey={loggingInKey}
+          loggingInKeys={loggingInKeys}
           busyKeys={busyKeys}
           latestViewRef={latestView}
           onRunPromptInChat={onRunPromptInChat}
@@ -879,18 +897,27 @@ export function PluginsWorkbenchView({
 
       <PluginsWorkbenchDialogs
         catalog={catalog}
-        notice={null}
+        notice={dialogNotice}
         busyKeys={busyKeys}
         uninstallTarget={uninstallTarget}
         onCloseUninstall={() => setUninstallTarget(null)}
         onConfirmUninstall={handleUninstall}
         sourceManagerOpen={sourceManagerOpen}
-        onSourceManagerOpenChange={setSourceManagerOpen}
+        onSourceManagerOpenChange={(open) => {
+          setDialogNotice(null);
+          setSourceManagerOpen(open);
+        }}
         mcpModalOpen={mcpModalOpen}
-        onMcpModalOpenChange={setMcpModalOpen}
+        onMcpModalOpenChange={(open) => {
+          setDialogNotice(null);
+          setMcpModalOpen(open);
+        }}
         mcpPrefill={mcpPrefill}
         cliModalOpen={cliModalOpen}
-        onCliModalOpenChange={setCliModalOpen}
+        onCliModalOpenChange={(open) => {
+          setDialogNotice(null);
+          setCliModalOpen(open);
+        }}
         restoreDialogFocus={restoreDialogFocus}
         runAction={runAction}
         showNotice={showNotice}

@@ -1,19 +1,6 @@
 @layer tokens, base, vendor, components, themes, overrides;
 
 @layer components {
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--vl-z-modal);
-    background: var(--vl-mask);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--vl-space-5);
-  }
-
   .dialog {
     --vl-corner-shape: round;
     width: min(580px, calc(100vw - 32px));

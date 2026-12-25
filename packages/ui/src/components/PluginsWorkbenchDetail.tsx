@@ -53,7 +53,8 @@ export interface PluginsWorkbenchDetailProps {
   onToggleConfigOpen: () => void;
   authProbes: Record<string, PluginAuthProbeResult>;
   checkingAuth: ReadonlyMap<string, PluginAuthProbeResult | null>;
-  loggingInKey: string | null;
+  loggingInKey?: string | null;
+  loggingInKeys?: ReadonlySet<string>;
   busyKeys: ReadonlySet<string>;
   latestViewRef: React.RefObject<PluginsNavView>;
   onRunPromptInChat: (prompt: string) => void;
@@ -85,7 +86,8 @@ export function PluginsWorkbenchDetail({
   onToggleConfigOpen,
   authProbes,
   checkingAuth,
-  loggingInKey,
+  loggingInKey = null,
+  loggingInKeys,
   busyKeys,
   latestViewRef,
   onRunPromptInChat,
@@ -228,7 +230,7 @@ export function PluginsWorkbenchDetail({
     const probe = authProbes[entry.key];
     const effectiveState: PluginAuthState = !entry.enabled ? "disabled" : (probe?.state ?? entry.authState);
     const isChecking = checkingAuth.has(entry.key) && checkingAuth.get(entry.key) === (probe ?? null);
-    const isLogging = loggingInKey === entry.key;
+    const isLogging = Boolean(loggingInKeys?.has(entry.key) || loggingInKey === entry.key);
 
     if (!entry.enabled) {
       if (!entry.manifest && !entry.mcpServer && entry.sourceKind !== "antigravity") {
@@ -341,6 +343,17 @@ export function PluginsWorkbenchDetail({
   const installPath = entry?.installPath ?? market?.installPath;
   const homepageUrl = entry?.homepageUrl ?? market?.homepageUrl;
   const activeProbe = entry?.enabled ? authProbes[entry.key] : undefined;
+  const configForcedOpen = Boolean(
+    isInstalled &&
+      entry &&
+      (activeProbe?.requiresOAuthClientConfig ||
+        activeProbe?.missingConfigKeys?.length ||
+        entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
+        entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID)
+  );
+  const canToggleConfig = Boolean(
+    isInstalled && entry && !configForcedOpen && (entry.mcpServer || entry.manifest?.cli)
+  );
   const endpointLabel =
     entry?.mcpServer?.url ??
     (market?.installSpec.kind === "mcp_http" ? market.installSpec.url : undefined) ??
@@ -440,10 +453,7 @@ export function PluginsWorkbenchDetail({
                       <RefreshCw size={14} />
                       <span>{t("pc.detail.recheckStatus")}</span>
                     </button>
-                    {(entry.mcpServer ||
-                      entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
-                      entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID ||
-                      entry.manifest?.cli) && (
+                    {canToggleConfig && (
                       <button
                         type="button"
                         className="vl-dropdown-item"
@@ -606,17 +616,11 @@ export function PluginsWorkbenchDetail({
         {/* Inline Configuration Panel (MCP / Mail / Calendar / Generic CLI) */}
         {isInstalled && entry && (
           <PluginsWorkbenchDetailConfig
-            open={
-              configOpen ||
-              Boolean(activeProbe?.requiresOAuthClientConfig) ||
-              Boolean(activeProbe?.missingConfigKeys?.length) ||
-              entry.manifest?.id === BUILTIN_MAIL_PLUGIN_ID ||
-              entry.manifest?.id === BUILTIN_CALENDAR_PLUGIN_ID
-            }
+            open={configOpen || configForcedOpen}
             entry={entry}
             authProbe={activeProbe}
             checkingAuth={checkingAuth.has(entry.key)}
-            loggingIn={loggingInKey === entry.key}
+            loggingIn={Boolean(loggingInKeys?.has(entry.key) || loggingInKey === entry.key)}
             busyKeys={busyKeys}
             latestViewRef={latestViewRef}
             onRunAuthProbe={() => void onRunAuthProbe(entry)}

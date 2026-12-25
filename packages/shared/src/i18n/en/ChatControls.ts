@@ -352,12 +352,6 @@ export const EN_CHAT_CONTROLS = {
   "cc.preview.discardDesc": "Reloading from disk will overwrite your unsaved edits. Continue?",
   "cc.preview.discardConfirm": "Discard & Reload",
   "cc.preview.reloadFromDisk": "Reload from Disk",
-  "cc.preview.zoomLabel": "Zoom ({percent}%)",
-  "cc.preview.imageZoomAria": "Image zoom",
-  "cc.preview.zoomOut": "Zoom out",
-  "cc.preview.zoomIn": "Zoom in",
-  "cc.preview.zoomInPercent": "Zoom in ({percent}%)",
-  "cc.preview.zoomReset": "Reset to 100%",
   "cc.preview.toolbarAria": "File preview actions",
   "cc.preview.moreFileActions": "More file actions",
 

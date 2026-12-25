@@ -6,7 +6,6 @@ import {
   resolveSpaceInboxAbsPath,
 } from "@veloom/shared/SpaceInbox.js";
 import {
-  basenameWorkspacePath,
   isPathEqualOrWithinRoot,
   isPathWithinRoot,
   isSafeRelativeSubpath,
@@ -42,22 +41,28 @@ import { SpaceViewCatalog } from "./SpaceViewCatalog.js";
 import { SpaceViewEditorStage } from "./SpaceViewEditorStage.js";
 import { createSpaceFileMutations } from "./UseSpaceFileMutations.js";
 import {
+  buildRequestedFileEntry,
   buildSpaceBreadcrumbs,
   classifyFileEntry,
   collectProjectDirs,
+  computeSpaceCategoryCounts,
   emptyCategoryCounts,
   filterAndSortSpaceEntries,
+  isSpaceErrorMessage,
+  matchesDeletedPath,
+  subscribeProjectFileDeleted,
   type CanvasAnchor,
   type SpaceCategory,
   type SpaceTopTab,
 } from "./SpaceViewHelpers.js";
 
-export { classifyFileEntry, type SpaceCategory } from "./SpaceViewHelpers.js";
+export type { SpaceCategory } from "./SpaceViewHelpers.js";
 
 interface Props {
   project: ProjectRecord | null;
   projects: ProjectRecord[];
   category: SpaceCategory;
+  /** @deprecated Unused; retained as optional for App.tsx caller compatibility. */
   categoryCounts?: Record<SpaceCategory, number>;
   onSelectCategory?: (category: SpaceCategory) => void;
   active?: boolean;
@@ -195,16 +200,7 @@ export function SpaceView({
   const setStatusMessage = useCallback(
     (msg: string | null) => {
       if (!msg) return setModalError(null);
-      const lower = msg.toLowerCase();
-      const errWords = [
-        "failed",
-        "conflict",
-        "error",
-        translate("sf.space.errWordFailed", undefined, "zh-CN"),
-        translate("sf.space.errWordConflict", undefined, "zh-CN"),
-        translate("sf.space.errWordError", undefined, "zh-CN"),
-      ];
-      const isError = errWords.some((w) => lower.includes(w) || msg.includes(w));
+      const isError = isSpaceErrorMessage(msg);
       setModalError(isError ? msg : null);
       if (isError) toast.error(msg);
       else toast.show(msg);
@@ -292,13 +288,7 @@ export function SpaceView({
       setDirEntries(dirList);
       setInboxEntries(nextInboxEntries);
       setAllProjectFiles(recursiveList);
-      const nextCounts: Record<SpaceCategory, number> = {
-        ...emptyCategoryCounts(),
-        all: recursiveList.length,
-        inbox: nextInboxEntries.length,
-      };
-      for (const f of recursiveList) nextCounts[classifyFileEntry(f)] += 1;
-      onCategoryCountsChange?.(nextCounts);
+      onCategoryCountsChange?.(computeSpaceCategoryCounts(recursiveList, nextInboxEntries.length));
     } catch (error) {
       if (sequence === refreshSequence.current) {
         setStatusMessage(error instanceof Error ? error.message : String(error));
@@ -646,23 +636,8 @@ export function SpaceView({
       onConsumeRequestedFile?.();
       return;
     }
-    const rel = relativeWorkspacePath(requestedFilePath, projectRoot) ?? "";
-    const canonicalPath = joinWorkspacePath(projectRoot, rel);
-    const name = basenameWorkspacePath(canonicalPath) || rel;
-    const dot = name.lastIndexOf(".");
-    void openEntry(
-      {
-        name,
-        path: canonicalPath,
-        relativePath: rel,
-        isDirectory: false,
-        size: 0,
-        ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
-      },
-      "preview",
-      "open",
-      true
-    ).then((result) => {
+    const entry = buildRequestedFileEntry(requestedFilePath, projectRoot);
+    void openEntry(entry, "preview", "open", true).then((result) => {
       if (handledFileRequest.current !== requestedFilePath) return;
       if (result === true) previousCategory.current = category;
       else onNavigationCancelled?.();
@@ -691,6 +666,25 @@ export function SpaceView({
     if (selectedAnchor.current)
       selectedAnchor.current.filePath = movedPath(selectedAnchor.current.filePath, change);
   });
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    return subscribeProjectFileDeleted((detail) => {
+      if (!sameWorkspacePath(detail.root, projectRoot)) return;
+      for (const p of [...visitedFiles.current.keys()]) {
+        if (matchesDeletedPath(p, detail)) visitedFiles.current.delete(p);
+      }
+      setSelectedEntries((prev) => prev.filter((e) => !matchesDeletedPath(e.path, detail)));
+      setCurrentDir((dir) => (dir && matchesDeletedPath(dir, detail) ? projectRoot : dir));
+      if (openFile && matchesDeletedPath(openFile.path, detail)) {
+        clearEditorDraft(openFile.path, "md");
+        clearEditorDraft(openFile.path, "map");
+        clearOpenFile();
+      }
+      bumpOrganizerTree();
+      void refreshFiles();
+    });
+  }, [projectRoot, openFile, clearOpenFile, bumpOrganizerTree, refreshFiles]);
 
   const selection = useMemo(
     () => spaceSelection(selectedEntries, visibleEntries),

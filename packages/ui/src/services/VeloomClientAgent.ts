@@ -1,4 +1,148 @@
-import type { VeloomApi } from "@veloom/shared";
+import {
+  type AppPreferences,
+  type AppPreferencesPatch,
+  type CliOverrideConfig,
+  normalizeLoomiAppearance,
+  type VeloomApi,
+  type WebSearchConfigPatch,
+  type WebSearchProviderId,
+  type WebSearchPublicConfig,
+} from "@veloom/shared";
+
+function mergeNullableRecord<T extends object>(
+  base: Record<string, T> | undefined,
+  patch: Record<string, Partial<T> | null> | undefined
+): Record<string, T> {
+  const next: Record<string, T> = { ...(base ?? {}) };
+  if (!patch) return next;
+  for (const [key, val] of Object.entries(patch)) {
+    if (val === null) {
+      delete next[key];
+    } else if (val !== undefined) {
+      next[key] = { ...(next[key] ?? ({} as T)), ...val };
+    }
+  }
+  return next;
+}
+
+function mergeNullableStringMap(
+  base: Record<string, string> | undefined,
+  patch: Record<string, string | null> | undefined
+): Record<string, string> | undefined {
+  if (!patch) return base;
+  const next: Record<string, string> = { ...(base ?? {}) };
+  for (const [key, val] of Object.entries(patch)) {
+    if (val === null) delete next[key];
+    else if (typeof val === "string") next[key] = val;
+  }
+  return next;
+}
+
+export function mergeMockPreferences(current: AppPreferences, patch: AppPreferencesPatch): AppPreferences {
+  return {
+    ...current,
+    ...patch,
+    notifications: { ...current.notifications, ...(patch.notifications ?? {}) },
+    loomiAppearance: patch.loomiAppearance
+      ? normalizeLoomiAppearance(patch.loomiAppearance, normalizeLoomiAppearance(current.loomiAppearance))
+      : current.loomiAppearance,
+    cliOverrides: mergeNullableRecord<CliOverrideConfig>(current.cliOverrides, patch.cliOverrides),
+    defaultModesByProvider: mergeNullableStringMap(
+      current.defaultModesByProvider,
+      patch.defaultModesByProvider
+    ),
+    quietHours: patch.quietHours
+      ? ({ ...(current.quietHours ?? {}), ...patch.quietHours } as AppPreferences["quietHours"])
+      : current.quietHours,
+    networkProxy: patch.networkProxy
+      ? ({ ...(current.networkProxy ?? {}), ...patch.networkProxy } as AppPreferences["networkProxy"])
+      : current.networkProxy,
+    agent: patch.agent
+      ? ({ ...(current.agent ?? {}), ...patch.agent } as AppPreferences["agent"])
+      : current.agent,
+    agentRuntime: patch.agentRuntime
+      ? ({ ...(current.agentRuntime ?? {}), ...patch.agentRuntime } as AppPreferences["agentRuntime"])
+      : current.agentRuntime,
+    runtimeEnv: patch.runtimeEnv
+      ? ({
+          ...(current.runtimeEnv ?? { customVars: {}, extraPathDirs: [] }),
+          ...patch.runtimeEnv,
+          customVars:
+            patch.runtimeEnv.customVars !== undefined
+              ? { ...patch.runtimeEnv.customVars }
+              : { ...(current.runtimeEnv?.customVars ?? {}) },
+          extraPathDirs:
+            patch.runtimeEnv.extraPathDirs !== undefined
+              ? [...patch.runtimeEnv.extraPathDirs]
+              : [...(current.runtimeEnv?.extraPathDirs ?? [])],
+        } as AppPreferences["runtimeEnv"])
+      : current.runtimeEnv,
+    autoBackup: patch.autoBackup
+      ? ({ ...(current.autoBackup ?? {}), ...patch.autoBackup } as AppPreferences["autoBackup"])
+      : current.autoBackup,
+    budget: patch.budget
+      ? ({ ...(current.budget ?? {}), ...patch.budget } as AppPreferences["budget"])
+      : current.budget,
+    loomCadence: patch.loomCadence
+      ? ({ ...(current.loomCadence ?? {}), ...patch.loomCadence } as AppPreferences["loomCadence"])
+      : current.loomCadence,
+    speech: patch.speech
+      ? ({ ...(current.speech ?? {}), ...patch.speech } as AppPreferences["speech"])
+      : current.speech,
+  };
+}
+
+export function createDefaultMockWebSearchConfig(): WebSearchPublicConfig {
+  return {
+    preferredChannel: "auto",
+    preferredHostProvider: "brave",
+    allowControlledFallback: false,
+    providers: {
+      brave: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+      tavily: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+      exa: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+      searxng: { enabled: false, hasApiKey: false, credentialsUnavailable: false, baseUrl: "" },
+      duckduckgo: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
+      google_cse: {
+        enabled: false,
+        hasApiKey: false,
+        credentialsUnavailable: false,
+        searchEngineId: "",
+      },
+    },
+  };
+}
+
+export function applyMockWebSearchPatch(
+  current: WebSearchPublicConfig,
+  patch: WebSearchConfigPatch
+): WebSearchPublicConfig {
+  const nextProviders = { ...current.providers };
+  if (patch.providers) {
+    for (const [rawId, provPatch] of Object.entries(patch.providers)) {
+      const id = rawId as WebSearchProviderId;
+      const prev = nextProviders[id];
+      if (!prev || !provPatch) continue;
+      nextProviders[id] = {
+        ...prev,
+        ...(provPatch.enabled !== undefined ? { enabled: provPatch.enabled } : {}),
+        ...(provPatch.clearApiKey
+          ? { hasApiKey: false }
+          : provPatch.apiKey !== undefined
+            ? { hasApiKey: provPatch.apiKey.trim().length > 0 }
+            : {}),
+        ...(provPatch.baseUrl !== undefined ? { baseUrl: provPatch.baseUrl } : {}),
+        ...(provPatch.searchEngineId !== undefined ? { searchEngineId: provPatch.searchEngineId } : {}),
+      };
+    }
+  }
+  return {
+    preferredChannel: patch.preferredChannel ?? current.preferredChannel,
+    preferredHostProvider: patch.preferredHostProvider ?? current.preferredHostProvider,
+    allowControlledFallback: patch.allowControlledFallback ?? current.allowControlledFallback,
+    providers: nextProviders,
+  };
+}
 
 export function makeNamespaceProxy<T extends object>(defaults: Partial<T>, overrides?: Partial<T>): T {
   const merged = { ...defaults, ...(overrides ?? {}) } as Record<string, unknown>;

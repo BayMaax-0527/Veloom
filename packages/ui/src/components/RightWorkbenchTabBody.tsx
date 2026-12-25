@@ -1,8 +1,10 @@
 import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   CanvasDraftRecord,
+  EnterKeyMode,
   FileEntry,
   PromptAttachment,
+  ProviderId,
   SearchLocation,
   SidechatThread,
 } from "../../../shared/src/Types.js";
@@ -13,7 +15,7 @@ import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { RightTerminalTab } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
-import { RightBrowserTab } from "./RightBrowserTab.js";
+import { RightBrowserTab, sanitizeSafeHttpUrl } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
 import { ArtifactPreviewTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
@@ -83,8 +85,9 @@ interface RightWorkbenchTabBodyProps {
     text: string
   ) => Promise<{ ok: boolean; error?: string } | void>;
   onStopSidechat?: (sidechatId: string) => Promise<{ ok: boolean; stopped: boolean } | void>;
-  onCloseSidechat?: (sidechatId: string) => Promise<{ ok: boolean; closed: boolean } | void>;
   onInsertSidechatReply?: (text: string) => void;
+  enterKeyMode?: EnterKeyMode;
+  getProviderLabel?: (providerId: ProviderId | null | undefined) => string;
   subagentCollab?: RightWorkbenchSubagentCollabProps;
   onCloseTab?: (tabId: string) => void;
   onRegisterActiveTabSendAction: (fn: (() => Promise<boolean> | boolean) | null) => void;
@@ -129,13 +132,18 @@ export function RightWorkbenchTabBody({
   sidechats,
   onSendSidechatMessage,
   onStopSidechat,
-  onCloseSidechat,
   onInsertSidechatReply,
+  enterKeyMode,
+  getProviderLabel,
   subagentCollab,
   onCloseTab,
   onRegisterActiveTabSendAction,
 }: RightWorkbenchTabBodyProps) {
   const { t } = useT();
+  const openSafeWebUrl = (url: string) => {
+    const safe = sanitizeSafeHttpUrl(url);
+    if (safe) onOpenBrowser(safe);
+  };
   return (
     <div className="rp-body" style={hidden ? { display: "none" } : undefined}>
       {tabs.map((tab) => {
@@ -290,7 +298,7 @@ export function RightWorkbenchTabBody({
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
-              onOpenWebUrl={(url) => onOpenBrowser(url)}
+              onOpenWebUrl={openSafeWebUrl}
             />
           );
         }
@@ -303,17 +311,17 @@ export function RightWorkbenchTabBody({
               thread={thread}
               active={isTabActive}
               projectRoot={projectRoot}
+              enterKeyMode={enterKeyMode}
+              getProviderLabel={getProviderLabel}
               onSendMessage={onSendSidechatMessage ?? (async () => ({ ok: false }))}
               onStop={onStopSidechat ?? (async () => ({ ok: false, stopped: false }))}
-              onCloseThread={onCloseSidechat}
               onInsertToComposer={onInsertSidechatReply ?? (() => {})}
-              onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line, location) => {
                 if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
-              onOpenWebUrl={(url) => onOpenBrowser(url)}
+              onOpenWebUrl={openSafeWebUrl}
             />
           );
         }
@@ -327,15 +335,15 @@ export function RightWorkbenchTabBody({
               parentSessionTitle={subagentCollab?.parentSessionTitle}
               active={isTabActive}
               projectRoot={projectRoot}
+              enterKeyMode={enterKeyMode}
               onInterrupt={subagentCollab?.onInterruptSubagent ?? (async () => ({ ok: false }))}
               onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
-              onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line, location) => {
                 if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
-              onOpenWebUrl={(url) => onOpenBrowser(url)}
+              onOpenWebUrl={openSafeWebUrl}
             />
           );
         }
@@ -369,7 +377,7 @@ export function RightWorkbenchTabBody({
                     onOpenFile(buildFileEntryFromPath(p, projectRoot), "preview", false, line, location);
                   }
                 }}
-                onOpenWebUrl={(url) => onOpenBrowser(url)}
+                onOpenWebUrl={openSafeWebUrl}
                 onOpenFileTree={() => onOpenFiles()}
                 onOpenInSpace={onOpenInSpace}
                 onAskAiForSelection={onAskAiForSelection}

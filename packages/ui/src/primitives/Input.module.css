@@ -99,29 +99,4 @@
     color: var(--vl-muted);
     flex-shrink: 0;
   }
-
-  .clearBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--vl-control-xs);
-    height: var(--vl-control-xs);
-    padding: 0;
-    border: 0;
-    border-radius: var(--vl-radius-pill);
-    corner-shape: round;
-    background: transparent;
-    color: var(--vl-muted);
-    cursor: pointer;
-  }
-
-  .clearBtn:hover {
-    background: var(--vl-hover);
-    color: var(--vl-ink);
-  }
-
-  .clearBtn:focus-visible {
-    outline: 2px solid var(--vl-focus-ring);
-    outline-offset: 1px;
-  }
 }

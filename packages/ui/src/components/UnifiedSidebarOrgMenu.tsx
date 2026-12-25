@@ -12,11 +12,50 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import type React from "react";
+import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ConversationGroup, ConversationOrganization } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import type { PortalMenuPosition } from "./UnifiedSidebarSessionRow.js";
+
+function handleMenuKeyDown(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  menuEl: HTMLDivElement | null,
+  onClose: () => void,
+  triggerEl: HTMLButtonElement | null
+) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+    triggerEl?.focus();
+    return;
+  }
+  if (event.key === "Tab") {
+    onClose();
+    return;
+  }
+  const items = menuEl
+    ? Array.from(menuEl.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+    : [];
+  if (items.length === 0) return;
+  const currentIdx = items.indexOf(document.activeElement as HTMLElement);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    items[(currentIdx + 1) % items.length]?.focus();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    items[(currentIdx <= 0 ? items.length : currentIdx) - 1]?.focus();
+  } else if (event.key === "Home") {
+    event.preventDefault();
+    items[0]?.focus();
+  } else if (event.key === "End") {
+    event.preventDefault();
+    items[items.length - 1]?.focus();
+  }
+}
 
 export interface UnifiedSidebarOrgMenuProps {
   hasActiveProject: boolean;
@@ -50,6 +89,25 @@ export function UnifiedSidebarOrgMenu({
   onOpenEditGroup,
 }: UnifiedSidebarOrgMenuProps) {
   const { t } = useT();
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
+  const skipFocusReturnRef = useRef(false);
+
+  useEffect(() => {
+    if (orgMenuOpen) {
+      wasOpenRef.current = true;
+      skipFocusReturnRef.current = false;
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (!skipFocusReturnRef.current) {
+        triggerRef.current?.focus();
+      }
+      skipFocusReturnRef.current = false;
+    }
+  }, [orgMenuOpen]);
 
   return (
     <div className="vl-sidebar-header-actions" data-popover-root>
@@ -76,12 +134,14 @@ export function UnifiedSidebarOrgMenu({
 
       <div className="vl-popover-anchor">
         <button
+          ref={triggerRef}
           type="button"
           className={`vl-icon-button vl-icon-button-xs ${orgMenuOpen ? "active" : ""}`}
           title={t("sidebar.orgTooltip")}
           aria-label={t("sidebar.orgTooltip")}
           aria-haspopup="menu"
           aria-expanded={orgMenuOpen}
+          aria-controls={orgMenuOpen ? menuId : undefined}
           disabled={!hasActiveProject}
           onClick={onToggleOrgMenu}
         >
@@ -89,10 +149,21 @@ export function UnifiedSidebarOrgMenu({
         </button>
 
         {orgMenuOpen && (
-          <div className="vl-menu vl-menu-end">
-            <div className="vl-menu-label">{t("sidebar.groupHeading")}</div>
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={t("sidebar.orgTooltip")}
+            tabIndex={-1}
+            className="vl-menu vl-menu-end"
+            onKeyDown={(e) => handleMenuKeyDown(e, menuRef.current, onCloseOrgMenu, triggerRef.current)}
+          >
+            <div className="vl-menu-label" role="presentation">
+              {t("sidebar.groupHeading")}
+            </div>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
                 onCloseOrgMenu();
@@ -105,6 +176,7 @@ export function UnifiedSidebarOrgMenu({
             </button>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
                 onCloseOrgMenu();
@@ -117,8 +189,10 @@ export function UnifiedSidebarOrgMenu({
             </button>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
+                skipFocusReturnRef.current = true;
                 onCloseOrgMenu();
                 onOpenCreateGroup();
               }}
@@ -130,8 +204,10 @@ export function UnifiedSidebarOrgMenu({
               <button
                 key={g.id}
                 type="button"
+                role="menuitem"
                 className="vl-menu-item"
                 onClick={() => {
+                  skipFocusReturnRef.current = true;
                   onCloseOrgMenu();
                   onOpenEditGroup(g);
                 }}
@@ -141,10 +217,13 @@ export function UnifiedSidebarOrgMenu({
               </button>
             ))}
 
-            <div className="vl-menu-sep" />
-            <div className="vl-menu-label">{t("sidebar.sortHeading")}</div>
+            <div className="vl-menu-sep" role="separator" />
+            <div className="vl-menu-label" role="presentation">
+              {t("sidebar.sortHeading")}
+            </div>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
                 onCloseOrgMenu();
@@ -157,6 +236,7 @@ export function UnifiedSidebarOrgMenu({
             </button>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
                 onCloseOrgMenu();
@@ -168,8 +248,10 @@ export function UnifiedSidebarOrgMenu({
               {organization.order === "manual" && <Check size={13} />}
             </button>
 
-            <div className="vl-menu-sep" />
-            <div className="vl-menu-label">{t("sidebar.archiveHeading")}</div>
+            <div className="vl-menu-sep" role="separator" />
+            <div className="vl-menu-label" role="presentation">
+              {t("sidebar.archiveHeading")}
+            </div>
             {(
               [
                 ["hide", t("sidebar.archiveHide")],
@@ -180,6 +262,7 @@ export function UnifiedSidebarOrgMenu({
               <button
                 key={key}
                 type="button"
+                role="menuitem"
                 className="vl-menu-item"
                 onClick={() => {
                   onCloseOrgMenu();
@@ -218,17 +301,38 @@ export function UnifiedSidebarGroupMenu({
   onRemoveGroup,
 }: UnifiedSidebarGroupMenuProps) {
   const { t } = useT();
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const isOpen = openGroupMenu?.id === sectionId;
+  const wasOpenRef = useRef(false);
+  const skipFocusReturnRef = useRef(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      wasOpenRef.current = true;
+      skipFocusReturnRef.current = false;
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      if (!skipFocusReturnRef.current) {
+        triggerRef.current?.focus();
+      }
+      skipFocusReturnRef.current = false;
+    }
+  }, [isOpen]);
 
   return (
     <div className="vl-popover-anchor">
       <button
+        ref={triggerRef}
         type="button"
         className="vl-icon-button vl-icon-button-xs"
         title={t("sidebar.groupActions")}
         aria-label={t("sidebar.groupActions")}
         aria-haspopup="menu"
         aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
         onClick={(e) => {
           e.stopPropagation();
           onToggleGroupMenu(e.currentTarget, sectionId);
@@ -240,6 +344,11 @@ export function UnifiedSidebarGroupMenu({
         openGroupMenu &&
         createPortal(
           <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={t("sidebar.groupActions")}
+            tabIndex={-1}
             className="vl-menu vl-menu-portal"
             data-popover-root
             style={{
@@ -247,11 +356,14 @@ export function UnifiedSidebarGroupMenu({
               bottom: openGroupMenu.bottom,
               left: openGroupMenu.left,
             }}
+            onKeyDown={(e) => handleMenuKeyDown(e, menuRef.current, onCloseGroupMenu, triggerRef.current)}
           >
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item"
               onClick={() => {
+                skipFocusReturnRef.current = true;
                 onCloseGroupMenu();
                 onOpenEditGroup(group);
               }}
@@ -261,8 +373,10 @@ export function UnifiedSidebarGroupMenu({
             </button>
             <button
               type="button"
+              role="menuitem"
               className="vl-menu-item danger"
               onClick={() => {
+                skipFocusReturnRef.current = true;
                 onCloseGroupMenu();
                 void (async () => {
                   const confirmed = await confirmAction({

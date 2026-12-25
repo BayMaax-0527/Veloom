@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { ConversationGroup, ProjectRecord, SessionRecord } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 
 export interface ConversationSidebarDialogsProps {
@@ -76,6 +77,7 @@ export function ConversationSidebarDialogs({
               maxLength={60}
               onChange={(e) => onGroupNameChange(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter" && groupName.trim() && groupModal) submitGroup();
               }}
             />
@@ -125,6 +127,7 @@ export function ConversationSidebarDialogs({
               maxLength={120}
               onChange={(e) => onRenameValueChange(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter" && renameValue.trim() && renameModal) submitRename();
               }}
             />

@@ -13,8 +13,8 @@ import type { MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx-jsx";
 import {
   isRelativeDocumentImage,
   isSafeDocumentImage,
-  isSafeDocumentUrl,
   isSafeRemoteHttpsImage,
+  isSafeStandaloneExportUrl,
   parseAlignmentStyle,
   parseDocumentImageSize,
   parseRichMarkdownAst,
@@ -71,8 +71,11 @@ function renderInlineHtml(nodes: Nodes[]): string {
         case "link": {
           const link = node as MdastLink;
           const inner = renderInlineHtml(link.children as Nodes[]) || escapeHtml(link.url);
-          if (isSafeDocumentUrl(link.url)) {
+          if (isSafeStandaloneExportUrl(link.url)) {
             return `<a href="${escapeHtml(link.url)}" target="_blank" rel="noreferrer">${inner}</a>`;
+          }
+          if (/^file:\/\//i.test((link.url || "").trim())) {
+            return `<code>${inner}</code>`;
           }
           return inner;
         }
@@ -266,9 +269,30 @@ export async function buildDocumentDocxBase64(title: string, markdown: string): 
 // 3. Print Helper & Unified Export Dispatcher
 // ============================================================
 
-function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
+const PRINT_TRIGGER_SCRIPT =
+  'addEventListener("load",function(){Promise.all(Array.from(document.images,function(i){return i.complete?0:(i.decode?i.decode().catch(function(){}):0)})).finally(function(){requestAnimationFrame(function(){try{focus();print();parent.postMessage("veloom:print-ok","*");}catch(e){parent.postMessage("veloom:print-err","*");}})})},{once:true});';
+const PRINT_TRIGGER_SCRIPT_SHA256 = "e8zYLjS9ZFLpI2DkhUdq1hguiJtHdjZpOMDAc45XvKs=";
+const STANDALONE_DOC_CSP_META =
+  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none';\"/>";
+const SANDBOXED_PRINT_CSP_META = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'sha256-${PRINT_TRIGGER_SCRIPT_SHA256}'; base-uri 'none'; form-action 'none'; object-src 'none';"/>`;
+
+export function buildSandboxedPrintHtml(html: string): string {
+  const withCsp = html.includes(STANDALONE_DOC_CSP_META)
+    ? html.replace(STANDALONE_DOC_CSP_META, SANDBOXED_PRINT_CSP_META)
+    : `${SANDBOXED_PRINT_CSP_META}${html}`;
+  const scriptTag = `<script>${PRINT_TRIGGER_SCRIPT}</script>`;
+  const bodyCloseIdx = withCsp.search(/<\/body\s*>/i);
+  if (bodyCloseIdx >= 0) {
+    return `${withCsp.slice(0, bodyCloseIdx)}${scriptTag}${withCsp.slice(bodyCloseIdx)}`;
+  }
+  return `${withCsp}${scriptTag}`;
+}
+
+export function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
   return new Promise((resolve) => {
     const iframe = document.createElement("iframe");
+    iframe.setAttribute("sandbox", "allow-modals allow-scripts");
+    iframe.setAttribute("referrerpolicy", "no-referrer");
     iframe.style.position = "fixed";
     iframe.style.right = "0";
     iframe.style.bottom = "0";
@@ -277,79 +301,44 @@ function printStandaloneHtml(html: string): Promise<MarkdownExportResult> {
     iframe.style.border = "0";
     iframe.style.opacity = "0";
     iframe.setAttribute("aria-hidden", "true");
-    document.body.appendChild(iframe);
 
-    const cleanup = () => {
-      setTimeout(() => {
+    let settled = false;
+    let removeTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (result: MarkdownExportResult) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("beforeunload", onUnload);
+      removeTimer = setTimeout(() => {
+        removeTimer = null;
         iframe.remove();
       }, 600);
+      resolve(result);
     };
 
-    try {
-      const win = iframe.contentWindow;
-      const doc = iframe.contentDocument ?? win?.document;
-      if (!win || !doc) {
-        cleanup();
-        resolve({ ok: false, error: t("mr.export.printViewFailed") });
+    const onUnload = () => {
+      if (removeTimer !== null) clearTimeout(removeTimer);
+      iframe.remove();
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (!iframe.contentWindow || event.source !== iframe.contentWindow || event.origin !== "null") {
         return;
       }
-      doc.open();
-      doc.write(html);
-      doc.close();
-      const waitImages = async () => {
-        const imgs = Array.from(doc.images ?? []);
-        if (imgs.length > 0) {
-          await Promise.race([
-            Promise.all(
-              imgs.map((img) => {
-                if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-                if (typeof img.decode === "function") {
-                  return img.decode().catch(() => undefined);
-                }
-                return new Promise<void>((done) => {
-                  img.addEventListener("load", () => done(), { once: true });
-                  img.addEventListener("error", () => done(), { once: true });
-                });
-              })
-            ),
-            new Promise<void>((done) => setTimeout(done, 2500)),
-          ]);
-        }
-        await new Promise<void>((done) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            done();
-          };
-          const fallback = setTimeout(finish, 150);
-          if (typeof win.requestAnimationFrame === "function") {
-            win.requestAnimationFrame(() => {
-              clearTimeout(fallback);
-              finish();
-            });
-          }
-        });
-      };
-      void waitImages()
-        .then(() => {
-          try {
-            win.focus();
-            win.print();
-            cleanup();
-            resolve({ ok: true });
-          } catch (err) {
-            cleanup();
-            resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
-          }
-        })
-        .catch((err) => {
-          cleanup();
-          resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
-        });
+      if (event.data === "veloom:print-ok") {
+        finish({ ok: true });
+      } else if (event.data === "veloom:print-err") {
+        finish({ ok: false, error: t("mr.export.printViewFailed") });
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    window.addEventListener("beforeunload", onUnload, { once: true });
+    try {
+      iframe.srcdoc = buildSandboxedPrintHtml(html);
+      document.body.appendChild(iframe);
     } catch (err) {
-      cleanup();
-      resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   });
 }

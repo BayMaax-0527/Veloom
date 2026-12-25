@@ -687,7 +687,8 @@
   cursor: not-allowed;
 }
 
-.vl-onboarding-seg-tab[aria-selected="true"] {
+.vl-onboarding-seg-tab[aria-selected="true"],
+.vl-onboarding-seg-tab[aria-pressed="true"] {
   background: var(--vl-capsule-thumb-bg);
   color: var(--vl-ink);
   font-weight: 500;

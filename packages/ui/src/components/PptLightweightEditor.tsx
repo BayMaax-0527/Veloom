@@ -33,6 +33,12 @@ interface EditablePptBlock {
   rows?: string[][];
   imageDataUrl?: string;
   decorative?: boolean;
+  editable?: boolean;
+  emittedEmptyOpIndex?: number;
+}
+
+function isEditablePptTextKind(kind: PptBlockPreview["kind"]): boolean {
+  return kind === "title" || kind === "text";
 }
 
 interface EditablePptSlide {
@@ -101,6 +107,7 @@ function createInitialPptHistory(slides: PptSlidePreview[], initialIndex: number
       rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
       imageDataUrl: b.imageDataUrl,
       decorative: b.decorative,
+      editable: !b.decorative && isEditablePptTextKind(b.kind) && Boolean(b.text.trim()),
     })),
   }));
   return {
@@ -143,47 +150,42 @@ function mergeAddedSlideIntoOp(
   return merged;
 }
 
-function collectPendingTextAndNotesOps(
+function collectPendingTextAndNotesEntries(
   slides: EditablePptSlide[],
-  skipSlideUids?: ReadonlySet<string>
-): PptxEditOp[] {
-  const ops: PptxEditOp[] = [];
+  skipSlideUids?: ReadonlySet<string>,
+  baselineOverrides?: ReadonlyMap<EditablePptBlock, string>
+): Array<{ op: PptxEditOp; block?: EditablePptBlock }> {
+  const entries: Array<{ op: PptxEditOp; block?: EditablePptBlock }> = [];
   for (let sIdx = 0; sIdx < slides.length; sIdx += 1) {
     const slide = slides[sIdx]!;
     if (skipSlideUids?.has(slide.uid)) continue;
     const slideNumber = sIdx + 1;
+    const getBase = (b: EditablePptBlock) => baselineOverrides?.get(b) ?? b.baselineText;
     const editableBlocks = slide.blocks.filter(
-      (b) => !b.decorative && (b.kind === "title" || b.kind === "text") && b.baselineText.trim()
+      (b) => !b.decorative && isEditablePptTextKind(b.kind) && getBase(b).trim()
     );
     const seenCounts = new Map<string, number>();
     const withOcc = editableBlocks.map((b) => {
-      const norm = normalizeMatch(b.baselineText);
+      const norm = normalizeMatch(getBase(b));
       const occ = seenCounts.get(norm) ?? 0;
       seenCounts.set(norm, occ + 1);
-      return { block: b, occ };
+      return { block: b, occ, base: getBase(b) };
     });
     // Emit in reverse order on the same slide so duplicate-text occurrences stay exact
     for (let i = withOcc.length - 1; i >= 0; i -= 1) {
-      const { block, occ } = withOcc[i]!;
-      if (block.text !== block.baselineText) {
-        ops.push({
-          op: "update_shape_text",
-          slideNumber,
-          matchText: block.baselineText,
-          occurrence: occ,
-          newText: block.text,
+      const { block, occ, base } = withOcc[i]!;
+      if (block.text !== base) {
+        entries.push({
+          block,
+          op: { op: "update_shape_text", slideNumber, matchText: base, occurrence: occ, newText: block.text },
         });
       }
     }
     if (slide.notes !== slide.baselineNotes) {
-      ops.push({
-        op: "update_notes",
-        slideNumber,
-        notes: slide.notes,
-      });
+      entries.push({ op: { op: "update_notes", slideNumber, notes: slide.notes } });
     }
   }
-  return ops;
+  return entries;
 }
 
 function compilePptSnapshotOps(snap: PptEditSnapshot): PptxEditOp[] {
@@ -191,47 +193,78 @@ function compilePptSnapshotOps(snap: PptEditSnapshot): PptxEditOp[] {
     op.op === "add_slide" ? { ...op, bullets: op.bullets ? [...op.bullets] : undefined } : { ...op }
   );
   const mergedSlideUids = new Set<string>();
+  const baselineOverrides = new Map<EditablePptBlock, string>();
   for (const slide of snap.slides) {
-    if (typeof slide.addedOpIndex !== "number") continue;
-    const existingOp = mergedCommitted[slide.addedOpIndex];
-    if (existingOp?.op === "add_slide") {
-      mergedCommitted[slide.addedOpIndex] = mergeAddedSlideIntoOp(existingOp, slide);
-      mergedSlideUids.add(slide.uid);
+    if (typeof slide.addedOpIndex === "number") {
+      const existingOp = mergedCommitted[slide.addedOpIndex];
+      if (existingOp?.op === "add_slide") {
+        mergedCommitted[slide.addedOpIndex] = mergeAddedSlideIntoOp(existingOp, slide);
+        mergedSlideUids.add(slide.uid);
+        continue;
+      }
+    }
+    for (const b of slide.blocks) {
+      if (typeof b.emittedEmptyOpIndex !== "number") continue;
+      const prevOp = mergedCommitted[b.emittedEmptyOpIndex];
+      if (prevOp?.op === "update_shape_text" && b.text !== b.baselineText) {
+        mergedCommitted[b.emittedEmptyOpIndex] = { ...prevOp, newText: b.text };
+        baselineOverrides.set(b, b.text);
+      }
     }
   }
-  return [...mergedCommitted, ...collectPendingTextAndNotesOps(snap.slides, mergedSlideUids)];
+  return [
+    ...mergedCommitted,
+    ...collectPendingTextAndNotesEntries(snap.slides, mergedSlideUids, baselineOverrides).map((e) => e.op),
+  ];
 }
 
 function flushTextEditsIntoSnapshot(snap: PptEditSnapshot, freezeSlideUid?: string): PptEditSnapshot {
   const next = cloneSnapshot(snap);
   const skipUids = new Set<string>();
   for (const s of next.slides) {
-    if (typeof s.addedOpIndex !== "number") continue;
-    const existingOp = next.committedOps[s.addedOpIndex];
-    if (existingOp?.op !== "add_slide") continue;
-    const mergedOp = mergeAddedSlideIntoOp(existingOp, s);
-    next.committedOps[s.addedOpIndex] = mergedOp;
-    skipUids.add(s.uid);
-    if (freezeSlideUid === s.uid) {
-      s.baselineNotes = s.notes;
-      for (const b of s.blocks) {
-        if (!b.decorative && b.kind === "text") {
-          b.baselineText = (mergedOp.bullets ?? []).join("\n");
-        } else {
-          b.baselineText = b.text;
+    if (typeof s.addedOpIndex === "number") {
+      const existingOp = next.committedOps[s.addedOpIndex];
+      if (existingOp?.op === "add_slide") {
+        const mergedOp = mergeAddedSlideIntoOp(existingOp, s);
+        next.committedOps[s.addedOpIndex] = mergedOp;
+        skipUids.add(s.uid);
+        if (freezeSlideUid === s.uid) {
+          s.baselineNotes = s.notes;
+          for (const b of s.blocks) {
+            b.baselineText =
+              !b.decorative && b.kind === "text" ? (mergedOp.bullets ?? []).join("\n") : b.text;
+          }
+          s.addedOpIndex = undefined;
         }
+        continue;
       }
-      s.addedOpIndex = undefined;
+    }
+    for (const b of s.blocks) {
+      if (typeof b.emittedEmptyOpIndex !== "number") continue;
+      const prevOp = next.committedOps[b.emittedEmptyOpIndex];
+      if (prevOp?.op === "update_shape_text" && b.text !== b.baselineText) {
+        next.committedOps[b.emittedEmptyOpIndex] = { ...prevOp, newText: b.text };
+        b.baselineText = b.text;
+        if (b.text.trim()) b.emittedEmptyOpIndex = undefined;
+      }
+      if (freezeSlideUid === s.uid) b.emittedEmptyOpIndex = undefined;
     }
   }
-  const pending = collectPendingTextAndNotesOps(next.slides, skipUids);
+  const pending = collectPendingTextAndNotesEntries(next.slides, skipUids);
   if (pending.length > 0) {
-    next.committedOps.push(...pending);
+    for (const item of pending) {
+      const opIndex = next.committedOps.length;
+      next.committedOps.push(item.op);
+      if (item.block && item.op.op === "update_shape_text") {
+        item.block.emittedEmptyOpIndex = !item.op.newText.trim() ? opIndex : undefined;
+      }
+    }
     for (const s of next.slides) {
       if (skipUids.has(s.uid)) continue;
       s.baselineNotes = s.notes;
       for (const b of s.blocks) {
         b.baselineText = b.text;
+        if (freezeSlideUid === s.uid) b.emittedEmptyOpIndex = undefined;
       }
     }
   }
@@ -373,8 +406,14 @@ export function PptLightweightEditor({
         baselineNotes: "",
         addedOpIndex,
         blocks: [
-          { id: `${nextPptUid()}-title`, kind: "title", text: newTitle, baselineText: newTitle },
-          { id: `${nextPptUid()}-body`, kind: "text", text: newBody, baselineText: newBody },
+          {
+            id: `${nextPptUid()}-title`,
+            kind: "title",
+            text: newTitle,
+            baselineText: newTitle,
+            editable: true,
+          },
+          { id: `${nextPptUid()}-body`, kind: "text", text: newBody, baselineText: newBody, editable: true },
         ],
       };
       snap.slides.splice(insertAfter, 0, created);
@@ -395,6 +434,7 @@ export function PptLightweightEditor({
         addedOpIndex: undefined,
         blocks: src.blocks.map((b) => ({
           ...b,
+          emittedEmptyOpIndex: undefined,
           rows: b.rows ? b.rows.map((r) => [...r]) : undefined,
         })),
       };
@@ -459,37 +499,36 @@ export function PptLightweightEditor({
     setSaveError("");
   }, []);
 
-  const handleRequestExitEdit = useCallback(async () => {
-    if (saving) return;
-    if (unsavedCount > 0) {
-      const confirmed = await confirmAction({
+  const confirmDiscardEdit = useCallback(
+    (description: string) =>
+      confirmAction({
         title: t("sf.officeEdit.discardConfirmTitle"),
-        description: t("sf.officeEdit.discardConfirm"),
+        description,
         confirmLabel: t("sf.officeEdit.cancelDiscard"),
         cancelLabel: t("sf.officeEdit.keepEditing"),
         tone: "danger",
-      });
-      if (!confirmed) return;
-    }
+      }),
+    [t]
+  );
+
+  const handleRequestExitEdit = useCallback(async () => {
+    if (saving) return;
+    if (unsavedCount > 0 && !(await confirmDiscardEdit(t("sf.officeEdit.discardConfirm")))) return;
     onDirtyChangeRef.current?.(false);
     onExitEditMode(slideIdx);
-  }, [onExitEditMode, saving, slideIdx, t, unsavedCount]);
+  }, [confirmDiscardEdit, onExitEditMode, saving, slideIdx, t, unsavedCount]);
 
   const handleRequestBack = useCallback(async () => {
     if (!onBack) return;
-    if (unsavedCount > 0) {
-      const confirmed = await confirmAction({
-        title: t("sf.officeEdit.discardConfirmTitle"),
-        description: t("sf.officeEdit.discardBackConfirm", { count: unsavedCount }),
-        confirmLabel: t("sf.officeEdit.cancelDiscard"),
-        cancelLabel: t("sf.officeEdit.keepEditing"),
-        tone: "danger",
-      });
-      if (!confirmed) return;
+    if (
+      unsavedCount > 0 &&
+      !(await confirmDiscardEdit(t("sf.officeEdit.discardBackConfirm", { count: unsavedCount })))
+    ) {
+      return;
     }
     onDirtyChangeRef.current?.(false);
     onBack();
-  }, [onBack, t, unsavedCount]);
+  }, [confirmDiscardEdit, onBack, t, unsavedCount]);
 
   const handleSave = useCallback(async () => {
     if (saving || allOps.length === 0) return;
@@ -507,25 +546,16 @@ export function PptLightweightEditor({
       const detail = warnings.join("; ") || res?.error?.trim() || "";
       if (appliedOps === 0) {
         const base = t("sf.officeEdit.saveNoneApplied");
-        setSaveError(detail ? `${base}: ${detail}` : base);
-        return;
+        return setSaveError(detail ? `${base}: ${detail}` : base);
       }
       if (appliedOps !== undefined && appliedOps < allOps.length) {
-        const base = t("sf.officeEdit.savePartialWarning", {
-          applied: appliedOps,
-          total: allOps.length,
-        });
-        setSaveError(detail ? `${base}: ${detail}` : base);
-        return;
+        const base = t("sf.officeEdit.savePartialWarning", { applied: appliedOps, total: allOps.length });
+        return setSaveError(detail ? `${base}: ${detail}` : base);
       }
       if (warnings.length > 0) {
-        const base = t("sf.officeEdit.saveCompletedWithWarnings");
-        setSaveError(`${base}: ${warnings.join("; ")}`);
-        return;
+        return setSaveError(`${t("sf.officeEdit.saveCompletedWithWarnings")}: ${warnings.join("; ")}`);
       }
-      if (!res?.ok) {
-        throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
-      }
+      if (!res?.ok) throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
       onDirtyChangeRef.current?.(false);
       await onSaved(slideIdx);
     } catch (err) {
@@ -609,9 +639,7 @@ export function PptLightweightEditor({
 
   const visibleBlocks = currentSlide
     ? currentSlide.blocks.filter(
-        (b) =>
-          !b.decorative &&
-          (b.text.trim() || b.baselineText.trim() || b.kind === "table" || b.kind === "image")
+        (b) => !b.decorative && (b.editable || b.kind === "table" || b.kind === "image")
       )
     : [];
   const hasTableOnSlide = visibleBlocks.some((b) => b.kind === "table");

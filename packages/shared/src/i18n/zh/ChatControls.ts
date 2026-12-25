@@ -342,12 +342,6 @@ export const ZH_CHAT_CONTROLS = {
   "cc.preview.discardDesc": "从磁盘重新读取将覆盖当前未保存内容，确定继续吗？",
   "cc.preview.discardConfirm": "放弃并重新读取",
   "cc.preview.reloadFromDisk": "从磁盘重新读取",
-  "cc.preview.zoomLabel": "缩放 ({percent}%)",
-  "cc.preview.imageZoomAria": "图片缩放",
-  "cc.preview.zoomOut": "缩小",
-  "cc.preview.zoomIn": "放大",
-  "cc.preview.zoomInPercent": "放大 ({percent}%)",
-  "cc.preview.zoomReset": "重置为 100%",
   "cc.preview.toolbarAria": "文件预览操作",
   "cc.preview.moreFileActions": "更多文件操作",
 

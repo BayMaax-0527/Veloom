@@ -92,6 +92,8 @@ export function MailConnectorSettings({
   const [testingMail, setTestingMail] = useState(false);
   const [testResult, setTestResult] = useState<MailConnectionTestResult | null>(null);
   const [savingMail, setSavingMail] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyAccountIds, setBusyAccountIds] = useState<ReadonlySet<string>>(() => new Set());
   const [oauthBusy, setOauthBusy] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [oauthIncludeSmtp, setOauthIncludeSmtp] = useState(true);
@@ -114,6 +116,7 @@ export function MailConnectorSettings({
     }));
     setTestResult(null);
     setOauthError(null);
+    setActionError(null);
   }
 
   function startEditMail(acc: MailAccountConfig) {
@@ -141,6 +144,7 @@ export function MailConnectorSettings({
     setOauthIncludeSmtp(acc.capabilities?.smtp !== false);
     setTestResult(null);
     setOauthError(null);
+    setActionError(null);
     setShowMailForm(true);
   }
 
@@ -233,9 +237,10 @@ export function MailConnectorSettings({
   async function handleSaveMail(event: React.FormEvent) {
     event.preventDefault();
     if (!mailForm.email.trim() || !mailForm.imapHost.trim()) return;
-    if (mailForm.id && !(await saveBeforeLoomScopeChange())) return;
+    setActionError(null);
     setSavingMail(true);
     try {
+      if (mailForm.id && !(await saveBeforeLoomScopeChange())) return;
       const client = getVeloomClient();
       await client.extensions.upsertMailAccount({
         ...mailForm,
@@ -249,42 +254,70 @@ export function MailConnectorSettings({
       setOauthError(null);
       await onReload();
       onChanged?.();
+    } catch (err) {
+      setActionError(err instanceof Error && err.message.trim() ? err.message : t("error.saveFailed"));
     } finally {
       setSavingMail(false);
     }
   }
 
   async function handleToggleMail(acc: MailAccountConfig) {
-    if (acc.enabled && !(await saveBeforeLoomScopeChange())) return;
-    const client = getVeloomClient();
-    await client.extensions.upsertMailAccount({
-      id: acc.id,
-      name: acc.name,
-      preset: acc.preset,
-      email: acc.email,
-      imapHost: acc.imapHost,
-      imapPort: acc.imapPort,
-      imapTls: acc.imapTls,
-      smtpHost: acc.smtpHost,
-      smtpPort: acc.smtpPort,
-      smtpTls: acc.smtpTls,
-      username: acc.username,
-      authType: acc.authType,
-      oauthProvider: acc.oauthProvider,
-      oauthClientId: acc.oauthClientId,
-      enabled: !acc.enabled,
-      domainScope: acc.domainScope === "personal" ? "personal" : "work",
-    });
-    await onReload();
-    onChanged?.();
+    if (busyAccountIds.has(acc.id)) return;
+    setActionError(null);
+    setBusyAccountIds((prev) => new Set(prev).add(acc.id));
+    try {
+      if (acc.enabled && !(await saveBeforeLoomScopeChange())) return;
+      const client = getVeloomClient();
+      await client.extensions.upsertMailAccount({
+        id: acc.id,
+        name: acc.name,
+        preset: acc.preset,
+        email: acc.email,
+        imapHost: acc.imapHost,
+        imapPort: acc.imapPort,
+        imapTls: acc.imapTls,
+        smtpHost: acc.smtpHost,
+        smtpPort: acc.smtpPort,
+        smtpTls: acc.smtpTls,
+        username: acc.username,
+        authType: acc.authType,
+        oauthProvider: acc.oauthProvider,
+        oauthClientId: acc.oauthClientId,
+        enabled: !acc.enabled,
+        domainScope: acc.domainScope === "personal" ? "personal" : "work",
+      });
+      await onReload();
+      onChanged?.();
+    } catch (err) {
+      setActionError(err instanceof Error && err.message.trim() ? err.message : t("error.actionFailed"));
+    } finally {
+      setBusyAccountIds((prev) => {
+        const next = new Set(prev);
+        next.delete(acc.id);
+        return next;
+      });
+    }
   }
 
   async function handleDeleteMail(id: string) {
-    if (!(await saveBeforeLoomScopeChange())) return;
-    const client = getVeloomClient();
-    await client.extensions.deleteMailAccount(id);
-    await onReload();
-    onChanged?.();
+    if (busyAccountIds.has(id)) return;
+    setActionError(null);
+    setBusyAccountIds((prev) => new Set(prev).add(id));
+    try {
+      if (!(await saveBeforeLoomScopeChange())) return;
+      const client = getVeloomClient();
+      await client.extensions.deleteMailAccount(id);
+      await onReload();
+      onChanged?.();
+    } catch (err) {
+      setActionError(err instanceof Error && err.message.trim() ? err.message : t("error.actionFailed"));
+    } finally {
+      setBusyAccountIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
   }
 
   const activePresetDef = MAIL_PROVIDER_PRESETS.find((item) => item.preset === mailForm.preset);
@@ -327,6 +360,7 @@ export function MailConnectorSettings({
             setOauthIncludeSmtp(true);
             setTestResult(null);
             setOauthError(null);
+            setActionError(null);
             setShowMailForm((prev) => !prev);
           }}
         >
@@ -343,8 +377,14 @@ export function MailConnectorSettings({
       </p>
 
       {oauthError && !showMailForm && (
-        <div className="lv2-callout danger" role="status">
+        <div className="lv2-callout danger" role="alert">
           {oauthError}
+        </div>
+      )}
+
+      {actionError && !showMailForm && (
+        <div className="lv2-callout danger" role="alert">
+          {actionError}
         </div>
       )}
 
@@ -539,13 +579,22 @@ export function MailConnectorSettings({
           )}
 
           {oauthError && (
-            <div className="lv2-callout danger" role="status">
+            <div className="lv2-callout danger" role="alert">
               {oauthError}
             </div>
           )}
 
+          {actionError && (
+            <div className="lv2-callout danger" role="alert">
+              {actionError}
+            </div>
+          )}
+
           {testResult && (
-            <div className={testResult.ok ? "lv2-toast" : "lv2-callout danger"} role="status">
+            <div
+              className={testResult.ok ? "lv2-toast" : "lv2-callout danger"}
+              role={testResult.ok ? "status" : "alert"}
+            >
               {testResult.ok ? (
                 <span>
                   <CheckCircle2 size={13} className={styles.statusIcon} />
@@ -633,12 +682,18 @@ export function MailConnectorSettings({
                     <button type="button" className="lv2-btn sm" onClick={() => startEditMail(acc)}>
                       {t("pc.common.edit")}
                     </button>
-                    <button type="button" className="lv2-btn sm" onClick={() => void handleToggleMail(acc)}>
+                    <button
+                      type="button"
+                      className="lv2-btn sm"
+                      disabled={busyAccountIds.has(acc.id)}
+                      onClick={() => void handleToggleMail(acc)}
+                    >
                       {acc.enabled ? t("pc.common.disable") : t("pc.common.enable")}
                     </button>
                     <button
                       type="button"
                       className="lv2-btn sm danger"
+                      disabled={busyAccountIds.has(acc.id)}
                       data-tooltip={t("pc.mail.deleteAria", { email: acc.email })}
                       aria-label={t("pc.mail.deleteAria", { email: acc.email })}
                       onClick={() => void handleDeleteMail(acc.id)}

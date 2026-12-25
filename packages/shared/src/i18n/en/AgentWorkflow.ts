@@ -36,7 +36,6 @@ export const EN_AGENT_WORKFLOW = {
   "aw.plan.modeChip": "Plan Mode",
   "aw.plan.modeExitAria": "Exit plan mode",
   "aw.plan.modeToggleMenu": "Plan Mode",
-  "aw.plan.modeToggleActive": "On",
   "aw.plan.slashDesc": "Enable or disable Plan Mode for this session (review plan before executing)",
   "aw.plan.slashHint": "[on | off | task]",
   "aw.plan.enabledToast": "Plan Mode enabled for this session",
@@ -56,7 +55,6 @@ export const EN_AGENT_WORKFLOW = {
   "aw.plan.statusPending": "Pending review",
   "aw.plan.statusApproved": "Approved",
   "aw.plan.statusDismissed": "Closed",
-  "aw.plan.closeTabAria": "Close plan preview tab",
   "aw.plan.emptyMarkdown": "No plan content available.",
 
   "aw.recovery.regionAria": "Interrupted session recovery",
@@ -79,7 +77,6 @@ export const EN_AGENT_WORKFLOW = {
   "aw.actionCard.regionAria": "Suggested follow-up actions",
   "aw.actionCard.appliedBadge": "Applied",
   "aw.actionCard.dismissAria": "Dismiss action card",
-  "aw.actionCard.fileOutsideError": "Cannot open file outside the workspace",
 
   "aw.status.approval": "Waiting for approval",
   "aw.status.question": "Waiting for your answer",

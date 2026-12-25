@@ -183,7 +183,11 @@ export function useMarkdownSourceOps({
     reader.onload = () => {
       if (typeof reader.result !== "string") return;
       const dataUrl = reader.result;
-      const alt = file.name.replace(/\.[^.]+$/, "");
+      const alt = file.name
+        .replace(/\.[^.]+$/, "")
+        .replace(/[\r\n[\]()\\]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       if (projectRoot && window.veloom?.files?.saveImageAsset) {
         void window.veloom.files
           .saveImageAsset({

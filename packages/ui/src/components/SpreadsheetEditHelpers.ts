@@ -181,8 +181,11 @@ export function parseExcelInputToOp(
     return { op: "set_cell", sheet: sheetName, cell: cellRef, value: null };
   }
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+    const unsigned = trimmed.startsWith("-") ? trimmed.slice(1) : trimmed;
+    const isInteger = !unsigned.includes(".");
+    const significantDigits = unsigned.replace(".", "").replace(/^0+/, "").length;
     const num = Number(trimmed);
-    if (Number.isFinite(num)) {
+    if (Number.isFinite(num) && significantDigits <= 15 && (!isInteger || Number.isSafeInteger(num))) {
       return { op: "set_cell", sheet: sheetName, cell: cellRef, value: num };
     }
   }

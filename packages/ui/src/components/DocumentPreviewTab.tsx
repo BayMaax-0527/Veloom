@@ -31,6 +31,12 @@ import {
 } from "./DocumentPreviewHeader.js";
 import { canReviewDraftFile, clearEditorDraft } from "./EditorDrafts.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
+import {
+  matchesDeletedPath,
+  observeHiddenMediaPause,
+  pauseMediaElementsIn,
+  subscribeProjectFileDeleted,
+} from "./SpaceViewHelpers.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 
 interface DocumentPreviewTabProps {
@@ -103,6 +109,8 @@ function DocumentPreviewFile({
   const lastSelfSaveAtRef = useRef(0);
   const lastHandledSignalSeqRef = useRef(0);
   const reloadingRef = useRef(false);
+  const deletedRef = useRef(false);
+  const dpRootRef = useRef<HTMLDivElement | null>(null);
   const diskGeneration = useRef(0);
   const [editorGeneration, setEditorGeneration] = useState(0);
   const [diskReloadPending, setDiskReloadPending] = useState(false);
@@ -135,8 +143,26 @@ function DocumentPreviewFile({
   const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
   useEffect(() => {
     if (!isManualDirtyEditor) return;
-    return registerAutoSaveFlush(() => Promise.resolve(!dirtyRef.current), "workbench");
+    return registerAutoSaveFlush(() => Promise.resolve(deletedRef.current || !dirtyRef.current), "workbench");
   }, [isManualDirtyEditor]);
+
+  useEffect(() => {
+    return subscribeProjectFileDeleted((detail) => {
+      if (!sameWorkspacePath(detail.root, projectRoot) || !matchesDeletedPath(entry.path, detail)) return;
+      deletedRef.current = true;
+      clearEditorDraft(entry.path, "md");
+      clearEditorDraft(entry.path, "map");
+      handleDirtyChange(false);
+      setExternalConflict(false);
+      setErrorText(t("sf.space.fileUnavailable", { name: entry.name }));
+    });
+  }, [entry.name, entry.path, handleDirtyChange, projectRoot, t]);
+
+  useEffect(() => {
+    if (!active) pauseMediaElementsIn(dpRootRef.current);
+  }, [active]);
+
+  useEffect(() => observeHiddenMediaPause(() => dpRootRef.current), []);
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(
@@ -430,6 +456,7 @@ function DocumentPreviewFile({
           : null;
 
   const handleSaveText = async (nextContent: string) => {
+    if (deletedRef.current) return;
     if (retiredOrReloading()) throw new DOMException(t("cm.doc.switchedToDisk"), "AbortError");
     lastSelfSaveAtRef.current = Date.now();
     try {
@@ -543,19 +570,14 @@ function DocumentPreviewFile({
     !errorText;
 
   return (
-    <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
+    <div ref={dpRootRef} className="dp-root" style={{ display: active ? "flex" : "none" }}>
       {!hasOwnHeader && (
         <DocumentPreviewHeader
           entry={entry}
           isSheet={isSheet}
           isVideo={isVideo}
           isImage={isImage}
-          hasImageData={Boolean(imageData)}
-          loading={loading}
-          errorText={errorText}
           mediaMeta={mediaMeta}
-          imageZoom={imageZoom}
-          setImageZoom={setImageZoom}
           fileActions={fileActions}
         />
       )}

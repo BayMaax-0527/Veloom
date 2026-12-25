@@ -297,27 +297,27 @@ test("C scheduling, independent process and desktop reminders are separate choic
       return true;
     },
   };
-  const node = LoomiCadenceRows({ loomi });
-  const html = renderToStaticMarkup(node);
+  const html = renderToStaticMarkup(createElement(LoomiCadenceRows, { loomi }));
   assert.doesNotMatch(html, /\schecked=|aria-checked="true"/);
   assert.match(html, /aria-pressed="true"[^>]*><span>手动<\/span>/);
-  const background = LoomiBackground({ loomi });
-  const reminders = LoomiReminders({ loomi });
-  assert.match(renderToStaticMarkup(background), /退出 Veloom 后继续运行 Loomi.*开机自动启动需另行开启/);
-  assert.doesNotMatch(
-    renderToStaticMarkup(background) + renderToStaticMarkup(reminders),
-    /aria-checked="true"/
-  );
-  elements(node).find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
+  const backgroundHtml = renderToStaticMarkup(createElement(LoomiBackground, { loomi }));
+  const remindersHtml = renderToStaticMarkup(createElement(LoomiReminders, { loomi }));
+  assert.match(backgroundHtml, /退出 Veloom 后继续运行 Loomi.*开机自动启动需另行开启/);
+  assert.doesNotMatch(backgroundHtml + remindersHtml, /aria-checked="true"/);
+  const cadenceEls = capture(() => LoomiCadenceRows({ loomi }));
+  cadenceEls.find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
   assert.deepEqual(patch, { automation: { ...manualOnly, events: true } });
-  for (const [control, field] of [
-    [background, "independent"],
-    [reminders, "notifications"],
+  const reminderRows = capture(() => LoomiReminders({ loomi })).find(
+    (e) => typeof e.type === "function" && e.type.name === "LoomiReminderRows"
+  )!;
+  for (const [controls, field] of [
+    [capture(() => LoomiBackground({ loomi })), "independent"],
+    [renderChild(reminderRows), "notifications"],
   ] as const) {
-    elements(control).find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
+    controls.find((e) => e.props.onCheckedChange)!.props.onCheckedChange!(true);
     assert.deepEqual(patch, { automation: { ...manualOnly, [field]: true } });
   }
-  const weeklyBtn = elements(node).find(
+  const weeklyBtn = cadenceEls.find(
     (e) => e.type === "button" && renderToStaticMarkup(e).includes("每周一 09:00")
   );
   weeklyBtn!.props.onClick!();

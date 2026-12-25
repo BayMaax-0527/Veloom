@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import { ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
@@ -11,6 +11,7 @@ import type {
   ProviderInfo,
 } from "../../../shared/src/Types.js";
 import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
@@ -66,11 +67,34 @@ export function SettingsChatAgentSection({
   const [loadingDefaultCfg, setLoadingDefaultCfg] = useState(false);
   const [apiProfiles, setApiProfiles] = useState<ApiProviderProfile[]>([]);
   const [instructions, setInstructions] = useState(agent.customInstructions);
+  const [lastSavedInstructions, setLastSavedInstructions] = useState(agent.customInstructions);
+  const instructionsRef = useRef(instructions);
+  instructionsRef.current = instructions;
+  const lastSavedInstructionsRef = useRef(agent.customInstructions);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const defaultThoughtLevels = thoughtLevelsForModel(defaultProviderCfg, preferences.defaultModelId);
 
   useEffect(() => {
-    setInstructions(agent.customInstructions);
+    const incoming = agent.customInstructions;
+    if (
+      instructionsRef.current === lastSavedInstructionsRef.current ||
+      incoming === instructionsRef.current
+    ) {
+      lastSavedInstructionsRef.current = incoming;
+      setLastSavedInstructions(incoming);
+      if (instructionsRef.current !== incoming) {
+        instructionsRef.current = incoming;
+        setInstructions(incoming);
+      }
+    }
   }, [agent.customInstructions]);
 
   useEffect(() => {
@@ -112,16 +136,32 @@ export function SettingsChatAgentSection({
     };
   }, [providers]);
 
-  const instructionsDirty = instructions !== agent.customInstructions;
+  const instructionsDirty = instructions !== lastSavedInstructions;
 
   const { flushNow: flushInstructions } = useDebouncedAutoSave({
     dirty: instructionsDirty,
     changeKey: instructions,
+    isDirty: () => instructionsRef.current !== lastSavedInstructionsRef.current,
+    getChangeKey: () => instructionsRef.current,
     delayMs: 700,
+    scope: "settings",
     onSave: async () => {
-      await onUpdatePreferences({ agent: { customInstructions: instructions } });
+      const nextValue = instructionsRef.current;
+      await onUpdatePreferences({ agent: { customInstructions: nextValue } });
+      lastSavedInstructionsRef.current = nextValue;
+      if (mountedRef.current) setLastSavedInstructions(nextValue);
+    },
+    onError: (err) => {
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("error.saveFailed")));
     },
   });
+
+  async function applyInstructionImmediately(nextText: string, noticeMessage: string) {
+    instructionsRef.current = nextText;
+    setInstructions(nextText);
+    const saved = await flushInstructions();
+    if (saved && mountedRef.current) onNotice?.(noticeMessage);
+  }
 
   const enabledApiProfiles = apiProfiles.filter((p) => p.enabled);
   const instructionPresets = INSTRUCTION_PRESET_SPECS.map((spec) => ({
@@ -323,9 +363,10 @@ export function SettingsChatAgentSection({
                       type="button"
                       className={`vl-modal-pill-btn${isActive ? " is-active" : ""}`}
                       onClick={() => {
-                        setInstructions(preset.text);
-                        void onUpdatePreferences({ agent: { customInstructions: preset.text } });
-                        onNotice?.(t("sc.chat.presetAppliedNotice", { label: preset.label }));
+                        void applyInstructionImmediately(
+                          preset.text,
+                          t("sc.chat.presetAppliedNotice", { label: preset.label })
+                        );
                       }}
                     >
                       {preset.label}
@@ -337,9 +378,7 @@ export function SettingsChatAgentSection({
                     type="button"
                     className="vl-modal-text-btn"
                     onClick={() => {
-                      setInstructions("");
-                      void onUpdatePreferences({ agent: { customInstructions: "" } });
-                      onNotice?.(t("sc.chat.instClearedNotice"));
+                      void applyInstructionImmediately("", t("sc.chat.instClearedNotice"));
                     }}
                   >
                     <RotateCcw size={12} />
@@ -353,7 +392,11 @@ export function SettingsChatAgentSection({
                 aria-label={t("settings.chat.instructionsLabel")}
                 placeholder={t("sc.chat.instPlaceholder")}
                 value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  instructionsRef.current = next;
+                  setInstructions(next);
+                }}
                 onBlur={() => void flushInstructions()}
               />
               <div className="vl-settings-inline-hint">

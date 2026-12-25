@@ -20,6 +20,10 @@
     line-height: var(--vl-leading-snug);
   }
 
+  .panelPortal {
+    z-index: var(--vl-z-picker);
+  }
+
   .sideBottom {
     top: calc(100% + var(--vl-space-1-5));
   }

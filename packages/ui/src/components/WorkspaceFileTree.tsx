@@ -9,7 +9,7 @@ import {
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import { isImeComposing } from "../app/ImeGuard.js";
-import { useProjectPathChange } from "../app/ProjectPathChanges.js";
+import { movedEntry, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -49,6 +49,11 @@ import {
   sortEntries,
   type FileTreeCreatingState,
 } from "./WorkspaceFileTreeParts.js";
+import {
+  matchesDeletedPath,
+  publishProjectFileDeleted,
+  subscribeProjectFileDeleted,
+} from "./SpaceViewHelpers.js";
 
 interface WorkspaceFileTreeProps {
   projectRoot: string | null;
@@ -182,13 +187,56 @@ export function WorkspaceFileTree({
     }
   }, [projectRoot, expandedDirs, loadDir, showHidden, searchFocused, searchQuery]);
 
-  useProjectPathChange(({ root, from, to }) => {
+  useProjectPathChange((change) => {
+    const { root, from, to, directory } = change;
     if (!sameWorkspacePath(root, projectRoot)) return;
     setSearchRevision((value) => value + 1);
+    if (directory) {
+      const remapPath = (p: string) => rebaseWorkspacePath(p, from, to, true);
+      setExpandedDirs((prev) => {
+        const next: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(prev)) next[remapPath(k)] = v;
+        return next;
+      });
+      setChildrenByDir((prev) => {
+        const next: Record<string, FileEntry[]> = {};
+        for (const [k, entries] of Object.entries(prev)) {
+          next[remapPath(k)] = entries.map((entry) => movedEntry(entry, change));
+        }
+        return next;
+      });
+    }
     for (const dir of new Set([dirnameWorkspacePath(from), dirnameWorkspacePath(to)])) {
       if (dir && (sameWorkspacePath(dir, projectRoot) || expandedDirs[dir])) void loadDir(dir, showHidden);
     }
   });
+
+  useEffect(() => {
+    if (!projectRoot) return;
+    return subscribeProjectFileDeleted((detail) => {
+      if (!sameWorkspacePath(detail.root, projectRoot)) return;
+      setSearchRevision((value) => value + 1);
+      setExpandedDirs((prev) => {
+        const next: Record<string, boolean> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!matchesDeletedPath(k, detail)) next[k] = v;
+        }
+        return next;
+      });
+      setChildrenByDir((prev) => {
+        const next: Record<string, FileEntry[]> = {};
+        for (const [k, entries] of Object.entries(prev)) {
+          if (matchesDeletedPath(k, detail)) continue;
+          next[k] = entries.filter((entry) => !matchesDeletedPath(entry.path, detail));
+        }
+        return next;
+      });
+      const parent = dirnameWorkspacePath(detail.path);
+      if (parent && (sameWorkspacePath(parent, projectRoot) || expandedDirs[parent])) {
+        void loadDir(parent, showHidden);
+      }
+    });
+  }, [projectRoot, expandedDirs, loadDir, showHidden]);
 
   // Reload when showHidden changes
   useEffect(() => {
@@ -234,14 +282,25 @@ export function WorkspaceFileTree({
   useEffect(() => {
     if (!searchActive || !projectRoot) return;
     let cancelled = false;
+    const targetRoot = projectRoot;
+    const seq = ++searchListSeqRef.current;
     setLoadingSearch(true);
     void window.veloom.files
-      .listProjectFiles(projectRoot, showHidden)
+      .listProjectFiles(targetRoot, showHidden)
       .then((list) => {
-        if (!cancelled) setAllFiles(list);
+        if (!cancelled && projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setAllFiles(list);
+        }
+      })
+      .catch(() => {
+        if (!cancelled && projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setAllFiles([]);
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoadingSearch(false);
+        if (!cancelled && projectRootRef.current === targetRoot && searchListSeqRef.current === seq) {
+          setLoadingSearch(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -392,25 +451,30 @@ export function WorkspaceFileTree({
       const res = await window.veloom.files.renameItem(target.path, trimmed, projectRoot);
       if (res.ok) {
         onFileRenamed?.(target.path, res.newPath, target.isDirectory);
+        setSearchRevision((value) => value + 1);
+        const parentDir = dirnameWorkspacePath(target.path);
         if (target.isDirectory) {
+          const change = { root: projectRoot, from: target.path, to: res.newPath, directory: true };
           const remapPath = (p: string) => rebaseWorkspacePath(p, target.path, res.newPath, true);
+          const affectedExpanded = Object.entries(expandedDirs)
+            .filter(([dir, isOpen]) => isOpen && isPathEqualOrWithinRoot(dir, target.path))
+            .map(([dir]) => remapPath(dir));
           setExpandedDirs((prev) => {
             const next: Record<string, boolean> = {};
-            for (const [k, v] of Object.entries(prev)) {
-              next[remapPath(k)] = v;
-            }
+            for (const [k, v] of Object.entries(prev)) next[remapPath(k)] = v;
             return next;
           });
           setChildrenByDir((prev) => {
             const next: Record<string, FileEntry[]> = {};
-            for (const [k, v] of Object.entries(prev)) {
-              next[remapPath(k)] = v;
+            for (const [k, entries] of Object.entries(prev)) {
+              next[remapPath(k)] = entries.map((entry) => movedEntry(entry, change));
             }
             return next;
           });
-          if (expandedDirs[target.path]) {
-            await loadDir(res.newPath, showHidden);
-          }
+          const dirsToReload = Array.from(new Set([...(parentDir ? [parentDir] : []), ...affectedExpanded]));
+          await Promise.all(dirsToReload.map((dir) => loadDir(dir, showHidden)));
+        } else if (parentDir) {
+          await loadDir(parentDir, showHidden);
         }
         showToast(t("sf.tree.renamedTo", { name: trimmed }));
       }
@@ -437,6 +501,7 @@ export function WorkspaceFileTree({
     try {
       const res = await window.veloom.files.deleteItem(entry.path, projectRoot);
       if (res.ok) {
+        publishProjectFileDeleted({ root: projectRoot, path: entry.path, directory: entry.isDirectory });
         setSearchRevision((value) => value + 1);
         const parent = dirnameWorkspacePath(entry.path);
         await loadDir(parent, showHidden);

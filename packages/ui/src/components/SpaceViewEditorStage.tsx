@@ -1,9 +1,10 @@
 import React from "react";
 import {
   basenameWorkspacePath,
-  isPathWithinRoot,
   joinWorkspacePath,
   relativeWorkspacePath,
+  resolvePathWithinRoot,
+  sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowLeft,
@@ -18,6 +19,7 @@ import {
 import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
 import { buildLocalMediaUrl, isImageMediaExt, isVideoMediaExt } from "../../../shared/src/MediaPortals.js";
+import { sanitizeMindMapWebUrl } from "../../../shared/src/Mindmap.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -35,7 +37,16 @@ import { ImageZoomStage } from "./ImageZoomStage.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import type { OfficeAnchorPayload } from "./OfficeDocPreview.js";
-import { classifyFileEntry, fileQuestion, formatBytes, type CanvasAnchor } from "./SpaceViewHelpers.js";
+import {
+  classifyFileEntry,
+  fileQuestion,
+  formatBytes,
+  matchesDeletedPath,
+  observeHiddenMediaPause,
+  pauseMediaElementsIn,
+  subscribeProjectFileDeleted,
+  type CanvasAnchor,
+} from "./SpaceViewHelpers.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 import { useT } from "../app/UseLocale.js";
 
@@ -78,6 +89,7 @@ interface SpaceViewEditorStageProps {
   onRecordAnchor: (value: CanvasAnchor) => void;
   onHandleOfficeAnchor: (anchor: OfficeAnchorPayload | null) => void;
   onOpenLocalEntry: (entry: FileEntry, location?: SearchLocation) => void;
+  onOpenWebUrl?: (url: string) => void;
   onRefreshDrafts?: () => Promise<void>;
   onRefreshFiles: () => Promise<void>;
   onAskAiInChat: SpaceAskAiHandler;
@@ -119,6 +131,7 @@ export function SpaceViewEditorStage({
   onRecordAnchor,
   onHandleOfficeAnchor,
   onOpenLocalEntry,
+  onOpenWebUrl,
   onRefreshDrafts,
   onRefreshFiles,
   onAskAiInChat,
@@ -131,6 +144,8 @@ export function SpaceViewEditorStage({
   const revisionRef = React.useRef(revision);
   revisionRef.current = revision;
   const reloading = React.useRef(false);
+  const deletedRef = React.useRef(false);
+  const stageRootRef = React.useRef<HTMLDivElement | null>(null);
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -138,6 +153,10 @@ export function SpaceViewEditorStage({
       mountedRef.current = false;
     };
   }, []);
+  React.useEffect(() => {
+    if (!active) pauseMediaElementsIn(stageRootRef.current);
+  }, [active]);
+  React.useEffect(() => observeHiddenMediaPause(() => stageRootRef.current), []);
   const [diskReloadPending, setDiskReloadPending] = React.useState(false);
   const [localDraftConflict, setLocalDraftConflict] = React.useState(false);
   const prevLocationRef = React.useRef<SearchLocation | undefined>(undefined);
@@ -166,11 +185,23 @@ export function SpaceViewEditorStage({
     [isManualDirtyEditor, onDirtyChange]
   );
   React.useEffect(() => {
+    return subscribeProjectFileDeleted((detail) => {
+      if (!sameWorkspacePath(detail.root, projectRoot) || !matchesDeletedPath(openFile.path, detail)) return;
+      deletedRef.current = true;
+      manualDirtyRef.current = false;
+      reportDirty(false);
+    });
+  }, [openFile.path, projectRoot, reportDirty]);
+
+  React.useEffect(() => {
     if (!isManualDirtyEditor) {
       manualDirtyRef.current = false;
       return;
     }
-    return registerAutoSaveFlush(() => Promise.resolve(!manualDirtyRef.current), "space");
+    return registerAutoSaveFlush(
+      () => Promise.resolve(deletedRef.current || !manualDirtyRef.current),
+      "space"
+    );
   }, [isManualDirtyEditor]);
   const editable =
     !isChart &&
@@ -188,6 +219,7 @@ export function SpaceViewEditorStage({
     (kind === "spreadsheet" && Boolean(spreadsheetData));
 
   async function saveText(content: string) {
+    if (deletedRef.current) return;
     // A retired editor must not save its buffer against the revision the user chose to load.
     if (reloading.current) throw new DOMException(t("sf.stage.switchedToDisk"), "AbortError");
     onMarkSelfSave?.(true);
@@ -334,11 +366,22 @@ export function SpaceViewEditorStage({
     });
   }
 
+  function handleOpenWebUrl(url: string) {
+    const safeUrl = sanitizeMindMapWebUrl(url);
+    if (!safeUrl) return;
+    if (onOpenWebUrl) {
+      onOpenWebUrl(safeUrl);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("veloom:open-web-url", { detail: { url: safeUrl } }));
+  }
+
   function handleOpenLocalFilePath(p: string, line?: number, loc?: SearchLocation) {
     const effectiveLocation: SearchLocation | undefined =
       loc ?? (line && line >= 1 ? { kind: "line", line, column: 1 } : undefined);
-    if (projectRoot && isPathWithinRoot(p, projectRoot)) {
-      const rel = relativeWorkspacePath(p, projectRoot) ?? "";
+    const resolvedWithin = projectRoot ? resolvePathWithinRoot(p, projectRoot, projectRoot, false) : null;
+    if (projectRoot && resolvedWithin) {
+      const rel = relativeWorkspacePath(resolvedWithin, projectRoot) ?? "";
       const canonicalPath = joinWorkspacePath(projectRoot, rel);
       const name = basenameWorkspacePath(canonicalPath) || rel;
       const dotIdx = name.lastIndexOf(".");
@@ -398,7 +441,7 @@ export function SpaceViewEditorStage({
   );
 
   return (
-    <div className="space-page space-editor-page">
+    <div ref={stageRootRef} className="space-page space-editor-page">
       {!hasDocumentToolbar && (
         <div className="vl-catalog-toolbar file-view-toolbar" key={String(active)}>
           <div className="vl-catalog-start">
@@ -542,6 +585,7 @@ export function SpaceViewEditorStage({
               }
             }}
             onOpenLocalFile={handleOpenLocalFilePath}
+            onOpenWebUrl={handleOpenWebUrl}
           />
         ) : isChart ? (
           <ChartPreviewCanvas
@@ -730,6 +774,7 @@ export function SpaceViewEditorStage({
               handleSelectionRewrite(prompt);
             }}
             onOpenLocalFile={handleOpenLocalFilePath}
+            onOpenWebUrl={handleOpenWebUrl}
           />
         ) : editable ? (
           <CodeFileEditor

@@ -177,7 +177,7 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.providers.adapterInstallDone": "Installed official ACP adapter for {label}. Ready to use.",
   "sp.providers.subTabsAria": "Models & usage views",
   "sp.providers.acpDesc":
-    "Supports official CLIs and ACP ecosystem agents. Once connected, select them in Chat & Input or Loomi.",
+    "Supports official CLIs and ACP ecosystem agents. Once connected, select them in Chat & Execution or Loomi.",
   "sp.providers.acpEmpty":
     "No installed CLI agents detected. Click “Add CLI” above to install from the official and ACP registry and sign in via browser, or switch to “Direct API” to connect cloud models.",
   "sp.providers.stateMissingAdapter": "Missing Adapter",

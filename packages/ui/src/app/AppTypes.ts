@@ -1,5 +1,6 @@
 import { DEFAULT_LOOMI_APPEARANCE } from "@veloom/shared";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { createContext, useContext } from "react";
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
 import { isSensitiveMatter } from "../components/CoreOverview.js";
 import { libraryAttachment, matchesLibraryPin } from "../../../shared/src/LibraryAccess.js";
@@ -8,6 +9,7 @@ import type {
   AppPreferences,
   ConversationOrganization,
   CanvasDraftRecord,
+  EnterKeyMode,
   MessageRecord,
   ProjectRecord,
   PromptAttachment,
@@ -15,14 +17,13 @@ import type {
   ProviderInfo,
   TimelineBlock,
   TurnStage,
-  UsageInfo,
 } from "../../../shared/src/Types.js";
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
-import { SPACE_CATEGORY_TITLES, type SpaceCategory } from "../components/SpaceViewHelpers.js";
+import type { SpaceCategory } from "../components/SpaceViewHelpers.js";
 
 export type AppNavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -69,26 +70,16 @@ export interface InlineAiTaskState {
   dismissed?: boolean;
 }
 
-export const NAV_LABEL: Record<AppNavTab, string> = {
-  get chat() {
-    return getNavLabel("chat");
-  },
-  get todo() {
-    return getNavLabel("todo");
-  },
-  get space() {
-    return getNavLabel("space");
-  },
-  get loom() {
-    return getNavLabel("loom");
-  },
-  get schedules() {
-    return getNavLabel("schedules");
-  },
-  get plugins() {
-    return getNavLabel("plugins");
-  },
-};
+export interface WorkbenchComposerContextValue {
+  enterKeyMode?: EnterKeyMode;
+  getProviderLabel?: (providerId: ProviderId | null | undefined) => string;
+}
+
+export const WorkbenchComposerContext = createContext<WorkbenchComposerContextValue>({});
+
+export function useWorkbenchComposerContext(): WorkbenchComposerContextValue {
+  return useContext(WorkbenchComposerContext);
+}
 
 export function getNavLabel(tab: AppNavTab, locale?: VeloomLocale): string {
   const key =
@@ -105,8 +96,6 @@ export function getNavLabel(tab: AppNavTab, locale?: VeloomLocale): string {
               : "nav.plugins";
   return t(key, undefined, locale);
 }
-
-export const SPACE_LABEL: Record<SpaceCategory, string> = SPACE_CATEGORY_TITLES;
 
 export const FALLBACK_PROVIDER_LABELS: Record<string, string> = {
   antigravity: "Antigravity",
@@ -278,19 +267,6 @@ export function resolveProviderDisplayLabel(
   const found = providers.find((p) => p.id === providerId);
   if (found) return found.label;
   return FALLBACK_PROVIDER_LABELS[providerId] ?? providerId.replace(/^api:/, "");
-}
-
-export function estimateConversationTokens(messages: MessageRecord[], activeUsage: UsageInfo | null): number {
-  if (activeUsage && activeUsage.used > 0) return activeUsage.used;
-  let total = 0;
-  for (const m of messages) {
-    const text = `${m.content || ""}${m.thought || ""}`;
-    if (!text) continue;
-    const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
-    const other = text.length - cjk;
-    total += Math.round(cjk * 1.45 + other / 3.8);
-  }
-  return total;
 }
 
 export function buildChatTurnRailItems(

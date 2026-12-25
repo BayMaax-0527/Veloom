@@ -23,6 +23,7 @@ const stalePage = (): Page => ({
 export class MarketplaceCatalog {
   private view: Snapshot = { query: "", catalog: null, installedCatalog: null, loading: false, error: null };
   private home: MarketplaceCatalogResponse | null = null;
+  private homeStale = false;
   private searches = new Map<string, MarketplaceCatalogResponse>();
   private generation = 0;
   private request?: Promise<void>;
@@ -46,8 +47,10 @@ export class MarketplaceCatalog {
   }
 
   private accept(query: string, catalog: MarketplaceCatalogResponse) {
-    if (!query) this.home = catalog;
-    else {
+    if (!query) {
+      this.home = catalog;
+      this.homeStale = false;
+    } else {
       this.searches.delete(query);
       this.searches.set(query, catalog);
       // Keep recent search pages available to the workspace Back/Forward controls.
@@ -78,12 +81,13 @@ export class MarketplaceCatalog {
     this.request = undefined;
     this.pages.clear();
     this.consumed.clear();
-    // An implicit refresh follows a mutation. Returning home must see the new installation or source settings.
+    // An implicit refresh follows a mutation. Mark home stale so returning home fetches fresh data,
+    // while keeping prior home items available to merge into installedCatalog during search refreshes.
     if (!selecting) {
-      this.home = null;
+      this.homeStale = true;
       this.searches.clear();
     }
-    const cached = query ? this.searches.get(query) : this.home;
+    const cached = query ? this.searches.get(query) : this.homeStale ? null : this.home;
     if (selecting && cached) {
       this.accept(query, cached);
       return Promise.resolve();

@@ -10,7 +10,6 @@ export const EN_APP_HOOKS = {
   "ah.work": "Work",
   "ah.personal": "Personal",
   "ah.listSeparator": ", ",
-  "ah.clearSearch": "Clear search",
   "ah.closeDialog": "Close dialog",
 
   // Chat secondary actions (UseChatSecondaryActions)
@@ -66,10 +65,6 @@ export const EN_APP_HOOKS = {
 
   // Quick Chat (AppQuickChat, UseOverlayModals, UseAppNavigation)
   "ah.quick.sourcesAria": "Sources for this question",
-  "ah.quick.createMaterialTag": "Creative Source",
-  "ah.quick.branchSelectedHint": "Selected branch ({count} nodes) · includes branch images & attachments",
-  "ah.quick.createHint":
-    "Automatically compiles body text, inline images, and attachments; describe what you want to create",
   "ah.quick.todoContextTag": "To-Do Context",
   "ah.quick.removeSource": "Remove reference {label}",
   "ah.quick.expandAria": "Open Quick Chat",
@@ -139,8 +134,6 @@ export const EN_APP_HOOKS = {
   "ah.timeline.codePlaceholder": "[Code]",
   "ah.timeline.attachmentPreview": "[Attachment] {names}",
   "ah.composer.quickPlaceholderWithContext": "Tell AI what to do with the attached context…",
-  "ah.composer.quickPlaceholderCreate":
-    "Tell AI what to create from this source, e.g., an 8-slide presentation…",
   "ah.composer.quickPlaceholderTodo":
     "Add instructions or details for AI, e.g., outline next steps, draft an email, or propose a plan…",
   "ah.composer.quickPlaceholderDefault": "Ask a follow-up or describe the task you want to complete…",

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, type FormEvent } from "react";
+import React, { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   activeEditor$,
@@ -94,10 +94,23 @@ function LinkPreviewStrip({
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const edit = usePublisher(switchFromPreviewToLinkEdit$);
   const remove = usePublisher(removeLink$);
   const rawUrl = link.url || link.href || "";
   const safe = isSafeDocumentUrl(rawUrl);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   function handleOpen(e: React.MouseEvent) {
     if (!safe) return;
@@ -134,8 +147,13 @@ function LinkPreviewStrip({
 
   function handleCopy() {
     void navigator.clipboard?.writeText(rawUrl).then(() => {
+      if (!mountedRef.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopied(false);
+      }, 1400);
     });
   }
 

@@ -11,6 +11,7 @@ import type {
 import { ArrowUpRight, Pin, PinOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { useLoomiDrafts } from "../app/UseLoomiDrafts.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
@@ -238,7 +239,7 @@ export function LoomiDialog() {
     function onEscape(event: KeyboardEvent) {
       if (
         event.key === "Escape" &&
-        !event.isComposing &&
+        !isImeComposing(event) &&
         !speechActiveRef.current &&
         !document.querySelector('[role="menu"]') &&
         !document.querySelector('[role="listbox"]')
@@ -442,9 +443,14 @@ export function LoomiDialog() {
   const activeElicit = activeElicitQueue[0];
 
   async function respondPopupPermission(sessionId: string, reqId: string, optionId: string | null) {
-    const res = await loomiPopup.respondPermission?.(reqId, optionId, sessionId);
+    if (!loomiPopup.respondPermission) {
+      throw new Error(translate("error.permissionSubmitFailed"));
+    }
+    const res = await loomiPopup.respondPermission(reqId, optionId, sessionId);
     if (res && !res.ok) throw new Error(translate("error.permissionSubmitFailed"));
-    setPendingPermissions((prev) => prev.filter((item) => item.requestId !== reqId));
+    if (mountedRef.current) {
+      setPendingPermissions((prev) => prev.filter((item) => item.requestId !== reqId));
+    }
   }
 
   async function respondPopupElicitation(

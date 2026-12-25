@@ -1,19 +1,32 @@
 import {
+  type ApiProviderProfile,
   type AppPreferences,
   type BudgetStatusSnapshot,
+  type CalendarFeedConfig,
+  type ComputerUseStatusSnapshot,
   DEFAULT_LOOMI_APPEARANCE,
-  normalizeLoomiAppearance,
+  type MailAccountConfig,
+  type MarketplaceSourceConfig,
+  type McpServerConfig,
   type PermissionPolicy,
+  type PluginManifest,
   type RuntimeEnvProbeResult,
   type StorageBreakdownResult,
   type UsageRange,
   type UsageStatsSummary,
   type VeloomApi,
+  type WebSearchPublicConfig,
 } from "@veloom/shared";
 import { t } from "@veloom/shared/I18n.js";
 import type { CoreState } from "@veloom/shared/LoomCoreTypes";
 import React, { createContext, useContext } from "react";
-import { createMockAgentBridge, makeNamespaceProxy } from "./VeloomClientAgent.js";
+import {
+  applyMockWebSearchPatch,
+  createDefaultMockWebSearchConfig,
+  createMockAgentBridge,
+  makeNamespaceProxy,
+  mergeMockPreferences,
+} from "./VeloomClientAgent.js";
 
 export { createMockAgentBridge } from "./VeloomClientAgent.js";
 
@@ -221,8 +234,43 @@ const DEFAULT_BUDGET_STATUS: BudgetStatusSnapshot = {
  * Vitest suites, and visual baselines can execute detached from Electron.
  */
 export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): VeloomApi {
-  let currentPrefs: AppPreferences = { ...MOCK_DEFAULT_PREFERENCES };
+  let currentPrefs: AppPreferences = {
+    ...MOCK_DEFAULT_PREFERENCES,
+    notifications: { ...MOCK_DEFAULT_PREFERENCES.notifications },
+    cliOverrides: { ...MOCK_DEFAULT_PREFERENCES.cliOverrides },
+    hiddenCliProviders: [...MOCK_DEFAULT_PREFERENCES.hiddenCliProviders],
+    loomiAppearance: MOCK_DEFAULT_PREFERENCES.loomiAppearance
+      ? { ...MOCK_DEFAULT_PREFERENCES.loomiAppearance }
+      : undefined,
+  };
   let currentPolicy: PermissionPolicy = { ...MOCK_DEFAULT_PERMISSION_POLICY };
+  let currentWebSearch: WebSearchPublicConfig = createDefaultMockWebSearchConfig();
+  let apiProfiles: ApiProviderProfile[] = [];
+  let mcpServers: McpServerConfig[] = [];
+  let plugins: PluginManifest[] = [];
+  let marketplaceSources: MarketplaceSourceConfig[] = [];
+  let mailAccounts: MailAccountConfig[] = [];
+  let calendarFeeds: CalendarFeedConfig[] = [];
+  let cuaStatus: ComputerUseStatusSnapshot = {
+    pluginId: "veloom.tool.computer-use",
+    installed: false,
+    enabled: false,
+    backendId: "dsh-cua-mcp",
+    backendLabel: "DeepSeek Harness (dsh --profile cua-mcp)",
+    minVersion: "0.3.0-rc.3",
+    cliPath: null,
+    cliVersion: null,
+    versionOk: false,
+    helperAppPath: null,
+    dataDirRoot: "",
+    platform: "darwin",
+    accessibility: "unknown",
+    screenRecording: "unknown",
+    routePolicy: "auto",
+    appRules: [],
+    activeKillSwitch: false,
+    officialDownloadUrl: "https://github.com/deepseek-ai/deepseek-harness",
+  };
 
   const coreBridge = makeNamespaceProxy<VeloomApi["loom2"]["core"]>(
     {
@@ -257,7 +305,42 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     providers: makeNamespaceProxy<VeloomApi["providers"]>(
       {
         list: async () => [],
-        listApiProfiles: async () => [],
+        listApiProfiles: async () => [...apiProfiles],
+        upsertApiProfile: async (profile) => {
+          const idx = apiProfiles.findIndex((item) => item.id === profile.id);
+          apiProfiles =
+            idx >= 0
+              ? apiProfiles.map((item, i) => (i === idx ? { ...profile } : item))
+              : [...apiProfiles, { ...profile }];
+          return [...apiProfiles];
+        },
+        deleteApiProfile: async (id) => {
+          apiProfiles = apiProfiles.filter((item) => item.id !== id);
+          return [...apiProfiles];
+        },
+        toggleApiProfile: async (id, enabled) => {
+          apiProfiles = apiProfiles.map((item) => (item.id === id ? { ...item, enabled } : item));
+          return [...apiProfiles];
+        },
+        setCliHidden: async (providerId, hidden) => {
+          const nextHidden = new Set(currentPrefs.hiddenCliProviders ?? []);
+          if (hidden) nextHidden.add(providerId);
+          else nextHidden.delete(providerId);
+          currentPrefs = { ...currentPrefs, hiddenCliProviders: [...nextHidden] };
+          return currentPrefs;
+        },
+        pickCliInstallDir: async () => null,
+        fetchApiModels: async () => ({ ok: true, models: [] }),
+        testApiProfile: async () => ({ ok: true, latencyMs: 12 }),
+        testCli: async (providerId) => ({
+          ok: true,
+          providerId,
+          cliPath: null,
+          launchCommand: null,
+          version: null,
+          latencyMs: 12,
+        }),
+        listMentionContext: async (providerId) => ({ providerId, rules: [], plugins: [] }),
         getConfig: async (providerId) => ({
           providerId,
           modelConfigId: null,
@@ -285,6 +368,13 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         pickAndOpen: async () => null,
+        ensureDefault: async () => ({
+          id: "mock-default-project",
+          name: "Mock Workspace",
+          path: "/tmp/veloom-mock-project",
+          createdAt: new Date().toISOString(),
+          lastOpenedAt: new Date().toISOString(),
+        }),
         remove: async () => ({ ok: true }),
       },
       overrides.projects
@@ -293,6 +383,21 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         listProjectFiles: async () => [],
+        inspectProjectFile: async () => "missing",
+        readText: async () => ({ content: "", size: 0, revision: "mock-rev" }),
+        writeText: async () => ({ ok: true, revision: "mock-rev" }),
+        moveItems: async () => ({ moved: [] }),
+        importFiles: async () => ({ imported: [] }),
+        renameItem: async (_oldPath, newName) => ({ ok: true, newPath: newName }),
+        duplicateItem: async (sourcePath) => ({ ok: true, newPath: sourcePath }),
+        serveHtmlPreview: async () => ({ url: "" }),
+        searchContent: async (_root, query) => ({
+          query,
+          files: [],
+          totalMatches: 0,
+          truncated: false,
+          engine: "node",
+        }),
         listDrafts: async () => [],
         pickExternalPaths: async () => [],
         pickLocalAttachments: async () => ({ attachments: [], warnings: [] }),
@@ -345,7 +450,19 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         list: async () => [],
         getMessages: async () => [],
+        reorder: async () => [],
+        compact: async () => ({ ok: true, compactedCount: 0 }),
         getOrganization: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
+        updateOrganization: async (_projectId, patch) => ({
+          grouped: true,
+          order: "updated",
+          archive: "hide",
+          groups: [],
+          ...patch,
+        }),
+        createGroup: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
+        renameGroup: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
+        removeGroup: async () => ({ grouped: true, order: "updated", archive: "hide", groups: [] }),
         listBranches: async () => [],
       },
       overrides.sessions
@@ -378,42 +495,11 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     agent: createMockAgentBridge(overrides.agent),
     webSearch: makeNamespaceProxy<VeloomApi["webSearch"]>(
       {
-        getConfig: async () => ({
-          preferredChannel: "auto",
-          preferredHostProvider: "brave",
-          allowControlledFallback: false,
-          providers: {
-            brave: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            tavily: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            exa: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            searxng: { enabled: false, hasApiKey: false, credentialsUnavailable: false, baseUrl: "" },
-            duckduckgo: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            google_cse: {
-              enabled: false,
-              hasApiKey: false,
-              credentialsUnavailable: false,
-              searchEngineId: "",
-            },
-          },
-        }),
-        setConfig: async () => ({
-          preferredChannel: "auto",
-          preferredHostProvider: "brave",
-          allowControlledFallback: false,
-          providers: {
-            brave: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            tavily: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            exa: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            searxng: { enabled: false, hasApiKey: false, credentialsUnavailable: false, baseUrl: "" },
-            duckduckgo: { enabled: false, hasApiKey: false, credentialsUnavailable: false },
-            google_cse: {
-              enabled: false,
-              hasApiKey: false,
-              credentialsUnavailable: false,
-              searchEngineId: "",
-            },
-          },
-        }),
+        getConfig: async () => currentWebSearch,
+        setConfig: async (patch) => {
+          currentWebSearch = applyMockWebSearchPatch(currentWebSearch, patch);
+          return currentWebSearch;
+        },
         testProvider: async (input) => ({
           ok: true,
           provider: input.providerId,
@@ -429,8 +515,8 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           canControlSearch: true,
           offNotice: t("ah.client.mockWebSearchOff"),
           localOnlyMaterial: false,
-          preferredChannel: "auto",
-          allowControlledFallback: false,
+          preferredChannel: currentWebSearch.preferredChannel,
+          allowControlledFallback: currentWebSearch.allowControlledFallback,
           services: [],
           activeService: null,
           sessionGrant: null,
@@ -440,15 +526,87 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     ),
     extensions: makeNamespaceProxy<VeloomApi["extensions"]>(
       {
-        listMcpServers: async () => [],
-        listPlugins: async () => [],
+        listMcpServers: async () => [...mcpServers],
+        upsertMcpServer: async (server) => {
+          const full: McpServerConfig = { ...server, source: "user" };
+          const idx = mcpServers.findIndex((item) => item.id === full.id);
+          mcpServers =
+            idx >= 0 ? mcpServers.map((item, i) => (i === idx ? full : item)) : [...mcpServers, full];
+          return [...mcpServers];
+        },
+        deleteMcpServer: async (id) => {
+          mcpServers = mcpServers.filter((item) => item.id !== id);
+          return [...mcpServers];
+        },
+        toggleMcpServer: async (id, enabled) => {
+          mcpServers = mcpServers.map((item) => (item.id === id ? { ...item, enabled } : item));
+          return [...mcpServers];
+        },
+        testMcpServer: async () => ({ ok: true, latencyMs: 10, tools: [] }),
+        listPlugins: async () => [...plugins],
+        togglePlugin: async (id, enabled) => {
+          plugins = plugins.map((item) => (item.id === id ? { ...item, enabled } : item));
+          return [...plugins];
+        },
+        updatePluginSetting: async (id, key, value) => {
+          plugins = plugins.map((item) =>
+            item.id === id ? { ...item, settings: { ...(item.settings ?? {}), [key]: value } } : item
+          );
+          return [...plugins];
+        },
+        probeCli: async (command) => ({ command, installed: false, cliPath: null, version: null }),
+        probePluginAuth: async (input) => ({ pluginKey: input.pluginKey, state: "ready" }),
         listSkills: async () => [],
-        listMarketplaceSources: async () => [],
-        listMailAccounts: async () => [],
+        listMarketplaceSources: async () => [...marketplaceSources],
+        addMarketplaceSource: async (input) => {
+          const item: MarketplaceSourceConfig = {
+            id: `custom-${marketplaceSources.length + 1}`,
+            name: input.name || input.url,
+            kind: "custom_json",
+            url: input.url,
+            enabled: true,
+            builtin: false,
+          };
+          marketplaceSources = [...marketplaceSources, item];
+          return { ok: true, sources: [...marketplaceSources] };
+        },
+        toggleMarketplaceSource: async (id, enabled) => {
+          marketplaceSources = marketplaceSources.map((item) =>
+            item.id === id ? { ...item, enabled } : item
+          );
+          return [...marketplaceSources];
+        },
+        removeMarketplaceSource: async (id) => {
+          marketplaceSources = marketplaceSources.filter((item) => item.id !== id);
+          return [...marketplaceSources];
+        },
+        loadMoreMarketplace: async () => ({ ok: true, items: [], nextCursor: null, hasMore: false }),
+        listMailAccounts: async () => [...mailAccounts],
+        upsertMailAccount: async (input) => {
+          const saved: MailAccountConfig = {
+            ...input,
+            id: input.id || `mail-${mailAccounts.length + 1}`,
+            hasPassword: Boolean(input.password),
+          };
+          const idx = mailAccounts.findIndex((item) => item.id === saved.id);
+          mailAccounts =
+            idx >= 0 ? mailAccounts.map((item, i) => (i === idx ? saved : item)) : [...mailAccounts, saved];
+          return saved;
+        },
         startMailOAuthLogin: async () => ({ ok: false, error: "mock" }),
         revokeMailOAuth: async () => ({ ok: true }),
         probePluginSettingOptions: async () => ({ ok: true, items: [] }),
-        listCalendarFeeds: async () => [],
+        listCalendarFeeds: async () => [...calendarFeeds],
+        upsertCalendarFeed: async (input) => {
+          const saved: CalendarFeedConfig = {
+            ...input,
+            id: input.id || `cal-${calendarFeeds.length + 1}`,
+          };
+          const idx = calendarFeeds.findIndex((item) => item.id === saved.id);
+          calendarFeeds =
+            idx >= 0 ? calendarFeeds.map((item, i) => (i === idx ? saved : item)) : [...calendarFeeds, saved];
+          return saved;
+        },
         testCalendarFeed: async () => ({ ok: true, eventCount: 0, sampleTitles: [] }),
         listMacCalendars: async () => ({ ok: false, unsupportedPlatform: true, calendars: [] }),
         exportCalendarIcs: async () => ({ ok: false, canceled: true }),
@@ -466,17 +624,7 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       {
         getPreferences: async () => currentPrefs,
         setPreferences: async (patch) => {
-          currentPrefs = {
-            ...currentPrefs,
-            ...patch,
-            notifications: { ...currentPrefs.notifications, ...(patch.notifications ?? {}) },
-            loomiAppearance: patch.loomiAppearance
-              ? normalizeLoomiAppearance(
-                  patch.loomiAppearance,
-                  normalizeLoomiAppearance(currentPrefs.loomiAppearance)
-                )
-              : currentPrefs.loomiAppearance,
-          } as AppPreferences;
+          currentPrefs = mergeMockPreferences(currentPrefs, patch);
           return currentPrefs;
         },
         getPermissionPolicy: async () => currentPolicy,
@@ -484,6 +632,10 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
           currentPolicy = { ...currentPolicy, ...patch };
           return currentPolicy;
         },
+        clearSessionApprovals: async () => ({ ok: true, clearedSessions: 0 }),
+        cleanupStorage: async () => ({ ok: true, freedBytes: 0, prunedRuns: 0 }),
+        runAutoBackupNow: async () => ({ ok: true, fileCount: 0, totalCopies: 0 }),
+        openDataDir: async () => ({ ok: true, path: DEFAULT_STORAGE_BREAKDOWN.dataDir }),
         setThemeSource: async (theme) => ({
           ok: true,
           resolvedTheme: theme === "dark" ? "dark" : "light",
@@ -661,49 +813,25 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     ),
     computerUse: makeNamespaceProxy<VeloomApi["computerUse"]>(
       {
-        getStatus: async () => ({
-          pluginId: "veloom.tool.computer-use",
-          installed: false,
-          enabled: false,
-          backendId: "dsh-cua-mcp",
-          backendLabel: "DeepSeek Harness (dsh --profile cua-mcp)",
-          minVersion: "0.3.0-rc.3",
-          cliPath: null,
-          cliVersion: null,
-          versionOk: false,
-          helperAppPath: null,
-          dataDirRoot: "",
-          platform: "darwin",
-          accessibility: "unknown",
-          screenRecording: "unknown",
-          routePolicy: "auto",
-          appRules: [],
-          activeKillSwitch: false,
-          officialDownloadUrl: "https://github.com/deepseek-ai/deepseek-harness",
-        }),
+        getStatus: async () => ({ ...cuaStatus }),
+        setRoutePolicy: async (routePolicy) => {
+          cuaStatus = { ...cuaStatus, routePolicy };
+          return { ...cuaStatus };
+        },
+        removeAppRule: async (appKey) => {
+          cuaStatus = {
+            ...cuaStatus,
+            appRules: cuaStatus.appRules.filter((rule) => rule.appKey !== appKey),
+          };
+          return { ...cuaStatus };
+        },
         openPermissionSettings: async () => ({ ok: true }),
         revealHelper: async () => ({ ok: false }),
         installRuntime: async () => ({
           ok: false,
           status: {
-            pluginId: "veloom.tool.computer-use",
-            installed: false,
-            enabled: false,
-            backendId: "dsh-cua-mcp",
+            ...cuaStatus,
             backendLabel: "@deepseek-ai/dsh (dsh --profile cua-mcp · MIT)",
-            minVersion: "0.3.0-rc.3",
-            cliPath: null,
-            cliVersion: null,
-            versionOk: false,
-            helperAppPath: null,
-            dataDirRoot: "",
-            platform: "darwin",
-            accessibility: "unknown",
-            screenRecording: "unknown",
-            routePolicy: "auto",
-            appRules: [],
-            activeKillSwitch: false,
-            officialDownloadUrl: "https://github.com/deepseek-ai/deepseek-harness",
           },
         }),
         emergencyStop: async () => ({ ok: true, abortedCount: 0 }),

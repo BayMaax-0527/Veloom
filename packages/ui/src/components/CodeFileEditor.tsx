@@ -35,7 +35,7 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { useDebouncedAutoSave, type AutoSaveScope } from "./AutoSaveRegistry.js";
-import { useEditorDraft } from "./EditorDrafts.js";
+import { clearEditorDraft, useEditorDraft } from "./EditorDrafts.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
@@ -60,6 +60,20 @@ import {
 import { CodeFileEditorJsonTree } from "./CodeFileEditorJsonTree.js";
 import { useT } from "../app/UseLocale.js";
 
+const SENSITIVE_DRAFT_EXT_RE =
+  /^\.(?:env|conf|ini|pem|key|p12|pfx|jks|keystore|crt|cer|kdbx|netrc|npmrc|pypirc|pgpass|htpasswd|secret|secrets)$/i;
+const SENSITIVE_DRAFT_SEG_RE = /^\.(?:ssh|aws|gnupg|kube)$/i;
+const SENSITIVE_DRAFT_NAME_RE =
+  /^(?:\.env(?:\.|$)|\.(?:npmrc|pypirc|netrc|pgpass|htpasswd|git-credentials|dockercfg)$|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$)|(?:^|[._-])(?:secret|secrets|credential|credentials|token|tokens|password|passwd|private[_-]?key)(?:[._-]|$)|\.(?:env|conf|ini|pem|key|p12|pfx|jks|keystore|kdbx|secret|secrets)$/i;
+
+/** Returns true for files whose plaintext contents must never be persisted to browser storage. */
+export function isSensitiveCodeDraftTarget(fileName: string, relativePath?: string, ext?: string): boolean {
+  if (ext && SENSITIVE_DRAFT_EXT_RE.test(ext.trim())) return true;
+  const segments = (relativePath || fileName || "").replaceAll("\\", "/").split("/").filter(Boolean);
+  const base = (segments[segments.length - 1] || fileName || "").trim();
+  return SENSITIVE_DRAFT_NAME_RE.test(base) || segments.some((seg) => SENSITIVE_DRAFT_SEG_RE.test(seg));
+}
+
 export interface CodeSelectionAnchor {
   startLine: number;
   endLine: number;
@@ -72,7 +86,6 @@ interface CodeFileEditorProps {
   relativePath: string;
   filePath?: string;
   projectRoot?: string;
-  onOpenWebUrl?: (url: string) => void;
   ext: string;
   compact?: boolean;
   initialMode?: "preview" | "edit";
@@ -106,7 +119,6 @@ export function CodeFileEditor({
   relativePath,
   filePath,
   projectRoot,
-  onOpenWebUrl,
   ext,
   compact = false,
   initialMode = "preview",
@@ -159,15 +171,36 @@ export function CodeFileEditor({
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
   const highlightTimerRef = useRef<number | null>(null);
+  const timersRef = useRef<{ copyAll?: number; openSearch?: number; copyJson?: number }>({});
+  const mountedRef = useRef(true);
   const hostRef = useRef<HTMLDivElement>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const editableCompartment = useRef(new Compartment());
   const wrapCompartment = useRef(new Compartment());
   const jumpHighlightCompartment = useRef(new Compartment());
-  const recovery = useEditorDraft(filePath, "md", value);
+  const isSensitiveDraft = useMemo(
+    () => isSensitiveCodeDraftTarget(fileName, relativePath, ext),
+    [fileName, relativePath, ext]
+  );
+  const recovery = useEditorDraft(isSensitiveDraft ? undefined : filePath, "md", value);
   const recoverableDraft = !dirty ? recovery.candidate : undefined;
   const recoveryPending = recovery.checking || Boolean(recoverableDraft);
+
+  useEffect(() => {
+    if (isSensitiveDraft && filePath) clearEditorDraft(filePath, "md");
+  }, [isSensitiveDraft, filePath]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const id of Object.values(timersRef.current)) {
+        if (id !== undefined) window.clearTimeout(id);
+      }
+      timersRef.current = {};
+    };
+  }, []);
 
   const [browseAiSignal, setBrowseAiSignal] = useState(0);
   const effectiveAiStatus = useMemo<DocumentAiStatus | null>(() => {
@@ -412,16 +445,23 @@ export function CodeFileEditor({
 
   const handleCopyAll = () => {
     void navigator.clipboard?.writeText(draft).then(() => {
+      if (!mountedRef.current) return;
       setCopiedAll(true);
-      window.setTimeout(() => setCopiedAll(false), 1400);
+      if (timersRef.current.copyAll !== undefined) window.clearTimeout(timersRef.current.copyAll);
+      timersRef.current.copyAll = window.setTimeout(() => {
+        timersRef.current.copyAll = undefined;
+        if (mountedRef.current) setCopiedAll(false);
+      }, 1400);
     });
   };
 
   const handleOpenSearch = () => {
     if (viewKind !== "source") {
       setViewKind("source");
-      window.setTimeout(() => {
-        if (viewRef.current) openSearchPanel(viewRef.current);
+      if (timersRef.current.openSearch !== undefined) window.clearTimeout(timersRef.current.openSearch);
+      timersRef.current.openSearch = window.setTimeout(() => {
+        timersRef.current.openSearch = undefined;
+        if (mountedRef.current && viewRef.current) openSearchPanel(viewRef.current);
       }, 50);
     } else if (viewRef.current) {
       openSearchPanel(viewRef.current);
@@ -563,8 +603,7 @@ export function CodeFileEditor({
                   label: t("ms.app.openInBrowser"),
                   icon: <Globe size={14} />,
                   menuOnly: true,
-                  onSelect: () =>
-                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, notifyHtml),
+                  onSelect: () => void openLocalHtmlInBrowser(filePath, projectRoot, undefined, notifyHtml),
                 },
               ]
             : []),
@@ -791,9 +830,14 @@ export function CodeFileEditor({
             copiedJsonPath={copiedJsonPath}
             onCopyPath={(p) => {
               void navigator.clipboard?.writeText(p).then(() => {
+                if (!mountedRef.current) return;
                 setCopiedJsonPath(p);
                 flashToast(t("sf.code.copiedPath", { path: p }));
-                window.setTimeout(() => setCopiedJsonPath((cur) => (cur === p ? null : cur)), 1400);
+                if (timersRef.current.copyJson !== undefined) window.clearTimeout(timersRef.current.copyJson);
+                timersRef.current.copyJson = window.setTimeout(() => {
+                  timersRef.current.copyJson = undefined;
+                  if (mountedRef.current) setCopiedJsonPath((cur) => (cur === p ? null : cur));
+                }, 1400);
               });
             }}
             onSwitchToSource={() => setViewKind("source")}

@@ -10,7 +10,6 @@ export const ZH_APP_HOOKS = {
   "ah.work": "工作",
   "ah.personal": "个人",
   "ah.listSeparator": "、",
-  "ah.clearSearch": "清空搜索",
   "ah.closeDialog": "关闭弹窗",
 
   // Chat secondary actions (UseChatSecondaryActions)
@@ -60,9 +59,6 @@ export const ZH_APP_HOOKS = {
 
   // Quick Chat (AppQuickChat, UseOverlayModals, UseAppNavigation)
   "ah.quick.sourcesAria": "本次询问的来源",
-  "ah.quick.createMaterialTag": "创作素材",
-  "ah.quick.branchSelectedHint": "所选分支（{count} 节点）· 含分支内图片与附件",
-  "ah.quick.createHint": "自动编译正文、文内图片与挂载附件；直接输入想生成的目标产物即可",
   "ah.quick.todoContextTag": "待办上下文",
   "ah.quick.removeSource": "移除引用 {label}",
   "ah.quick.expandAria": "展开快捷对话",
@@ -131,7 +127,6 @@ export const ZH_APP_HOOKS = {
   "ah.timeline.codePlaceholder": "[代码]",
   "ah.timeline.attachmentPreview": "[附件] {names}",
   "ah.composer.quickPlaceholderWithContext": "基于已带入内容，告诉 AI 想做什么…",
-  "ah.composer.quickPlaceholderCreate": "告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…",
   "ah.composer.quickPlaceholderTodo":
     "输入给 AI 的执行要求或补充内容，例如：帮我整理思路、起草邮件或生成方案…",
   "ah.composer.quickPlaceholderDefault": "继续提问，或描述你想完成的任务…",

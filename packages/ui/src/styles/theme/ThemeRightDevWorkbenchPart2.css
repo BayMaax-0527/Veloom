@@ -100,7 +100,7 @@
   background: var(--vl-muted);
 }
 
-/* Spreadsheet Column Sort & Footer Filter */
+/* Spreadsheet Column Sort */
 .sheet-col-head {
   cursor: pointer;
   user-select: none;
@@ -119,46 +119,6 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-}
-
-.sheet-footer-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  background: var(--vl-surface);
-  border: var(--vl-border-width) solid var(--vl-border-l2);
-  min-width: 110px;
-  max-width: 190px;
-}
-
-.sheet-filter-ico {
-  color: var(--vl-muted);
-  flex: none;
-}
-
-.sheet-footer-filter input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  font-size: var(--vl-text-2xs);
-  color: var(--vl-ink);
-}
-
-.sheet-filter-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--vl-muted);
-  cursor: pointer;
 }
 
 /* Search option active toggle inside .vl-capsule-view (aligned with unified capsule view button) */

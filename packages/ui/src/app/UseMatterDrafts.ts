@@ -27,6 +27,7 @@ import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { addReference, syncMatterReferences, type QuickSourceItem } from "./AppTypes.js";
 import type { UseChatActionsParams } from "./UseChatActions.js";
 import { useT } from "./UseLocale.js";
+import { clearProjectSessionDrafts } from "./WorkspaceSessionStorage.js";
 
 type Selection = { id: string; index: number; grant: symbol } & Pick<PromptAttachment, "brief" | "library">;
 type Draft<T> = { ordinary: T[]; items: Selection[]; suggestion?: string };
@@ -425,6 +426,7 @@ export function useMatterDrafts(
       forget(projectId);
       forgetQuick(projectId);
       forgetSources(projectId);
+      clearProjectSessionDrafts(projectId);
     },
     hasDraftAttachments,
     clearDraftAttachments,

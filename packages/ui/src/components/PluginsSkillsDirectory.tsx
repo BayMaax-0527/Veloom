@@ -141,9 +141,9 @@ function SkillEmblem({ name }: { name: string }) {
   if (/(?:agent[-_ ]?reach|search|aisearch|web|fetch|rss|browser|globe)/.test(low)) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
-        <circle cx="14" cy="14" r="9.5" stroke="#334155" strokeWidth="1.9" />
-        <ellipse cx="14" cy="14" rx="4.5" ry="9.5" stroke="#334155" strokeWidth="1.6" />
-        <path d="M5 14h18M6.5 9.5h15M6.5 18.5h15" stroke="#334155" strokeWidth="1.4" />
+        <circle cx="14" cy="14" r="9.5" stroke="currentColor" strokeWidth="1.9" />
+        <ellipse cx="14" cy="14" rx="4.5" ry="9.5" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M5 14h18M6.5 9.5h15M6.5 18.5h15" stroke="currentColor" strokeWidth="1.4" />
       </svg>
     );
   }
@@ -185,11 +185,23 @@ function SkillEmblem({ name }: { name: string }) {
   ) {
     return (
       <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
-        <ellipse cx="14" cy="15.5" rx="5.5" ry="6.8" fill="#E2E8F0" stroke="#334155" strokeWidth="1.8" />
-        <path d="M11 9.5C11 7.8 12.3 6.5 14 6.5C15.7 6.5 17 7.8 17 9.5" stroke="#334155" strokeWidth="1.8" />
+        <ellipse
+          cx="14"
+          cy="15.5"
+          rx="5.5"
+          ry="6.8"
+          fill="var(--vl-surface)"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M11 9.5C11 7.8 12.3 6.5 14 6.5C15.7 6.5 17 7.8 17 9.5"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
         <path
           d="M14 9.5V22M8.5 13.5H5.5M8.8 17.8H6M19.5 13.5H22.5M19.2 17.8H22"
-          stroke="#334155"
+          stroke="currentColor"
           strokeWidth="1.7"
           strokeLinecap="round"
         />

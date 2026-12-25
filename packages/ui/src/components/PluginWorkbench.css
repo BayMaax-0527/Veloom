@@ -209,6 +209,7 @@
     justify-content: center;
     flex-shrink: 0;
     background: var(--vl-subtle);
+    color: var(--vl-icon);
     box-shadow: inset 0 0 0 var(--vl-border-width) var(--vl-border-l2);
   }
 
@@ -357,7 +358,7 @@
 
   .vl-mp-scope-tag.is-warn {
     background: var(--vl-warn-soft);
-    color: var(--vl-warn-label);
+    color: var(--vl-warning-ink);
   }
 
   .vl-installed-section-heading {

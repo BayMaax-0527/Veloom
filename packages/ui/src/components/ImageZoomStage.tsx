@@ -48,6 +48,7 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
       lastEmittedZoomRef.current = zoom;
       fitModeRef.current = true;
       setFitMode(true);
+      setFitScale(1);
       return;
     }
     if (zoom !== undefined && zoom !== lastEmittedZoomRef.current) {
@@ -60,7 +61,16 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
   const computeFitScale = useCallback((): number | null => {
     const stage = stageRef.current;
     const img = imgRef.current;
-    if (!stage || !img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+    if (
+      !stage ||
+      !img ||
+      stage.clientWidth <= 0 ||
+      stage.clientHeight <= 0 ||
+      img.naturalWidth <= 0 ||
+      img.naturalHeight <= 0
+    ) {
+      return null;
+    }
     const pad = compact ? 24 : 32;
     const availW = Math.max(80, stage.clientWidth - pad);
     const availH = Math.max(80, stage.clientHeight - pad);
@@ -80,6 +90,12 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
     },
     [computeFitScale, setZoomValue]
   );
+
+  useEffect(() => {
+    if (src && imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      recomputeFit(true);
+    }
+  }, [src, recomputeFit]);
 
   useEffect(() => {
     const stage = stageRef.current;

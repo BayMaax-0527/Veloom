@@ -356,7 +356,6 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
   "ms.mm.aiReviewFullUpdate": "整图更新",
   "ms.mm.aiReviewBatchCount": "共 {count} 批待审",
   "ms.mm.aiReviewCollapse": "收起明细",
-  "ms.mm.aiReviewExpand": "展开明细",
   "ms.mm.aiReviewReject": "拒绝",
   "ms.mm.aiReviewApplying": "应用中…",
   "ms.mm.aiReviewApplySelected": "采纳所选 ({count})",

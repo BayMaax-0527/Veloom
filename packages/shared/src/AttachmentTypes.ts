@@ -139,6 +139,71 @@ export function isTextReviewableExt(ext: string): boolean {
   return TEXT_REVIEWABLE_EXTS.has(ext.toLowerCase());
 }
 
+const SENSITIVE_DRAFT_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".kube"]);
+const SENSITIVE_DRAFT_EXACT_NAMES = new Set([
+  ".env",
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  ".pgpass",
+  ".htpasswd",
+  ".dockercfg",
+  ".kubeconfig",
+  "id_rsa",
+  "id_ed25519",
+  "id_ecdsa",
+  "id_dsa",
+  "credentials.json",
+  "secrets.json",
+  "secrets.yml",
+  "secrets.yaml",
+]);
+const SENSITIVE_DRAFT_EXTS = new Set([
+  ".env",
+  ".conf",
+  ".ini",
+  ".pem",
+  ".key",
+  ".p12",
+  ".pfx",
+  ".jks",
+  ".keystore",
+]);
+
+/**
+ * Pure browser-safe check identifying credential/config/key files whose contents must NEVER
+ * be persisted to plaintext renderer caches (localStorage / IndexedDB drafts).
+ */
+export function isSensitiveDraftPath(filePathOrName: string | null | undefined): boolean {
+  const raw = (filePathOrName || "").trim();
+  if (!raw) return false;
+  const normalized = raw.replaceAll("\\", "/").toLowerCase();
+  if (normalized.includes("/.config/gh/") || normalized.includes("/library/keychains/")) {
+    return true;
+  }
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.some((seg) => SENSITIVE_DRAFT_DIR_SEGMENTS.has(seg))) {
+    return true;
+  }
+  const base = segments[segments.length - 1] ?? "";
+  if (!base) return false;
+  if (SENSITIVE_DRAFT_EXACT_NAMES.has(base)) return true;
+  if (
+    base.startsWith(".env.") ||
+    base.startsWith("id_rsa.") ||
+    base.startsWith("id_ed25519.") ||
+    base.startsWith("id_ecdsa.") ||
+    (base.startsWith("service-account") && base.endsWith(".json"))
+  ) {
+    return true;
+  }
+  const dot = base.lastIndexOf(".");
+  if (dot >= 0 && SENSITIVE_DRAFT_EXTS.has(base.slice(dot))) {
+    return true;
+  }
+  return false;
+}
+
 export function classifyAttachmentKind(nameOrPath: string): AttachmentKind {
   if (isMindMapFileName(nameOrPath)) return "mindmap";
   if (isChartFileName(nameOrPath)) return "chart";

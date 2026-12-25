@@ -27,6 +27,7 @@ import type {
   SpeechRuntimeStatus,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
 import { formatSpeechBytes } from "./SpeechVoiceBar.js";
@@ -83,6 +84,17 @@ export function SettingsSpeechSection({
   const testStreamRef = useRef<MediaStream | null>(null);
   const testCtxRef = useRef<AudioContext | null>(null);
   const testRafRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const statusSeqRef = useRef(0);
+  const busyActionRef = useRef<"install" | "uninstall" | null>(null);
+  busyActionRef.current = busyAction;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setCloudModelDraft(speechPref.cloudModel ?? "");
@@ -90,15 +102,17 @@ export function SettingsSpeechSection({
 
   const loadStatus = useCallback(async () => {
     if (typeof window.veloom?.speech?.getStatus !== "function") return;
+    const seq = ++statusSeqRef.current;
     try {
       const next = await window.veloom.speech.getStatus();
+      if (!mountedRef.current || seq !== statusSeqRef.current) return;
       setStatus(next);
       if (
         next.progress &&
         (next.state === "downloading" || next.state === "extracting" || next.state === "verifying")
       ) {
         setProgress(next.progress);
-      } else {
+      } else if (busyActionRef.current !== "install" || next.state === "ready" || next.state === "error") {
         setProgress(null);
       }
     } catch {
@@ -110,11 +124,11 @@ export function SettingsSpeechSection({
     try {
       if (typeof window.veloom?.speech?.checkMicPermission === "function") {
         const perm = await window.veloom.speech.checkMicPermission(requestPermission);
-        setMicPermission(perm.status);
+        if (mountedRef.current) setMicPermission(perm.status);
       }
       if (navigator.mediaDevices?.enumerateDevices) {
         const list = await navigator.mediaDevices.enumerateDevices();
-        setDevices(list.filter((d) => d.kind === "audioinput"));
+        if (mountedRef.current) setDevices(list.filter((d) => d.kind === "audioinput"));
       }
     } catch {
       // ignore
@@ -126,6 +140,8 @@ export function SettingsSpeechSection({
     void loadMicInfo(false);
     if (typeof window.veloom?.speech?.onInstallProgress !== "function") return;
     return window.veloom.speech.onInstallProgress((evt) => {
+      if (!mountedRef.current) return;
+      statusSeqRef.current += 1;
       setProgress(evt);
       if (evt.state === "ready" || evt.state === "error" || evt.state === "not_installed") {
         void loadStatus();
@@ -292,9 +308,13 @@ export function SettingsSpeechSection({
 
   async function handleInstall() {
     if (busyAction) return;
+    busyActionRef.current = "install";
     setBusyAction("install");
+    statusSeqRef.current += 1;
     try {
       const res = await window.veloom.speech.install(speechPref.downloadSource, activeTier);
+      if (!mountedRef.current) return;
+      statusSeqRef.current += 1;
       if (res.status) setStatus(res.status);
       if (res.ok) {
         setProgress(null);
@@ -306,17 +326,22 @@ export function SettingsSpeechSection({
         onNotice?.(res.error || t("sp.speech.installFailed"));
       }
     } catch (err) {
-      onNotice?.(formatIpcError(err, t("sp.speech.installFailed")));
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("sp.speech.installFailed")));
     } finally {
-      setBusyAction(null);
+      busyActionRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 
   async function handleUninstall() {
     if (busyAction) return;
+    busyActionRef.current = "uninstall";
     setBusyAction("uninstall");
+    statusSeqRef.current += 1;
     try {
       const res = await window.veloom.speech.uninstall();
+      if (!mountedRef.current) return;
+      statusSeqRef.current += 1;
       if (res.status) setStatus(res.status);
       setProgress(null);
       if (res.ok) {
@@ -325,9 +350,10 @@ export function SettingsSpeechSection({
         onNotice?.(res.error || t("sp.speech.uninstallFailed"));
       }
     } catch (err) {
-      onNotice?.(formatIpcError(err, t("sp.speech.uninstallFailed")));
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("sp.speech.uninstallFailed")));
     } finally {
-      setBusyAction(null);
+      busyActionRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 
@@ -639,6 +665,7 @@ export function SettingsSpeechSection({
                   }
                 }}
                 onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
                   if (e.key === "Enter") {
                     e.currentTarget.blur();
                   }

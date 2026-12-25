@@ -26,7 +26,9 @@ export function useAppKeyboardShortcuts(opts: {
       const targetEl = e.target instanceof HTMLElement ? e.target : null;
       if (targetEl?.closest(".xterm")) return;
       if (
-        document.querySelector('[role="dialog"], [role="alertdialog"], .cmdk-backdrop, .cmd-palette-backdrop')
+        document.querySelector(
+          '[aria-modal="true"], [role="alertdialog"], [role="dialog"][data-state="open"], .cmdk-backdrop, .cmd-palette-backdrop'
+        )
       )
         return;
       const {

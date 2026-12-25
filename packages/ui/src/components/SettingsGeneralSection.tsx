@@ -6,12 +6,14 @@ import {
   type LocalePreference,
 } from "@veloom/shared/I18n.js";
 import { ChevronRight, Globe, Monitor, Moon, Sparkles, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   getLoomiDisplayName,
   type AppPreferences,
   type AppPreferencesPatch,
   type ThemePreference,
 } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { syncDocumentLocale, useT } from "../app/UseLocale.js";
 import { formatAcceleratorLabel, isMacPlatform } from "./LoomiShortcut.js";
 
@@ -70,15 +72,43 @@ export function SettingsGeneralSection({
         settings: settingsShortcut,
       });
   const localePreference: LocalePreference = preferences.locale ?? "system";
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const localeSeqRef = useRef(0);
 
-  function handleChangeLocale(next: LocalePreference) {
-    const resolved = resolveLocalePreference(
-      next,
-      typeof navigator !== "undefined" ? navigator.language : "zh-CN"
-    );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  async function applyPreferences(patch: AppPreferencesPatch) {
+    setSaveError(null);
+    try {
+      await onUpdatePreferences(patch);
+    } catch (err) {
+      if (mountedRef.current) setSaveError(formatIpcError(err, t("error.saveFailed")));
+    }
+  }
+
+  async function handleChangeLocale(next: LocalePreference) {
+    const seq = ++localeSeqRef.current;
+    const navLang = typeof navigator !== "undefined" ? navigator.language : "zh-CN";
+    const prevResolved = resolveLocalePreference(localePreference, navLang);
+    const resolved = resolveLocalePreference(next, navLang);
+    setSaveError(null);
     setActiveLocale(resolved);
     syncDocumentLocale(resolved);
-    void onUpdatePreferences({ locale: next });
+    try {
+      await onUpdatePreferences({ locale: next });
+    } catch (err) {
+      if (localeSeqRef.current === seq) {
+        setActiveLocale(prevResolved);
+        syncDocumentLocale(prevResolved);
+        if (mountedRef.current) setSaveError(formatIpcError(err, t("error.saveFailed")));
+      }
+    }
   }
 
   return (
@@ -86,6 +116,11 @@ export function SettingsGeneralSection({
       <header className="vl-settings-page-head">
         <h2>{t("settings.section.general")}</h2>
       </header>
+      {saveError && (
+        <p className="error-banner" role="alert">
+          {saveError}
+        </p>
+      )}
 
       <section className="vl-settings-section">
         <header>
@@ -103,7 +138,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={localePreference === "system"}
                 className="vl-segmented-tab"
-                onClick={() => handleChangeLocale("system")}
+                onClick={() => void handleChangeLocale("system")}
               >
                 <Globe size={13} />
                 <span>{t("locale.system")}</span>
@@ -113,7 +148,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={localePreference === "zh-CN"}
                 className="vl-segmented-tab"
-                onClick={() => handleChangeLocale("zh-CN")}
+                onClick={() => void handleChangeLocale("zh-CN")}
               >
                 <span>{t("locale.zhCN")}</span>
               </button>
@@ -122,7 +157,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={localePreference === "en-US"}
                 className="vl-segmented-tab"
-                onClick={() => handleChangeLocale("en-US")}
+                onClick={() => void handleChangeLocale("en-US")}
               >
                 <span>{t("locale.enUS")}</span>
               </button>
@@ -180,7 +215,7 @@ export function SettingsGeneralSection({
                   role="tab"
                   aria-selected={preferences.contentFontSize === sz}
                   className="vl-segmented-tab is-num"
-                  onClick={() => void onUpdatePreferences({ contentFontSize: sz })}
+                  onClick={() => void applyPreferences({ contentFontSize: sz })}
                 >
                   <span>{sz}px</span>
                 </button>
@@ -201,7 +236,7 @@ export function SettingsGeneralSection({
                   role="tab"
                   aria-selected={preferences.codeFontSize === sz}
                   className="vl-segmented-tab is-num"
-                  onClick={() => void onUpdatePreferences({ codeFontSize: sz })}
+                  onClick={() => void applyPreferences({ codeFontSize: sz })}
                 >
                   <span>{sz}px</span>
                 </button>
@@ -231,7 +266,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={preferences.closeBehavior === "tray"}
                 className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ closeBehavior: "tray" })}
+                onClick={() => void applyPreferences({ closeBehavior: "tray" })}
               >
                 <span>{t("settings.general.closeTray")}</span>
               </button>
@@ -240,7 +275,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={preferences.closeBehavior === "quit"}
                 className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ closeBehavior: "quit" })}
+                onClick={() => void applyPreferences({ closeBehavior: "quit" })}
               >
                 <span>{t("settings.general.closeQuit")}</span>
               </button>
@@ -256,7 +291,7 @@ export function SettingsGeneralSection({
               className="switch-root"
               aria-label={t("settings.general.openAtLogin")}
               checked={preferences.openAtLogin}
-              onCheckedChange={(checked) => void onUpdatePreferences({ openAtLogin: checked })}
+              onCheckedChange={(checked) => void applyPreferences({ openAtLogin: checked })}
             >
               <Switch.Thumb className="switch-thumb" />
             </Switch.Root>
@@ -277,7 +312,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={preferences.enterKeyMode === "enter"}
                 className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ enterKeyMode: "enter" })}
+                onClick={() => void applyPreferences({ enterKeyMode: "enter" })}
               >
                 <span>Enter</span>
               </button>
@@ -286,7 +321,7 @@ export function SettingsGeneralSection({
                 role="tab"
                 aria-selected={preferences.enterKeyMode === "cmd_enter"}
                 className="vl-segmented-tab"
-                onClick={() => void onUpdatePreferences({ enterKeyMode: "cmd_enter" })}
+                onClick={() => void applyPreferences({ enterKeyMode: "cmd_enter" })}
               >
                 <span>{cmdEnterLabel}</span>
               </button>

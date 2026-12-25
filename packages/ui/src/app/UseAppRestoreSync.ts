@@ -28,7 +28,17 @@ import {
   makeChatDraftScopeKey,
   sessionHasDraft,
 } from "./EmptySessionGuard.js";
-import { patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
+import { clearSessionDraft, patchPersistedWorkspace } from "./WorkspaceSessionStorage.js";
+
+type EmptySessionRightPaneCleaner = (sessionId: string) => void;
+const emptySessionRightPaneCleaners = new Set<EmptySessionRightPaneCleaner>();
+
+export function registerEmptySessionRightPaneCleaner(cleaner: EmptySessionRightPaneCleaner): () => void {
+  emptySessionRightPaneCleaners.add(cleaner);
+  return () => {
+    emptySessionRightPaneCleaners.delete(cleaner);
+  };
+}
 
 export function useDraftProviderDefaults(preferences: AppPreferences) {
   const [draftProviderId, setDraftProviderId] = useState<ProviderId>("antigravity");
@@ -230,6 +240,7 @@ export function useEmptySessionGuard(params: {
   writeScopedDraft: (scopeKey: string, text: string) => void;
   hasDraftAttachments: (projectId: string | null, sessionId: string | null) => boolean;
   clearDraftAttachments: (projectId: string | null, sessionId: string | null) => void;
+  clearSessionRightPane?: (sessionId: string) => void;
   streamingSessionIds: ReadonlySet<string>;
 }) {
   const {
@@ -244,6 +255,7 @@ export function useEmptySessionGuard(params: {
     writeScopedDraft,
     hasDraftAttachments,
     clearDraftAttachments,
+    clearSessionRightPane,
     streamingSessionIds,
   } = params;
 
@@ -271,6 +283,14 @@ export function useEmptySessionGuard(params: {
     const isActiveTurn = streamingSessionIds.has(prev.sessionId);
     if (!isPureEmptyDefaultSession(candidate, { hasDraft, isActiveTurn })) return;
     setSessions((list) => list.filter((s) => s.id !== prev.sessionId));
+    clearSessionDraft(prev.projectId, prev.sessionId);
+    if (clearSessionRightPane) {
+      clearSessionRightPane(prev.sessionId);
+    } else {
+      for (const cleaner of emptySessionRightPaneCleaners) {
+        cleaner(prev.sessionId);
+      }
+    }
     void window.veloom.sessions.delete(prev.sessionId).catch(() => {});
   }, [
     activeProjectId,
@@ -278,6 +298,7 @@ export function useEmptySessionGuard(params: {
     navTab,
     readScopedDraft,
     hasDraftAttachments,
+    clearSessionRightPane,
     setSessions,
     streamingSessionIds,
   ]);

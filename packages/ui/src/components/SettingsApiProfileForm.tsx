@@ -1,6 +1,6 @@
 import { isChatCandidate } from "@veloom/shared/ApiChatModels.js";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -27,6 +27,8 @@ import {
 import { apiCredentialIssue } from "@veloom/shared/CoreTypes.js";
 import type { I18nKey } from "@veloom/shared/I18n.js";
 import type { ApiProtocol, ApiProviderProfile, ApiTestResult } from "@veloom/shared/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import {
   API_VENDOR_CATALOG,
@@ -200,6 +202,23 @@ export function SettingsApiProfileForm({
     Boolean(!initialProfile && suggestSetAsDefault)
   );
   const [draftApiTestResult, setDraftApiTestResult] = useState<ApiTestResult | null>(null);
+  const mountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const testSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  function invalidateAsyncDraftChecks() {
+    fetchSeqRef.current += 1;
+    testSeqRef.current += 1;
+    setFetchingApiModels(false);
+    setTestingDraft(false);
+  }
 
   const vendorQuery = vendorSearch.trim().toLowerCase();
   const filteredGroups = API_VENDOR_GROUPS.map((group) => ({
@@ -220,6 +239,7 @@ export function SettingsApiProfileForm({
   }, [apiBaseUrl, fetchedModels, modelSearch]);
 
   function selectVendorPreset(preset: ApiVendorPreset) {
+    invalidateAsyncDraftChecks();
     setActivePreset(preset);
     setApiName(preset.name);
     setApiProtocol(preset.protocol);
@@ -236,6 +256,7 @@ export function SettingsApiProfileForm({
   }
 
   function handleBaseUrlChange(nextRaw: string) {
+    invalidateAsyncDraftChecks();
     setApiBaseUrl(nextRaw);
     setUrlHint(null);
     if (isBlockedApiBaseUrl(nextRaw)) {
@@ -329,6 +350,7 @@ export function SettingsApiProfileForm({
       setApiBaseUrl(targetUrl);
       setUrlHint(t("sp.api.strippedUrlSuffix", { suffix: sanitized.stripped }));
     }
+    const seq = ++fetchSeqRef.current;
     setFetchingApiModels(true);
     onNotice(null);
     try {
@@ -338,6 +360,7 @@ export function SettingsApiProfileForm({
         apiKey: effectiveApiKey,
         headers: mergedHeaders,
       });
+      if (!mountedRef.current || seq !== fetchSeqRef.current) return;
       if (res.ok && res.models.length > 0) {
         const effectiveUrl = res.normalizedBaseUrl || targetUrl;
         if (res.normalizedBaseUrl && res.normalizedBaseUrl !== targetUrl) {
@@ -346,7 +369,6 @@ export function SettingsApiProfileForm({
         }
         setFetchedModels(res.models);
         setModelSearch("");
-        // If user hasn't picked any models yet, auto-select a sensible chat starter subset (up to 6)
         if (selectedModels.length === 0) {
           const chatEligible = res.models.filter((m) => isChatCandidate(effectiveUrl, m));
           const starter = chatEligible.slice(0, Math.min(6, chatEligible.length));
@@ -363,8 +385,12 @@ export function SettingsApiProfileForm({
           })
         );
       }
+    } catch (err) {
+      if (mountedRef.current && seq === fetchSeqRef.current) {
+        onNotice(t("sp.api.fetchModelsFailed", { error: formatIpcError(err, t("error.networkOrKey")) }));
+      }
     } finally {
-      setFetchingApiModels(false);
+      if (mountedRef.current && seq === fetchSeqRef.current) setFetchingApiModels(false);
     }
   }
 
@@ -376,13 +402,22 @@ export function SettingsApiProfileForm({
       onNotice(error instanceof Error ? error.message : String(error));
       return;
     }
+    const seq = ++testSeqRef.current;
     setTestingDraft(true);
     setDraftApiTestResult(null);
     try {
       const res = await window.veloom.providers.testApiProfile(draft);
-      setDraftApiTestResult(res);
+      if (mountedRef.current && seq === testSeqRef.current) setDraftApiTestResult(res);
+    } catch (err) {
+      if (mountedRef.current && seq === testSeqRef.current) {
+        setDraftApiTestResult({
+          ok: false,
+          latencyMs: 0,
+          error: formatIpcError(err, t("error.networkOrKey")),
+        });
+      }
     } finally {
-      setTestingDraft(false);
+      if (mountedRef.current && seq === testSeqRef.current) setTestingDraft(false);
     }
   }
 
@@ -721,7 +756,7 @@ export function SettingsApiProfileForm({
               value={manualModelInput}
               onChange={(e) => setManualModelInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   handleAddManualModels();
@@ -768,7 +803,10 @@ export function SettingsApiProfileForm({
                 className="text-input"
                 aria-label={t("sp.api.protocolAria")}
                 value={apiProtocol}
-                onChange={(e) => setApiProtocol(e.target.value as ApiProtocol)}
+                onChange={(e) => {
+                  invalidateAsyncDraftChecks();
+                  setApiProtocol(e.target.value as ApiProtocol);
+                }}
               >
                 <option value="openai-compatible">{t("sp.api.protocolOpenAiOption")}</option>
                 <option value="gemini">Google Gemini API</option>

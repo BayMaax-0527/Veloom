@@ -93,6 +93,10 @@ export function LoomiReadReview({
   const { t } = useT();
   const { review, options, patch } = change;
   const [domain, setDomain] = useState(review?.domain);
+
+  useEffect(() => {
+    setDomain(review?.domain);
+  }, [review]);
   const describe = (id: string, model?: string) =>
     [
       options.engines?.find((e) => e.id === id)?.label ?? id,

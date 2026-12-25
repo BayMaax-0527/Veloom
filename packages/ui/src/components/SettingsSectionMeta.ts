@@ -16,11 +16,13 @@ export type SettingsSection =
   | "data";
 
 export type SettingsModelsTab = "channels" | "usage";
+/** @deprecated Legacy alias retained only for external callers outside SettingsSectionMeta. */
 export type SettingsDataTab = "storage" | "network";
 
 export interface NormalizedSettingsTarget {
   section: SettingsSection;
   modelsTab?: SettingsModelsTab;
+  /** @deprecated No longer populated; retained for external type compatibility. */
   dataTab?: SettingsDataTab;
 }
 
@@ -31,7 +33,6 @@ export interface SettingsSearchEntry {
   sectionLabel: string;
   keywords: string;
   modelsTab?: SettingsModelsTab;
-  dataTab?: SettingsDataTab;
 }
 
 export function normalizeSettingsSection(raw?: string | null): SettingsSection {
@@ -61,7 +62,6 @@ interface SettingsSearchSpec {
   sectionLabelKey: I18nKey;
   keywords: string;
   modelsTab?: SettingsModelsTab;
-  dataTab?: SettingsDataTab;
 }
 
 const SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchSpec> = [
@@ -280,7 +280,6 @@ export function getSettingsSearchIndex(locale?: VeloomLocale): ReadonlyArray<Set
     sectionLabel: t(spec.sectionLabelKey, undefined, locale),
     keywords: spec.keywords,
     ...(spec.modelsTab ? { modelsTab: spec.modelsTab } : {}),
-    ...(spec.dataTab ? { dataTab: spec.dataTab } : {}),
   }));
 }
 

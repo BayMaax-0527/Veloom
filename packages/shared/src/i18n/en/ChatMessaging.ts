@@ -242,7 +242,6 @@ export const EN_CHAT_MESSAGING = {
   "cm.sheet.prevPage": "Prev",
   "cm.sheet.prevPageTitle": "View previous page of rows",
   "cm.sheet.rowRangeSuffix": " · Rows {start}–{end}",
-  "cm.sheet.selectedRange": "Selected range: {range}",
   "cm.sheet.sortByCol": "Click to sort by this column",
   "cm.sheet.tabsAria": "Switch worksheet",
   "cm.sheet.toolbarAria": "Spreadsheet toolbar",

@@ -1,5 +1,5 @@
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -159,8 +159,10 @@ export function PdfSearchBar({
 export interface PdfAnchorSelectionBarProps {
   relativePath: string;
   anchor: PdfAnchorBarItem;
+  zoom?: number;
   getAnchor?: () => FloatingSelectionAnchor | null;
   boundaryRef?: React.RefObject<HTMLElement | null>;
+  observeRef?: React.RefObject<HTMLElement | null>;
   editMode?: boolean;
   saving?: boolean;
   onHighlight?: (rect: PdfRegionRect, note?: string) => Promise<boolean>;
@@ -223,8 +225,10 @@ export function PdfQuoteAnchorBar({
 export function PdfAnchorSelectionBar({
   relativePath,
   anchor,
+  zoom,
   getAnchor,
   boundaryRef,
+  observeRef,
   editMode = false,
   saving = false,
   onHighlight,
@@ -236,6 +240,13 @@ export function PdfAnchorSelectionBar({
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
   const regionRect = anchor.regionRect;
+  const anchorKey = `${anchor.pageNumber}:${regionRect ? `${regionRect.x.toFixed(4)},${regionRect.y.toFixed(4)},${regionRect.w.toFixed(4)},${regionRect.h.toFixed(4)}` : "full"}`;
+
+  useEffect(() => {
+    if (!anchorKey) return;
+    setNoteOpen(false);
+    setNoteText("");
+  }, [anchorKey]);
 
   async function submitNote() {
     const trimmed = noteText.trim();
@@ -248,12 +259,13 @@ export function PdfAnchorSelectionBar({
     }
   }
 
-  const repoKey = `${anchor.pageNumber}:${noteOpen}:${regionRect ? `${regionRect.x.toFixed(3)},${regionRect.y.toFixed(3)},${regionRect.w.toFixed(3)},${regionRect.h.toFixed(3)}` : "full"}`;
+  const repoKey = `${anchorKey}:${noteOpen}:${zoom ?? ""}`;
 
   return (
     <FloatingSelectionBar
       getAnchor={getAnchor}
       boundaryRef={boundaryRef}
+      observeRef={observeRef}
       repositionKey={repoKey}
       className={noteOpen ? "is-input-open" : ""}
       ariaLabel={t("sf.pdf.toolbarAria")}

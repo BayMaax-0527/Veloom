@@ -506,6 +506,13 @@ function renderInlineNodes(
             </button>
           );
         }
+        if (!isSafeDocumentUrl(href)) {
+          return (
+            <span key={key} className="md-link-disabled" title={t("cm.md.unsafeUrlBlocked")}>
+              {children}
+            </span>
+          );
+        }
         if (/^https?:\/\//i.test(href) && ctx.onOpenWebUrl) {
           return (
             <a
@@ -522,11 +529,11 @@ function renderInlineNodes(
             </a>
           );
         }
-        if (!isSafeDocumentUrl(href)) {
+        if (/^file:\/\//i.test(href.trim())) {
           return (
-            <span key={key} className="md-link-disabled" title={t("cm.md.unsafeUrlBlocked")}>
+            <code className="md-inline-code" key={key}>
               {children}
-            </span>
+            </code>
           );
         }
         return (

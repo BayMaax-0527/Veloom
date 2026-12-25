@@ -10,6 +10,7 @@ import { hasSourceGap } from "./CoreOverview.js";
 import { included, sourceGroups } from "./CoreSettingsScope.js";
 import { CoreSettingsSources, type ScopeCategory } from "./CoreSettingsSources.js";
 import { saveBeforeLoomScopeChange } from "./LoomEditorSaves.js";
+import { LoomiUnavailable } from "./SettingsLoomiControls.js";
 import styles from "./SettingsLoomiScopeSections.module.css";
 import { useLoomiChanges } from "./LoomiScope.js";
 import { scopeTime, LoomiIdentity, LoomiReadReview, LoomiSourceActions } from "./LoomiScopeDetails.js";
@@ -58,7 +59,23 @@ export function SettingsLoomiScopeSections({
     await onRefresh?.();
   });
 
-  if (!state || !options) return null;
+  if (!state || !options) {
+    return (
+      <section className="vl-settings-section">
+        <div className="vl-settings-list">
+          <LoomiUnavailable
+            loomi={{
+              displayName: loomiName ?? "Loomi",
+              options: undefined,
+              saving: false,
+              save: async () => false,
+              refresh: onRefresh,
+            }}
+          />
+        </div>
+      </section>
+    );
+  }
   const liveOptions = options;
 
   const enabled = options.enabled;
@@ -144,6 +161,7 @@ export function SettingsLoomiScopeSections({
 
         {change && (
           <LoomiReadReview
+            key={`${change.options.revision}:${change.review?.title ?? ""}:${JSON.stringify(change.patch)}`}
             change={change}
             stale={
               options.revision !== change.options.revision || options.scopeIssue !== change.options.scopeIssue

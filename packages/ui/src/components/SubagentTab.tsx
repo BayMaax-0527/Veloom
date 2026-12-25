@@ -1,7 +1,14 @@
-import type { SearchLocation, SubagentProviderKind, SubagentStatus, SubagentSummary } from "@veloom/shared";
+import type {
+  EnterKeyMode,
+  SearchLocation,
+  SubagentProviderKind,
+  SubagentStatus,
+  SubagentSummary,
+} from "@veloom/shared";
 import { ArrowUp, Bot, ChevronRight, Square } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { useWorkbenchComposerContext } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { Badge, type BadgeTone, Button } from "../primitives/Index.js";
 import { MarkdownView } from "./MarkdownView.js";
@@ -38,7 +45,6 @@ export interface SubagentHeaderLineageProps {
   parentSessionTitle?: string;
   stopping?: boolean;
   onInterrupt?: () => void;
-  onCloseTab?: () => void;
 }
 
 export function SubagentHeaderLineage({
@@ -149,8 +155,10 @@ export interface SubagentTabProps {
   parentSessionTitle?: string;
   active: boolean;
   projectRoot?: string | null;
+  enterKeyMode?: EnterKeyMode;
   onInterrupt: (agentId: string) => Promise<{ ok: boolean; error?: string } | void>;
   onSendMessage: (agentId: string, text: string) => Promise<{ ok: boolean; error?: string } | void>;
+  /** @deprecated No-op retained for existing test callers. */
   onCloseTab?: () => void;
   onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
@@ -161,13 +169,15 @@ export function SubagentTab({
   parentSessionTitle,
   active,
   projectRoot,
+  enterKeyMode,
   onInterrupt,
   onSendMessage,
-  onCloseTab,
   onOpenLocalFile,
   onOpenWebUrl,
 }: SubagentTabProps) {
   const { t } = useT();
+  const workbenchCtx = useWorkbenchComposerContext();
+  const effectiveEnterKeyMode: EnterKeyMode = enterKeyMode ?? workbenchCtx.enterKeyMode ?? "enter";
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -257,9 +267,13 @@ export function SubagentTab({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void handleSubmit();
+    if (e.key === "Enter") {
+      const shouldSend =
+        effectiveEnterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
+      if (shouldSend) {
+        e.preventDefault();
+        void handleSubmit();
+      }
     }
   };
 
@@ -273,7 +287,6 @@ export function SubagentTab({
         parentSessionTitle={parentSessionTitle}
         stopping={stopping}
         onInterrupt={isRunning ? () => void handleInterrupt() : undefined}
-        onCloseTab={onCloseTab}
       />
 
       <div className={styles.messagesScroll}>

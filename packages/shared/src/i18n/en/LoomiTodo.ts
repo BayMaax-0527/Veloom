@@ -107,7 +107,7 @@ export const EN_LOOMI_TODO = {
     "Selected engine is unavailable; Veloom will not switch models automatically.",
   "lt.models.deferredNotice": "Model-based organizing is paused. Choose an engine first.",
   "lt.models.noDefaultEngine":
-    "Choose an organizing engine directly, or set a default engine under Chat & Input.",
+    "Choose an organizing engine directly, or set a default engine under Chat & Execution.",
   "lt.models.noSourcesUsingScreen": "No sources currently use this screening setup.",
   "lt.models.loadModelsFailed": "Unable to load model list. Keeping your previous selection.",
   "lt.models.engineAria": "{prefix} engine",

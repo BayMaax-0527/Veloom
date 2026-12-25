@@ -138,6 +138,22 @@ function sanitizeMarks(raw: unknown, length: number): Array<MindMapTextMark | nu
   return out.some(Boolean) ? out : undefined;
 }
 
+const UNSAFE_MINDMAP_URL_CTRL_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+export function sanitizeMindMapWebUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || UNSAFE_MINDMAP_URL_CTRL_RE.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    if (parsed.username || parsed.password) return undefined;
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+}
+
 function sanitizeRefs(raw: unknown): MindMapRef[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const seen = new Set<string>();
@@ -146,7 +162,12 @@ function sanitizeRefs(raw: unknown): MindMapRef[] | undefined {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     const kind = rec.kind === "file" || rec.kind === "loom_note" || rec.kind === "url" ? rec.kind : null;
-    const target = typeof rec.target === "string" ? rec.target.trim() : "";
+    const target =
+      kind === "url"
+        ? (sanitizeMindMapWebUrl(rec.target) ?? "")
+        : typeof rec.target === "string"
+          ? rec.target.trim()
+          : "";
     if (!kind || !target) continue;
     const key = `${kind}:${target}`;
     if (seen.has(key)) continue;
@@ -213,7 +234,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           note: typeof note === "string" && note ? note : undefined,
           branchLabel:
             typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
-          url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
+          url: sanitizeMindMapWebUrl(item.url) ?? legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
           image: typeof item.image === "string" && item.image ? item.image : undefined,
           imageName: typeof item.imageName === "string" && item.imageName ? item.imageName : undefined,
@@ -259,7 +280,7 @@ export function parseMindMapJson(raw: string, fallbackTitle = "思维导图"): M
           note: typeof item.note === "string" && item.note ? item.note : undefined,
           branchLabel:
             typeof item.branchLabel === "string" && item.branchLabel ? item.branchLabel : undefined,
-          url: typeof item.url === "string" && item.url ? item.url : legacyUrl,
+          url: sanitizeMindMapWebUrl(item.url) ?? legacyUrl,
           filePath: typeof item.filePath === "string" && item.filePath ? item.filePath : legacyFile,
           image: typeof item.image === "string" && item.image ? item.image : undefined,
           imageName: typeof item.imageName === "string" && item.imageName ? item.imageName : undefined,
@@ -436,8 +457,9 @@ export function serializeMindMapToPlaybook(
     if (n.branchLabel?.trim()) {
       lines.push(`${indent}  - 分支线文字：${n.branchLabel.trim()}`);
     }
-    if (n.url?.trim()) {
-      lines.push(`${indent}  - 网页链接：<${n.url.trim()}>`);
+    const safeNodeUrl = sanitizeMindMapWebUrl(n.url);
+    if (safeNodeUrl) {
+      lines.push(`${indent}  - 网页链接：<${safeNodeUrl}>`);
     }
     if (n.filePath?.trim()) {
       lines.push(`${indent}  - 本地文件：\`${n.filePath.trim()}\``);

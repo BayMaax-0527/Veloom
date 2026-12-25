@@ -158,10 +158,22 @@ interface MarkdownDocAudioOverlayProps {
   documentFilePath?: string;
   projectRoot?: string;
   editorRootRef?: React.RefObject<HTMLDivElement | null>;
+  active?: boolean;
   isDictating: boolean;
   activeAudioRelPath?: string | null;
   onSendToAi?: () => void;
   onPlayerStateChange?: (state: MarkdownDocAudioPlayerState) => void;
+}
+
+function isHiddenByAncestor(el: HTMLElement | null): boolean {
+  for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+    if (cur.hidden) return true;
+    if (typeof window !== "undefined") {
+      const style = window.getComputedStyle(cur);
+      if (style.display === "none" || style.visibility === "hidden") return true;
+    }
+  }
+  return false;
 }
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
@@ -179,6 +191,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       documentFilePath,
       projectRoot,
       editorRootRef,
+      active = true,
       isDictating,
       activeAudioRelPath,
       onSendToAi,
@@ -191,6 +204,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
     const cardRef = useRef<HTMLDivElement | null>(null);
     const progressTrackRef = useRef<HTMLDivElement | null>(null);
     const pendingSeekRef = useRef<number | null>(null);
+    const dragCleanupRef = useRef<(() => void) | null>(null);
     const [selectedRel, setSelectedRel] = useState<string>(linkedAudioPaths[0] ?? "");
     const [viewMode, setViewMode] = useState<"closed" | "mini" | "card">("closed");
     const [miniPos, setMiniPos] = useState<{ top: number; left: number } | null>(null);
@@ -240,6 +254,49 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
       const el = audioRef.current;
       if (el) el.playbackRate = PLAYBACK_RATES[rateIdx] ?? 1;
     }, [rateIdx, mediaSrc, reloadSeq]);
+
+    useEffect(() => {
+      if (!active) {
+        const el = audioRef.current;
+        if (el && !el.paused) el.pause();
+        setPlaying(false);
+      }
+    }, [active]);
+
+    useEffect(() => {
+      if (!mediaSrc || reloadSeq < 0) return;
+      const pauseIfHidden = () => {
+        const el = audioRef.current;
+        if (!el || el.paused) return;
+        const host = editorRootRef?.current ?? el.parentElement;
+        if (document.visibilityState === "hidden" || isHiddenByAncestor(host)) {
+          el.pause();
+          setPlaying(false);
+        }
+      };
+      document.addEventListener("visibilitychange", pauseIfHidden);
+      const host = editorRootRef?.current ?? audioRef.current?.parentElement ?? null;
+      const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(pauseIfHidden) : null;
+      if (mo && host) {
+        for (
+          let cur: HTMLElement | null = host;
+          cur && cur !== document.documentElement;
+          cur = cur.parentElement
+        ) {
+          mo.observe(cur, { attributes: true, attributeFilter: ["hidden", "style", "class"] });
+        }
+      }
+      return () => {
+        document.removeEventListener("visibilitychange", pauseIfHidden);
+        mo?.disconnect();
+      };
+    }, [editorRootRef, mediaSrc, reloadSeq]);
+
+    useEffect(() => {
+      return () => {
+        dragCleanupRef.current?.();
+      };
+    }, []);
 
     const applySeek = (seconds: number) => {
       const target = Math.max(0, seconds);
@@ -313,14 +370,19 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
 
     const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
+      dragCleanupRef.current?.();
       seekFromPointer(e.clientX);
       const onMove = (ev: PointerEvent) => seekFromPointer(ev.clientX);
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointerup", cleanup);
+        window.removeEventListener("pointercancel", cleanup);
+        if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
       };
+      dragCleanupRef.current = cleanup;
       window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointerup", cleanup);
+      window.addEventListener("pointercancel", cleanup);
     };
 
     const computeAnchoredMiniPos = (anchorRect?: AudioAnchorRect | null) => {
@@ -467,7 +529,7 @@ export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, Mar
           <div
             ref={cardRef}
             className="vl-doc-audio-card"
-            role="dialog"
+            role="region"
             aria-label={t("mr.dictation.audioCardAria")}
           >
             <div className="vl-doc-audio-card-head">

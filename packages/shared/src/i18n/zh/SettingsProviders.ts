@@ -171,7 +171,7 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.providers.adapterInstallFailed": "为 {label} 安装 ACP 适配器失败",
   "sp.providers.adapterInstallDone": "已为 {label} 补齐官方 ACP 适配器，现可直接调用。",
   "sp.providers.subTabsAria": "模型与用量视图",
-  "sp.providers.acpDesc": "支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与输入」与「Loomi」中分别选用。",
+  "sp.providers.acpDesc": "支持主流官方 CLI 与 ACP 生态代理，接入后可在「对话与执行」与「Loomi」中分别选用。",
   "sp.providers.acpEmpty":
     "本机暂未检测到已安装的 CLI Agent。点击右上角「添加 CLI」即可从官方与 ACP 生态目录一键安装并完成浏览器登录授权，或切换到「直连 API」接入云端大模型。",
   "sp.providers.stateMissingAdapter": "缺少适配器",

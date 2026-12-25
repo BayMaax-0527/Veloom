@@ -107,45 +107,114 @@ export function patchPersistedWorkspace(patch: {
   writeJson(WORKSPACE_KEY, next);
 }
 
+export const SESSION_DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const MAX_SESSION_DRAFTS = 40;
+
+type StoredSessionDraftMap = Record<string, { text: string; updatedAt: number; projectId?: string | null }>;
+
+function pruneSessionDraftMap(
+  raw: StoredSessionDraftMap | null,
+  now = Date.now()
+): { map: StoredSessionDraftMap; changed: boolean } {
+  if (!raw || typeof raw !== "object") return { map: {}, changed: false };
+  const next: StoredSessionDraftMap = {};
+  let changed = false;
+  for (const [k, entry] of Object.entries(raw)) {
+    if (
+      !entry ||
+      typeof entry.text !== "string" ||
+      !entry.text ||
+      typeof entry.updatedAt !== "number" ||
+      !Number.isFinite(entry.updatedAt) ||
+      now - entry.updatedAt > SESSION_DRAFT_TTL_MS
+    ) {
+      changed = true;
+      continue;
+    }
+    next[k] = entry;
+  }
+  const keys = Object.keys(next);
+  if (keys.length > MAX_SESSION_DRAFTS) {
+    changed = true;
+    for (const k of keys
+      .sort((a, b) => (next[a]?.updatedAt ?? 0) - (next[b]?.updatedAt ?? 0))
+      .slice(0, keys.length - MAX_SESSION_DRAFTS)) {
+      delete next[k];
+    }
+  }
+  return { map: next, changed };
+}
+
 export function makeSessionDraftKey(projectId: string | null, sessionId: string | null): string {
   if (sessionId) return `s:${sessionId}`;
   return `p:${projectId ?? "none"}`;
 }
 
 export function loadSessionDraft(projectId: string | null, sessionId: string | null): string {
-  const map =
-    readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(
-      SESSION_DRAFTS_KEY
-    );
-  if (!map || typeof map !== "object") return "";
+  const raw = readJson<StoredSessionDraftMap>(SESSION_DRAFTS_KEY);
+  const { map, changed } = pruneSessionDraftMap(raw);
+  if (changed) writeJson(SESSION_DRAFTS_KEY, map);
   const entry = map[makeSessionDraftKey(projectId, sessionId)];
   if (entry?.projectId !== undefined && entry.projectId !== projectId) return "";
   return typeof entry?.text === "string" ? entry.text : "";
 }
 
 export function saveSessionDraft(projectId: string | null, sessionId: string | null, text: string): void {
-  const map =
-    readJson<Record<string, { text: string; updatedAt: number; projectId?: string | null }>>(
-      SESSION_DRAFTS_KEY
-    ) ?? {};
+  const now = Date.now();
+  const raw = readJson<StoredSessionDraftMap>(SESSION_DRAFTS_KEY);
+  const { map, changed } = pruneSessionDraftMap(raw, now);
   const key = makeSessionDraftKey(projectId, sessionId);
   if (!text) {
-    if (key in map) {
+    if (key in map || changed) {
       delete map[key];
       writeJson(SESSION_DRAFTS_KEY, map);
     }
     return;
   }
-  map[key] = { text: text.slice(0, 40_000), updatedAt: Date.now(), projectId };
-  // Keep at most 40 most recent drafts
-  const keys = Object.keys(map);
-  if (keys.length > 40) {
-    keys
-      .sort((a, b) => (map[a]?.updatedAt ?? 0) - (map[b]?.updatedAt ?? 0))
-      .slice(0, keys.length - 40)
-      .forEach((k) => delete map[k]);
+  map[key] = { text: text.slice(0, 40_000), updatedAt: now, projectId };
+  const pruned = pruneSessionDraftMap(map, now);
+  writeJson(SESSION_DRAFTS_KEY, pruned.map);
+}
+
+export function clearSessionDraft(projectId: string | null, sessionId: string | null): void {
+  saveSessionDraft(projectId, sessionId, "");
+}
+
+export function clearProjectSessionDrafts(projectId: string | null, sessionIds?: readonly string[]): void {
+  const raw = readJson<StoredSessionDraftMap>(SESSION_DRAFTS_KEY);
+  if (raw && typeof raw === "object") {
+    const next: StoredSessionDraftMap = { ...raw };
+    const draftKey = makeSessionDraftKey(projectId, null);
+    let mutated = false;
+    if (draftKey in next) {
+      delete next[draftKey];
+      mutated = true;
+    }
+    const sidSet = new Set(sessionIds ?? []);
+    for (const [k, entry] of Object.entries(next)) {
+      if (
+        (projectId !== null && entry?.projectId === projectId) ||
+        (k.startsWith("s:") && sidSet.has(k.slice(2)))
+      ) {
+        delete next[k];
+        mutated = true;
+      }
+    }
+    if (mutated) writeJson(SESSION_DRAFTS_KEY, next);
   }
-  writeJson(SESSION_DRAFTS_KEY, map);
+  if (projectId) {
+    const cur = loadPersistedWorkspace();
+    if (cur.lastSessionByProject && projectId in cur.lastSessionByProject) {
+      patchPersistedWorkspace({ projectSession: { projectId, sessionId: null } });
+    }
+    const recent = readJson<RecentPaletteRecord[]>(RECENT_ITEMS_KEY);
+    if (Array.isArray(recent)) {
+      const filtered = recent.filter((item) => item?.projectId !== projectId);
+      if (filtered.length !== recent.length) {
+        writeJson(RECENT_ITEMS_KEY, filtered);
+      }
+    }
+  }
 }
 
 // A palette visit is a navigation hint. Labels from Loom must follow the live authorization.

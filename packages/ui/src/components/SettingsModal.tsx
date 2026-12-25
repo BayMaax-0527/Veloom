@@ -30,6 +30,7 @@ import {
   type ThemePreference,
 } from "../../../shared/src/Types.js";
 import { formatLocaleNumber, type I18nKey } from "@veloom/shared/I18n.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import {
   getSettingsSearchIndex,
@@ -40,6 +41,18 @@ import {
 import { SettingsView, type ProvidersSubTab, type SettingsNavigateOptions } from "./SettingsView.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
 
+const POPOVER_PORTAL_SELECTOR = '.vl-picker-popover, [data-vl-popover-portal="true"]';
+
+function isPopoverPortalEvent(event: Event): boolean {
+  const candidates: EventTarget[] = [];
+  if (event.target) candidates.push(event.target);
+  const original = (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent;
+  if (original?.target) candidates.push(original.target);
+  return candidates.some(
+    (target) => target instanceof Element && Boolean(target.closest(POPOVER_PORTAL_SELECTOR))
+  );
+}
+
 interface SettingsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -47,6 +60,7 @@ interface SettingsModalProps {
   onChangeSection: (section: SettingsSection) => void;
   providersTab?: ProvidersSubTab;
   repairProfileId?: string;
+  /** @deprecated Legacy no-op prop retained only until external host callers drop it. */
   dataTab?: SettingsDataTab;
   navSeq?: number;
   loomRequestedDate?: string;
@@ -128,7 +142,6 @@ export function SettingsModal({
   onChangeSection,
   providersTab,
   repairProfileId,
-  dataTab,
   navSeq,
   loomRequestedDate,
   loomState,
@@ -156,7 +169,7 @@ export function SettingsModal({
 
   useLayoutEffect(() => {
     optionsRef.current?.scrollTo({ top: 0 });
-  }, [section, loomRequestedDate, providersTab, dataTab, navSeq]);
+  }, [section, loomRequestedDate, providersTab, navSeq]);
 
   useLayoutEffect(() => {
     if (!open) setSearchQuery("");
@@ -196,7 +209,6 @@ export function SettingsModal({
     handleNavigate(entry.section, {
       providersTab:
         entry.modelsTab === "usage" ? "usage" : entry.modelsTab === "channels" ? "acp" : undefined,
-      dataTab: entry.dataTab,
     });
   };
 
@@ -210,7 +222,11 @@ export function SettingsModal({
           className="vl-settings-panel"
           aria-describedby={undefined}
           onEscapeKeyDown={(e) => {
-            if (e.isComposing || e.keyCode === 229) {
+            if (isImeComposing(e)) {
+              e.preventDefault();
+              return;
+            }
+            if (document.querySelector(POPOVER_PORTAL_SELECTOR)) {
               e.preventDefault();
               return;
             }
@@ -232,16 +248,12 @@ export function SettingsModal({
             }
           }}
           onPointerDownOutside={(e) => {
-            if (
-              (e.target as HTMLElement | null)?.closest('.vl-picker-popover, [data-vl-popover-portal="true"]')
-            ) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}
           onInteractOutside={(e) => {
-            if (
-              (e.target as HTMLElement | null)?.closest('.vl-picker-popover, [data-vl-popover-portal="true"]')
-            ) {
+            if (isPopoverPortalEvent(e)) {
               e.preventDefault();
             }
           }}
@@ -388,7 +400,6 @@ export function SettingsModal({
                 providersTab={providersTab}
                 repairProfileId={repairProfileId}
                 onCredentialsSaved={repairProfileId ? () => onOpenChange(false) : undefined}
-                dataTab={dataTab}
                 navSeq={navSeq}
                 loomRequestedDate={loomRequestedDate}
                 loomState={loomState}

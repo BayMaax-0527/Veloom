@@ -9,6 +9,13 @@ import type { SurfaceBridge } from "./SurfaceSession.js";
 import { fingerprint } from "./SurfaceDigest.js";
 import styles from "./AppBlock.module.css";
 
+const SANDBOX_BIDI_CTRL_RE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+function sanitizeSandboxIntentText(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n").replace(SANDBOX_BIDI_CTRL_RE, "");
+}
+
 const intentSchema = z.strictObject({ type: z.enum(["ask", "copy", "expand"]), text: z.string().max(1500) });
 const frameMessage = z.union([
   intentSchema,
@@ -193,7 +200,8 @@ export default function AppBlock({
         return;
       }
       setStatus("");
-      setIntent((previous) => previous ?? data);
+      const sanitizedText = sanitizeSandboxIntentText(data.text);
+      setIntent((previous) => previous ?? { ...data, text: sanitizedText });
     };
     const observer = !rawMode
       ? new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null))
@@ -212,6 +220,8 @@ export default function AppBlock({
 
   const start = async () => {
     const current = ++version.current;
+    acceptingRef.current = false;
+    setAccepting(false);
     lastRequest.current = 0;
     setBusy(true);
     setIntent(undefined);
@@ -441,8 +451,11 @@ export default function AppBlock({
           </div>
         )}
         {intent && (
-          <div className={styles.request}>
-            <span className={styles.requestTitle}>{t("ms.app.requestTitle")}</span>
+          <div className={styles.request} data-sandbox-origin="veloom-app">
+            <div className={styles.metaRow}>
+              <span className={styles.requestTitle}>{t("ms.app.requestTitle")}</span>
+              <span className={`${styles.tag} ${styles.tagTeal}`}>{t("ms.app.cspSandbox")}</span>
+            </div>
             <div className={styles.requestBody}>{intent.text}</div>
             <div className={styles.requestActions}>
               <button

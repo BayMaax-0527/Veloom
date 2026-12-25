@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import {
   Activity,
@@ -42,6 +43,24 @@ export type ProvidersSubTab = "acp" | "api" | "usage";
 
 const QUICK_START_VENDOR_IDS = ["deepseek", "qwen", "zhipu", "openai", "gemini", "openrouter", "ollama"];
 
+function mutateIdSet(prev: Set<string>, id: string, add: boolean): Set<string> {
+  const next = new Set(prev);
+  if (add) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
+function ProviderTestBox({ ok, text }: { ok: boolean; text: string }) {
+  return (
+    <div className={`mcp-test-box ${ok ? "ok" : "fail"}`}>
+      <div className="mcp-test-head">
+        {ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
+        <span>{text}</span>
+      </div>
+    </div>
+  );
+}
+
 interface SettingsProvidersSectionProps {
   initialTab?: ProvidersSubTab;
   navSeq?: number;
@@ -79,6 +98,13 @@ export function SettingsProvidersSection({
     await loomi?.refresh?.();
     return result;
   };
+  const runSafe = async (fn: () => Promise<void>, fallback?: string) => {
+    try {
+      await fn();
+    } catch (err) {
+      if (mountedRef.current) onNotice(formatIpcError(err, fallback ?? t("error.actionFailed")));
+    }
+  };
   const [subTab, setSubTab] = useState<ProvidersSubTab>(initialTab);
   const [refreshingEngines, setRefreshingEngines] = useState(false);
 
@@ -100,7 +126,7 @@ export function SettingsProvidersSection({
   const [activeAuthCliId, setActiveAuthCliId] = useState<string | null>(null);
   const [installingAdapterId, setInstallingAdapterId] = useState<string | null>(null);
   const [cliPathDrafts, setCliPathDrafts] = useState<Record<string, string>>({});
-  const [testingAcpCliId, setTestingAcpCliId] = useState<string | null>(null);
+  const [testingAcpCliIds, setTestingAcpCliIds] = useState<Set<string>>(() => new Set());
   const [acpCliTestResults, setAcpCliTestResults] = useState<Record<string, CliTestResult>>({});
 
   // Direct API state (inline view — zero nested modal)
@@ -109,10 +135,18 @@ export function SettingsProvidersSection({
   const [editingProfile, setEditingProfile] = useState<ApiProviderProfile | null>(null);
   const [selectedQuickPreset, setSelectedQuickPreset] = useState<ApiVendorPreset | null>(null);
   const [formSessionKey, setFormSessionKey] = useState(0);
-  const [testingApiId, setTestingApiId] = useState<string | null>(null);
+  const [testingApiIds, setTestingApiIds] = useState<Set<string>>(() => new Set());
   const [apiTestResults, setApiTestResults] = useState<Record<string, ApiTestResult>>({});
   const [expandedApiIds, setExpandedApiIds] = useState<Record<string, boolean>>({});
   const [keychainEncrypted, setKeychainEncrypted] = useState<boolean>(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const startEditApiProfile = useCallback((p: ApiProviderProfile) => {
     setEditingProfile(p);
@@ -155,40 +189,61 @@ export function SettingsProvidersSection({
 
   async function handleRefreshAll() {
     setRefreshingEngines(true);
-    try {
+    await runSafe(async () => {
       await onRefreshProviders();
-      setApiProfiles(await window.veloom.providers.listApiProfiles());
-    } finally {
-      setRefreshingEngines(false);
-    }
+      const next = await window.veloom.providers.listApiProfiles();
+      if (mountedRef.current) setApiProfiles(next);
+    });
+    if (mountedRef.current) setRefreshingEngines(false);
   }
 
   async function handleTestSavedApi(profile: ApiProviderProfile) {
-    setTestingApiId(profile.id);
+    setTestingApiIds((prev) => mutateIdSet(prev, profile.id, true));
     setExpandedApiIds((prev) => ({ ...prev, [profile.id]: true }));
     try {
       const res = await window.veloom.providers.testApiProfile(profile);
-      setApiTestResults((prev) => ({ ...prev, [profile.id]: res }));
+      if (mountedRef.current) setApiTestResults((prev) => ({ ...prev, [profile.id]: res }));
+    } catch (err) {
+      if (mountedRef.current) {
+        const error = formatIpcError(err, t("error.networkOrKey"));
+        setApiTestResults((prev) => ({ ...prev, [profile.id]: { ok: false, latencyMs: 0, error } }));
+        onNotice(error);
+      }
     } finally {
-      setTestingApiId(null);
+      if (mountedRef.current) setTestingApiIds((prev) => mutateIdSet(prev, profile.id, false));
     }
   }
 
   async function handleTestAcpCli(providerId: AcpProviderId, overridePath?: string) {
-    setTestingAcpCliId(providerId);
+    setTestingAcpCliIds((prev) => mutateIdSet(prev, providerId, true));
     try {
       const pathArg =
         overridePath !== undefined
           ? overridePath.trim() || null
           : (preferences.cliOverrides[providerId]?.cliPath ?? null);
       const res = await window.veloom.providers.testCli(providerId, pathArg);
-      setAcpCliTestResults((prev) => ({ ...prev, [providerId]: res }));
+      if (mountedRef.current) setAcpCliTestResults((prev) => ({ ...prev, [providerId]: res }));
+    } catch (err) {
+      if (mountedRef.current) {
+        const error = formatIpcError(err, t("error.actionFailed"));
+        const failed: CliTestResult = {
+          ok: false,
+          providerId,
+          cliPath: null,
+          launchCommand: null,
+          version: null,
+          latencyMs: 0,
+          error,
+        };
+        setAcpCliTestResults((prev) => ({ ...prev, [providerId]: failed }));
+        onNotice(error);
+      }
     } finally {
-      setTestingAcpCliId(null);
+      if (mountedRef.current) setTestingAcpCliIds((prev) => mutateIdSet(prev, providerId, false));
     }
   }
 
-  async function handleSaveCliPathOverride(providerId: AcpProviderId, rawPath: string | null) {
+  function handleSaveCliPathOverride(providerId: AcpProviderId, rawPath: string | null) {
     const trimmed = rawPath?.trim() || "";
     const existing = preferences.cliOverrides[providerId];
     const nextEntry = trimmed
@@ -196,40 +251,71 @@ export function SettingsProvidersSection({
       : existing
         ? { ...existing, cliPath: "" }
         : null;
-    await onUpdatePreferences({
-      cliOverrides: {
-        [providerId]: nextEntry,
-      },
-    });
-    await onRefreshProviders();
-    setCliPathDrafts((prev) => ({ ...prev, [providerId]: trimmed }));
-    onNotice(
-      trimmed
-        ? t("sp.providers.cliPathUpdated", { id: providerId })
-        : t("sp.providers.cliPathReset", { id: providerId })
-    );
+    return runSafe(async () => {
+      await onUpdatePreferences({ cliOverrides: { [providerId]: nextEntry } });
+      await onRefreshProviders();
+      if (!mountedRef.current) return;
+      setCliPathDrafts((prev) => ({ ...prev, [providerId]: trimmed }));
+      onNotice(t(trimmed ? "sp.providers.cliPathUpdated" : "sp.providers.cliPathReset", { id: providerId }));
+    }, t("error.saveFailed"));
   }
 
-  async function handleHideCliProvider(p: ProviderInfo) {
-    await window.veloom.providers.setCliHidden(p.id, true);
-    if (activeAuthCliId === p.id) setActiveAuthCliId(null);
-    await onRefreshProviders();
-    onNotice(t("sp.providers.cliHiddenNotice", { label: p.label }));
+  function handleHideCliProvider(p: ProviderInfo) {
+    return runSafe(async () => {
+      await window.veloom.providers.setCliHidden(p.id, true);
+      if (mountedRef.current && activeAuthCliId === p.id) setActiveAuthCliId(null);
+      await onRefreshProviders();
+      if (mountedRef.current) onNotice(t("sp.providers.cliHiddenNotice", { label: p.label }));
+    });
   }
 
   async function handleInstallCliAdapter(p: ProviderInfo) {
     setInstallingAdapterId(p.id);
-    try {
-      const res = await window.veloom.providers.installCliAdapter(p.id);
-      if (!res.ok) {
-        onNotice(res.error || t("sp.providers.adapterInstallFailed", { label: p.label }));
-        return;
-      }
+    await runSafe(
+      async () => {
+        const res = await window.veloom.providers.installCliAdapter(p.id);
+        if (!mountedRef.current) return;
+        if (!res.ok) return onNotice(res.error || t("sp.providers.adapterInstallFailed", { label: p.label }));
+        await onRefreshProviders();
+        if (mountedRef.current) onNotice(t("sp.providers.adapterInstallDone", { label: p.label }));
+      },
+      t("sp.providers.adapterInstallFailed", { label: p.label })
+    );
+    if (mountedRef.current) setInstallingAdapterId(null);
+  }
+
+  function handleSetDefaultProvider(providerId: ProviderInfo["id"], modelId: string | null, label: string) {
+    return runSafe(async () => {
+      await onUpdatePreferences({
+        defaultProviderId: providerId,
+        defaultModelId: modelId,
+        defaultThoughtLevel: null,
+      });
+      if (mountedRef.current) onNotice(t("sp.providers.setDefaultNotice", { label }));
+    }, t("error.saveFailed"));
+  }
+
+  function handleToggleApiProfile(prof: ApiProviderProfile, checked: boolean) {
+    return runSafe(async () => {
+      const updated = await window.veloom.providers.toggleApiProfile(prof.id, checked);
+      if (mountedRef.current) setApiProfiles(updated);
       await onRefreshProviders();
-      onNotice(t("sp.providers.adapterInstallDone", { label: p.label }));
-    } finally {
-      setInstallingAdapterId(null);
-    }
+    }, t("error.saveFailed"));
+  }
+
+  async function handleDeleteApiProfile(prof: ApiProviderProfile) {
+    const confirmed = await confirmAction({
+      title: t("sp.providers.deleteConfirmTitle", { name: prof.name }),
+      description: t("sp.providers.deleteConfirmDesc"),
+      confirmLabel: t("sp.common.delete"),
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    await runSafe(async () => {
+      const updated = await window.veloom.providers.deleteApiProfile(prof.id);
+      if (mountedRef.current) setApiProfiles(updated);
+      await onRefreshProviders();
+    }, t("sp.providers.deleteProfileFailed"));
   }
 
   const quickStartVendors = QUICK_START_VENDOR_IDS.map((id) =>
@@ -244,43 +330,28 @@ export function SettingsProvidersSection({
 
       <div className="vl-settings-subtab-bar">
         <div className="vl-loom-cfg-tabs" role="tablist" aria-label={t("sp.providers.subTabsAria")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "acp"}
-            className={`vl-loom-cfg-tab${subTab === "acp" ? " active" : ""}`}
-            onClick={() => {
-              setSubTab("acp");
-              closeApiForm();
-            }}
-          >
-            {t("settings.providers.tabAcp")}
-            {visibleAcpProviders.length > 0 && (
-              <span className="vl-subtab-count">{visibleAcpProviders.length}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "api"}
-            className={`vl-loom-cfg-tab${subTab === "api" ? " active" : ""}`}
-            onClick={() => setSubTab("api")}
-          >
-            {t("settings.providers.tabApi")}
-            {apiProfiles.length > 0 && <span className="vl-subtab-count">{apiProfiles.length}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === "usage"}
-            className={`vl-loom-cfg-tab${subTab === "usage" ? " active" : ""}`}
-            onClick={() => {
-              setSubTab("usage");
-              closeApiForm();
-            }}
-          >
-            {t("settings.providers.tabUsage")}
-          </button>
+          {(
+            [
+              { id: "acp", label: t("settings.providers.tabAcp"), count: visibleAcpProviders.length },
+              { id: "api", label: t("settings.providers.tabApi"), count: apiProfiles.length },
+              { id: "usage", label: t("settings.providers.tabUsage"), count: 0 },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={subTab === item.id}
+              className={`vl-loom-cfg-tab${subTab === item.id ? " active" : ""}`}
+              onClick={() => {
+                setSubTab(item.id);
+                if (item.id !== "api") closeApiForm();
+              }}
+            >
+              {item.label}
+              {item.count > 0 && <span className="vl-subtab-count">{item.count}</span>}
+            </button>
+          ))}
         </div>
 
         <div className="vl-settings-section-actions">
@@ -348,7 +419,7 @@ export function SettingsProvidersSection({
               const savedOverride = preferences.cliOverrides[acpId]?.cliPath ?? "";
               const draftPath = cliPathDrafts[p.id] ?? savedOverride;
               const cliTest = acpCliTestResults[p.id];
-              const isTestingCli = testingAcpCliId === p.id;
+              const isTestingCli = testingAcpCliIds.has(p.id);
               const isExpanded = Boolean(expandedCliIds[p.id]);
               const isAuthOpen = activeAuthCliId === p.id;
               const isInstallingAdapter = installingAdapterId === p.id;
@@ -418,14 +489,7 @@ export function SettingsProvidersSection({
                         <button
                           type="button"
                           className="vl-modal-text-btn"
-                          onClick={async () => {
-                            await onUpdatePreferences({
-                              defaultProviderId: p.id,
-                              defaultModelId: null,
-                              defaultThoughtLevel: null,
-                            });
-                            onNotice(t("sp.providers.setDefaultNotice", { label: p.label }));
-                          }}
+                          onClick={() => void handleSetDefaultProvider(p.id, null, p.label)}
                         >
                           <span>{t("sp.common.setDefault")}</span>
                         </button>
@@ -466,22 +530,24 @@ export function SettingsProvidersSection({
                       authStatus={p.authStatus}
                       authDetail={p.authDetail}
                       interactiveLogin={p.interactiveLogin}
-                      onAuthCompleted={async (authenticated) => {
-                        await onRefreshProviders();
-                        if (!authenticated) return;
-                        const freshList = await window.veloom.providers.list().catch(() => null);
-                        const verified = freshList?.find((item) => item.id === p.id);
-                        const isReadyNow = verified
-                          ? verified.ready && verified.authStatus !== "needs_login"
-                          : authenticated;
-                        if (isReadyNow && !preferencesRef.current.defaultProviderId) {
-                          await onUpdatePreferences({
-                            defaultProviderId: p.id,
-                            defaultModelId: null,
-                            defaultThoughtLevel: null,
-                          });
-                        }
-                      }}
+                      onAuthCompleted={(authenticated) =>
+                        runSafe(async () => {
+                          await onRefreshProviders();
+                          if (!authenticated) return;
+                          const freshList = await window.veloom.providers.list().catch(() => null);
+                          const verified = freshList?.find((item) => item.id === p.id);
+                          const isReadyNow = verified
+                            ? verified.ready && verified.authStatus !== "needs_login"
+                            : authenticated;
+                          if (isReadyNow && !preferencesRef.current.defaultProviderId) {
+                            await onUpdatePreferences({
+                              defaultProviderId: p.id,
+                              defaultModelId: null,
+                              defaultThoughtLevel: null,
+                            });
+                          }
+                        })
+                      }
                       onClose={() => setActiveAuthCliId(null)}
                     />
                   )}
@@ -523,6 +589,7 @@ export function SettingsProvidersSection({
                             }
                           }}
                           onKeyDown={(e) => {
+                            if (isImeComposing(e)) return;
                             if (e.key === "Enter" && draftPath.trim() !== savedOverride.trim()) {
                               e.preventDefault();
                               void handleSaveCliPathOverride(acpId, draftPath);
@@ -532,13 +599,15 @@ export function SettingsProvidersSection({
                         <button
                           type="button"
                           className="vl-modal-pill-btn"
-                          onClick={async () => {
-                            const picked = await window.veloom.settings.pickCliExecutable();
-                            if (picked) {
-                              setCliPathDrafts((prev) => ({ ...prev, [p.id]: picked }));
-                              void handleSaveCliPathOverride(acpId, picked);
-                            }
-                          }}
+                          onClick={() =>
+                            void runSafe(async () => {
+                              const picked = await window.veloom.settings.pickCliExecutable();
+                              if (picked) {
+                                setCliPathDrafts((prev) => ({ ...prev, [p.id]: picked }));
+                                void handleSaveCliPathOverride(acpId, picked);
+                              }
+                            })
+                          }
                         >
                           <FolderOpen size={13} />
                           <span>{t("sp.common.browse")}</span>
@@ -568,22 +637,20 @@ export function SettingsProvidersSection({
                         </button>
                       </div>
                       {cliTest && (
-                        <div className={`mcp-test-box ${cliTest.ok ? "ok" : "fail"}`}>
-                          <div className="mcp-test-head">
-                            {cliTest.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                            <span>
-                              {cliTest.ok
-                                ? t("sp.providers.cliLaunchOk", {
-                                    ms: cliTest.latencyMs,
-                                    target: cliTest.version || cliTest.cliPath || "",
-                                  })
-                                : t("sp.providers.cliCheckFailed", {
-                                    ms: cliTest.latencyMs,
-                                    error: cliTest.error ?? "",
-                                  })}
-                            </span>
-                          </div>
-                        </div>
+                        <ProviderTestBox
+                          ok={cliTest.ok}
+                          text={
+                            cliTest.ok
+                              ? t("sp.providers.cliLaunchOk", {
+                                  ms: cliTest.latencyMs,
+                                  target: cliTest.version || cliTest.cliPath || "",
+                                })
+                              : t("sp.providers.cliCheckFailed", {
+                                  ms: cliTest.latencyMs,
+                                  error: cliTest.error ?? "",
+                                })
+                          }
+                        />
                       )}
                     </div>
                   )}
@@ -694,7 +761,7 @@ export function SettingsProvidersSection({
               <div className="vl-provider-cards">
                 {apiProfiles.map((prof) => {
                   const testRes = apiTestResults[prof.id];
-                  const isTesting = testingApiId === prof.id;
+                  const isTesting = testingApiIds.has(prof.id);
                   const isExpanded = Boolean(expandedApiIds[prof.id]);
                   const provider = providers.find((item) => item.apiProfileId === prof.id);
                   const dotClass = !prof.enabled
@@ -751,14 +818,13 @@ export function SettingsProvidersSection({
                               <button
                                 type="button"
                                 className="vl-modal-text-btn"
-                                onClick={async () => {
-                                  await onUpdatePreferences({
-                                    defaultProviderId: `api:${prof.id}`,
-                                    defaultModelId: primaryModel || null,
-                                    defaultThoughtLevel: null,
-                                  });
-                                  onNotice(t("sp.providers.setDefaultNotice", { label: prof.name }));
-                                }}
+                                onClick={() =>
+                                  void handleSetDefaultProvider(
+                                    `api:${prof.id}`,
+                                    primaryModel || null,
+                                    prof.name
+                                  )
+                                }
                               >
                                 <span>{t("sp.common.setDefault")}</span>
                               </button>
@@ -791,12 +857,7 @@ export function SettingsProvidersSection({
                             }
                             aria-label={t("sp.providers.enableProfile", { name: prof.name })}
                             checked={prof.enabled}
-                            onCheckedChange={async (checked) => {
-                              setApiProfiles(
-                                await window.veloom.providers.toggleApiProfile(prof.id, checked)
-                              );
-                              await onRefreshProviders();
-                            }}
+                            onCheckedChange={(checked) => void handleToggleApiProfile(prof, checked)}
                           >
                             <Switch.Thumb className="switch-thumb" />
                           </Switch.Root>
@@ -831,22 +892,20 @@ export function SettingsProvidersSection({
                             )}
                           </div>
                           {testRes && (
-                            <div className={`mcp-test-box ${testRes.ok ? "ok" : "fail"}`}>
-                              <div className="mcp-test-head">
-                                {testRes.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                                <span>
-                                  {testRes.ok
-                                    ? t("sp.providers.apiConnected", {
-                                        ms: testRes.latencyMs,
-                                        preview: testRes.replyPreview ?? "",
-                                      })
-                                    : t("sp.common.connFailed", {
-                                        ms: testRes.latencyMs,
-                                        error: testRes.error ?? "",
-                                      })}
-                                </span>
-                              </div>
-                            </div>
+                            <ProviderTestBox
+                              ok={testRes.ok}
+                              text={
+                                testRes.ok
+                                  ? t("sp.providers.apiConnected", {
+                                      ms: testRes.latencyMs,
+                                      preview: testRes.replyPreview ?? "",
+                                    })
+                                  : t("sp.common.connFailed", {
+                                      ms: testRes.latencyMs,
+                                      error: testRes.error ?? "",
+                                    })
+                              }
+                            />
                           )}
                           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
                             <button
@@ -860,21 +919,7 @@ export function SettingsProvidersSection({
                               type="button"
                               className="vl-modal-text-btn is-danger"
                               aria-label={t("sp.providers.deleteProfileAria", { name: prof.name })}
-                              onClick={async () => {
-                                const confirmed = await confirmAction({
-                                  title: t("sp.providers.deleteConfirmTitle", { name: prof.name }),
-                                  description: t("sp.providers.deleteConfirmDesc"),
-                                  confirmLabel: t("sp.common.delete"),
-                                  tone: "danger",
-                                });
-                                if (!confirmed) return;
-                                try {
-                                  setApiProfiles(await window.veloom.providers.deleteApiProfile(prof.id));
-                                  await onRefreshProviders();
-                                } catch (err) {
-                                  onNotice(formatIpcError(err, t("sp.providers.deleteProfileFailed")));
-                                }
-                              }}
+                              onClick={() => void handleDeleteApiProfile(prof)}
                             >
                               <Trash2 size={13} />
                               <span>{t("sp.common.delete")}</span>
@@ -894,9 +939,7 @@ export function SettingsProvidersSection({
         open={cliAddOpen}
         initialTab={cliAddInitialTab}
         onOpenChange={setCliAddOpen}
-        onProvidersChanged={async () => {
-          await onRefreshProviders();
-        }}
+        onProvidersChanged={onRefreshProviders}
         onNotice={onNotice}
       />
     </div>

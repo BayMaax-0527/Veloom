@@ -93,6 +93,14 @@ export function OnboardingWizard({
   const generation = useRef(0);
   const wasOpenRef = useRef(false);
   const workspaceTouchedForProjectRef = useRef<string | null>(null);
+  const firstEnablePendingRef = useRef(false);
+  const touchedFieldsRef = useRef({
+    ownerName: false,
+    enableLoom: false,
+    reminderMode: false,
+    digestTime: false,
+  });
+  const stepTabRefs = useRef<Partial<Record<1 | 2 | 3, HTMLButtonElement | null>>>({});
   const activeProjectId = activeProject?.id ?? null;
   const activeProjectIdRef = useRef<string | null>(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
@@ -134,6 +142,13 @@ export function OnboardingWizard({
     wasOpenRef.current = true;
     const current = ++generation.current;
     workspaceTouchedForProjectRef.current = null;
+    firstEnablePendingRef.current = false;
+    touchedFieldsRef.current = {
+      ownerName: false,
+      enableLoom: false,
+      reminderMode: false,
+      digestTime: false,
+    };
     setStep(initialStep);
     setLoaded(null);
     setOwnerName("");
@@ -149,14 +164,17 @@ export function OnboardingWizard({
         if (current !== generation.current) return;
         const s = options.selection;
         const pid = activeProjectIdRef.current;
-        setOwnerName(s.name ?? "");
+        const touched = touchedFieldsRef.current;
         setLoaded(options);
-        setEnableLoom(Boolean(options.enabled));
-        if (s.automation?.digestTime) {
-          setReminderMode("digest");
-          setDigestTime(s.automation.digestTime);
-        } else if (options.enabled) {
-          setReminderMode("instant");
+        if (!touched.ownerName) setOwnerName(s.name ?? "");
+        if (!touched.enableLoom) setEnableLoom(Boolean(options.enabled));
+        if (!touched.reminderMode && !touched.digestTime) {
+          if (s.automation?.digestTime) {
+            setReminderMode("digest");
+            setDigestTime(s.automation.digestTime);
+          } else if (options.enabled) {
+            setReminderMode("instant");
+          }
         }
         if (workspaceTouchedForProjectRef.current !== pid) {
           setIncludeWorkspaceInLoom(Boolean(options.enabled) && Boolean(pid) && s.projectIds.includes(pid!));
@@ -197,54 +215,73 @@ export function OnboardingWizard({
         const wantsLoom = enableLoom || (Boolean(activeProject) && includeWorkspaceInLoom);
         if (wantsLoom) {
           if (!loaded) throw new Error(t("onboarding.loadChoiceErr"));
-          const firstEnable = !loaded.enabled;
+          const firstEnable = !loaded.enabled || firstEnablePendingRef.current;
+          let enabledDuringAttempt = false;
           if (!loaded.enabled) {
+            firstEnablePendingRef.current = true;
             await veloom.loom2.core.setEnabled(true);
+            enabledDuringAttempt = true;
           }
-          const refreshed = await veloom.loom2.core.overview();
-          const targetOptions = refreshed.options;
-          if (current === generation.current) setLoaded(targetOptions);
-          if (targetOptions.scopeIssue) throw new Error(t("onboarding.scopeChangedErr"));
-          const { selection } = targetOptions;
-          const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;
-          const ids = (previous: string[], include: boolean) =>
-            !activeProject
-              ? previous
-              : [...previous.filter((id) => id !== activeProject.id), ...(include ? [activeProject.id] : [])];
-          const { digestTime: _prevDigest, ...baseAutomation } = selection.automation ?? {
-            cadence: "manual" as const,
-            events: false,
-            notifications: false,
-            independent: false,
-          };
-          const nextAutomation =
-            reminderMode === "digest" ? { ...baseAutomation, digestTime } : baseAutomation;
-          await veloom.loom2.core.configure(
-            {
-              ...selection,
-              name: ownerName.trim(),
-              automation: nextAutomation,
-              captures: firstEnable ? true : selection.captures,
-              autoProjectChats: firstEnable
-                ? (selection.autoProjectChats ?? true)
-                : selection.autoProjectChats,
-              projectIds: ids(selection.projectIds, includeWorkspace),
-              officeProjectIds: selection.officeProjectIds?.filter(
-                (id) => id !== activeProject?.id || includeWorkspaceInLoom
-              ),
-              personalProjectIds: ids(
-                selection.personalProjectIds ?? [],
-                includeWorkspace && workspaceDomain === "personal"
-              ),
-            },
-            targetOptions.revision
-          );
-          triggerFirstRun =
-            firstEnable &&
-            !targetOptions.unavailable &&
-            !preferences?.loomBackgroundDeferred &&
-            readyProviders.length > 0 &&
-            (includeWorkspace || selection.projectIds.length > 0);
+          try {
+            const refreshed = await veloom.loom2.core.overview();
+            const targetOptions = refreshed.options;
+            if (current === generation.current) setLoaded(targetOptions);
+            if (targetOptions.scopeIssue) throw new Error(t("onboarding.scopeChangedErr"));
+            const { selection } = targetOptions;
+            const includeWorkspace = Boolean(activeProject) && includeWorkspaceInLoom;
+            const ids = (previous: string[], include: boolean) =>
+              !activeProject
+                ? previous
+                : [
+                    ...previous.filter((id) => id !== activeProject.id),
+                    ...(include ? [activeProject.id] : []),
+                  ];
+            const { digestTime: _prevDigest, ...baseAutomation } = selection.automation ?? {
+              cadence: "manual" as const,
+              events: false,
+              notifications: false,
+              independent: false,
+            };
+            const nextAutomation =
+              reminderMode === "digest" ? { ...baseAutomation, digestTime } : baseAutomation;
+            await veloom.loom2.core.configure(
+              {
+                ...selection,
+                name: ownerName.trim(),
+                automation: nextAutomation,
+                captures: firstEnable ? true : selection.captures,
+                autoProjectChats: firstEnable
+                  ? (selection.autoProjectChats ?? true)
+                  : selection.autoProjectChats,
+                projectIds: ids(selection.projectIds, includeWorkspace),
+                officeProjectIds: selection.officeProjectIds?.filter(
+                  (id) => id !== activeProject?.id || includeWorkspaceInLoom
+                ),
+                personalProjectIds: ids(
+                  selection.personalProjectIds ?? [],
+                  includeWorkspace && workspaceDomain === "personal"
+                ),
+              },
+              targetOptions.revision
+            );
+            firstEnablePendingRef.current = false;
+            triggerFirstRun =
+              firstEnable &&
+              !targetOptions.unavailable &&
+              !preferences?.loomBackgroundDeferred &&
+              readyProviders.length > 0 &&
+              (includeWorkspace || selection.projectIds.length > 0);
+          } catch (configErr) {
+            if (enabledDuringAttempt) {
+              firstEnablePendingRef.current = true;
+              await veloom.loom2.core.setEnabled(false).catch(() => {});
+              const rolledBack = await veloom.loom2.core.overview().catch(() => null);
+              if (current === generation.current && rolledBack?.options) {
+                setLoaded(rolledBack.options);
+              }
+            }
+            throw configErr;
+          }
         } else {
           const trimmedOwner = ownerName.trim();
           if (loaded && trimmedOwner && trimmedOwner !== (loaded.selection.name ?? "").trim()) {
@@ -276,10 +313,26 @@ export function OnboardingWizard({
   const currentPaletteLabel = getLoomiPaletteLabel(currentPaletteMeta, locale);
 
   const panelProps = (id: 1 | 2 | 3) => ({
+    id: `vl-onboarding-step-panel-${id}`,
+    role: "tabpanel" as const,
+    "aria-labelledby": `vl-onboarding-step-tab-${id}`,
     className: `vl-onboarding-panel${step === id ? " is-active" : ""}`,
     "aria-hidden": step === id ? undefined : true,
     inert: step === id ? undefined : true,
   });
+
+  function handleStepTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, currentId: 1 | 2 | 3) {
+    if (saving) return;
+    let next: 1 | 2 | 3 | null = null;
+    if (event.key === "ArrowRight") next = currentId === 3 ? 1 : ((currentId + 1) as 1 | 2 | 3);
+    else if (event.key === "ArrowLeft") next = currentId === 1 ? 3 : ((currentId - 1) as 1 | 2 | 3);
+    else if (event.key === "Home") next = 1;
+    else if (event.key === "End") next = 3;
+    if (next === null) return;
+    event.preventDefault();
+    setStep(next);
+    stepTabRefs.current[next]?.focus();
+  }
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && !saving && onClose()}>
@@ -311,11 +364,18 @@ export function OnboardingWizard({
                 return (
                   <button
                     key={item.id}
+                    ref={(el) => {
+                      stepTabRefs.current[item.id] = el;
+                    }}
+                    id={`vl-onboarding-step-tab-${item.id}`}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
+                    aria-controls={`vl-onboarding-step-panel-${item.id}`}
+                    tabIndex={isActive ? 0 : -1}
                     className={`vl-onboarding-step-pill${isActive ? " is-active" : ""}${isDone ? " is-done" : ""}`}
                     disabled={saving}
+                    onKeyDown={(event) => handleStepTabKeyDown(event, item.id)}
                     onClick={() => setStep(item.id)}
                   >
                     <span className="vl-onboarding-step-num" aria-hidden="true">
@@ -327,7 +387,7 @@ export function OnboardingWizard({
               })}
             </div>
             <div className="vl-onboarding-inline-controls">
-              <div className="vl-onboarding-segmented" role="tablist" aria-label={t("locale.label")}>
+              <div className="vl-onboarding-segmented" role="group" aria-label={t("locale.label")}>
                 {(
                   [
                     { id: "system", label: t("common.system") },
@@ -338,8 +398,7 @@ export function OnboardingWizard({
                   <button
                     key={opt.id}
                     type="button"
-                    role="tab"
-                    aria-selected={effectiveLocale === opt.id}
+                    aria-pressed={effectiveLocale === opt.id}
                     className="vl-onboarding-seg-tab"
                     disabled={saving}
                     onClick={() => handleChangeLocale(opt.id)}
@@ -428,13 +487,12 @@ export function OnboardingWizard({
                   <div className="vl-onboarding-inline-controls">
                     <div
                       className="vl-onboarding-segmented"
-                      role="tablist"
+                      role="group"
                       aria-label={t("onboarding.workspaceDomainAria")}
                     >
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={workspaceDomain === "work"}
+                        aria-pressed={workspaceDomain === "work"}
                         className="vl-onboarding-seg-tab"
                         disabled={!domainEnabled}
                         onClick={() => setWorkspaceDomain("work")}
@@ -443,8 +501,7 @@ export function OnboardingWizard({
                       </button>
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={workspaceDomain === "personal"}
+                        aria-pressed={workspaceDomain === "personal"}
                         className="vl-onboarding-seg-tab"
                         disabled={!domainEnabled}
                         onClick={() => setWorkspaceDomain("personal")}
@@ -460,7 +517,10 @@ export function OnboardingWizard({
                       onCheckedChange={(checked) => {
                         workspaceTouchedForProjectRef.current = activeProjectId;
                         setIncludeWorkspaceInLoom(checked);
-                        if (checked) setEnableLoom(true);
+                        if (checked) {
+                          touchedFieldsRef.current.enableLoom = true;
+                          setEnableLoom(true);
+                        }
                       }}
                     >
                       <Switch.Thumb className="vl-switch-thumb" />
@@ -474,7 +534,7 @@ export function OnboardingWizard({
                   <div className="vl-onboarding-row-title">{t("settings.general.themeLabel")}</div>
                   <div
                     className="vl-onboarding-segmented"
-                    role="tablist"
+                    role="group"
                     aria-label={t("settings.general.themeLabel")}
                   >
                     {(
@@ -487,8 +547,7 @@ export function OnboardingWizard({
                       <button
                         key={opt.id}
                         type="button"
-                        role="tab"
-                        aria-selected={effectiveTheme === opt.id}
+                        aria-pressed={effectiveTheme === opt.id}
                         className="vl-onboarding-seg-tab"
                         onClick={() => {
                           setLocalTheme(opt.id);
@@ -508,15 +567,14 @@ export function OnboardingWizard({
                   </div>
                   <div
                     className="vl-onboarding-segmented"
-                    role="tablist"
+                    role="group"
                     aria-label={t("settings.general.contentFont")}
                   >
                     {[13, 14, 15, 16].map((sz) => (
                       <button
                         key={sz}
                         type="button"
-                        role="tab"
-                        aria-selected={effectiveFontSize === sz}
+                        aria-pressed={effectiveFontSize === sz}
                         className="vl-onboarding-seg-tab"
                         onClick={() => {
                           setLocalFontSize(sz);
@@ -542,13 +600,12 @@ export function OnboardingWizard({
                   </div>
                   <div
                     className="vl-onboarding-segmented"
-                    role="tablist"
+                    role="group"
                     aria-label={t("settings.general.enterKey")}
                   >
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={effectiveEnterMode === "enter"}
+                      aria-pressed={effectiveEnterMode === "enter"}
                       className="vl-onboarding-seg-tab"
                       onClick={() => {
                         setLocalEnterMode("enter");
@@ -559,8 +616,7 @@ export function OnboardingWizard({
                     </button>
                     <button
                       type="button"
-                      role="tab"
-                      aria-selected={effectiveEnterMode === "cmd_enter"}
+                      aria-pressed={effectiveEnterMode === "cmd_enter"}
                       className="vl-onboarding-seg-tab"
                       onClick={() => {
                         setLocalEnterMode("cmd_enter");
@@ -670,15 +726,14 @@ export function OnboardingWizard({
 
                       <div
                         className="vl-onboarding-segmented"
-                        role="tablist"
+                        role="group"
                         aria-label={t("onboarding.mouthAria")}
                       >
                         {LOOMI_MOUTH_CATALOG.map((m) => (
                           <button
                             key={m.id}
                             type="button"
-                            role="tab"
-                            aria-selected={appearance.mouth === m.id}
+                            aria-pressed={appearance.mouth === m.id}
                             className="vl-onboarding-seg-tab"
                             onClick={() => handlePatchAppearance({ mouth: m.id })}
                           >
@@ -707,6 +762,7 @@ export function OnboardingWizard({
                     checked={enableLoom}
                     disabled={saving || !loaded}
                     onCheckedChange={(checked) => {
+                      touchedFieldsRef.current.enableLoom = true;
                       setEnableLoom(checked);
                       if (!checked) setIncludeWorkspaceInLoom(false);
                     }}
@@ -720,26 +776,30 @@ export function OnboardingWizard({
                   <div className="vl-onboarding-inline-controls">
                     <div
                       className="vl-onboarding-segmented"
-                      role="tablist"
+                      role="group"
                       aria-label={t("onboarding.reminderCadence")}
                     >
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={reminderMode === "instant"}
+                        aria-pressed={reminderMode === "instant"}
                         className="vl-onboarding-seg-tab"
-                        disabled={!enableLoom || saving}
-                        onClick={() => setReminderMode("instant")}
+                        disabled={!enableLoom || saving || !loaded}
+                        onClick={() => {
+                          touchedFieldsRef.current.reminderMode = true;
+                          setReminderMode("instant");
+                        }}
                       >
                         {t("onboarding.reminderInstant")}
                       </button>
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={reminderMode === "digest"}
+                        aria-pressed={reminderMode === "digest"}
                         className="vl-onboarding-seg-tab"
-                        disabled={!enableLoom || saving}
-                        onClick={() => setReminderMode("digest")}
+                        disabled={!enableLoom || saving || !loaded}
+                        onClick={() => {
+                          touchedFieldsRef.current.reminderMode = true;
+                          setReminderMode("digest");
+                        }}
                       >
                         {t("onboarding.reminderDigest")}
                       </button>
@@ -748,8 +808,11 @@ export function OnboardingWizard({
                       <TimePickerPopover
                         ariaLabel={t("onboarding.reminderDigest")}
                         value={digestTime}
-                        disabled={!enableLoom || saving}
-                        onChange={setDigestTime}
+                        disabled={!enableLoom || saving || !loaded}
+                        onChange={(nextTime) => {
+                          touchedFieldsRef.current.digestTime = true;
+                          setDigestTime(nextTime);
+                        }}
                       />
                     )}
                   </div>
@@ -767,7 +830,10 @@ export function OnboardingWizard({
                     placeholder={t("onboarding.ownerNamePlaceholder")}
                     value={ownerName}
                     disabled={saving || !loaded}
-                    onChange={(e) => setOwnerName(e.target.value)}
+                    onChange={(e) => {
+                      touchedFieldsRef.current.ownerName = true;
+                      setOwnerName(e.target.value);
+                    }}
                   />
                 </div>
               </div>

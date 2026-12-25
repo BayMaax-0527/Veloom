@@ -1,13 +1,14 @@
 import { HistoryPreview } from "./components/HistoryPreview.js";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AppChatMainStage, renderAppComposer, renderAppTimeline } from "./app/AppComposerAndChat.js";
 import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
-import { buildProjectReference } from "./app/AppTypes.js";
+import { buildProjectReference, WorkbenchComposerContext } from "./app/AppTypes.js";
 import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
+import { registerEmptySessionRightPaneCleaner } from "./app/UseAppRestoreSync.js";
 import { useAppState } from "./app/UseAppState.js";
 import { useT } from "./app/UseLocale.js";
 import { ComputerUseLiveOverlay } from "./components/ComputerUseLiveOverlay.js";
@@ -156,6 +157,19 @@ export function App() {
   useEffect(() => {
     if (navTab !== "loom" && navTab !== "todo") app.requestScope(0);
   }, [navTab, app.requestScope]);
+
+  useEffect(
+    () => registerEmptySessionRightPaneCleaner(app.clearSessionRightPane),
+    [app.clearSessionRightPane]
+  );
+
+  const workbenchComposerCtx = useMemo(
+    () => ({
+      enterKeyMode: prefs.preferences.enterKeyMode,
+      getProviderLabel: app.getProviderLabel,
+    }),
+    [prefs.preferences.enterKeyMode, app.getProviderLabel]
+  );
 
   return (
     <>
@@ -406,8 +420,7 @@ export function App() {
                 setQuickShowTranscript(true);
               }}
               onCreateNewSession={() => {
-                activeSessionRef.current = null;
-                setActiveSessionId(null);
+                actions.resetDraftSession();
                 setMessages([]);
                 setQuickShowTranscript(false);
               }}
@@ -437,7 +450,9 @@ export function App() {
               resetKey={activeProjectId ?? "right-pane"}
               title={t("ah.err.rightPane")}
             >
-              <AppRightPaneHost app={app} />
+              <WorkbenchComposerContext.Provider value={workbenchComposerCtx}>
+                <AppRightPaneHost app={app} />
+              </WorkbenchComposerContext.Provider>
             </ErrorBoundary>
           )}
         </section>

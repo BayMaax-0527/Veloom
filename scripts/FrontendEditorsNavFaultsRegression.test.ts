@@ -176,7 +176,7 @@ test("AI draft accept-all uses snapshot + ref-backed latest buffer across Revisi
   assert.match(layerSrc, /for\s*\(\s*const d of \[\.\.\.aiDrafts\]\s*\)/);
   assert.match(mdSrc, /currentDraft\.current\s*=\s*nextContent/);
   assert.match(mdSrc, /lineSeq\?:/);
-  assert.match(codeSrc, /useEditorDraft\(filePath,\s*"md",\s*value\)/);
+  assert.match(codeSrc, /useEditorDraft\(isSensitiveDraft \? undefined : filePath,\s*"md",\s*value\)/);
   assert.match(codeSrc, /const latestText\s*=\s*draftRef\.current/);
   assert.match(codeSrc, /onSelectionChangeRef\.current\?\.\(/);
   assert.match(codeSrc, /lineSeq\?:/);

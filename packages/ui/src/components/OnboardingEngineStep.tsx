@@ -10,6 +10,7 @@ import type {
   ProviderInfo,
 } from "@veloom/shared";
 import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { useVeloomClient } from "../services/VeloomClient.js";
 import { API_VENDOR_CATALOG, sanitizeDraftBaseUrl } from "./ApiProviderCatalog.js";
@@ -263,38 +264,49 @@ export function OnboardingEngineStep({
                 </button>
               </div>
             </div>
-            {step1Providers.map((p) => {
-              const isSelected = p.ready && p.id === selectedProviderId;
-              return p.ready ? (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  className={`vl-onboarding-row is-compact is-selectable${isSelected ? " is-selected" : ""}`}
-                  disabled={savingChoice}
-                  onClick={() =>
-                    void choose({
-                      defaultProviderId: p.id,
-                      defaultModelId: isSelected ? preferences?.defaultModelId : null,
-                      defaultThoughtLevel: isSelected ? preferences?.defaultThoughtLevel : null,
-                    })
-                  }
-                >
-                  <div className="vl-onboarding-row-copy">
-                    <div className="vl-onboarding-row-title vl-onboarding-title-inline">
-                      <span>{p.label}</span>
-                      <span className="vl-onboarding-badge-ok">{t("common.ready")}</span>
-                    </div>
-                    <p className="vl-onboarding-row-sub">
-                      {p.kind === "api"
-                        ? t("onboarding.apiStoredInKeychain")
-                        : t("onboarding.cliReady", { vendor: p.vendor })}
-                    </p>
-                  </div>
-                  <span className={`vl-onboarding-radio${isSelected ? " is-checked" : ""}`} />
-                </button>
-              ) : (
+            <div
+              role="radiogroup"
+              aria-label={t("onboarding.readyEnginesCount", { count: readyProviders.length })}
+            >
+              {step1Providers
+                .filter((p) => p.ready)
+                .map((p) => {
+                  const isSelected = p.id === selectedProviderId;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      className={`vl-onboarding-row is-compact is-selectable${isSelected ? " is-selected" : ""}`}
+                      disabled={savingChoice}
+                      onClick={() =>
+                        void choose({
+                          defaultProviderId: p.id,
+                          defaultModelId: isSelected ? preferences?.defaultModelId : null,
+                          defaultThoughtLevel: isSelected ? preferences?.defaultThoughtLevel : null,
+                        })
+                      }
+                    >
+                      <div className="vl-onboarding-row-copy">
+                        <div className="vl-onboarding-row-title vl-onboarding-title-inline">
+                          <span>{p.label}</span>
+                          <span className="vl-onboarding-badge-ok">{t("common.ready")}</span>
+                        </div>
+                        <p className="vl-onboarding-row-sub">
+                          {p.kind === "api"
+                            ? t("onboarding.apiStoredInKeychain")
+                            : t("onboarding.cliReady", { vendor: p.vendor })}
+                        </p>
+                      </div>
+                      <span className={`vl-onboarding-radio${isSelected ? " is-checked" : ""}`} />
+                    </button>
+                  );
+                })}
+            </div>
+            {step1Providers
+              .filter((p) => !p.ready)
+              .map((p) => (
                 <div key={p.id} className="vl-onboarding-row is-compact is-disabled">
                   <div className="vl-onboarding-row-copy">
                     <div className="vl-onboarding-row-title vl-onboarding-title-inline">
@@ -304,8 +316,7 @@ export function OnboardingEngineStep({
                     <p className="vl-onboarding-row-sub">{t("onboarding.cliNeedsLoginHint")}</p>
                   </div>
                 </div>
-              );
-            })}
+              ))}
             {supplementalClis.map((cli) => (
               <div key={cli.id} className="vl-onboarding-row is-compact is-disabled">
                 <div className="vl-onboarding-row-copy">
@@ -439,7 +450,7 @@ export function OnboardingEngineStep({
                 disabled={connectingApi}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (isImeComposing(e)) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     void handleConnectInlineApi();

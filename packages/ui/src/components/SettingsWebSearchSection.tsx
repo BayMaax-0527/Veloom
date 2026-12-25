@@ -8,8 +8,8 @@ import type {
   WebSearchTestResult,
 } from "@veloom/shared/Types.js";
 import { WEB_SEARCH_PROVIDER_ORDER, WEB_SEARCH_TEST_QUERY } from "@veloom/shared/WebSearchTypes.js";
-import { Activity, Loader2, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Activity, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -81,6 +81,8 @@ export interface SettingsWebSearchSectionProps {
 export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionProps) {
   const { t } = useT();
   const [config, setConfig] = useState<WebSearchPublicConfig | null>(null);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Partial<Record<WebSearchProviderId, string>>>({});
   const [baseUrlDrafts, setBaseUrlDrafts] = useState<Partial<Record<WebSearchProviderId, string>>>({});
   const [engineIdDrafts, setEngineIdDrafts] = useState<Partial<Record<WebSearchProviderId, string>>>({});
@@ -88,17 +90,38 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
   const [testResults, setTestResults] = useState<Partial<Record<WebSearchProviderId, WebSearchTestResult>>>(
     {}
   );
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadConfig = useCallback(async () => {
     const client = tryGetVeloomClient();
-    if (!client?.webSearch?.getConfig) return;
+    if (!client?.webSearch?.getConfig) {
+      if (mountedRef.current) setLoadingConfig(false);
+      return;
+    }
+    const seq = ++loadSeqRef.current;
+    setLoadingConfig(true);
+    setLoadError(null);
     try {
       const next = await client.webSearch.getConfig();
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setConfig(next);
       setBaseUrlDrafts({ searxng: next.providers.searxng.baseUrl ?? "" });
       setEngineIdDrafts({ google_cse: next.providers.google_cse.searchEngineId ?? "" });
-    } catch {
-      // ignore initial load error in minimal harnesses
+    } catch (err) {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
+      setLoadError(formatIpcError(err, tRef.current("error.loadSettingsFailed")));
+    } finally {
+      if (mountedRef.current && seq === loadSeqRef.current) setLoadingConfig(false);
     }
   }, []);
 
@@ -106,15 +129,17 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
     void loadConfig();
   }, [loadConfig]);
 
-  async function applyPatch(patch: WebSearchConfigPatch, successMessage?: string) {
+  async function applyPatch(patch: WebSearchConfigPatch, successMessage?: string): Promise<boolean> {
     const client = tryGetVeloomClient();
-    if (!client?.webSearch?.setConfig) return;
+    if (!client?.webSearch?.setConfig) return false;
     try {
       const updated = await client.webSearch.setConfig(patch);
-      setConfig(updated);
+      if (mountedRef.current) setConfig(updated);
       if (successMessage) onNotice?.(successMessage);
+      return true;
     } catch (err) {
       onNotice?.(formatIpcError(err, t("sc.ws.saveFailed")));
+      return false;
     }
   }
 
@@ -156,7 +181,38 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
     }
   }
 
-  if (!config) return null;
+  if (!config) {
+    if (!loadingConfig && !loadError) return null;
+    return (
+      <section className="vl-settings-section" aria-label={t("sc.ws.title")}>
+        <header>
+          <h3>{t("sc.ws.title")}</h3>
+        </header>
+        <div className="vl-settings-list">
+          <div className="vl-settings-row">
+            {loadError ? (
+              <>
+                <p role="alert">{loadError}</p>
+                <button
+                  type="button"
+                  className="vl-modal-pill-btn"
+                  disabled={loadingConfig}
+                  onClick={() => void loadConfig()}
+                >
+                  <RefreshCw size={12} className={loadingConfig ? "spin" : ""} />
+                  <span>{t("sc.common.refresh")}</span>
+                </button>
+              </>
+            ) : (
+              <p role="status">
+                <Loader2 size={13} className="spin" /> {t("sc.ws.title")}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="vl-settings-section" aria-label={t("sc.ws.title")}>
@@ -278,7 +334,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       <input
                         type="password"
                         className={`text-input ${styles.inputGrow}`}
-                        aria-label={`${label} API Key`}
+                        aria-label={t("sc.ws.keyEnterPlaceholder", { label })}
                         placeholder={
                           entry.hasApiKey
                             ? t("sc.ws.keyOverwritePlaceholder")
@@ -297,7 +353,11 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                           void applyPatch(
                             { providers: { [id]: { apiKey: key, enabled: true } } },
                             t("sc.ws.keySavedNotice", { label })
-                          ).then(() => setApiKeyDrafts((prev) => ({ ...prev, [id]: "" })));
+                          ).then((ok) => {
+                            if (ok && mountedRef.current) {
+                              setApiKeyDrafts((prev) => ({ ...prev, [id]: "" }));
+                            }
+                          });
                         }}
                       >
                         {t("sc.ws.saveKey")}
@@ -356,7 +416,7 @@ export function SettingsWebSearchSection({ onNotice }: SettingsWebSearchSectionP
                       <input
                         type="text"
                         className={`text-input ${styles.inputGrow}`}
-                        aria-label="Google CSE Engine ID (cx)"
+                        aria-label={t("sc.ws.gcseIdPlaceholder")}
                         placeholder={t("sc.ws.gcseIdPlaceholder")}
                         value={engineIdDrafts[id] ?? ""}
                         onChange={(e) => setEngineIdDrafts((prev) => ({ ...prev, [id]: e.target.value }))}

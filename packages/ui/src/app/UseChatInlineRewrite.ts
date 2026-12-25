@@ -55,6 +55,9 @@ export async function runInlineAiRewriteAction(
   try {
     if (!sessionId) {
       const created = await window.veloom.sessions.create(projectId, ctx.draftProviderId);
+      const cleanupOrphanSession = () => {
+        void window.veloom.sessions.delete(created.id).catch(() => {});
+      };
       let finalSession = created;
       if (
         created.providerId !== ctx.draftProviderId ||
@@ -63,16 +66,24 @@ export async function runInlineAiRewriteAction(
         ctx.draftModeId ||
         ctx.draftLoomRef
       ) {
-        const res = await window.veloom.sessions.updateConfig(created.id, {
-          providerId: ctx.draftProviderId,
-          modelId: ctx.draftModelId,
-          thoughtLevel: ctx.draftThoughtLevel,
-          modeId: ctx.draftModeId,
-          loomReferenceEnabled: ctx.draftLoomRef,
-        });
-        finalSession = res.session;
+        try {
+          const res = await window.veloom.sessions.updateConfig(created.id, {
+            providerId: ctx.draftProviderId,
+            modelId: ctx.draftModelId,
+            thoughtLevel: ctx.draftThoughtLevel,
+            modeId: ctx.draftModeId,
+            loomReferenceEnabled: ctx.draftLoomRef,
+          });
+          finalSession = res.session;
+        } catch (cfgErr) {
+          cleanupOrphanSession();
+          throw cfgErr;
+        }
       }
-      if (ctx.displayedProjectId.current !== projectId || ctx.activeSessionRef.current !== null) return null;
+      if (ctx.displayedProjectId.current !== projectId || ctx.activeSessionRef.current !== null) {
+        cleanupOrphanSession();
+        return null;
+      }
       ctx.setSessions((prev) => [finalSession, ...prev.filter((s) => s.id !== finalSession.id)]);
       saveSessionDraft(projectId, null, "");
       ctx.promoteDraftRightPane?.(projectId, finalSession.id);

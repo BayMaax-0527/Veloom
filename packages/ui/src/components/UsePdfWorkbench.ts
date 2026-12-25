@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PdfAnnotationItem,
   PdfFormFieldItem,
@@ -76,16 +76,30 @@ export function usePdfWorkbench({
   const [annotations, setAnnotations] = useState<PdfAnnotationItem[]>([]);
   const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const inspectSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      inspectSeqRef.current += 1;
+    };
+  }, []);
 
   // Reset edit panels when switching to a different file
   useEffect(() => {
+    inspectSeqRef.current += 1;
     setEditModeRaw(false);
     setActivePanel("none");
     setSelectedAnnotationId(null);
     setDocRevision(0);
+    setAnnotations([]);
+    setFormFields([]);
   }, [filePath]);
 
   const refreshInspect = useCallback(async () => {
+    const seq = ++inspectSeqRef.current;
     if (!canEdit || !filePath || !projectRoot) {
       setAnnotations([]);
       setFormFields([]);
@@ -93,6 +107,7 @@ export function usePdfWorkbench({
     }
     try {
       const res = await getVeloomClient().files.inspectPdf(filePath, projectRoot);
+      if (!mountedRef.current || seq !== inspectSeqRef.current) return;
       if (res.ok) {
         setAnnotations(res.annotations);
         setFormFields(res.formFields);

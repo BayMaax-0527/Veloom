@@ -154,8 +154,7 @@ class SurfaceSession {
       })
       .catch(() => {
         this.saveFailed = true;
-        this.dirty = false;
-        this.publish({ status: "failed", canShare: false });
+        this.publish({ status: this.dirty ? "pending" : "failed", canShare: false });
       })
       .finally(() => {
         this.writing = false;

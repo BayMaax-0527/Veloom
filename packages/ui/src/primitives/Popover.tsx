@@ -85,12 +85,26 @@ export function Popover({
     if (align === "center") {
       style.left = Math.max(8, Math.min(vw - width - 8, (rect.left + rect.right - width) / 2));
     } else if (align === "end") {
-      style.right = Math.max(8, vw - rect.right);
-      style.left = "auto";
+      if (width > 0) {
+        style.left = Math.max(8, Math.min(vw - width - 8, rect.right - width));
+        style.right = "auto";
+      } else {
+        style.right = Math.max(8, vw - rect.right);
+        style.left = "auto";
+      }
     } else {
-      style.left = Math.max(8, Math.min(rect.left, vw - Math.max(width, 220) - 8));
+      const effectiveWidth = width > 0 ? width : 220;
+      style.left = Math.max(8, Math.min(rect.left, vw - effectiveWidth - 8));
     }
-    setPortalStyle(style);
+    setPortalStyle((prev) =>
+      prev &&
+      prev.top === style.top &&
+      prev.bottom === style.bottom &&
+      prev.left === style.left &&
+      prev.right === style.right
+        ? prev
+        : style
+    );
   }, [portal, side, align]);
 
   useLayoutEffect(() => {
@@ -98,9 +112,16 @@ export function Popover({
     updatePortalPosition();
     window.addEventListener("resize", updatePortalPosition);
     window.addEventListener("scroll", updatePortalPosition, true);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => updatePortalPosition());
+      if (panelRef.current) observer.observe(panelRef.current);
+      if (anchorRef.current) observer.observe(anchorRef.current);
+    }
     return () => {
       window.removeEventListener("resize", updatePortalPosition);
       window.removeEventListener("scroll", updatePortalPosition, true);
+      observer?.disconnect();
     };
   }, [isOpen, portal, updatePortalPosition]);
 
@@ -144,6 +165,7 @@ export function Popover({
 
   const panelClasses = [
     styles.panel,
+    portal ? styles.panelPortal : "",
     !portal ? (side === "top" ? styles.sideTop : styles.sideBottom) : "",
     !portal ? (align === "end" ? styles.alignEnd : styles.alignStart) : "",
     panelClassName ?? "",

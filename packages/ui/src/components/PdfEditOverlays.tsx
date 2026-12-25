@@ -110,7 +110,7 @@ export function PdfAnnotationLayer({
       {selected && (
         <div
           className="vl-pdf-annot-popover"
-          role="dialog"
+          role="region"
           aria-label={selected.kind === "note" ? t("sf.pdf.annotNoteLabel") : t("sf.pdf.annotHighlightLabel")}
           style={{
             left: `${Math.min(62, Math.max(4, selected.rect.x * 100))}%`,
@@ -414,7 +414,9 @@ export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormF
     const initial: Record<string, string | boolean | string[]> = {};
     for (const f of fields) {
       if (f.type === "checkbox") initial[f.name] = Boolean(f.value);
-      else if (f.type === "dropdown" || f.type === "optionList") {
+      else if (f.type === "optionList") {
+        initial[f.name] = Array.isArray(f.value) ? f.value.map(String) : f.value ? [String(f.value)] : [];
+      } else if (f.type === "dropdown") {
         initial[f.name] = Array.isArray(f.value) ? (f.value[0] ?? "") : String(f.value ?? "");
       } else if (f.type === "text" || f.type === "radio") {
         initial[f.name] = String(f.value ?? "");
@@ -457,9 +459,35 @@ export function PdfFormFieldsPanel({ fields, saving, onSave, onClose }: PdfFormF
                       />
                       <span className="vl-pdf-form-check-val">{values[f.name] ? "✓" : "—"}</span>
                     </span>
-                  ) : (f.type === "dropdown" || f.type === "optionList" || f.type === "radio") &&
-                    f.options &&
-                    f.options.length > 0 ? (
+                  ) : f.type === "optionList" && f.options && f.options.length > 0 ? (
+                    <select
+                      id={fieldId}
+                      multiple
+                      size={Math.min(5, Math.max(2, f.options.length))}
+                      className="vl-pdf-field-input"
+                      style={{ height: "auto", padding: "var(--vl-space-1) var(--vl-space-2)" }}
+                      value={
+                        Array.isArray(values[f.name])
+                          ? (values[f.name] as string[])
+                          : values[f.name]
+                            ? [String(values[f.name])]
+                            : []
+                      }
+                      onChange={(e) => {
+                        const selectedOptions = Array.from(
+                          e.currentTarget.selectedOptions,
+                          (opt) => opt.value
+                        );
+                        setValues((prev) => ({ ...prev, [f.name]: selectedOptions }));
+                      }}
+                    >
+                      {f.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (f.type === "dropdown" || f.type === "radio") && f.options && f.options.length > 0 ? (
                     <Select
                       id={fieldId}
                       size="sm"

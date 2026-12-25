@@ -240,7 +240,6 @@ export const ZH_CHAT_MESSAGING = {
   "cm.sheet.prevPage": "上页",
   "cm.sheet.prevPageTitle": "查看上一页行",
   "cm.sheet.rowRangeSuffix": " · 第 {start}–{end} 行",
-  "cm.sheet.selectedRange": "已选区域：{range}",
   "cm.sheet.sortByCol": "点击按此列排序",
   "cm.sheet.tabsAria": "工作表切换",
   "cm.sheet.toolbarAria": "表格工具栏",

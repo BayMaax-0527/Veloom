@@ -21,7 +21,6 @@ export const ZH_AGENT_COLLAB = {
   "ac.subagentTab.tabAria": "子代理详情工作台标签",
   "ac.subagentTab.parentFallback": "主会话",
   "ac.subagentTab.lineageAria": "子代理谱系路径",
-  "ac.subagentTab.closeTabAria": "关闭子代理标签",
   "ac.subagentTab.missingTitle": "未找到该子代理记录",
   "ac.subagentTab.emptyTitle": "子代理暂无消息记录",
   "ac.subagentTab.emptyHint": "可以在下方直接发送消息以追加指令或唤醒该子代理。",

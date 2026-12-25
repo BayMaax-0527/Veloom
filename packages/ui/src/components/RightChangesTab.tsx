@@ -233,18 +233,22 @@ export function RightChangesTab({
   useEffect(() => {
     if (!onRegisterSendAction) return;
     if (active && onSendDiffToChat && subTab === "git" && status?.isRepo) {
-      if (selectedFile && diffData && !diffData.isBinary) {
-        onRegisterSendAction(() => {
-          const snippet = (diffData.patch || "").slice(0, 6000);
-          onSendDiffToChat(
-            t("dr.git.promptFileDiff", {
-              path: selectedFile.file.relativePath,
-              scope: selectedFile.staged ? t("dr.git.staged") : t("dr.field.workspace"),
-              snippet,
-            })
-          );
-          return true;
-        });
+      if (selectedFile) {
+        if (diffData && !diffData.isBinary) {
+          onRegisterSendAction(() => {
+            const snippet = (diffData.patch || "").slice(0, 6000);
+            onSendDiffToChat(
+              t("dr.git.promptFileDiff", {
+                path: selectedFile.file.relativePath,
+                scope: selectedFile.staged ? t("dr.git.staged") : t("dr.field.workspace"),
+                snippet,
+              })
+            );
+            return true;
+          });
+        } else {
+          onRegisterSendAction(null);
+        }
       } else if (status.files.length > 0) {
         onRegisterSendAction(() => {
           const summary = status.files

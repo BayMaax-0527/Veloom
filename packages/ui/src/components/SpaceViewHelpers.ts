@@ -1,7 +1,9 @@
 import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import {
+  isPathEqualOrWithinRoot,
   joinWorkspacePath,
   relativeWorkspacePath,
+  sameWorkspacePath,
   splitRelativeSegments,
   stripTrailingSeparators,
   workspacePathCompareKey,
@@ -122,18 +124,112 @@ export const SPACE_TOP_TABS: readonly SpaceCategoryMeta<SpaceTopTab>[] = [
   },
 ];
 
-export const SPACE_FILTER_ITEMS: readonly SpaceCategoryMeta<SpaceCategory>[] = [
-  {
-    id: "all",
-    get label() {
-      return t("sf.cat.all");
-    },
-    get title() {
-      return t("sf.cat.allTitle");
-    },
-  },
-  ...SPACE_FILE_CATEGORIES,
-];
+export interface ProjectFileDeletedEvent {
+  root: string;
+  path: string;
+  directory: boolean;
+}
+
+export const PROJECT_FILE_DELETED_EVENT = "veloom:project-file-deleted";
+
+export function matchesDeletedPath(targetPath: string, detail: ProjectFileDeletedEvent): boolean {
+  return detail.directory
+    ? isPathEqualOrWithinRoot(targetPath, detail.path)
+    : sameWorkspacePath(targetPath, detail.path);
+}
+
+export function publishProjectFileDeleted(detail: ProjectFileDeletedEvent): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<ProjectFileDeletedEvent>(PROJECT_FILE_DELETED_EVENT, { detail }));
+}
+
+export function subscribeProjectFileDeleted(listener: (detail: ProjectFileDeletedEvent) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<ProjectFileDeletedEvent>).detail;
+    if (detail && detail.root && detail.path) listener(detail);
+  };
+  window.addEventListener(PROJECT_FILE_DELETED_EVENT, handler);
+  return () => window.removeEventListener(PROJECT_FILE_DELETED_EVENT, handler);
+}
+
+export function pauseMediaElementsIn(root: HTMLElement | null): void {
+  if (!root) return;
+  for (const media of root.querySelectorAll<HTMLMediaElement>("audio, video")) {
+    if (!media.paused) media.pause();
+  }
+}
+
+export function observeHiddenMediaPause(getRoot: () => HTMLElement | null): () => void {
+  const checkHidden = () => {
+    const root = getRoot();
+    if (!root) return;
+    if (document.visibilityState === "hidden") return pauseMediaElementsIn(root);
+    for (let cur: HTMLElement | null = root; cur; cur = cur.parentElement) {
+      if (cur.hidden || window.getComputedStyle(cur).display === "none") {
+        pauseMediaElementsIn(root);
+        return;
+      }
+    }
+  };
+  document.addEventListener("visibilitychange", checkHidden);
+  const root = getRoot();
+  const mo = typeof MutationObserver !== "undefined" ? new MutationObserver(checkHidden) : null;
+  if (mo && root) {
+    for (
+      let cur: HTMLElement | null = root;
+      cur && cur !== document.documentElement;
+      cur = cur.parentElement
+    ) {
+      mo.observe(cur, { attributes: true, attributeFilter: ["hidden", "style", "class"] });
+    }
+  }
+  return () => {
+    document.removeEventListener("visibilitychange", checkHidden);
+    mo?.disconnect();
+  };
+}
+
+export function isSpaceErrorMessage(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  const errWords = [
+    "failed",
+    "conflict",
+    "error",
+    t("sf.space.errWordFailed", undefined, "zh-CN"),
+    t("sf.space.errWordConflict", undefined, "zh-CN"),
+    t("sf.space.errWordError", undefined, "zh-CN"),
+  ];
+  return errWords.some((w) => lower.includes(w) || msg.includes(w));
+}
+
+export function computeSpaceCategoryCounts(
+  recursiveList: readonly FileEntry[],
+  inboxCount: number
+): Record<SpaceCategory, number> {
+  const counts: Record<SpaceCategory, number> = {
+    ...emptyCategoryCounts(),
+    all: recursiveList.length,
+    inbox: inboxCount,
+  };
+  for (const f of recursiveList) counts[classifyFileEntry(f)] += 1;
+  return counts;
+}
+
+export function buildRequestedFileEntry(requestedFilePath: string, projectRoot: string): FileEntry {
+  const rel = relativeWorkspacePath(requestedFilePath, projectRoot) ?? "";
+  const canonicalPath = joinWorkspacePath(projectRoot, rel);
+  const name = canonicalPath.split(/[\\/]/).filter(Boolean).pop() || rel;
+  const dot = name.lastIndexOf(".");
+  return {
+    name,
+    path: canonicalPath,
+    relativePath: rel,
+    isDirectory: false,
+    size: 0,
+    ext: dot >= 0 ? name.slice(dot).toLowerCase() : "",
+  };
+}
 
 export const SPACE_CATEGORY_TITLES: Record<SpaceCategory, string> = {
   get all() {

@@ -199,6 +199,22 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   const [findMatchedMsgId, setFindMatchedMsgId] = useState<string | null>(null);
   const [childBranches, setChildBranches] = useState<SessionBranchLink[]>([]);
   const flashTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const isStreamingRef = useRef(isStreaming);
+  isStreamingRef.current = isStreaming;
+  const activeSessionIdRef = useRef<string | null>(activeSession?.id ?? null);
+  activeSessionIdRef.current = activeSession?.id ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const sid = activeSession?.id;
@@ -256,6 +272,8 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
   useEffect(() => {
     setFindMatchedMsgId(null);
     setFindIndex(0);
+    setEditingUserMsgId(null);
+    setEditingUserMsgText("");
   }, [activeSession?.id]);
 
   const handleJumpToSearchMatch = useCallback(
@@ -288,12 +306,18 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
 
   const submitEditResend = async (messageId: string) => {
     const textToSend = editingUserMsgText;
-    if (!textToSend.trim()) return;
+    const targetSessionId = activeSessionIdRef.current;
+    if (!textToSend.trim() || isStreamingRef.current) return;
     // Close the edit textarea immediately so the user sees the live regeneration stream cleanly
     setEditingUserMsgId(null);
     setEditingUserMsgText("");
     const ok = await onEditResend(messageId, textToSend);
-    if (!ok && !isStreaming) {
+    if (
+      !ok &&
+      mountedRef.current &&
+      !isStreamingRef.current &&
+      activeSessionIdRef.current === targetSessionId
+    ) {
       setEditingUserMsgId(messageId);
       setEditingUserMsgText(textToSend);
     }
@@ -367,7 +391,7 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         value={editingUserMsgText}
                         onChange={(e) => setEditingUserMsgText(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing) return;
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault();
                             void submitEditResend(m.id);

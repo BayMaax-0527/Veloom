@@ -648,7 +648,6 @@ export function ComputerUseAuthCard({
         <span className={styles.hint}>{footerHint}</span>
         <div className={styles.actions}>
           {request.options.map((opt) => {
-            const isReject = opt.kind === "reject_once" || opt.kind === "reject_always";
             const cls =
               opt.kind === "allow_once"
                 ? styles.btnPrimary
@@ -661,7 +660,7 @@ export function ComputerUseAuthCard({
                 type="button"
                 className={cls}
                 disabled={buttonsDisabled}
-                onClick={() => void runGuarded(() => onDecision(isReject ? null : opt.optionId))}
+                onClick={() => void runGuarded(() => onDecision(opt.optionId))}
               >
                 {formatCuaPermissionOptionLabel(opt, locale)}
               </button>

@@ -1,6 +1,7 @@
 import { formatLocaleDateTime } from "@veloom/shared/I18n.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import {
   Archive,
@@ -57,6 +58,14 @@ export function SettingsDataStorageSection({
   const [loadingStorage, setLoadingStorage] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const autoBackup = preferences.autoBackup ?? {
     enabled: false,
@@ -66,16 +75,17 @@ export function SettingsDataStorageSection({
     conversationScope: "loom_only" as const,
   };
   const conversationScope = autoBackup.conversationScope ?? "loom_only";
+  const effectiveLastBackupAt = storage?.lastAutoBackupAt ?? autoBackup.lastBackupAt;
 
   const refreshStorage = useCallback(async () => {
     setLoadingStorage(true);
     try {
       const res = await window.veloom.settings.getStorageBreakdown();
-      setStorage(res);
+      if (mountedRef.current) setStorage(res);
     } catch {
       // ignore
     } finally {
-      setLoadingStorage(false);
+      if (mountedRef.current) setLoadingStorage(false);
     }
   }, []);
 
@@ -83,25 +93,39 @@ export function SettingsDataStorageSection({
     void refreshStorage();
   }, [refreshStorage]);
 
+  async function applyPreferences(patch: AppPreferencesPatch) {
+    try {
+      await onUpdatePreferences(patch);
+    } catch (err) {
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("error.saveFailed")));
+    }
+  }
+
   async function handleCleanup() {
+    if (cleaning) return;
     setCleaning(true);
     try {
       const res = await window.veloom.settings.cleanupStorage();
+      if (!mountedRef.current) return;
       if (res.ok) {
         onNotice?.(t("sc.data.cleanupDone", { bytes: formatBytes(res.freedBytes), runs: res.prunedRuns }));
         await refreshStorage();
       } else {
         onNotice?.(res.error || t("sc.data.cleanupFailed"));
       }
+    } catch (err) {
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("sc.data.cleanupFailed")));
     } finally {
-      setCleaning(false);
+      if (mountedRef.current) setCleaning(false);
     }
   }
 
   async function handleRunAutoBackupNow() {
+    if (backingUp) return;
     setBackingUp(true);
     try {
       const res = await window.veloom.settings.runAutoBackupNow();
+      if (!mountedRef.current) return;
       if (res.ok) {
         onNotice?.(
           res.notice ??
@@ -111,8 +135,10 @@ export function SettingsDataStorageSection({
       } else {
         onNotice?.(res.error || t("sc.data.backupFailed"));
       }
+    } catch (err) {
+      if (mountedRef.current) onNotice?.(formatIpcError(err, t("sc.data.backupFailed")));
     } finally {
-      setBackingUp(false);
+      if (mountedRef.current) setBackingUp(false);
     }
   }
 
@@ -233,7 +259,11 @@ export function SettingsDataStorageSection({
             <button
               type="button"
               className="vl-modal-pill-btn"
-              onClick={() => void window.veloom.settings.openDataDir()}
+              onClick={() =>
+                void window.veloom.settings
+                  .openDataDir()
+                  .catch((err) => onNotice?.(formatIpcError(err, t("error.actionFailed"))))
+              }
             >
               <ExternalLink size={13} />
               <span>{t("sc.data.openInFinder")}</span>
@@ -262,7 +292,7 @@ export function SettingsDataStorageSection({
                       })}
               </p>
             </div>
-            <div className="vl-segmented" role="tablist" aria-label={t("sc.data.scopeAria")}>
+            <div className="vl-segmented" role="group" aria-label={t("sc.data.scopeAria")}>
               {[
                 { label: t("sc.data.scopeLoomOnly"), value: "loom_only" as const },
                 { label: t("sc.data.scopeAll"), value: "all" as const },
@@ -271,10 +301,9 @@ export function SettingsDataStorageSection({
                 <button
                   key={opt.value}
                   type="button"
-                  role="tab"
-                  aria-selected={conversationScope === opt.value}
+                  aria-pressed={conversationScope === opt.value}
                   className="vl-segmented-tab"
-                  onClick={() => void onUpdatePreferences({ autoBackup: { conversationScope: opt.value } })}
+                  onClick={() => void applyPreferences({ autoBackup: { conversationScope: opt.value } })}
                 >
                   <span>{opt.label}</span>
                 </button>
@@ -286,10 +315,10 @@ export function SettingsDataStorageSection({
             <div>
               <div className="vl-setting-label">{t("sc.data.autoBackupLabel")}</div>
               <p>
-                {autoBackup.lastBackupAt
+                {effectiveLastBackupAt
                   ? t("settings.data.lastBackup", {
                       time: formatLocaleDateTime(
-                        new Date(autoBackup.lastBackupAt),
+                        new Date(effectiveLastBackupAt),
                         {
                           dateStyle: "short",
                           timeStyle: "short",
@@ -316,7 +345,7 @@ export function SettingsDataStorageSection({
                 className="switch-root"
                 aria-label={t("sc.data.autoBackupLabel")}
                 checked={autoBackup.enabled}
-                onCheckedChange={(checked) => void onUpdatePreferences({ autoBackup: { enabled: checked } })}
+                onCheckedChange={(checked) => void applyPreferences({ autoBackup: { enabled: checked } })}
               >
                 <Switch.Thumb className="switch-thumb" />
               </Switch.Root>
@@ -327,7 +356,7 @@ export function SettingsDataStorageSection({
             <>
               <div className="vl-settings-row">
                 <div className="vl-setting-label">{t("sc.data.freqLabel")}</div>
-                <div className="vl-segmented" role="tablist" aria-label={t("sc.data.freqLabel")}>
+                <div className="vl-segmented" role="group" aria-label={t("sc.data.freqLabel")}>
                   {[
                     { label: t("sc.data.freqDaily"), value: 1 as const },
                     { label: t("sc.data.freqWeekly"), value: 7 as const },
@@ -335,10 +364,9 @@ export function SettingsDataStorageSection({
                     <button
                       key={opt.value}
                       type="button"
-                      role="tab"
-                      aria-selected={autoBackup.intervalDays === opt.value}
+                      aria-pressed={autoBackup.intervalDays === opt.value}
                       className="vl-segmented-tab"
-                      onClick={() => void onUpdatePreferences({ autoBackup: { intervalDays: opt.value } })}
+                      onClick={() => void applyPreferences({ autoBackup: { intervalDays: opt.value } })}
                     >
                       <span>{opt.label}</span>
                     </button>
@@ -348,15 +376,14 @@ export function SettingsDataStorageSection({
 
               <div className="vl-settings-row">
                 <div className="vl-setting-label">{t("sc.data.maxCopiesLabel")}</div>
-                <div className="vl-segmented" role="tablist" aria-label={t("sc.data.maxCopiesAria")}>
+                <div className="vl-segmented" role="group" aria-label={t("sc.data.maxCopiesAria")}>
                   {[3, 5, 10].map((n) => (
                     <button
                       key={n}
                       type="button"
-                      role="tab"
-                      aria-selected={autoBackup.maxCopies === n}
+                      aria-pressed={autoBackup.maxCopies === n}
                       className="vl-segmented-tab"
-                      onClick={() => void onUpdatePreferences({ autoBackup: { maxCopies: n } })}
+                      onClick={() => void applyPreferences({ autoBackup: { maxCopies: n } })}
                     >
                       <span>{t("sc.data.keepCopies", { count: n })}</span>
                     </button>

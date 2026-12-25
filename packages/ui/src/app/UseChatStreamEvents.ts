@@ -46,7 +46,7 @@ export interface UseChatStreamEventsParams {
   activeProjectPathRef: React.MutableRefObject<string | undefined>;
   activeSessionRef: React.MutableRefObject<string | null>;
   searchQueryRef: React.MutableRefObject<string>;
-  navigateRef: React.MutableRefObject<(tab: AppNavTab) => void>;
+  navigateRef: React.RefObject<(tab: AppNavTab) => unknown>;
   refreshDrafts: () => Promise<void>;
   refreshLoomOverview: () => Promise<void>;
   reloadExtensions: () => Promise<void>;
@@ -235,12 +235,22 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         }
         recent.push({ url: ev.url, ts: now });
         recentBrowserOpensRef.current = recent;
+        const openBrowser = () => {
+          if (!mountedRef.current) return;
+          if (setChatRightPaneOpen) setChatRightPaneOpen(true);
+          else setShowRightPane(true);
+          enqueueWebUrl(ev.url);
+        };
         if (hasActiveTurn && navTabRef && navTabRef.current !== "chat") {
-          navigateRef.current("chat");
+          void Promise.resolve(navigateRef.current("chat"))
+            .then((ok) => {
+              if (ok === false) return;
+              openBrowser();
+            })
+            .catch(() => {});
+          return;
         }
-        if (setChatRightPaneOpen) setChatRightPaneOpen(true);
-        else setShowRightPane(true);
-        enqueueWebUrl(ev.url);
+        openBrowser();
         return;
       }
 

@@ -36,7 +36,6 @@ export const ZH_AGENT_WORKFLOW = {
   "aw.plan.modeChip": "规划模式",
   "aw.plan.modeExitAria": "退出规划模式",
   "aw.plan.modeToggleMenu": "规划模式",
-  "aw.plan.modeToggleActive": "已开启",
   "aw.plan.slashDesc": "开启或退出当前会话的规划模式（先审阅方案再执行）",
   "aw.plan.slashHint": "[on | off | 任务描述]",
   "aw.plan.enabledToast": "已开启当前会话的规划模式",
@@ -56,7 +55,6 @@ export const ZH_AGENT_WORKFLOW = {
   "aw.plan.statusPending": "待审阅",
   "aw.plan.statusApproved": "已批准",
   "aw.plan.statusDismissed": "已关闭",
-  "aw.plan.closeTabAria": "关闭方案预览标签",
   "aw.plan.emptyMarkdown": "暂无方案正文内容。",
 
   "aw.recovery.regionAria": "会话中断恢复",
@@ -79,7 +77,6 @@ export const ZH_AGENT_WORKFLOW = {
   "aw.actionCard.regionAria": "后续推荐操作",
   "aw.actionCard.appliedBadge": "已执行",
   "aw.actionCard.dismissAria": "关闭此操作卡片",
-  "aw.actionCard.fileOutsideError": "无法打开当前工作区外的文件",
 
   "aw.status.approval": "等待权限确认",
   "aw.status.question": "等待回答问题",

@@ -22,10 +22,7 @@ import {
   Icon,
   Input,
   Popover,
-  SearchInput,
   Select,
-  SettingRow,
-  SettingSection,
   Switch,
   Tabs,
   TabsContent,
@@ -588,29 +585,30 @@ function ScenePrimitivesShowcase() {
       </section>
 
       <section style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Capsule Search · Compact Tabs · Popover</h2>
+        <h2 style={{ margin: 0, fontSize: "var(--vl-text-lg)" }}>Capsule Input · Compact Tabs · Popover</h2>
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <SearchInput
+          <Input
             aria-label="全局筛选"
+            pill
             size="lg"
             value={search}
-            onValueChange={setSearch}
+            onChange={(e) => setSearch(e.target.value)}
             placeholder="输入关键词..."
           />
           <Input aria-label="常规输入" defaultValue="https://api.example.com/v1" />
           <Input aria-label="错误输入" invalid defaultValue="格式无效的代理地址" />
         </div>
-        <SettingSection title="复合设置行原语" ariaLabel="复合设置行原语">
-          <SettingRow label="首选搜索渠道" description="防挤压弹性布局，超长说明也不会被压成竖条">
-            <Select aria-label="首选搜索渠道" defaultValue="auto">
-              <option value="auto">自动（原生 → 搜索 MCP → 宿主）</option>
-              <option value="host">优先宿主受控搜索源</option>
-            </Select>
-          </SettingRow>
-        </SettingSection>
         <Card tone="tinted" padding="sm">
           <CardHeader title="Card 原语" subtitle="统一圆角与发丝描边" />
-          <CardBody>复用语义 Token，亮暗主题自动适配</CardBody>
+          <CardBody>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span>复用语义 Token，亮暗主题自动适配</span>
+              <Select aria-label="首选搜索渠道" defaultValue="auto">
+                <option value="auto">自动（原生 → 搜索 MCP → 宿主）</option>
+                <option value="host">优先宿主受控搜索源</option>
+              </Select>
+            </div>
+          </CardBody>
         </Card>
         <Tabs defaultValue="u1" variant="compact">
           <TabsList aria-label="紧凑胶囊分段示例">

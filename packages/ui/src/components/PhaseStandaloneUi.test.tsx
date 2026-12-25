@@ -314,8 +314,8 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     );
 
     expect(screen.getByRole("button", { name: "跳过" })).toBeTruthy();
-    const enTab = screen.getByRole("tab", { name: "EN" });
-    fireEvent.click(enTab);
+    const enBtn = screen.getByRole("button", { name: "EN" });
+    fireEvent.click(enBtn);
 
     expect(document.documentElement.lang).toBe("en-US");
     expect(onUpdatePreferences).toHaveBeenCalledWith({ locale: "en-US" });
@@ -466,7 +466,7 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
 
     await waitFor(() => expect(screen.getByText("Select content to export")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Choose Folder & Export" })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain(
+    expect(screen.getByRole("status", { hidden: true }).textContent).toContain(
       "Today: Loomi turns without USD pricing detected; remaining budget is unknown."
     );
   });

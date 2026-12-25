@@ -76,13 +76,13 @@
   --vl-accent-blue-soft: var(--vl-accent-soft);
 
   /* ── Status Semantic Colors ── */
-  --vl-success: var(--vl-palette-green-500);
+  --vl-success: var(--vl-palette-green-700);
   --vl-success-ink: var(--vl-palette-green-700);
   --vl-success-soft: var(--vl-palette-green-50);
   --vl-success-border: color-mix(in srgb, var(--vl-success) 32%, transparent);
 
   --vl-warn: var(--vl-palette-amber-500);
-  --vl-warn-label: var(--vl-palette-amber-600);
+  --vl-warn-label: var(--vl-palette-amber-800);
   --vl-warn-soft: var(--vl-palette-amber-50);
   --vl-warning-ink: var(--vl-palette-amber-800);
   --vl-warn-border: color-mix(in srgb, var(--vl-warn) 30%, transparent);
@@ -337,7 +337,7 @@
   --vl-loomi-green-soft: var(--vl-palette-green-50);
   --vl-loomi-green-border: color-mix(in srgb, var(--vl-palette-loomi-green-600) 28%, transparent);
 
-  --vl-loomi-amber-ink: var(--vl-palette-amber-600);
+  --vl-loomi-amber-ink: var(--vl-palette-amber-800);
   --vl-loomi-amber-soft: var(--vl-palette-amber-50);
   --vl-loomi-amber-border: color-mix(in srgb, var(--vl-palette-amber-600) 28%, transparent);
 

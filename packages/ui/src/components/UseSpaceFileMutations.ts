@@ -5,9 +5,11 @@ import { MINDMAP_DEFAULT_EXT, stripMindMapExt } from "../../../shared/src/Attach
 import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import type { FileEntry } from "../../../shared/src/Types.js";
 import { confirmAction } from "./ConfirmDialog.js";
+import { clearEditorDraft } from "./EditorDrafts.js";
 import type { FloatingToastOptions } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { parentDirOfPath } from "./SpaceOrganizerPanel.js";
+import { matchesDeletedPath, publishProjectFileDeleted } from "./SpaceViewHelpers.js";
 
 export interface SpaceFileMutationsInput {
   projectRoot: string | null;
@@ -176,10 +178,30 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     }
   }
 
+  async function flushWorkspaceAutoSaves() {
+    const ok = (await flushAllAutoSaves("workbench")) && (await flushAllAutoSaves("space"));
+    if (!ok) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+  }
+
+  function notifyDeleted(targetPath: string, isDirectory: boolean) {
+    if (!projectRoot) return;
+    const detail = { root: projectRoot, path: targetPath, directory: isDirectory };
+    clearEditorDraft(targetPath, "md");
+    clearEditorDraft(targetPath, "map");
+    if (openFile && matchesDeletedPath(openFile.path, detail)) {
+      clearEditorDraft(openFile.path, "md");
+      clearEditorDraft(openFile.path, "map");
+    }
+    publishProjectFileDeleted(detail);
+    if (openFile && matchesDeletedPath(openFile.path, detail)) {
+      setOpenFile(null);
+    }
+  }
+
   async function handleRenameSubmit() {
     if (!projectRoot || !renameTarget || !renameValue.trim()) return;
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+      await flushWorkspaceAutoSaves();
       const result = await window.veloom.files.renameItem(renameTarget.path, renameValue.trim(), projectRoot);
       if (!result.ok) throw new Error(t("cm.spaceMut.checkOriginalLocation"));
       publishProjectPathChange({
@@ -203,9 +225,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (!projectRoot) return;
     try {
       await window.veloom.files.deleteItem(entry.path, projectRoot);
-      if (openFile?.path === entry.path) {
-        setOpenFile(null);
-      }
+      notifyDeleted(entry.path, entry.isDirectory);
       clearSelected(new Set([entry.path]));
       setStatusMessage(t("cm.spaceMut.trashedItem", { name: entry.name }));
       onTreeMutated?.();
@@ -243,7 +263,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (moving || !projectRoot || !moveTargets?.length || !moveDestination) return;
     setMoving(true);
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+      await flushWorkspaceAutoSaves();
       const res = await window.veloom.files.moveItems(moveTargets, moveDestination, projectRoot);
       // Remove completed sources before broadcasting the new paths to selection listeners.
       clearSelected(new Set(res.moved.map((item) => item.from)));
@@ -288,7 +308,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
   async function undoMovedItems(moved: Array<{ from: string; to: string; directory: boolean }>) {
     if (!projectRoot || moved.length === 0) return;
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+      await flushWorkspaceAutoSaves();
       const byOriginalParent = new Map<string, Array<{ from: string; to: string; directory: boolean }>>();
       for (const item of moved) {
         const origParent = parentDirOfPath(item.from);
@@ -329,7 +349,7 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
     if (moving || !projectRoot || sourcePaths.length === 0 || !targetDir) return false;
     setMoving(true);
     try {
-      if (!(await flushAllAutoSaves("workbench"))) throw new Error(t("cm.spaceMut.saveRightPaneFirst"));
+      await flushWorkspaceAutoSaves();
       const res = await window.veloom.files.moveItems(sourcePaths, targetDir, projectRoot);
       const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
       const movedMeta: Array<{ from: string; to: string; directory: boolean }> = [];
@@ -411,10 +431,13 @@ export function createSpaceFileMutations(ctx: SpaceFileMutationsInput) {
       return;
     }
     const deleted = new Set<string>();
+    const entryByPath = new Map((knownEntries ?? []).map((entry) => [entry.path, entry]));
     try {
       for (const target of selectedPaths) {
         await window.veloom.files.deleteItem(target, projectRoot);
         deleted.add(target);
+        const entry = entryByPath.get(target);
+        notifyDeleted(target, entry ? entry.isDirectory : true);
       }
       setStatusMessage(t("cm.spaceMut.trashedBatch", { count: deleted.size }));
       clearSelected();

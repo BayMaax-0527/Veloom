@@ -643,7 +643,11 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
             return additions.length ? [...prev, ...additions] : prev;
           });
           requestAnimationFrame(() =>
-            document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+            document
+              .querySelector<HTMLTextAreaElement>(
+                inline ? "#vl-quick-conversation .composer-textarea" : ".vl-main .composer-textarea"
+              )
+              ?.focus()
           );
         }}
         onSaveQuote={async (quote, target, domain) => {

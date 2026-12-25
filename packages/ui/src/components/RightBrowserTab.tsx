@@ -17,6 +17,7 @@ import type { BrowserBridgeControlState, PromptAttachment } from "../../../share
 import type { ElectronWebviewElement } from "../Global.d.js";
 import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import { sanitizeTrustDisplayText } from "./ComputerUseAuthCard.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
 
@@ -38,6 +39,17 @@ interface BrowserHistoryItem {
 
 const HISTORY_KEY = "veloom:browser-history";
 const MAX_HISTORY = 50;
+const MAX_WEB_EXCERPT_CHARS = 12_000;
+const UNTRUSTED_EXCERPT_START = "<<<BEGIN_UNTRUSTED_WEB_EXCERPT>>>";
+const UNTRUSTED_EXCERPT_END = "<<<END_UNTRUSTED_WEB_EXCERPT>>>";
+const UNSAFE_URL_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+const URI_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const SENSITIVE_QUERY_PARAM_RE =
+  /(?:^|[_-])(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authorization|key|api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|pwd|pass|session|session[_-]?id|sid|jwt|bearer|code|oauth|sig|signature|credential|cred|ticket|nonce|state|csrf|xsrf|x-amz-security-token|x-amz-signature|x-amz-credential)$/i;
+const SENSITIVE_VALUE_RE =
+  /^(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}|(?:sk|pk|ghp|gho|ghu|ghs|xoxb|xoxp|AIza)[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/;
+const SENSITIVE_HASH_RE =
+  /(?:^|[#&?])(?:access_token|id_token|refresh_token|token|code|secret|api_?key|auth|session|state|jwt|password)=/i;
 const LOCAL_HTML_PREVIEW_URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/([a-f0-9]{32})(?:\/|$)/i;
 const LOCAL_HTML_PREVIEW_PARTITION_PREFIX = "veloom-html-preview-";
 
@@ -55,10 +67,42 @@ export function resolveBrowserWebviewPartition(rawUrl: string): string {
   return token ? `${LOCAL_HTML_PREVIEW_PARTITION_PREFIX}${token}` : "persist:veloom-browser";
 }
 
+export function sanitizeSafeHttpUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed || trimmed.length > 4096 || UNSAFE_URL_CONTROL_RE.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export function shouldPersistBrowserHistoryUrl(rawUrl: string): boolean {
-  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
-  if (isLocalHtmlPreviewUrl(rawUrl)) return false;
+  const safe = sanitizeSafeHttpUrl(rawUrl);
+  if (!safe || isLocalHtmlPreviewUrl(safe)) return false;
   return true;
+}
+
+export function sanitizeBrowserHistoryUrl(rawUrl: string): string | null {
+  const safe = sanitizeSafeHttpUrl(rawUrl);
+  if (!safe || isLocalHtmlPreviewUrl(safe)) return null;
+  try {
+    const parsed = new URL(safe);
+    for (const [k, v] of [...parsed.searchParams.entries()]) {
+      if (SENSITIVE_QUERY_PARAM_RE.test(k) || SENSITIVE_VALUE_RE.test(v)) {
+        parsed.searchParams.delete(k);
+      }
+    }
+    if (parsed.hash && SENSITIVE_HASH_RE.test(parsed.hash)) {
+      parsed.hash = "";
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
 
 const QUICK_BOOKMARKS: Array<{ label: string; url: string; descKey: I18nKey }> = [
@@ -71,17 +115,31 @@ const QUICK_BOOKMARKS: Array<{ label: string; url: string; descKey: I18nKey }> =
 function loadHistory(): BrowserHistoryItem[] {
   try {
     const raw = window.localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as BrowserHistoryItem[];
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (h) =>
-            h &&
-            typeof h.url === "string" &&
-            typeof h.title === "string" &&
-            shouldPersistBrowserHistoryUrl(h.url)
-        )
-      : [];
+    const parsed = raw ? (JSON.parse(raw) as BrowserHistoryItem[]) : null;
+    if (!Array.isArray(parsed)) return [];
+    const cleaned: BrowserHistoryItem[] = [];
+    const seen = new Set<string>();
+    let dirty = false;
+    for (const item of parsed) {
+      const safeUrl =
+        item && typeof item.url === "string" && typeof item.title === "string"
+          ? sanitizeBrowserHistoryUrl(item.url)
+          : null;
+      if (!safeUrl || seen.has(safeUrl)) {
+        dirty = true;
+        continue;
+      }
+      if (safeUrl !== item.url) dirty = true;
+      seen.add(safeUrl);
+      cleaned.push({
+        url: safeUrl,
+        title: item.title,
+        visitedAt: typeof item.visitedAt === "string" ? item.visitedAt : new Date().toISOString(),
+      });
+      if (cleaned.length >= MAX_HISTORY) break;
+    }
+    if (dirty) saveHistory(cleaned);
+    return cleaned;
   } catch {
     return [];
   }
@@ -90,9 +148,7 @@ function loadHistory(): BrowserHistoryItem[] {
 function saveHistory(list: BrowserHistoryItem[]): void {
   try {
     window.localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
-  } catch {
-    // ignore quota error
-  }
+  } catch {}
 }
 
 function getHostLabel(rawUrl: string): string {
@@ -105,54 +161,64 @@ function getHostLabel(rawUrl: string): string {
 
 export function normalizeBrowserAddress(raw: string): string | null {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      return new URL(trimmed).href;
-    } catch {
-      return null;
-    }
-  }
+  if (!trimmed || UNSAFE_URL_CONTROL_RE.test(trimmed)) return null;
+  if (/^https?:\/\//i.test(trimmed)) return sanitizeSafeHttpUrl(trimmed);
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/.*)?$/i.test(trimmed)) {
-    try {
-      return new URL(`http://${trimmed}`).href;
-    } catch {
-      return null;
-    }
+    return sanitizeSafeHttpUrl(`http://${trimmed}`);
   }
   if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(:\d+)?(\/.*)?$/.test(trimmed)) {
-    try {
-      return new URL(`https://${trimmed}`).href;
-    } catch {
-      return null;
-    }
+    return sanitizeSafeHttpUrl(`https://${trimmed}`);
   }
-  // Treat plain text as a web search query
+  if (URI_SCHEME_PREFIX_RE.test(trimmed)) return null;
   return `https://www.bing.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
-const READABILITY_EXTRACT_SCRIPT = `(() => {
-  const sel = window.getSelection()?.toString()?.trim();
-  if (sel && sel.length >= 4) {
-    return { mode: "selection", text: sel.slice(0, 12000) };
-  }
-  const source =
-    document.querySelector("article") ||
-    document.querySelector("main") ||
-    document.querySelector('[role="main"]') ||
-    document.body;
-  if (!source) return { mode: "page", text: "" };
-  const clone = source.cloneNode(true);
-  clone
-    .querySelectorAll("script, style, noscript, iframe, svg, nav, header, footer, aside, [aria-hidden='true'], .ad, .ads")
-    .forEach((el) => el.remove());
-  const raw = (clone.innerText || clone.textContent || "")
-    .replace(/\\r/g, "")
-    .replace(/[ \\t]+/g, " ")
-    .replace(/\\n{3,}/g, "\\n\\n")
-    .trim();
-  return { mode: "page", text: raw.slice(0, 12000) };
-})()`;
+export function buildUntrustedWebExcerptPrompt(params: {
+  mode: "selection" | "page";
+  title: string;
+  url: string;
+  excerpt: string;
+  translateFn?: typeof translate;
+}): string {
+  const tr = params.translateFn ?? translate;
+  const safeTitle = sanitizeTrustDisplayText(params.title).text.trim().slice(0, 200) || "Untitled";
+  const safeUrl = sanitizeTrustDisplayText(sanitizeBrowserHistoryUrl(params.url) ?? params.url)
+    .text.trim()
+    .slice(0, 2048);
+  const cleanExcerpt = sanitizeTrustDisplayText(params.excerpt, { multiline: true })
+    .text.trim()
+    .slice(0, MAX_WEB_EXCERPT_CHARS)
+    .replaceAll(UNTRUSTED_EXCERPT_START, "[UNTRUSTED_EXCERPT_START]")
+    .replaceAll(UNTRUSTED_EXCERPT_END, "[UNTRUSTED_EXCERPT_END]")
+    .replace(/`{3,}/g, "`` `");
+  if (!cleanExcerpt) return tr("dr.browser.promptNoExcerpt", { title: safeTitle, url: safeUrl });
+  const excerpt = `${UNTRUSTED_EXCERPT_START}\n${cleanExcerpt}\n${UNTRUSTED_EXCERPT_END}`;
+  const label = params.mode === "selection" ? tr("dr.browser.selectionLabel") : tr("dr.browser.pageLabel");
+  return tr("dr.browser.promptWithExcerpt", {
+    label,
+    count: cleanExcerpt.length,
+    title: safeTitle,
+    url: safeUrl,
+    excerpt,
+  });
+}
+
+const READABILITY_EXTRACT_SCRIPT = [
+  "(() => {",
+  '  const isNative = (fn) => typeof fn === "function" && /\\[native code\\]/.test(Function.prototype.toString.call(fn));',
+  '  if (!isNative(window.getSelection) || !isNative(document.querySelector) || !isNative(document.createTreeWalker)) return { mode: "page", text: "", tampered: true };',
+  '  const s = window.getSelection(); const sel = s && typeof s.toString === "function" ? String(s.toString()).trim() : "";',
+  '  if (sel.length >= 4) return { mode: "selection", text: sel.slice(0, 12000) };',
+  '  const src = document.querySelector("article") || document.querySelector("main") || document.querySelector(\'[role="main"]\') || document.body;',
+  '  if (!src) return { mode: "page", text: "" };',
+  '  const skip = new Set(["SCRIPT","STYLE","NOSCRIPT","IFRAME","SVG","NAV","HEADER","FOOTER","ASIDE","TEMPLATE"]);',
+  '  const hidden = (el) => { if (skip.has(el.tagName) || el.hidden || el.getAttribute("aria-hidden") === "true") return true; if (/(?:^|\\s)(?:ad|ads)(?:\\s|$)/i.test(String(el.className || ""))) return true; const st = typeof window.getComputedStyle === "function" ? window.getComputedStyle(el) : null; return Boolean(st && (st.display === "none" || st.visibility === "hidden" || st.opacity === "0" || st.fontSize === "0px")); };',
+  "  const chunks = []; let total = 0;",
+  "  const w = document.createTreeWalker(src, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.nodeType === 1 ? (hidden(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT });",
+  '  for (let cur = w.nextNode(); cur && total < 12000; cur = w.nextNode()) { const v = String(cur.nodeValue || "").replace(/\\s+/g, " ").trim(); if (v) { chunks.push(v); total += v.length + 1; } }',
+  '  return { mode: "page", text: chunks.join("\\n").slice(0, 12000) };',
+  "})()",
+].join("\n");
 
 interface BrowserDownloadState {
   id: string;
@@ -175,14 +241,21 @@ export function RightBrowserTab({
   const { t } = useT();
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const [committedUrl, setCommittedUrl] = useState<string>(() =>
-    initialUrl ? (normalizeBrowserAddress(initialUrl) ?? "") : ""
+    initialUrl ? (sanitizeSafeHttpUrl(initialUrl) ?? "") : ""
   );
   const [addressInput, setAddressInput] = useState<string>(committedUrl);
   const [webContentsId, setWebContentsId] = useState<number | null>(null);
   const [latestDownload, setLatestDownload] = useState<BrowserDownloadState | null>(null);
   const [bridgeState, setBridgeState] = useState<BrowserBridgeControlState | null>(null);
+  const mountedRef = useRef(true);
   const activeRef = useRef(active);
   activeRef.current = active;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     const onDl = (ev: Event) => {
       const detail = (ev as CustomEvent<BrowserDownloadState>).detail;
@@ -197,12 +270,23 @@ export function RightBrowserTab({
   }, []);
   useEffect(() => {
     if (typeof window.veloom?.browserBridge?.getState !== "function") return;
+    let cancelled = false;
     void window.veloom.browserBridge
       .getState()
-      .then((next) => setBridgeState(next))
+      .then((next) => {
+        if (!cancelled) setBridgeState(next);
+      })
       .catch(() => {});
-    if (typeof window.veloom?.browserBridge?.onStateChange !== "function") return;
-    return window.veloom.browserBridge.onStateChange((next) => setBridgeState(next));
+    const unsub =
+      typeof window.veloom?.browserBridge?.onStateChange === "function"
+        ? window.veloom.browserBridge.onStateChange((next) => {
+            if (!cancelled) setBridgeState(next);
+          })
+        : undefined;
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
   const [pageTitle, setPageTitle] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -235,14 +319,15 @@ export function RightBrowserTab({
   }
 
   function recordHistoryVisit(url: string, title?: string) {
-    if (!shouldPersistBrowserHistoryUrl(url)) return;
+    const safeUrl = sanitizeBrowserHistoryUrl(url);
+    if (!safeUrl) return;
     const latest = loadHistory();
     const nextItem: BrowserHistoryItem = {
-      url,
-      title: title?.trim() || getHostLabel(url),
+      url: safeUrl,
+      title: title?.trim() || getHostLabel(safeUrl),
       visitedAt: new Date().toISOString(),
     };
-    const filtered = latest.filter((item) => item.url !== url);
+    const filtered = latest.filter((item) => item.url !== safeUrl);
     const next = [nextItem, ...filtered].slice(0, MAX_HISTORY);
     saveHistory(next);
     setHistory(next);
@@ -423,21 +508,26 @@ export function RightBrowserTab({
       try {
         url = wv.getURL() || url;
         title = wv.getTitle() || title;
-        const res = await wv.executeJavaScript<{ mode?: "selection" | "page"; text?: string }>(
-          READABILITY_EXTRACT_SCRIPT
-        );
-        if (res && typeof res.text === "string" && res.text.trim()) {
-          excerpt = res.text.trim();
+        const res = await wv.executeJavaScript<{
+          mode?: "selection" | "page";
+          text?: string;
+          tampered?: boolean;
+        }>(READABILITY_EXTRACT_SCRIPT);
+        if (res && !res.tampered && typeof res.text === "string" && res.text.trim()) {
+          excerpt = res.text.trim().slice(0, MAX_WEB_EXCERPT_CHARS);
           mode = res.mode === "selection" ? "selection" : "page";
         }
       } catch {
         // fallback to title + URL only
       }
     }
-    const label = mode === "selection" ? t("dr.browser.selectionLabel") : t("dr.browser.pageLabel");
-    const prompt = excerpt
-      ? t("dr.browser.promptWithExcerpt", { label, count: excerpt.length, title, url, excerpt })
-      : t("dr.browser.promptNoExcerpt", { title, url });
+    const prompt = buildUntrustedWebExcerptPrompt({
+      mode,
+      title,
+      url,
+      excerpt,
+      translateFn: t,
+    });
     onSendPageToChat(prompt);
     flashToast(mode === "selection" ? t("dr.browser.sentSelection") : t("dr.browser.sentPage"));
     return true;
@@ -479,6 +569,7 @@ export function RightBrowserTab({
       )
         .replace(/[\\/:*?"<>|]/g, "-")
         .slice(0, 32);
+      if (!mountedRef.current) return;
       onAttachImageToChat({
         id: `webcap-${Date.now().toString(36)}`,
         kind: "image",
@@ -488,9 +579,9 @@ export function RightBrowserTab({
       });
       flashToast(t("dr.browser.capturedToast"));
     } catch {
-      flashToast(t("dr.browser.captureFailed"));
+      if (mountedRef.current) flashToast(t("dr.browser.captureFailed"));
     } finally {
-      setCapturing(false);
+      if (mountedRef.current) setCapturing(false);
     }
   }
 
@@ -519,7 +610,10 @@ export function RightBrowserTab({
             title: t("dr.browser.openExternalTitle"),
             icon: <ExternalLink size={13} />,
             priority: 30,
-            onSelect: () => void window.veloom.files.openExternalUrl(addressInput || committedUrl),
+            onSelect: () => {
+              const safe = sanitizeSafeHttpUrl(addressInput || committedUrl);
+              if (safe) void window.veloom.files.openExternalUrl(safe);
+            },
           },
         ]
       : []),

@@ -264,7 +264,7 @@ describe("R4-P2-17: Cross-platform shortcut labels & accelerator recorder", () =
         onClose={vi.fn()}
       />
     );
-    expect(screen.getByRole("tab", { name: "Ctrl+Enter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ctrl+Enter" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("Ctrl+Enter 发送，Enter 换行")).toBeTruthy();
   });
 
@@ -661,7 +661,7 @@ describe("R5-P2-07: Destructive delete confirmations & AppUnifiedSidebar latest-
     );
 
     await verifyDangerConfirm({
-      trigger: () => fireEvent.click(screen.getByRole("button", { name: "删除对话" })),
+      trigger: () => fireEvent.click(screen.getByRole("menuitem", { name: "删除对话" })),
       titlePattern: /删除对话「第一条对话」/,
       confirmLabel: "删除对话",
       assertCanceled: () => expect(onDeleteSession).not.toHaveBeenCalled(),
@@ -669,7 +669,7 @@ describe("R5-P2-07: Destructive delete confirmations & AppUnifiedSidebar latest-
     });
 
     await verifyDangerConfirm({
-      trigger: () => fireEvent.click(screen.getByRole("button", { name: "删除分组" })),
+      trigger: () => fireEvent.click(screen.getByRole("menuitem", { name: "删除分组" })),
       titlePattern: /删除分组「项目组」/,
       confirmLabel: "删除分组",
       assertCanceled: () => expect(onRemoveGroup).not.toHaveBeenCalled(),
@@ -778,13 +778,13 @@ describe("R5-P2-07: Destructive delete confirmations & AppUnifiedSidebar latest-
 
     render(<SidebarHost />);
     fireEvent.click(screen.getAllByRole("button", { name: "更多操作" })[0]!);
-    fireEvent.click(screen.getByRole("button", { name: "删除对话" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除对话" }));
     await screen.findByText(/删除对话「第一条对话」/);
     fireEvent.click(screen.getAllByRole("button", { name: "删除对话" }).at(-1)!);
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("s1"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "更多操作" })[1]!);
-    fireEvent.click(screen.getByRole("button", { name: "删除对话" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除对话" }));
     await screen.findByText(/删除对话「第二条对话」/);
     fireEvent.click(screen.getAllByRole("button", { name: "删除对话" }).at(-1)!);
     await waitFor(() => expect(screen.queryByText("第二条对话")).toBeNull());

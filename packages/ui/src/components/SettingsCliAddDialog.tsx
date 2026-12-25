@@ -20,6 +20,7 @@ import type {
   CliInstallEvent,
   ProviderInfo,
 } from "../../../shared/src/Types.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 import { ProviderBrandIcon } from "./ProviderBrandIcon.js";
@@ -55,10 +56,34 @@ export function SettingsCliAddDialog({
   const [installLogs, setInstallLogs] = useState("");
   const [installError, setInstallError] = useState<string | null>(null);
   const [installedProvider, setInstalledProvider] = useState<ProviderInfo | null>(null);
+  const [restoringIds, setRestoringIds] = useState<Set<string>>(() => new Set());
   const logRef = useRef<HTMLPreElement | null>(null);
+  const mountedRef = useRef(true);
+  const installingItemIdRef = useRef<string | null>(null);
+  const catalogSeqRef = useRef(0);
 
   useEffect(() => {
-    if (!open) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const activeId = installingItemIdRef.current;
+      if (activeId) {
+        installingItemIdRef.current = null;
+        void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      const activeId = installingItemIdRef.current;
+      if (activeId) {
+        installingItemIdRef.current = null;
+        setInstalling(false);
+        void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
+      }
+      return;
+    }
     setTab(initialTab);
     setSelectedItem(null);
     setInstalledProvider(null);
@@ -77,19 +102,22 @@ export function SettingsCliAddDialog({
   useEffect(() => {
     if (!open) return;
     return window.veloom.providers.onCliInstallEvent((ev: CliInstallEvent) => {
-      if (!selectedItem || ev.providerId !== selectedItem.id) return;
+      if (!mountedRef.current || !selectedItem || ev.providerId !== selectedItem.id) return;
       if (ev.message) setInstallPhaseText(ev.message);
       if (ev.logChunk) {
         setInstallLogs((prev) => `${prev}${ev.logChunk}`.slice(-8000));
       }
       if (ev.phase === "done") {
+        if (installingItemIdRef.current === ev.providerId) installingItemIdRef.current = null;
         setInstalling(false);
         setInstallError(null);
         if (ev.provider) setInstalledProvider(ev.provider);
       } else if (ev.phase === "error") {
+        if (installingItemIdRef.current === ev.providerId) installingItemIdRef.current = null;
         setInstalling(false);
         setInstallError(ev.error || t("sp.cliAdd.installFailed"));
       } else if (ev.phase === "canceled") {
+        if (installingItemIdRef.current === ev.providerId) installingItemIdRef.current = null;
         setInstalling(false);
         setInstallPhaseText(t("sp.cliAdd.installCanceled"));
       }
@@ -97,18 +125,22 @@ export function SettingsCliAddDialog({
   }, [open, selectedItem, t]);
 
   async function loadCatalog(forceRefresh: boolean) {
+    const seq = ++catalogSeqRef.current;
     setLoading(true);
     try {
       const res = await window.veloom.providers.getCliCatalog(forceRefresh);
+      if (!mountedRef.current || seq !== catalogSeqRef.current) return;
       setCatalog(res);
       setCustomDir((prev) => prev || res.currentInstallDir || res.defaultCustomInstallDir);
       if (res.currentInstallDir) {
         setInstallScope("custom");
       }
     } catch (err) {
-      onNotice(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && seq === catalogSeqRef.current) {
+        onNotice(formatIpcError(err, t("error.actionFailed")));
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === catalogSeqRef.current) setLoading(false);
     }
   }
 
@@ -142,18 +174,21 @@ export function SettingsCliAddDialog({
   }
 
   async function handleStartInstall() {
-    if (!selectedItem) return;
+    if (!selectedItem || installing) return;
+    const itemId = selectedItem.id;
+    installingItemIdRef.current = itemId;
     setInstalling(true);
     setInstallError(null);
     setInstallLogs("");
     setInstallPhaseText(t("sp.cliAdd.preparingInstall", { label: selectedItem.label }));
     try {
       const res = await window.veloom.providers.installCli({
-        providerId: selectedItem.id,
+        providerId: itemId,
         installOptionId: selectedOptionId || undefined,
         scope: installScope,
         customDir: installScope === "custom" ? customDir.trim() || catalog?.defaultCustomInstallDir : null,
       });
+      if (!mountedRef.current) return;
       if (!res.ok) {
         setInstallError(res.error || t("sp.cliAdd.installIncomplete"));
         return;
@@ -163,22 +198,26 @@ export function SettingsCliAddDialog({
       }
       await onProvidersChanged();
       await loadCatalog(false);
-      onNotice(t("sp.cliAdd.installDoneNotice", { label: selectedItem.label }));
+      if (mountedRef.current) onNotice(t("sp.cliAdd.installDoneNotice", { label: selectedItem.label }));
     } catch (err) {
-      setInstallError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) setInstallError(formatIpcError(err, t("sp.cliAdd.installFailed")));
     } finally {
-      setInstalling(false);
+      if (installingItemIdRef.current === itemId) installingItemIdRef.current = null;
+      if (mountedRef.current) setInstalling(false);
     }
   }
 
   async function handleInstallAdapter(item: CliCatalogItem) {
+    if (installing) return;
     openItemSetup(item);
+    installingItemIdRef.current = item.id;
     setInstalling(true);
     setInstallError(null);
     setInstallLogs("");
     setInstallPhaseText(t("sp.cliAdd.installingAdapter", { label: item.label }));
     try {
       const res = await window.veloom.providers.installCliAdapter(item.id);
+      if (!mountedRef.current) return;
       if (!res.ok) {
         setInstallError(res.error || t("sp.cliAdd.adapterInstallFailed"));
         return;
@@ -186,16 +225,33 @@ export function SettingsCliAddDialog({
       if (res.provider) setInstalledProvider(res.provider);
       await onProvidersChanged();
       await loadCatalog(false);
+    } catch (err) {
+      if (mountedRef.current) setInstallError(formatIpcError(err, t("sp.cliAdd.adapterInstallFailed")));
     } finally {
-      setInstalling(false);
+      if (installingItemIdRef.current === item.id) installingItemIdRef.current = null;
+      if (mountedRef.current) setInstalling(false);
     }
   }
 
   async function handleRestoreHidden(item: CliCatalogItem) {
-    await window.veloom.providers.setCliHidden(item.id, false);
-    await onProvidersChanged();
-    await loadCatalog(false);
-    onNotice(t("sp.cliAdd.restoredNotice", { label: item.label }));
+    if (restoringIds.has(item.id)) return;
+    setRestoringIds((prev) => new Set(prev).add(item.id));
+    try {
+      await window.veloom.providers.setCliHidden(item.id, false);
+      await onProvidersChanged();
+      await loadCatalog(false);
+      if (mountedRef.current) onNotice(t("sp.cliAdd.restoredNotice", { label: item.label }));
+    } catch (err) {
+      if (mountedRef.current) onNotice(formatIpcError(err, t("error.actionFailed")));
+    } finally {
+      if (mountedRef.current) {
+        setRestoringIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+      }
+    }
   }
 
   const hiddenItems = useMemo(() => (catalog?.items ?? []).filter((item) => item.hidden), [catalog]);
@@ -263,8 +319,11 @@ export function SettingsCliAddDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (!next && installing && selectedItem) {
-          void window.veloom.providers.cancelCliInstall(selectedItem.id);
+        if (!next && installingItemIdRef.current) {
+          const activeId = installingItemIdRef.current;
+          installingItemIdRef.current = null;
+          setInstalling(false);
+          void window.veloom.providers.cancelCliInstall(activeId).catch(() => {});
         }
         onOpenChange(next);
       }}
@@ -414,9 +473,14 @@ export function SettingsCliAddDialog({
                             <button
                               type="button"
                               className="vl-modal-pill-btn is-primary"
+                              disabled={restoringIds.has(item.id)}
                               onClick={() => void handleRestoreHidden(item)}
                             >
-                              <Eye size={12} />
+                              {restoringIds.has(item.id) ? (
+                                <Loader2 size={12} className="spin" />
+                              ) : (
+                                <Eye size={12} />
+                              )}
                               <span>{t("sp.cliAdd.restoreShow")}</span>
                             </button>
                           ) : item.installed && !item.ready && item.adapterPackage ? (

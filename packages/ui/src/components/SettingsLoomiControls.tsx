@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
-import { t as translate, type I18nKey } from "@veloom/shared/I18n.js";
+import type { I18nKey } from "@veloom/shared/I18n.js";
 import {
   defaultEventBatchLimit,
   type EventBatchLimit,
@@ -80,15 +80,16 @@ export function useLoomiSettings(
 }
 
 export function LoomiUnavailable({ loomi }: { loomi?: LoomiSettings }) {
+  const { t } = useT();
   if (!loomi?.options)
     return (
       <div className="vl-settings-row">
         <div>
-          <p role="status">{translate("sc.loomi.notLoaded", { name: loomi?.displayName ?? "Loomi" })}</p>
+          <p role="status">{t("sc.loomi.notLoaded", { name: loomi?.displayName ?? "Loomi" })}</p>
         </div>
         {loomi?.refresh && (
           <button type="button" className="vl-modal-pill-btn" onClick={() => void loomi.refresh?.()}>
-            {translate("sc.loomi.reload")}
+            {t("sc.loomi.reload")}
           </button>
         )}
       </div>
@@ -122,7 +123,7 @@ const EVENT_BATCH_LABEL_KEYS: Record<EventBatchLimit, I18nKey> = {
 };
 
 export function LoomiCadenceRows({ loomi, status }: { loomi?: LoomiSettings; status?: BackgroundStatus }) {
-  const t = translate;
+  const { t } = useT();
   const settings = loomi?.options?.selection.automation ?? manualOnly;
   const disabled = !canConfigureLoomi(loomi);
   const name = loomi?.displayName ?? "Loomi";
@@ -261,7 +262,7 @@ export function LoomiBackground({
   loomi?: LoomiSettings;
   showUnavailable?: boolean;
 }) {
-  const t = translate;
+  const { t } = useT();
   const settings = loomi?.options?.selection.automation ?? manualOnly;
   const inactive = settings.cadence === "manual" && !settings.events;
   const name = loomi?.displayName ?? "Loomi";
@@ -290,7 +291,7 @@ export function LoomiBackground({
 }
 
 export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
-  const t = translate;
+  const { t } = useT();
   const settings: CoreAutomation = loomi?.options?.selection.automation ?? manualOnly;
   const disabled = !canConfigureLoomi(loomi);
   const name = loomi?.displayName ?? "Loomi";
@@ -378,13 +379,14 @@ export function LoomiReminderRows({ loomi }: { loomi?: LoomiSettings }) {
 }
 
 export function LoomiReminders({ loomi }: { loomi?: LoomiSettings }) {
+  const { t } = useT();
   return (
     <section className="vl-settings-section">
       <header>
-        <h3>{translate("sc.loomi.remindersHeading", { name: loomi?.displayName ?? "Loomi" })}</h3>
+        <h3>{t("sc.loomi.remindersHeading", { name: loomi?.displayName ?? "Loomi" })}</h3>
       </header>
       <div className="vl-settings-list">
-        {LoomiReminderRows({ loomi })}
+        <LoomiReminderRows loomi={loomi} />
         <LoomiUnavailable loomi={loomi} />
       </div>
     </section>

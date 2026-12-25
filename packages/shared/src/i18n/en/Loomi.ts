@@ -28,13 +28,9 @@ export const EN_LOOMI = {
   "delivery.mail.ccHint":
     "Cc recipients are added manually only (no Bcc); verify every address before sending.",
   "delivery.mail.attachLabel": "Attach authorized space files",
-  "delivery.mail.attachLimitHint":
-    "Up to 4 files totaling 512 KiB; SHA-256 is re-verified by host before sending.",
   "delivery.calendar.writeButton": "Write to system calendar",
   "delivery.calendar.writeTitle": "Review macOS calendar write",
   "delivery.calendar.writeBadge": "Writable macOS calendar",
-  "delivery.plugin.createTask": "Create Feishu task",
-  "delivery.plugin.sendGroup": "Send group message",
   "loomi.composer.recordPlaceholder": "Save locally—paste screenshots or drop files…",
   "loomi.composer.todoPlaceholder": "Write down a to-do or drop files…",
   "loomi.composer.attachPlaceholder": "How would you like me to handle these materials?",

@@ -1,8 +1,18 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo } from "react";
 import { useReactFlow, type Edge, type Node } from "@xyflow/react";
+import {
+  dirnameWorkspacePath,
+  isWindowsDrivePath,
+  resolvePathWithinRoot,
+} from "@veloom/shared/WorkspacePath.js";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
-import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import {
+  sanitizeMindMapWebUrl,
+  type MindMapDocument,
+  type MindMapNode,
+  type MindMapRef,
+} from "../../../../shared/src/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
 import { isSafeDocumentImage } from "../markdown/RichFormatting.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
@@ -19,6 +29,22 @@ import {
   type TopicNodeData,
   type WireEdgeData,
 } from "./MindMapTypes.js";
+
+function resolveSafeMindMapFileRef(
+  rawTarget: string,
+  filePath: string,
+  projectRoot: string | null
+): string | null {
+  const trimmed = (rawTarget || "").trim();
+  if (!trimmed || !projectRoot) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !isWindowsDrivePath(trimmed)) return null;
+  const clean = trimmed.split(/[?#]/)[0] || "";
+  if (!clean) return null;
+  const preferDocDir =
+    clean.startsWith("./") || clean.startsWith("../") || clean.startsWith(".\\") || clean.startsWith("..\\");
+  const baseDir = preferDocDir && filePath ? dirnameWorkspacePath(filePath) : projectRoot;
+  return resolvePathWithinRoot(clean, baseDir, projectRoot, false);
+}
 
 export interface UseMindMapGraphParams {
   doc: MindMapDocument;
@@ -305,25 +331,21 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         return "";
       },
       openUrl: (url) => {
-        if (onOpenWebUrl) onOpenWebUrl(url);
-        else void window.veloom.files.openExternalUrl(url);
+        const safeUrl = sanitizeMindMapWebUrl(url);
+        if (!safeUrl) {
+          setNotice(t("ms.mm.urlProtocolError"));
+          return;
+        }
+        if (onOpenWebUrl) onOpenWebUrl(safeUrl);
+        else void window.veloom.files.openExternalUrl(safeUrl);
       },
       openFileRef: (n) => {
         const refs = getNodeFileRefs(n);
         if (refs.length === 0) return;
         if (refs.length === 1 && refs[0].kind === "file" && onOpenLocalFile) {
-          const target = refs[0].target.trim();
-          if (
-            target.startsWith("/") &&
-            projectRoot &&
-            target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)
-          ) {
-            onOpenLocalFile(target);
-            return;
-          }
-          if (!target.startsWith("/") && projectRoot) {
-            const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
-            onOpenLocalFile(absPath);
+          const safeAbsPath = resolveSafeMindMapFileRef(refs[0].target, filePath, projectRoot);
+          if (safeAbsPath) {
+            onOpenLocalFile(safeAbsPath);
             return;
           }
         }
@@ -357,6 +379,8 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       onOpenWebUrl,
       onOpenLocalFile,
       saveNow,
+      setNotice,
+      t,
     ]
   );
 
@@ -407,30 +431,25 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
   const openSingleRef = useCallback(
     (ref: MindMapRef) => {
       if (ref.kind === "url") {
-        if (onOpenWebUrl) onOpenWebUrl(ref.target);
-        else void window.veloom.files.openExternalUrl(ref.target);
+        const safeUrl = sanitizeMindMapWebUrl(ref.target);
+        if (!safeUrl) {
+          setNotice(t("ms.mm.urlProtocolError"));
+          return;
+        }
+        if (onOpenWebUrl) onOpenWebUrl(safeUrl);
+        else void window.veloom.files.openExternalUrl(safeUrl);
         return;
       }
       if (ref.kind === "file") {
-        const target = ref.target.trim();
-        if (onOpenLocalFile && projectRoot && target.startsWith(`${projectRoot.replace(/\/+$/, "")}/`)) {
+        const safeAbsPath = resolveSafeMindMapFileRef(ref.target, filePath, projectRoot);
+        if (onOpenLocalFile && safeAbsPath) {
           setDialog(null);
-          onOpenLocalFile(target);
+          onOpenLocalFile(safeAbsPath);
           return;
         }
-        if (onOpenLocalFile && !target.startsWith("/") && projectRoot) {
-          const absPath = `${projectRoot.replace(/\/+$/, "")}/${target.replace(/^\.\//, "")}`;
-          setDialog(null);
-          onOpenLocalFile(absPath);
-          return;
-        }
-        if (
-          target.startsWith("/") &&
-          projectRoot &&
-          typeof window.veloom?.files?.revealInFinder === "function"
-        ) {
-          void window.veloom.files.revealInFinder(target, projectRoot).catch(() => {
-            void navigator.clipboard?.writeText(target);
+        if (safeAbsPath && projectRoot && typeof window.veloom?.files?.revealInFinder === "function") {
+          void window.veloom.files.revealInFinder(safeAbsPath, projectRoot).catch(() => {
+            void navigator.clipboard?.writeText(ref.target);
             setNotice(t("ms.mm.copiedFilePath"));
           });
           return;
@@ -439,7 +458,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       void navigator.clipboard?.writeText(ref.target);
       setNotice(t("ms.mm.copiedFilePath"));
     },
-    [onOpenLocalFile, onOpenWebUrl, projectRoot, setDialog, setNotice, t]
+    [filePath, onOpenLocalFile, onOpenWebUrl, projectRoot, setDialog, setNotice, t]
   );
 
   const submitUrlOrFileDialog = useCallback(() => {
@@ -449,10 +468,8 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       setDialogError(t("ms.mm.urlRequiredError"));
       return;
     }
-    try {
-      const u = new URL(trimmed);
-      if (!["http:", "https:"].includes(u.protocol)) throw new Error();
-    } catch {
+    const safeUrl = sanitizeMindMapWebUrl(trimmed);
+    if (!safeUrl) {
       setDialogError(t("ms.mm.urlProtocolError"));
       return;
     }
@@ -460,7 +477,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
     commitDoc(
       updateNode(base, dialog.nodeId, (n) => ({
         ...n,
-        url: trimmed,
+        url: safeUrl,
       }))
     );
     setTyping(null);

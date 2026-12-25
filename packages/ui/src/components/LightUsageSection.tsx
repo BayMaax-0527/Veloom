@@ -1,7 +1,9 @@
 import { formatLocaleNumber } from "@veloom/shared/I18n.js";
+import { formatIpcError } from "../app/ErrorMessages.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Switch from "@radix-ui/react-switch";
 import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { BudgetNotice, budgetSubtotal } from "./BudgetNotice.js";
@@ -192,15 +194,25 @@ export function LightUsageSection({
   const [projectOnly, setProjectOnly] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [budgetStatus, setBudgetStatus] = useState<BudgetStatusSnapshot | null>(null);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [dailyDraft, setDailyDraft] = useState(
     preferences?.budget?.dailyLimitUsd ? String(preferences.budget.dailyLimitUsd) : ""
   );
   const [monthlyDraft, setMonthlyDraft] = useState(
     preferences?.budget?.monthlyLimitUsd ? String(preferences.budget.monthlyLimitUsd) : ""
   );
+  const mountedRef = useRef(true);
+  const committingFieldsRef = useRef(new Set<string>());
   const projectMissing = projectOnly && !project;
   const ledger = useUsageLedger(range, projectOnly ? (project?.id ?? null) : null, !projectMissing);
   const { stats } = ledger;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setDailyDraft(preferences?.budget?.dailyLimitUsd ? String(preferences.budget.dailyLimitUsd) : "");
@@ -210,9 +222,9 @@ export function LightUsageSection({
   const refreshBudget = useCallback(async () => {
     try {
       const snap = await getVeloomClient().settings.getBudgetStatus();
-      setBudgetStatus(snap);
+      if (mountedRef.current) setBudgetStatus(snap);
     } catch {
-      setBudgetStatus(null);
+      if (mountedRef.current) setBudgetStatus(null);
     }
   }, []);
 
@@ -226,13 +238,62 @@ export function LightUsageSection({
     preferences?.budget?.allowUnpricedBackground,
   ]);
 
-  const commitBudgetField = async (field: "dailyLimitUsd" | "monthlyLimitUsd", raw: string) => {
+  const applyBudgetPatch = async (patch: NonNullable<AppPreferencesPatch["budget"]>) => {
     if (!onUpdatePreferences) return;
+    setBudgetError(null);
+    try {
+      await onUpdatePreferences({ budget: patch });
+      await refreshBudget();
+    } catch (err) {
+      if (mountedRef.current) setBudgetError(formatIpcError(err, t("error.saveFailed")));
+    }
+  };
+
+  const commitBudgetField = async (field: "dailyLimitUsd" | "monthlyLimitUsd", raw: string) => {
+    if (!onUpdatePreferences || committingFieldsRef.current.has(field)) return;
+    const savedValue = preferences?.budget?.[field] ?? null;
+    const setDraft = field === "dailyLimitUsd" ? setDailyDraft : setMonthlyDraft;
     const trimmed = raw.trim();
-    const num = trimmed ? Number(trimmed) : null;
-    const clean = num !== null && Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : null;
-    await onUpdatePreferences({ budget: { [field]: clean } });
-    await refreshBudget();
+    if (trimmed) {
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setDraft(savedValue ? String(savedValue) : "");
+        return;
+      }
+      const clean = Math.round(parsed * 100) / 100;
+      const formatted = String(clean);
+      setDraft(formatted);
+      if (clean === savedValue) return;
+      committingFieldsRef.current.add(field);
+      setBudgetError(null);
+      try {
+        await onUpdatePreferences({ budget: { [field]: clean } });
+        await refreshBudget();
+      } catch (err) {
+        if (mountedRef.current) {
+          setDraft(savedValue ? String(savedValue) : "");
+          setBudgetError(formatIpcError(err, t("error.saveFailed")));
+        }
+      } finally {
+        committingFieldsRef.current.delete(field);
+      }
+      return;
+    }
+    setDraft("");
+    if (savedValue === null) return;
+    committingFieldsRef.current.add(field);
+    setBudgetError(null);
+    try {
+      await onUpdatePreferences({ budget: { [field]: null } });
+      await refreshBudget();
+    } catch (err) {
+      if (mountedRef.current) {
+        setDraft(String(savedValue));
+        setBudgetError(formatIpcError(err, t("error.saveFailed")));
+      }
+    } finally {
+      committingFieldsRef.current.delete(field);
+    }
   };
 
   return (
@@ -351,12 +412,15 @@ export function LightUsageSection({
             <p>{t("cc.usage.budgetDesc")}</p>
           </header>
           <div className="vl-settings-list">
+            {budgetError && (
+              <p className="error-banner" role="alert">
+                {budgetError}
+              </p>
+            )}
             <BudgetNotice
               status={budgetStatus}
               onAllowUnpricedBackground={() => {
-                void onUpdatePreferences({ budget: { allowUnpricedBackground: true } }).then(() =>
-                  refreshBudget()
-                );
+                void applyBudgetPatch({ allowUnpricedBackground: true });
               }}
             />
             <div className="vl-settings-row">
@@ -378,7 +442,11 @@ export function LightUsageSection({
                   onChange={(e) => setDailyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
                   onBlur={(e) => void commitBudgetField("dailyLimitUsd", e.currentTarget.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void commitBudgetField("dailyLimitUsd", e.currentTarget.value);
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
                   }}
                 />
               </div>
@@ -403,7 +471,11 @@ export function LightUsageSection({
                   onChange={(e) => setMonthlyDraft(e.target.value.replace(/[^0-9.]/g, ""))}
                   onBlur={(e) => void commitBudgetField("monthlyLimitUsd", e.currentTarget.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") void commitBudgetField("monthlyLimitUsd", e.currentTarget.value);
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
                   }}
                 />
               </div>
@@ -418,9 +490,7 @@ export function LightUsageSection({
                 className="switch-root"
                 aria-label={t("cc.usage.pauseBgLabel")}
                 checked={Boolean(preferences?.budget?.pauseBackgroundOnLimit)}
-                onCheckedChange={(checked) =>
-                  void onUpdatePreferences({ budget: { pauseBackgroundOnLimit: checked } })
-                }
+                onCheckedChange={(checked) => void applyBudgetPatch({ pauseBackgroundOnLimit: checked })}
               >
                 <Switch.Thumb className="switch-thumb" />
               </Switch.Root>
@@ -435,9 +505,7 @@ export function LightUsageSection({
                 className="switch-root"
                 aria-label={t("cc.usage.allowUnpricedLabel")}
                 checked={Boolean(preferences?.budget?.allowUnpricedBackground)}
-                onCheckedChange={(checked) =>
-                  void onUpdatePreferences({ budget: { allowUnpricedBackground: checked } })
-                }
+                onCheckedChange={(checked) => void applyBudgetPatch({ allowUnpricedBackground: checked })}
               >
                 <Switch.Thumb className="switch-thumb" />
               </Switch.Root>

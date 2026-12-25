@@ -39,6 +39,7 @@ export interface UseChatSecondaryActionsParams {
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   setAttachments: SetChatAttachments;
   isStreaming: boolean;
+  isStreamingRef?: React.MutableRefObject<boolean>;
   sendingRef: React.MutableRefObject<Set<string>>;
   compactingSession: boolean;
   setCompactingSession: React.Dispatch<React.SetStateAction<boolean>>;
@@ -110,6 +111,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
   } = params;
 
   const messagesFetchSeqRef = resolveSharedMessagesFetchSeqRef(activeSessionRef, params.messagesFetchSeqRef);
+  const isCurrentlyStreaming = () => (params.isStreamingRef ? params.isStreamingRef.current : isStreaming);
 
   function countSubsequentUserTurns(messageId: string): number {
     const idx = messages.findIndex((m) => m.id === messageId);
@@ -144,13 +146,13 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
   }
 
   async function handleRegenerate(messageId: string) {
-    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return;
+    if (!activeSessionId || isCurrentlyStreaming() || sendingRef.current.has(activeSessionId)) return;
     const targetSessionId = activeSessionId;
     const subsequentTurns = countSubsequentUserTurns(messageId);
     if (!(await confirmOverwriteSubsequentTurns(messageId, t("ah.chat.regenerate")))) return;
     if (
       activeSessionRef.current !== targetSessionId ||
-      isStreaming ||
+      isCurrentlyStreaming() ||
       sendingRef.current.has(targetSessionId)
     ) {
       return;
@@ -171,7 +173,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
   }
 
   async function handleEditResend(messageId: string, rawText: string): Promise<boolean> {
-    if (!activeSessionId || isStreaming || sendingRef.current.has(activeSessionId)) return false;
+    if (!activeSessionId || isCurrentlyStreaming() || sendingRef.current.has(activeSessionId)) return false;
     const targetSessionId = activeSessionId;
     const trimmed = rawText.trim();
     if (!trimmed) return false;
@@ -179,7 +181,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (!(await confirmOverwriteSubsequentTurns(messageId, t("ah.editAndResend")))) return false;
     if (
       activeSessionRef.current !== targetSessionId ||
-      isStreaming ||
+      isCurrentlyStreaming() ||
       sendingRef.current.has(targetSessionId)
     ) {
       return false;

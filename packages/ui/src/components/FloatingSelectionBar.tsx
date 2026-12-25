@@ -16,6 +16,8 @@ export interface FloatingSelectionBarProps {
   getAnchor?: () => FloatingSelectionAnchor | null;
   /** Scrollable host container used to track scrolling and hide when scrolled out of view. */
   boundaryRef?: React.RefObject<HTMLElement | null>;
+  /** Optional inner content element (e.g. zoomed PDF canvas box) whose resize triggers repositioning. */
+  observeRef?: React.RefObject<HTMLElement | null>;
   /** Key whose changes trigger an immediate position re-measurement (e.g. selection text or mode). */
   repositionKey?: string | number | boolean | null;
   ariaLabel?: string;
@@ -77,6 +79,7 @@ export function FloatingSelectionBar({
   anchor = null,
   getAnchor,
   boundaryRef,
+  observeRef,
   repositionKey,
   ariaLabel,
   className = "",
@@ -214,6 +217,10 @@ export function FloatingSelectionBar({
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
     if (barRef.current && ro) ro.observe(barRef.current);
     if (hostEl && ro) ro.observe(hostEl);
+    const observedEl = observeRef?.current ?? null;
+    if (observedEl && ro && observedEl !== hostEl && observedEl !== barRef.current) {
+      ro.observe(observedEl);
+    }
 
     const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver(schedule) : null;
     if (hostEl && io) io.observe(hostEl);
@@ -244,7 +251,7 @@ export function FloatingSelectionBar({
       io?.disconnect();
       mo?.disconnect();
     };
-  }, [boundaryRef, updatePosition]);
+  }, [boundaryRef, observeRef, updatePosition]);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;

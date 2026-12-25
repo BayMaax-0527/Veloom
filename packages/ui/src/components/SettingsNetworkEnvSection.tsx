@@ -15,6 +15,7 @@ import type {
   AppPreferencesPatch,
   RuntimeEnvProbeResult,
 } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { SettingsPortableRuntimeCard } from "./SettingsPortableRuntimeCard.js";
 
@@ -123,6 +124,10 @@ export function SettingsNetworkEnvSection({
   }, []);
 
   useEffect(() => {
+    void runEnvProbe();
+  }, [runEnvProbe]);
+
+  const handleRuntimeChanged = useCallback(() => {
     void runEnvProbe();
   }, [runEnvProbe]);
 
@@ -261,7 +266,7 @@ export function SettingsNetworkEnvSection({
         <h3>{t("sc.net.envHeading")}</h3>
       </header>
       <div className="vl-settings-list">
-        <SettingsPortableRuntimeCard onNotice={onNotice} onRuntimeChanged={() => void runEnvProbe()} />
+        <SettingsPortableRuntimeCard onNotice={onNotice} onRuntimeChanged={handleRuntimeChanged} />
         <details className="vl-settings-disclosure">
           <summary>
             <div className="vl-disclosure-summary-copy">
@@ -423,7 +428,7 @@ export function SettingsNetworkEnvSection({
                   value={newVarVal}
                   onChange={(e) => setNewVarVal(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void handleAddEnvVar();

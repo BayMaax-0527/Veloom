@@ -71,7 +71,7 @@
   --vl-bubble-user: var(--vl-palette-gray-800);
 
   /* ── Status Semantic Colors ── */
-  --vl-success: var(--vl-palette-green-500);
+  --vl-success: var(--vl-palette-green-600);
   --vl-success-ink: var(--vl-palette-green-400);
   --vl-success-soft: var(--vl-palette-green-950);
   --vl-success-border: color-mix(in srgb, var(--vl-success-ink) 32%, transparent);
@@ -252,7 +252,7 @@
   --vl-html-frame-radius: var(--vl-radius-md);
   --vl-html-frame-border: var(--vl-border-width) solid var(--vl-doc-paper-border);
   --vl-html-frame-shadow: var(--vl-doc-paper-shadow);
-  --vl-doc-ai-ready-signal: var(--vl-success);
+  --vl-doc-ai-ready-signal: var(--vl-success-ink);
 
   /* ── Component Tokens: Loomi Companion Spirit Avatars (Dark) ── */
   --vl-loomi-sky-s0: var(--vl-palette-loomi-sky-0);

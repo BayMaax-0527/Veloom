@@ -369,7 +369,10 @@ function ActiveTaskEditor({
         ? t("sk.blockTimingInvalid")
         : "";
 
-  const formSignature = useMemo(() => JSON.stringify(buildTaskInput()), [buildTaskInput]);
+  const formSignature = useMemo(() => {
+    const { enabled: _enabled, ...editable } = buildTaskInput();
+    return JSON.stringify(editable);
+  }, [buildTaskInput]);
   const lastSavedSigRef = useRef(task ? formSignature : null);
   const existingDirty = Boolean(
     task && lastSavedSigRef.current !== null && formSignature !== lastSavedSigRef.current
@@ -387,7 +390,8 @@ function ActiveTaskEditor({
   const persistExistingTask = useCallback(async () => {
     if (!task || !canSave) return;
     const input = buildTaskInput();
-    const sig = JSON.stringify(input);
+    const { enabled: _enabled, ...editable } = input;
+    const sig = JSON.stringify(editable);
     if (sig === lastSavedSigRef.current) return;
     const saved = await window.veloom.schedules.upsert(input);
     lastSavedSigRef.current = sig;
@@ -606,15 +610,15 @@ function ActiveTaskEditor({
                   <span className="vl-sched-row-k">{t("sk.thoughtLevel")}</span>
                   <select
                     className="vl-sched-inline-select"
-                    value={config?.thoughtLevelsByModel && !hasSelectedLevel ? "" : thoughtLevel}
-                    disabled={!availableThoughtLevels.length}
+                    value={thoughtLevel}
+                    disabled={!availableThoughtLevels.length && !thoughtLevel}
                     onChange={(event) => {
                       engineChosen.current = true;
                       setThoughtLevel(event.target.value);
                     }}
                   >
                     <option value="">{t("sk.defaultThoughtLevel")}</option>
-                    {thoughtLevel && !config?.thoughtLevelsByModel && !hasSelectedLevel && (
+                    {thoughtLevel && !hasSelectedLevel && (
                       <option value={thoughtLevel}>{thoughtLevel}</option>
                     )}
                     {availableThoughtLevels.map((item) => (

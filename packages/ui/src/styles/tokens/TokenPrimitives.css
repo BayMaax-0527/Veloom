@@ -37,6 +37,7 @@
 
   --vl-palette-green-400: #4ade80;
   --vl-palette-green-500: #22c55e;
+  --vl-palette-green-600: #198744;
   --vl-palette-green-700: #15803d;
   --vl-palette-green-50: #e6faed;
   --vl-palette-green-950: #233c2c;
@@ -100,12 +101,12 @@
   --vl-palette-loomi-sprout-leaf: #6ee0ad;
   --vl-palette-loomi-sprout-bud: #9af0c8;
 
-  /* Loomi Card Luminous Semantic Primitives (Aligned with Speech Capsule & Prototypes) */
-  --vl-palette-loomi-blue-500: #3b71eb;
-  --vl-palette-loomi-green-600: #169648;
-  --vl-palette-loomi-red-600: #dc2626;
-  --vl-palette-loomi-purple-500: #7c5cff;
-  --vl-palette-loomi-teal-600: #0f9d90;
+  /* Loomi Card Luminous Semantic Primitives (WCAG AA >= 4.5:1 on Light Card & Soft Tints) */
+  --vl-palette-loomi-blue-500: #3565d6;
+  --vl-palette-loomi-green-600: #15803d;
+  --vl-palette-loomi-red-600: #c81e1e;
+  --vl-palette-loomi-purple-500: #6d28d9;
+  --vl-palette-loomi-teal-600: #0f766e;
   --vl-palette-loomi-dark-card: #202024;
   --vl-palette-loomi-dark-inset: #1a1a1e;
 

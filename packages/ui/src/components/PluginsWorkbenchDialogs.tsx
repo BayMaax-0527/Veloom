@@ -273,7 +273,7 @@ export function PluginsWorkbenchDialogs({
                             ? t("pc.dialogs.disableSource", { name: src.name })
                             : t("pc.dialogs.enableSource", { name: src.name })
                         }
-                        aria-label={t("pc.dialogs.enableSource", { name: src.name })}
+                        aria-label={src.name}
                         disabled={busyKeys.has("sources") || addingSource}
                         className="vl-switch"
                         checked={src.enabled}
@@ -409,7 +409,7 @@ export function PluginsWorkbenchDialogs({
               {newMcpTransport === "http" ? (
                 <>
                   <label className="vl-field">
-                    <span>Remote MCP URL</span>
+                    <span>{t("pc.detail.infoEndpoint")}</span>
                     <input
                       type="url"
                       value={newMcpUrl}
@@ -468,7 +468,11 @@ export function PluginsWorkbenchDialogs({
                 >
                   {t("common.cancel")}
                 </button>
-                <button type="submit" className="vl-mp-primary-btn">
+                <button
+                  type="submit"
+                  className="vl-mp-primary-btn"
+                  disabled={busyKeys.has("create-mcp") || !newMcpName.trim()}
+                >
                   {t("pc.dialogs.saveAndEnable")}
                 </button>
               </div>
@@ -592,7 +596,11 @@ export function PluginsWorkbenchDialogs({
                 >
                   {t("common.cancel")}
                 </button>
-                <button type="submit" className="vl-mp-primary-btn">
+                <button
+                  type="submit"
+                  className="vl-mp-primary-btn"
+                  disabled={busyKeys.has("create-cli") || !newCliName.trim() || !newCliCommand.trim()}
+                >
                   {t("pc.dialogs.createPlugin")}
                 </button>
               </div>

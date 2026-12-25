@@ -277,6 +277,7 @@ export function SettingsLoomiSection({
 }
 
 interface SettingsLoomiSourcesSectionProps {
+  loomi?: LoomiSettings;
   loomState?: CoreState | null;
   onRefreshLoom?: () => Promise<void>;
   preferences: AppPreferences;
@@ -284,6 +285,7 @@ interface SettingsLoomiSourcesSectionProps {
 }
 
 export function SettingsLoomiSourcesSection({
+  loomi,
   loomState = null,
   onRefreshLoom,
   preferences,
@@ -291,6 +293,13 @@ export function SettingsLoomiSourcesSection({
 }: SettingsLoomiSourcesSectionProps) {
   const { t } = useT();
   const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
+  const unavailableLoomi: LoomiSettings = loomi ?? {
+    displayName: loomiName,
+    options: loomState?.options,
+    saving: false,
+    save: async () => false,
+    refresh: onRefreshLoom,
+  };
 
   return (
     <div className="vl-settings-stack">
@@ -305,12 +314,20 @@ export function SettingsLoomiSourcesSection({
           </button>
         )}
       </header>
-      <SettingsLoomiScopeSections
-        loomiName={loomiName}
-        state={loomState}
-        onRefresh={onRefreshLoom}
-        defaultSourcesOpen
-      />
+      {loomState?.options ? (
+        <SettingsLoomiScopeSections
+          loomiName={loomiName}
+          state={loomState}
+          onRefresh={onRefreshLoom}
+          defaultSourcesOpen
+        />
+      ) : (
+        <section className="vl-settings-section">
+          <div className="vl-settings-list">
+            <LoomiUnavailable loomi={unavailableLoomi} />
+          </div>
+        </section>
+      )}
     </div>
   );
 }
