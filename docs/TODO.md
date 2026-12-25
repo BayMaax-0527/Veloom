@@ -1,7 +1,7 @@
 # Veloom 开发待办与路线清单（TODO）
 
-> **更新日期**：2026-12-24 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + 右栏顶栏/全格式悬浮修订卡与全局 V3 胶囊按钮收口 + 全量审计闭环`
-> **权威文档**：[架构与安全总纲](architecture.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
+> **更新日期**：2026-12-25 · **当前基线**：`Loomi & Loom Lite v2 + Veloom Surface (LoomSurface) + 桌面体验全阶段升级（一阶段找回/追问/导出/模板 + 二阶段联网检索/换模型分支重答 + 三阶段邮箱 OAuth 2.0/多群采集/macOS 日历与 .ics + 四阶段邮件抄送附件/飞书企微执行/macOS 日历写入 + 独立事项 macOS 外部划词/B3-05 核对/全链路中英双语）+ Computer Use Live Monitor + DSH 能力复刻与两轮全栈返修 + 会话活动浮层与卡片统一收口`
+> **权威文档**：[架构与安全总纲](architecture.md) · [核心通用底座能力增强方案](CoreCapabilitiesPlan.md) · [桌面体验升级路线图](DesktopExperienceRoadmap.md) · [本机实机补充验证清单](LocalVerificationHandoff.md) · [Loomi 互通与桌面操控方案](LoomiParityAndComputerUse.md) · [主动式轻量脉络 v2](LoomProactiveArchitecture.md) · [脉络历史设计与迁移](LoomDesign.md) · [连续历史回放规范](LoomReplay.md) · [前端工程约定](FrontendConventions.md) · [四轮用户旅程双盲审计总报告](UserJourneyAudit.md) · [工程铁则](../AGENTS.md)
 
 ---
 
@@ -74,7 +74,43 @@
 
 ---
 
-## 四、已完成里程碑归档
+## 四、下阶段通用底座规划（「薄本体 + 强插件 + 不限制 AI」原则，2026-12-25 定性）
+
+> **完整设计方案**：详见 [核心通用底座能力增强方案（CoreCapabilitiesPlan.md）](CoreCapabilitiesPlan.md)（按 Wave A → Wave E 分波次实施）。
+>
+> **防跑偏铁律（吸取 `evercalc` 教训）**：
+> 1. **绝不再造替 AI 干活的重型业务引擎**：不做数据清洗工作台、私有公式计算表、指标库、BI 拖拽建页器、DAG 流程编排器等写死规则的界面——模型升级后必成历史包袱；
+> 2. **插件/Skill 优先**：第三方平台接入与垂直批处理技能全部交给插件与 Skill 生态按需安装，本体绝不膨胀；
+> 3. **本体只建 4 块最基础、最通用、不限制 AI、且强耦合界面/安全边界的薄底座**，交付物始终保持开放标准文件（`.md` / `.html` / `.docx` / `.xlsx` / `.pptx` / `.pdf` / 通用音视频）。
+
+- [ ] **VEL-BASE-HTML-INTERACTIVE · 修复右栏 HTML 预览生产态无法交互 Bug、标准 HTML 反向接入对话内交互与通用导出 PDF / 高清图**
+  - **已定位根因**：生产态主机窗口 CSP（[HtmlPreviewCsp.ts](../packages/shared/src/HtmlPreviewCsp.ts)）为 `script-src 'self' 'wasm-unsafe-eval'`（不含 `'unsafe-inline'`），而 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx)、[RightWorkbenchArtifacts.tsx](../packages/ui/src/components/RightWorkbenchArtifacts.tsx) 与 [RightAgentRichInspector.tsx](../packages/ui/src/components/RightAgentRichInspector.tsx) 使用 `<iframe srcDoc>`，按 Chromium 规范强继承父窗口 CSP 导致内联 `<script>`/`onclick` 全部被拦截；同时 `sandbox="allow-scripts"` 缺失 `allow-forms`。
+  - **已定修复与交互设计**：
+    1. 默认 HTML 预览（工作区 `.html`、聊天 HTML 代码块、Loomi HTML 卡片）不切入带持久化登录态与联网权限的右栏 `<webview>`（`persist:veloom-browser`），而是复用现有离线自定义协议 [SurfaceSandbox.ts](../apps/desktop/src/SurfaceSandbox.ts)（新增不注入 `AppBlock` 默认样式的 `raw` 模式并放行 `allow-forms`），以独立离线 HTTP CSP 响应头脱离父窗口继承，保留「预览 ↔ 源码」切换、AI 修订确认卡与零外网泄露隔离；
+    2. **标准 HTML 反向接入对话内 Surface/AppBlock（已定案）**：完整 `html` 文档不再刷屏源码，**全部默认先呈轻态封面、均需手动点击「运行」再加载**；落盘 `.html` 文件成品卡保持紧凑外观（默认右栏打开）并附「原地展开」按钮在对话内操作；展开态采用**统一宽度 + 随窗口高度动态适配的克制舞台**（`clamp(320px, 48vh, 540px)`，绝不按长度擅自切去右栏），内置**有界自适应微缩算法**（`[0.75, 1.0]` 步长 `0.05`，仅对横向略宽或纵向 `1.0x–1.45x` 可一屏容纳的页面微缩，长滚动画布不强压，缩至下限后仍装不下必须保留横向+纵向双向滚动严禁裁切，顶栏附 `自动 ↔ 100%` 切换；`veloom-ui` 对话态采用紧凑密度档）；需要全幅操作时点既有的「在右栏展开」切入右栏；普通短 HTML 片段保留代码块并附「原地运行」按钮；
+    3. 对确实依赖外网 CDN 资源或需调试的 HTML，后续仅在预览顶栏提供显式次级入口「在浏览器中打开」交由右栏浏览器承接；并同步用 Electron `printToPDF` / 截页为 HTML 与 Markdown 补齐一键导出排版级 PDF / 长图。
+- [ ] **VEL-BASE-BROWSER-BRIDGE · 右栏内置浏览器的受控 DOM 原子读写（原生 CDP，非 Playwright 端口暴露）**
+  - **为什么不接 Playwright 端口**：不对外暴露 Electron 全局 `--remote-debugging-port`（防本机进程接管主窗安全风险），也不引入重型 Playwright / 额外 Chromium；直接基于 [RightBrowserTab.tsx](../packages/ui/src/components/RightBrowserTab.tsx) 与 [MainWindow.ts](../apps/desktop/src/MainWindow.ts) `did-attach-webview` 已持有的 `guest: WebContents`，通过 Electron 原生 `guest.debugger`（CDP）提供等价于 Playwright MCP 精髓的原子工具（无障碍树编号快照、导航、点击、输入、下拉/滚动、截屏、读取控制台/网络异常）。
+  - **四个关键体验闭环**：
+    1. **人机接管与状态指示**：AI 操控中在右栏顶栏展示轻量运行态与一键「暂停 / 我来接管」；
+    2. **登录 / 扫码 / 验证码自然交接**：遇登录、2FA 或人机校验时自动暂停等待用户在右栏亲手完成，完成后无缝续跑；
+    3. **下载直通项目并回传 AI**：网页后台导出的 Excel/PDF/账单直接安全落盘到当前项目目录（默认「待整理文件」）并将路径回传给 AI，串联「网页取数 → 自动处理」完整闭环；
+    4. **多标签页与高危分级审批（已定案）**：允许 AI 在右栏新建/切换标签页避免覆盖用户当前页；授权后常规点击/筛选/翻页/导出免打扰，仅对**支付、删除、外发、登录/凭据提交与文件上传**等高危动作强制弹出原生审批弹窗。
+- [ ] **VEL-BASE-DOC-VOICE-ASR · Markdown 文档内「边录边写」与本地离线语音模型升级（已定方案 A）**
+  - **产品形态（不单开独立听记模块）**：直接在 Markdown 文档编辑器内增加「录音听写」能力——完全本地运行，实时流式写入带时间戳转写文本到当前 `.md`（用户可同步在文档内手动记重点），本地录音同步存于当前文档同级**隐藏附件目录（如 `.assets/`）不打扰空间列表**，并在文档顶部挂载轻量播放条（点时间戳跳听原声、支持打开/导出音频）；录完后用户可随时将 `.md` 初稿或原始录音文件交给任意在线大模型做纠错、会议纪要提炼与待办提取。
+  - **识别率升级（定案：方案 A + 默认高精中英双语档）**：继续复用现成跨平台按需下载基建（[SpeechInstaller.ts](../apps/desktop/src/SpeechInstaller.ts) / `sherpa-onnx-node`），默认推荐下载**高精中文/中英双语档（Paraformer / FireRedASR）**，`SenseVoiceSmall` 保留为设置中可选的轻量多语种档，并同步调优 [SpeechWorkerProcess.ts](../apps/desktop/src/SpeechWorkerProcess.ts) Silero VAD 参数（放宽 `threshold`、`minSilenceDuration` 与句首句尾留白，避免半句被硬切）。
+- [ ] **VEL-BASE-PORTABLE-RUNTIME · 按需启用的 `uv` 轻量便携脚本运行时（彻底替代重型 BI/清洗界面）**
+  - **安装与隔离架构**：完全复用离线语音包的按需下载体验（零安装包增重，内置清华/阿里 PyPI 国内镜像 + 官方源回退 + SHA-256 校验，一键卸载移入废纸篓），拉取单文件 `uv`（~15 MB）托管独立 `python-build-standalone` 隔离 venv（`PYTHONNOUSERSITE=1`，不碰系统 Python / Xcode CLT / 宿主 PATH）。
+  - **通用瑞士军刀基础包（~150 MB）**：预装 `duckdb`、`pandas`、`openpyxl`、`xlrd`、`numpy`、`scipy`、`pdfplumber`、`pypdf`、`python-docx`、`python-pptx`、`pillow`、`matplotlib`，并允许按需经用户审批后在隔离 venv 内增装包。
+  - **薄接线与安全护栏**：绝不造数据清洗工作台/公式目录/指标库 UI；仅透传隔离运行时给 AI 现场写一次性脚本完成大表清洗、对账、统计、复杂 PDF 抽表、图片脱敏压图与批量文件整理；长耗时任务复用 `JobRegistry`/`OutputRing` 后台进度，目录权限与废纸篓保护复用既有边界，产物通过 `veloom_present_files` 直接交付预览。
+- [ ] **VEL-BASE-PDF-WORKBENCH · PDF 纯本地读写原子工具、右栏定位高亮与通用导出 PDF**
+  - **内置纯 Node 原子工具（`pdf-lib` + 既有 `pdfjs-dist` / [ScannedPdfFallback.ts](../apps/desktop/src/ScannedPdfFallback.ts)）**：零 Python 依赖即可开箱完成结构化按页读取与 `AcroForm` 字段识别、合并/拆分/抽页/旋转/加水印、PDF 表单自动填写以及标准 PDF 高亮/便签 Annotation 批注回写（默认输出新文件，覆盖走审批 + 废纸篓）。
+  - **右栏审阅定位高亮**：复用 [PdfPreview.tsx](../packages/ui/src/components/PdfPreview.tsx) 既有的 `computeMatchRects` 能力（注意拆出轻量定位/批注子模块以严守单文件 ≤ 950 行铁则），实现聊天审阅结论带页码与段落摘录锚点、点击直跳右栏 PDF 对应页高亮；
+  - **全格式统一导出 PDF**：复用既有 [IsolatedPdfPrint.ts](../apps/desktop/src/IsolatedPdfPrint.ts) 为 Markdown、HTML 文件预览与 Surface 快照补齐一键导出排版级 PDF / 长图。
+
+---
+
+## 五、已完成里程碑归档
 
 - [x] **VEL-UI-RIGHTPANE-CHROME & VEL-UI-BUTTON-AND-CARD-PARITY · 右栏多状态顶栏收束、全格式悬浮修订确认卡与全局 V3 按钮/卡片对齐（2026-12-23）**：
   - **顶栏骨架全格式统一与左空右挤治理**：保留全文档格式一致的顶栏骨架（不将 `编辑` / `···` 移入画布），在 `.right-pane` 隐藏重复文件名时通过 `.vl-right-header-meta` 为导图、Word、PPT、PDF、表格、Markdown、代码、图表与媒体/Artifact 补齐左侧轻量上下文或翻页控件；将 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx) 的 `DocumentAiStatusCapsule` 移回右侧并补齐 `hideAiBanner` / `browseAiSignal`；将 [ChartPreviewCanvas.tsx](../packages/ui/src/components/charts/ChartPreviewCanvas.tsx) 顶栏统一对齐 `.editor-header`；[RightWorkbenchPane.tsx](../packages/ui/src/components/RightWorkbenchPane.tsx) 在当前标签已有待审草稿时自动隐藏全局 `.rp-draft-strip`。
