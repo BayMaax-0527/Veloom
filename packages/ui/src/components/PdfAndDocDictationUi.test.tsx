@@ -1,9 +1,15 @@
+import { ReactFlowProvider } from "@xyflow/react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDefaultMindMap } from "../../../shared/src/Mindmap.js";
 import { Composer } from "./Composer.js";
 import { FloatingSelectionBar } from "./FloatingSelectionBar.js";
 import { MarkdownSelectionBar } from "./markdown/MarkdownEditorOverlays.js";
+import { layoutMindMap } from "./mindmap/Layout.js";
+import { MindMapSelectionFloatBar } from "./mindmap/MindMapOverlays.js";
+import { OfficeDocPreview } from "./OfficeDocPreview.js";
+import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
 import { fileQuestion } from "./SpaceViewHelpers.js";
 import {
   MarkdownDocAudioOverlay,
@@ -452,5 +458,148 @@ describe("PDF Bidirectional Editing Workbench UI", () => {
     await waitFor(() => {
       expect(floatEl!.classList.contains("is-hidden")).toBe(false);
     });
+  });
+
+  it("Word viewer disables click-to-select paragraphs and sends dragged text selection to AI", () => {
+    const onAskAi = vi.fn();
+    const onAnchorChange = vi.fn();
+    const { container } = render(
+      <OfficeDocPreview
+        relativePath="report.docx"
+        fileName="report.docx"
+        data={{
+          kind: "word",
+          wordBlocks: [
+            { id: "w1", index: 1, type: "heading", level: 1, text: "验收报告" },
+            { id: "w2", index: 2, type: "paragraph", text: "细粒度权限与审计模块已完成灰度验证。" },
+          ],
+        }}
+        onAnchorChange={onAnchorChange}
+        onAskAi={onAskAi}
+      />
+    );
+    const paraBlock = container.querySelector('[data-word-block-index="2"]') as HTMLElement;
+    expect(paraBlock).toBeTruthy();
+
+    // Clicking a paragraph must NOT activate paragraph selection or pop floating bar
+    fireEvent.click(paraBlock);
+    expect(document.body.querySelector(".vl-doc-selection-float")).toBeNull();
+
+    // Dragging/selecting text inside the paragraph pops the floating capsule and sends to AI
+    const textNode = paraBlock.querySelector(".word-para")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 8);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    fireEvent.mouseUp(container.querySelector(".word-scroll")!);
+
+    expect(document.body.querySelector(".vl-doc-selection-float")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /发给 AI|Send to AI/i }));
+    expect(onAskAi).toHaveBeenCalledWith(expect.stringContaining("细粒度权限与审计"));
+    sel.removeAllRanges();
+  });
+
+  it("SpreadsheetPreview supports drag multi-cell, row-header, col-header, and corner-all selection", () => {
+    const onRangeSelected = vi.fn();
+    const onAskAiForRange = vi.fn();
+    const { container } = render(
+      <SpreadsheetPreview
+        filePath="/workspace/metrics.xlsx"
+        projectRoot="/workspace"
+        relativePath="metrics.xlsx"
+        fileName="metrics.xlsx"
+        data={{
+          truncated: false,
+          sheets: [
+            {
+              name: "总览",
+              totalRows: 4,
+              totalCols: 3,
+              rows: [
+                ["指标", "数值", "说明"],
+                ["席位", "2500", "试点规模"],
+                ["金额", "324.75", "年度合同"],
+                ["激活率", "69.1", "灰度首日"],
+              ],
+            },
+          ],
+        }}
+        onRangeSelected={onRangeSelected}
+        onAskAiForRange={onAskAiForRange}
+      />
+    );
+
+    // 1. Mouse drag from B2 (dispRow=1,col=1) to C3 (dispRow=2,col=2)
+    const b2 = container.querySelector('td[data-disp-row="1"][data-col="1"]') as HTMLElement;
+    const c3 = container.querySelector('td[data-disp-row="2"][data-col="2"]') as HTMLElement;
+    fireEvent.mouseDown(b2, { button: 0 });
+    fireEvent.mouseEnter(c3);
+    fireEvent.mouseUp(window);
+
+    expect(b2.classList.contains("sel-top")).toBe(true);
+    expect(b2.classList.contains("sel-left")).toBe(true);
+    expect(c3.classList.contains("sel-bottom")).toBe(true);
+    expect(c3.classList.contains("sel-right")).toBe(true);
+    expect(onRangeSelected).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        range: "总览!B2:C3",
+        previewText: "2500\t试点规模\n324.75\t年度合同",
+      })
+    );
+
+    // 2. Drag row headers 2..4 -> full rows 2:4
+    const row2 = container.querySelector('td[data-row-head="1"]') as HTMLElement;
+    const row4 = container.querySelector('td[data-row-head="3"]') as HTMLElement;
+    fireEvent.mouseDown(row2, { button: 0 });
+    fireEvent.mouseEnter(row4);
+    fireEvent.mouseUp(window);
+    expect(onRangeSelected).toHaveBeenLastCalledWith(expect.objectContaining({ range: "总览!2:4" }));
+
+    // 3. Drag column headers B..C -> full columns B:C
+    const colB = container.querySelector('th[data-col-head="1"]') as HTMLElement;
+    const colC = container.querySelector('th[data-col-head="2"]') as HTMLElement;
+    fireEvent.mouseDown(colB, { button: 0 });
+    fireEvent.mouseEnter(colC);
+    fireEvent.mouseUp(window);
+    expect(onRangeSelected).toHaveBeenLastCalledWith(expect.objectContaining({ range: "总览!B:C" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /发给 AI|Send to AI/i }));
+    expect(onAskAiForRange).toHaveBeenCalledWith(expect.stringContaining("总览!B:C"));
+  });
+
+  it("MindMapSelectionFloatBar shows selected node count and triggers Send to AI in read mode", () => {
+    const doc = createDefaultMindMap("年度规划");
+    const geometry = layoutMindMap(doc);
+    const pane = document.createElement("div");
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 900, 600);
+    document.body.appendChild(pane);
+    const onSendToAi = vi.fn();
+    const onClear = vi.fn();
+    const ids = Object.keys(doc.nodes).slice(1, 3);
+
+    try {
+      render(
+        <ReactFlowProvider>
+          <MindMapSelectionFloatBar
+            doc={doc}
+            geometry={geometry}
+            ids={ids}
+            canvasRef={{ current: pane }}
+            onSendToAi={onSendToAi}
+            onClear={onClear}
+          />
+        </ReactFlowProvider>
+      );
+
+      expect(document.body.querySelector(".vl-doc-selection-float")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /发给 AI|Send to AI/i }));
+      expect(onSendToAi).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByTitle(/清除锚点|Clear anchor/i));
+      expect(onClear).toHaveBeenCalledOnce();
+    } finally {
+      pane.remove();
+    }
   });
 });

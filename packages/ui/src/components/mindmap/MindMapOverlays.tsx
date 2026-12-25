@@ -1,9 +1,10 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Panel, ViewportPortal, useReactFlow, useViewport } from "@xyflow/react";
-import { Map as MapIcon, Minus, Plus, Scan } from "lucide-react";
+import { Map as MapIcon, Minus, Plus, Scan, Sparkles, X } from "lucide-react";
 import type { MindMapDocument, MindMapEdgeStyle } from "../../../../shared/src/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
+import { FloatingSelectionBar } from "../FloatingSelectionBar.js";
 import { branchColor, crossPath, frameBounds, type MindMapBox, type MindMapGeometry } from "./Layout.js";
 import type { CanvasApi } from "./MindMapTypes.js";
 
@@ -319,6 +320,70 @@ export function NodeAnchoredOverlay({
     >
       {children}
     </div>
+  );
+}
+
+export function MindMapSelectionFloatBar({
+  doc,
+  geometry,
+  ids,
+  canvasRef,
+  onSendToAi,
+  onClear,
+}: {
+  doc: MindMapDocument;
+  geometry: MindMapGeometry;
+  ids: string[];
+  canvasRef: React.RefObject<HTMLDivElement | null>;
+  onSendToAi: () => void;
+  onClear: () => void;
+}) {
+  const { t } = useT();
+  const { x, y, zoom } = useViewport();
+  const bounds = frameBounds(ids, geometry.boxes);
+  if (!bounds || ids.length === 0) return null;
+
+  const singleLabel = ids.length === 1 ? doc.nodes[ids[0]]?.label?.trim() || "" : "";
+  const label = singleLabel || t("ms.mm.scopeSelectedNodes", { count: ids.length });
+
+  return (
+    <FloatingSelectionBar
+      boundaryRef={canvasRef}
+      repositionKey={`${ids.join(",")}:${Math.round(x)}:${Math.round(y)}:${zoom.toFixed(3)}`}
+      ariaLabel={t("ms.mm.selectionToolbarAria")}
+      getAnchor={() => {
+        const pane = canvasRef.current;
+        if (!pane) return null;
+        const paneRect = pane.getBoundingClientRect();
+        if (paneRect.width === 0 && paneRect.height === 0) return null;
+        return {
+          left: paneRect.left + bounds.x * zoom + x,
+          right: paneRect.left + (bounds.x + bounds.w) * zoom + x,
+          top: paneRect.top + bounds.y * zoom + y,
+          bottom: paneRect.top + (bounds.y + bounds.h) * zoom + y,
+        };
+      }}
+    >
+      <span className="vl-doc-selection-float-label" title={label}>
+        {label}
+      </span>
+      <span className="vl-doc-selection-float-sep" aria-hidden="true" />
+      <div className="vl-doc-selection-float-actions">
+        <button type="button" className="btn-primary mm-tool-btn" onClick={onSendToAi}>
+          <Sparkles size={12} />
+          <span>{t("ms.mm.sendToAi")}</span>
+        </button>
+        <button
+          type="button"
+          className="icon-btn-sm"
+          onClick={onClear}
+          title={t("sf.common.clearAnchor")}
+          aria-label={t("sf.common.clearAnchor")}
+        >
+          <X size={13} />
+        </button>
+      </div>
+    </FloatingSelectionBar>
   );
 }
 

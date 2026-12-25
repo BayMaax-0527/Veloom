@@ -180,24 +180,6 @@
   margin-inline: -8px;
 }
 
-.office-wrap.compact .word-block-idx {
-  right: 8px;
-  left: auto;
-  top: 6px;
-  width: auto;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.office-wrap.compact .word-block:hover .word-block-idx,
-.office-wrap.compact .word-block.selected .word-block-idx {
-  opacity: 0.72;
-}
-
-.word-block.selected {
-  border-color: var(--vl-border-l3);
-}
-
 .word-para {
   font-size: var(--vl-content-font-size);
   line-height: 1.72;
@@ -310,6 +292,17 @@
 .ppt-block {
   border: var(--vl-border-width) solid var(--vl-modal-hair);
   background: var(--vl-modal-group);
+}
+
+.ppt-block:hover {
+  border-color: var(--vl-accent-border);
+  background: color-mix(in srgb, var(--vl-accent) 6%, var(--vl-modal-group));
+}
+
+.ppt-block.selected {
+  border-color: var(--vl-accent);
+  background: color-mix(in srgb, var(--vl-accent) 14%, var(--vl-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vl-accent) 24%, transparent);
 }
 
 .pdf-stage {
@@ -603,6 +596,11 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   left: 0;
   z-index: var(--vl-z-above);
   background: var(--vl-statusbar-bg);
+  cursor: pointer;
+}
+
+.sheet-table .sheet-corner:hover {
+  background: var(--vl-hover);
 }
 
 .sheet-table .sheet-rownum {
@@ -612,12 +610,70 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   background: var(--vl-statusbar-bg);
 }
 
+.sheet-table .sheet-rownum:hover {
+  background: color-mix(in srgb, var(--vl-accent) 8%, var(--vl-statusbar-bg));
+  color: var(--vl-ink);
+}
+
+.sheet-table .sheet-rownum.is-in-selection {
+  background: color-mix(in srgb, var(--vl-accent) 16%, var(--vl-statusbar-bg));
+  color: var(--vl-accent);
+  font-weight: 600;
+  box-shadow: inset -2px 0 0 0 var(--vl-accent);
+}
+
 .sheet-table th.sheet-col-head {
   background: var(--vl-statusbar-bg);
 }
 
 .sheet-table th.sheet-col-head:hover {
+  background: color-mix(in srgb, var(--vl-accent) 8%, var(--vl-statusbar-bg));
+  color: var(--vl-ink);
+}
+
+.sheet-table th.sheet-col-head.is-in-selection {
+  background: color-mix(in srgb, var(--vl-accent) 16%, var(--vl-statusbar-bg));
+  color: var(--vl-accent);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 0 var(--vl-accent);
+}
+
+.sheet-table .sheet-corner.is-in-selection {
+  background: color-mix(in srgb, var(--vl-accent) 18%, var(--vl-statusbar-bg));
+}
+
+.sheet-col-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: var(--vl-radius-xs);
+  background: transparent;
+  color: var(--vl-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 100ms ease,
+    background-color 100ms ease,
+    color 100ms ease;
+}
+
+.sheet-col-head:hover .sheet-col-sort-btn,
+.sheet-col-sort-btn.is-active,
+.sheet-col-sort-btn:focus-visible {
+  opacity: 1;
+}
+
+.sheet-col-sort-btn:hover {
   background: var(--vl-hover);
+  color: var(--vl-ink);
+}
+
+.sheet-col-sort-btn.is-active {
+  color: var(--vl-accent);
 }
 
 .sheet-header-search {

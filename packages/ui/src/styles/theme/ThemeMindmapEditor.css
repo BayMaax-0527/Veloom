@@ -224,8 +224,8 @@
 }
 
 .mm-canvas .react-flow__selection {
-  background: color-mix(in srgb, var(--vl-ink) 8%, transparent);
-  border: 1px dashed var(--vl-ink);
+  background: color-mix(in srgb, var(--vl-accent) 12%, transparent);
+  border: 1.5px dashed var(--vl-accent);
   border-radius: var(--vl-radius-xs);
 }
 
@@ -291,15 +291,28 @@
   font-size: var(--vl-text-sm);
 }
 
+.mm-topic:not(.depth-0):hover {
+  border-color: var(--vl-accent-border);
+}
+
 .mm-topic.selected {
-  outline: 2px solid var(--vl-ink);
-  outline-offset: 2px;
-  box-shadow: var(--vl-elevation-prominent);
+  border-color: var(--vl-accent);
+  background: color-mix(in srgb, var(--vl-accent) 14%, var(--vl-surface));
+  outline: 1.5px solid var(--vl-accent);
+  outline-offset: 0;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--vl-accent) 22%, transparent),
+    var(--vl-elevation-soft);
 }
 
 .mm-topic.depth-0.selected {
-  outline: 2px solid var(--vl-ink);
-  outline-offset: 3px;
+  border-color: var(--vl-accent);
+  background: var(--vl-primary-bg);
+  outline: 2px solid var(--vl-accent);
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--vl-accent) 24%, transparent),
+    var(--vl-elevation-prominent);
 }
 
 .mm-topic-image {

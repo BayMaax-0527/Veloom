@@ -4,7 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileCheck2,
-  FileText,
   Layers,
   Presentation,
   Sparkles,
@@ -16,17 +15,13 @@ import type {
   SearchLocation,
   PdfRegionRect,
   PptBlockPreview,
-  WordBlockPreview,
 } from "../../../shared/src/Types.js";
 import type { ComponentProps } from "react";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import {
-  FloatingSelectionBar,
-  getWindowSelectionAnchor,
-  rectToFloatingAnchor,
-} from "./FloatingSelectionBar.js";
+import { FloatingSelectionBar, rectToFloatingAnchor } from "./FloatingSelectionBar.js";
 import { PptSlideCanvas, PptSlideThumbSwatch } from "./PptSlideCanvas.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+import { WordDocPreview } from "./WordDocPreview.js";
 import { useT } from "../app/UseLocale.js";
 const LazyPdf = React.lazy(async () => ({ default: (await import("./PdfPreview.js")).PdfPreview }));
 
@@ -99,9 +94,8 @@ export function OfficeDocPreview({
     data.kind === "pdf" || canUsePdfLayout ? "pdf" : defaultNonPdfMode
   );
 
-  // Word anchor state
-  const [selectedWordBlock, setSelectedWordBlock] = useState<WordBlockPreview | null>(null);
-  const [wordPhrase, setWordPhrase] = useState("");
+  // Passive search-jump target for Word
+  const [locatedWordBlockId, setLocatedWordBlockId] = useState<string | null>(null);
 
   // PPT anchor state
   const [slideIdx, setSlideIdx] = useState(0);
@@ -109,9 +103,9 @@ export function OfficeDocPreview({
   const [anchorWholeSlide, setAnchorWholeSlide] = useState(false);
 
   const selectedElement = useRef<HTMLDivElement>(null);
-  const wordScrollRef = useRef<HTMLDivElement>(null);
   const pptStageRef = useRef<HTMLDivElement>(null);
   const notifyAnchor = useEffectEvent(onAnchorChange);
+
   useEffect(() => {
     const word =
       location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
@@ -129,13 +123,11 @@ export function OfficeDocPreview({
               ? "canvas"
               : "structured"
     );
-    setSelectedWordBlock(word ?? null);
-    setWordPhrase("");
+    setLocatedWordBlockId(word?.id ?? null);
     setSlideIdx(slide ? (data.pptSlides ?? []).indexOf(slide) : 0);
     setSelectedSlideBlock(block ?? null);
     setAnchorWholeSlide(Boolean(slide && !block));
-    if (word) notifyAnchor({ kind: "word", paragraphIndex: word.index, selectedText: word.text });
-    else if (slide)
+    if (slide)
       notifyAnchor({
         kind: "ppt",
         slideNumber: slide.slideNumber,
@@ -236,246 +228,26 @@ export function OfficeDocPreview({
     );
   }
 
-  // Word (.docx / .doc) Structured Reading Sheet with Paragraph / Table / Phrase Anchor
+  // Word (.docx / .doc) Reading Sheet with Pure Text Selection ("划词")
   if (data.kind === "word") {
-    const blocks = data.wordBlocks ?? [];
-
-    function selectWordBlock(block: WordBlockPreview) {
-      setSelectedWordBlock(block);
-      setWordPhrase("");
-      onAnchorChange({
-        kind: "word",
-        paragraphIndex: block.index,
-        selectedText: block.text,
-      });
-    }
-
-    function handleWordMouseUp() {
-      const phrase = window.getSelection()?.toString().trim() ?? "";
-      if (phrase) {
-        setWordPhrase(phrase);
-        onAnchorChange({
-          kind: "word",
-          paragraphIndex: selectedWordBlock?.index,
-          selectedText: phrase,
-        });
-      }
-    }
-
-    const activeText = wordPhrase || selectedWordBlock?.text || "";
-    const anchorLabel = wordPhrase
-      ? selectedWordBlock
-        ? t("sf.office.wordPhraseInBlock", { count: wordPhrase.length, index: selectedWordBlock.index })
-        : t("sf.office.wordPhrase", { count: wordPhrase.length })
-      : selectedWordBlock
-        ? selectedWordBlock.type === "table"
-          ? t("sf.office.wordAnchoredTable", { index: selectedWordBlock.index })
-          : t("sf.office.wordAnchoredPara", { index: selectedWordBlock.index })
-        : "";
-
     return (
-      <div className={`office-wrap${compact ? " compact" : ""}`}>
-        <header
-          className="editor-header office-single-header"
-          role="toolbar"
-          aria-label={t("sf.office.wordToolbarAria")}
-        >
-          <div className="editor-header-start">
-            {onBack && (
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-                title={resolvedBackLabel}
-                aria-label={resolvedBackLabel}
-                onClick={onBack}
-              >
-                <ArrowLeft size={15} />
-              </button>
-            )}
-            <span
-              className="vl-capsule-pill vl-capsule-identity editor-identity"
-              title={filePath || relativePath}
-            >
-              <FileText size={14} />
-              <strong>{displayName}</strong>
-            </span>
-            <span className="vl-right-header-meta">
-              <FileText size={13} />
-              <span>{t("sf.office.wordReadMeta", { count: blocks.length })}</span>
-            </span>
-          </div>
-          <div className="editor-header-actions">
-            {(() => {
-              const wordItems: ToolbarActionItem[] = [
-                ...(hasPdfLayer
-                  ? [
-                      {
-                        id: "word-mode",
-                        label: t("sf.office.switchToPdfLayout"),
-                        icon: <Layers size={14} />,
-                        priority: 15,
-                        onSelect: () => setViewMode("pdf"),
-                        control: (
-                          <ViewFilterStrip
-                            ariaLabel={t("sf.common.viewMode")}
-                            groupKey={`office-mode:${relativePath}`}
-                            items={[
-                              {
-                                id: "pdf",
-                                label: t("sf.office.layout"),
-                                title: t("sf.office.renderPdfTitle"),
-                                active: false,
-                                onSelect: () => setViewMode("pdf"),
-                              },
-                              {
-                                id: "structured",
-                                label: t("sf.office.paragraph"),
-                                title: t("sf.office.wordOutlineTitle"),
-                                active: true,
-                                onSelect: () => setViewMode("structured"),
-                              },
-                            ]}
-                          />
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(onAskHere
-                  ? [
-                      {
-                        id: "ask-here",
-                        label: t("sf.common.askHere"),
-                        icon: <Sparkles size={14} />,
-                        display: "pill" as const,
-                        priority: 10,
-                        onSelect: onAskHere,
-                      },
-                    ]
-                  : []),
-              ];
-              return (
-                <ResponsiveToolbarActions
-                  items={wordItems}
-                  menuLabel={t("sf.office.moreDocActions")}
-                  extraMenuChildren={fileActions}
-                />
-              );
-            })()}
-          </div>
-        </header>
-
-        {data.warnings && data.warnings.length > 0 && (
-          <div className="draft-feedback">{data.warnings.join(" ")}</div>
-        )}
-
-        <div className="word-scroll" ref={wordScrollRef} onMouseUp={handleWordMouseUp}>
-          <div className={`word-sheet ${compact ? "compact" : ""}`}>
-            {blocks.length === 0 ? (
-              <div className="space-empty">{t("sf.office.wordEmpty")}</div>
-            ) : (
-              blocks.map((block) => {
-                const isSelected = selectedWordBlock?.id === block.id;
-                return (
-                  <div
-                    key={block.id}
-                    ref={isSelected ? selectedElement : undefined}
-                    className={`word-block ${isSelected ? "selected" : ""}`}
-                    onClick={() => selectWordBlock(block)}
-                  >
-                    <span className="word-block-idx">
-                      {block.type === "table" ? `T${block.index}` : `P${block.index}`}
-                    </span>
-                    <div className="word-block-content">
-                      {block.type === "heading" ? (
-                        <div className={`word-heading level-${block.level ?? 1}`}>{block.text}</div>
-                      ) : block.type === "table" && block.rows ? (
-                        <div className="md-table-wrap" style={{ margin: 0 }}>
-                          <table className="md-table">
-                            <tbody>
-                              {block.rows.map((row, ri) => (
-                                <tr key={ri}>
-                                  {row.map((cell, ci) =>
-                                    ri === 0 ? <th key={ci}>{cell}</th> : <td key={ci}>{cell}</td>
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        <div className="word-para">{block.text}</div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {activeText && (
-          <FloatingSelectionBar
-            boundaryRef={wordScrollRef}
-            repositionKey={`${selectedWordBlock?.id ?? ""}:${wordPhrase.length}`}
-            getAnchor={() =>
-              (wordPhrase ? getWindowSelectionAnchor() : null) ??
-              rectToFloatingAnchor(selectedElement.current?.getBoundingClientRect())
-            }
-          >
-            <span className="vl-doc-selection-float-label" title={anchorLabel}>
-              {anchorLabel}
-            </span>
-            <span className="vl-doc-selection-float-sep" aria-hidden="true" />
-            <div className="vl-doc-selection-float-actions">
-              <button
-                type="button"
-                className="btn-primary mm-tool-btn"
-                onClick={() => {
-                  const loc = selectedWordBlock
-                    ? selectedWordBlock.type === "table"
-                      ? t("sf.office.wordLocTable", { index: selectedWordBlock.index })
-                      : t("sf.office.wordLocPara", { index: selectedWordBlock.index })
-                    : t("sf.office.wordLocSelected");
-                  onAskAi(
-                    t("sf.office.wordAskPrompt", {
-                      path: relativePath,
-                      location: loc,
-                      excerpt: activeText.slice(0, 500),
-                    })
-                  );
-                }}
-              >
-                <Sparkles size={12} />
-                <span>{t("sf.common.askAiTargetedEdit")}</span>
-              </button>
-              <button
-                type="button"
-                className="icon-btn-sm"
-                onClick={() => {
-                  setSelectedWordBlock(null);
-                  setWordPhrase("");
-                  onAnchorChange(null);
-                }}
-                title={t("sf.common.clearAnchor")}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          </FloatingSelectionBar>
-        )}
-
-        <footer className="vl-viewer-statusbar">
-          <span className="vl-viewer-statusbar-left">
-            <FileText size={12} />
-            <span>{t("sf.office.wordStatus", { count: blocks.length })}</span>
-          </span>
-          <span className="vl-viewer-statusbar-right">
-            {viewMode === "canvas" && !hasPdfLayer
-              ? t("sf.office.builtinLayoutHint")
-              : t("sf.common.readOnlyPreview")}
-          </span>
-        </footer>
-      </div>
+      <WordDocPreview
+        relativePath={relativePath}
+        displayName={displayName}
+        filePath={filePath}
+        blocks={data.wordBlocks ?? []}
+        warnings={data.warnings}
+        hasPdfLayer={hasPdfLayer}
+        compact={compact}
+        locatedBlockId={locatedWordBlockId}
+        onBack={onBack}
+        backLabel={resolvedBackLabel}
+        fileActions={fileActions}
+        onSwitchToPdf={() => setViewMode("pdf")}
+        onAnchorChange={onAnchorChange}
+        onAskAi={onAskAi}
+        onAskHere={onAskHere}
+      />
     );
   }
 

@@ -476,6 +476,7 @@
   font-family: var(--mono);
   width: max-content;
   min-width: 100%;
+  user-select: none;
 }
 
 .sheet-table th,
@@ -502,18 +503,44 @@
   color: var(--vl-muted);
   text-align: right;
   user-select: none;
+  cursor: pointer;
   width: 34px;
 }
 
 .sheet-cell {
   cursor: cell;
   color: var(--vl-ink);
+  transition: background-color 80ms ease;
+}
+
+.sheet-cell:hover {
+  background: color-mix(in srgb, var(--vl-accent) 6%, transparent);
 }
 
 .sheet-cell.selected {
-  background: var(--vl-selected);
-  outline: 1px solid var(--vl-ink);
-  outline-offset: -1px;
+  --vl-sheet-sel-t: 0 0 0 0 transparent;
+  --vl-sheet-sel-b: 0 0 0 0 transparent;
+  --vl-sheet-sel-l: 0 0 0 0 transparent;
+  --vl-sheet-sel-r: 0 0 0 0 transparent;
+  background: color-mix(in srgb, var(--vl-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--vl-accent) 42%, transparent);
+  box-shadow: var(--vl-sheet-sel-t), var(--vl-sheet-sel-b), var(--vl-sheet-sel-l), var(--vl-sheet-sel-r);
+}
+
+.sheet-cell.sel-top {
+  --vl-sheet-sel-t: inset 0 1.5px 0 0 var(--vl-accent);
+}
+
+.sheet-cell.sel-bottom {
+  --vl-sheet-sel-b: inset 0 -1.5px 0 0 var(--vl-accent);
+}
+
+.sheet-cell.sel-left {
+  --vl-sheet-sel-l: inset 1.5px 0 0 0 var(--vl-accent);
+}
+
+.sheet-cell.sel-right {
+  --vl-sheet-sel-r: inset -1.5px 0 0 0 var(--vl-accent);
 }
 
 .sheet-sel-label {

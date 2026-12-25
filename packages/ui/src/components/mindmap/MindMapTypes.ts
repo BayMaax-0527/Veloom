@@ -49,6 +49,7 @@ export interface MindMapCanvasProps {
   onDirtyChange?: (dirty: boolean) => void;
   onAnchorChange: (anchor: { nodeId: string; nodePath: string[]; summary: string } | null) => void;
   onAskAiForBranch: (promptText: string) => void;
+  onSendSelectionToAi?: (promptText: string, nodeIds: string[]) => void;
   onAskHere?: () => void;
   onCreateFromMap?: (nodeIds?: string[]) => void;
   onOpenLocalFile?: (filePath: string) => void;

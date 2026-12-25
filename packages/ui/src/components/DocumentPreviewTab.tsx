@@ -628,6 +628,7 @@ function DocumentPreviewFile({
             onSave={handleSaveText}
             onDirtyChange={handleDirtyChange}
             onAnchorChange={handleMindMapAnchor}
+            onSendSelectionToAi={(prompt) => onAskAiForSelection(prompt)}
             onAskAiForBranch={(prompt) => {
               if (onInlineAiRewrite) {
                 void onInlineAiRewrite({

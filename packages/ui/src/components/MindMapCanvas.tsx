@@ -27,6 +27,7 @@ import {
   CaptionFloatingInput,
   FramesAndTimelineOverlay,
   LinkPreviewOverlay,
+  MindMapSelectionFloatBar,
   NodeAnchoredOverlay,
   ZoomPanel,
 } from "./mindmap/MindMapOverlays.js";
@@ -63,6 +64,7 @@ function MindMapInner({
   onDirtyChange,
   onAnchorChange,
   onAskAiForBranch,
+  onSendSelectionToAi,
   onAskHere,
   onCreateFromMap,
   onOpenLocalFile,
@@ -279,12 +281,12 @@ function MindMapInner({
   }, [openMenu]);
 
   useEffect(() => {
-    if (!primaryNode) {
+    if (selected.length === 0 || !primaryNode) {
       onAnchorChange(null);
       return;
     }
     const path = getNodePathLabels(doc, primaryNode.id);
-    const summary = serializeMindMapToPlaybook(doc, selected.length > 0 ? selected : [primaryNode.id]);
+    const summary = serializeMindMapToPlaybook(doc, selected);
     onAnchorChange({ nodeId: primaryNode.id, nodePath: path, summary });
   }, [doc, primaryNode, selected, onAnchorChange]);
 
@@ -297,7 +299,17 @@ function MindMapInner({
     ai.setAiReviewExpanded(false);
     setNoteId(null);
     cancelTyping();
-  }, [ai.setAiReviewExpanded, ai.setInlineRewriteIds, cancelTyping, setMode, setNoteId, setRelation]);
+    if (!editing) setSelected([]);
+  }, [
+    ai.setAiReviewExpanded,
+    ai.setInlineRewriteIds,
+    cancelTyping,
+    editing,
+    setMode,
+    setNoteId,
+    setRelation,
+    setSelected,
+  ]);
 
   useMindMapShortcuts({
     surfaceRef,
@@ -329,13 +341,30 @@ function MindMapInner({
     [imageTargetIdRef]
   );
 
-  const triggerCreateFromMap = useCallback(
-    async (scopeNodeIds?: string[]) => {
-      if (!onCreateFromMap) return;
-      if (!(await saveNow())) return;
-      onCreateFromMap(scopeNodeIds);
+  const triggerSendSelectionToAi = useCallback(
+    async (nodeIds: string[]) => {
+      if (nodeIds.length === 0) return;
+      if (editing && dirty && !(await saveNow())) return;
+      const scopeIds = nodeIds.includes(doc.rootId) ? undefined : [...nodeIds];
+      const summary = serializeMindMapToPlaybook(doc, nodeIds);
+      const scopeDesc =
+        nodeIds.length === 1
+          ? getNodePathLabels(doc, nodeIds[0]).join(" / ") || doc.nodes[nodeIds[0]]?.label || ""
+          : t("ms.mm.scopeSelectedNodes", { count: nodeIds.length });
+      const prompt = t("ms.mm.sendSelectionPrompt", {
+        path: relativePath,
+        scope: scopeDesc,
+        summary: summary.slice(0, 2400),
+      });
+      if (onSendSelectionToAi) {
+        onSendSelectionToAi(prompt, scopeIds ?? [...nodeIds]);
+      } else if (onCreateFromMap) {
+        onCreateFromMap(scopeIds);
+      } else {
+        onAskAiForBranch(prompt);
+      }
     },
-    [onCreateFromMap, saveNow]
+    [doc, dirty, editing, onAskAiForBranch, onCreateFromMap, onSendSelectionToAi, relativePath, saveNow, t]
   );
 
   const isSingleSelected = selected.length === 1 && Boolean(primaryNode);
@@ -559,6 +588,17 @@ function MindMapInner({
               <CaptionFloatingInput key={relation.kind + relation.id} api={graph.canvasApi} />
             )}
 
+            {!editing && !mode && selected.length > 0 && (
+              <MindMapSelectionFloatBar
+                doc={doc}
+                geometry={graph.geometry}
+                ids={selected}
+                canvasRef={canvasRef}
+                onSendToAi={() => void triggerSendSelectionToAi(selected)}
+                onClear={() => setSelected([])}
+              />
+            )}
+
             {editing && !mode && selected.length > 0 && (
               <MindMapFollowToolbar
                 doc={doc}
@@ -568,7 +608,7 @@ function MindMapInner({
                 canvasRef={canvasRef}
                 inlineRewriteActive={Boolean(ai.inlineRewriteIds)}
                 followSubmenu={followSubmenu}
-                hasCreateFromMap={Boolean(onCreateFromMap)}
+                hasCreateFromMap={Boolean(onSendSelectionToAi || onCreateFromMap || onAskAiForBranch)}
                 onSetFollowSubmenu={setFollowSubmenu}
                 onToggleInlineRewrite={() => {
                   finishTyping();
@@ -577,8 +617,7 @@ function MindMapInner({
                 }}
                 onCreateFromSelection={() => {
                   setFollowSubmenu(null);
-                  const scopeIds = selected.includes(doc.rootId) ? undefined : [...selected];
-                  void triggerCreateFromMap(scopeIds);
+                  void triggerSendSelectionToAi(selected);
                 }}
                 onAddFrameForSelected={() => addFrameForIds(selected)}
                 onPaintMarks={paintMarks}

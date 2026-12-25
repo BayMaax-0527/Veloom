@@ -54,7 +54,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
   const [future, setFuture] = useState<MindMapDocument[]>([]);
   const [dirty, setDirty] = useState(false);
 
-  const [selected, setSelected] = useState<string[]>([doc.rootId]);
+  const [selected, setSelected] = useState<string[]>(() => (initialMode === "read" ? [] : [doc.rootId]));
   const [typing, setTyping] = useState<{ id: string; text: string } | null>(null);
   const captionDraft = useRef<string | null>(null);
   const selectionRangeRef = useRef<{ start: number; end: number } | null>(null);
@@ -83,7 +83,7 @@ export function useMindMapDocument(params: UseMindMapDocumentParams) {
     setDoc(parsed);
     setPast([]);
     setFuture([]);
-    setSelected([parsed.rootId]);
+    setSelected(editMode === "read" ? [] : [parsed.rootId]);
     setTyping(null);
     setNoteId(null);
     setRelation(null);

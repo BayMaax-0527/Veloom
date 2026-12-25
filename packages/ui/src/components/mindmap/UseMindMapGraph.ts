@@ -211,7 +211,7 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
         return;
       }
 
-      if (e.shiftKey || mode?.kind === "frame") {
+      if (e.shiftKey || e.metaKey || e.ctrlKey || mode?.kind === "frame") {
         setSelected((prev) => (prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id]));
       } else {
         setSelected([id]);

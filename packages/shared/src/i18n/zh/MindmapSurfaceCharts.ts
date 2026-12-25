@@ -310,7 +310,10 @@ export const ZH_MINDMAP_SURFACE_CHARTS = {
   "ms.mm.selectedNodesExcerpt": "所选节点（{count} 个）：{excerpt}",
   "ms.mm.aiRewritePlaceholder": "告诉 AI 如何扩展、细化或重构这些节点…",
   "ms.mm.manageRefs": "管理资料",
-  "ms.mm.sendToAi": "发送给 AI",
+  "ms.mm.sendToAi": "发给 AI",
+  "ms.mm.selectionToolbarAria": "思维导图节点选区操作栏",
+  "ms.mm.sendSelectionPrompt":
+    "针对思维导图 `{path}` 的{scope}：\n\n{summary}\n\n请基于所选节点内容协助分析、补充或继续处理：",
 
   // Mindmap status, banners, overlays & nodes
   "ms.mm.recoveryDetected": "检测到上次未保存的脑图草稿",

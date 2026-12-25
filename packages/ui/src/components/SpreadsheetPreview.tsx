@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
@@ -175,8 +176,11 @@ function SpreadsheetGrid({
   const { t } = useT();
   const resolvedAskLabel = askLabel ?? t("cm.sheet.askAi");
   const [sheetIdx, setSheetIdx] = useState(0);
+  const [selMode, setSelMode] = useState<"cells" | "rows" | "cols" | "all">("cells");
   const [startCell, setStartCell] = useState<{ r: number; c: number } | null>(null);
   const [endCell, setEndCell] = useState<{ r: number; c: number } | null>(null);
+  const [dragMode, setDragMode] = useState<"cells" | "rows" | "cols" | null>(null);
+  const dragModeRef = useRef<"cells" | "rows" | "cols" | null>(null);
   const [filterText, setFilterText] = useState("");
   const [filterExpanded, setFilterExpanded] = useState(false);
   const [sortCol, setSortCol] = useState<number | null>(null);
@@ -194,6 +198,20 @@ function SpreadsheetGrid({
   }, [onRangeSelected]);
 
   useEffect(() => {
+    const stopDrag = () => {
+      if (!dragModeRef.current) return;
+      dragModeRef.current = null;
+      setDragMode(null);
+    };
+    window.addEventListener("mouseup", stopDrag);
+    window.addEventListener("blur", stopDrag);
+    return () => {
+      window.removeEventListener("mouseup", stopDrag);
+      window.removeEventListener("blur", stopDrag);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!target) return;
     const index = data.sheets.findIndex((item) => item.name === target.sheet);
     if (index < 0) return;
@@ -205,12 +223,9 @@ function SpreadsheetGrid({
     setSheetIdx(index);
     setFilterText("");
     setSortCol(null);
+    setSelMode("cells");
     setStartCell({ r, c });
-    setEndCell(null);
-    notifyRange.current({
-      range: target.sheet + "!" + colIndexToLetter(target.column - 1) + target.row,
-      previewText: text,
-    });
+    setEndCell({ r, c });
     const frame = requestAnimationFrame(() => {
       grid.current
         ?.querySelector('[data-row="' + r + '"][data-col="' + c + '"]')
@@ -220,6 +235,10 @@ function SpreadsheetGrid({
   }, [data, target]);
 
   const hasHeader = Boolean(sheet && !sheet.rowOffset && sheet.rows.length >= 2);
+  const colCount = useMemo(
+    () => (sheet ? sheet.rows.reduce((max, row) => Math.max(max, row.length), 0) : 0),
+    [sheet]
+  );
 
   const displayedRows = useMemo(() => {
     if (!sheet) return [] as Array<{ origRow: number; cells: string[] }>;
@@ -243,51 +262,140 @@ function SpreadsheetGrid({
   }, [sheet, hasHeader, filterText, sortCol, sortDir]);
 
   const selection = useMemo(() => {
-    if (!sheet || !startCell) return null;
+    if (!sheet || !startCell || displayedRows.length === 0 || colCount === 0) return null;
+    const maxR = displayedRows.length - 1;
+    const maxC = colCount - 1;
     const end = endCell ?? startCell;
-    const r1 = Math.min(startCell.r, end.r);
-    const r2 = Math.max(startCell.r, end.r);
-    const c1 = Math.min(startCell.c, end.c);
-    const c2 = Math.max(startCell.c, end.c);
-    const refStart = `${colIndexToLetter(c1 + columnOffset)}${r1 + rowOffset + 1}`;
-    const refEnd = `${colIndexToLetter(c2 + columnOffset)}${r2 + rowOffset + 1}`;
-    const range = refStart === refEnd ? `${sheet.name}!${refStart}` : `${sheet.name}!${refStart}:${refEnd}`;
+    const clampR = (v: number) => Math.max(0, Math.min(maxR, v));
+    const clampC = (v: number) => Math.max(0, Math.min(maxC, v));
+
+    let r1 = clampR(Math.min(startCell.r, end.r));
+    let r2 = clampR(Math.max(startCell.r, end.r));
+    let c1 = clampC(Math.min(startCell.c, end.c));
+    let c2 = clampC(Math.max(startCell.c, end.c));
+
+    if (selMode === "rows") {
+      c1 = 0;
+      c2 = maxC;
+    } else if (selMode === "cols") {
+      r1 = 0;
+      r2 = maxR;
+    } else if (selMode === "all") {
+      r1 = 0;
+      r2 = maxR;
+      c1 = 0;
+      c2 = maxC;
+    }
+
+    const colStart = colIndexToLetter(c1 + columnOffset);
+    const colEnd = colIndexToLetter(c2 + columnOffset);
+    const rowStartNum = (displayedRows[r1]?.origRow ?? r1) + rowOffset + 1;
+    const rowEndNum = (displayedRows[r2]?.origRow ?? r2) + rowOffset + 1;
+
+    let range: string;
+    if (selMode === "cols") {
+      range =
+        colStart === colEnd ? `${sheet.name}!${colStart}:${colStart}` : `${sheet.name}!${colStart}:${colEnd}`;
+    } else if (selMode === "rows") {
+      range =
+        rowStartNum === rowEndNum
+          ? `${sheet.name}!${rowStartNum}:${rowStartNum}`
+          : `${sheet.name}!${rowStartNum}:${rowEndNum}`;
+    } else {
+      const refStart = `${colStart}${rowStartNum}`;
+      const refEnd = `${colEnd}${rowEndNum}`;
+      range = refStart === refEnd ? `${sheet.name}!${refStart}` : `${sheet.name}!${refStart}:${refEnd}`;
+    }
+
     const lines: string[] = [];
-    for (let r = r1; r <= r2 && lines.length < 25; r += 1) {
+    for (let r = r1; r <= r2 && lines.length < 40; r += 1) {
+      const cells = displayedRows[r]?.cells ?? [];
       const rowVals: string[] = [];
       for (let c = c1; c <= c2; c += 1) {
-        rowVals.push(sheet.rows[r]?.[c] ?? "");
+        rowVals.push(cells[c] ?? "");
       }
       lines.push(rowVals.join("\t"));
     }
     return { r1, r2, c1, c2, range, previewText: lines.join("\n") };
-  }, [sheet, startCell, endCell, columnOffset, rowOffset]);
+  }, [sheet, startCell, endCell, selMode, displayedRows, colCount, columnOffset, rowOffset]);
 
-  function handleCellClick(origRow: number, c: number, shiftKey: boolean) {
+  useEffect(() => {
+    if (dragMode) return;
+    notifyRange.current(selection ? { range: selection.range, previewText: selection.previewText } : null);
+  }, [selection, dragMode]);
+
+  function beginCellSelection(dispRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
-      setEndCell({ r: origRow, c });
-      const r1 = Math.min(startCell.r, origRow);
-      const r2 = Math.max(startCell.r, origRow);
-      const c1 = Math.min(startCell.c, c);
-      const c2 = Math.max(startCell.c, c);
-      const range = `${sheet.name}!${colIndexToLetter(c1 + columnOffset)}${r1 + rowOffset + 1}:${colIndexToLetter(c2 + columnOffset)}${r2 + rowOffset + 1}`;
-      const lines: string[] = [];
-      for (let ri = r1; ri <= r2 && lines.length < 25; ri += 1) {
-        lines.push((sheet.rows[ri] ?? []).slice(c1, c2 + 1).join("\t"));
-      }
-      onRangeSelected({ range, previewText: lines.join("\n") });
-    } else {
-      setStartCell({ r: origRow, c });
-      setEndCell({ r: origRow, c });
-      const range = `${sheet.name}!${colIndexToLetter(c + columnOffset)}${origRow + rowOffset + 1}`;
-      onRangeSelected({ range, previewText: sheet.rows[origRow]?.[c] ?? "" });
+      setSelMode("cells");
+      setEndCell({ r: dispRow, c });
+      return;
+    }
+    setSelMode("cells");
+    setStartCell({ r: dispRow, c });
+    setEndCell({ r: dispRow, c });
+    dragModeRef.current = "cells";
+    setDragMode("cells");
+  }
+
+  function beginRowSelection(dispRow: number, shiftKey: boolean) {
+    const maxC = Math.max(0, colCount - 1);
+    if (shiftKey && startCell) {
+      setSelMode("rows");
+      setStartCell({ r: startCell.r, c: 0 });
+      setEndCell({ r: dispRow, c: maxC });
+      return;
+    }
+    setSelMode("rows");
+    setStartCell({ r: dispRow, c: 0 });
+    setEndCell({ r: dispRow, c: maxC });
+    dragModeRef.current = "rows";
+    setDragMode("rows");
+  }
+
+  function beginColSelection(c: number, shiftKey: boolean) {
+    const maxR = Math.max(0, displayedRows.length - 1);
+    if (shiftKey && startCell) {
+      setSelMode("cols");
+      setStartCell({ r: 0, c: startCell.c });
+      setEndCell({ r: maxR, c });
+      return;
+    }
+    setSelMode("cols");
+    setStartCell({ r: 0, c });
+    setEndCell({ r: maxR, c });
+    dragModeRef.current = "cols";
+    setDragMode("cols");
+  }
+
+  function selectAllDisplayed() {
+    if (displayedRows.length === 0 || colCount === 0) return;
+    if (selMode === "all" && startCell) {
+      clearSelection();
+      return;
+    }
+    setSelMode("all");
+    setStartCell({ r: 0, c: 0 });
+    setEndCell({ r: displayedRows.length - 1, c: colCount - 1 });
+  }
+
+  function extendDragSelection(dispRow: number, c: number) {
+    const active = dragModeRef.current;
+    if (!active) return;
+    if (active === "cells") {
+      setEndCell({ r: dispRow, c });
+    } else if (active === "rows") {
+      setEndCell({ r: dispRow, c: Math.max(0, colCount - 1) });
+    } else if (active === "cols") {
+      setEndCell({ r: Math.max(0, displayedRows.length - 1), c });
     }
   }
 
   function clearSelection() {
+    setSelMode("cells");
     setStartCell(null);
     setEndCell(null);
-    onRangeSelected(null);
+    dragModeRef.current = null;
+    setDragMode(null);
   }
 
   function toggleColumnSort(colIdx: number) {
@@ -309,7 +417,6 @@ function SpreadsheetGrid({
     return <div className="sheet-empty">{t("cm.sheet.emptyFile")}</div>;
   }
 
-  const colCount = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
   const matchedBodyRows = Math.max(0, displayedRows.length - (hasHeader ? 1 : 0));
   const totalBodyRows = Math.max(0, sheet.totalRows - (hasHeader ? 1 : 0));
 
@@ -421,57 +528,125 @@ function SpreadsheetGrid({
       </header>
 
       <div className="sheet-scroll" ref={sheetScrollRef}>
-        <table className="sheet-table" ref={grid}>
+        <table className={`sheet-table${dragMode ? " is-dragging" : ""}`} ref={grid}>
           <thead>
             <tr>
-              <th className="sheet-corner" />
-              {Array.from({ length: colCount }).map((_, c) => (
-                <th
-                  key={c}
-                  className={`sheet-col-head${sortCol === c ? " is-sorted" : ""}`}
-                  title={t("cm.sheet.sortByCol")}
-                  onClick={() => toggleColumnSort(c)}
-                >
-                  <span className="sheet-col-head-inner">
-                    <span>{colIndexToLetter(c + columnOffset)}</span>
-                    {sortCol === c && (sortDir === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
-                  </span>
-                </th>
-              ))}
+              <th
+                className={`sheet-corner${selMode === "all" && selection ? " is-in-selection" : ""}`}
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.preventDefault();
+                  selectAllDisplayed();
+                }}
+              />
+              {Array.from({ length: colCount }).map((_, c) => {
+                const colSelected = Boolean(selection && c >= selection.c1 && c <= selection.c2);
+                return (
+                  <th
+                    key={c}
+                    data-col-head={c}
+                    className={`sheet-col-head${sortCol === c ? " is-sorted" : ""}${colSelected ? " is-in-selection" : ""}`}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      beginColSelection(c, e.shiftKey);
+                    }}
+                    onMouseEnter={() => extendDragSelection(Math.max(0, displayedRows.length - 1), c)}
+                  >
+                    <span className="sheet-col-head-inner">
+                      <span>{colIndexToLetter(c + columnOffset)}</span>
+                      <button
+                        type="button"
+                        className={`sheet-col-sort-btn${sortCol === c ? " is-active" : ""}`}
+                        title={t("cm.sheet.sortByCol")}
+                        aria-label={t("cm.sheet.sortByCol")}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleColumnSort(c);
+                        }}
+                      >
+                        {sortCol === c ? (
+                          sortDir === "asc" ? (
+                            <ArrowUp size={10} />
+                          ) : (
+                            <ArrowDown size={10} />
+                          )
+                        ) : (
+                          <ArrowUpDown size={10} />
+                        )}
+                      </button>
+                    </span>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            {displayedRows.map(({ origRow, cells }) => (
-              <tr key={origRow}>
-                <td className="sheet-rownum">{origRow + rowOffset + 1}</td>
-                {cells.map((cell, c) => {
-                  const isSelected = Boolean(
-                    selection &&
-                      origRow >= selection.r1 &&
-                      origRow <= selection.r2 &&
-                      c >= selection.c1 &&
-                      c <= selection.c2
-                  );
-                  return (
-                    <td
-                      key={c}
-                      data-row={origRow}
-                      data-col={c}
-                      className={isSelected ? "sheet-cell selected" : "sheet-cell"}
-                      onClick={(e) => handleCellClick(origRow, c, e.shiftKey)}
-                      title={cell}
-                    >
-                      {cell}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {displayedRows.map(({ origRow, cells }, dispRow) => {
+              const rowSelected = Boolean(selection && dispRow >= selection.r1 && dispRow <= selection.r2);
+              return (
+                <tr key={origRow}>
+                  <td
+                    data-row-head={dispRow}
+                    className={`sheet-rownum${rowSelected ? " is-in-selection" : ""}`}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      beginRowSelection(dispRow, e.shiftKey);
+                    }}
+                    onMouseEnter={() => extendDragSelection(dispRow, Math.max(0, colCount - 1))}
+                  >
+                    {origRow + rowOffset + 1}
+                  </td>
+                  {Array.from({ length: colCount }).map((_, c) => {
+                    const cell = cells[c] ?? "";
+                    const isSelected = Boolean(
+                      selection &&
+                        dispRow >= selection.r1 &&
+                        dispRow <= selection.r2 &&
+                        c >= selection.c1 &&
+                        c <= selection.c2
+                    );
+                    const cellClasses = isSelected
+                      ? [
+                          "sheet-cell",
+                          "selected",
+                          dispRow === selection!.r1 ? "sel-top" : "",
+                          dispRow === selection!.r2 ? "sel-bottom" : "",
+                          c === selection!.c1 ? "sel-left" : "",
+                          c === selection!.c2 ? "sel-right" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")
+                      : "sheet-cell";
+                    return (
+                      <td
+                        key={c}
+                        data-row={origRow}
+                        data-disp-row={dispRow}
+                        data-col={c}
+                        className={cellClasses}
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.preventDefault();
+                          beginCellSelection(dispRow, c, e.shiftKey);
+                        }}
+                        onMouseEnter={() => extendDragSelection(dispRow, c)}
+                        title={cell}
+                      >
+                        {cell}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
-      {selection && (
+      {selection && !dragMode && (
         <FloatingSelectionBar
           boundaryRef={sheetScrollRef}
           repositionKey={`${sheetIdx}:${selection.range}`}
@@ -479,10 +654,10 @@ function SpreadsheetGrid({
             const table = grid.current;
             if (!table) return null;
             const c1 = table.querySelector<HTMLElement>(
-              `td[data-row="${selection.r1}"][data-col="${selection.c1}"]`
+              `td[data-disp-row="${selection.r1}"][data-col="${selection.c1}"]`
             );
             const c2 = table.querySelector<HTMLElement>(
-              `td[data-row="${selection.r2}"][data-col="${selection.c2}"]`
+              `td[data-disp-row="${selection.r2}"][data-col="${selection.c2}"]`
             );
             const r1 = c1?.getBoundingClientRect();
             const r2 = c2?.getBoundingClientRect() ?? r1;
@@ -508,7 +683,7 @@ function SpreadsheetGrid({
                   t("cm.sheet.askRangePrompt", {
                     path: relativePath,
                     range: selection.range,
-                    preview: selection.previewText.slice(0, 600),
+                    preview: selection.previewText.slice(0, 2000),
                   })
                 );
               }}
@@ -541,11 +716,9 @@ function SpreadsheetGrid({
                 className={`sheet-tab ${idx === sheetIdx ? "active" : ""}`}
                 onClick={() => {
                   setSheetIdx(idx);
-                  setStartCell(null);
-                  setEndCell(null);
+                  clearSelection();
                   setSortCol(null);
                   setFilterText("");
-                  onRangeSelected(null);
                 }}
               >
                 {s.name}

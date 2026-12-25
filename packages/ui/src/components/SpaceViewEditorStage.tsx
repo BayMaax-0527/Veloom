@@ -412,6 +412,7 @@ export function SpaceViewEditorStage({
             onBack={onReturnToDirectory}
             onAskHere={() => askAboutFile(onAskAiInChat)}
             onCreateFromMap={(nodeIds) => sendOpenFileToAi(nodeIds)}
+            onSendSelectionToAi={(_prompt, nodeIds) => sendOpenFileToAi(nodeIds)}
             onReload={() => onReloadFromDisk(true)}
             filePath={openFile.path}
             relativePath={openFile.relativePath}

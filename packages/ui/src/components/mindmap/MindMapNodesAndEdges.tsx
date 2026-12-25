@@ -284,7 +284,7 @@ export function WireEdge({ id, data }: EdgeProps<Edge<WireEdgeData>>) {
       labelBgStyle={{ fill: "var(--vl-bg)", fillOpacity: 0.92 }}
       labelBgPadding={[4, 2]}
       style={{
-        stroke: selected ? "var(--vl-ink)" : data.color,
+        stroke: selected ? "var(--vl-accent)" : data.color,
         strokeWidth: selected ? 2.8 : data.cross ? 1.7 : data.depth === 1 ? 2.2 : 1.5,
         strokeDasharray: data.cross ? "5 5" : undefined,
         strokeLinecap: "round",

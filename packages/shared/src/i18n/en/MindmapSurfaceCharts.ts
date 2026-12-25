@@ -314,6 +314,9 @@ export const EN_MINDMAP_SURFACE_CHARTS = {
   "ms.mm.aiRewritePlaceholder": "Tell AI how to expand, refine, or restructure these nodes…",
   "ms.mm.manageRefs": "Manage files",
   "ms.mm.sendToAi": "Send to AI",
+  "ms.mm.selectionToolbarAria": "Mind map node selection actions",
+  "ms.mm.sendSelectionPrompt":
+    "For {scope} in mind map `{path}`:\n\n{summary}\n\nPlease help analyze, expand, or work from these selected nodes:",
 
   // Mindmap status, banners, overlays & nodes
   "ms.mm.recoveryDetected": "Unsaved mind map draft detected from last session",
