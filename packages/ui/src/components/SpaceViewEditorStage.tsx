@@ -22,7 +22,7 @@ import type {
   SpreadsheetPreviewData,
   SearchLocation,
 } from "../../../shared/src/Types.js";
-import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { canReviewDraftFile } from "./EditorDrafts.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -59,6 +59,7 @@ interface SpaceViewEditorStageProps {
   getSelectedAnchor: () => CanvasAnchor | undefined;
   onReturnToDirectory: () => void;
   onReloadFromDisk: (preserveDraft?: boolean) => Promise<boolean>;
+  onMarkSelfSave?: (active?: boolean) => void;
   onDismissConflict: () => void;
   onChangeMediaZoom: React.Dispatch<React.SetStateAction<number>>;
   onUpdateSavedContent: (
@@ -101,6 +102,7 @@ export function SpaceViewEditorStage({
   getSelectedAnchor,
   onReturnToDirectory,
   onReloadFromDisk,
+  onMarkSelfSave,
   onDismissConflict,
   onChangeMediaZoom,
   onUpdateSavedContent,
@@ -123,15 +125,27 @@ export function SpaceViewEditorStage({
   const reloading = React.useRef(false);
   const [diskReloadPending, setDiskReloadPending] = React.useState(false);
   const isCsvOrTsv = openFile.ext.toLowerCase() === ".csv" || openFile.ext.toLowerCase() === ".tsv";
-  const [csvSourceState, setCsvSourceState] = React.useState<{
-    path: string;
-    text: string;
-    revision: string;
-  } | null>(null);
-  const csvSourceActive = Boolean(isCsvOrTsv && csvSourceState?.path === openFile.path);
+  const [csvSourceMode, setCsvSourceMode] = React.useState(false);
+  const csvSourceActive = Boolean(isCsvOrTsv && csvSourceMode);
   const kind = classifyFileEntry(openFile);
   const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
+  const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
+  const manualDirtyRef = React.useRef(false);
+  const reportDirty = React.useCallback(
+    (dirty: boolean) => {
+      manualDirtyRef.current = isManualDirtyEditor && dirty;
+      onDirtyChange(dirty);
+    },
+    [isManualDirtyEditor, onDirtyChange]
+  );
+  React.useEffect(() => {
+    if (!isManualDirtyEditor) {
+      manualDirtyRef.current = false;
+      return;
+    }
+    return registerAutoSaveFlush(() => Promise.resolve(!manualDirtyRef.current), "space");
+  }, [isManualDirtyEditor]);
   const editable =
     !isChart &&
     (canReviewDraftFile(openFile.ext) || isTextReviewableExt(openFile.ext)) &&
@@ -150,16 +164,87 @@ export function SpaceViewEditorStage({
   async function saveText(content: string) {
     // A retired editor must not save its buffer against the revision the user chose to load.
     if (reloading.current) throw new DOMException(t("sf.stage.switchedToDisk"), "AbortError");
-    const saved = await window.veloom.files.writeText(
-      openFile.path,
-      project.path,
-      content,
-      revisionRef.current
-    );
-    if (reloading.current) return;
-    revisionRef.current = saved.revision;
-    onUpdateSavedContent(content, saved.revision);
-    if (kind !== "mindmap") await onRefreshFiles();
+    onMarkSelfSave?.(true);
+    try {
+      const saved = await window.veloom.files.writeText(
+        openFile.path,
+        project.path,
+        content,
+        revisionRef.current
+      );
+      if (reloading.current) return;
+      onMarkSelfSave?.(true);
+      revisionRef.current = saved.revision;
+      onUpdateSavedContent(content, saved.revision);
+      if (kind !== "mindmap") await onRefreshFiles();
+    } catch (err) {
+      onMarkSelfSave?.(false);
+      throw err;
+    }
+  }
+
+  async function handleAcceptAiDraft(
+    aiDraft: CanvasDraftRecord,
+    nextContent: string,
+    successMessage?: string
+  ) {
+    onMarkSelfSave?.(true);
+    try {
+      const res = await window.veloom.files.resolveDraft({
+        draftId: aiDraft.draftId,
+        status: "applied",
+        projectRoot: project.path,
+        nextContent,
+        expectedRevision: revisionRef.current || revision,
+      });
+      if (!res.ok) {
+        onMarkSelfSave?.(false);
+        throw new Error(res.error);
+      }
+      onMarkSelfSave?.(true);
+      if (res.revision) revisionRef.current = res.revision;
+      onUpdateSavedContent(nextContent, res.revision, successMessage);
+      await onRefreshDrafts?.();
+      if (csvSourceActive) await onRefreshFiles();
+    } catch (err) {
+      onMarkSelfSave?.(false);
+      throw err;
+    }
+  }
+
+  async function handleRejectAiDraft(draftId: string) {
+    const res = await window.veloom.files.resolveDraft({
+      draftId,
+      status: "rejected",
+      projectRoot: project.path,
+    });
+    if (!res.ok) throw new Error(res.error);
+    await onRefreshDrafts?.();
+  }
+
+  function handleRefineAiDraft(aiDraft: CanvasDraftRecord, instruction: string) {
+    const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
+    if (onInlineAiRewrite) {
+      void onInlineAiRewrite({
+        filePath: openFile.path,
+        label: t("sf.stage.refineLabel", { name: openFile.name }),
+        prompt: refinePrompt,
+      });
+    } else {
+      onAskAiInChat(refinePrompt, openFile.path);
+    }
+  }
+
+  function handleSelectionRewrite(prompt: string) {
+    if (onInlineAiRewrite) {
+      void onInlineAiRewrite({
+        filePath: openFile.path,
+        label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
+        prompt,
+      });
+    } else {
+      onAskAiInChat(prompt, openFile.path);
+    }
   }
 
   async function reloadDiskVersion() {
@@ -424,22 +509,32 @@ export function SpaceViewEditorStage({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: accept ? "applied" : "rejected",
-                projectRoot: project.path,
-                nextContent: accept ? mergedJson : undefined,
-                expectedRevision: revisionRef.current || revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              if (accept && mergedJson && res.revision) {
-                revisionRef.current = res.revision;
-                onUpdateSavedContent(mergedJson, res.revision, t("sf.stage.mindmapDraftAccepted"));
+              if (accept) onMarkSelfSave?.(true);
+              try {
+                const res = await window.veloom.files.resolveDraft({
+                  draftId,
+                  status: accept ? "applied" : "rejected",
+                  projectRoot: project.path,
+                  nextContent: accept ? mergedJson : undefined,
+                  expectedRevision: revisionRef.current || revision,
+                });
+                if (!res.ok) {
+                  if (accept) onMarkSelfSave?.(false);
+                  throw new Error(res.error);
+                }
+                if (accept && mergedJson && res.revision) {
+                  onMarkSelfSave?.(true);
+                  revisionRef.current = res.revision;
+                  onUpdateSavedContent(mergedJson, res.revision, t("sf.stage.mindmapDraftAccepted"));
+                }
+                await onRefreshDrafts?.();
+              } catch (err) {
+                if (accept) onMarkSelfSave?.(false);
+                throw err;
               }
-              await onRefreshDrafts?.();
             }}
             onSave={saveText}
-            onDirtyChange={onDirtyChange}
+            onDirtyChange={reportDirty}
             onAnchorChange={(anchor) =>
               onRecordAnchor({
                 mindmapNodeId: anchor?.nodeId,
@@ -478,6 +573,9 @@ export function SpaceViewEditorStage({
             filePath={openFile.path}
             projectRoot={project.path}
             onReloadFromDisk={async () => {
+              onMarkSelfSave?.(true);
+              manualDirtyRef.current = false;
+              onDirtyChange(false);
               await onReloadFromDisk(true);
               await onRefreshFiles();
             }}
@@ -488,11 +586,12 @@ export function SpaceViewEditorStage({
             onAnchorChange={onHandleOfficeAnchor}
             onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
             onAskHere={() => askAboutFile(onAskAiInChat)}
+            /* R1-P1-13(b2-integrator): onDirtyChange={reportDirty} */
           />
-        ) : kind === "spreadsheet" && csvSourceActive && csvSourceState ? (
+        ) : kind === "spreadsheet" && csvSourceActive ? (
           <CodeFileEditor
             key={`${openFile.path}:csv-src`}
-            value={csvSourceState.text}
+            value={fileContent}
             fileName={openFile.name}
             relativePath={openFile.relativePath}
             filePath={openFile.path}
@@ -503,75 +602,22 @@ export function SpaceViewEditorStage({
             fileActions={fileActions}
             backLabel={t("sf.stage.backToTableView")}
             onBack={() => {
-              void flushAllAutoSaves("space").then((flushed) => {
-                if (!flushed) return;
-                setCsvSourceState(null);
-                void onReloadFromDisk();
-              });
+              void (async () => {
+                if (!(await flushAllAutoSaves("space"))) return;
+                const ok = await onReloadFromDisk(true);
+                if (ok) setCsvSourceMode(false);
+              })();
             }}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             aiDrafts={fileDrafts}
-            onAcceptAiDraft={async (aiDraft, nextContent) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId: aiDraft.draftId,
-                status: "applied",
-                projectRoot: project.path,
-                nextContent,
-                expectedRevision: csvSourceState.revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              const nextRev = res.revision ?? csvSourceState.revision;
-              revisionRef.current = nextRev;
-              setCsvSourceState({ path: openFile.path, text: nextContent, revision: nextRev });
-              await onRefreshDrafts?.();
-              await onRefreshFiles();
-            }}
-            onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: "rejected",
-                projectRoot: project.path,
-              });
-              if (!res.ok) throw new Error(res.error);
-              await onRefreshDrafts?.();
-            }}
-            onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.refineLabel", { name: openFile.name }),
-                  prompt: refinePrompt,
-                });
-              } else {
-                onAskAiInChat(refinePrompt, openFile.path);
-              }
-            }}
-            onSave={async (nextText) => {
-              const saved = await window.veloom.files.writeText(
-                openFile.path,
-                project.path,
-                nextText,
-                csvSourceState.revision
-              );
-              revisionRef.current = saved.revision;
-              setCsvSourceState({ path: openFile.path, text: nextText, revision: saved.revision });
-              await onRefreshFiles();
-            }}
-            onDirtyChange={onDirtyChange}
+            onAcceptAiDraft={(aiDraft, nextContent) => handleAcceptAiDraft(aiDraft, nextContent)}
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
+            onSave={saveText}
+            onDirtyChange={reportDirty}
             onSelectionChange={(anchor) => onRecordAnchor({ selectedText: anchor?.text || undefined })}
-            onAskAiForSelection={(prompt) => {
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
-                  prompt,
-                });
-              } else {
-                onAskAiInChat(prompt, openFile.path);
-              }
-            }}
+            onAskAiForSelection={handleSelectionRewrite}
           />
         ) : kind === "spreadsheet" && spreadsheetData ? (
           <SpreadsheetPreview
@@ -583,6 +629,9 @@ export function SpaceViewEditorStage({
             filePath={openFile.path}
             projectRoot={project.path}
             onReloadFromDisk={async () => {
+              onMarkSelfSave?.(true);
+              manualDirtyRef.current = false;
+              onDirtyChange(false);
               await onReloadFromDisk(true);
               await onRefreshFiles();
             }}
@@ -602,11 +651,9 @@ export function SpaceViewEditorStage({
                         void window.veloom.files
                           .readText(openFile.path, project.path)
                           .then((snap) => {
-                            setCsvSourceState({
-                              path: openFile.path,
-                              text: snap.content,
-                              revision: snap.revision,
-                            });
+                            revisionRef.current = snap.revision;
+                            onUpdateSavedContent(snap.content, snap.revision);
+                            setCsvSourceMode(true);
                           })
                           .catch((err) => {
                             onStatusMessage(err instanceof Error ? err.message : String(err));
@@ -621,6 +668,7 @@ export function SpaceViewEditorStage({
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
             }
             onAskAiForRange={(prompt) => onAskAiInChat(prompt, openFile.path)}
+            /* R1-P1-13(b2-integrator): onDirtyChange={reportDirty} */
           />
         ) : kind === "media" && !isSvg ? (
           <div className="dp-image-view">
@@ -672,42 +720,13 @@ export function SpaceViewEditorStage({
             aiDrafts={fileDrafts}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
-            onAcceptAiDraft={async (aiDraft, nextContent) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId: aiDraft.draftId,
-                status: "applied",
-                projectRoot: project.path,
-                nextContent,
-                expectedRevision: revisionRef.current || revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              if (res.revision) revisionRef.current = res.revision;
-              onUpdateSavedContent(nextContent, res.revision, t("sf.stage.docDraftAccepted"));
-              await onRefreshDrafts?.();
-            }}
-            onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: "rejected",
-                projectRoot: project.path,
-              });
-              if (!res.ok) throw new Error(res.error);
-              await onRefreshDrafts?.();
-            }}
-            onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.refineLabel", { name: openFile.name }),
-                  prompt: refinePrompt,
-                });
-              } else {
-                onAskAiInChat(refinePrompt, openFile.path);
-              }
-            }}
+            onAcceptAiDraft={(aiDraft, nextContent) =>
+              handleAcceptAiDraft(aiDraft, nextContent, t("sf.stage.docDraftAccepted"))
+            }
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
             onSave={saveText}
-            onDirtyChange={onDirtyChange}
+            onDirtyChange={reportDirty}
             onSelectionChange={(selected) => onRecordAnchor({ selectedText: selected || undefined })}
             onAskAiForSelection={(selected, instruction) => {
               const request = instruction
@@ -718,15 +737,7 @@ export function SpaceViewEditorStage({
                 excerpt: selected.slice(0, 400),
                 request,
               });
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
-                  prompt,
-                });
-              } else {
-                onAskAiInChat(prompt, openFile.path);
-              }
+              handleSelectionRewrite(prompt);
             }}
             onOpenLocalFile={handleOpenLocalFilePath}
           />
@@ -749,54 +760,15 @@ export function SpaceViewEditorStage({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             aiDrafts={fileDrafts}
-            onAcceptAiDraft={async (aiDraft, nextContent) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId: aiDraft.draftId,
-                status: "applied",
-                projectRoot: project.path,
-                nextContent,
-                expectedRevision: revisionRef.current || revision,
-              });
-              if (!res.ok) throw new Error(res.error);
-              if (res.revision) revisionRef.current = res.revision;
-              onUpdateSavedContent(nextContent, res.revision, t("sf.stage.codeDraftAccepted"));
-              await onRefreshDrafts?.();
-            }}
-            onRejectAiDraft={async (draftId) => {
-              const res = await window.veloom.files.resolveDraft({
-                draftId,
-                status: "rejected",
-                projectRoot: project.path,
-              });
-              if (!res.ok) throw new Error(res.error);
-              await onRefreshDrafts?.();
-            }}
-            onRefineAiDraft={(aiDraft, instruction) => {
-              const refinePrompt = buildRefineDraftPrompt(aiDraft, instruction);
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.refineLabel", { name: openFile.name }),
-                  prompt: refinePrompt,
-                });
-              } else {
-                onAskAiInChat(refinePrompt, openFile.path);
-              }
-            }}
+            onAcceptAiDraft={(aiDraft, nextContent) =>
+              handleAcceptAiDraft(aiDraft, nextContent, t("sf.stage.codeDraftAccepted"))
+            }
+            onRejectAiDraft={handleRejectAiDraft}
+            onRefineAiDraft={handleRefineAiDraft}
             onSave={saveText}
-            onDirtyChange={onDirtyChange}
+            onDirtyChange={reportDirty}
             onSelectionChange={(anchor) => onRecordAnchor({ selectedText: anchor?.text || undefined })}
-            onAskAiForSelection={(prompt) => {
-              if (onInlineAiRewrite) {
-                void onInlineAiRewrite({
-                  filePath: openFile.path,
-                  label: t("sf.stage.selectionRewriteLabel", { name: openFile.name }),
-                  prompt,
-                });
-              } else {
-                onAskAiInChat(prompt, openFile.path);
-              }
-            }}
+            onAskAiForSelection={handleSelectionRewrite}
           />
         ) : (
           <div className="dp-image-view">

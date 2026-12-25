@@ -144,7 +144,6 @@ export function CodeFileEditor({
     initialMode === "edit" ? "source" : supportsVisualPreview ? "preview" : isJson ? "tree" : "source"
   );
   const [wordWrap, setWordWrap] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
   const [selectionAnchor, setSelectionAnchor] = useState<CodeSelectionAnchor | null>(null);
   const [selectionInstruction, setSelectionInstruction] = useState("");
@@ -158,7 +157,6 @@ export function CodeFileEditor({
   const lastExternalValue = useRef(value);
   const dirty = draft !== lastExternalValue.current;
   const draftRef = useRef(draft);
-  draftRef.current = draft;
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
   const highlightTimerRef = useRef<number | null>(null);
@@ -208,18 +206,30 @@ export function CodeFileEditor({
     }
   }, [value]);
 
+  const readLatestDraft = useCallback(() => {
+    const view = viewRef.current;
+    if (view) {
+      const docText = view.state.doc.toString();
+      draftRef.current = docText;
+      return docText;
+    }
+    return draftRef.current;
+  }, []);
+
   const persistCode = useCallback(async () => {
-    const contentToSave = draftRef.current;
+    const contentToSave = readLatestDraft();
     if (contentToSave === lastExternalValue.current) return;
     await onSave(contentToSave);
     lastExternalValue.current = contentToSave;
     recovery.forget(contentToSave);
-  }, [onSave, recovery.forget]);
+  }, [onSave, readLatestDraft, recovery.forget]);
 
   const { saving: autoSaving, flushNow: handleSave } = useDebouncedAutoSave({
     dirty,
-    enabled: editing && !recoveryPending,
+    enabled: !recoveryPending,
     changeKey: draft,
+    isDirty: () => readLatestDraft() !== lastExternalValue.current,
+    getChangeKey: readLatestDraft,
     delayMs: 650,
     scope: autoSaveScope,
     onSave: persistCode,
@@ -227,6 +237,20 @@ export function CodeFileEditor({
       toast.error(err instanceof Error ? err.message : t("sf.code.saveFailed"));
     },
   });
+
+  const finishEditing = useCallback(
+    async (nextViewKind?: "source" | "preview" | "tree") => {
+      while (readLatestDraft() !== lastExternalValue.current) {
+        const target = readLatestDraft();
+        const saved = await handleSave();
+        if (!saved) return;
+        if (readLatestDraft() === target && target !== lastExternalValue.current) return;
+      }
+      setEditing(false);
+      if (nextViewKind) setViewKind(nextViewKind);
+    },
+    [handleSave, readLatestDraft]
+  );
 
   const saveRef = useRef(handleSave);
   saveRef.current = handleSave;
@@ -279,7 +303,7 @@ export function CodeFileEditor({
     ]);
 
     const state = EditorState.create({
-      doc: draft,
+      doc: draftRef.current,
       extensions: [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -307,6 +331,7 @@ export function CodeFileEditor({
     viewRef.current = view;
 
     return () => {
+      draftRef.current = view.state.doc.toString();
       view.destroy();
       viewRef.current = null;
     };
@@ -404,91 +429,72 @@ export function CodeFileEditor({
     }
   };
 
+  const notifyHtml = (msg: string, tone?: string) => (tone === "error" ? toast.error(msg) : flashToast(msg));
+
+  const buildModeItem = (
+    id: string,
+    altKind: "preview" | "tree",
+    altLabel: string,
+    altTabLabel: string,
+    altIcon: React.ReactNode,
+    ariaLabel: string,
+    groupKey: string
+  ): ToolbarActionItem => ({
+    id,
+    label: viewKind === altKind ? t("sf.code.viewSource") : altLabel,
+    icon: viewKind === altKind ? <Code2 size={14} /> : altIcon,
+    priority: 5,
+    onSelect: () => {
+      if (viewKind === "source") void finishEditing(altKind);
+      else setViewKind("source");
+    },
+    control: (
+      <ViewFilterStrip
+        ariaLabel={ariaLabel}
+        groupKey={groupKey}
+        items={[
+          {
+            id: altKind,
+            label: altTabLabel,
+            active: viewKind === altKind,
+            onSelect: () => void finishEditing(altKind),
+          },
+          {
+            id: "source",
+            label: t("sf.code.sourceTab"),
+            active: viewKind === "source",
+            onSelect: () => setViewKind("source"),
+          },
+        ]}
+      />
+    ),
+  });
+
   const headerItems: ToolbarActionItem[] = [
     ...(supportsVisualPreview
       ? [
-          {
-            id: "visual-mode",
-            label: viewKind === "preview" ? t("sf.code.viewSource") : t("sf.code.livePreview"),
-            icon: viewKind === "preview" ? <Code2 size={14} /> : <Eye size={14} />,
-            priority: 5,
-            onSelect: () => {
-              if (viewKind === "source") {
-                if (dirty) void handleSave();
-                setEditing(false);
-                setViewKind("preview");
-              } else {
-                setViewKind("source");
-              }
-            },
-            control: (
-              <ViewFilterStrip
-                ariaLabel={t("sf.code.previewOrSourceAria")}
-                groupKey={`code-preview:${relativePath}`}
-                items={[
-                  {
-                    id: "preview",
-                    label: t("sf.code.previewTab"),
-                    active: viewKind === "preview",
-                    onSelect: () => {
-                      if (dirty) void handleSave();
-                      setEditing(false);
-                      setViewKind("preview");
-                    },
-                  },
-                  {
-                    id: "source",
-                    label: t("sf.code.sourceTab"),
-                    active: viewKind === "source",
-                    onSelect: () => setViewKind("source"),
-                  },
-                ]}
-              />
-            ),
-          },
+          buildModeItem(
+            "visual-mode",
+            "preview",
+            t("sf.code.livePreview"),
+            t("sf.code.previewTab"),
+            <Eye size={14} />,
+            t("sf.code.previewOrSourceAria"),
+            `code-preview:${relativePath}`
+          ),
         ]
       : []),
     ...(isJson
       ? [
-          {
-            id: "json-mode",
-            label: viewKind === "tree" ? t("sf.code.viewSource") : t("sf.code.treeView"),
-            icon: viewKind === "tree" ? <Code2 size={14} /> : <ListTree size={14} />,
-            priority: 5,
-            onSelect: () => {
-              if (viewKind === "source") {
-                if (dirty) void handleSave();
-                setEditing(false);
-                setViewKind("tree");
-              } else {
-                setViewKind("source");
-              }
-            },
-            control: (
-              <ViewFilterStrip
-                ariaLabel={t("sf.code.treeOrSourceAria")}
-                groupKey={`json-mode:${relativePath}`}
-                items={[
-                  {
-                    id: "tree",
-                    label: t("sf.code.treeTab"),
-                    active: viewKind === "tree",
-                    onSelect: () => {
-                      if (dirty) void handleSave();
-                      setEditing(false);
-                      setViewKind("tree");
-                    },
-                  },
-                  {
-                    id: "source",
-                    label: t("sf.code.sourceTab"),
-                    active: viewKind === "source",
-                    onSelect: () => setViewKind("source"),
-                  },
-                ]}
-              />
-            ),
-          },
+          buildModeItem(
+            "json-mode",
+            "tree",
+            t("sf.code.treeView"),
+            t("sf.code.treeTab"),
+            <ListTree size={14} />,
+            t("sf.code.treeOrSourceAria"),
+            `json-mode:${relativePath}`
+          ),
         ]
       : []),
     ...(isSvg && viewKind === "preview"
@@ -588,20 +594,14 @@ export function CodeFileEditor({
             icon: <Download size={14} />,
             menuOnly: true,
             dividerBefore: true,
-            onSelect: () =>
-              void exportHtmlDocument(draftRef.current, fileName, "pdf", (m, tone) =>
-                tone === "error" ? toast.error(m) : flashToast(m)
-              ),
+            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "pdf", notifyHtml),
           },
           {
             id: "export-html-png",
             label: t("ms.app.exportPng"),
             icon: <ImageIcon size={14} />,
             menuOnly: true,
-            onSelect: () =>
-              void exportHtmlDocument(draftRef.current, fileName, "png", (m, tone) =>
-                tone === "error" ? toast.error(m) : flashToast(m)
-              ),
+            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "png", notifyHtml),
           },
           ...(filePath && projectRoot
             ? [
@@ -611,9 +611,7 @@ export function CodeFileEditor({
                   icon: <Globe size={14} />,
                   menuOnly: true,
                   onSelect: () =>
-                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, (m, tone) =>
-                      tone === "error" ? toast.error(m) : flashToast(m)
-                    ),
+                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, notifyHtml),
                 },
               ]
             : []),
@@ -634,10 +632,7 @@ export function CodeFileEditor({
       type="button"
       className="vl-capsule-pill vl-capsule-neutral"
       title={t("sf.code.finishEditTitle")}
-      onClick={() => {
-        if (dirty) void handleSave();
-        setEditing(false);
-      }}
+      onClick={() => void finishEditing()}
     >
       <Check size={14} />
       <span>{autoSaving ? t("sf.common.saving") : t("sf.common.done")}</span>
@@ -688,10 +683,7 @@ export function CodeFileEditor({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={t("sf.code.exitEdit")}
               aria-label={t("sf.code.exitEdit")}
-              onClick={() => {
-                if (dirty) void handleSave();
-                setEditing(false);
-              }}
+              onClick={() => void finishEditing()}
             >
               <ArrowLeft size={15} />
             </button>

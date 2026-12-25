@@ -44,6 +44,17 @@ import {
 
 export { classifyFileEntry, type SpaceCategory } from "./SpaceViewHelpers.js";
 
+const emptyCategoryCounts = (): Record<SpaceCategory, number> => ({
+  all: 0,
+  inbox: 0,
+  markdown: 0,
+  mindmap: 0,
+  office: 0,
+  spreadsheet: 0,
+  media: 0,
+  other: 0,
+});
+
 interface Props {
   project: ProjectRecord | null;
   projects: ProjectRecord[];
@@ -88,7 +99,6 @@ export function SpaceView({
   project,
   projects,
   category,
-  categoryCounts,
   onSelectCategory,
   active = true,
   directoryRequest,
@@ -136,11 +146,8 @@ export function SpaceView({
   const isInboxTab = effectiveTab === "inbox";
   const handleSelectTopTab = useCallback(
     (tab: SpaceTopTab) => {
-      if (onSelectCategory) {
-        onSelectCategory(tab);
-      } else {
-        setLocalTab(tab);
-      }
+      if (onSelectCategory) onSelectCategory(tab);
+      else setLocalTab(tab);
       setSelectedEntries([]);
     },
     [onSelectCategory]
@@ -163,12 +170,17 @@ export function SpaceView({
   const readSequence = useRef(0);
   const visitedFiles = useRef(new Map<string, string>());
   const watchReadSequence = useRef(0);
+  const lastSelfSaveAtRef = useRef(0);
+  const lastHandledWatchSeqRef = useRef(0);
   const [diskReloadVersion, setDiskReloadVersion] = useState(0);
   const refreshSequence = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
   const selectedAnchor = useRef<{ filePath: string; value: CanvasAnchor } | null>(null);
   const handledDirectory = useRef<number | undefined>(undefined);
+  const markSelfSave = useCallback((active = true) => {
+    lastSelfSaveAtRef.current = active ? Date.now() : 0;
+  }, []);
 
   // Create / Rename modal
   const [createModal, setCreateModal] = useState<"markdown" | "mindmap" | "folder" | null>(null);
@@ -183,25 +195,20 @@ export function SpaceView({
 
   const setStatusMessage = useCallback(
     (msg: string | null) => {
-      if (!msg) {
-        setModalError(null);
-        return;
-      }
+      if (!msg) return setModalError(null);
       const lower = msg.toLowerCase();
-      const isError =
-        lower.includes("failed") ||
-        lower.includes("conflict") ||
-        lower.includes("error") ||
-        msg.includes(translate("sf.space.errWordFailed", undefined, "zh-CN")) ||
-        msg.includes(translate("sf.space.errWordConflict", undefined, "zh-CN")) ||
-        msg.includes(translate("sf.space.errWordError", undefined, "zh-CN"));
-      if (isError) {
-        setModalError(msg);
-        toast.error(msg);
-      } else {
-        setModalError(null);
-        toast.show(msg);
-      }
+      const errWords = [
+        "failed",
+        "conflict",
+        "error",
+        translate("sf.space.errWordFailed", undefined, "zh-CN"),
+        translate("sf.space.errWordConflict", undefined, "zh-CN"),
+        translate("sf.space.errWordError", undefined, "zh-CN"),
+      ];
+      const isError = errWords.some((w) => lower.includes(w) || msg.includes(w));
+      setModalError(isError ? msg : null);
+      if (isError) toast.error(msg);
+      else toast.show(msg);
     },
     [toast]
   );
@@ -210,18 +217,29 @@ export function SpaceView({
   const inboxDirPath = projectRoot ? resolveSpaceInboxAbsPath(projectRoot) : null;
   const previousProject = useRef(projectRoot);
 
+  const clearOpenFile = useCallback(() => {
+    selectedAnchor.current = null;
+    setOpenFile(null);
+    setLocalLinkTarget(null);
+    setSpreadsheetData(null);
+    setOfficeData(null);
+    setEditorDirty(false);
+    setExternalConflict(false);
+  }, []);
+
   useEffect(() => {
     if (previousProject.current === projectRoot) return;
     previousProject.current = projectRoot;
     visitedFiles.current.clear();
     readSequence.current++;
-    selectedAnchor.current = null;
+    watchReadSequence.current++;
+    lastSelfSaveAtRef.current = 0;
+    lastHandledWatchSeqRef.current = 0;
+    revisionRef.current = undefined;
+    clearOpenFile();
     setCurrentDir(projectRoot);
-    setOpenFile(null);
-    setLocalLinkTarget(null);
     setFileContent("");
-    setSpreadsheetData(null);
-    setOfficeData(null);
+    setRevision("");
     setSearchQuery("");
     setStatusMessage(null);
     setSelectedEntries([]);
@@ -229,11 +247,18 @@ export function SpaceView({
     setSelectionMode(false);
     setOrganizerOpen(false);
     setUserPickedSort(false);
-  }, [projectRoot]);
+  }, [projectRoot, clearOpenFile]);
 
-  const bumpOrganizerTree = useCallback(() => {
-    setOrganizerRefreshVersion((v) => v + 1);
-  }, []);
+  useEffect(
+    () => () => {
+      readSequence.current++;
+      watchReadSequence.current++;
+      refreshSequence.current++;
+    },
+    []
+  );
+
+  const bumpOrganizerTree = useCallback(() => setOrganizerRefreshVersion((v) => v + 1), []);
 
   const refreshFiles = useCallback(async () => {
     const sequence = ++refreshSequence.current;
@@ -241,16 +266,7 @@ export function SpaceView({
       setDirEntries([]);
       setInboxEntries([]);
       setAllProjectFiles([]);
-      onCategoryCountsChange?.({
-        all: 0,
-        inbox: 0,
-        markdown: 0,
-        mindmap: 0,
-        office: 0,
-        spreadsheet: 0,
-        media: 0,
-        other: 0,
-      });
+      onCategoryCountsChange?.(emptyCategoryCounts());
       return;
     }
     setLoading(true);
@@ -280,18 +296,11 @@ export function SpaceView({
       setInboxEntries(nextInboxEntries);
       setAllProjectFiles(recursiveList);
       const nextCounts: Record<SpaceCategory, number> = {
+        ...emptyCategoryCounts(),
         all: recursiveList.length,
         inbox: nextInboxEntries.length,
-        markdown: 0,
-        mindmap: 0,
-        office: 0,
-        spreadsheet: 0,
-        media: 0,
-        other: 0,
       };
-      for (const f of recursiveList) {
-        nextCounts[classifyFileEntry(f)] += 1;
-      }
+      for (const f of recursiveList) nextCounts[classifyFileEntry(f)] += 1;
       onCategoryCountsChange?.(nextCounts);
     } catch (error) {
       if (sequence === refreshSequence.current) {
@@ -306,25 +315,28 @@ export function SpaceView({
     void refreshFiles();
   }, [refreshFiles]);
 
+  const confirmDiscardSpaceEdits = useCallback(
+    (
+      descKey: "sf.space.discardAndLeaveDesc" | "sf.space.discardAndSwitchDesc",
+      btnKey: "sf.space.discardAndLeave" | "sf.space.discardAndSwitch"
+    ) =>
+      confirmAction({
+        title: translate("sf.space.autoSaveFailedTitle"),
+        description: translate(descKey),
+        confirmLabel: translate(btnKey),
+        tone: "danger",
+      }),
+    []
+  );
+
   const returnToDirectory = useCallback(
     async (target?: string): Promise<boolean> => {
       if (openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
-        const discard = await confirmAction({
-          title: translate("sf.space.autoSaveFailedTitle"),
-          description: translate("sf.space.discardAndLeaveDesc"),
-          confirmLabel: translate("sf.space.discardAndLeave"),
-          tone: "danger",
-        });
-        if (!discard) return false;
+        if (!(await confirmDiscardSpaceEdits("sf.space.discardAndLeaveDesc", "sf.space.discardAndLeave")))
+          return false;
       }
       readSequence.current++;
-      selectedAnchor.current = null;
-      setOpenFile(null);
-      setLocalLinkTarget(null);
-      setSpreadsheetData(null);
-      setOfficeData(null);
-      setEditorDirty(false);
-      setExternalConflict(false);
+      clearOpenFile();
       setContextMenu(null);
       if (target !== undefined) {
         setCurrentDir(target);
@@ -332,7 +344,7 @@ export function SpaceView({
       }
       return true;
     },
-    [openFile]
+    [openFile, clearOpenFile, confirmDiscardSpaceEdits]
   );
 
   const previousCategory = useRef(category);
@@ -356,9 +368,8 @@ export function SpaceView({
     let cancelled = false;
     void returnToDirectory(category === "all" || category === "inbox" ? target : undefined).then((ok) => {
       if (cancelled) return;
-      if (ok) {
-        previousCategory.current = category;
-      } else {
+      if (ok) previousCategory.current = category;
+      else {
         onNavigationCancelled?.();
         if (openFile) onLocationChange?.(openFile.relativePath, false);
       }
@@ -433,7 +444,7 @@ export function SpaceView({
     async (
       entry: FileEntry,
       mode: MarkdownEditorMode = "preview",
-      reason: "open" | "reload" | "watch" = "open",
+      reason: "open" | "reload" | "watch" | "refresh" = "open",
       requireOriginal = false
     ) => {
       if (!projectRoot) return false;
@@ -447,30 +458,27 @@ export function SpaceView({
       }
       if (openFile?.path === entry.path && reason === "open") return true;
       if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
-        const discard = await confirmAction({
-          title: translate("sf.space.autoSaveFailedTitle"),
-          description: translate("sf.space.discardAndSwitchDesc"),
-          confirmLabel: translate("sf.space.discardAndSwitch"),
-          tone: "danger",
-        });
-        if (!discard) return false;
+        if (!(await confirmDiscardSpaceEdits("sf.space.discardAndSwitchDesc", "sf.space.discardAndSwitch")))
+          return false;
       }
 
       const watching = reason === "watch";
+      const liveUpdate = watching || reason === "refresh";
       const watchRead = ++watchReadSequence.current;
-      const sequence = watching ? readSequence.current : ++readSequence.current;
-      if (!watching) setStatusMessage(null);
+      const sequence = liveUpdate ? readSequence.current : ++readSequence.current;
+      if (!liveUpdate) setStatusMessage(null);
       try {
         const identity = await window.veloom.files
           .inspectProjectFile(entry.path, projectRoot)
           .catch(() => null);
         const expected = visitedFiles.current.get(entry.path);
-        if (!identity || (requireOriginal && expected && identity !== expected)) {
+        if (!identity || (requireOriginal && !liveUpdate && expected && identity !== expected)) {
           throw new Error(translate("sf.space.fileUnavailable", { name: entry.name }));
         }
         const kind = classifyFileEntry(entry);
         const isChart = isChartFileName(entry.name);
         const isSvg = entry.ext.toLowerCase() === ".svg";
+        const isCsvOrTsv = entry.ext.toLowerCase() === ".csv" || entry.ext.toLowerCase() === ".tsv";
         const text =
           isChart ||
           kind === "mindmap" ||
@@ -478,23 +486,38 @@ export function SpaceView({
             kind !== "office" &&
             (isSvg || kind !== "media") &&
             (canReviewDraftFile(entry.ext) || isTextReviewableExt(entry.ext)));
-        const nextSpreadsheet =
-          !isChart && kind === "spreadsheet"
-            ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot)
+        const isStale = () =>
+          sequence !== readSequence.current || (liveUpdate && watchRead !== watchReadSequence.current);
+        const readCsvText = !isChart && kind === "spreadsheet" && isCsvOrTsv;
+        if (watching && dirtyRef.current && !text && !readCsvText) {
+          if (!isStale()) setExternalConflict(true);
+          return false;
+        }
+        const snapshot = text
+          ? await window.veloom.files.readText(entry.path, projectRoot)
+          : readCsvText
+            ? await window.veloom.files.readText(entry.path, projectRoot).catch(() => null)
             : null;
-        const nextOffice =
-          kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
-        const snapshot = text ? await window.veloom.files.readText(entry.path, projectRoot) : null;
-        if (sequence !== readSequence.current) return false;
+        if (isStale()) return false;
         if (watching) {
-          if (watchRead !== watchReadSequence.current) return false;
           if (snapshot && snapshot.revision === revisionRef.current) return false;
           if (dirtyRef.current) {
             setExternalConflict(true);
             return false;
           }
         }
-        if (!watching) watchReadSequence.current++;
+        const nextSpreadsheet =
+          !isChart && kind === "spreadsheet"
+            ? await window.veloom.files.readSpreadsheet(entry.path, projectRoot)
+            : null;
+        const nextOffice =
+          kind === "office" ? await window.veloom.files.readOfficePreview(entry.path, projectRoot) : null;
+        if (isStale()) return false;
+        if (watching && dirtyRef.current) {
+          setExternalConflict(true);
+          return false;
+        }
+        if (!liveUpdate) watchReadSequence.current++;
         if (reason === "open") selectedAnchor.current = null;
         if (reason === "reload") {
           if (snapshot) clearEditorDraft(entry.path, kind === "mindmap" ? "map" : "md");
@@ -527,20 +550,32 @@ export function SpaceView({
         return false;
       }
     },
-    [projectRoot, openFile, returnToDirectory, handleSelectTopTab]
+    [projectRoot, openFile, returnToDirectory, handleSelectTopTab, confirmDiscardSpaceEdits]
+  );
+
+  const openFileInProject = Boolean(
+    openFile &&
+      projectRoot &&
+      openFile.path.replace(/\\/g, "/").startsWith(`${projectRoot.replace(/\\/g, "/").replace(/\/+$/, "")}/`)
   );
 
   useEffect(() => {
-    if (!active || !openFile || !projectRoot) return;
-    void window.veloom.files.watchFile(openFile.path, projectRoot).catch(() => {});
+    if (!active || !openFile || !projectRoot || !openFileInProject) return;
+    let cancelled = false;
+    const { path: watchedPath } = openFile;
+    void window.veloom.files.watchFile(watchedPath, projectRoot).then(
+      () => cancelled && void window.veloom.files.unwatchFile(watchedPath, projectRoot).catch(() => {}),
+      () => {}
+    );
     return () => {
-      void window.veloom.files.unwatchFile(openFile.path, projectRoot).catch(() => {});
+      cancelled = true;
+      void window.veloom.files.unwatchFile(watchedPath, projectRoot).catch(() => {});
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
-  }, [active, openFile?.path, projectRoot]);
+  }, [active, openFile?.path, projectRoot, openFileInProject]);
 
   const canvas = useMemo<ActiveCanvasState | null>(() => {
-    if (!openFile) return null;
+    if (!openFile || !openFileInProject) return null;
     const cat = classifyFileEntry(openFile);
     const kind =
       cat === "mindmap" || cat === "spreadsheet"
@@ -573,9 +608,7 @@ export function SpaceView({
   );
 
   const handleOfficeAnchor = useCallback(
-    (anchor: OfficeAnchorPayload | null) => {
-      recordAnchor(anchor ?? {});
-    },
+    (anchor: OfficeAnchorPayload | null) => recordAnchor(anchor ?? {}),
     [recordAnchor]
   );
 
@@ -585,25 +618,28 @@ export function SpaceView({
     void window.veloom.files.setActiveCanvas(projectRoot, { ...canvas, ...anchor }).catch(() => {});
   }, [active, projectRoot, canvas]);
 
-  // React to live disk change notifications
   useEffect(() => {
-    // spaceAutoRefreshOnSignal
     if (!projectRoot || !fileChangedSignal?.filePath) return;
     const normRoot = projectRoot.replace(/\\/g, "/").replace(/\/+$/, "");
     const normChanged = fileChangedSignal.filePath.replace(/\\/g, "/");
     if (normChanged === normRoot || normChanged.startsWith(`${normRoot}/`)) {
+      if (openFile?.path !== fileChangedSignal.filePath)
+        visitedFiles.current.delete(fileChangedSignal.filePath);
       bumpOrganizerTree();
       void refreshFiles();
     }
-  }, [fileChangedSignal, projectRoot, refreshFiles, bumpOrganizerTree]);
+  }, [fileChangedSignal, projectRoot, openFile?.path, refreshFiles, bumpOrganizerTree]);
 
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
     if (fileChangedSignal.filePath !== openFile.path) return;
-    void openEntry(openFile, initialEditorMode, "watch", true).then((loaded) => {
+    if (lastHandledWatchSeqRef.current === fileChangedSignal.seq) return;
+    lastHandledWatchSeqRef.current = fileChangedSignal.seq;
+    if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
+    void openEntry(openFile, initialEditorMode, "watch", false).then((loaded) => {
       if (loaded) toast.info(translate("sf.space.syncedExternal"));
     });
-  }, [fileChangedSignal?.seq]);
+  }, [fileChangedSignal, openFile, projectRoot, initialEditorMode, openEntry, toast]);
 
   const handledFileRequest = useRef<string | null>(null);
   useEffect(() => {
@@ -636,11 +672,8 @@ export function SpaceView({
       true
     ).then((result) => {
       if (handledFileRequest.current !== requestedFilePath) return;
-      if (result === true) {
-        previousCategory.current = category;
-      } else {
-        onNavigationCancelled?.();
-      }
+      if (result === true) previousCategory.current = category;
+      else onNavigationCancelled?.();
       onConsumeRequestedFile?.();
     });
   }, [
@@ -649,23 +682,20 @@ export function SpaceView({
     requestedFilePath,
     projectRoot,
     openEntry,
-    openFile,
     onConsumeRequestedFile,
     onNavigationCancelled,
-    onLocationChange,
   ]);
 
   useProjectPathChange((change) => {
     if (change.root !== projectRoot) return;
-    visitedFiles.current = new Map(
-      [...visitedFiles.current].map(([path, id]) => [movedPath(path, change), id])
-    );
-    setSelectedEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
+    const remap = (entries: FileEntry[]) => entries.map((e) => movedEntry(e, change));
+    visitedFiles.current = new Map([...visitedFiles.current].map(([p, id]) => [movedPath(p, change), id]));
+    setSelectedEntries(remap);
     setOpenFile((entry) => entry && movedEntry(entry, change));
     setCurrentDir((dir) => dir && movedPath(dir, change));
-    setDirEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
-    setInboxEntries((entries) => entries.map((entry) => movedEntry(entry, change)));
-    setAllProjectFiles((entries) => entries.map((entry) => movedEntry(entry, change)));
+    setDirEntries(remap);
+    setInboxEntries(remap);
+    setAllProjectFiles(remap);
     if (selectedAnchor.current)
       selectedAnchor.current.filePath = movedPath(selectedAnchor.current.filePath, change);
   });
@@ -675,17 +705,7 @@ export function SpaceView({
     [selectedEntries, visibleEntries]
   );
 
-  const {
-    handleCreateSubmit,
-    handleRenameSubmit,
-    handleDelete,
-    handleDuplicate,
-    openMoveDialog,
-    handleMoveConfirm,
-    handleDirectMove,
-    handleBatchDelete,
-    handleImport,
-  } = createSpaceFileMutations({
+  const mutations = createSpaceFileMutations({
     projectRoot,
     currentDir,
     isInboxTab,
@@ -762,7 +782,7 @@ export function SpaceView({
     );
   }
 
-  if (openFile) {
+  if (openFile && openFileInProject) {
     const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
     return (
       <SpaceViewEditorStage
@@ -790,12 +810,11 @@ export function SpaceView({
         getSelectedAnchor={() =>
           selectedAnchor.current?.filePath === openFile.path ? selectedAnchor.current.value : undefined
         }
-        onReturnToDirectory={() => {
-          void returnToDirectory();
-        }}
+        onReturnToDirectory={() => void returnToDirectory()}
         onReloadFromDisk={(preserveDraft) =>
-          openEntry(openFile, initialEditorMode, preserveDraft ? "watch" : "reload")
+          openEntry(openFile, initialEditorMode, preserveDraft ? "refresh" : "reload")
         }
+        onMarkSelfSave={markSelfSave}
         onDismissConflict={() => setExternalConflict(false)}
         onChangeMediaZoom={setMediaZoom}
         onUpdateSavedContent={(nextContent, nextRevision, message) => {
@@ -829,104 +848,98 @@ export function SpaceView({
     );
   }
 
+  const refreshAll = () => {
+    bumpOrganizerTree();
+    return refreshFiles();
+  };
+
   return (
-    <>
-      <SpaceViewCatalog
-        project={project}
-        projects={projects}
-        activeTab={effectiveTab}
-        inboxCount={inboxEntries.length}
-        onSelectTopTab={handleSelectTopTab}
-        active={active}
-        currentDir={currentDir}
-        breadcrumbs={breadcrumbs}
-        visibleEntries={visibleEntries}
-        projectDirs={projectDirs}
-        loading={loading}
-        searchQuery={searchQuery}
-        sortBy={sortBy}
-        sortDir={sortDir}
-        viewMode={viewMode}
-        showHidden={showHidden}
-        selectionMode={selectionMode}
-        selection={selection}
-        organizerOpen={organizerOpen}
-        organizerRefreshVersion={organizerRefreshVersion}
-        statusMessage={modalError}
-        contextMenu={contextMenu}
-        moveTargets={moveTargets}
-        moveDestination={moveDestination}
-        moving={moving}
-        createModal={createModal}
-        createName={createName}
-        renameTarget={renameTarget}
-        renameValue={renameValue}
-        onChangeSearchQuery={setSearchQuery}
-        onChangeViewMode={setViewMode}
-        onChangeSort={(key) => {
-          setUserPickedSort(true);
-          if (sortBy === key) setSortDir((current) => (current === "asc" ? "desc" : "asc"));
-          else {
-            setSortBy(key);
-            setSortDir(key === "name" ? "asc" : "desc");
-          }
-        }}
-        onToggleSelectionMode={() => {
-          setSelectionMode((current) => !current);
-          setSelectedEntries([]);
-        }}
-        onExitSelectionMode={clearSelection}
-        onToggleOrganizer={() => setOrganizerOpen((current) => !current)}
-        onCloseOrganizer={() => setOrganizerOpen(false)}
-        onDirectMove={handleDirectMove}
-        onOrganizerFolderCreated={async () => {
-          bumpOrganizerTree();
-          await refreshFiles();
-        }}
-        onToggleShowHidden={() => setShowHidden((current) => !current)}
-        onRefreshFiles={() => {
-          bumpOrganizerTree();
-          void refreshFiles();
-        }}
-        onSelectProject={onSelectProject}
-        onPickProject={onPickProject}
-        onNavigateParent={(targetPath) => {
-          void returnToDirectory(targetPath);
-        }}
-        onOpenEntry={(entry) => void openEntry(entry)}
-        onToggleSelectPath={toggleSelectPath}
-        onSelectAllOrNone={() => setSelectedEntries(selection.toggleVisible())}
-        onOpenCreateModal={(kind) => {
-          setCreateName("");
-          setStatusMessage(null);
-          setCreateModal(kind);
-        }}
-        onCloseCreateModal={() => setCreateModal(null)}
-        onChangeCreateName={setCreateName}
-        onSubmitCreate={() => void handleCreateSubmit()}
-        onImport={() => void handleImport()}
-        onOpenRename={(entry) => {
-          setStatusMessage(null);
-          setRenameTarget(entry);
-          setRenameValue(entry.name);
-        }}
-        onCloseRename={() => setRenameTarget(null)}
-        onChangeRenameValue={setRenameValue}
-        onSubmitRename={() => void handleRenameSubmit()}
-        onOpenMoveDialog={openMoveDialog}
-        onCloseMoveDialog={() => setMoveTargets(null)}
-        onChangeMoveDestination={setMoveDestination}
-        onConfirmMove={() => void handleMoveConfirm()}
-        onDuplicate={(entry) => void handleDuplicate(entry)}
-        onDelete={(entry) => void handleDelete(entry)}
-        onBatchDelete={() => void handleBatchDelete()}
-        onBatchOfficeAction={officeHandlers.handleBatchOfficeAction}
-        onConvertEntryToOffice={(entry, format) =>
-          void officeHandlers.handleConvertEntryToOffice(entry, format)
-        }
-        onSetContextMenu={setContextMenu}
-        onAttachEntryToChat={onAttachEntryToChat}
-      />
-    </>
+    <SpaceViewCatalog
+      project={project}
+      projects={projects}
+      activeTab={effectiveTab}
+      inboxCount={inboxEntries.length}
+      onSelectTopTab={handleSelectTopTab}
+      active={active}
+      currentDir={currentDir}
+      breadcrumbs={breadcrumbs}
+      visibleEntries={visibleEntries}
+      projectDirs={projectDirs}
+      loading={loading}
+      searchQuery={searchQuery}
+      sortBy={sortBy}
+      sortDir={sortDir}
+      viewMode={viewMode}
+      showHidden={showHidden}
+      selectionMode={selectionMode}
+      selection={selection}
+      organizerOpen={organizerOpen}
+      organizerRefreshVersion={organizerRefreshVersion}
+      statusMessage={modalError}
+      contextMenu={contextMenu}
+      moveTargets={moveTargets}
+      moveDestination={moveDestination}
+      moving={moving}
+      createModal={createModal}
+      createName={createName}
+      renameTarget={renameTarget}
+      renameValue={renameValue}
+      onChangeSearchQuery={setSearchQuery}
+      onChangeViewMode={setViewMode}
+      onChangeSort={(key) => {
+        setUserPickedSort(true);
+        setSortDir((cur) =>
+          sortBy === key ? (cur === "asc" ? "desc" : "asc") : key === "name" ? "asc" : "desc"
+        );
+        if (sortBy !== key) setSortBy(key);
+      }}
+      onToggleSelectionMode={() => {
+        setSelectionMode((cur) => !cur);
+        setSelectedEntries([]);
+      }}
+      onExitSelectionMode={clearSelection}
+      onToggleOrganizer={() => setOrganizerOpen((cur) => !cur)}
+      onCloseOrganizer={() => setOrganizerOpen(false)}
+      onDirectMove={mutations.handleDirectMove}
+      onOrganizerFolderCreated={refreshAll}
+      onToggleShowHidden={() => setShowHidden((cur) => !cur)}
+      onRefreshFiles={() => void refreshAll()}
+      onSelectProject={onSelectProject}
+      onPickProject={onPickProject}
+      onNavigateParent={(targetPath) => void returnToDirectory(targetPath)}
+      onOpenEntry={(entry) => void openEntry(entry)}
+      onToggleSelectPath={toggleSelectPath}
+      onSelectAllOrNone={() => setSelectedEntries(selection.toggleVisible())}
+      onOpenCreateModal={(kind) => {
+        setCreateName("");
+        setStatusMessage(null);
+        setCreateModal(kind);
+      }}
+      onCloseCreateModal={() => setCreateModal(null)}
+      onChangeCreateName={setCreateName}
+      onSubmitCreate={() => void mutations.handleCreateSubmit()}
+      onImport={() => void mutations.handleImport()}
+      onOpenRename={(entry) => {
+        setStatusMessage(null);
+        setRenameTarget(entry);
+        setRenameValue(entry.name);
+      }}
+      onCloseRename={() => setRenameTarget(null)}
+      onChangeRenameValue={setRenameValue}
+      onSubmitRename={() => void mutations.handleRenameSubmit()}
+      onOpenMoveDialog={mutations.openMoveDialog}
+      onCloseMoveDialog={() => setMoveTargets(null)}
+      onChangeMoveDestination={setMoveDestination}
+      onConfirmMove={() => void mutations.handleMoveConfirm()}
+      onDuplicate={(entry) => void mutations.handleDuplicate(entry)}
+      onDelete={(entry) => void mutations.handleDelete(entry)}
+      onBatchDelete={() => void mutations.handleBatchDelete()}
+      onBatchOfficeAction={officeHandlers.handleBatchOfficeAction}
+      onConvertEntryToOffice={(entry, format) =>
+        void officeHandlers.handleConvertEntryToOffice(entry, format)
+      }
+      onSetContextMenu={setContextMenu}
+      onAttachEntryToChat={onAttachEntryToChat}
+    />
   );
 }

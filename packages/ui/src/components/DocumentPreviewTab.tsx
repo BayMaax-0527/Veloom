@@ -17,7 +17,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
-import { flushAllAutoSaves } from "./AutoSaveRegistry.js";
+import { flushAllAutoSaves, registerAutoSaveFlush } from "./AutoSaveRegistry.js";
 import { CodeFileEditor, MarkdownEditor, MindMapCanvas, OfficeDocPreview } from "./LazyDocumentEditors.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
@@ -107,6 +107,8 @@ function DocumentPreviewFile({
   const [diskReloadPending, setDiskReloadPending] = useState(false);
   const isCsvOrTsv = entry.ext.toLowerCase() === ".csv" || entry.ext.toLowerCase() === ".tsv";
   const [csvSourceMode, setCsvSourceMode] = useState(false);
+  const csvSourceModeRef = useRef(false);
+  csvSourceModeRef.current = csvSourceMode;
   const retiredOrReloading = () => reloadingRef.current || editorGeneration !== diskGeneration.current;
   const toast = useFloatingToast();
 
@@ -129,12 +131,17 @@ function DocumentPreviewFile({
     dirtyChangeRef.current?.(nextDirty);
   }, []);
 
+  const isManualDirtyEditor = isOffice || (isSheet && !csvSourceMode);
+  useEffect(() => {
+    if (!isManualDirtyEditor) return;
+    return registerAutoSaveFlush(() => Promise.resolve(!dirtyRef.current), "workbench");
+  }, [isManualDirtyEditor]);
+
   const loadSequence = useRef(0);
   const loadContent = useCallback(
     async (discardLocalDraft = false, silent = false): Promise<boolean> => {
       const sequence = ++loadSequence.current;
-      const replaceEditor =
-        discardLocalDraft && (isMap || isChart || isTextEditable || (isSheet && isCsvOrTsv && csvSourceMode));
+      const replaceEditor = discardLocalDraft && (isMap || isChart || isTextEditable || isSheet || isOffice);
       if (replaceEditor) {
         reloadingRef.current = true;
         setDiskReloadPending(true);
@@ -162,25 +169,34 @@ function DocumentPreviewFile({
         } else if (isSheet) {
           const data = await window.veloom.files.readSpreadsheet(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
+          const csvSnap = isCsvOrTsv
+            ? csvSourceModeRef.current
+              ? await window.veloom.files.readText(entry.path, projectRoot)
+              : await window.veloom.files.readText(entry.path, projectRoot).catch(() => null)
+            : null;
+          if (sequence !== loadSequence.current) return false;
+          if (replaceEditor) {
+            if (isCsvOrTsv) clearEditorDraft(entry.path, "md");
+            setEditorGeneration(++diskGeneration.current);
+            handleDirtyChange(false);
+            setExternalConflict(false);
+          }
           setSpreadsheetData(data);
-          if (isCsvOrTsv) {
-            const snap = await window.veloom.files.readText(entry.path, projectRoot).catch(() => null);
-            if (snap && sequence === loadSequence.current) {
-              setContent(snap.content);
-              revisionRef.current = snap.revision;
-              setRevision(snap.revision);
-              if (replaceEditor) {
-                setEditorGeneration(++diskGeneration.current);
-                handleDirtyChange(false);
-                setExternalConflict(false);
-              }
-            }
+          if (csvSnap) {
+            setContent(csvSnap.content);
+            revisionRef.current = csvSnap.revision;
+            setRevision(csvSnap.revision);
           }
           setOfficeData(null);
           setImageData(null);
         } else if (isOffice) {
           const data = await window.veloom.files.readOfficePreview(entry.path, projectRoot);
           if (sequence !== loadSequence.current) return false;
+          if (replaceEditor) {
+            setEditorGeneration(++diskGeneration.current);
+            handleDirtyChange(false);
+            setExternalConflict(false);
+          }
           setOfficeData(data);
           setSpreadsheetData(null);
           setImageData(null);
@@ -223,7 +239,6 @@ function DocumentPreviewFile({
       entry.relativePath,
       isImage,
       isCsvOrTsv,
-      csvSourceMode,
       isMap,
       isChart,
       isOffice,
@@ -247,9 +262,16 @@ function DocumentPreviewFile({
   // Sync active canvas state & file watcher whenever this preview tab becomes active
   useEffect(() => {
     if (!active) return;
-    void window.veloom.files.watchFile(entry.path, projectRoot).catch(() => {});
+    let cancelled = false;
+    void window.veloom.files
+      .watchFile(entry.path, projectRoot)
+      .then(() => {
+        if (cancelled) void window.veloom.files.unwatchFile(entry.path, projectRoot).catch(() => {});
+      })
+      .catch(() => {});
     return () => {
-      void window.veloom.files.unwatchFile(entry.path, projectRoot);
+      cancelled = true;
+      void window.veloom.files.unwatchFile(entry.path, projectRoot).catch(() => {});
       void window.veloom.files.setActiveCanvas(projectRoot, null).catch(() => {});
     };
   }, [active, entry.path, projectRoot]);
@@ -301,14 +323,14 @@ function DocumentPreviewFile({
     lastHandledSignalSeqRef.current = fileChangedSignal.seq;
     // Ignore file-watcher echo triggered by our own auto-save
     if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
-    if (dirty) {
+    if (dirtyRef.current) {
       setExternalConflict(true);
       return;
     }
-    void loadContent(false, isOffice).then((ok) => {
+    void loadContent(false, isOffice || (isSheet && csvSourceModeRef.current)).then((ok) => {
       if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
     });
-  }, [fileChangedSignal, entry.path, dirty, isOffice, loadContent, toast, t]);
+  }, [fileChangedSignal, entry.path, isOffice, isSheet, loadContent, toast, t]);
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -409,18 +431,23 @@ function DocumentPreviewFile({
   const handleSaveText = async (nextContent: string) => {
     if (retiredOrReloading()) throw new DOMException(t("cm.doc.switchedToDisk"), "AbortError");
     lastSelfSaveAtRef.current = Date.now();
-    const saved = await window.veloom.files.writeText(
-      entry.path,
-      projectRoot,
-      nextContent,
-      revisionRef.current || revision
-    );
-    if (retiredOrReloading()) return;
-    lastSelfSaveAtRef.current = Date.now();
-    revisionRef.current = saved.revision;
-    setRevision(saved.revision);
-    setContent(nextContent);
-    setExternalConflict(false);
+    try {
+      const saved = await window.veloom.files.writeText(
+        entry.path,
+        projectRoot,
+        nextContent,
+        revisionRef.current || revision
+      );
+      if (retiredOrReloading()) return;
+      lastSelfSaveAtRef.current = Date.now();
+      revisionRef.current = saved.revision;
+      setRevision(saved.revision);
+      setContent(nextContent);
+      setExternalConflict(false);
+    } catch (err) {
+      lastSelfSaveAtRef.current = 0;
+      throw err;
+    }
   };
 
   const handleAcceptAiDraft = async (aiDraft: CanvasDraftRecord, nextContent: string) => {
@@ -682,10 +709,11 @@ function DocumentPreviewFile({
             fileActions={fileActions}
             backLabel={t("cm.doc.backToTable")}
             onBack={() => {
-              void flushAllAutoSaves("workbench").finally(() => {
-                setCsvSourceMode(false);
-                void loadContent();
-              });
+              void (async () => {
+                if (!(await flushAllAutoSaves("workbench"))) return;
+                const ok = await loadContent(false, true);
+                if (ok) setCsvSourceMode(false);
+              })();
             }}
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(entry.path) : undefined}
@@ -708,6 +736,7 @@ function DocumentPreviewFile({
             projectRoot={projectRoot}
             onReloadFromDisk={() => {
               lastSelfSaveAtRef.current = Date.now();
+              handleDirtyChange(false);
               return loadContent(false, true);
             }}
             compact
@@ -722,15 +751,18 @@ function DocumentPreviewFile({
                       display: "pill",
                       priority: 8,
                       onSelect: () => {
+                        const seq = ++loadSequence.current;
                         void window.veloom.files
                           .readText(entry.path, projectRoot)
                           .then((snap) => {
+                            if (seq !== loadSequence.current) return;
                             setContent(snap.content);
                             revisionRef.current = snap.revision;
                             setRevision(snap.revision);
                             setCsvSourceMode(true);
                           })
                           .catch((err) => {
+                            if (seq !== loadSequence.current) return;
                             toast.error(err instanceof Error ? err.message : String(err));
                           });
                       },
@@ -740,6 +772,7 @@ function DocumentPreviewFile({
             }
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
+            /* R1-P1-13(b2-integrator): onDirtyChange={handleDirtyChange} */
           />
         ) : isOffice && officeData ? (
           <OfficeDocPreview
@@ -749,6 +782,7 @@ function DocumentPreviewFile({
             projectRoot={projectRoot}
             onReloadFromDisk={() => {
               lastSelfSaveAtRef.current = Date.now();
+              handleDirtyChange(false);
               return loadContent(false, true);
             }}
             data={officeData}
@@ -757,6 +791,7 @@ function DocumentPreviewFile({
             fileActions={fileActions}
             onAnchorChange={handleOfficeAnchor}
             onAskAi={onAskAiForSelection}
+            /* R1-P1-13(b2-integrator): onDirtyChange={handleDirtyChange} */
           />
         ) : isImage && imageData ? (
           <div className="dp-image-view">

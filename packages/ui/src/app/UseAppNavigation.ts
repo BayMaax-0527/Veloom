@@ -8,7 +8,7 @@ import type {
   SearchLocation,
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
-import { saveRightPane } from "../components/LoomEditorSaves.js";
+import { saveRightPane, saveSpaceEditors } from "../components/LoomEditorSaves.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
@@ -339,15 +339,17 @@ export function useAppNavigation(params: UseAppNavigationParams) {
   async function saveBeforeProjectChange(removingId?: string) {
     const request = ++projectNavigation.current;
     const changingProject = !removingId || removingId === activeProjectId;
-    const [todo, loom, right] = await Promise.all([
+    const [todo, loom, right, space] = await Promise.all([
       changingProject ? saveTodoBeforeLeaving() : true,
       saveLoomBeforeLeaving(),
       saveRightPane(changingProject ? "workbench" : "loomPane"),
+      changingProject ? saveSpaceEditors() : true,
     ]);
     return (
       todo &&
       loom &&
       right &&
+      space &&
       request === projectNavigation.current &&
       displayedProjectId.current === activeProjectId
     );

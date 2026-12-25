@@ -94,6 +94,19 @@ function physicalIdentity(info: Stats) {
   return createHash("sha256").update([info.dev, info.ino, info.birthtimeMs].join(":")).digest("hex");
 }
 
+export function transferProjectFileIdentity(previousInfo: Stats, replacementInfo: Stats): string {
+  const previous = physicalIdentity(previousInfo);
+  const replacement = physicalIdentity(replacementInfo);
+  const identity = savedIdentities.get(previous) ?? previous;
+  savedIdentities.delete(previous);
+  savedIdentities.set(replacement, identity);
+  if (savedIdentities.size > 4096) {
+    const oldest = savedIdentities.keys().next().value;
+    if (oldest !== undefined) savedIdentities.delete(oldest);
+  }
+  return identity;
+}
+
 export async function projectFileIdentity(safePath: string) {
   const info = await lstat(safePath);
   if (!info.isFile() && !info.isDirectory()) throw new Error("请选择普通文件或目录");
@@ -212,13 +225,9 @@ export async function saveEditableText(
     }
     const safeFile = await resolveProjectPath(rootPath, filePath);
     if (fileIdentity(lstatSync(safeFile)) !== fileIdentity(current.info)) throw new Error(conflict);
-    const previous = physicalIdentity(current.info);
-    const replacement = physicalIdentity(lstatSync(temp));
-    const identity = savedIdentities.get(previous) ?? previous;
+    const replacementInfo = lstatSync(temp);
     renameSync(temp, safeFile);
-    savedIdentities.delete(previous);
-    savedIdentities.set(replacement, identity);
-    if (savedIdentities.size > 4096) savedIdentities.delete(savedIdentities.keys().next().value!);
+    transferProjectFileIdentity(current.info, replacementInfo);
     return revision;
   } finally {
     await rm(temp, { force: true }); // iron-rule-3-allow: atomic-temp

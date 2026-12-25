@@ -47,6 +47,9 @@ export async function flushAllAutoSaves(scope?: AutoSaveScope): Promise<boolean>
 export interface UseDebouncedAutoSaveOptions {
   dirty: boolean;
   changeKey: unknown;
+  /** Optional synchronous readers so flushes never drop edits entered before React commits state. */
+  isDirty?: () => boolean;
+  getChangeKey?: () => unknown;
   enabled?: boolean;
   autoEnabled?: boolean;
   delayMs?: number;
@@ -73,7 +76,10 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
   const flushNow = useCallback((): Promise<boolean> => {
     clearTimer();
     if (inFlight.current) return inFlight.current;
-    if (!latest.current.dirty || latest.current.enabled === false) return Promise.resolve(true);
+    const checkDirty = () => (latest.current.isDirty ? latest.current.isDirty() : latest.current.dirty);
+    const readKey = () =>
+      latest.current.getChangeKey ? latest.current.getChangeKey() : latest.current.changeKey;
+    if (!checkDirty() || latest.current.enabled === false) return Promise.resolve(true);
 
     // Every caller, including navigation, waits for edits made during the first write.
     const work = Promise.resolve().then(async () => {
@@ -82,13 +88,12 @@ export function useDebouncedAutoSave(options: UseDebouncedAutoSaveOptions) {
         let savedKey: unknown;
         do {
           const snapshot = latest.current;
-          savedKey = snapshot.changeKey;
+          savedKey = readKey();
           await snapshot.onSave();
-        } while (
-          latest.current.dirty &&
-          latest.current.enabled !== false &&
-          !Object.is(latest.current.changeKey, savedKey)
-        );
+        } while (checkDirty() && latest.current.enabled !== false && !Object.is(readKey(), savedKey));
+        if (checkDirty() && !Object.is(readKey(), savedKey)) {
+          return false;
+        }
         if (mounted.current) setLastSavedAt(Date.now());
         return true;
       } catch (error) {

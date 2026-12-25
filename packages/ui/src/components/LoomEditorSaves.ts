@@ -9,6 +9,13 @@ export async function saveRightPane(scope: "workbench" | "loomPane") {
   return false;
 }
 
+/** Space stays mounted across tab switches, so project changes must flush its pending saves too. */
+export async function saveSpaceEditors() {
+  if (await flushAllAutoSaves("space")) return true;
+  pushFloatingToast(t("lc.scope.unsavedEditors"), { tone: "error" });
+  return false;
+}
+
 export async function saveBeforeLoomScopeChange() {
   if (!(await flushAllAutoSaves("loom"))) return false;
   return saveRightPane("loomPane");
