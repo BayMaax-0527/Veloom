@@ -15,7 +15,44 @@ import type {
 import { assertInsideProject, electronFetch, type MainRuntime, registeredRoot } from "./MainRuntime.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
-import { SpeechService } from "./SpeechService.js";
+import { SPEECH_EVENT_CANCELLED_PREFIX, SpeechService } from "./SpeechService.js";
+
+const loomiSpeechCleanupByRuntime = new WeakMap<MainRuntime, () => Promise<void>>();
+const speechEventObserverByRuntime = new WeakMap<MainRuntime, (event: SpeechSessionEvent) => void>();
+
+export async function cancelLoomiPopupSpeechSession(rt: MainRuntime): Promise<void> {
+  const cleanup = loomiSpeechCleanupByRuntime.get(rt);
+  if (cleanup) {
+    await cleanup();
+    return;
+  }
+  rt.loomiPopupRecording = false;
+}
+
+export async function validateSpeechRecordAudioTarget(
+  rt: MainRuntime,
+  input: { projectRoot?: string | null; recordAudioPath: string }
+): Promise<{ ok: true; projectRoot: string; recordAudioPath: string } | { ok: false; error: string }> {
+  if (!input.projectRoot) {
+    return { ok: false, error: "保存录音文件需要指定已注册的项目根目录。" };
+  }
+  const verifiedRoot = registeredRoot(rt, input.projectRoot);
+  const safeTarget = await assertInsideProject(rt, input.recordAudioPath, verifiedRoot, true);
+  if (extname(safeTarget).toLowerCase() !== ".wav") {
+    return { ok: false, error: "录音落盘文件仅允许使用 .wav 扩展名。" };
+  }
+  const permissionPolicy = await rt.configStore.getPermissionPolicy().catch(() => null);
+  const blocked = isBlockedSensitiveHostPath({
+    realTargetPath: safeTarget,
+    dataDir: rt.dataDir,
+    allowedDataSubdirs: [verifiedRoot],
+    protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+  });
+  if (blocked.blocked) {
+    return { ok: false, error: `禁止向受保护路径写入录音文件（${blocked.reason}）。` };
+  }
+  return { ok: true, projectRoot: verifiedRoot, recordAudioPath: safeTarget };
+}
 
 function broadcastSpeechChannel<C extends "veloom:speech:installProgress" | "veloom:speech:event">(
   rt: MainRuntime,
@@ -62,7 +99,10 @@ export function createSpeechService(rt: MainRuntime): SpeechService {
     listApiProfiles: () => rt.configStore.listApiProfiles(),
     emitInstallProgress: (progress: SpeechInstallProgress) =>
       broadcastSpeechChannel(rt, "veloom:speech:installProgress", progress),
-    emitSessionEvent: (event: SpeechSessionEvent) => broadcastSpeechChannel(rt, "veloom:speech:event", event),
+    emitSessionEvent: (event: SpeechSessionEvent) => {
+      speechEventObserverByRuntime.get(rt)?.(event);
+      broadcastSpeechChannel(rt, "veloom:speech:event", event);
+    },
   });
 }
 
@@ -94,9 +134,34 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   let activeLoomiSessionId: string | null = null;
   let loomiPromptingMic = false;
+  let loomiStarting = false;
+  let loomiStartEpoch = 0;
   const syncLoomiRecordingFlag = () => {
-    rt.loomiPopupRecording = Boolean(activeLoomiSessionId || loomiPromptingMic);
+    rt.loomiPopupRecording = Boolean(activeLoomiSessionId || loomiPromptingMic || loomiStarting);
   };
+  const cancelActiveLoomiSpeech = async () => {
+    loomiStartEpoch += 1;
+    loomiStarting = false;
+    loomiPromptingMic = false;
+    const sid = activeLoomiSessionId;
+    activeLoomiSessionId = null;
+    syncLoomiRecordingFlag();
+    if (sid) {
+      await rt.speechService.cancelSession(sid, "external").catch(() => {});
+    }
+  };
+  loomiSpeechCleanupByRuntime.set(rt, cancelActiveLoomiSpeech);
+  speechEventObserverByRuntime.set(rt, (event) => {
+    if (!activeLoomiSessionId || event.sessionId !== activeLoomiSessionId) return;
+    const isTerminal =
+      event.type === "final" ||
+      event.type === "error" ||
+      (event.type === "status" && event.message.startsWith(SPEECH_EVENT_CANCELLED_PREFIX));
+    if (isTerminal) {
+      activeLoomiSessionId = null;
+      syncLoomiRecordingFlag();
+    }
+  });
 
   const handleMain = createScopedIpcRegistrar(rt, "main-only");
   const handleShared = createScopedIpcRegistrar(rt, "main-or-loomi");
@@ -139,34 +204,29 @@ export function registerSpeechIpc(rt: MainRuntime): void {
       if (popup) {
         return { ok: false, error: "悬浮窗口不支持直接落盘录音文件。" };
       }
-      if (!rawInput.projectRoot) {
-        return { ok: false, error: "保存录音文件需要指定已注册的项目根目录。" };
-      }
-      const verifiedRoot = registeredRoot(rt, rawInput.projectRoot);
-      const safeTarget = await assertInsideProject(rt, rawInput.recordAudioPath, verifiedRoot, true);
-      if (extname(safeTarget).toLowerCase() !== ".wav") {
-        return { ok: false, error: "录音落盘文件仅允许使用 .wav 扩展名。" };
-      }
-      const permissionPolicy = await rt.configStore.getPermissionPolicy().catch(() => null);
-      const blocked = isBlockedSensitiveHostPath({
-        realTargetPath: safeTarget,
-        dataDir: rt.dataDir,
-        protectedFilePatterns: permissionPolicy?.protectedFilePatterns,
+      const checked = await validateSpeechRecordAudioTarget(rt, {
+        projectRoot: rawInput.projectRoot,
+        recordAudioPath: rawInput.recordAudioPath,
       });
-      if (blocked.blocked) {
-        return { ok: false, error: `禁止向受保护路径写入录音文件（${blocked.reason}）。` };
+      if (!checked.ok) {
+        return { ok: false, error: checked.error };
       }
       validatedInput = {
         ...rawInput,
-        projectRoot: verifiedRoot,
-        recordAudioPath: safeTarget,
+        projectRoot: checked.projectRoot,
+        recordAudioPath: checked.recordAudioPath,
       };
     }
 
+    let popupStartEpoch = 0;
     if (popup) {
-      rt.loomiPopupRecording = true;
-    } else if (activeLoomiSessionId) {
+      popupStartEpoch = ++loomiStartEpoch;
+      loomiStarting = true;
+      syncLoomiRecordingFlag();
+    } else if (activeLoomiSessionId || loomiStarting) {
       // Main window preempting popup session
+      loomiStartEpoch += 1;
+      loomiStarting = false;
       activeLoomiSessionId = null;
       syncLoomiRecordingFlag();
     }
@@ -174,12 +234,20 @@ export function registerSpeechIpc(rt: MainRuntime): void {
     try {
       const res = await rt.speechService.startSession(validatedInput);
       if (popup) {
+        if (loomiStartEpoch !== popupStartEpoch) {
+          if (res.ok && res.sessionId) {
+            void rt.speechService.cancelSession(res.sessionId, "external").catch(() => {});
+          }
+          return { ok: false, error: "悬浮窗口已关闭，语音输入已取消。" };
+        }
+        loomiStarting = false;
         activeLoomiSessionId = res.ok && res.sessionId ? res.sessionId : null;
         syncLoomiRecordingFlag();
       }
       return res;
     } catch (err) {
-      if (popup) {
+      if (popup && loomiStartEpoch === popupStartEpoch) {
+        loomiStarting = false;
         activeLoomiSessionId = null;
         syncLoomiRecordingFlag();
       }
@@ -224,6 +292,7 @@ export function registerSpeechIpc(rt: MainRuntime): void {
   );
 
   handleShared("veloom:speech:openSettings", () => {
+    void cancelLoomiPopupSpeechSession(rt);
     rt.loomiPopup?.hide();
     sendAppNavigate(rt, { settingsSection: "speech" });
     return { ok: true };

@@ -16,6 +16,7 @@ import { installHostSessionCsp } from "./MainWindow.js";
 import { registerTypedIpc } from "./SecureIpc.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { ensureDefaultPersonalProject } from "./LoomiSessionPool.js";
+import { cancelLoomiPopupSpeechSession } from "./SpeechIpc.js";
 
 interface PopupSelectionState {
   gate: ExternalSelectionEpochGate;
@@ -95,7 +96,7 @@ export function registerLoomiPopup(
     rt,
     "veloom:loomi:hide",
     () => {
-      rt.loomiPopupRecording = false;
+      void cancelLoomiPopupSpeechSession(rt);
       clearLoomiExternalSelection(rt);
       rt.loomiPopup?.hide();
     },
@@ -245,7 +246,7 @@ export function registerLoomiPopup(
     (_event, target) => {
       if (!rt.openLoomiTarget || rt.isQuitting) throw new Error("主窗口暂不可用。");
       rt.openLoomiTarget(target);
-      rt.loomiPopupRecording = false;
+      void cancelLoomiPopupSpeechSession(rt);
       rt.loomiPopup?.hide();
     },
     { scope: "loomi-only" }
@@ -340,6 +341,7 @@ function createPopup(rt: MainRuntime) {
     }
   });
   win.on("hide", () => {
+    void cancelLoomiPopupSpeechSession(rt);
     clearLoomiExternalSelection(rt);
   });
   win.on("close", (event) => {
@@ -348,8 +350,17 @@ function createPopup(rt: MainRuntime) {
     win.hide();
   });
   win.on("closed", () => {
+    void cancelLoomiPopupSpeechSession(rt);
     clearLoomiExternalSelection(rt);
     if (rt.loomiPopup === win) rt.loomiPopup = null;
+  });
+  win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+    if (!isInPlace && isMainFrame) {
+      void cancelLoomiPopupSpeechSession(rt);
+    }
+  });
+  win.webContents.on("render-process-gone", () => {
+    void cancelLoomiPopupSpeechSession(rt);
   });
   const devUrl = process.env.VELOOM_DEV_URL;
   const load = () => {
@@ -380,6 +391,7 @@ export function toggleLoomiPopup(rt: MainRuntime) {
   const state = getPopupSelectionState(rt);
   const win = rt.loomiPopup ?? createPopup(rt);
   if (win.isVisible() || state.opening) {
+    void cancelLoomiPopupSpeechSession(rt);
     clearLoomiExternalSelection(rt);
     if (win.isVisible()) win.hide();
     return;

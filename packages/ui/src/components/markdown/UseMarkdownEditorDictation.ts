@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   parseLinkedAudioPaths,
   parseTimestampToSeconds,
+  removeLiveDictationLine,
   upsertLiveDictationLine,
 } from "../../../../shared/src/DocDictationHelpers.js";
 import { useT } from "../../app/UseLocale.js";
@@ -17,6 +18,20 @@ import { useDocDictation } from "./UseDocDictation.js";
 
 const INLINE_TIMESTAMP_RE = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
 const MANUAL_SCROLL_GRACE_MS = 3000;
+
+function isElementHiddenInDom(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (!el.isConnected) return true;
+  for (let cur: HTMLElement | null = el; cur; cur = cur.parentElement) {
+    if (cur.hidden) return true;
+    if (cur.style.display === "none" || cur.style.visibility === "hidden") return true;
+    if (typeof window !== "undefined") {
+      const style = window.getComputedStyle(cur);
+      if (style.display === "none" || style.visibility === "hidden") return true;
+    }
+  }
+  return false;
+}
 
 function findTimestampAtOffset(
   text: string,
@@ -40,6 +55,7 @@ export interface UseMarkdownEditorDictationOptions {
   managed: boolean;
   mode: MarkdownEditorMode;
   isRichMode: boolean;
+  isVisible?: boolean;
   draft: string;
   documentFilePath?: string;
   projectRoot?: string;
@@ -59,6 +75,7 @@ export function useMarkdownEditorDictation({
   managed,
   mode,
   isRichMode,
+  isVisible = true,
   draft,
   documentFilePath,
   projectRoot,
@@ -180,6 +197,17 @@ export function useMarkdownEditorDictation({
       flushDeferredDictation();
       liveLineRef.current = null;
     },
+    onCancel: () => {
+      imeComposingRef.current = false;
+      deferredQueueRef.current = [];
+      if (liveLineRef.current) {
+        const cleaned = removeLiveDictationLine(currentDraftRef.current, liveLineRef.current);
+        liveLineRef.current = null;
+        if (cleaned !== currentDraftRef.current) {
+          applyDictationDraft(cleaned);
+        }
+      }
+    },
     onNotice: (msg) => flashToast(msg, 3200),
   });
 
@@ -275,25 +303,55 @@ export function useMarkdownEditorDictation({
     };
   }, []);
 
-  // Automatically stop (or cancel if still starting) voice transcription upon exiting edit mode.
+  // Automatically stop (or cancel if still starting) voice transcription upon exiting edit mode,
+  // switching documents, or when any keep-alive container becomes hidden (right-pane tab switch,
+  // right-pane collapse, or leaving Space .vl-preserved-page[hidden]).
+  const prevDocPathRef = useRef<string | undefined>(documentFilePath);
   useEffect(() => {
-    if (mode !== "preview") return;
+    const docChanged = prevDocPathRef.current !== documentFilePath;
+    prevDocPathRef.current = documentFilePath;
+    if (!docChanged && mode !== "preview") return;
     if (dictation.phase === "recording" || dictation.phase === "paused") {
       void dictation.stop();
     } else if (dictation.phase === "starting") {
       void dictation.cancel();
     }
-  }, [mode, dictation]);
+  }, [mode, documentFilePath, dictation]);
+
+  useEffect(() => {
+    if (dictation.phase === "idle" || dictation.phase === "finalizing") return;
+    const stopIfHidden = () => {
+      if (isVisible !== false && !isElementHiddenInDom(bodyHostRef.current)) return;
+      if (dictation.phase === "recording" || dictation.phase === "paused") {
+        void dictation.stop();
+      } else if (dictation.phase === "starting") {
+        void dictation.cancel();
+      }
+    };
+    stopIfHidden();
+    const host = bodyHostRef.current;
+    if (!host || typeof MutationObserver === "undefined") return;
+    const mo = new MutationObserver(() => stopIfHidden());
+    for (
+      let cur: HTMLElement | null = host;
+      cur && cur !== document.documentElement;
+      cur = cur.parentElement
+    ) {
+      mo.observe(cur, { attributes: true, attributeFilter: ["hidden", "style", "class"] });
+    }
+    return () => mo.disconnect();
+  }, [isVisible, dictation, bodyHostRef]);
 
   const handleToggleDictation = useCallback(() => {
     if (dictation.phase === "idle") {
       if (modeRef.current === "preview") return;
+      if (isVisible === false || isElementHiddenInDom(bodyHostRef.current)) return;
       audioBarRef.current?.closePlayer();
       void dictation.start();
     } else {
       void dictation.stop();
     }
-  }, [dictation, audioBarRef]);
+  }, [dictation, audioBarRef, isVisible, bodyHostRef]);
 
   const handleTimestampClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {

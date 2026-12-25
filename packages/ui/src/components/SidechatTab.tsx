@@ -51,7 +51,8 @@ export function SidechatTab({
     onChange: setDraft,
     scopeKey: thread?.id,
     textareaRef,
-    disabled: isRunning || !thread,
+    disabled: isRunning || !thread || !active,
+    active,
     onNotice: (message) => pushFloatingToast(message),
   });
   const isSpeechCapsuleActive = speech.phase === "recording" || speech.phase === "finalizing";
@@ -67,8 +68,12 @@ export function SidechatTab({
   useEffect(() => {
     if (!thread && speech.active) {
       void speech.cancel();
+    } else if (!active && speech.phase === "starting") {
+      void speech.cancel();
+    } else if (!active && speech.phase === "recording") {
+      void speech.stop();
     }
-  }, [thread, speech]);
+  }, [thread, active, speech]);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;

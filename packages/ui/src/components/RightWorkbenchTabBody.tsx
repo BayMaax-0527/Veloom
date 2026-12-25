@@ -138,7 +138,7 @@ export function RightWorkbenchTabBody({
   return (
     <div className="rp-body" style={hidden ? { display: "none" } : undefined}>
       {tabs.map((tab) => {
-        const isTabActive = visible && activeTabId === tab.id;
+        const isTabActive = visible && !hidden && activeTabId === tab.id;
 
         if (tab.kind === "guide") {
           if (loomiAgent) {
@@ -355,7 +355,7 @@ export function RightWorkbenchTabBody({
                 initialLine={tab.targetLine}
                 lineSeq={tab.lineSeq}
                 location={tab.location}
-                active={visible && activeTabId === tab.id}
+                active={isTabActive}
                 fileChangedSignal={fileChangedSignal}
                 fileDrafts={tabDrafts}
                 onRefreshDrafts={onRefreshDrafts}

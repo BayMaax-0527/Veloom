@@ -267,12 +267,6 @@ export function useComposerAutocomplete({
       }
     }
 
-    if (e.key === "Escape" && isSpeechRecording) {
-      e.preventDefault();
-      onCancelSpeech();
-      return;
-    }
-
     if (activePopoverMode) {
       const listLen = activePopoverMode === "at" ? mentionOptions.length : slashOptions.length;
       if (listLen > 0) {
@@ -301,9 +295,17 @@ export function useComposerAutocomplete({
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setPopoverDismissed(true);
         return;
       }
+    }
+
+    if (e.key === "Escape" && isSpeechRecording) {
+      e.preventDefault();
+      e.stopPropagation();
+      onCancelSpeech();
+      return;
     }
 
     if (e.key === "Enter") {
