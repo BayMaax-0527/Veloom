@@ -166,6 +166,32 @@ const SECURE_IPC_GATEWAY_FILE = "apps/desktop/src/SecureIpc.ts";
 const UI_ENTRY_STYLESHEET_OWNER = "packages/ui/src/Main.tsx";
 const VELOOM_CLIENT_GATEWAY_FILE = "packages/ui/src/services/VeloomClient.ts";
 
+const RAW_IPC_MAIN_METHODS = new Set(["handle", "handleOnce", "on", "once"]);
+
+function unwrapTsExpr(expr: ts.Expression): ts.Expression {
+  let cur = expr;
+  while (true) {
+    if (ts.isParenthesizedExpression(cur)) cur = cur.expression;
+    else if (ts.isAwaitExpression(cur)) cur = cur.expression;
+    else if (ts.isAsExpression(cur)) cur = cur.expression;
+    else if (ts.isTypeAssertionExpression(cur)) cur = cur.expression;
+    else if (ts.isNonNullExpression(cur)) cur = cur.expression;
+    else if (ts.isSatisfiesExpression(cur)) cur = cur.expression;
+    else break;
+  }
+  return cur;
+}
+
+function isElectronLoadCall(expr: ts.Expression): boolean {
+  const cur = unwrapTsExpr(expr);
+  if (!ts.isCallExpression(cur) || cur.arguments.length !== 1) return false;
+  const arg = cur.arguments[0]!;
+  if (!ts.isStringLiteralLike(arg) || arg.text !== "electron") return false;
+  if (cur.expression.kind === ts.SyntaxKind.ImportKeyword) return true;
+  if (ts.isIdentifier(cur.expression) && cur.expression.text === "require") return true;
+  return false;
+}
+
 function analyzeSourceFile(
   fileName: string,
   content: string
@@ -176,9 +202,153 @@ function analyzeSourceFile(
 } {
   const imports: Array<{ specifier: string; isTypeOnly: boolean; isStaticDecl: boolean }> = [];
   const rawIpcHandleLines: number[] = [];
+  const rawIpcLineSet = new Set<number>();
   let hasWindowVeloomAccess = false;
   const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, content, ts.ScriptTarget.ES2023, false, kind);
+
+  const electronNamespaceBindings = new Set<string>(["electron"]);
+  const ipcMainBindings = new Set<string>(["ipcMain"]);
+  const bannedIpcMethodBindings = new Set<string>();
+
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    if (stmt.moduleSpecifier.text !== "electron") continue;
+    const clause = stmt.importClause;
+    if (!clause || clause.isTypeOnly) continue;
+    if (clause.name) electronNamespaceBindings.add(clause.name.text);
+    if (clause.namedBindings) {
+      if (ts.isNamespaceImport(clause.namedBindings)) {
+        electronNamespaceBindings.add(clause.namedBindings.name.text);
+      } else if (ts.isNamedImports(clause.namedBindings)) {
+        for (const el of clause.namedBindings.elements) {
+          if (el.isTypeOnly) continue;
+          const orig = el.propertyName ? el.propertyName.text : el.name.text;
+          if (orig === "ipcMain") ipcMainBindings.add(el.name.text);
+        }
+      }
+    }
+  }
+
+  const isElectronModuleExpr = (expr: ts.Expression): boolean => {
+    const cur = unwrapTsExpr(expr);
+    if (isElectronLoadCall(cur)) return true;
+    if (ts.isIdentifier(cur)) return electronNamespaceBindings.has(cur.text);
+    if (ts.isPropertyAccessExpression(cur) && cur.name.text === "default") {
+      return isElectronModuleExpr(cur.expression);
+    }
+    return false;
+  };
+
+  const isIpcMainExpr = (expr: ts.Expression): boolean => {
+    const cur = unwrapTsExpr(expr);
+    if (ts.isIdentifier(cur)) return ipcMainBindings.has(cur.text);
+    if (ts.isPropertyAccessExpression(cur) && cur.name.text === "ipcMain") {
+      return isElectronModuleExpr(cur.expression);
+    }
+    if (
+      ts.isElementAccessExpression(cur) &&
+      cur.argumentExpression &&
+      ts.isStringLiteralLike(cur.argumentExpression) &&
+      cur.argumentExpression.text === "ipcMain"
+    ) {
+      return isElectronModuleExpr(cur.expression);
+    }
+    return false;
+  };
+
+  const extractIpcMethodFromExpr = (expr: ts.Expression): string | null => {
+    const cur = unwrapTsExpr(expr);
+    if (
+      ts.isPropertyAccessExpression(cur) &&
+      RAW_IPC_MAIN_METHODS.has(cur.name.text) &&
+      isIpcMainExpr(cur.expression)
+    ) {
+      return cur.name.text;
+    }
+    if (
+      ts.isElementAccessExpression(cur) &&
+      cur.argumentExpression &&
+      ts.isStringLiteralLike(cur.argumentExpression) &&
+      RAW_IPC_MAIN_METHODS.has(cur.argumentExpression.text) &&
+      isIpcMainExpr(cur.expression)
+    ) {
+      return cur.argumentExpression.text;
+    }
+    return null;
+  };
+
+  const propagateIpcAliases = (): boolean => {
+    let changed = false;
+    const bindPattern = (pattern: ts.ObjectBindingPattern, init: ts.Expression): void => {
+      const fromElec = isElectronModuleExpr(init);
+      const fromIpc = !fromElec && isIpcMainExpr(init);
+      if (!fromElec && !fromIpc) return;
+      for (const el of pattern.elements) {
+        if (!ts.isIdentifier(el.name)) continue;
+        const prop = el.propertyName
+          ? ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName)
+            ? el.propertyName.text
+            : null
+          : el.name.text;
+        if (!prop) continue;
+        if (fromElec && prop === "ipcMain" && !ipcMainBindings.has(el.name.text)) {
+          ipcMainBindings.add(el.name.text);
+          changed = true;
+        } else if (fromIpc && RAW_IPC_MAIN_METHODS.has(prop) && !bannedIpcMethodBindings.has(el.name.text)) {
+          bannedIpcMethodBindings.add(el.name.text);
+          changed = true;
+        }
+      }
+    };
+    const bindId = (id: ts.Identifier, init: ts.Expression): void => {
+      if (isElectronModuleExpr(init)) {
+        if (!electronNamespaceBindings.has(id.text)) {
+          electronNamespaceBindings.add(id.text);
+          changed = true;
+        }
+        return;
+      }
+      if (isIpcMainExpr(init)) {
+        if (!ipcMainBindings.has(id.text)) {
+          ipcMainBindings.add(id.text);
+          changed = true;
+        }
+        return;
+      }
+      if (extractIpcMethodFromExpr(init) && !bannedIpcMethodBindings.has(id.text)) {
+        bannedIpcMethodBindings.add(id.text);
+        changed = true;
+      }
+    };
+    const walk = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        if (ts.isIdentifier(n.name)) bindId(n.name, n.initializer);
+        else if (ts.isObjectBindingPattern(n.name)) bindPattern(n.name, n.initializer);
+      } else if (
+        ts.isBinaryExpression(n) &&
+        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(n.left)
+      ) {
+        bindId(n.left, n.right);
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(sf);
+    return changed;
+  };
+
+  for (let pass = 0; pass < 4; pass++) {
+    if (!propagateIpcAliases()) break;
+  }
+
+  const recordRawIpc = (node: ts.Node): void => {
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    if (!rawIpcLineSet.has(line)) {
+      rawIpcLineSet.add(line);
+      rawIpcHandleLines.push(line);
+    }
+  };
 
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -225,17 +395,12 @@ function analyzeSourceFile(
         imports.push({ specifier: node.arguments[0]!.text, isTypeOnly: false, isStaticDecl: false });
         return;
       }
+      const callee = unwrapTsExpr(node.expression);
       if (
-        ts.isPropertyAccessExpression(node.expression) &&
-        ts.isIdentifier(node.expression.expression) &&
-        node.expression.expression.text === "ipcMain" &&
-        (node.expression.name.text === "handle" ||
-          node.expression.name.text === "handleOnce" ||
-          node.expression.name.text === "on" ||
-          node.expression.name.text === "once")
+        (ts.isIdentifier(callee) && bannedIpcMethodBindings.has(callee.text)) ||
+        extractIpcMethodFromExpr(callee) !== null
       ) {
-        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-        rawIpcHandleLines.push(line);
+        recordRawIpc(node);
       }
     }
     ts.forEachChild(node, visit);

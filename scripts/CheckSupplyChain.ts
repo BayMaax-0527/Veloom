@@ -15,16 +15,90 @@ export interface SupplyChainReport {
 }
 
 /**
- * Restricted / strong-copyleft license tokens forbidden in Veloom's desktop distribution
- * unless a dual-licensed package also offers a permissive option (MIT/Apache-2.0/BSD/ISC/MPL-2.0/LGPL-dynamic).
+ * Explicit allowlist of permissive / weak-copyleft SPDX license identifiers compatible
+ * with Veloom's desktop distribution. Unknown, empty, or proprietary strings fail closed.
  */
-const FORBIDDEN_LICENSE_ATOM_RE =
-  /^(?:AGPL|SSPL|BUSL|BSL-1\.1|Commons[\s-]*Clause|CPAL|EUPL|UNLICENSED|GPL)(?:[-+.]|$)/i;
-const STRONG_GPL_ATOM_RE = /(?:^|[^L])GPL(?:-|\b)/i;
+const ALLOWED_SPDX_LICENSES = new Set([
+  "mit",
+  "mit-0",
+  "mit/x11",
+  "isc",
+  "0bsd",
+  "bsd",
+  "bsd-2-clause",
+  "bsd-3-clause",
+  "bsd-3-clause-clear",
+  "bsd-2-clause-patent",
+  "apache-2.0",
+  "blueoak-1.0.0",
+  "zlib",
+  "unlicense",
+  "cc0-1.0",
+  "cc-by-3.0",
+  "cc-by-4.0",
+  "mpl-2.0",
+  "python-2.0",
+  "psf-2.0",
+  "wtfpl",
+  "artistic-2.0",
+  "upl-1.0",
+  "bsl-1.0",
+  "afl-2.1",
+  "afl-3.0",
+  "ncsa",
+  "postgresql",
+  "ofl-1.1",
+  "lgpl-2.1",
+  "lgpl-2.1-only",
+  "lgpl-2.1-or-later",
+  "lgpl-3.0",
+  "lgpl-3.0-only",
+  "lgpl-3.0-or-later",
+]);
+
+const ALLOWED_SPDX_EXCEPTIONS = new Set([
+  "llvm-exception",
+  "classpath-exception-2.0",
+  "gcc-exception-3.1",
+  "bison-exception-2.2",
+  "font-exception-2.0",
+  "libtool-exception",
+  "swift-exception",
+  "universal-foss-exception-1.0",
+  "u-boot-exception-2.0",
+]);
+
+/**
+ * Explicitly audited, version-pinned legacy packages whose package-lock.json entry
+ * lacks a top-level `license` field (e.g. old npm `licenses: [...]` schema).
+ * Any unlisted package or bumped version without a license field fails closed.
+ */
+export const AUDITED_MISSING_LOCK_LICENSE_PACKAGES: Readonly<
+  Record<string, { version: string; auditedLicense: string; reason: string }>
+> = {
+  "node_modules/buffers": {
+    version: "0.1.1",
+    auditedLicense: "MIT",
+    reason: "Legacy substack package predating SPDX license field (MIT/X11)",
+  },
+  "node_modules/format": {
+    version: "0.2.2",
+    auditedLicense: "MIT",
+    reason: "Legacy package.json declares `licenses: [{ type: 'MIT' }]` omitted by npm lockfile v3",
+  },
+};
+
+/** Explicit allowlist for lockfile packages permitted without `resolved` (default empty). */
+export const ALLOWED_UNRESOLVED_LOCK_PACKAGES: ReadonlySet<string> = new Set();
+
+/** Explicit allowlist for lockfile packages permitted without strong `integrity` hash (default empty). */
+export const ALLOWED_MISSING_INTEGRITY_LOCK_PACKAGES: ReadonlySet<string> = new Set();
+
+const COMMIT_SHA_40_RE = /^[0-9a-f]{40}$/;
 
 function tokenizeSpdx(expr: string): string[] {
   const tokens: string[] = [];
-  const re = /\(|\)|\bAND\b|\bOR\b|[^\s()]+/gi;
+  const re = /\(|\)|\bAND\b|\bOR\b|\bWITH\b|[^\s()]+/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(expr)) !== null) {
     tokens.push(m[0]!);
@@ -33,22 +107,21 @@ function tokenizeSpdx(expr: string): string[] {
 }
 
 function isSingleLicenseTokenAcceptable(token: string): boolean {
-  const clean = token.trim().replace(/^["']|["']$/g, "");
-  if (!clean) return true;
-  if (/^UNLICENSED$/i.test(clean)) return false;
-  if (FORBIDDEN_LICENSE_ATOM_RE.test(clean)) return false;
-  if (STRONG_GPL_ATOM_RE.test(clean)) return false;
-  return true;
+  const clean = token
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .toLowerCase();
+  if (!clean) return false;
+  return ALLOWED_SPDX_LICENSES.has(clean);
 }
 
 export function isLicenseAcceptable(rawLicense: string): boolean {
   const trimmed = rawLicense.trim();
-  if (!trimmed) return true;
-  // Normalize space-separated compounds like "Commons Clause" into single atom before tokenizing
-  const normalized = trimmed.replace(/\bCommons\s+Clause\b/gi, "Commons-Clause");
-  const tokens = tokenizeSpdx(normalized);
-  if (tokens.length === 0) return true;
+  if (!trimmed) return false;
+  const tokens = tokenizeSpdx(trimmed);
+  if (tokens.length === 0) return false;
   let pos = 0;
+  let syntaxError = false;
 
   function parseOr(): boolean {
     let acc = parseAnd();
@@ -72,22 +145,77 @@ export function isLicenseAcceptable(rawLicense: string): boolean {
 
   function parsePrimary(): boolean {
     const tok = tokens[pos];
-    if (!tok) return true;
+    if (!tok || tok === ")" || /^(?:AND|OR|WITH)$/i.test(tok)) {
+      syntaxError = true;
+      return false;
+    }
     if (tok === "(") {
       pos++;
       const inner = parseOr();
-      if (tokens[pos] === ")") pos++;
+      if (tokens[pos] !== ")") {
+        syntaxError = true;
+        return false;
+      }
+      pos++;
       return inner;
     }
     pos++;
-    // Handle `WITH <exception>` modifier without treating WITH as a separate failing atom
+    let ok = isSingleLicenseTokenAcceptable(tok);
     if (pos < tokens.length && /^WITH$/i.test(tokens[pos]!)) {
-      pos += 2;
+      pos++;
+      const exc = tokens[pos];
+      if (!exc || exc === "(" || exc === ")" || /^(?:AND|OR|WITH)$/i.test(exc)) {
+        syntaxError = true;
+        return false;
+      }
+      pos++;
+      const cleanExc = exc
+        .trim()
+        .replace(/^["']|["']$/g, "")
+        .toLowerCase();
+      ok = ok && ALLOWED_SPDX_EXCEPTIONS.has(cleanExc);
     }
-    return isSingleLicenseTokenAcceptable(tok);
+    return ok;
   }
 
-  return parseOr();
+  const result = parseOr();
+  if (syntaxError || pos !== tokens.length) return false;
+  return result;
+}
+
+function discoverWorkspaceDirs(repoRoot: string, workspacesField: unknown): string[] {
+  const patterns: string[] = Array.isArray(workspacesField)
+    ? workspacesField.filter((x): x is string => typeof x === "string")
+    : workspacesField &&
+        typeof workspacesField === "object" &&
+        Array.isArray((workspacesField as { packages?: unknown }).packages)
+      ? (workspacesField as { packages: unknown[] }).packages.filter(
+          (x): x is string => typeof x === "string"
+        )
+      : [];
+
+  const discovered = new Set<string>();
+  for (const rawPattern of patterns) {
+    const pattern = rawPattern.replaceAll("\\", "/").replace(/\/+$/, "");
+    if (!pattern) continue;
+    if (pattern.endsWith("/*")) {
+      const parentRel = pattern.slice(0, -2);
+      const parentAbs = join(repoRoot, parentRel);
+      if (!existsSync(parentAbs)) continue;
+      for (const entry of readdirSync(parentAbs, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      )) {
+        if (!entry.isDirectory()) continue;
+        const wsRel = `${parentRel}/${entry.name}`;
+        if (existsSync(join(repoRoot, wsRel, "package.json"))) {
+          discovered.add(wsRel);
+        }
+      }
+    } else if (existsSync(join(repoRoot, pattern, "package.json"))) {
+      discovered.add(pattern);
+    }
+  }
+  return [...discovered].sort();
 }
 
 export function checkSupplyChain(repoRoot: string): SupplyChainReport {
@@ -104,10 +232,14 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
     return { checkedPackages: 0, checkedWorkflows: 0, violations };
   }
 
-  const rootPkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
+  type ManifestShape = {
+    workspaces?: unknown;
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
   };
+
+  const rootPkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as ManifestShape;
   const lock = JSON.parse(readFileSync(lockPath, "utf8")) as {
     lockfileVersion?: number;
     packages?: Record<
@@ -121,6 +253,7 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
         license?: string | { type?: string } | Array<{ type?: string }>;
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
+        optionalDependencies?: Record<string, string>;
       }
     >;
   };
@@ -134,53 +267,86 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
   }
 
   const packages = lock.packages ?? {};
-  const lockRoot = packages[""] ?? {};
-  const declaredDeps = {
-    ...(rootPkg.dependencies ?? {}),
-    ...(rootPkg.devDependencies ?? {}),
-  };
-  const lockedRootDeps = {
-    ...(lockRoot.dependencies ?? {}),
-    ...(lockRoot.devDependencies ?? {}),
-  };
+  const manifestsToCheck: Array<{ lockKey: string; label: string; manifest: ManifestShape }> = [
+    { lockKey: "", label: "根 package.json", manifest: rootPkg },
+  ];
 
-  for (const depName of Object.keys(declaredDeps)) {
-    if (!(depName in lockedRootDeps)) {
+  for (const wsRel of discoverWorkspaceDirs(repoRoot, rootPkg.workspaces)) {
+    const wsPkg = JSON.parse(readFileSync(join(repoRoot, wsRel, "package.json"), "utf8")) as ManifestShape;
+    manifestsToCheck.push({ lockKey: wsRel, label: `${wsRel}/package.json`, manifest: wsPkg });
+  }
+
+  for (const { lockKey, label, manifest } of manifestsToCheck) {
+    const lockEntry = packages[lockKey];
+    if (!lockEntry) {
       violations.push({
         category: "lockfile-integrity",
-        subject: depName,
-        detail: `根 package.json 依赖 "${depName}" 未同步写入 package-lock.json`,
+        subject: lockKey || "package.json",
+        detail: `${label} 未同步记录在 package-lock.json 中`,
       });
+      continue;
+    }
+    const declaredDeps = {
+      ...(manifest.dependencies ?? {}),
+      ...(manifest.devDependencies ?? {}),
+      ...(manifest.optionalDependencies ?? {}),
+    };
+    const lockedDeps = {
+      ...(lockEntry.dependencies ?? {}),
+      ...(lockEntry.devDependencies ?? {}),
+      ...(lockEntry.optionalDependencies ?? {}),
+    };
+    for (const depName of Object.keys(declaredDeps)) {
+      if (!(depName in lockedDeps)) {
+        violations.push({
+          category: "lockfile-integrity",
+          subject: lockKey ? `${lockKey}:${depName}` : depName,
+          detail: `${label} 依赖 "${depName}" 未同步写入 package-lock.json`,
+        });
+      }
     }
   }
 
   let checkedPackages = 0;
   for (const [pkgKey, meta] of Object.entries(packages)) {
-    // Only audit third-party packages under node_modules/; skip root, workspace links,
-    // and first-party workspace directories (which carry Veloom's own AGPL-3.0-only license).
-    if (!pkgKey || meta.link || !pkgKey.startsWith("node_modules/")) continue;
+    // Audit all third-party packages, both hoisted (`node_modules/*`) and nested (`packages/*/node_modules/*`);
+    // skip root, workspace symlinks, and first-party workspace directories (Veloom's own AGPL-3.0-only).
+    const isThirdParty = pkgKey.startsWith("node_modules/") || pkgKey.includes("/node_modules/");
+    if (!pkgKey || meta.link || !isThirdParty) continue;
     checkedPackages++;
 
-    if (meta.resolved) {
-      if (!meta.resolved.startsWith("https://")) {
+    if (!meta.resolved) {
+      if (!ALLOWED_UNRESOLVED_LOCK_PACKAGES.has(pkgKey)) {
         violations.push({
           category: "lockfile-integrity",
           subject: pkgKey,
-          detail: `依赖下载地址必须使用 HTTPS（实际: ${meta.resolved}）`,
-        });
-      } else if (!meta.resolved.startsWith("https://registry.npmjs.org/")) {
-        violations.push({
-          category: "lockfile-integrity",
-          subject: pkgKey,
-          detail: `依赖下载地址必须指向官方源 https://registry.npmjs.org/（实际: ${meta.resolved}）`,
+          detail: "缺少 resolved 下载地址字段（须指向 https://registry.npmjs.org/ 或显式白名单）",
         });
       }
-    }
-    if (!meta.inBundle && (!meta.integrity || !/^(?:sha512|sha384|sha256)-/.test(meta.integrity))) {
+    } else if (!meta.resolved.startsWith("https://")) {
       violations.push({
         category: "lockfile-integrity",
         subject: pkgKey,
-        detail: "缺少强哈希 integrity 校验字段（须为 sha256/sha384/sha512）",
+        detail: `依赖下载地址必须使用 HTTPS（实际: ${meta.resolved}）`,
+      });
+    } else if (!meta.resolved.startsWith("https://registry.npmjs.org/")) {
+      violations.push({
+        category: "lockfile-integrity",
+        subject: pkgKey,
+        detail: `依赖下载地址必须指向官方源 https://registry.npmjs.org/（实际: ${meta.resolved}）`,
+      });
+    }
+
+    if (
+      (!meta.integrity || !/^(?:sha512|sha384|sha256)-/.test(meta.integrity)) &&
+      !ALLOWED_MISSING_INTEGRITY_LOCK_PACKAGES.has(pkgKey)
+    ) {
+      violations.push({
+        category: "lockfile-integrity",
+        subject: pkgKey,
+        detail: meta.inBundle
+          ? "bundled 依赖同样须提供强哈希 integrity 校验字段（sha256/sha384/sha512）或显式白名单"
+          : "缺少强哈希 integrity 校验字段（须为 sha256/sha384/sha512）",
       });
     }
 
@@ -196,11 +362,20 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
       licenseStr = meta.license.type ?? "";
     }
 
-    if (licenseStr && !isLicenseAcceptable(licenseStr)) {
+    if (!licenseStr.trim()) {
+      const audited = AUDITED_MISSING_LOCK_LICENSE_PACKAGES[pkgKey];
+      if (!audited || audited.version !== meta.version || !isLicenseAcceptable(audited.auditedLicense)) {
+        violations.push({
+          category: "license-compliance",
+          subject: pkgKey,
+          detail: `缺少许可证声明（version=${meta.version ?? "unknown"}），fail-closed 拒绝放行`,
+        });
+      }
+    } else if (!isLicenseAcceptable(licenseStr)) {
       violations.push({
         category: "license-compliance",
         subject: pkgKey,
-        detail: `检测到不兼容桌面分发的强传染/受限许可证: "${licenseStr}"`,
+        detail: `检测到不兼容桌面分发或未知的非白名单许可证: "${licenseStr}"`,
       });
     }
   }
@@ -237,14 +412,14 @@ export function checkSupplyChain(repoRoot: string): SupplyChainReport {
       }
       for (const m of content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
         const ref = m[1]!;
-        if (ref.startsWith("./")) continue;
+        if (ref.startsWith("./") || ref.startsWith("docker://")) continue;
         const atIdx = ref.lastIndexOf("@");
-        const tag = atIdx >= 0 ? ref.slice(atIdx + 1) : "";
-        if (!tag || /^(?:main|master|HEAD|latest|refs\/heads\/.+)$/i.test(tag)) {
+        const pin = atIdx >= 0 ? ref.slice(atIdx + 1) : "";
+        if (!COMMIT_SHA_40_RE.test(pin)) {
           violations.push({
             category: "workflow-security",
             subject: rel,
-            detail: `禁止引用浮动分支 Action "${ref}"，须固定主版本标签或 commit SHA`,
+            detail: `禁止引用可变标签或浮动分支 Action "${ref}"，须锁定 40 位不可变 commit SHA`,
           });
         }
       }

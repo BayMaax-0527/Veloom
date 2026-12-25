@@ -152,7 +152,7 @@ flowchart LR
 
 ### 7. Automation & Desktop Foundations
 - **Cron Schedules**: Project-scoped recurring automation on ACP or direct API engines with concurrency caps, permission policies, budget metering, and read-only cross-source memory retrieval.
-- **Speech Input & Redacted Local Backups**: Persistent microphone buttons across every input with lightweight setup guidance to **Settings → Speech Input** or the Marketplace to install the offline **SenseVoice** runtime on demand (enforcing HTTPS, checksum verification, and symlink-safe extraction with zero audio uploads), light/dark themes, proxy support, and automatic secret-scrubbed local backups.
+- **Speech Input & Redacted Local Backups**: Persistent microphone buttons across every input with lightweight setup guidance to **Settings → Voice Input** or the Marketplace to install the offline **SenseVoice** runtime on demand (enforcing HTTPS, checksum verification, and symlink-safe extraction with zero audio uploads), light/dark themes, automatic OS network proxy inheritance, and automatic secret-scrubbed local backups.
 
 ---
 

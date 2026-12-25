@@ -47,7 +47,7 @@
 
 ## 3. 原语组件库、国际化契约、Bridge 抽象与测试回归
 
-- **原语组件优先**：`packages/ui/src/primitives/` 提供基础与桌面组合原语（`Button`、`Switch`、`Dialog`、`Tabs`、`Input`/`SearchInput`、`Select`、`SettingSection`/`SettingRow`、`Card`、`Popover`、`Badge`、`Icon`），全部纯消费 Layer 2 语义 Token 并内置键盘、防挤压布局与 ARIA 无障碍支持。新页面与重构面板应优先复用原语组件，不再手写裸 `<select className="text-input">` 或散装设置行。
+- **原语组件优先**：`packages/ui/src/primitives/` 提供基础与桌面组合原语（`Button`、`Switch`、`Dialog`、`Tabs`、`Input`、`Select`、`Card`、`Popover`、`Badge`、`Icon`），全部纯消费 Layer 2 语义 Token 并内置键盘、防挤压布局与 ARIA 无障碍支持。新页面与重构面板应优先复用原语组件，不再手写裸 `<select className="text-input">` 或散装按钮控件。
 - **全量国际化门禁（`scripts/CheckI18nCoverage.ts`）**：所有用户可见 UI 文案必须归口于分域词典 `packages/shared/src/i18n/{zh,en}/*.ts`（由 `ZhCn.ts`/`EnUs.ts` 聚合导出并执行编译期占位符对齐校验），组件内通过 `useT()` / `t()` 渲染；`CheckI18nCoverage.ts` 已纳入 `npm run check:rules`，按 AST 单向棘轮拦截 `packages/ui/src/` 新增硬编码中文。
 - **统一组合胶囊滑动动效**：`GlobalCapsuleGlide.tsx` + `ThemeCapsuleGlide.css` 已作为全局基建接入 `Main.tsx`（含主窗口与速记浮窗）。任何组合胶囊只要使用 `.vl-segmented`、`.vl-loom-cfg-tabs`、`.vl-onboarding-steps`、`.vl-onboarding-segmented`、`.vl-domain-toggle`、`.vl-float-domain-toggle`、`.cmdk-mode-seg`、`primitives/Tabs` 或通用类 `.vl-capsule-glide` / `data-vl-capsule-glide="true"`，均会自动获得与空间/脉络顶部一致的平滑滑块切换动画（`280ms cubic-bezier(0.32, 0.72, 0, 1)`，兼容 `prefers-reduced-motion`），无需逐组件手写测量代码。
 - **统一全宽展开/折叠行（Disclosure）**：卡片内展开/折叠区统一由 `ThemeDisclosure.css` 约束（`.vl-disclosure` / `.vl-settings-disclosure` / `.vl-light-disclosure` / `.vl-sched-inner-disclosure`），`<details>` 容器本身禁止设置水平 `padding`，水平内边距 `var(--vl-disclosure-px)` 统一落在 `> summary` 与展开体（`.vl-disclosure-body` 等）上，确保悬停/预选背景左右直接延伸到卡片两侧边线。

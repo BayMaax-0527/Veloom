@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+  />
+  <meta name="referrer" content="no-referrer" />
   <title>Veloom — 开源本地优先的多源信息整理与主动式桌面 AI Agent 工作台</title>
   <meta name="description" content="Veloom 是一款开源本地优先桌面 AI Agent 工作台：从插件、MCP、本地文件夹、Office/PDF、邮箱与日历统一获取信息，在本地 SQLite 整理、归纳与关联上下文，推演并生成待办，预制实施方案、文件修订 Diff 与回复草稿，人工审阅后受控执行。" />
   <meta name="keywords" content="Veloom, AI Agent, 开源 AI Agent, 多源信息整理, MCP, Agent Skills, 本地文件夹, 自动生成待办, 方案草稿, 主动助理, Loomi, LoomSurface, Veloom Surface, Intelligent UI, ACP, Computer Use, 本地优先, Electron" />
@@ -26,9 +31,6 @@
   <meta name="twitter:description" content="从多端（本地文件夹、MCP、插件、邮箱、日历）汇总整理上下文，自动推演待办并生成方案、文件修订对比与回复草稿的开源桌面 AI Agent。" />
   <meta name="twitter:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="SiteTokens.css" />
   <link rel="stylesheet" href="Site.css" />
 

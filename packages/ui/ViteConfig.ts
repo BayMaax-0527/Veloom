@@ -87,6 +87,32 @@ function bundlePdfJsAssetsPlugin(): Plugin {
   };
 }
 
+function stripCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/**
+ * Ensures any CSS Module that omits an explicit `@layer` block is automatically
+ * wrapped inside `@layer components { ... }` with the canonical layer preamble
+ * before Vite compiles it, preventing unlayered styles from overriding layered UI rules.
+ */
+function wrapUnlayeredCssModulesPlugin(): Plugin {
+  return {
+    name: "veloom-wrap-unlayered-css-modules",
+    enforce: "pre",
+    transform(code, id) {
+      const cleanId = id.split("?")[0] ?? id;
+      if (!cleanId.endsWith(".module.css")) return null;
+      const clean = stripCssComments(code);
+      if (!clean.trim() || /@layer\b/.test(clean)) return null;
+      return {
+        code: `${CANONICAL_LAYER_ORDER}\n@layer components {\n${code}\n}\n`,
+        map: null,
+      };
+    },
+  };
+}
+
 /**
  * Guarantees Veloom's canonical CSS Cascade Layer order survives Vite 8 / LightningCSS
  * minification and multi-chunk stylesheet splitting. Without this, a split CSS Module
@@ -102,7 +128,19 @@ function enforceCascadeLayerOrderPlugin(): Plugin {
         if (output.type !== "asset" || !fileName.endsWith(".css")) continue;
         const source =
           typeof output.source === "string" ? output.source : Buffer.from(output.source).toString("utf8");
-        if (!source.includes("@layer")) continue;
+        const clean = stripCssComments(source).trim();
+        if (!clean) continue;
+        if (!source.includes("@layer")) {
+          const charsetMatch = source.match(/^@charset\s+[^;]+;/i);
+          if (charsetMatch) {
+            const head = charsetMatch[0];
+            const rest = source.slice(head.length);
+            output.source = `${head}${CANONICAL_LAYER_ORDER}@layer components{${rest}}`;
+          } else {
+            output.source = `${CANONICAL_LAYER_ORDER}@layer components{${source}}`;
+          }
+          continue;
+        }
         if (source.startsWith(CANONICAL_LAYER_ORDER)) continue;
         const charsetMatch = source.match(/^@charset\s+[^;]+;/i);
         if (charsetMatch) {
@@ -166,7 +204,12 @@ const sharedSrcRoot = resolve(uiRoot, "../shared/src");
 export default defineConfig({
   root: uiRoot,
   base: "./",
-  plugins: [react(), bundlePdfJsAssetsPlugin(), enforceCascadeLayerOrderPlugin()],
+  plugins: [
+    wrapUnlayeredCssModulesPlugin(),
+    react(),
+    bundlePdfJsAssetsPlugin(),
+    enforceCascadeLayerOrderPlugin(),
+  ],
   resolve: {
     alias: [
       {

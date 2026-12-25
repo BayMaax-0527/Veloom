@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+  />
+  <meta name="referrer" content="no-referrer" />
   <title>Veloom — Open-Source Local-First Multi-Source AI Agent Workbench</title>
   <meta name="description" content="Veloom is an open-source, local-first desktop AI Agent workbench that gathers context from local folders, Office/PDF files, MCP servers, plugins, email, and calendar—organizing and connecting information in local SQLite, inferring todos, and pre-drafting proposals, verified file diffs, and replies for human review." />
   <meta name="keywords" content="Veloom, open-source AI agent, local-first AI assistant, multi-source synthesis, MCP client, Model Context Protocol, Agent Skills, local folder AI agent, todo inference, proposal drafting, LoomSurface, Veloom Surface, Intelligent UI, ACP, Computer Use, Electron, SQLite" />
@@ -26,9 +31,6 @@
   <meta name="twitter:description" content="Open-source local desktop AI Agent that connects local folders, MCP, plugins, email, and calendar to infer todos and pre-draft proposals, file diffs, and replies." />
   <meta name="twitter:image" content="https://baymaax-0527.github.io/Veloom/assets/screenshots/01-loomi-workbench-light.png" />
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="../SiteTokens.css" />
   <link rel="stylesheet" href="../Site.css" />
 

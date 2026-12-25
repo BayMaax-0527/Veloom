@@ -4,7 +4,7 @@
  * media, while blocking all external network exfiltration, framing, and plugins.
  */
 export const SRC_DOC_PREVIEW_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none';";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';";
 
 export interface SurfaceAppOptions {
   /** "app" injects AppBlock theme/bridge bootstrap; "raw" preserves pristine author HTML/CSS. */
@@ -208,6 +208,85 @@ else schedule();
 })();
 </script>`;
 
+/**
+ * Finds the exact UTF-16 offset of the last genuine `</body>` closing tag in `html`
+ * without calling `.toLowerCase()` on the whole string (which can shift indices on
+ * Unicode case-folding characters such as U+0130 `İ` -> `i\u0307`) and while skipping
+ * HTML comments, raw-text elements (`<script>`, `<style>`, `<textarea>`, `<xmp>`),
+ * and quoted HTML attribute values.
+ */
+export function findLastHtmlBodyCloseIndex(html: string): number {
+  const len = html.length;
+  let i = 0;
+  let lastBodyClose = -1;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+
+    // 1. HTML comment: <!-- ... -->
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+
+    // 2. Closing tag: </body ...> or other </tag>
+    if (html[lt + 1] === "/") {
+      const closeMatch = /^<\/([a-zA-Z][a-zA-Z0-9:-]*)\s*>/i.exec(html.slice(lt, lt + 64));
+      if (closeMatch) {
+        if (closeMatch[1]!.toLowerCase() === "body") {
+          lastBodyClose = lt;
+        }
+        i = lt + closeMatch[0].length;
+        continue;
+      }
+      i = lt + 2;
+      continue;
+    }
+
+    // 3. Opening tag: <tag ...> (respecting quoted attribute values)
+    const openMatch = /^<([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>]|$)/.exec(html.slice(lt, lt + 64));
+    if (!openMatch) {
+      i = lt + 1;
+      continue;
+    }
+    const tagName = openMatch[1]!.toLowerCase();
+    let j = lt + openMatch[0].length;
+    let quote: string | null = null;
+    while (j < len) {
+      const ch = html[j]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === ">") {
+        j++;
+        break;
+      }
+      j++;
+    }
+
+    const selfClosing = j >= 2 && html[j - 2] === "/";
+    if (
+      !selfClosing &&
+      (tagName === "script" || tagName === "style" || tagName === "textarea" || tagName === "xmp")
+    ) {
+      const endRe = new RegExp(`</${tagName}\\s*>`, "gi");
+      endRe.lastIndex = j;
+      const endMatch = endRe.exec(html);
+      if (!endMatch) break;
+      i = endMatch.index + endMatch[0].length;
+      continue;
+    }
+
+    i = j;
+  }
+
+  return lastBodyClose;
+}
+
 export function buildSandboxHtmlDocument(entry: {
   html: string;
   mode: "app" | "raw";
@@ -216,8 +295,7 @@ export function buildSandboxHtmlDocument(entry: {
   const cleaned = stripAuthorCspMeta(entry.html);
   if (entry.mode === "raw") {
     if (!entry.inlineStage) return cleaned;
-    const lower = cleaned.toLowerCase();
-    const lastBodyClose = lower.lastIndexOf("</body>");
+    const lastBodyClose = findLastHtmlBodyCloseIndex(cleaned);
     if (lastBodyClose !== -1) {
       return `${cleaned.slice(0, lastBodyClose)}${RAW_INLINE_STAGE_SCRIPT}${cleaned.slice(lastBodyClose)}`;
     }

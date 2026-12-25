@@ -4,9 +4,11 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   statSync,
   symlinkSync,
@@ -110,7 +112,211 @@ function scanAssetsForCredentials(files: string[]): number {
   return scannedTextFiles;
 }
 
-function customizeMacosBundleMetadata(appBundle: string, version: string): void {
+const ASAR_INTEGRITY_BLOCK_SIZE = 4 * 1024 * 1024;
+
+interface AsarFileNode {
+  size: number;
+  offset?: string;
+  unpacked?: boolean;
+  executable?: boolean;
+  integrity?: {
+    algorithm: "SHA256";
+    hash: string;
+    blockSize: number;
+    blocks: string[];
+  };
+}
+
+interface AsarLinkNode {
+  link: string;
+}
+
+interface AsarDirNode {
+  files: Record<string, AsarDirNode | AsarFileNode | AsarLinkNode>;
+}
+
+/**
+ * Determines which staged assets must live in `app.asar.unpacked/` on the OS filesystem
+ * (native `.node`/`.dylib`/`.dll`/`.so` binaries, child-process worker entrypoints,
+ * PDF.js CMap/standard font tables, bundled plugin manifests/skills, and icons).
+ * Main process, preload, frontend UI, and pure-JS runtime packages stay packed inside
+ * the SHA-256 integrity-verified `app.asar` archive.
+ */
+export function shouldUnpackFromAsar(relPath: string): boolean {
+  const norm = relPath.replaceAll("\\", "/");
+  if (/\.(?:node|dylib|dll|so)$/i.test(norm)) return true;
+  if (norm.startsWith("node_modules/.bin/")) return true;
+  if (norm.startsWith("node_modules/@agentclientprotocol/codex-acp/")) return true;
+  if (norm.startsWith("node_modules/pdfjs-dist/cmaps/")) return true;
+  if (norm.startsWith("node_modules/pdfjs-dist/standard_fonts/")) return true;
+  if (norm.startsWith("dist/workspace-mcp/")) return true;
+  if (norm.startsWith("plugins/")) return true;
+  if (norm.startsWith("apps/desktop/assets/icons/")) return true;
+  if (
+    norm === "dist/desktop/CoreWorker.cjs" ||
+    norm === "dist/desktop/CoreOfficeWorker.js" ||
+    norm === "dist/desktop/speech-worker.cjs" ||
+    norm === "dist/desktop/cua-proxy.js" ||
+    norm === "dist/desktop/cua-observer.mjs" ||
+    norm === "dist/desktop/CodexEphemeral.mjs"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function computeAsarFileIntegrity(data: Buffer): NonNullable<AsarFileNode["integrity"]> {
+  const hash = createHash("sha256").update(data).digest("hex");
+  const blocks: string[] = [];
+  if (data.length === 0) {
+    blocks.push(hash);
+  } else {
+    for (let offset = 0; offset < data.length; offset += ASAR_INTEGRITY_BLOCK_SIZE) {
+      const slice = data.subarray(offset, Math.min(data.length, offset + ASAR_INTEGRITY_BLOCK_SIZE));
+      blocks.push(createHash("sha256").update(slice).digest("hex"));
+    }
+  }
+  return {
+    algorithm: "SHA256",
+    hash,
+    blockSize: ASAR_INTEGRITY_BLOCK_SIZE,
+    blocks,
+  };
+}
+
+/**
+ * Creates a spec-compliant Electron `.asar` archive (+ optional `.asar.unpacked/` directory)
+ * using Chromium Pickle framing and SHA-256 per-file/block integrity metadata, returning the
+ * exact SHA-256 header digest required by macOS `Info.plist` `ElectronAsarIntegrity`.
+ */
+export function createAsarArchive(
+  sourceDir: string,
+  asarPath: string,
+  options?: { unpackPredicate?: (relPath: string) => boolean }
+): { headerHash: string; packedFiles: number; unpackedFiles: number; totalPackedBytes: number } {
+  const unpackPredicate = options?.unpackPredicate ?? shouldUnpackFromAsar;
+  const unpackedRoot = `${asarPath}.unpacked`;
+  const payloadChunks: Buffer[] = [];
+  let payloadOffset = 0;
+  let packedFiles = 0;
+  let unpackedFiles = 0;
+
+  function buildTree(currentDir: string, relDir: string): AsarDirNode {
+    const files: Record<string, AsarDirNode | AsarFileNode | AsarLinkNode> = {};
+    const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    for (const entry of entries) {
+      const abs = join(currentDir, entry.name);
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      const lst = lstatSync(abs);
+      if (lst.isSymbolicLink()) {
+        const target = readlinkSync(abs);
+        if (unpackPredicate(rel)) {
+          const dest = join(unpackedRoot, rel);
+          mkdirSync(dirname(dest), { recursive: true });
+          symlinkSync(target, dest);
+          unpackedFiles += 1;
+        }
+        files[entry.name] = { link: target };
+      } else if (lst.isDirectory()) {
+        files[entry.name] = buildTree(abs, rel);
+      } else if (lst.isFile()) {
+        const executable = (lst.mode & 0o111) !== 0;
+        if (unpackPredicate(rel)) {
+          const dest = join(unpackedRoot, rel);
+          mkdirSync(dirname(dest), { recursive: true });
+          cpSync(abs, dest);
+          if (executable && process.platform !== "win32") chmodSync(dest, lst.mode & 0o777);
+          files[entry.name] = {
+            size: lst.size,
+            unpacked: true,
+            ...(executable ? { executable: true } : {}),
+          };
+          unpackedFiles += 1;
+        } else {
+          const data = readFileSync(abs);
+          const node: AsarFileNode = {
+            size: data.length,
+            offset: String(payloadOffset),
+            ...(executable ? { executable: true } : {}),
+            integrity: computeAsarFileIntegrity(data),
+          };
+          payloadChunks.push(data);
+          payloadOffset += data.length;
+          files[entry.name] = node;
+          packedFiles += 1;
+        }
+      }
+    }
+    return { files };
+  }
+
+  const rootTree = buildTree(sourceDir, "");
+  const headerJson = JSON.stringify(rootTree);
+  const headerBytes = Buffer.from(headerJson, "utf8");
+  const headerHash = createHash("sha256").update(headerBytes).digest("hex");
+
+  const padLen = (4 - (headerBytes.length % 4)) % 4;
+  const alignedHeaderLen = headerBytes.length + padLen;
+  const innerPayloadSize = 4 + alignedHeaderLen;
+  const headerPickleSize = 4 + innerPayloadSize;
+
+  const prefix = Buffer.alloc(16 + alignedHeaderLen);
+  prefix.writeUInt32LE(4, 0);
+  prefix.writeUInt32LE(headerPickleSize, 4);
+  prefix.writeUInt32LE(innerPayloadSize, 8);
+  prefix.writeUInt32LE(headerBytes.length, 12);
+  headerBytes.copy(prefix, 16);
+
+  mkdirSync(dirname(asarPath), { recursive: true });
+  writeFileSync(asarPath, Buffer.concat([prefix, ...payloadChunks]));
+
+  return { headerHash, packedFiles, unpackedFiles, totalPackedBytes: payloadOffset };
+}
+
+/** Reads the Chromium Pickle JSON header and SHA-256 integrity hash from an `.asar` archive. */
+export function readAsarHeaderAndIntegrity(asarPath: string): {
+  headerJson: string;
+  headerHash: string;
+  header: AsarDirNode;
+} {
+  const buf = readFileSync(asarPath);
+  if (buf.length < 16) throw new Error(`Invalid ASAR archive (truncated header): ${asarPath}`);
+  const strLen = buf.readUInt32LE(12);
+  if (16 + strLen > buf.length) throw new Error(`Invalid ASAR archive (corrupt header length): ${asarPath}`);
+  const headerBytes = buf.subarray(16, 16 + strLen);
+  const headerJson = headerBytes.toString("utf8");
+  const headerHash = createHash("sha256").update(headerBytes).digest("hex");
+  return { headerJson, headerHash, header: JSON.parse(headerJson) as AsarDirNode };
+}
+
+/**
+ * Generates minimal least-privilege macOS Hardened Runtime entitlements per Electron Helper app:
+ * - Never grants TCC entitlements (`audio-input`, `calendars`) to helper processes.
+ * - Never grants `allow-unsigned-executable-memory`.
+ * - Isolates `disable-library-validation` strictly to `Helper (Plugin).app`.
+ */
+export function buildMacosHelperEntitlementsPlist(helperBundleName: string): string {
+  const isPluginHelper = /\(Plugin\)\.app$/i.test(helperBundleName);
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    "<dict>",
+    "  <key>com.apple.security.cs.allow-jit</key>",
+    "  <true/>",
+    "  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>",
+    "  <false/>",
+    "  <key>com.apple.security.cs.disable-library-validation</key>",
+    isPluginHelper ? "  <true/>" : "  <false/>",
+    "</dict>",
+    "</plist>",
+    "",
+  ].join("\n");
+}
+
+function customizeMacosBundleMetadata(appBundle: string, version: string, asarIntegrityHash: string): void {
   const contentsDir = join(appBundle, "Contents");
   const resourcesDir = join(contentsDir, "Resources");
   cpSync(requireFile(repoRoot, iconFile), join(resourcesDir, "Veloom.icns"));
@@ -120,7 +326,12 @@ function customizeMacosBundleMetadata(appBundle: string, version: string): void 
   const original = JSON.parse(
     execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath], { encoding: "utf8" })
   ) as Record<string, unknown>;
-  delete original.ElectronAsarIntegrity;
+  original.ElectronAsarIntegrity = {
+    "Resources/app.asar": {
+      algorithm: "SHA256",
+      hash: asarIntegrityHash,
+    },
+  };
   const props = macosBundlePlistProps({
     bundleName: "Veloom",
     displayName: "Veloom",
@@ -210,45 +421,62 @@ function codesignMacTarget(
   execFileSync("/usr/bin/codesign", args, { stdio: "pipe" });
 }
 
-function signMacosBundleInnerToOuter(
+async function signMacosBundleInnerToOuter(
   appBundle: string,
-  appDir: string,
+  unpackedDir: string,
   identity: string,
-  entitlementsPath: string
-): void {
+  entitlementsPath: string,
+  scratchDir: string
+): Promise<void> {
   const hardened = identity !== "-";
-  // 1. Sign all native .node / .dylib binaries inside resources/app first
-  for (const file of walkFiles(appDir)) {
-    if (/\.(?:node|dylib)$/i.test(file)) {
-      codesignMacTarget(file, identity, undefined, hardened);
-    }
-  }
-  // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
-  const frameworksDir = join(appBundle, "Contents", "Frameworks");
-  if (existsSync(frameworksDir)) {
-    const entries = readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name)
-    );
-    for (const entry of entries) {
-      const full = join(frameworksDir, entry.name);
-      if (entry.name.endsWith(".framework")) {
-        for (const inner of walkFiles(full)) {
-          if (
-            /\.(?:dylib|so)$/i.test(inner) ||
-            /\/(?:ShipIt|chrome_crashpad_handler|app_shim_loader)$/.test(inner)
-          ) {
-            codesignMacTarget(inner, identity, undefined, hardened);
-          }
-        }
-        codesignMacTarget(full, identity, undefined, hardened);
-      } else if (entry.name.endsWith(".app")) {
-        codesignMacTarget(full, identity, hardened ? entitlementsPath : undefined, hardened);
+  // 1. Sign all native .node / .dylib binaries inside app.asar.unpacked first
+  if (existsSync(unpackedDir)) {
+    for (const file of walkFiles(unpackedDir)) {
+      if (/\.(?:node|dylib)$/i.test(file)) {
+        codesignMacTarget(file, identity, undefined, hardened);
       }
     }
   }
-  // 3. Sign outer app bundle with Hardened Runtime entitlements and verify
-  codesignMacTarget(appBundle, identity, hardened ? entitlementsPath : undefined, hardened);
-  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundle], { stdio: "pipe" });
+  // 2. Sign frameworks and helper apps inside Contents/Frameworks from innermost binaries outward
+  const helperPlistDir = join(scratchDir, ".veloom-helper-entitlements");
+  try {
+    const frameworksDir = join(appBundle, "Contents", "Frameworks");
+    if (existsSync(frameworksDir)) {
+      const entries = readdirSync(frameworksDir, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      for (const entry of entries) {
+        const full = join(frameworksDir, entry.name);
+        if (entry.name.endsWith(".framework")) {
+          for (const inner of walkFiles(full)) {
+            if (
+              /\.(?:dylib|so)$/i.test(inner) ||
+              /\/(?:ShipIt|chrome_crashpad_handler|app_shim_loader)$/.test(inner)
+            ) {
+              codesignMacTarget(inner, identity, undefined, hardened);
+            }
+          }
+          codesignMacTarget(full, identity, undefined, hardened);
+        } else if (entry.name.endsWith(".app")) {
+          let helperEntitlementsPath: string | undefined;
+          if (hardened) {
+            mkdirSync(helperPlistDir, { recursive: true });
+            const safeSlug = entry.name.replace(/[^A-Za-z0-9._-]+/g, "_");
+            helperEntitlementsPath = join(helperPlistDir, `${safeSlug}.entitlements.plist`);
+            writeFileSync(helperEntitlementsPath, buildMacosHelperEntitlementsPlist(entry.name), "utf8");
+          }
+          codesignMacTarget(full, identity, helperEntitlementsPath, hardened);
+        }
+      }
+    }
+    // 3. Sign outer app bundle with main Hardened Runtime entitlements and verify
+    codesignMacTarget(appBundle, identity, hardened ? entitlementsPath : undefined, hardened);
+    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundle], { stdio: "pipe" });
+  } finally {
+    if (existsSync(helperPlistDir)) {
+      await moveToSystemTrash(helperPlistDir).catch(() => {});
+    }
+  }
 }
 
 async function notarizeMacosBundle(appBundle: string, outDir: string): Promise<boolean> {
@@ -485,6 +713,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
       pdfjsCmapsCount,
       pdfjsStandardFontsCount,
       entitlementsPresent,
+      asarIntegrityEnabled: true,
       secretScanFiles,
       secretScanPassed: true,
       runtimeModulesVerified: RUNTIME_VERIFICATION_MODULES.length,
@@ -514,49 +743,72 @@ export async function packageRelease(opts: PackageReleaseOptions) {
   }
   mkdirSync(stageDir, { recursive: true });
 
-  let appDir: string;
   let signedMode = "unsigned";
   let notarized = false;
+  let asarHeaderHash = "";
 
-  if (opts.target === "macos") {
-    const appBundle = join(stageDir, "Veloom.app");
-    cpSync(join(electronDist, "Electron.app"), appBundle, { recursive: true, verbatimSymlinks: true });
-    customizeMacosBundleMetadata(appBundle, version);
-    appDir = join(appBundle, "Contents", "Resources", "app");
-    writeAppPayload(appDir, version, plan.files, opts.target);
-    if (process.platform === "darwin" && opts.arch === process.arch) {
-      verifyRuntimeModuleResolution(appDir);
-    }
+  const tempPayloadDir = join(opts.outDir, `.veloom-asar-stage-${process.pid}`);
+  if (existsSync(tempPayloadDir)) await moveToSystemTrash(tempPayloadDir);
 
-    const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "";
-    if (!identity && opts.strict) {
-      throw new Error(
-        "Strict macOS release signing requires APPLE_SIGNING_IDENTITY (refusing silent ad-hoc '-' fallback)"
-      );
-    }
-    const effectiveIdentity = identity || "-";
-    signedMode = effectiveIdentity === "-" ? "ad-hoc" : "developer-id";
-    if (process.platform === "darwin") {
-      signMacosBundleInnerToOuter(appBundle, appDir, effectiveIdentity, entitlementsPath);
-      if (effectiveIdentity !== "-") {
-        notarized = await notarizeMacosBundle(appBundle, opts.outDir);
-        if (opts.strict && !notarized) {
-          throw new Error("Strict macOS release requires notarization to succeed");
-        }
-      }
-    }
-  } else {
-    cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
-    appDir = join(stageDir, "resources", "app");
-    writeAppPayload(appDir, version, plan.files, opts.target);
+  try {
+    writeAppPayload(tempPayloadDir, version, plan.files, opts.target);
     const targetMatchesHost =
+      (opts.target === "macos" && process.platform === "darwin") ||
       (opts.target === "windows" && process.platform === "win32") ||
       (opts.target === "linux" && process.platform === "linux");
     if (targetMatchesHost && opts.arch === process.arch) {
-      verifyRuntimeModuleResolution(appDir);
+      verifyRuntimeModuleResolution(tempPayloadDir);
     }
-    if (opts.target === "windows") {
-      signedMode = await signWindowsStage(stageDir, opts.strict);
+
+    if (opts.target === "macos") {
+      const appBundle = join(stageDir, "Veloom.app");
+      cpSync(join(electronDist, "Electron.app"), appBundle, { recursive: true, verbatimSymlinks: true });
+      const resourcesDir = join(appBundle, "Contents", "Resources");
+      const defaultAsar = join(resourcesDir, "default_app.asar");
+      if (existsSync(defaultAsar)) await moveToSystemTrash(defaultAsar);
+      const asarPath = join(resourcesDir, "app.asar");
+      const asarResult = createAsarArchive(tempPayloadDir, asarPath);
+      asarHeaderHash = asarResult.headerHash;
+      customizeMacosBundleMetadata(appBundle, version, asarHeaderHash);
+
+      const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "";
+      if (!identity && opts.strict) {
+        throw new Error(
+          "Strict macOS release signing requires APPLE_SIGNING_IDENTITY (refusing silent ad-hoc '-' fallback)"
+        );
+      }
+      const effectiveIdentity = identity || "-";
+      signedMode = effectiveIdentity === "-" ? "ad-hoc" : "developer-id";
+      if (process.platform === "darwin") {
+        await signMacosBundleInnerToOuter(
+          appBundle,
+          `${asarPath}.unpacked`,
+          effectiveIdentity,
+          entitlementsPath,
+          opts.outDir
+        );
+        if (effectiveIdentity !== "-") {
+          notarized = await notarizeMacosBundle(appBundle, opts.outDir);
+          if (opts.strict && !notarized) {
+            throw new Error("Strict macOS release requires notarization to succeed");
+          }
+        }
+      }
+    } else {
+      cpSync(electronDist, stageDir, { recursive: true, verbatimSymlinks: true });
+      const resourcesDir = join(stageDir, "resources");
+      const defaultAsar = join(resourcesDir, "default_app.asar");
+      if (existsSync(defaultAsar)) await moveToSystemTrash(defaultAsar);
+      const asarPath = join(resourcesDir, "app.asar");
+      const asarResult = createAsarArchive(tempPayloadDir, asarPath);
+      asarHeaderHash = asarResult.headerHash;
+      if (opts.target === "windows") {
+        signedMode = await signWindowsStage(stageDir, opts.strict);
+      }
+    }
+  } finally {
+    if (existsSync(tempPayloadDir)) {
+      await moveToSystemTrash(tempPayloadDir).catch(() => {});
     }
   }
 
@@ -584,6 +836,7 @@ export async function packageRelease(opts: PackageReleaseOptions) {
     signedMode,
     notarized,
     notarizationReady: preflight.notarizationReady,
+    asarHeaderHash,
     stageDir,
     checksumFile,
     stagedFileCount: stagedFiles.length,
