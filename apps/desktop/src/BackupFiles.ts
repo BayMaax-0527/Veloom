@@ -9,12 +9,16 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import {
+  isDirectCanonicalMatch,
+  renameSyncWithWinRetry,
+  safeRelativeInsideRoot,
+} from "@veloom/shared/WinFsHelpers.js";
 import { trashBackupPath } from "./BackupTrash.js";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 export function safeSegment(part: string): boolean {
   return !!part && part !== "." && part !== ".." && !/[\\/\x00-\x1f:]/.test(part);
@@ -58,11 +62,10 @@ function canonicalRoot(root: string): string {
 
 export function backupRoots(dataDir: string, configDir?: string) {
   const data = canonicalRoot(dataDir);
-  const rel = relative(resolve(dataDir), resolve(configDir ?? join(dataDir, "config")));
-  const config =
-    rel && !rel.startsWith(".." + sep) && rel !== ".." && !rel.startsWith(sep)
-      ? resolveUnder(data, rel.split(sep).join("/"), true)
-      : canonicalRoot(configDir ?? join(dataDir, "config"));
+  const rel = safeRelativeInsideRoot(resolve(dataDir), resolve(configDir ?? join(dataDir, "config")));
+  const config = rel
+    ? resolveUnder(data, rel.split(sep).join("/"), true)
+    : canonicalRoot(configDir ?? join(dataDir, "config"));
   return { data, config };
 }
 
@@ -195,12 +198,12 @@ export class BackupFileTransaction {
         file.moved = true;
       }
       try {
-        renameSync(file.staged, dest);
+        renameSyncWithWinRetry(file.staged, dest);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "";
-        if (!file.moved || !["EEXIST", "EPERM", "EACCES"].includes(code)) throw error;
-        renameSync(dest, file.original + ".previous");
-        renameSync(file.staged, dest);
+        if (!file.moved || !["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+        renameSyncWithWinRetry(dest, file.original + ".previous");
+        renameSyncWithWinRetry(file.staged, dest);
       }
       file.published = true;
       file.publishedVersion = version(dest);
@@ -222,9 +225,9 @@ export class BackupFileTransaction {
           conflict = true;
           continue;
         }
-        renameSync(dest, file.staged + ".rollback");
+        renameSyncWithWinRetry(dest, file.staged + ".rollback");
       }
-      if (file.moved && !existingFile(dest)) renameSync(file.original, dest);
+      if (file.moved && !existingFile(dest)) renameSyncWithWinRetry(file.original, dest);
       else if (file.moved && version(dest) !== file.prior) conflict = true;
     }
     if (conflict) throw new Error("恢复期间目标已由其他程序改动，已保留暂存区和原件供核对");
@@ -236,7 +239,7 @@ export class BackupFileTransaction {
       try {
         const stat = inspect(path);
         if (!stat) return;
-        if (!stat.isDirectory() || realpathSync(path) !== path) {
+        if (!stat.isDirectory() || !isDirectCanonicalMatch(path, realpathSync(path))) {
           complete = false;
           return;
         }

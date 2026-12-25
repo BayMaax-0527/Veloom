@@ -1,14 +1,22 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { platformAdapter } from "../../../packages/shared/src/PlatformAdapter.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import { resolveOfficePdfJsAssetOptions } from "./OfficePreview.js";
+import { findPdftoppmBinary } from "./OfficeProcessRunner.js";
 
 const execFileAsync = promisify(execFile);
 
 const MAX_FALLBACK_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_PDFJS_CANVAS_PIXELS = 4096 * 4096;
+export const SCANNED_PDF_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SCANNED_PDF_CACHE_MAX_BYTES = 150 * 1024 * 1024;
+export const SCANNED_PDF_CACHE_MAX_ENTRIES = 80;
 
 export interface PdfTextPageSample {
   number: number;
@@ -86,7 +94,7 @@ export interface ScannedPdfPageImage {
 }
 
 export interface ScannedPdfFallbackResult {
-  method: "swift_vision" | "pdftoppm" | "sips" | "qlmanage" | "none";
+  method: "swift_vision" | "pdftoppm" | "pdfjs_canvas" | "sips" | "qlmanage" | "none";
   ocrText: string | null;
   images: ScannedPdfPageImage[];
   totalPages: number;
@@ -202,9 +210,206 @@ async function findBinary(candidates: string[], name: string): Promise<string | 
     if (await fileExists(p)) return p;
   }
   try {
-    const { stdout } = await execFileAsync(platformAdapter.whichCommand, [name], { timeout: 2000 });
+    const { stdout } = await execFileAsync(platformAdapter.whichCommand, [name], {
+      timeout: 2000,
+      windowsHide: true,
+    });
     const found = stdout.trim().split(/\r?\n/)[0]?.trim();
     return found || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveScannedPdfPdftoppmBinary(options?: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  accessImpl?: (p: string) => Promise<void>;
+  findPrimary?: () => Promise<string | null>;
+}): Promise<string | null> {
+  const platform = options?.platform ?? process.platform;
+  const env = options?.env ?? process.env;
+  const check = options?.accessImpl ?? (async (p: string) => access(p));
+  const primary =
+    options?.findPrimary !== undefined
+      ? await options.findPrimary()
+      : platform === process.platform
+        ? await findPdftoppmBinary()
+        : null;
+  if (primary) return primary;
+
+  const extraCandidates =
+    platform === "win32"
+      ? [
+          "C:\\Program Files\\poppler\\Library\\bin\\pdftoppm.exe",
+          "C:\\Program Files\\poppler\\bin\\pdftoppm.exe",
+          "C:\\poppler\\Library\\bin\\pdftoppm.exe",
+          env.LOCALAPPDATA ? `${env.LOCALAPPDATA}\\Programs\\poppler\\Library\\bin\\pdftoppm.exe` : "",
+          env.ProgramData ? `${env.ProgramData}\\chocolatey\\bin\\pdftoppm.exe` : "",
+        ].filter(Boolean)
+      : ["/opt/homebrew/bin/pdftoppm", "/usr/local/bin/pdftoppm", "/usr/bin/pdftoppm"];
+
+  for (const candidate of extraCandidates) {
+    try {
+      await check(candidate);
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+async function computeDirSizeBytes(dirPath: string): Promise<number> {
+  let total = 0;
+  try {
+    const entries = await readdir(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        total += await computeDirSizeBytes(full);
+      } else if (entry.isFile()) {
+        const info = await stat(full).catch(() => null);
+        if (info) total += info.size;
+      }
+    }
+  } catch {
+    // ignore unreadable subdirs
+  }
+  return total;
+}
+
+/**
+ * Evicts expired (TTL) and excess cached scanned-PDF render directories via system trash.
+ * Preserves the shared `bin/` subdirectory storing the compiled macOS Vision helper.
+ */
+export async function pruneScannedPdfCache(
+  baseCacheDir: string,
+  options?: {
+    ttlMs?: number;
+    maxBytes?: number;
+    maxEntries?: number;
+    now?: () => number;
+    trashImpl?: (path: string) => Promise<void>;
+  }
+): Promise<{ evicted: number }> {
+  const ttlMs = options?.ttlMs ?? SCANNED_PDF_CACHE_TTL_MS;
+  const maxBytes = options?.maxBytes ?? SCANNED_PDF_CACHE_MAX_BYTES;
+  const maxEntries = options?.maxEntries ?? SCANNED_PDF_CACHE_MAX_ENTRIES;
+  const now = options?.now ?? (() => Date.now());
+  const trash = options?.trashImpl ?? ((p: string) => moveToSystemTrash(p));
+
+  let evicted = 0;
+  try {
+    const entries = await readdir(baseCacheDir, { withFileTypes: true });
+    const items: Array<{ path: string; mtimeMs: number; size: number }> = [];
+    const cutoff = now() - ttlMs;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === "bin") continue;
+      const entryPath = join(baseCacheDir, entry.name);
+      const info = await stat(entryPath).catch(() => null);
+      if (!info) continue;
+      const manifestInfo = await stat(join(entryPath, "manifest.json")).catch(() => null);
+      const mtimeMs = manifestInfo?.mtimeMs ?? info.mtimeMs;
+      if (mtimeMs < cutoff) {
+        await trash(entryPath).catch(() => {});
+        evicted += 1;
+        continue;
+      }
+      const size = await computeDirSizeBytes(entryPath);
+      items.push({ path: entryPath, mtimeMs, size });
+    }
+
+    let totalBytes = items.reduce((acc, item) => acc + item.size, 0);
+    if (items.length <= maxEntries && totalBytes <= maxBytes) {
+      return { evicted };
+    }
+    items.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let remaining = items.length;
+    for (const item of items) {
+      if (remaining <= maxEntries && totalBytes <= maxBytes) break;
+      await trash(item.path).catch(() => {});
+      totalBytes -= item.size;
+      remaining -= 1;
+      evicted += 1;
+    }
+  } catch {
+    // best-effort cache hygiene
+  }
+  return { evicted };
+}
+
+export async function renderScannedPdfWithPdfJsCanvas(
+  filePath: string,
+  outDir: string,
+  maxPages: number,
+  maxImageBytes: number,
+  docName: string
+): Promise<{
+  totalPages: number;
+  images: ScannedPdfPageImage[];
+  imageFiles: Array<{ pageNumber: number; file: string; mimeType: string }>;
+} | null> {
+  try {
+    const req = createRequire(import.meta.url);
+    const pdfPkgPath = req.resolve("pdfjs-dist/package.json");
+    const canvasMod = createRequire(pdfPkgPath)("@napi-rs/canvas") as typeof import("@napi-rs/canvas");
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const pdfBytes = await readFile(filePath);
+    const task = pdfjs.getDocument({
+      data: new Uint8Array(pdfBytes),
+      ...resolveOfficePdfJsAssetOptions(),
+      useSystemFonts: false,
+      disableFontFace: true,
+      useWorkerFetch: false,
+      useWasm: false,
+      enableXfa: false,
+      disableAutoFetch: true,
+      disableStream: true,
+      verbosity: 0,
+      maxImageSize: MAX_PDFJS_CANVAS_PIXELS,
+    });
+    try {
+      const doc = await task.promise;
+      const pageCount = Math.min(doc.numPages, maxPages);
+      const images: ScannedPdfPageImage[] = [];
+      const imageFiles: Array<{ pageNumber: number; file: string; mimeType: string }> = [];
+      for (let pageNo = 1; pageNo <= pageCount; pageNo += 1) {
+        const page = await doc.getPage(pageNo);
+        try {
+          const baseViewport = page.getViewport({ scale: 1 });
+          const maxDim = Math.max(baseViewport.width, baseViewport.height, 1);
+          let scale = Math.min(2.0, 1440 / maxDim);
+          const rawPixels = baseViewport.width * scale * baseViewport.height * scale;
+          if (rawPixels > MAX_PDFJS_CANVAS_PIXELS) {
+            scale *= Math.sqrt(MAX_PDFJS_CANVAS_PIXELS / rawPixels);
+          }
+          const viewport = page.getViewport({ scale: Math.max(0.25, scale) });
+          const width = Math.max(1, Math.ceil(viewport.width));
+          const height = Math.max(1, Math.ceil(viewport.height));
+          const canvas = canvasMod.createCanvas(width, height);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, width, height);
+          await page.render({ canvas: canvas as never, viewport }).promise;
+          const fileName = `pdfjs-page-${String(pageNo).padStart(2, "0")}.jpg`;
+          const outPath = join(outDir, fileName);
+          const jpegBuf = canvas.toBuffer("image/jpeg", 78);
+          await writeFile(outPath, jpegBuf);
+          const img = await readImageIfBounded(outPath, pageNo, "image/jpeg", maxImageBytes, docName);
+          if (img) {
+            images.push(img);
+            imageFiles.push({ pageNumber: pageNo, file: fileName, mimeType: "image/jpeg" });
+          }
+        } finally {
+          page.cleanup();
+        }
+      }
+      if (images.length === 0) return null;
+      return { totalPages: doc.numPages, images, imageFiles };
+    } finally {
+      await task.destroy();
+    }
   } catch {
     return null;
   }
@@ -298,9 +503,10 @@ interface CachedManifest {
 /**
  * Multi-tier scanned PDF fallback:
  * 1. macOS PDFKit + Apple Vision OCR (produces BOTH zh/en OCR text and JPEG page images)
- * 2. pdftoppm (multi-page JPEG rasterization for multimodal LLMs)
- * 3. macOS sips / qlmanage (zero-dependency page-1 JPEG/PNG rasterization)
- * Results are cached on disk keyed by content metadata (path + mtime + size).
+ * 2. pdftoppm (cross-platform Poppler multi-page JPEG rasterization)
+ * 3. Bundled pdfjs-dist + @napi-rs/canvas (zero-dependency cross-platform Windows/Linux/macOS renderer)
+ * 4. macOS sips / qlmanage (fallback page-1 rasterization)
+ * Results are cached on disk keyed by content metadata (path + mtime + size) with TTL and capacity eviction.
  */
 export async function extractScannedPdfFallback(
   filePath: string,
@@ -309,6 +515,8 @@ export async function extractScannedPdfFallback(
     maxImageBytes?: number;
     cacheDir?: string;
     totalPagesHint?: number;
+    /** Skip OS-specific external tools (Swift Vision / pdftoppm) to force bundled pdfjs-canvas fallback. */
+    preferBundledRenderer?: boolean;
   }
 ): Promise<ScannedPdfFallbackResult> {
   const maxPages = Math.max(1, Math.min(6, options?.maxPages ?? 4));
@@ -316,40 +524,46 @@ export async function extractScannedPdfFallback(
   const docName = basename(filePath);
   const warnings: string[] = [];
 
+  const baseCache = options?.cacheDir ?? join(tmpdir(), "veloom-scanned-pdf-cache");
   let cacheEntryDir: string | null = null;
   let manifestPath: string | null = null;
   try {
     const info = await stat(filePath);
     const key = createHash("sha1")
-      .update(`${filePath}:${info.mtimeMs}:${info.size}:p${maxPages}`)
+      .update(
+        `${filePath}:${info.mtimeMs}:${info.size}:p${maxPages}${options?.preferBundledRenderer ? ":bundled" : ""}`
+      )
       .digest("hex");
-    const baseCache = options?.cacheDir ?? join(tmpdir(), "veloom-scanned-pdf-cache");
     cacheEntryDir = join(baseCache, key);
     manifestPath = join(cacheEntryDir, "manifest.json");
     await mkdir(cacheEntryDir, { recursive: true });
 
     if (await fileExists(manifestPath)) {
-      const cached = JSON.parse(await readFile(manifestPath, "utf8")) as CachedManifest;
-      const images: ScannedPdfPageImage[] = [];
-      for (const item of cached.imageFiles ?? []) {
-        const loaded = await readImageIfBounded(
-          join(cacheEntryDir, item.file),
-          item.pageNumber,
-          item.mimeType,
-          maxImageBytes,
-          docName
-        );
-        if (loaded) images.push(loaded);
-      }
-      if (images.length > 0 || cached.ocrText) {
-        return {
-          method: cached.method,
-          ocrText: cached.ocrText,
-          images,
-          totalPages: cached.totalPages || options?.totalPagesHint || images.length,
-          renderedPages: images.length,
-          warnings,
-        };
+      const manifestStat = await stat(manifestPath).catch(() => null);
+      const fresh = Boolean(manifestStat && Date.now() - manifestStat.mtimeMs <= SCANNED_PDF_CACHE_TTL_MS);
+      if (fresh) {
+        const cached = JSON.parse(await readFile(manifestPath, "utf8")) as CachedManifest;
+        const images: ScannedPdfPageImage[] = [];
+        for (const item of cached.imageFiles ?? []) {
+          const loaded = await readImageIfBounded(
+            join(cacheEntryDir, item.file),
+            item.pageNumber,
+            item.mimeType,
+            maxImageBytes,
+            docName
+          );
+          if (loaded) images.push(loaded);
+        }
+        if (images.length > 0 || cached.ocrText) {
+          return {
+            method: cached.method,
+            ocrText: cached.ocrText,
+            images,
+            totalPages: cached.totalPages || options?.totalPagesHint || images.length,
+            renderedPages: images.length,
+            warnings,
+          };
+        }
       }
     }
   } catch {
@@ -361,9 +575,13 @@ export async function extractScannedPdfFallback(
   const outDir = cacheEntryDir!;
   const sharedBinRoot =
     options?.cacheDir ?? join(tmpdir(), `veloom-scanned-pdf-cache-${process.getuid?.() ?? "user"}`);
+  const persistManifest = async (manifest: CachedManifest): Promise<void> => {
+    if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
+    void pruneScannedPdfCache(baseCache);
+  };
 
   // Tier 1: macOS native PDFKit + Vision OCR (compile-once cached native binary for ~200ms runs)
-  if (process.platform === "darwin") {
+  if (!options?.preferBundledRenderer && process.platform === "darwin") {
     const compiledBin = await ensureCompiledSwiftVisionBinary(sharedBinRoot);
     if (compiledBin) {
       try {
@@ -399,8 +617,7 @@ export async function extractScannedPdfFallback(
         const totalPages = parsed.totalPages || options?.totalPagesHint || pages.length;
         const ocrText = ocrChunks.length > 0 ? ocrChunks.join("\n\n").slice(0, 14_000) : null;
         if (images.length > 0 || ocrText) {
-          const manifest: CachedManifest = { method: "swift_vision", totalPages, ocrText, imageFiles };
-          if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
+          await persistManifest({ method: "swift_vision", totalPages, ocrText, imageFiles });
           return {
             method: "swift_vision",
             ocrText,
@@ -418,11 +635,8 @@ export async function extractScannedPdfFallback(
     }
   }
 
-  // Tier 2: pdftoppm (poppler)
-  const pdftoppm = await findBinary(
-    ["/opt/homebrew/bin/pdftoppm", "/usr/local/bin/pdftoppm", "/usr/bin/pdftoppm"],
-    "pdftoppm"
-  );
+  // Tier 2: pdftoppm (Poppler on Windows / Linux / macOS)
+  const pdftoppm = options?.preferBundledRenderer ? null : await resolveScannedPdfPdftoppmBinary();
   if (pdftoppm) {
     try {
       const prefix = join(outDir, "ppm");
@@ -431,6 +645,7 @@ export async function extractScannedPdfFallback(
         ["-jpeg", "-r", "144", "-f", "1", "-l", String(maxPages), filePath, prefix],
         {
           timeout: 20_000,
+          windowsHide: true,
         }
       );
       const files = (await readdir(outDir))
@@ -453,8 +668,7 @@ export async function extractScannedPdfFallback(
       }
       if (images.length > 0) {
         const totalPages = options?.totalPagesHint || images.length;
-        const manifest: CachedManifest = { method: "pdftoppm", totalPages, ocrText: null, imageFiles };
-        if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
+        await persistManifest({ method: "pdftoppm", totalPages, ocrText: null, imageFiles });
         return {
           method: "pdftoppm",
           ocrText: null,
@@ -465,11 +679,37 @@ export async function extractScannedPdfFallback(
         };
       }
     } catch {
-      // continue to macOS sips/qlmanage
+      // continue to bundled pdfjs-dist + @napi-rs/canvas renderer
     }
   }
 
-  // Tier 3: macOS built-in sips (renders page 1 with zero extra toolchain)
+  // Tier 3: Bundled cross-platform pdfjs-dist + @napi-rs/canvas (works on Windows/Linux/macOS with zero external binaries)
+  const pdfJsRendered = await renderScannedPdfWithPdfJsCanvas(
+    filePath,
+    outDir,
+    maxPages,
+    maxImageBytes,
+    docName
+  );
+  if (pdfJsRendered && pdfJsRendered.images.length > 0) {
+    const totalPages = pdfJsRendered.totalPages || options?.totalPagesHint || pdfJsRendered.images.length;
+    await persistManifest({
+      method: "pdfjs_canvas",
+      totalPages,
+      ocrText: null,
+      imageFiles: pdfJsRendered.imageFiles,
+    });
+    return {
+      method: "pdfjs_canvas",
+      ocrText: null,
+      images: pdfJsRendered.images,
+      totalPages,
+      renderedPages: pdfJsRendered.images.length,
+      warnings,
+    };
+  }
+
+  // Tier 4: macOS built-in sips (renders page 1 with zero extra toolchain)
   if (process.platform === "darwin" && (await fileExists("/usr/bin/sips"))) {
     try {
       const outFile = "sips-page-01.jpg";
@@ -482,13 +722,12 @@ export async function extractScannedPdfFallback(
       const img = await readImageIfBounded(outPath, 1, "image/jpeg", maxImageBytes, docName);
       if (img) {
         const totalPages = options?.totalPagesHint || 1;
-        const manifest: CachedManifest = {
+        await persistManifest({
           method: "sips",
           totalPages,
           ocrText: null,
           imageFiles: [{ pageNumber: 1, file: outFile, mimeType: "image/jpeg" }],
-        };
-        if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
+        });
         return { method: "sips", ocrText: null, images: [img], totalPages, renderedPages: 1, warnings };
       }
     } catch {
@@ -496,7 +735,7 @@ export async function extractScannedPdfFallback(
     }
   }
 
-  // Tier 4: macOS built-in qlmanage thumbnail fallback
+  // Tier 5: macOS built-in qlmanage thumbnail fallback
   if (process.platform === "darwin" && (await fileExists("/usr/bin/qlmanage"))) {
     try {
       await execFileAsync("/usr/bin/qlmanage", ["-t", "-s", "1440", "-o", outDir, filePath], {
@@ -507,13 +746,12 @@ export async function extractScannedPdfFallback(
         const img = await readImageIfBounded(join(outDir, pngs[0]), 1, "image/png", maxImageBytes, docName);
         if (img) {
           const totalPages = options?.totalPagesHint || 1;
-          const manifest: CachedManifest = {
+          await persistManifest({
             method: "qlmanage",
             totalPages,
             ocrText: null,
             imageFiles: [{ pageNumber: 1, file: pngs[0], mimeType: "image/png" }],
-          };
-          if (manifestPath) await writeFile(manifestPath, JSON.stringify(manifest), "utf8").catch(() => {});
+          });
           return { method: "qlmanage", ocrText: null, images: [img], totalPages, renderedPages: 1, warnings };
         }
       }

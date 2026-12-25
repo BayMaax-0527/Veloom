@@ -1,7 +1,8 @@
 import { documentStamp } from "./DocumentIdentity.js";
 import { createHash, randomUUID } from "node:crypto";
-import { open, rename, stat, unlink } from "node:fs/promises";
+import { open, stat, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
+import { renameWithWinRetry } from "./WinFsHelpers.js";
 
 function safeFromCodePoint(code: number, fallback: string): string {
   if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return fallback;
@@ -72,7 +73,7 @@ export async function writeBufferAtomically(targetPath: string, data: Buffer, re
     const { sourceId } = await documentStamp(tmpPath, targetPath);
     const revision = createHash("sha256").update(data).digest("hex");
     await recheck?.();
-    await rename(tmpPath, targetPath);
+    await renameWithWinRetry(tmpPath, targetPath);
     return { sourceId, revision };
   } catch (err) {
     await unlink(tmpPath).catch(() => {}); // iron-rule-3-allow: atomic-temp

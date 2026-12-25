@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { documentIdentity, documentStamp } from "./DocumentIdentity.js";
 import {
   documentReadSchema,
@@ -22,6 +22,12 @@ import {
   isProtectedSensitiveFile,
   resolveTrustedExternalPath,
 } from "./SecurityRules.js";
+import {
+  canonicalPathsEqualSync,
+  isContainedPathForPlatform,
+  isDirectCanonicalMatchAsync,
+  pathsEqual,
+} from "./WinFsHelpers.js";
 
 export { documentIdentity, guardDocumentEdit } from "./DocumentIdentity.js";
 export const MAX_WHOLE_DOCUMENT_BYTES = 40 * 1024 * 1024;
@@ -42,8 +48,7 @@ function expandTildePath(rawPath: string): string {
 }
 
 function isContainedWithin(targetReal: string, rootReal: string): boolean {
-  const rel = relative(rootReal, targetReal);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+  return isContainedPathForPlatform(targetReal, rootReal);
 }
 
 export async function resolveAuthorizedReadTarget(params: {
@@ -74,9 +79,10 @@ export async function resolveAuthorizedReadTarget(params: {
     if (realCandidate && params.authorizedLocalPaths) {
       for (const entry of params.authorizedLocalPaths) {
         if (!entry) continue;
-        const realAuth = await realpath(entry).catch(() => null);
-        if (!realAuth || realAuth !== resolve(entry)) continue;
-        if (realCandidate === realAuth || isContainedWithin(realCandidate, realAuth)) {
+        const resolvedEntry = resolve(entry);
+        const realAuth = await realpath(resolvedEntry).catch(() => null);
+        if (!realAuth || !(await isDirectCanonicalMatchAsync(resolvedEntry, realAuth))) continue;
+        if (pathsEqual(realCandidate, realAuth) || isContainedWithin(realCandidate, realAuth)) {
           resolvedTarget = realCandidate;
           break;
         }
@@ -354,9 +360,11 @@ export async function readDocumentTool(args: unknown, access: DocumentToolAccess
     authorizeImage: async (raw) => {
       const target = await resolveTarget(raw);
       const grant = access.documentScopes?.get(target);
-      const projectAsset =
-        isContainedWithin(filePath, access.projectRoot) && isContainedWithin(target, access.projectRoot);
-      const explicit = grant || Array.from(access.authorizedLocalPaths ?? []).includes(target);
+      const realRoot = await realpath(access.projectRoot).catch(() => resolve(access.projectRoot));
+      const projectAsset = isContainedWithin(filePath, realRoot) && isContainedWithin(target, realRoot);
+      const explicit =
+        grant ||
+        Array.from(access.authorizedLocalPaths ?? []).some((entry) => canonicalPathsEqualSync(entry, target));
       if (!projectAsset && !explicit) throw new Error("文档链接未获独立授权");
       if (
         grant &&
@@ -367,7 +375,7 @@ export async function readDocumentTool(args: unknown, access: DocumentToolAccess
     },
   });
   if (scope?.sourceId && scope.sourceId !== result.sourceId) throw new Error("文件身份已变更，请重新授权");
-  if ((await resolveTarget(path)) !== filePath || access.documentScopes?.get(filePath) !== scope)
+  if (!pathsEqual(await resolveTarget(path), filePath) || access.documentScopes?.get(filePath) !== scope)
     throw new Error("文件授权已变化");
   return { outputText: JSON.stringify(result), images, locations: [{ path: filePath }] };
 }

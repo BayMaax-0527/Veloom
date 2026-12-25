@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { TurnInbox } from "@veloom/acp-gateway";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
@@ -180,16 +181,37 @@ export class JobRegistry {
     if (input.initialStdout) this.appendChunk(job, input.initialStdout, "stdout", false);
     if (input.initialStderr) this.appendChunk(job, input.initialStderr, "stderr", false);
 
-    input.child.stdout?.on("data", (buf: Buffer) => {
-      this.appendChunk(job, buf.toString("utf8"), "stdout", true);
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+    const flushDecoders = () => {
+      const stdoutTail = stdoutDecoder.end();
+      if (stdoutTail) this.appendChunk(job, stdoutTail, "stdout", true);
+      const stderrTail = stderrDecoder.end();
+      if (stderrTail) this.appendChunk(job, stderrTail, "stderr", true);
+    };
+
+    input.child.stdout?.on("data", (buf: Buffer | string) => {
+      const text = typeof buf === "string" ? buf : stdoutDecoder.write(buf);
+      if (text) this.appendChunk(job, text, "stdout", true);
     });
-    input.child.stderr?.on("data", (buf: Buffer) => {
-      this.appendChunk(job, buf.toString("utf8"), "stderr", true);
+    input.child.stdout?.once("end", () => {
+      const tail = stdoutDecoder.end();
+      if (tail) this.appendChunk(job, tail, "stdout", true);
+    });
+    input.child.stderr?.on("data", (buf: Buffer | string) => {
+      const text = typeof buf === "string" ? buf : stderrDecoder.write(buf);
+      if (text) this.appendChunk(job, text, "stderr", true);
+    });
+    input.child.stderr?.once("end", () => {
+      const tail = stderrDecoder.end();
+      if (tail) this.appendChunk(job, tail, "stderr", true);
     });
     input.child.once("error", (err) => {
+      flushDecoders();
       this.settleJob(job, "failed", { error: err.message });
     });
     input.child.once("close", (code, sig) => {
+      flushDecoders();
       if (job.status !== "running") return;
       const nextStatus: BackgroundJobStatus = code === 0 ? "completed" : "failed";
       this.settleJob(job, nextStatus, {

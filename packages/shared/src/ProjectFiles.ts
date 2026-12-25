@@ -8,15 +8,20 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  renameSync,
   rmSync,
   rmdirSync,
   unlinkSync,
 } from "node:fs";
 import { lstat, mkdir, open, realpath, rm } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { parseMindMapJson } from "./Mindmap.js";
+import {
+  isDirectCanonicalMatchAsync,
+  pathsEqual,
+  renameSyncWithWinRetry,
+  safeRelativeInsideRoot,
+} from "./WinFsHelpers.js";
 
 const MAX_EDITABLE_BYTES = 8 * 1024 * 1024;
 const noFollow = constants.O_NOFOLLOW ?? 0;
@@ -44,15 +49,48 @@ export async function resolveProjectPath(
   allowMissing = false
 ): Promise<string> {
   const root = resolve(rootPath);
-  const target = resolve(root, targetPath);
-  const local = relative(root, target);
-  if (local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) {
-    throw new Error("访问路径超出当前项目目录授权范围");
+  let local: string | null = null;
+  if (!isAbsolute(targetPath)) {
+    const candidate = resolve(root, targetPath);
+    local = safeRelativeInsideRoot(root, candidate);
+    if (local === null) {
+      throw new Error("访问路径超出当前项目目录授权范围");
+    }
   }
-  if ((await realpath(root)) !== root || !(await lstat(root)).isDirectory()) {
+  const realRoot = await realpath(root);
+  if (!(await isDirectCanonicalMatchAsync(root, realRoot)) || !(await lstat(realRoot)).isDirectory()) {
     throw new Error("项目根目录已变更，请重新打开实际目录");
   }
-  let current = root;
+  if (local === null) {
+    const resolvedTarget = resolve(targetPath);
+    local = safeRelativeInsideRoot(realRoot, resolvedTarget) ?? safeRelativeInsideRoot(root, resolvedTarget);
+    if (
+      local === null &&
+      process.platform === "darwin" &&
+      /^\/(?:tmp|var|etc)(?:\/|$)/i.test(resolvedTarget)
+    ) {
+      local = safeRelativeInsideRoot(realRoot, `/private${resolvedTarget}`);
+    }
+    if (local === null && process.platform === "win32" && resolvedTarget.includes("~")) {
+      const rootParts = realRoot.split(sep).filter(Boolean);
+      const targetParts = resolvedTarget.split(sep).filter(Boolean);
+      if (targetParts.length >= rootParts.length) {
+        const prefix = targetParts.slice(0, rootParts.length).join(sep);
+        const prefixReal = await realpath(prefix).catch(() => null);
+        if (
+          prefixReal &&
+          (await isDirectCanonicalMatchAsync(prefix, prefixReal)) &&
+          pathsEqual(prefixReal, realRoot)
+        ) {
+          local = targetParts.slice(rootParts.length).join(sep);
+        }
+      }
+    }
+    if (local === null) {
+      throw new Error("访问路径超出当前项目目录授权范围");
+    }
+  }
+  let current = realRoot;
   for (const part of local ? local.split(sep) : []) {
     current = join(current, part);
     try {
@@ -64,7 +102,7 @@ export async function resolveProjectPath(
       throw error;
     }
   }
-  return target;
+  return local ? join(root, local) : root;
 }
 
 export interface TextFileSnapshot {
@@ -226,7 +264,7 @@ export async function saveEditableText(
     const safeFile = await resolveProjectPath(rootPath, filePath);
     if (fileIdentity(lstatSync(safeFile)) !== fileIdentity(current.info)) throw new Error(conflict);
     const replacementInfo = lstatSync(temp);
-    renameSync(temp, safeFile);
+    renameSyncWithWinRetry(temp, safeFile);
     transferProjectFileIdentity(current.info, replacementInfo);
     return revision;
   } finally {
@@ -240,7 +278,7 @@ export async function renameProjectItem(
   newName: string
 ): Promise<string> {
   const source = await resolveProjectPath(rootPath, sourcePath);
-  if (source === resolve(rootPath)) throw new Error("不能重命名项目根目录");
+  if (pathsEqual(source, resolve(rootPath))) throw new Error("不能重命名项目根目录");
   const cleaned = newName.trim().replace(/[\\/:*?"<>|]/g, "-");
   if (!cleaned || cleaned === "." || cleaned === "..") throw new Error("名称不合法");
   const parent = dirname(source);
@@ -257,7 +295,7 @@ export async function renameProjectItem(
     const caseOnly =
       oldName.toLowerCase() === newSpelling.toLowerCase() && !actualNames.includes(newSpelling);
     if (!sameEntry || !caseOnly) throw new Error("目标名称已存在");
-    renameSync(source, destination);
+    renameSyncWithWinRetry(source, destination);
     return destination;
   }
 
@@ -278,7 +316,7 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
     // Reserve the destination exclusively before replacing our own empty directory.
     mkdirSync(destination);
     try {
-      renameSync(source, destination);
+      renameSyncWithWinRetry(source, destination);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
       try {
@@ -291,7 +329,7 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
         if (lstatSync(destination, { throwIfNoEntry: false })) {
           throw existingEntryError();
         }
-        renameSync(source, destination);
+        renameSyncWithWinRetry(source, destination);
         return;
       }
       if (code === "EXDEV") {
@@ -323,7 +361,7 @@ export function moveProjectEntryExclusive(source: string, destination: string): 
           throw unlinkErr;
         }
       } else {
-        renameSync(source, destination);
+        renameSyncWithWinRetry(source, destination);
       }
       return;
     }

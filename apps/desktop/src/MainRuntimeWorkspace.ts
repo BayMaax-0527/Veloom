@@ -1,6 +1,6 @@
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
 import { createHash } from "node:crypto";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   emitFileChangedDebounced,
   stopAllPooledFileWatchers,
@@ -16,6 +16,7 @@ import type {
   DraftResolutionInput,
   StreamEvent,
 } from "@veloom/shared/Types.js";
+import { canonicalPathsEqualSync, pathsEqual, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import type { MainRuntime } from "./MainRuntime.js";
 
 const activeEventSessionByPool = new WeakMap<MainRuntime, Map<string, string>>();
@@ -89,10 +90,11 @@ export function notifyLoom2Updated(rt: MainRuntime, projectId: string, reason: s
 
 export function registeredRoot(rt: MainRuntime, projectRoot: string): string {
   const root = resolve(projectRoot);
-  if (!rt.db.listProjects().some((project) => resolve(project.path) === root)) {
+  const matched = rt.db.listProjects().find((project) => canonicalPathsEqualSync(project.path, root));
+  if (!matched) {
     throw new Error("该目录尚未在 Veloom 中打开为项目");
   }
-  return root;
+  return resolve(matched.path);
 }
 
 export function assertInsideProject(
@@ -131,10 +133,7 @@ export function draftProjectRoot(rt: MainRuntime, draft: CanvasDraftRecord): str
     rt.db
       .listProjects()
       .map((project) => resolve(project.path))
-      .filter((root) => {
-        const path = relative(root, draft.filePath);
-        return path && !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
-      })
+      .filter((root) => Boolean(safeRelativeInsideRoot(root, draft.filePath)))
       .sort((a, b) => b.length - a.length)[0] ?? null
   );
 }
@@ -149,10 +148,11 @@ export async function resolveCanvasDraft(
     const target = (await readDraftsFromDisk(rt)).find((draft) => draft.draftId === params.draftId);
     if (!target || target.status !== "pending") return { ok: false, error: "修订草稿不存在或已处理" };
     const root = registeredRoot(rt, params.projectRoot);
-    if (draftProjectRoot(rt, target) !== root) throw new Error("该草稿属于另一项目");
+    const ownerRoot = draftProjectRoot(rt, target);
+    if (!ownerRoot || !canonicalPathsEqualSync(ownerRoot, root)) throw new Error("该草稿属于另一项目");
     // Rejection remains possible after a file is removed.
     const file = await resolveProjectPath(root, target.filePath, params.status === "rejected");
-    if (!target.filePath || file === root) throw new Error("修订草稿未关联项目文件");
+    if (!target.filePath || pathsEqual(file, root)) throw new Error("修订草稿未关联项目文件");
     let updatedContent: string | undefined;
     let revision: string | undefined;
     if (params.status === "applied") {

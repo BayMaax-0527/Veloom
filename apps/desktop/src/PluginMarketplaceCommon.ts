@@ -2,8 +2,17 @@ import { isPreviousInstall, stdioInstallId } from "../../../packages/config-stor
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open, readdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { createPlatformAdapter, platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import {
+  isContainedPathForPlatform,
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  resolveSafeSpawnCommand,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import {
   resolvedMcpHttpMode,
   TENCENT_LOCATION_MCP_URL,
@@ -39,8 +48,7 @@ export function httpUrl(value: unknown): string | null {
 }
 
 export function inside(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+  return isContainedPathForPlatform(candidate, root);
 }
 
 export function marketplaceRoot(sourcePath: string): string {
@@ -584,12 +592,26 @@ export async function inspectAntigravityPlugin(dir: string, listedSkills: string
   return { manifest, skills, capabilities, capabilityLabels };
 }
 
-export function buildExecEnv(extraEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    PATH: `${process.env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin`,
-    ...(extraEnv ?? {}),
-  };
+export function buildExecEnv(
+  extraEnv?: Record<string, string | undefined>,
+  options?: { platform?: NodeJS.Platform; baseEnv?: NodeJS.ProcessEnv }
+): NodeJS.ProcessEnv {
+  const platform = options?.platform ?? process.platform;
+  const baseEnv = options?.baseEnv ?? process.env;
+  const adapter =
+    platform === process.platform && baseEnv === process.env
+      ? platformAdapter
+      : createPlatformAdapter(platform, baseEnv);
+  const merged = mergeProcessEnv(baseEnv, extraEnv ?? {}, platform);
+  const extraPath = extraEnv ? readEnvPath(extraEnv, platform) : "";
+  const basePath = readEnvPath(baseEnv, platform);
+  const unixDefaults = platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin"];
+  const combinedPath = joinUniquePathDirs(
+    [extraPath, basePath, ...adapter.extraSystemBinDirs(), ...unixDefaults],
+    platform
+  );
+  setSingleEnvPath(merged, combinedPath, platform);
+  return merged;
 }
 
 export async function execCliJson<T>(
@@ -599,10 +621,13 @@ export async function execCliJson<T>(
   extraEnv?: Record<string, string | undefined>
 ): Promise<{ ok: true; data: T } | { ok: false; error: string; timedOut?: boolean }> {
   try {
-    const { stdout } = await execFileAsync(command, args, {
+    const env = buildExecEnv(extraEnv);
+    const launch = resolveSafeSpawnCommand(command, args, env);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
-      env: buildExecEnv(extraEnv),
+      env,
+      windowsHide: true,
     });
     const text = stdout.trim();
     if (!text) return { ok: false, error: "命令未返回数据" };
@@ -629,10 +654,13 @@ export async function runExternalPluginCliAction(params: {
   timeoutMs?: number;
 }): Promise<{ ok: boolean; stdout?: string; error?: string }> {
   try {
-    const { stdout } = await execFileAsync(params.command, params.args, {
+    const env = buildExecEnv(params.env);
+    const launch = resolveSafeSpawnCommand(params.command, params.args, env);
+    const { stdout } = await execFileAsync(launch.command, launch.args, {
       timeout: params.timeoutMs ?? 45_000,
       maxBuffer: 4 * 1024 * 1024,
-      env: buildExecEnv(params.env),
+      env,
+      windowsHide: true,
     });
     return { ok: true, stdout: stdout.trim() };
   } catch (err) {

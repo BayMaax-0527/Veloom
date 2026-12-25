@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { access, lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { access, lstat, mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import {
   degrees,
@@ -24,6 +24,7 @@ import {
 import { withPathWriteLock } from "@veloom/shared/DirectoryWriteLock.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PdfAnnotationItem, PdfFormFieldItem, PdfRegionRect } from "@veloom/shared";
+import { pathsEqual, renameWithWinRetry, safeRelativeInsideRoot } from "@veloom/shared/WinFsHelpers.js";
 import { isContainedPath } from "./SecurityRules.js";
 
 export const MAX_PDF_READ_BYTES = 120 * 1024 * 1024;
@@ -655,12 +656,10 @@ async function verifyPdfWriteTarget(
     const resolvedRoot = resolve(projectRoot);
     const realRoot = await realpath(resolvedRoot);
     const resolvedTargetDir = resolve(dirname(targetPath));
-    let relDir: string;
-    if (isContainedPath(resolvedTargetDir, realRoot)) {
-      relDir = relative(realRoot, resolvedTargetDir);
-    } else if (isContainedPath(resolvedTargetDir, resolvedRoot)) {
-      relDir = relative(resolvedRoot, resolvedTargetDir);
-    } else {
+    const relDir =
+      safeRelativeInsideRoot(realRoot, resolvedTargetDir) ??
+      safeRelativeInsideRoot(resolvedRoot, resolvedTargetDir);
+    if (relDir === null) {
       throw new Error(`Target directory escapes authorized workspace: ${targetPath}`);
     }
     await assertNoSymlinkSegments(realRoot, relDir);
@@ -674,7 +673,7 @@ async function verifyPdfWriteTarget(
       throw new Error(`Target directory escapes authorized workspace: ${targetPath}`);
     }
     const realTargetPath = join(realTargetDir, fileName);
-    if (!isContainedPath(realTargetPath, realRoot) || realTargetPath === realRoot) {
+    if (!isContainedPath(realTargetPath, realRoot) || pathsEqual(realTargetPath, realRoot)) {
       throw new Error(`Target file path escapes authorized workspace: ${targetPath}`);
     }
     const targetLstat = await lstat(realTargetPath).catch(() => null);
@@ -686,7 +685,7 @@ async function verifyPdfWriteTarget(
         throw new Error(`Refusing to overwrite non-regular file target: ${targetPath}`);
       }
       const realFile = await realpath(realTargetPath);
-      if (!isContainedPath(realFile, realRoot) || realFile === realRoot) {
+      if (!isContainedPath(realFile, realRoot) || pathsEqual(realFile, realRoot)) {
         throw new Error(`Target file escapes authorized workspace: ${targetPath}`);
       }
     }
@@ -759,7 +758,7 @@ export async function writePdfBytesAtomicallyWithTrash(
       }
       await options?.recheck?.();
       const preCommit = await verifyPdfWriteTarget(targetPath, options?.projectRoot, false);
-      if (preCommit.realTargetPath !== verified.realTargetPath) {
+      if (!pathsEqual(preCommit.realTargetPath, verified.realTargetPath)) {
         throw new Error(`Target path changed during PDF write: ${targetPath}`);
       }
       if (preCommit.existingRegularFile) {
@@ -769,7 +768,7 @@ export async function writePdfBytesAtomicallyWithTrash(
       if (postTrashInfo) {
         throw new Error(`Target path reappeared unexpectedly before atomic rename: ${targetPath}`);
       }
-      await rename(tempPath, preCommit.realTargetPath);
+      await renameWithWinRetry(tempPath, preCommit.realTargetPath);
     } catch (err) {
       await rm(tempPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       throw err;

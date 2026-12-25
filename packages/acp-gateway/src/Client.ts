@@ -7,6 +7,7 @@ import {
   BLOCKED_CLAUDE_POLICY_REASON,
   isBlockedModelId,
 } from "@veloom/shared/BlockedProviders.js";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
 import type {
   AvailableCommandItem,
   PlanEntryItem,
@@ -487,21 +488,9 @@ export class AcpGatewaySession {
     });
     const lifecycle = new AbortController();
     this.lifecycle = lifecycle;
-    const childEnv: NodeJS.ProcessEnv = { ...process.env };
-    for (const [k, v] of Object.entries(this.env)) {
-      if (v === undefined) delete childEnv[k];
-      else childEnv[k] = v;
-    }
-    const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(this.command);
-    const winMetaRe = /[\r\n\0&|<>^%!"]/;
-    if (winCmdBatch && (winMetaRe.test(this.command) || this.args.some((arg) => winMetaRe.test(arg)))) {
-      throw new Error("Windows 批处理 ACP 参数包含不安全的命令元字符，已拒绝启动");
-    }
-    const spawnCmd = winCmdBatch
-      ? childEnv.ComSpec || childEnv.COMSPEC || process.env.ComSpec || "cmd.exe"
-      : this.command;
-    const spawnArgs = winCmdBatch ? ["/d", "/c", this.command, ...this.args] : this.args;
-    const child = spawn(spawnCmd, spawnArgs, {
+    const childEnv = mergeProcessEnv(process.env, this.env);
+    const launch = resolveSafeSpawnCommand(this.command, this.args, childEnv);
+    const child = spawn(launch.command, launch.args, {
       cwd: this.cwd,
       env: childEnv,
       detached: process.platform !== "win32",
@@ -792,56 +781,129 @@ export class AcpGatewaySession {
     this.connection = null;
     const child = this.child;
     this.child = null;
-    const pid = child?.pid;
-    if (!child || !pid || child.exitCode !== null || child.signalCode !== null) return;
-    const signalTree = (sig: "SIGTERM" | "SIGKILL"): boolean => {
-      if (process.platform === "win32") {
-        if (sig === "SIGKILL") {
-          execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
-        }
-        try {
-          return child.kill(sig);
-        } catch {
-          return false;
-        }
-      }
-      try {
-        process.kill(-pid, sig);
-        return true;
-      } catch {
-        try {
-          return child.kill(sig);
-        } catch {
-          return false;
-        }
-      }
-    };
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        signalTree("SIGKILL");
-        resolve();
-      }, 3000);
-      timer.unref?.();
-      child.once("exit", () => {
-        clearTimeout(timer);
-        if (process.platform !== "win32") {
-          try {
-            process.kill(-pid, "SIGKILL");
-          } catch {
-            /* group already empty */
-          }
-        }
-        resolve();
+    if (!child) return;
+    await terminateAcpChildProcess(child);
+  }
+}
+
+export interface TerminateAcpChildOptions {
+  platform?: NodeJS.Platform;
+  graceMs?: number;
+  timeoutMs?: number;
+  taskkillImpl?: (pid: number, onDone: (err: Error | null) => void) => void;
+}
+
+export interface AcpTerminableChild {
+  pid?: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+  kill: (signal?: NodeJS.Signals | number) => boolean;
+  once: (event: "exit", listener: () => void) => unknown;
+  stdin?: { end: () => unknown };
+}
+
+export async function terminateAcpChildProcess(
+  child: AcpTerminableChild,
+  options?: TerminateAcpChildOptions
+): Promise<void> {
+  const pid = child.pid;
+  if (!pid || child.exitCode !== null || child.signalCode !== null) return;
+  const platform = options?.platform ?? process.platform;
+  const timeoutMs = Math.max(50, options?.timeoutMs ?? 3000);
+  const winGraceMs = Math.max(0, Math.min(timeoutMs, options?.graceMs ?? 150));
+
+  if (platform === "win32") {
+    // On Windows, npm ACP CLIs run under `cmd.exe /d /c <cli>.cmd`.
+    // Never send `child.kill("SIGTERM")` before `taskkill /T /F`, because libuv kills `cmd.exe`
+    // immediately via TerminateProcess and orphans the entire descendant process tree.
+    const runTaskkill =
+      options?.taskkillImpl ??
+      ((targetPid: number, onDone: (err: Error | null) => void) => {
+        execFile("taskkill", ["/PID", String(targetPid), "/T", "/F"], { windowsHide: true }, (err) => {
+          onDone(err);
+        });
       });
+    await new Promise<void>((resolveClose) => {
+      let settled = false;
+      let killDispatched = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(graceTimer);
+        clearTimeout(hardTimer);
+        resolveClose();
+      };
+      const dispatchTreeKill = () => {
+        if (settled || killDispatched || child.exitCode !== null || child.signalCode !== null) return;
+        killDispatched = true;
+        runTaskkill(pid, (err) => {
+          if (err && child.exitCode === null && child.signalCode === null) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // already exited
+            }
+          }
+        });
+      };
+      const hardTimer = setTimeout(() => {
+        dispatchTreeKill();
+        finish();
+      }, timeoutMs);
+      hardTimer.unref?.();
+      const graceTimer = setTimeout(() => {
+        dispatchTreeKill();
+      }, winGraceMs);
+      graceTimer.unref?.();
+      child.once("exit", finish);
       try {
-        child.stdin.end();
+        child.stdin?.end();
       } catch {
-        // ignore destroyed/locked stdin; still proceed to terminate child process
+        // ignore destroyed/locked stdin; still proceed to terminate process tree
       }
-      if (!signalTree("SIGTERM")) {
-        clearTimeout(timer);
-        resolve();
+      if (winGraceMs === 0) {
+        clearTimeout(graceTimer);
+        dispatchTreeKill();
       }
     });
+    return;
   }
+
+  const signalTree = (sig: "SIGTERM" | "SIGKILL"): boolean => {
+    try {
+      process.kill(-pid, sig);
+      return true;
+    } catch {
+      try {
+        return child.kill(sig);
+      } catch {
+        return false;
+      }
+    }
+  };
+  await new Promise<void>((resolveClose) => {
+    const timer = setTimeout(() => {
+      signalTree("SIGKILL");
+      resolveClose();
+    }, timeoutMs);
+    timer.unref?.();
+    child.once("exit", () => {
+      clearTimeout(timer);
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        /* group already empty */
+      }
+      resolveClose();
+    });
+    try {
+      child.stdin?.end();
+    } catch {
+      // ignore destroyed/locked stdin; still proceed to terminate child process
+    }
+    if (!signalTree("SIGTERM")) {
+      clearTimeout(timer);
+      resolveClose();
+    }
+  });
 }

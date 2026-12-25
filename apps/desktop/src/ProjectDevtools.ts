@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
@@ -11,6 +11,11 @@ import type {
   ProjectContentSearchOptions,
   ProjectContentSearchResult,
 } from "@veloom/shared/Types.js";
+import {
+  isContainedPathForPlatform,
+  pathsEqual,
+  safeRelativeInsideRoot,
+} from "@veloom/shared/WinFsHelpers.js";
 import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
 import {
   groupRichHitsForProjectSearch,
@@ -40,15 +45,18 @@ const SKIP_DIRS = new Set([
 ]);
 
 function normalizeRelPath(root: string, filePath: string): string {
-  const rel = relative(root, filePath);
-  return sep === "\\" ? rel.replace(/\\/g, "/") : rel;
+  const rel = safeRelativeInsideRoot(root, filePath) ?? relative(root, filePath);
+  return rel.replace(/\\/g, "/");
 }
 
 const MAX_GIT_DIFF_FILE_BYTES = 2 * 1024 * 1024;
 
-function isInsideResolvedRoot(target: string, root: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+export function isInsideResolvedRoot(
+  target: string,
+  root: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  return isContainedPathForPlatform(target, root, platform);
 }
 
 async function assertSafeRelativePath(
@@ -71,7 +79,7 @@ async function assertSafeRelativePath(
   }
   const realRoot = await realpath(resolve(projectRoot)).catch(() => resolve(projectRoot));
   const absPath = resolve(realRoot, clean);
-  if (!isInsideResolvedRoot(absPath, realRoot) || absPath === realRoot) {
+  if (!isInsideResolvedRoot(absPath, realRoot) || pathsEqual(absPath, realRoot)) {
     throw new Error("路径超出当前项目目录范围");
   }
   // Verify symlink containment on target (if present) or its nearest existing ancestor (for deleted worktree files)

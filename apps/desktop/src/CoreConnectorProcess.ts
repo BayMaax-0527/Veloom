@@ -5,9 +5,19 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import {
+  isWindowsBatchFile,
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+  WIN_CMD_META_RE,
+} from "@veloom/shared/WinFsHelpers.js";
 import { hash } from "../../../packages/context-loom/src/core/Contracts.js";
 import { expandSearchBinDirs, resolveExecutable } from "../../../packages/acp-gateway/src/Registry.js";
 import { ConnectorIssue, ensure, type Session } from "./CoreConnectorSession.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
 
 const limit = 2 * 1024 * 1024;
 const blockedShell =
@@ -164,12 +174,14 @@ export async function program(
   const dirs = [
     ...expandSearchBinDirs(search),
     ...extraUnixBinDirs(),
-    ...(process.env.PATH ?? "").split(delimiter),
-    "/usr/bin",
-    "/bin",
-  ];
-  const path = [...new Set(dirs.filter((dir) => isAbsolute(dir) && !shellValue.test(dir)))].join(delimiter);
-  const binary = await resolveExecutable(command, { PATH: path });
+    ...platformAdapter.extraSystemBinDirs(),
+    ...readEnvPath(process.env).split(delimiter),
+    ...(process.platform !== "win32" ? ["/usr/bin", "/bin"] : []),
+  ].filter((dir) => isAbsolute(dir) && !shellValue.test(dir));
+  const path = joinUniquePathDirs(dirs);
+  const probeEnv: NodeJS.ProcessEnv = {};
+  setSingleEnvPath(probeEnv, path);
+  const binary = await resolveExecutable(command, probeEnv);
   ensure(binary && isAbsolute(binary), "找不到已安装的插件程序");
   const resolved = await identity(binary);
   const names = [basename(binary), basename(resolved.path)];
@@ -205,7 +217,8 @@ export async function program(
       "系统工具不可作为本地插件服务启动"
     );
   }
-  const base: NodeJS.ProcessEnv = { PATH: path, HOME: homedir(), LANG: "en_US.UTF-8" };
+  const base: NodeJS.ProcessEnv = { HOME: homedir(), LANG: "en_US.UTF-8" };
+  setSingleEnvPath(base, path);
   for (const key of PROXY_ENV_KEYS) {
     if (process.env[key]) base[key] = process.env[key];
   }
@@ -218,8 +231,21 @@ export async function program(
     }
   }
   if (process.platform === "win32") {
-    for (const name of ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP"]) {
-      if (process.env[name]) base[name] = process.env[name];
+    const winRequired = new Set([
+      "userprofile",
+      "appdata",
+      "localappdata",
+      "systemroot",
+      "systemdrive",
+      "temp",
+      "tmp",
+      "comspec",
+      "pathext",
+    ]);
+    for (const [envKey, envVal] of Object.entries(process.env)) {
+      if (envVal && winRequired.has(envKey.toLowerCase())) {
+        base[envKey] = envVal;
+      }
     }
   }
   // No inherited API keys, injected runtime arguments, workspace cwd or proxy credentials.
@@ -228,17 +254,18 @@ export async function program(
     executable: resolved.path,
     args,
     cwd,
-    env: { ...base, ...env },
+    env: mergeProcessEnv(base, env),
     ...(keychainFallbackEnv ? { keychainFallbackEnv } : {}),
     stamp: hash(resolved.stamp, script?.stamp, args, env, keychainFallbackEnv ?? null, path),
   };
 }
 export type Program = Awaited<ReturnType<typeof program>>;
 
-const WIN_CMD_META_RE = /[\r\n\0&|<>^%!"]/;
-
 /** Guard against CVE-2024-27980 style cmd.exe injection when launching .cmd/.bat shims on Windows. */
-export function assertSafeWinBatchArgs(args: readonly string[]): void {
+export function assertSafeWinBatchArgs(args: readonly string[], executable?: string): void {
+  if (executable !== undefined && WIN_CMD_META_RE.test(executable)) {
+    throw new ConnectorIssue("Windows 批处理插件路径包含不安全的命令元字符，已拒绝启动");
+  }
   for (const arg of args) {
     if (WIN_CMD_META_RE.test(arg)) {
       throw new ConnectorIssue("Windows 批处理插件参数包含不安全的命令元字符，已拒绝启动");
@@ -246,16 +273,33 @@ export function assertSafeWinBatchArgs(args: readonly string[]): void {
   }
 }
 
+export function resolveConnectorSpawnSpec(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; shell: false } {
+  if (!isWindowsBatchFile(executable, platform)) {
+    return { command: executable, args: [...args], shell: false };
+  }
+  assertSafeWinBatchArgs(args, executable);
+  const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
+  return {
+    command: comspec,
+    args: ["/d", "/c", executable, ...args],
+    shell: false,
+  };
+}
+
 function start(session: Session, spec: Program, args: string[], commandSignal?: AbortSignal) {
   session.check();
   const detached = process.platform !== "win32";
-  const winCmdBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(spec.executable);
-  if (winCmdBatch) assertSafeWinBatchArgs(args);
-  const child = spawn(spec.executable, args, {
+  const launch = resolveConnectorSpawnSpec(spec.executable, args, spec.env);
+  const child = spawn(launch.command, launch.args, {
     cwd: spec.cwd,
     env: spec.env,
     stdio: ["pipe", "pipe", "pipe"],
-    shell: winCmdBatch,
+    shell: false,
     detached,
     windowsHide: true,
   });
@@ -266,14 +310,18 @@ function start(session: Session, spec: Program, args: string[], commandSignal?: 
     child.stdin.destroy();
     child.stdout.destroy();
     child.stderr.destroy();
-    // Kill our own isolated group, including a launcher still waiting on a child.
-    if (detached && child.pid) {
+    // Kill our own isolated group (POSIX) or full process tree (Windows taskkill /T /F).
+    if (process.platform === "win32") {
+      killProcessTree(child);
+    } else if (detached && child.pid) {
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch {
         /* already exited */
       }
-    } else if (child.exitCode === null) child.kill("SIGKILL");
+    } else if (child.exitCode === null) {
+      child.kill("SIGKILL");
+    }
   };
   const dispose = session.onClose(stop);
   const onCmdAbort = () => stop();

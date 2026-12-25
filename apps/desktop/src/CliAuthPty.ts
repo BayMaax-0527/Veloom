@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { stripAnsiAndControls } from "@veloom/acp-gateway";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { mergeProcessEnv, resolveSafeSpawnCommand } from "@veloom/shared/WinFsHelpers.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
 
 /**
  * Zero-shell-injection POSIX PTY runner for interactive CLI authentication
@@ -172,6 +174,15 @@ export interface SpawnedCliAuthHandle {
   kill: () => void;
 }
 
+export function resolveCliAuthSpawnSpec(
+  cliPath: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; isWinBatch: boolean } {
+  return resolveSafeSpawnCommand(cliPath, args, env, platform);
+}
+
 export function spawnCliAuthProcess(params: {
   cliPath: string;
   args: string[];
@@ -188,11 +199,13 @@ export function spawnCliAuthProcess(params: {
     resolvedCliPath = null;
   }
   assertAllowedCliProvider({ command: cliPath, args, resolvedPath: resolvedCliPath });
+  const normalizedEnv = mergeProcessEnv(env, {});
   const pythonBin = preferPty ? findPython3() : null;
   const usePty = Boolean(pythonBin);
   const safeCols = Math.max(20, Math.min(400, Math.floor(cols)));
   const safeRows = Math.max(5, Math.min(200, Math.floor(rows)));
 
+  const launch = usePty ? null : resolveCliAuthSpawnSpec(cliPath, args, normalizedEnv);
   const child = usePty
     ? spawn(
         pythonBin!,
@@ -206,16 +219,17 @@ export function spawnCliAuthProcess(params: {
         ],
         {
           env: {
-            ...env,
+            ...normalizedEnv,
             TERM: "xterm-256color",
             COLORTERM: "truecolor",
           },
           stdio: ["pipe", "pipe", "pipe"],
         }
       )
-    : spawn(cliPath, args, {
-        env,
+    : spawn(launch!.command, launch!.args, {
+        env: normalizedEnv,
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
       });
 
   child.stdin?.on("error", () => {});
@@ -255,6 +269,10 @@ export function spawnCliAuthProcess(params: {
         // ignore
       }
       if (child.exitCode === null && child.signalCode === null) {
+        if (process.platform === "win32") {
+          killProcessTree(child);
+          return;
+        }
         try {
           child.kill("SIGTERM");
           setTimeout(() => {

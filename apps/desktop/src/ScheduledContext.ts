@@ -1,10 +1,11 @@
 import { lstat, realpath } from "node:fs/promises";
-import { basename, isAbsolute, relative } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import { parseMindMapJson, serializeMindMapToPlaybook } from "@veloom/shared/Mindmap.js";
 import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes.js";
 import type { CoreOptions } from "@veloom/shared/LoomCoreTypes.js";
 import { scheduledCalendarOptions, validCalendarSources } from "@veloom/shared/ScheduledCalendars.js";
 import { readEditableText, resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { isDirectCanonicalMatchAsync, pathsEqual } from "@veloom/shared/WinFsHelpers.js";
 import { redactSensitiveText } from "./BackupConfig.js";
 import { calendarBinding, readCalendar } from "./CoreCalendar.js";
 import type { ScheduledRunContext } from "./Scheduler.js";
@@ -29,33 +30,41 @@ function toFriendlyReferenceError(rawPath: string, label: string, error: unknown
 
 export async function approvedExternalPath(path: string): Promise<{ path: string; isDirectory: boolean }> {
   if (!isAbsolute(path)) throw new Error("项目外参考路径已变化，请重新选择");
+  const normalized = resolve(path);
   let resolved: string;
   try {
-    resolved = await realpath(path);
+    resolved = await realpath(normalized);
   } catch (err) {
     throw toFriendlyReferenceError(path, "外部参考资料", err);
   }
-  if (resolved !== path) throw new Error("项目外参考路径已变化，请重新选择");
+  if (!(await isDirectCanonicalMatchAsync(normalized, resolved))) {
+    throw new Error("项目外参考路径已变化，请重新选择");
+  }
   let info: Awaited<ReturnType<typeof lstat>>;
   try {
-    info = await lstat(path);
+    info = await lstat(resolved);
   } catch (err) {
     throw toFriendlyReferenceError(path, "外部参考资料", err);
   }
   if (!info.isFile() && !info.isDirectory()) throw new Error("项目外参考必须是普通文件或目录");
-  return { path, isDirectory: info.isDirectory() };
+  return { path: resolved, isDirectory: info.isDirectory() };
 }
 
 export async function readExternalReference(approvedPaths: string[], requestedPath: string): Promise<string> {
   if (!isAbsolute(requestedPath)) throw new Error("请使用已授权参考资料的绝对路径");
+  const requestedResolved = resolve(requestedPath);
+  const requestedReal = await realpath(requestedResolved).catch(() => null);
+  if (!requestedReal || !(await isDirectCanonicalMatchAsync(requestedResolved, requestedReal))) {
+    throw new Error("路径超出该定时任务授权的外部参考范围");
+  }
   for (const selected of approvedPaths) {
     const entry = await approvedExternalPath(selected).catch(() => null);
     if (!entry) continue;
-    if (!entry.isDirectory && entry.path === requestedPath)
+    if (!entry.isDirectory && pathsEqual(entry.path, requestedReal))
       return (await readEditableText(entry.path)).content;
     if (entry.isDirectory) {
-      const candidate = await resolveProjectPath(entry.path, requestedPath).catch(() => null);
-      if (candidate && candidate !== entry.path) return (await readEditableText(candidate)).content;
+      const candidate = await resolveProjectPath(entry.path, requestedReal).catch(() => null);
+      if (candidate && !pathsEqual(candidate, entry.path)) return (await readEditableText(candidate)).content;
     }
   }
   throw new Error("路径超出该定时任务授权的外部参考范围");

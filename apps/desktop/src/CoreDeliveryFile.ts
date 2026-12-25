@@ -11,7 +11,6 @@ import {
   openSync,
   readSync,
   realpathSync,
-  renameSync,
   writeFileSync,
   type Stats,
 } from "node:fs";
@@ -34,6 +33,7 @@ import type { Verification } from "../../../packages/context-loom/src/core/Deliv
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath, isProtectedSensitiveFile } from "@veloom/shared/SecurityRules.js";
+import { isDirectCanonicalMatch, renameSyncWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import type { Outcome, SubmitGate } from "./CoreDeliveryMail.js";
 import {
   captureBinding,
@@ -137,7 +137,8 @@ export function verifyCapture(dataDir: string, binding: Binding, ref: SourceChec
 
 const identity = (s: Stats) => workspaceFileStamp(s);
 const sameObject = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
-const safeTarget = (path: string) => check(realpathSync(path) === path, "目标路径已变化");
+const safeTarget = (path: string) =>
+  check(isDirectCanonicalMatch(path, realpathSync(path)), "目标路径已变化");
 const bom = Buffer.from([0xef, 0xbb, 0xbf]);
 const noFollow = constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
@@ -293,7 +294,7 @@ function replace(path: string, area: string, version: string, expected: Buffer, 
     snapshot(staged, binary).bytes.equals(expected) && snapshot(path, binary).version === version,
     "暂存成品或原文件已变化"
   );
-  renameSync(path, original);
+  renameSyncWithWinRetry(path, original);
   try {
     const saved = snapshot(original, binary);
     check(sameObject(prior.stat, saved.stat) && saved.bytes.equals(prior.bytes), "保全的原件不符");
@@ -307,7 +308,7 @@ function replace(path: string, area: string, version: string, expected: Buffer, 
       safeTarget(dirname(path));
       if (!existsSync(path) && existsSync(original)) {
         try {
-          renameSync(original, path);
+          renameSyncWithWinRetry(original, path);
         } catch {
           copyFileSync(original, path, constants.COPYFILE_EXCL);
         }

@@ -9,6 +9,12 @@ import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { resolveGeneratedDeliverableRelPath } from "@veloom/shared/SpaceInbox.js";
 import type { FileEntry, PermissionPolicy, PluginManifest, RuntimeEnvConfig } from "@veloom/shared/Types.js";
+import {
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { WorkspaceJobBinding } from "./JobTools.js";
 import { managedCliBinDirs } from "./ManagedConnectorCli.js";
@@ -207,21 +213,23 @@ export async function executeWorkspaceRunCommand(
     cwdAwareVerdict?.decision !== "allow";
   try {
     const safeCustomVars = sanitizeRuntimeEnvVars(runtimeEnv?.customVars);
-    const pathSep = platformAdapter.pathDelimiter;
-    const extraPath = (runtimeEnv?.extraPathDirs ?? []).filter(Boolean).join(pathSep);
-    const mergedPath = [
+    const customPath = readEnvPath(safeCustomVars);
+    for (const key of Object.keys(safeCustomVars)) {
+      if (key.toLowerCase() === "path") {
+        delete safeCustomVars[key];
+      }
+    }
+    const mergedPath = joinUniquePathDirs([
       ...(dataDir ? managedCliBinDirs(dataDir, cliPlugins ?? []) : []),
-      safeCustomVars.PATH ?? safeCustomVars.Path,
-      extraPath,
-      process.env.PATH ?? process.env.Path ?? "",
+      customPath,
+      ...(runtimeEnv?.extraPathDirs ?? []),
+      readEnvPath(process.env),
       ...platformAdapter.extraSystemBinDirs(),
-    ]
-      .filter(Boolean)
-      .join(pathSep);
+    ]);
     let shellBin: string;
     let shellArgs: string[];
     if (platformAdapter.isWindows) {
-      shellBin = process.env.COMSPEC || "cmd.exe";
+      shellBin = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
       shellArgs = ["/d", "/s", "/c", command];
     } else if (existsSync("/bin/zsh")) {
       shellBin = "/bin/zsh";
@@ -239,7 +247,8 @@ export async function executeWorkspaceRunCommand(
       if (isBlockedRuntimeEnvVarName(k)) continue;
       sanitizedEnv[k] = v;
     }
-    const env = { ...sanitizedEnv, ...safeCustomVars, PATH: mergedPath };
+    const env = mergeProcessEnv(sanitizedEnv, safeCustomVars);
+    setSingleEnvPath(env, mergedPath);
     if (
       !(await permit({
         kind: "execute",

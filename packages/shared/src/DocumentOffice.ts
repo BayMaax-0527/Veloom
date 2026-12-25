@@ -1,16 +1,24 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { posix } from "node:path";
+import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { access, mkdir, readFile, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, extname, join, posix } from "node:path";
 import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { DOMParser } from "@xmldom/xmldom";
 import type JSZip from "jszip";
 import { selectPages, type DocumentContent, type DocumentReadOptions } from "./DocumentReadContract.js";
+import { createPlatformAdapter, platformAdapter } from "./PlatformAdapter.js";
 import {
   loadBoundedOfficeZip,
   readBoundedZipText,
   MAX_OFFICE_TOTAL_UNCOMPRESSED_BYTES,
 } from "./SafeOfficeZip.js";
+import { readEnvPath } from "./WinFsHelpers.js";
+
+const execFileAsync = promisify(execFile);
 
 function elements(root: Element, name: string) {
   return Array.from(root.getElementsByTagNameNS("*", name));
@@ -263,6 +271,121 @@ async function presentation(opts: DocumentReadOptions, parts: Parts, content: Do
   }
   content.text = blocks.join("\n\n");
 }
+export async function findSofficeBinaryForDocumentOffice(options?: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  accessImpl?: (candidate: string) => Promise<void>;
+}): Promise<string | null> {
+  const platform = options?.platform ?? process.platform;
+  const env = options?.env ?? process.env;
+  const home = options?.homeDir ?? homedir();
+  const adapter =
+    platform === process.platform && env === process.env && home === homedir()
+      ? platformAdapter
+      : createPlatformAdapter(platform, env, home);
+  const checkAccess =
+    options?.accessImpl ??
+    (async (candidate: string) => {
+      await access(candidate, platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK);
+    });
+
+  const explicit = env.VELOOM_SOFFICE_PATH?.trim();
+  if (explicit) {
+    try {
+      await checkAccess(explicit);
+      return explicit;
+    } catch {
+      // continue to default paths
+    }
+  }
+
+  const staticCandidates =
+    platform === "win32"
+      ? [
+          "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+          "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
+        ]
+      : platform === "darwin"
+        ? [
+            "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+            join(home, "Applications", "LibreOffice.app", "Contents", "MacOS", "soffice"),
+            "/opt/homebrew/bin/soffice",
+            "/usr/local/bin/soffice",
+            "/usr/bin/soffice",
+          ]
+        : ["/usr/bin/soffice", "/usr/local/bin/soffice", "/snap/bin/libreoffice"];
+
+  for (const candidate of staticCandidates) {
+    try {
+      await checkAccess(candidate);
+      return candidate;
+    } catch {
+      // continue
+    }
+  }
+
+  const pathDirs = readEnvPath(env, platform)
+    .split(adapter.pathDelimiter)
+    .map((d) => d.trim())
+    .filter(Boolean);
+  const binNames = platform === "win32" ? ["soffice.exe", "soffice.com", "soffice"] : ["soffice"];
+  for (const dir of pathDirs) {
+    for (const binName of binNames) {
+      const candidate =
+        platform === "win32" ? `${dir.replace(/[\\/]+$/, "")}\\${binName}` : join(dir, binName);
+      try {
+        await checkAccess(candidate);
+        return candidate;
+      } catch {
+        // continue
+      }
+    }
+  }
+
+  return null;
+}
+
+export async function extractLegacyDocTextViaSoffice(
+  filePath: string,
+  sofficePath: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const workDir = join(tmpdir(), `veloom-doc-txt-${randomUUID().slice(0, 8)}`);
+  const profileDir = join(workDir, "lo-profile");
+  await mkdir(profileDir, { recursive: true });
+  const stem = basename(filePath, extname(filePath));
+  const commonArgs = [
+    "--headless",
+    "--nologo",
+    "--nodefault",
+    "--nolockcheck",
+    "--norestore",
+    `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+  ];
+  try {
+    let lastError: unknown;
+    for (const format of ["txt:Text (encoded):UTF8", "txt"]) {
+      try {
+        await execFileAsync(
+          sofficePath,
+          [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath],
+          { timeout: 30_000, maxBuffer: 8 * 1024 * 1024, signal, windowsHide: true }
+        );
+        const outTxt = join(workDir, `${stem}.txt`);
+        const text = (await readFile(outTxt, "utf8")).replace(/^\uFEFF/, "");
+        return text;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        lastError = err;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("LibreOffice 转换旧版 .doc 失败");
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+  }
+}
+
 export async function readOffice(opts: DocumentReadOptions, ext: string): Promise<DocumentContent> {
   const content: DocumentContent = {
     kind: ext === ".pptx" ? "ppt" : "word",
@@ -273,14 +396,29 @@ export async function readOffice(opts: DocumentReadOptions, ext: string): Promis
     figures: [],
   };
   if (ext === ".doc") {
-    if (process.platform !== "darwin") throw new Error("当前系统不支持旧版 .doc");
-    const { stdout } = await promisify(execFile)(
-      "/usr/bin/textutil",
-      ["-convert", "txt", "-stdout", "-noload", "-nostore", opts.filePath],
-      { timeout: 10000, maxBuffer: 8 * 1024 * 1024, signal: opts.signal }
-    );
-    content.text = stdout;
-    content.catalog.push("旧版 Word 仅支持文字层");
+    if (process.platform === "darwin") {
+      try {
+        const { stdout } = await execFileAsync(
+          "/usr/bin/textutil",
+          ["-convert", "txt", "-stdout", "-noload", "-nostore", opts.filePath],
+          { timeout: 10000, maxBuffer: 8 * 1024 * 1024, signal: opts.signal }
+        );
+        content.text = stdout;
+        content.catalog.push("旧版 Word 仅支持文字层");
+        return content;
+      } catch (err) {
+        if (opts.signal?.aborted) throw err;
+        // Fall back to LibreOffice if textutil fails or is unavailable
+      }
+    }
+    const soffice = await findSofficeBinaryForDocumentOffice();
+    if (!soffice) {
+      throw new Error(
+        "读取旧版 .doc 需要 macOS textutil 或安装 LibreOffice（soffice），或先将其另存为 .docx"
+      );
+    }
+    content.text = await extractLegacyDocTextViaSoffice(opts.filePath, soffice, opts.signal);
+    content.catalog.push("旧版 Word 仅支持文字层（经 LibreOffice 转换）");
     return content;
   }
   const zip = await loadBoundedOfficeZip(await readFile(opts.filePath, { signal: opts.signal }));

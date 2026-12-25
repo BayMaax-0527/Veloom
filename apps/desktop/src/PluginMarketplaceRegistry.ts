@@ -1,4 +1,7 @@
 import { registryDefaults } from "../../../packages/config-store/src/McpPackageDefaults.js";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { BLOCKED_CLAUDE_POLICY_REASON, isBlockedMarketplaceSource } from "@veloom/shared/BlockedProviders.js";
 import type {
@@ -8,6 +11,13 @@ import type {
   McpServerConfig,
   PluginManifest,
 } from "@veloom/shared/Types.js";
+import {
+  isPrivateOrReservedIp,
+  pinPublicWebRoute,
+  pinnedWebSocketOptions,
+  publicWebHostname,
+  type PublicWebRoute,
+} from "./PublicWebDns.js";
 import {
   classifyMcpServerCategory,
   computePluginPopularityScore,
@@ -539,9 +549,234 @@ export function parseCustomMarketplaceJson(
   return items;
 }
 
+export type MarketplaceDnsLookup = (hostname: string) => Promise<Array<{ address: string }>>;
+
+export interface CustomMarketplaceFetchOptions {
+  lookupImpl?: MarketplaceDnsLookup;
+  pinResolvedIp?: boolean;
+  allowLoopbackDev?: boolean;
+}
+
+const MARKETPLACE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_MARKETPLACE_REDIRECTS = 5;
+const MAX_MARKETPLACE_RESPONSE_BYTES = 8 * 1024 * 1024;
+const UNSAFE_MARKETPLACE_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+const BLOCKED_MARKETPLACE_METADATA_HOSTS = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+  "instance-data",
+]);
+const BLOCKED_MARKETPLACE_INTERNAL_SUFFIXES = [
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".arpa",
+  ".lan",
+  ".home",
+  ".corp",
+  ".intranet",
+  ".private",
+  ".onion",
+  ".invalid",
+];
+
+function isLoopbackMarketplaceHost(hostname: string): boolean {
+  const clean = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (clean === "localhost" || clean.endsWith(".localhost") || clean === "::1") return true;
+  return isIP(clean) === 4 && clean.startsWith("127.");
+}
+
+function isReservedTestMarketplaceHost(host: string): boolean {
+  return (
+    host.endsWith(".test") ||
+    host.endsWith(".example") ||
+    host === "example.com" ||
+    host.endsWith(".example.com")
+  );
+}
+
+export function validateCustomMarketplaceUrl(
+  raw: string,
+  options?: { allowLoopbackDev?: boolean; allowReservedTestTld?: boolean }
+): URL {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4096 || UNSAFE_MARKETPLACE_URL_CHARS_RE.test(trimmed)) {
+    throw new Error("无效或不安全的自定义市场源地址");
+  }
+  const parsed = new URL(trimmed);
+  const cleanHost = parsed.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (!cleanHost || parsed.username || parsed.password) {
+    throw new Error("自定义市场源地址不允许包含内嵌凭据或空主机名");
+  }
+  const loopback = isLoopbackMarketplaceHost(cleanHost);
+  if (parsed.protocol === "http:") {
+    if (!(options?.allowLoopbackDev === true && loopback)) {
+      throw new Error("自定义市场源必须使用 HTTPS，已拒绝明文 HTTP 地址");
+    }
+    return parsed;
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`自定义市场源仅支持 HTTPS 协议（不支持 ${parsed.protocol}）`);
+  }
+  if (loopback) {
+    if (options?.allowLoopbackDev === true) return parsed;
+    throw new Error(`安全拦截：自定义市场源禁止指向本机回环地址（${cleanHost}）`);
+  }
+  if (isIP(cleanHost) !== 0) {
+    if (isPrivateOrReservedIp(cleanHost)) {
+      throw new Error(`安全拦截：自定义市场源禁止指向内网、保留或云元数据地址（${cleanHost}）`);
+    }
+    return parsed;
+  }
+  if (
+    BLOCKED_MARKETPLACE_METADATA_HOSTS.has(cleanHost) ||
+    cleanHost.endsWith(".metadata.google.internal") ||
+    !cleanHost.includes(".") ||
+    BLOCKED_MARKETPLACE_INTERNAL_SUFFIXES.some((suffix) => cleanHost.endsWith(suffix))
+  ) {
+    throw new Error(`安全拦截：自定义市场源禁止指向内部或云元数据域名（${cleanHost}）`);
+  }
+  if (
+    !publicWebHostname(cleanHost) &&
+    !(options?.allowReservedTestTld && isReservedTestMarketplaceHost(cleanHost))
+  ) {
+    throw new Error(`安全拦截：自定义市场源域名无效或受保留限制（${cleanHost}）`);
+  }
+  return parsed;
+}
+
+export async function resolveSafeCustomMarketplaceTarget(
+  raw: string | URL,
+  options?: {
+    signal?: AbortSignal;
+    lookupImpl?: MarketplaceDnsLookup;
+    allowLoopbackDev?: boolean;
+    allowUnresolvableTestTld?: boolean;
+  }
+): Promise<{ url: URL; route?: PublicWebRoute }> {
+  const url = validateCustomMarketplaceUrl(raw.toString(), {
+    allowLoopbackDev: options?.allowLoopbackDev,
+    allowReservedTestTld: options?.allowUnresolvableTestTld && !options?.lookupImpl,
+  });
+  const cleanHost = url.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[|\]$/g, "");
+  if (isLoopbackMarketplaceHost(cleanHost)) {
+    return { url };
+  }
+  if (isIP(cleanHost) !== 0) {
+    return { url, route: { pinnedAddress: cleanHost } };
+  }
+  if (options?.allowUnresolvableTestTld && !options?.lookupImpl && isReservedTestMarketplaceHost(cleanHost)) {
+    return { url };
+  }
+  const lookupImpl =
+    options?.lookupImpl ?? (async (hostname: string) => dnsLookup(hostname, { all: true, verbatim: true }));
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookupImpl(cleanHost);
+  } catch {
+    throw new Error(`安全拦截：无法核验自定义市场域名「${cleanHost}」的公网解析地址`);
+  }
+  if (!resolved.length) {
+    throw new Error(`安全拦截：自定义市场域名「${cleanHost}」未解析出有效公网地址`);
+  }
+  const route = await pinPublicWebRoute(url, resolved, options?.lookupImpl ? undefined : options?.signal);
+  return { url, route };
+}
+
+async function hasActiveElectronSystemProxy(targetHref: string): Promise<boolean> {
+  if (!process.versions.electron) return false;
+  try {
+    const electronMod = await import("electron");
+    const proxy = await electronMod.session?.defaultSession?.resolveProxy(targetHref);
+    return Boolean(proxy && !/^\s*DIRECT\s*$/i.test(proxy));
+  } catch {
+    return false;
+  }
+}
+
+async function pinnedDirectHttpsGetJson(
+  targetUrl: URL,
+  route: PublicWebRoute,
+  headers: Record<string, string>,
+  signal: AbortSignal
+): Promise<{ status: number; headers: Headers; json?: unknown }> {
+  return new Promise((resolveReq, rejectReq) => {
+    const req = httpsRequest(
+      targetUrl,
+      {
+        method: "GET",
+        ...pinnedWebSocketOptions(targetUrl, route),
+        headers,
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
+          else if (typeof v === "string") respHeaders.set(k, v);
+        }
+        if (MARKETPLACE_REDIRECT_STATUSES.has(status) || status < 200 || status >= 300) {
+          res.resume();
+          resolveReq({ status, headers: respHeaders });
+          return;
+        }
+        const declaredLen = Number(respHeaders.get("content-length") ?? "");
+        if (Number.isFinite(declaredLen) && declaredLen > MAX_MARKETPLACE_RESPONSE_BYTES) {
+          res.destroy();
+          rejectReq(new Error("市场目录超过 8 MiB"));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let overflow = false;
+        res.on("data", (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.byteLength;
+          if (size > MAX_MARKETPLACE_RESPONSE_BYTES) {
+            overflow = true;
+            res.destroy();
+            rejectReq(new Error("市场目录超过 8 MiB"));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          if (overflow) return;
+          try {
+            const json = JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+            resolveReq({ status, headers: respHeaders, json });
+          } catch (err) {
+            rejectReq(err);
+          }
+        });
+        res.on("error", (err) => {
+          if (!overflow) rejectReq(err);
+        });
+      }
+    );
+    req.on("error", rejectReq);
+    req.end();
+  });
+}
+
 export async function fetchCustomMarketplaceSource(
   source: MarketplaceSourceConfig,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  options?: CustomMarketplaceFetchOptions
 ): Promise<{ items: MarketplacePluginItem[]; error?: string }> {
   const url = (source.url ?? "").trim();
   if (!url) return { items: [], error: "缺少市场源地址" };
@@ -549,14 +784,86 @@ export async function fetchCustomMarketplaceSource(
     return { items: [], error: BLOCKED_CLAUDE_POLICY_REASON };
   }
   try {
-    if (/^https?:\/\//i.test(url)) {
-      const res = await fetchImpl(url, {
-        headers: { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return { items: [], error: `HTTP ${res.status}` };
-      const json = await readResponseJson(res);
-      return { items: parseCustomMarketplaceJson(json, source) };
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+      const isElectronDefaultFetch = Boolean(
+        (fetchImpl as { __veloomElectronFetch?: boolean } | undefined)?.__veloomElectronFetch
+      );
+      const isCustomMockFetch = fetchImpl !== fetch && !isElectronDefaultFetch;
+      const allowLoopbackInitial =
+        options?.allowLoopbackDev === true || process.env.VELOOM_ALLOW_LOOPBACK_MARKETPLACE === "1";
+      const headers = { Accept: "application/json", "User-Agent": "Veloom-Desktop/0.1" };
+      const signal = AbortSignal.timeout(10_000);
+      let currentUrl = url;
+      let startedLoopback = false;
+
+      for (let hop = 0; hop <= MAX_MARKETPLACE_REDIRECTS; hop += 1) {
+        if (hop > 0 && isBlockedMarketplaceSource({ url: currentUrl, id: source.id, kind: source.kind })) {
+          return { items: [], error: BLOCKED_CLAUDE_POLICY_REASON };
+        }
+        const allowLoopbackHop = hop === 0 ? allowLoopbackInitial : startedLoopback && allowLoopbackInitial;
+        const { url: safeUrl, route } = await resolveSafeCustomMarketplaceTarget(currentUrl, {
+          signal,
+          lookupImpl: options?.lookupImpl,
+          allowLoopbackDev: allowLoopbackHop,
+          allowUnresolvableTestTld: isCustomMockFetch,
+        });
+        if (hop === 0) {
+          startedLoopback = isLoopbackMarketplaceHost(safeUrl.hostname);
+        }
+
+        const usePinnedSocket =
+          !isCustomMockFetch &&
+          options?.pinResolvedIp !== false &&
+          Boolean(route) &&
+          safeUrl.protocol === "https:" &&
+          !(await hasActiveElectronSystemProxy(safeUrl.href));
+
+        if (usePinnedSocket && route) {
+          const pinned = await pinnedDirectHttpsGetJson(safeUrl, route, headers, signal);
+          if (MARKETPLACE_REDIRECT_STATUSES.has(pinned.status)) {
+            const loc = pinned.headers.get("location");
+            if (!loc) return { items: [], error: `HTTP ${pinned.status}` };
+            if (hop === MAX_MARKETPLACE_REDIRECTS) return { items: [], error: "市场源重定向次数过多" };
+            currentUrl = new URL(loc, safeUrl).href;
+            continue;
+          }
+          if (pinned.status < 200 || pinned.status >= 300) {
+            return { items: [], error: `HTTP ${pinned.status}` };
+          }
+          return { items: parseCustomMarketplaceJson(pinned.json, source) };
+        }
+
+        const res = await fetchImpl(safeUrl.href, {
+          headers,
+          redirect: "manual",
+          signal,
+        });
+        if (MARKETPLACE_REDIRECT_STATUSES.has(res.status)) {
+          const loc = res.headers.get("location");
+          await res.body?.cancel().catch(() => {});
+          if (!loc) return { items: [], error: `HTTP ${res.status}` };
+          if (hop === MAX_MARKETPLACE_REDIRECTS) return { items: [], error: "市场源重定向次数过多" };
+          currentUrl = new URL(loc, safeUrl).href;
+          continue;
+        }
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          return { items: [], error: `HTTP ${res.status}` };
+        }
+        if (res.url && res.url !== safeUrl.href) {
+          if (isBlockedMarketplaceSource({ url: res.url, id: source.id, kind: source.kind })) {
+            await res.body?.cancel().catch(() => {});
+            return { items: [], error: BLOCKED_CLAUDE_POLICY_REASON };
+          }
+          validateCustomMarketplaceUrl(res.url, {
+            allowLoopbackDev: allowLoopbackHop,
+            allowReservedTestTld: isCustomMockFetch && !options?.lookupImpl,
+          });
+        }
+        const json = await readResponseJson(res);
+        return { items: parseCustomMarketplaceJson(json, source) };
+      }
+      return { items: [], error: "市场源重定向次数过多" };
     }
     // Local file or directory containing marketplace.json
     const candidates = [

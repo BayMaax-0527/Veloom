@@ -4,6 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
 import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
@@ -437,8 +438,8 @@ export async function ensureLiveSession(
                 resolveProjectPath(root, target, allowMissing),
               onProjectFileWritten: (absPath) => {
                 markAppWritten(rt, absPath);
-                const rel = relative(project.path, absPath);
-                if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
+                const rel = toProjectRelativePosixPath(project.path, absPath);
+                if (rel) {
                   entry.turnWrittenFiles.add(rel);
                 }
               },
@@ -528,8 +529,8 @@ export async function ensureLiveSession(
         ) {
           for (const loc of ev.locations) {
             if (loc?.path) {
-              const rel = relative(project.path, loc.path);
-              if (rel && !rel.startsWith("..") && !rel.startsWith("/")) {
+              const rel = toProjectRelativePosixPath(project.path, loc.path);
+              if (rel) {
                 entry.turnWrittenFiles.add(rel);
               }
             }
@@ -673,8 +674,8 @@ export async function ensureLiveSession(
       (writtenPath) => {
         markAppWritten(rt, writtenPath);
         rt.loomCore?.workspaceSaved?.(writtenPath);
-        const rel = relative(project.path, writtenPath);
-        if (rel && !rel.startsWith("..")) entry.turnWrittenFiles.add(rel);
+        const rel = toProjectRelativePosixPath(project.path, writtenPath);
+        if (rel) entry.turnWrittenFiles.add(rel);
       },
       async (name, query) => {
         const eventSessionId = entry.activeEventSessionId ?? sessionId;

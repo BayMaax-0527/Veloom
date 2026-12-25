@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -18,6 +18,7 @@ import {
 } from "@veloom/shared/SafeOfficeZip.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { OfficePreviewData, PptSlidePreview, WordBlockPreview } from "@veloom/shared/Types.js";
+import { renameWithWinRetry } from "@veloom/shared/WinFsHelpers.js";
 import { parseStyledPptxSlides } from "./PptxPreviewParser.js";
 
 const execFileAsync = promisify(execFile);
@@ -103,7 +104,10 @@ export async function findSofficeBinary(forceRefresh = false): Promise<string | 
   }
   let devFallback: string | null = null;
   try {
-    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["soffice"], { timeout: 2500 });
+    const { stdout } = await execFileAsync(platformAdapter.whichCommand, ["soffice"], {
+      timeout: 2500,
+      windowsHide: true,
+    });
     const found = stdout.trim().split(/\r?\n/)[0]?.trim() || null;
     if (found) {
       if (!found.toLowerCase().includes("libreOfficedev".toLowerCase())) {
@@ -282,13 +286,13 @@ async function tryConvertOfficeToPdfBase64(filePath: string, cacheDir: string): 
           workDir,
           filePath,
         ],
-        { timeout: 30_000, env: await officeFontEnvironment(workDir) }
+        { timeout: 30_000, env: await officeFontEnvironment(workDir), windowsHide: true }
       );
       const stem = basename(filePath, extname(filePath));
       const generated = join(workDir, `${stem}.pdf`);
       const genStat = await stat(generated);
       if (genStat.size > MAX_PDF_BYTES) return null;
-      await rename(generated, cachedPdf);
+      await renameWithWinRetry(generated, cachedPdf);
       const buf = await readFile(cachedPdf);
       void prunePreviewCache(cacheDir);
       return buf.toString("base64");
@@ -524,39 +528,10 @@ export function parseMammothHtmlToBlocks(html: string): WordBlockPreview[] {
   return blocks;
 }
 
-export async function readWordBlocks(
+async function readDocxBlocksFromPath(
   filePath: string
 ): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
-  const ext = extname(filePath).toLowerCase();
   const warnings: string[] = [];
-
-  if (ext === ".doc") {
-    try {
-      const { stdout } = await execFileAsync("/usr/bin/textutil", ["-convert", "txt", "-stdout", filePath], {
-        timeout: 10_000,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      const paras = stdout
-        .split(/\r?\n+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      return {
-        blocks: paras.map((text, idx) => ({
-          id: `wb-${idx + 1}`,
-          index: idx + 1,
-          type: "paragraph",
-          text,
-        })),
-        warnings,
-      };
-    } catch {
-      return {
-        blocks: [],
-        warnings: ["旧版 .doc 格式解析失败，建议转为 .docx 或安装 LibreOffice 获得版式预览。"],
-      };
-    }
-  }
-
   const info = await stat(filePath);
   if (info.size > MAX_OFFICE_ARCHIVE_BYTES) {
     throw new Error("Word 文档体积超出 32 MB 预览安全上限");
@@ -595,6 +570,117 @@ export async function readWordBlocks(
     };
   }
   return { blocks, warnings };
+}
+
+export async function extractLegacyDocBlocksViaSoffice(
+  filePath: string,
+  sofficeOverride?: string | null
+): Promise<{ blocks: WordBlockPreview[]; warnings: string[] } | null> {
+  const soffice = sofficeOverride ?? (await findSofficeBinary());
+  if (!soffice) return null;
+  const workDir = join(tmpdir(), `veloom-doc-blocks-${randomUUID().slice(0, 8)}`);
+  const profileDir = join(workDir, "lo-profile");
+  await mkdir(profileDir, { recursive: true });
+  const stem = basename(filePath, extname(filePath));
+  const commonArgs = [
+    "--headless",
+    "--nologo",
+    "--nodefault",
+    "--nolockcheck",
+    "--norestore",
+    `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+  ];
+  try {
+    const env = await officeFontEnvironment(workDir);
+    // Prefer converting to .docx so headings, lists, and tables are preserved cleanly.
+    try {
+      await execFileAsync(soffice, [...commonArgs, "--convert-to", "docx", "--outdir", workDir, filePath], {
+        timeout: 25_000,
+        env,
+        windowsHide: true,
+      });
+      const convertedDocx = join(workDir, `${stem}.docx`);
+      await access(convertedDocx);
+      const parsed = await readDocxBlocksFromPath(convertedDocx);
+      if (parsed.blocks.length > 0) return parsed;
+    } catch {
+      // fall back to plain UTF-8 text conversion
+    }
+    for (const format of ["txt:Text (encoded):UTF8", "txt"]) {
+      try {
+        await execFileAsync(soffice, [...commonArgs, "--convert-to", format, "--outdir", workDir, filePath], {
+          timeout: 25_000,
+          env,
+          windowsHide: true,
+        });
+        const convertedTxt = join(workDir, `${stem}.txt`);
+        const rawText = (await readFile(convertedTxt, "utf8")).replace(/^\uFEFF/, "");
+        const paras = rawText
+          .split(/\r?\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return {
+          blocks: paras.map((text, idx) => ({
+            id: `wb-${idx + 1}`,
+            index: idx + 1,
+            type: "paragraph",
+            text,
+          })),
+          warnings: [],
+        };
+      } catch {
+        // try next format
+      }
+    }
+    return null;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+  }
+}
+
+export async function readWordBlocks(
+  filePath: string
+): Promise<{ blocks: WordBlockPreview[]; warnings: string[] }> {
+  const ext = extname(filePath).toLowerCase();
+  const warnings: string[] = [];
+
+  if (ext === ".doc") {
+    if (process.platform === "darwin") {
+      try {
+        const { stdout } = await execFileAsync(
+          "/usr/bin/textutil",
+          ["-convert", "txt", "-stdout", filePath],
+          {
+            timeout: 10_000,
+            maxBuffer: 8 * 1024 * 1024,
+          }
+        );
+        const paras = stdout
+          .split(/\r?\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return {
+          blocks: paras.map((text, idx) => ({
+            id: `wb-${idx + 1}`,
+            index: idx + 1,
+            type: "paragraph",
+            text,
+          })),
+          warnings,
+        };
+      } catch {
+        // fall through to cross-platform LibreOffice conversion
+      }
+    }
+    const viaSoffice = await extractLegacyDocBlocksViaSoffice(filePath);
+    if (viaSoffice) return viaSoffice;
+    return {
+      blocks: [],
+      warnings: ["旧版 .doc 格式解析失败，建议转为 .docx 或安装 LibreOffice 获得结构化与版式预览。"],
+    };
+  }
+
+  return readDocxBlocksFromPath(filePath);
 }
 
 export async function readPptxSlides(filePath: string): Promise<{

@@ -1,10 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants as fsConstants } from "node:fs";
+import { access, mkdir, open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
+import { createPlatformAdapter, platformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import type { ApiProviderProfile, SpeechLanguage } from "@veloom/shared/Types.js";
+import {
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import { decodeWavToPcm16Mono16k, encodePcm16Wav } from "./SpeechManifest.js";
 
 const MAX_AUDIO_FILE_BYTES = 150 * 1024 * 1024;
@@ -236,12 +244,98 @@ export const TRANSCRIBABLE_AUDIO_EXTS = new Set([
   ".caf",
 ]);
 
+export interface ResolveFfmpegOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  accessImpl?: (candidate: string) => Promise<void>;
+  whichImpl?: (cmd: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string | null>;
+}
+
+export async function resolveFfmpegBinary(
+  extraSearchDirs: readonly string[] = [],
+  options?: ResolveFfmpegOptions
+): Promise<string | null> {
+  const platform = options?.platform ?? process.platform;
+  const env = options?.env ?? process.env;
+  const home = options?.homeDir ?? homedir();
+  const adapter =
+    platform === process.platform && env === process.env && home === homedir()
+      ? platformAdapter
+      : createPlatformAdapter(platform, env, home);
+  const checkAccess =
+    options?.accessImpl ??
+    (async (candidate: string) => {
+      await access(candidate, platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK);
+    });
+
+  const platformDirs =
+    platform === "win32"
+      ? [
+          "C:\\Program Files\\ffmpeg\\bin",
+          "C:\\ffmpeg\\bin",
+          env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Microsoft", "WinGet", "Links") : "",
+          env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "Programs", "ffmpeg", "bin") : "",
+          env.ProgramData ? join(env.ProgramData, "chocolatey", "bin") : "",
+          join(home, "scoop", "shims"),
+        ]
+      : platform === "darwin"
+        ? ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+        : ["/usr/local/bin", "/usr/bin", "/snap/bin"];
+
+  const envPathDirs = readEnvPath(env, platform)
+    .split(adapter.pathDelimiter)
+    .map((d) => d.trim())
+    .filter(Boolean);
+
+  const searchDirs = Array.from(
+    new Set([...extraSearchDirs, ...adapter.extraSystemBinDirs(), ...platformDirs, ...envPathDirs])
+  ).filter(Boolean);
+
+  const binNames = platform === "win32" ? ["ffmpeg.exe", "ffmpeg.cmd", "ffmpeg"] : ["ffmpeg"];
+  for (const dir of searchDirs) {
+    for (const binName of binNames) {
+      const candidate =
+        platform === "win32" ? `${dir.replace(/[\\/]+$/, "")}\\${binName}` : join(dir, binName);
+      try {
+        await checkAccess(candidate);
+        return candidate;
+      } catch {
+        // try next candidate
+      }
+    }
+  }
+
+  const probeEnv = mergeProcessEnv(env, {}, platform);
+  setSingleEnvPath(probeEnv, joinUniquePathDirs(searchDirs, platform), platform);
+  if (options?.whichImpl) {
+    return options.whichImpl(adapter.whichCommand, ["ffmpeg"], probeEnv).catch(() => null);
+  }
+  try {
+    const { stdout } = await execFileAsync(adapter.whichCommand, ["ffmpeg"], {
+      timeout: 2500,
+      env: probeEnv,
+      windowsHide: true,
+    });
+    const found = stdout.trim().split(/\r?\n/)[0]?.trim() || null;
+    return found || null;
+  } catch {
+    return null;
+  }
+}
+
+export interface LoadAudioFileOptions {
+  extraPathDirs?: string[];
+  ffmpegPath?: string;
+}
+
 /**
  * Decodes a local audio file (.wav natively; .m4a/.mp3/.ogg/.aac/.flac via afconvert or ffmpeg)
  * into 16kHz mono PCM16 samples ready for offline ASR inference.
  */
 export async function loadAudioFileAsPcm16Mono16k(
-  audioPath: string
+  audioPath: string,
+  options?: LoadAudioFileOptions
 ): Promise<{ pcm16: Int16Array; durationSec: number }> {
   const info = await stat(audioPath);
   if (info.size > MAX_AUDIO_FILE_BYTES) {
@@ -276,9 +370,20 @@ export async function loadAudioFileAsPcm16Mono16k(
       }
     }
     if (!converted) {
+      const ffmpegBin =
+        options?.ffmpegPath?.trim() || (await resolveFfmpegBinary(options?.extraPathDirs ?? [])) || "ffmpeg";
+      const ffmpegEnv = mergeProcessEnv(process.env, {});
+      setSingleEnvPath(
+        ffmpegEnv,
+        joinUniquePathDirs([
+          ...(options?.extraPathDirs ?? []),
+          ...platformAdapter.extraSystemBinDirs(),
+          readEnvPath(process.env),
+        ])
+      );
       try {
         await execFileAsync(
-          "ffmpeg",
+          ffmpegBin,
           [
             "-y",
             "-i",
@@ -295,7 +400,7 @@ export async function loadAudioFileAsPcm16Mono16k(
             "pcm_s16le",
             tmpOut,
           ],
-          { timeout: 90_000 }
+          { timeout: 90_000, env: ffmpegEnv, windowsHide: true }
         );
         converted = true;
       } catch {

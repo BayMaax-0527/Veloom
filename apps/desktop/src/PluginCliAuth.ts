@@ -1,23 +1,48 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
+import { createPlatformAdapter, platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import {
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  resolveSafeSpawnCommand,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import { expandSearchBinDirs } from "../../../packages/acp-gateway/src/Index.js";
 import type { PluginCliAuthProbeSpec } from "../../../packages/shared/src/Types.js";
 
 const execFileAsync = promisify(execFile);
 
-function buildSenseCliEnv(extraSearchDirs: string[] = []): NodeJS.ProcessEnv {
-  const dirs = Array.from(
-    new Set([
-      ...expandSearchBinDirs(extraSearchDirs),
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-      join(homedir(), ".local", "bin"),
-      ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
-    ])
-  ).filter(Boolean);
-  return { ...process.env, PATH: dirs.join(delimiter) };
+export function buildSenseCliEnv(
+  extraSearchDirs: string[] = [],
+  options?: { platform?: NodeJS.Platform; baseEnv?: NodeJS.ProcessEnv }
+): NodeJS.ProcessEnv {
+  const platform = options?.platform ?? process.platform;
+  const baseEnv = options?.baseEnv ?? process.env;
+  const adapter =
+    platform === process.platform && baseEnv === process.env
+      ? platformAdapter
+      : createPlatformAdapter(platform, baseEnv);
+  const unixDefaults =
+    platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin", join(homedir(), ".local", "bin")];
+  const expandedExtra =
+    platform === "win32"
+      ? extraSearchDirs.flatMap((raw) => {
+          const clean = raw?.trim();
+          return clean
+            ? [win32Path.join(clean, "node_modules", ".bin"), win32Path.join(clean, "bin"), clean]
+            : [];
+        })
+      : expandSearchBinDirs(extraSearchDirs);
+  const mergedPath = joinUniquePathDirs(
+    [...expandedExtra, ...adapter.extraSystemBinDirs(), ...unixDefaults, readEnvPath(baseEnv, platform)],
+    platform
+  );
+  const env = mergeProcessEnv(baseEnv, {}, platform);
+  setSingleEnvPath(env, mergedPath, platform);
+  return env;
 }
 
 export type GenericCliExec = (
@@ -29,11 +54,13 @@ export type GenericCliExec = (
 export function createDefaultCliExec(extraSearchDirs: string[] = []): GenericCliExec {
   const env = buildSenseCliEnv(extraSearchDirs);
   return async (command, args, signal) => {
-    const { stdout, stderr } = await execFileAsync(command, args, {
+    const launch = resolveSafeSpawnCommand(command, args, env);
+    const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
       env,
       signal,
       timeout: 45_000,
       maxBuffer: 6 * 1024 * 1024,
+      windowsHide: true,
     });
     return { stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
   };

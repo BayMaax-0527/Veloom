@@ -1,9 +1,17 @@
 import { execFile } from "node:child_process";
-import { dirname } from "node:path";
+import { dirname, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
 import { net, session } from "electron";
 import { expandSearchBinDirs, getProxyTargetUrlForProvider } from "@veloom/acp-gateway";
+import { createPlatformAdapter } from "@veloom/shared/PlatformAdapter.js";
 import { isPluginCompatibleWithEngine, type ProviderInfo } from "@veloom/shared/Types.js";
+import {
+  findCanonicalPathKey,
+  joinUniquePathDirs,
+  mergeProcessEnv,
+  readEnvPath,
+  setSingleEnvPath,
+} from "@veloom/shared/WinFsHelpers.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { sendEvent } from "./MainRuntimeWorkspace.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
@@ -113,21 +121,44 @@ const providerProxyTargets: Record<string, string> = {
 export function buildCliSpawnEnv(
   cliPath?: string | null,
   extraSearchDirs?: string[],
-  customPathEnv?: string
+  customPathEnv?: string,
+  options?: { baseEnv?: NodeJS.ProcessEnv; platform?: NodeJS.Platform }
 ): Record<string, string | undefined> {
+  const platform = options?.platform ?? process.platform;
+  const baseEnv = options?.baseEnv ?? process.env;
+  const adapter =
+    platform === process.platform && baseEnv === process.env
+      ? platformAdapter
+      : createPlatformAdapter(platform, baseEnv);
   const extra: Record<string, string | undefined> = {};
-  const pathSep = platformAdapter.pathDelimiter;
-  const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirname(cliPath)] : [];
-  const customDirs = customPathEnv ? customPathEnv.split(pathSep) : [];
-  const basePath = process.env.PATH || process.env.Path || "";
-  const pathDirs = [
-    ...cliDir,
-    ...customDirs,
-    ...expandSearchBinDirs(extraSearchDirs ?? []),
-    ...(basePath ? basePath.split(pathSep) : []),
-    ...platformAdapter.extraSystemBinDirs(),
-  ].filter(Boolean);
-  extra.PATH = Array.from(new Set(pathDirs)).join(pathSep);
+  const dirFn = platform === "win32" ? win32Path.dirname : dirname;
+  const cliDir = cliPath && (cliPath.includes("/") || cliPath.includes("\\")) ? [dirFn(cliPath)] : [];
+  const basePath = readEnvPath(baseEnv, platform);
+  const searchDirs =
+    platform === "win32"
+      ? (extraSearchDirs ?? []).flatMap((raw) => {
+          const clean = raw?.trim();
+          return clean
+            ? [win32Path.join(clean, "node_modules", ".bin"), win32Path.join(clean, "bin"), clean]
+            : [];
+        })
+      : expandSearchBinDirs(extraSearchDirs ?? []);
+  const mergedPath = joinUniquePathDirs(
+    [...cliDir, customPathEnv, ...searchDirs, basePath, ...adapter.extraSystemBinDirs()],
+    platform
+  );
+  const pathKey = findCanonicalPathKey(baseEnv, platform);
+  extra[pathKey] = mergedPath;
+  if (platform === "win32") {
+    for (const key of Object.keys(baseEnv)) {
+      if (key.toLowerCase() === "path" && key !== pathKey) {
+        extra[key] = undefined;
+      }
+    }
+    if (pathKey !== "PATH") {
+      extra.PATH = undefined;
+    }
+  }
   return extra;
 }
 
@@ -142,20 +173,24 @@ export async function engineSpawnEnv(
     ...(rt.cliAgentInstaller?.getSearchDirs?.() ?? []).filter((dir) => !managed.has(dir)),
   ];
   const customVars = sanitizeRuntimeEnvVars(runtimeEnv?.customVars);
-  const customPath = customVars.PATH || customVars.Path;
-  if (process.platform === "win32" && "Path" in customVars) {
-    delete customVars.Path;
+  const customPath = readEnvPath(customVars);
+  for (const key of Object.keys(customVars)) {
+    if (key.toLowerCase() === "path") {
+      delete customVars[key];
+    }
   }
-  const env: Record<string, string | undefined> = {
-    ...customVars,
-    ...buildCliSpawnEnv(provider.cliPath, searchDirs, customPath),
-  };
+  const env: Record<string, string | undefined> = mergeProcessEnv(
+    customVars,
+    buildCliSpawnEnv(provider.cliPath, searchDirs, customPath)
+  );
   const plugins = await rt.configStore.listPlugins();
   const managedDirs = managedCliBinDirs(
     rt.dataDir,
     plugins.filter((p) => isPluginCompatibleWithEngine(p.engineScope, provider.id))
   );
-  if (managedDirs.length) env.PATH = [...managedDirs, env.PATH].join(platformAdapter.pathDelimiter);
+  if (managedDirs.length) {
+    setSingleEnvPath(env, joinUniquePathDirs([...managedDirs, readEnvPath(env)]));
+  }
   const destination =
     providerProxyTargets[provider.id] ?? getProxyTargetUrlForProvider(provider.id) ?? undefined;
   const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"];

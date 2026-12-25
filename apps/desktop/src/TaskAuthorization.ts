@@ -1,7 +1,13 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, extname, relative, resolve, sep } from "node:path";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import {
+  isDirectCanonicalMatch,
+  normalizePathForCompare,
+  pathsEqual,
+  safeRelativeInsideRoot,
+} from "@veloom/shared/WinFsHelpers.js";
 import { isSearchEngineSerpUrl } from "./WebSearchPolicy.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 
@@ -23,8 +29,12 @@ function directory(dir: string) {
   for (;;) {
     try {
       const info = lstatSync(dir, { bigint: true });
-      if (!info.isDirectory() || realpathSync(dir) !== dir) throw new Error("成果目录已变化。");
-      return { dir, key: JSON.stringify([dir, String(info.dev), String(info.ino)]) };
+      const real = realpathSync(dir);
+      if (!info.isDirectory() || !isDirectCanonicalMatch(dir, real)) throw new Error("成果目录已变化。");
+      return {
+        dir,
+        key: JSON.stringify([normalizePathForCompare(real), String(info.dev), String(info.ino)]),
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || dirname(dir) === dir) throw error;
       dir = dirname(dir);
@@ -79,23 +89,26 @@ export function taskAuthorization({
   const fileDecision = async (p: ToolPermission, elevated: boolean, signal?: AbortSignal) => {
     const file = p.file!;
     const path = resolve(file.path);
-    const rel = relative(root, path);
-    if (!rel || isAbsolute(rel) || rel.split(sep).includes("..") || access?.readOnly) return false;
+    const rel = safeRelativeInsideRoot(root, path);
+    if (!rel || access?.readOnly) return false;
     const parent = directory(dirname(path));
     const identity = parent.key;
     const dir = dirname(path);
+    const dirKey = normalizePathForCompare(dir);
+    const pathKey = normalizePathForCompare(path);
     const before = stamp(path);
     const check = () =>
       current() && !signal?.aborted && directory(dir).key === identity && stamp(path) === before;
-    if (directories.has(dir) && directories.get(dir) !== identity) throw new Error("成果目录已被替换。");
-    if (created.has(path)) {
-      if (created.get(path) !== before) throw new Error("成果已被修改，请保留当前版本并重新核对。");
-      if (directories.has(dir) && check()) {
-        writing.set(path, parent);
+    if (directories.has(dirKey) && directories.get(dirKey) !== identity)
+      throw new Error("成果目录已被替换。");
+    if (created.has(pathKey)) {
+      if (created.get(pathKey) !== before) throw new Error("成果已被修改，请保留当前版本并重新核对。");
+      if (directories.has(dirKey) && check()) {
+        writing.set(pathKey, parent);
         return true;
       }
     }
-    if (refused.has(path)) return false;
+    if (refused.has(pathKey)) return false;
     const safeNew =
       file.create &&
       !before &&
@@ -104,15 +117,15 @@ export function taskAuthorization({
     if (!safeNew) {
       if (elevated) return check();
       const ok = await askSingleEdit({ ...p, title: "核对单次修改 · " + rel }, ask, signal);
-      if (!ok) refused.add(path);
+      if (!ok) refused.add(pathKey);
       return ok && check();
     }
     const reusable = policy.rememberSessionApprovals !== false;
-    if (!directories.has(dir) && !managed && !elevated && !policy.autoApproveProjectWrites) {
-      const existing = pending.get(dir);
+    if (!directories.has(dirKey) && !managed && !elevated && !policy.autoApproveProjectWrites) {
+      const existing = pending.get(dirKey);
       if (existing) {
         await existing;
-        if (!directories.has(dir)) return false;
+        if (!directories.has(dirKey)) return false;
       } else {
         const result = ask(
           {
@@ -120,45 +133,51 @@ export function taskAuthorization({
             onceOnly: true,
             ...(reusable
               ? {
-                  title: "允许本任务在「" + (relative(root, dir) || root) + "」新建并修改成果？",
+                  title:
+                    "允许本任务在「" +
+                    (safeRelativeInsideRoot(root, dir) || relative(root, dir) || root) +
+                    "」新建并修改成果？",
                   summary:
                     p.summary +
                     "\n可新建普通文本和办公文档，并续改本任务新建且未被改动的文件。不会覆盖原件、执行命令或发送消息。",
                   grantTask: () => {
-                    if (check()) directories.set(dir, identity);
+                    if (check()) directories.set(dirKey, identity);
                   },
                 }
               : {}),
           },
           signal
         );
-        pending.set(dir, result);
+        pending.set(dirKey, result);
         try {
           if (!(await result)) {
-            refused.add(path);
+            refused.add(pathKey);
             return false;
           }
         } finally {
-          pending.delete(dir);
+          pending.delete(dirKey);
         }
       }
-    } else if (reusable) directories.set(dir, identity);
+    } else if (reusable) directories.set(dirKey, identity);
     if (!check()) return false;
-    writing.set(path, parent);
+    writing.set(pathKey, parent);
     return true;
   };
   return {
     record(path: string) {
-      const expected = writing.get(path);
-      writing.delete(path);
+      const resolvedPath = resolve(path);
+      const pathKey = normalizePathForCompare(resolvedPath);
+      const expected = writing.get(pathKey);
+      writing.delete(pathKey);
       if (!expected || !current() || directory(expected.dir).key !== expected.key) return;
-      const dir = dirname(path);
+      const dir = dirname(resolvedPath);
+      const dirKey = normalizePathForCompare(dir);
       const actual = directory(dir);
-      if (actual.dir !== dir) return;
-      const value = stamp(path);
+      if (!pathsEqual(actual.dir, dir)) return;
+      const value = stamp(resolvedPath);
       if (value) {
-        if (directories.get(dir) === expected.key) directories.set(dir, actual.key);
-        created.set(path, value);
+        if (directories.get(dirKey) === expected.key) directories.set(dirKey, actual.key);
+        created.set(pathKey, value);
       }
     },
     async authorize(
