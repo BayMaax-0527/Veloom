@@ -1,3 +1,13 @@
+import {
+  ancestorDirsWithinRoot,
+  basenameWorkspacePath,
+  dirnameWorkspacePath,
+  isPathEqualOrWithinRoot,
+  joinWorkspacePath,
+  rebaseWorkspacePath,
+  relativeWorkspacePath,
+  sameWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -35,8 +45,6 @@ import {
   FileTreeCreateBox,
   FileTreeIcon,
   FileTreeSearchResults,
-  getAncestorDirs,
-  getParentDir,
   sortEntries,
   type FileTreeCreatingState,
 } from "./WorkspaceFileTreeParts.js";
@@ -174,10 +182,10 @@ export function WorkspaceFileTree({
   }, [projectRoot, expandedDirs, loadDir, showHidden, searchFocused, searchQuery]);
 
   useProjectPathChange(({ root, from, to }) => {
-    if (root !== projectRoot) return;
+    if (!sameWorkspacePath(root, projectRoot)) return;
     setSearchRevision((value) => value + 1);
-    for (const dir of new Set([getParentDir(from), getParentDir(to)])) {
-      if (dir === projectRoot || expandedDirs[dir]) void loadDir(dir, showHidden);
+    for (const dir of new Set([dirnameWorkspacePath(from), dirnameWorkspacePath(to)])) {
+      if (dir && (sameWorkspacePath(dir, projectRoot) || expandedDirs[dir])) void loadDir(dir, showHidden);
     }
   });
 
@@ -190,9 +198,9 @@ export function WorkspaceFileTree({
   // Refresh affected directory when external disk changes happen
   useEffect(() => {
     if (!fileChangedSignal || !projectRoot) return;
-    if (!fileChangedSignal.filePath.startsWith(projectRoot)) return;
-    const parent = getParentDir(fileChangedSignal.filePath);
-    if (parent === projectRoot || expandedDirs[parent]) {
+    if (!isPathEqualOrWithinRoot(fileChangedSignal.filePath, projectRoot)) return;
+    const parent = dirnameWorkspacePath(fileChangedSignal.filePath);
+    if (parent && (sameWorkspacePath(parent, projectRoot) || expandedDirs[parent])) {
       void loadDir(parent, showHidden);
     }
   }, [fileChangedSignal?.seq]);
@@ -200,7 +208,7 @@ export function WorkspaceFileTree({
   // Auto-expand ancestor folders when activeFilePath changes (1:1 evercalc-next auto-locate)
   useEffect(() => {
     if (!activeFilePath || !projectRoot) return;
-    const ancestors = getAncestorDirs(activeFilePath, projectRoot);
+    const ancestors = ancestorDirsWithinRoot(activeFilePath, projectRoot);
     if (ancestors.length === 0) return;
     setExpandedDirs((prev) => {
       let changed = false;
@@ -299,11 +307,9 @@ export function WorkspaceFileTree({
           ? t("sf.tree.defaultMindmapName")
           : t("sf.common.newFolder"));
     const safe = raw.replace(/[\\/:*?"<>|]/g, "-");
-    const normParent = parentDir.replace(/\/+$/, "");
-    const normRoot = projectRoot.replace(/\/+$/, "");
 
     if (kind === "folder") {
-      const targetDir = `${normParent}/${safe}`;
+      const targetDir = joinWorkspacePath(parentDir, safe);
       await window.veloom.files.createDir(targetDir, projectRoot);
       setSearchRevision((value) => value + 1);
       setCreatingState(null);
@@ -315,15 +321,15 @@ export function WorkspaceFileTree({
 
     if (kind === "markdown") {
       const fileName = safe.endsWith(".md") ? safe : `${safe}.md`;
-      const fullPath = `${normParent}/${fileName}`;
-      const relPath = fullPath.slice(normRoot.length + 1);
+      const fullPath = joinWorkspacePath(parentDir, fileName);
+      const relPath = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
       const title = fileName.replace(/\.md$/i, "");
       const content = `# ${title}\n\n`;
       await window.veloom.files.createText(fullPath, projectRoot, content);
       setSearchRevision((value) => value + 1);
       setCreatingState(null);
       setNewItemName("");
-      if (parentDir !== projectRoot) {
+      if (!sameWorkspacePath(parentDir, projectRoot)) {
         setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
       }
       await loadDir(parentDir, showHidden);
@@ -344,15 +350,15 @@ export function WorkspaceFileTree({
     const fileName = safe.toLowerCase().endsWith(MINDMAP_DEFAULT_EXT)
       ? safe
       : `${safe}${MINDMAP_DEFAULT_EXT}`;
-    const fullPath = `${normParent}/${fileName}`;
-    const relPath = fullPath.slice(normRoot.length + 1);
+    const fullPath = joinWorkspacePath(parentDir, fileName);
+    const relPath = relativeWorkspacePath(fullPath, projectRoot) ?? fileName;
     const title = stripMindMapExt(fileName);
     const rawJson = JSON.stringify(createDefaultMindMap(title), null, 2);
     await window.veloom.files.createText(fullPath, projectRoot, rawJson);
     setSearchRevision((value) => value + 1);
     setCreatingState(null);
     setNewItemName("");
-    if (parentDir !== projectRoot) {
+    if (!sameWorkspacePath(parentDir, projectRoot)) {
       setExpandedDirs((prev) => ({ ...prev, [parentDir]: true }));
     }
     await loadDir(parentDir, showHidden);
@@ -386,14 +392,7 @@ export function WorkspaceFileTree({
       if (res.ok) {
         onFileRenamed?.(target.path, res.newPath, target.isDirectory);
         if (target.isDirectory) {
-          const oldPrefix = `${target.path.replace(/\/+$/, "")}/`;
-          const newBase = res.newPath.replace(/\/+$/, "");
-          const remapPath = (p: string) =>
-            p === target.path
-              ? res.newPath
-              : p.startsWith(oldPrefix)
-                ? `${newBase}/${p.slice(oldPrefix.length)}`
-                : p;
+          const remapPath = (p: string) => rebaseWorkspacePath(p, target.path, res.newPath, true);
           setExpandedDirs((prev) => {
             const next: Record<string, boolean> = {};
             for (const [k, v] of Object.entries(prev)) {
@@ -438,7 +437,7 @@ export function WorkspaceFileTree({
       const res = await window.veloom.files.deleteItem(entry.path, projectRoot);
       if (res.ok) {
         setSearchRevision((value) => value + 1);
-        const parent = getParentDir(entry.path);
+        const parent = dirnameWorkspacePath(entry.path);
         await loadDir(parent, showHidden);
         onFileDeleted?.(entry.path, entry.isDirectory);
         showToast(t("sf.tree.movedToTrash", { name: entry.name }));
@@ -506,7 +505,8 @@ export function WorkspaceFileTree({
         onChange={(event) => setRenameDraft(event.target.value)}
         onBlur={() => void handleCommitRename()}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "Enter") {
             event.preventDefault();
             void handleCommitRename();
           } else if (event.key === "Escape") {
@@ -749,7 +749,7 @@ export function WorkspaceFileTree({
         <span className="vl-capsule-pill vl-capsule-identity rft-identity" title={projectRoot}>
           <FolderOpen size={13} />
           <span className="vl-capsule-title">
-            {projectName || projectRoot.split("/").pop() || t("sf.tree.projectDirFallback")}
+            {projectName || basenameWorkspacePath(projectRoot) || t("sf.tree.projectDirFallback")}
           </span>
         </span>
         <div className="vl-capsule-search rft-search-capsule">
@@ -763,6 +763,7 @@ export function WorkspaceFileTree({
             onBlur={() => setSearchFocused(false)}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape") {
                 setSearchQuery("");
                 e.currentTarget.blur();

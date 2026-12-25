@@ -1,3 +1,4 @@
+import { dirnameWorkspacePath, resolvePathWithinRoot } from "@veloom/shared/WorkspacePath.js";
 import {
   $createImageNode,
   $isImageNode,
@@ -248,18 +249,8 @@ export function resolveRelativeLocalImagePath(
   } catch {
     cleanSrc = rawClean;
   }
-  const normRoot = projectRoot.replace(/\/+$/, "");
-  const baseDir = documentFilePath ? documentFilePath.replace(/\/[^/]+$/, "") : normRoot;
-  const combined = `${baseDir}/${cleanSrc}`.split("/");
-  const stack: string[] = [];
-  for (const seg of combined) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") stack.pop();
-    else stack.push(seg);
-  }
-  const resolved = `/${stack.join("/")}`;
-  if (resolved !== normRoot && !resolved.startsWith(`${normRoot}/`)) return null;
-  return resolved;
+  const baseDir = documentFilePath ? dirnameWorkspacePath(documentFilePath) : projectRoot;
+  return resolvePathWithinRoot(cleanSrc, baseDir, projectRoot, true);
 }
 
 const localImageDataUrlCache = new Map<string, string>();

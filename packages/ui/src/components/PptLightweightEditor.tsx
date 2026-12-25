@@ -535,6 +535,34 @@ export function PptLightweightEditor({
     }
   }, [allOps, filePath, onSaved, projectRoot, saving, slideIdx, t]);
 
+  const slideNavCapsule = (
+    <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label={t("sf.office.slideNavAria")}>
+      <button
+        type="button"
+        className="vl-capsule-view-btn"
+        disabled={slideIdx <= 0}
+        onClick={() => setActiveIndex(slideIdx - 1)}
+        title={t("sf.office.prevSlide")}
+        aria-label={t("sf.office.prevSlide")}
+      >
+        <ChevronLeft size={13} />
+      </button>
+      <span className="dp-zoom-label">
+        {currentSlide ? currentSlide.slideNumber : 0} / {currentSlides.length}
+      </span>
+      <button
+        type="button"
+        className="vl-capsule-view-btn"
+        disabled={slideIdx >= currentSlides.length - 1}
+        onClick={() => setActiveIndex(slideIdx + 1)}
+        title={t("sf.office.nextSlide")}
+        aria-label={t("sf.office.nextSlide")}
+      >
+        <ChevronRight size={13} />
+      </button>
+    </div>
+  );
+
   const toolbarItems: ToolbarActionItem[] = [
     ...(!compact
       ? [
@@ -546,37 +574,23 @@ export function PptLightweightEditor({
             }),
             icon: <ChevronRight size={14} />,
             priority: 5,
-            control: (
-              <div
-                className="vl-capsule-view pdf-page-capsule"
-                role="group"
-                aria-label={t("sf.office.slideNavAria")}
-              >
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  disabled={slideIdx <= 0}
-                  onClick={() => setActiveIndex(slideIdx - 1)}
-                  title={t("sf.office.prevSlide")}
-                  aria-label={t("sf.office.prevSlide")}
-                >
-                  <ChevronLeft size={13} />
-                </button>
-                <span className="dp-zoom-label">
-                  {currentSlide ? currentSlide.slideNumber : 0} / {currentSlides.length}
-                </span>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  disabled={slideIdx >= currentSlides.length - 1}
-                  onClick={() => setActiveIndex(slideIdx + 1)}
-                  title={t("sf.office.nextSlide")}
-                  aria-label={t("sf.office.nextSlide")}
-                >
-                  <ChevronRight size={13} />
-                </button>
-              </div>
-            ),
+            control: slideNavCapsule,
+            submenu: [
+              {
+                id: "ppt-edit-prev",
+                label: t("sf.office.prevSlide"),
+                icon: <ChevronLeft size={14} />,
+                disabled: slideIdx <= 0,
+                onSelect: () => setActiveIndex(slideIdx - 1),
+              },
+              {
+                id: "ppt-edit-next",
+                label: t("sf.office.nextSlide"),
+                icon: <ChevronRight size={14} />,
+                disabled: slideIdx >= currentSlides.length - 1,
+                onSelect: () => setActiveIndex(slideIdx + 1),
+              },
+            ],
           },
         ]
       : []),
@@ -646,6 +660,7 @@ export function PptLightweightEditor({
             <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>
+          {compact && currentSlides.length > 0 && slideNavCapsule}
         </div>
 
         <div className="editor-header-actions">

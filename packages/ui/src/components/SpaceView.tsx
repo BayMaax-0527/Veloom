@@ -5,6 +5,15 @@ import {
   isSpaceInboxRootDir,
   resolveSpaceInboxAbsPath,
 } from "@veloom/shared/SpaceInbox.js";
+import {
+  basenameWorkspacePath,
+  isPathEqualOrWithinRoot,
+  isPathWithinRoot,
+  isSafeRelativeSubpath,
+  joinWorkspacePath,
+  relativeWorkspacePath,
+  sameWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { movedEntry, movedPath, useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import { spaceSelection } from "./SpaceSelection.js";
@@ -36,6 +45,7 @@ import {
   buildSpaceBreadcrumbs,
   classifyFileEntry,
   collectProjectDirs,
+  emptyCategoryCounts,
   filterAndSortSpaceEntries,
   type CanvasAnchor,
   type SpaceCategory,
@@ -43,17 +53,6 @@ import {
 } from "./SpaceViewHelpers.js";
 
 export { classifyFileEntry, type SpaceCategory } from "./SpaceViewHelpers.js";
-
-const emptyCategoryCounts = (): Record<SpaceCategory, number> => ({
-  all: 0,
-  inbox: 0,
-  markdown: 0,
-  mindmap: 0,
-  office: 0,
-  spreadsheet: 0,
-  media: 0,
-  other: 0,
-});
 
 interface Props {
   project: ProjectRecord | null;
@@ -271,7 +270,8 @@ export function SpaceView({
     }
     setLoading(true);
     try {
-      const targetDir = currentDir && currentDir.startsWith(projectRoot) ? currentDir : projectRoot;
+      const targetDir =
+        currentDir && isPathEqualOrWithinRoot(currentDir, projectRoot) ? currentDir : projectRoot;
       const [dirList, recursiveList] = await Promise.all([
         window.veloom.files.list(targetDir, projectRoot, showHidden),
         window.veloom.files.listProjectFiles(projectRoot, showHidden),
@@ -279,16 +279,13 @@ export function SpaceView({
       const inboxAbs = resolveSpaceInboxAbsPath(projectRoot);
       const hasInbox =
         isInboxTab ||
-        (targetDir === projectRoot && dirList.some((entry) => isSpaceInboxRootDir(entry))) ||
+        (sameWorkspacePath(targetDir, projectRoot) && dirList.some((entry) => isSpaceInboxRootDir(entry))) ||
         recursiveList.some((entry) => isSpaceInboxRelativePath(entry.relativePath));
       let nextInboxEntries: FileEntry[] = [];
       if (hasInbox) {
         const rawInbox = await window.veloom.files.list(inboxAbs, projectRoot, showHidden).catch(() => []);
         nextInboxEntries = rawInbox.filter(
-          (entry) =>
-            entry.path.startsWith(`${inboxAbs}/`) ||
-            entry.path.startsWith(`${inboxAbs}\\`) ||
-            isDirectChildOfSpaceInbox(entry.relativePath)
+          (entry) => isPathWithinRoot(entry.path, inboxAbs) || isDirectChildOfSpaceInbox(entry.relativePath)
         );
       }
       if (sequence !== refreshSequence.current) return;
@@ -360,11 +357,11 @@ export function SpaceView({
       return;
     handledDirectory.current = directoryRequest.seq;
     const { relativePath } = directoryRequest;
-    if (relativePath.startsWith("/") || relativePath.split("/").includes("..")) {
+    if (relativePath && !isSafeRelativeSubpath(relativePath)) {
       onNavigationCancelled?.();
       return;
     }
-    const target = relativePath ? `${projectRoot.replace(/\/+$/, "")}/${relativePath}` : projectRoot;
+    const target = relativePath ? joinWorkspacePath(projectRoot, relativePath) : projectRoot;
     let cancelled = false;
     void returnToDirectory(category === "all" || category === "inbox" ? target : undefined).then((ok) => {
       if (cancelled) return;
@@ -389,22 +386,23 @@ export function SpaceView({
   ]);
 
   const isInsideInboxSubdir = Boolean(
-    isInboxTab &&
-      inboxDirPath &&
-      currentDir &&
-      (currentDir.startsWith(`${inboxDirPath}/`) || currentDir.startsWith(`${inboxDirPath}\\`))
+    isInboxTab && inboxDirPath && currentDir && isPathWithinRoot(currentDir, inboxDirPath)
   );
 
   const locationPath =
     openFile?.relativePath ??
     (projectRoot && currentDir && (!isInboxTab || isInsideInboxSubdir)
-      ? currentDir.slice(projectRoot.length).replace(/^\/+/, "")
+      ? (relativeWorkspacePath(currentDir, projectRoot) ?? "")
       : null);
   const locationIsDirectory = !openFile;
   useEffect(() => {
-    if (!active || (requestedFilePath && requestedFilePath !== openFile?.path)) return;
+    if (!active || (requestedFilePath && !sameWorkspacePath(requestedFilePath, openFile?.path))) return;
     onLocationChange?.(locationPath, locationIsDirectory);
   }, [active, locationPath, locationIsDirectory, requestedFilePath, openFile?.path, onLocationChange]);
+
+  useEffect(() => {
+    if (searchTarget) setLocalLinkTarget(null);
+  }, [searchTarget]);
 
   useEffect(() => {
     if (!active) setContextMenu(null);
@@ -456,7 +454,7 @@ export function SpaceView({
         }
         return returnToDirectory(entry.path);
       }
-      if (openFile?.path === entry.path && reason === "open") return true;
+      if (sameWorkspacePath(openFile?.path, entry.path) && reason === "open") return true;
       if (reason === "open" && openFile && dirtyRef.current && !(await flushAllAutoSaves("space"))) {
         if (!(await confirmDiscardSpaceEdits("sf.space.discardAndSwitchDesc", "sf.space.discardAndSwitch")))
           return false;
@@ -553,11 +551,7 @@ export function SpaceView({
     [projectRoot, openFile, returnToDirectory, handleSelectTopTab, confirmDiscardSpaceEdits]
   );
 
-  const openFileInProject = Boolean(
-    openFile &&
-      projectRoot &&
-      openFile.path.replace(/\\/g, "/").startsWith(`${projectRoot.replace(/\\/g, "/").replace(/\/+$/, "")}/`)
-  );
+  const openFileInProject = Boolean(openFile && projectRoot && isPathWithinRoot(openFile.path, projectRoot));
 
   useEffect(() => {
     if (!active || !openFile || !projectRoot || !openFileInProject) return;
@@ -620,10 +614,8 @@ export function SpaceView({
 
   useEffect(() => {
     if (!projectRoot || !fileChangedSignal?.filePath) return;
-    const normRoot = projectRoot.replace(/\\/g, "/").replace(/\/+$/, "");
-    const normChanged = fileChangedSignal.filePath.replace(/\\/g, "/");
-    if (normChanged === normRoot || normChanged.startsWith(`${normRoot}/`)) {
-      if (openFile?.path !== fileChangedSignal.filePath)
+    if (isPathEqualOrWithinRoot(fileChangedSignal.filePath, projectRoot)) {
+      if (!sameWorkspacePath(openFile?.path, fileChangedSignal.filePath))
         visitedFiles.current.delete(fileChangedSignal.filePath);
       bumpOrganizerTree();
       void refreshFiles();
@@ -632,7 +624,7 @@ export function SpaceView({
 
   useEffect(() => {
     if (!fileChangedSignal || !openFile || !projectRoot) return;
-    if (fileChangedSignal.filePath !== openFile.path) return;
+    if (!sameWorkspacePath(fileChangedSignal.filePath, openFile.path)) return;
     if (lastHandledWatchSeqRef.current === fileChangedSignal.seq) return;
     lastHandledWatchSeqRef.current = fileChangedSignal.seq;
     if (Date.now() - lastSelfSaveAtRef.current < 1600) return;
@@ -649,19 +641,19 @@ export function SpaceView({
     }
     if (!active || !projectRoot || handledFileRequest.current === requestedFilePath) return;
     handledFileRequest.current = requestedFilePath;
-    const prefix = `${projectRoot.replace(/\/+$/, "")}/`;
-    if (!requestedFilePath.startsWith(prefix)) {
+    if (!isPathWithinRoot(requestedFilePath, projectRoot)) {
       onNavigationCancelled?.();
       onConsumeRequestedFile?.();
       return;
     }
-    const rel = requestedFilePath.slice(prefix.length);
-    const name = rel.split("/").pop() || rel;
+    const rel = relativeWorkspacePath(requestedFilePath, projectRoot) ?? "";
+    const canonicalPath = joinWorkspacePath(projectRoot, rel);
+    const name = basenameWorkspacePath(canonicalPath) || rel;
     const dot = name.lastIndexOf(".");
     void openEntry(
       {
         name,
-        path: requestedFilePath,
+        path: canonicalPath,
         relativePath: rel,
         isDirectory: false,
         size: 0,
@@ -687,7 +679,7 @@ export function SpaceView({
   ]);
 
   useProjectPathChange((change) => {
-    if (change.root !== projectRoot) return;
+    if (!sameWorkspacePath(change.root, projectRoot)) return;
     const remap = (entries: FileEntry[]) => entries.map((e) => movedEntry(e, change));
     visitedFiles.current = new Map([...visitedFiles.current].map(([p, id]) => [movedPath(p, change), id]));
     setSelectedEntries(remap);
@@ -783,7 +775,9 @@ export function SpaceView({
   }
 
   if (openFile && openFileInProject) {
-    const fileDrafts = drafts.filter((d) => d.status === "pending" && d.filePath === openFile.path);
+    const fileDrafts = drafts.filter(
+      (d) => d.status === "pending" && sameWorkspacePath(d.filePath, openFile.path)
+    );
     return (
       <SpaceViewEditorStage
         key={`${openFile.path}:${diskReloadVersion}`}
@@ -794,16 +788,17 @@ export function SpaceView({
         revision={revision}
         initialEditorMode={initialEditorMode}
         location={
-          localLinkTarget?.filePath === openFile.path
-            ? localLinkTarget.location
-            : searchTarget?.filePath === openFile.path
-              ? searchTarget.location
+          sameWorkspacePath(localLinkTarget?.filePath, openFile.path)
+            ? localLinkTarget?.location
+            : sameWorkspacePath(searchTarget?.filePath, openFile.path)
+              ? searchTarget?.location
               : undefined
         }
         spreadsheetData={spreadsheetData}
         officeData={officeData}
         mediaZoom={mediaZoom}
         externalConflict={externalConflict}
+        onExternalConflict={() => setExternalConflict(true)}
         statusMessage={modalError}
         fileDrafts={fileDrafts}
         inlineAiStatus={inlineAiStatusByFile?.[openFile.path] ?? null}

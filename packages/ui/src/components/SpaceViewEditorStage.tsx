@@ -1,5 +1,11 @@
 import React from "react";
 import {
+  basenameWorkspacePath,
+  isPathWithinRoot,
+  joinWorkspacePath,
+  relativeWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
+import {
   ArrowLeft,
   ExternalLink,
   FileSpreadsheet,
@@ -49,10 +55,12 @@ interface SpaceViewEditorStageProps {
   revision: string;
   initialEditorMode: MarkdownEditorMode;
   location?: SearchLocation;
+  lineSeq?: number;
   spreadsheetData: SpreadsheetPreviewData | null;
   officeData: OfficePreviewData | null;
   mediaZoom: number;
   externalConflict: boolean;
+  onExternalConflict?: () => void;
   statusMessage: string | null;
   fileDrafts: CanvasDraftRecord[];
   inlineAiStatus: DocumentAiStatus | null;
@@ -92,10 +100,12 @@ export function SpaceViewEditorStage({
   revision,
   initialEditorMode,
   location,
+  lineSeq,
   spreadsheetData,
   officeData,
   mediaZoom,
   externalConflict,
+  onExternalConflict,
   statusMessage,
   fileDrafts,
   inlineAiStatus,
@@ -123,7 +133,23 @@ export function SpaceViewEditorStage({
   const revisionRef = React.useRef(revision);
   revisionRef.current = revision;
   const reloading = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [diskReloadPending, setDiskReloadPending] = React.useState(false);
+  const [localDraftConflict, setLocalDraftConflict] = React.useState(false);
+  const prevLocationRef = React.useRef<SearchLocation | undefined>(undefined);
+  const derivedLineSeqRef = React.useRef(0);
+  if (location !== prevLocationRef.current) {
+    prevLocationRef.current = location;
+    if (location?.kind === "line") derivedLineSeqRef.current += 1;
+  }
+  const effectiveLine = location?.kind === "line" ? location.line : undefined;
+  const effectiveLineSeq = lineSeq ?? (derivedLineSeqRef.current > 0 ? derivedLineSeqRef.current : undefined);
   const isCsvOrTsv = openFile.ext.toLowerCase() === ".csv" || openFile.ext.toLowerCase() === ".tsv";
   const [csvSourceMode, setCsvSourceMode] = React.useState(false);
   const csvSourceActive = Boolean(isCsvOrTsv && csvSourceMode);
@@ -131,9 +157,11 @@ export function SpaceViewEditorStage({
   const isChart = isChartFileName(openFile.name);
   const isSvg = openFile.ext.toLowerCase() === ".svg";
   const isManualDirtyEditor = kind === "office" || (kind === "spreadsheet" && !csvSourceActive);
+  const editorDirtyRef = React.useRef(false);
   const manualDirtyRef = React.useRef(false);
   const reportDirty = React.useCallback(
     (dirty: boolean) => {
+      editorDirtyRef.current = dirty;
       manualDirtyRef.current = isManualDirtyEditor && dirty;
       onDirtyChange(dirty);
     },
@@ -183,33 +211,61 @@ export function SpaceViewEditorStage({
     }
   }
 
+  const retiredOrReloading = () => reloading.current || !mountedRef.current;
+
+  async function applyAiDraftContent(draftId: string, nextContent: string, successMessage?: string) {
+    if (retiredOrReloading()) throw new DOMException(t("sf.stage.switchedToDisk"), "AbortError");
+    const expectedRevision = revisionRef.current || revision;
+    onMarkSelfSave?.(true);
+    let res: { ok: boolean; error?: string; revision?: string };
+    try {
+      res = await window.veloom.files.resolveDraft({
+        draftId,
+        status: "applied",
+        projectRoot: project.path,
+        nextContent,
+        expectedRevision,
+      });
+    } catch (err) {
+      onMarkSelfSave?.(false);
+      throw err;
+    }
+    if (!res.ok) {
+      onMarkSelfSave?.(false);
+      const disk = await window.veloom.files.readText(openFile.path, project.path).catch(() => null);
+      if (
+        disk &&
+        disk.revision !== expectedRevision &&
+        !retiredOrReloading() &&
+        (revisionRef.current || revision) === expectedRevision
+      ) {
+        if (editorDirtyRef.current) {
+          if (onExternalConflict) onExternalConflict();
+          else setLocalDraftConflict(true);
+        } else {
+          revisionRef.current = disk.revision;
+          setLocalDraftConflict(false);
+          onUpdateSavedContent(disk.content, disk.revision);
+        }
+      }
+      throw new Error(res.error);
+    }
+    onMarkSelfSave?.(true);
+    if (!retiredOrReloading()) {
+      if (res.revision) revisionRef.current = res.revision;
+      setLocalDraftConflict(false);
+      onUpdateSavedContent(nextContent, res.revision, successMessage);
+    }
+    await onRefreshDrafts?.();
+    if (csvSourceActive) await onRefreshFiles();
+  }
+
   async function handleAcceptAiDraft(
     aiDraft: CanvasDraftRecord,
     nextContent: string,
     successMessage?: string
   ) {
-    onMarkSelfSave?.(true);
-    try {
-      const res = await window.veloom.files.resolveDraft({
-        draftId: aiDraft.draftId,
-        status: "applied",
-        projectRoot: project.path,
-        nextContent,
-        expectedRevision: revisionRef.current || revision,
-      });
-      if (!res.ok) {
-        onMarkSelfSave?.(false);
-        throw new Error(res.error);
-      }
-      onMarkSelfSave?.(true);
-      if (res.revision) revisionRef.current = res.revision;
-      onUpdateSavedContent(nextContent, res.revision, successMessage);
-      await onRefreshDrafts?.();
-      if (csvSourceActive) await onRefreshFiles();
-    } catch (err) {
-      onMarkSelfSave?.(false);
-      throw err;
-    }
+    await applyAiDraftContent(aiDraft.draftId, nextContent, successMessage);
   }
 
   async function handleRejectAiDraft(draftId: string) {
@@ -254,6 +310,7 @@ export function SpaceViewEditorStage({
     let replaced = false;
     try {
       replaced = await onReloadFromDisk();
+      if (replaced) setLocalDraftConflict(false);
     } finally {
       // A successful reload mounts a new editor. Keep saves from this one blocked.
       if (!replaced) {
@@ -282,14 +339,15 @@ export function SpaceViewEditorStage({
   function handleOpenLocalFilePath(p: string, line?: number, loc?: SearchLocation) {
     const effectiveLocation: SearchLocation | undefined =
       loc ?? (line && line >= 1 ? { kind: "line", line, column: 1 } : undefined);
-    if (projectRoot && p.startsWith(projectRoot)) {
-      const rel = p.slice(projectRoot.length).replace(/^\/+/, "");
-      const name = rel.split("/").pop() || rel;
+    if (projectRoot && isPathWithinRoot(p, projectRoot)) {
+      const rel = relativeWorkspacePath(p, projectRoot) ?? "";
+      const canonicalPath = joinWorkspacePath(projectRoot, rel);
+      const name = basenameWorkspacePath(canonicalPath) || rel;
       const dotIdx = name.lastIndexOf(".");
       onOpenLocalEntry(
         {
           name,
-          path: p,
+          path: canonicalPath,
           relativePath: rel,
           isDirectory: false,
           size: 0,
@@ -465,7 +523,7 @@ export function SpaceViewEditorStage({
         </div>
       )}
 
-      {externalConflict && (
+      {(externalConflict || localDraftConflict) && (
         <div className="disk-conflict-banner">
           <span>{t("sf.stage.externalConflict")}</span>
           <div className="disk-conflict-actions">
@@ -477,7 +535,14 @@ export function SpaceViewEditorStage({
             >
               {t("sf.stage.loadDiskLatest")}
             </button>
-            <button type="button" className="btn-ghost mm-tool-btn" onClick={onDismissConflict}>
+            <button
+              type="button"
+              className="btn-ghost mm-tool-btn"
+              onClick={() => {
+                setLocalDraftConflict(false);
+                onDismissConflict();
+              }}
+            >
               {t("sf.stage.keepCurrentEdits")}
             </button>
           </div>
@@ -509,29 +574,11 @@ export function SpaceViewEditorStage({
             inlineAiStatus={inlineAiStatus}
             onOpenInlineAiReply={onOpenInlineAiReply ? () => onOpenInlineAiReply(openFile.path) : undefined}
             onResolveAiDraft={async (draftId, accept, mergedJson) => {
-              if (accept) onMarkSelfSave?.(true);
-              try {
-                const res = await window.veloom.files.resolveDraft({
-                  draftId,
-                  status: accept ? "applied" : "rejected",
-                  projectRoot: project.path,
-                  nextContent: accept ? mergedJson : undefined,
-                  expectedRevision: revisionRef.current || revision,
-                });
-                if (!res.ok) {
-                  if (accept) onMarkSelfSave?.(false);
-                  throw new Error(res.error);
-                }
-                if (accept && mergedJson && res.revision) {
-                  onMarkSelfSave?.(true);
-                  revisionRef.current = res.revision;
-                  onUpdateSavedContent(mergedJson, res.revision, t("sf.stage.mindmapDraftAccepted"));
-                }
-                await onRefreshDrafts?.();
-              } catch (err) {
-                if (accept) onMarkSelfSave?.(false);
-                throw err;
+              if (accept && mergedJson) {
+                await applyAiDraftContent(draftId, mergedJson, t("sf.stage.mindmapDraftAccepted"));
+                return;
               }
+              await handleRejectAiDraft(draftId);
             }}
             onSave={saveText}
             onDirtyChange={reportDirty}
@@ -705,6 +752,8 @@ export function SpaceViewEditorStage({
           </div>
         ) : isMarkdownFile ? (
           <MarkdownEditor
+            initialLine={effectiveLine}
+            lineSeq={effectiveLineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             key={openFile.path}
             fileActions={fileActions}
@@ -750,7 +799,8 @@ export function SpaceViewEditorStage({
             filePath={openFile.path}
             projectRoot={projectRoot}
             ext={openFile.ext}
-            initialLine={location?.kind === "line" ? location.line : undefined}
+            initialLine={effectiveLine}
+            lineSeq={effectiveLineSeq}
             lineLocation={location?.kind === "line" ? location : undefined}
             initialMode={initialEditorMode === "edit" || initialEditorMode === "split" ? "edit" : "preview"}
             autoSaveScope="space"

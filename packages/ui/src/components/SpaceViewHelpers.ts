@@ -1,5 +1,12 @@
 import { formatLocaleDateTime, t } from "@veloom/shared/I18n.js";
 import {
+  joinWorkspacePath,
+  relativeWorkspacePath,
+  splitRelativeSegments,
+  stripTrailingSeparators,
+  workspacePathCompareKey,
+} from "@veloom/shared/WorkspacePath.js";
+import {
   isChartFileName,
   isMarkdownExt,
   isMindMapFileName,
@@ -13,6 +20,17 @@ export type SpaceCategory =
   "all" | "inbox" | "markdown" | "mindmap" | "office" | "spreadsheet" | "media" | "other";
 export type SpaceFileCategory = Exclude<SpaceCategory, "all" | "inbox">;
 export type SpaceTopTab = "all" | "inbox";
+
+export const emptyCategoryCounts = (): Record<SpaceCategory, number> => ({
+  all: 0,
+  inbox: 0,
+  markdown: 0,
+  mindmap: 0,
+  office: 0,
+  spreadsheet: 0,
+  media: 0,
+  other: 0,
+});
 
 export interface SpaceCategoryMeta<TId extends SpaceCategory = SpaceCategory> {
   id: TId;
@@ -196,22 +214,30 @@ export function collectProjectDirs(
   allProjectFiles: readonly FileEntry[]
 ): string[] {
   if (!projectRoot) return [];
-  const set = new Set<string>([projectRoot]);
+  const rootClean = stripTrailingSeparators(projectRoot);
+  const seen = new Set<string>([workspacePathCompareKey(rootClean)]);
+  const dirs: string[] = [rootClean];
+  const addDir = (dir: string) => {
+    const key = workspacePathCompareKey(dir);
+    if (!seen.has(key)) {
+      seen.add(key);
+      dirs.push(dir);
+    }
+  };
   for (const d of dirEntries) {
-    if (d.isDirectory) set.add(d.path);
+    if (d.isDirectory) addDir(d.path);
   }
   for (const f of allProjectFiles) {
-    const idx = f.relativePath.lastIndexOf("/");
-    if (idx > 0) {
-      const parts = f.relativePath.slice(0, idx).split("/");
-      let acc = projectRoot.replace(/\/$/, "");
-      for (const p of parts) {
-        acc = `${acc}/${p}`;
-        set.add(acc);
+    const parts = splitRelativeSegments(f.relativePath);
+    if (parts.length > 1) {
+      let acc = rootClean;
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        acc = joinWorkspacePath(acc, parts[i]!);
+        addDir(acc);
       }
     }
   }
-  return Array.from(set).sort((a, b) => naturalCollator.compare(a, b));
+  return dirs.sort((a, b) => naturalCollator.compare(a, b));
 }
 
 export function filterAndSortSpaceEntries(params: {
@@ -267,14 +293,12 @@ export function buildSpaceBreadcrumbs(
   currentDir: string | null
 ): Array<{ label: string; path: string }> {
   if (!project || !currentDir) return [];
-  const rel = currentDir.startsWith(project.path)
-    ? currentDir.slice(project.path.length).replace(/^\/+/, "")
-    : "";
-  const parts = rel ? rel.split("/") : [];
+  const rel = relativeWorkspacePath(currentDir, project.path) ?? "";
+  const parts = splitRelativeSegments(rel);
   const items: Array<{ label: string; path: string }> = [{ label: project.name, path: project.path }];
   let acc = project.path;
   for (const part of parts) {
-    acc = `${acc.replace(/\/$/, "")}/${part}`;
+    acc = joinWorkspacePath(acc, part);
     items.push({ label: part, path: acc });
   }
   return items;

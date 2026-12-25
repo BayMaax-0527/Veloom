@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { pathToFileUrl } from "@veloom/shared/WorkspacePath.js";
 import { splitLeadingDocMetaPrefix } from "../../../shared/src/DocDictationHelpers.js";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
@@ -360,7 +361,7 @@ function MarkdownEditorDocument({
 
   const handleCopyBlockLink = useCallback(
     (anchor: string) => {
-      const target = documentFilePath ? `file://${encodeURI(documentFilePath)}#${anchor}` : `#${anchor}`;
+      const target = documentFilePath ? `${pathToFileUrl(documentFilePath)}#${anchor}` : `#${anchor}`;
       void navigator.clipboard?.writeText(target).then(() => {
         flashToast(t("cc.mdEditor.copiedBlockLink"), 2000);
       });
@@ -577,6 +578,7 @@ function MarkdownEditorDocument({
       onKeyDownCapture={(event) => {
         if (
           !event.nativeEvent.isComposing &&
+          event.keyCode !== 229 &&
           event.currentTarget.getClientRects().length &&
           (event.metaKey || event.ctrlKey) &&
           event.key.toLowerCase() === "s"

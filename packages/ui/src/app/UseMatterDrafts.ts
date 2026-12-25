@@ -1,4 +1,5 @@
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { insertWelcomePrompt } from "../components/ChatWelcomeLaunchpadModel.js";
 import {
   movedAttachment,
@@ -215,7 +216,7 @@ function useScopedDraft<T>(
   }, [access]);
 
   useProjectPathChange((change) => {
-    if (projectRoot !== change.root) return;
+    if (!sameWorkspacePath(projectRoot, change.root)) return;
     const affected = (entry: Draft<T>) =>
       entry.ordinary.some((item) => {
         const ref = projection.reference(item);
@@ -313,7 +314,7 @@ function useScopedDraft<T>(
               projectRoot &&
               ref?.kind === "file" &&
               !ref.isExternal &&
-              ref.path?.startsWith(projectRoot.replace(/\/+$/, "") + "/") &&
+              isPathWithinRoot(ref.path, projectRoot) &&
               ref.fileIdentity === undefined;
             ordinary.push(pin ? projection.replace(item, { ...ref, fileIdentity: "pending" }) : item);
             return;

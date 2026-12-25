@@ -1,4 +1,13 @@
 import { t } from "@veloom/shared/I18n.js";
+import {
+  alignPathToRoot,
+  dirnameWorkspacePath,
+  fileUrlToWorkspacePath,
+  isAbsoluteWorkspacePath,
+  isWindowsDrivePath,
+  resolveWorkspacePath,
+  stripTrailingSeparators,
+} from "@veloom/shared/WorkspacePath.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
 import type { SearchLocation } from "@veloom/shared/Types.js";
@@ -337,30 +346,27 @@ function parseFileHref(
     return {};
   };
 
-  if (trimmed.startsWith("file://")) {
-    try {
-      const withoutScheme = trimmed.replace(/^file:\/\//, "");
-      const hashIdx = withoutScheme.indexOf("#");
-      const rawPath = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
-      const rawHash = hashIdx >= 0 ? withoutScheme.slice(hashIdx + 1) : undefined;
-      let decoded = decodeURIComponent(rawPath);
-      const anchor = parseAnchorForPath(decoded, rawHash);
-      let line = anchor.line;
-      if (!line && !anchor.location) {
-        const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
-        if (m && m[1]) {
-          decoded = m[1];
-          line = Number.parseInt(m[2]!, 10);
-        }
+  if (/^file:\/\//i.test(trimmed)) {
+    const hashIdx = trimmed.indexOf("#");
+    const rawUrl = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+    const rawHash = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : undefined;
+    let decoded = fileUrlToWorkspacePath(rawUrl);
+    if (!decoded) return null;
+    const anchor = parseAnchorForPath(decoded, rawHash);
+    let line = anchor.line;
+    if (!line && !anchor.location) {
+      const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
+      if (m && m[1]) {
+        decoded = m[1];
+        line = Number.parseInt(m[2]!, 10);
       }
-      return { path: decoded, line, location: anchor.location };
-    } catch {
-      return null;
     }
+    return { path: alignPathToRoot(decoded, projectRoot), line, location: anchor.location };
   }
 
-  // Skip web URLs, mailto, anchors, javascript, data
-  if (/^(?:https?:|mailto:|javascript:|data:|#)/i.test(trimmed)) return null;
+  // Skip anchors and non-drive URI schemes (http:, mailto:, javascript:, data:, smb:, tel:, etc.)
+  if (trimmed.startsWith("#")) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !isWindowsDrivePath(trimmed)) return null;
 
   const hashIdx = trimmed.indexOf("#");
   const rawPath = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
@@ -377,22 +383,19 @@ function parseFileHref(
 
   const anchor = parseAnchorForPath(decoded, rawHash);
 
-  if (decoded.startsWith("/")) {
-    return { path: decoded, line: anchor.line, location: anchor.location };
+  if (isAbsoluteWorkspacePath(decoded)) {
+    return { path: alignPathToRoot(decoded, projectRoot), line: anchor.line, location: anchor.location };
   }
 
   const baseDir = documentFilePath
-    ? documentFilePath.replace(/\/[^/]+$/, "")
-    : projectRoot?.replace(/\/+$/, "");
+    ? dirnameWorkspacePath(documentFilePath)
+    : projectRoot
+      ? stripTrailingSeparators(projectRoot)
+      : "";
   if (!baseDir) return null;
 
-  const stack: string[] = [];
-  for (const seg of `${baseDir}/${decoded}`.split("/")) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") stack.pop();
-    else stack.push(seg);
-  }
-  return { path: `/${stack.join("/")}`, line: anchor.line, location: anchor.location };
+  const resolved = resolveWorkspacePath(baseDir, decoded);
+  return { path: alignPathToRoot(resolved, projectRoot), line: anchor.line, location: anchor.location };
 }
 
 function getJsxAttr(node: MdxJsxFlowElement | MdxJsxTextElement, name: string): string {

@@ -1,5 +1,6 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { alignPathToRoot, isAbsoluteWorkspacePath, joinWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   PlanReviewRequest,
   ProjectRecord,
@@ -354,9 +355,9 @@ export function useRightPaneHandlers(opts: {
     (relOrAbsPath: string) => {
       if (!activeProject || !relOrAbsPath.trim()) return;
       const trimmed = relOrAbsPath.trim();
-      const absPath = trimmed.startsWith("/")
-        ? trimmed
-        : `${activeProject.path.replace(/\/$/, "")}/${trimmed.replace(/^\/+/, "")}`;
+      const absPath = isAbsoluteWorkspacePath(trimmed)
+        ? alignPathToRoot(trimmed, activeProject.path)
+        : joinWorkspacePath(activeProject.path, trimmed);
       openSpaceFile(absPath);
     },
     [activeProject, openSpaceFile]

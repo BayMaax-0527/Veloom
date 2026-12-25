@@ -1,4 +1,10 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import {
+  basenameWorkspacePath,
+  isPathEqualOrWithinRoot,
+  relativeWorkspacePath,
+  sameWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { Folder } from "lucide-react";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
@@ -88,19 +94,17 @@ export function SpaceDialogs({
             {moveTargets && <MovePreview paths={moveTargets} root={project.path} hidden={selection.hidden} />}
             <div className="space-move-dir-list">
               {projectDirs.map((dir) => {
-                const insideSelection = moveTargets?.some(
-                  (source) => dir === source || dir.startsWith(`${source}/`)
-                );
-                const rel =
-                  dir === project.path
-                    ? t("sf.catalog.rootDirOption", { name: project.name })
-                    : dir.slice(project.path.length).replace(/^\/+/, "");
+                const insideSelection = moveTargets?.some((source) => isPathEqualOrWithinRoot(dir, source));
+                const rel = sameWorkspacePath(dir, project.path)
+                  ? t("sf.catalog.rootDirOption", { name: project.name })
+                  : (relativeWorkspacePath(dir, project.path) ?? basenameWorkspacePath(dir));
+                const isSelected = sameWorkspacePath(moveDestination, dir);
                 return (
                   <button
                     key={dir}
                     type="button"
-                    className={`vl-nav-row ${moveDestination === dir ? "active" : ""}`}
-                    aria-current={moveDestination === dir ? "page" : undefined}
+                    className={`vl-nav-row ${isSelected ? "active" : ""}`}
+                    aria-current={isSelected ? "page" : undefined}
                     disabled={moving || insideSelection}
                     title={insideSelection ? t("sf.catalog.cannotMoveIntoSelf") : undefined}
                     onClick={() => onChangeMoveDestination(dir)}
@@ -137,7 +141,12 @@ export function SpaceDialogs({
       <Dialog.Root open={active && createModal !== null} onOpenChange={(o) => !o && onCloseCreateModal()}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
+          <Dialog.Content
+            className="vl-dialog-content"
+            onEscapeKeyDown={(e) => {
+              if (e.isComposing || e.keyCode === 229) e.preventDefault();
+            }}
+          >
             <Dialog.Title className="vl-dialog-title">
               {createModal === "markdown"
                 ? t("sf.common.newMarkdown")
@@ -163,6 +172,7 @@ export function SpaceDialogs({
               value={createName}
               onChange={(e) => onChangeCreateName(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter" && createName.trim()) onSubmitCreate();
               }}
             />
@@ -192,7 +202,12 @@ export function SpaceDialogs({
       <Dialog.Root open={active && renameTarget !== null} onOpenChange={(o) => !o && onCloseRename()}>
         <Dialog.Portal>
           <Dialog.Overlay className="vl-dialog-overlay" />
-          <Dialog.Content className="vl-dialog-content">
+          <Dialog.Content
+            className="vl-dialog-content"
+            onEscapeKeyDown={(e) => {
+              if (e.isComposing || e.keyCode === 229) e.preventDefault();
+            }}
+          >
             <Dialog.Title className="vl-dialog-title">{t("sf.common.rename")}</Dialog.Title>
             <input
               className="text-input"
@@ -200,6 +215,7 @@ export function SpaceDialogs({
               value={renameValue}
               onChange={(e) => onChangeRenameValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter" && renameValue.trim()) onSubmitRename();
               }}
             />

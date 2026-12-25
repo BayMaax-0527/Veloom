@@ -1,3 +1,4 @@
+import { isPathWithinRoot, sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import type {
   CanvasDraftRecord,
   FileEntry,
@@ -226,7 +227,7 @@ export function RightWorkbenchTabBody({
               fileChangedSignal={fileChangedSignal}
               drafts={pendingDrafts}
               onOpenFile={(filePath, line) => {
-                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line);
                 }
               }}
@@ -285,7 +286,7 @@ export function RightWorkbenchTabBody({
               onApprove={onApprovePlanReview}
               onClose={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
@@ -308,7 +309,7 @@ export function RightWorkbenchTabBody({
               onInsertToComposer={onInsertSidechatReply ?? (() => {})}
               onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
@@ -330,7 +331,7 @@ export function RightWorkbenchTabBody({
               onSendMessage={subagentCollab?.onSendSubagentMessage ?? (async () => ({ ok: false }))}
               onCloseTab={() => onCloseTab?.(tab.id)}
               onOpenLocalFile={(filePath, line, location) => {
-                if (projectRoot && filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                if (projectRoot && isPathWithinRoot(filePath, projectRoot)) {
                   onOpenFile(buildFileEntryFromPath(filePath, projectRoot), "preview", false, line, location);
                 }
               }}
@@ -340,7 +341,7 @@ export function RightWorkbenchTabBody({
         }
 
         if (tab.kind === "preview" && projectRoot) {
-          const tabDrafts = pendingDrafts.filter((d) => d.filePath === tab.entry.path);
+          const tabDrafts = pendingDrafts.filter((d) => sameWorkspacePath(d.filePath, tab.entry.path));
           return (
             <ErrorBoundary
               key={tab.id}
@@ -364,7 +365,7 @@ export function RightWorkbenchTabBody({
                 onOpenInlineAiReply={onOpenInlineAiReply}
                 onDirtyChange={(dirty) => onSetTabDirty(tab.id, dirty)}
                 onOpenLocalFile={(p, line, location) => {
-                  if (p.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+                  if (isPathWithinRoot(p, projectRoot)) {
                     onOpenFile(buildFileEntryFromPath(p, projectRoot), "preview", false, line, location);
                   }
                 }}

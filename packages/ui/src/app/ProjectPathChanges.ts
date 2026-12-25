@@ -1,3 +1,9 @@
+import {
+  basenameWorkspacePath,
+  joinWorkspacePath,
+  rebaseWorkspacePath,
+  relativeWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { buildBatchOfficePrompt } from "../../../shared/src/OfficeBatchPrompts.js";
 import { useLayoutEffect, useRef } from "react";
 import type { FileEntry, PromptAttachment } from "../../../shared/src/Types.js";
@@ -32,26 +38,25 @@ export function useProjectPathChange(listener: Listener) {
 }
 
 export function movedPath(path: string, change: ProjectPathChange): string {
-  if (path === change.from || (change.directory && path.startsWith(change.from + "/")))
-    return change.to + path.slice(change.from.length);
-  return path;
+  return rebaseWorkspacePath(path, change.from, change.to, change.directory);
 }
 
-const prefix = (root: string) => root.replace(/\/+$/, "") + "/";
 export function movedRelative(path: string, change: ProjectPathChange) {
-  const base = prefix(change.root);
-  return movedPath(base + path, change).slice(base.length);
+  const joined = joinWorkspacePath(change.root, path);
+  const next = movedPath(joined, change);
+  if (next === joined) return path;
+  return relativeWorkspacePath(next, change.root) ?? path;
 }
 
 export function movedEntry(entry: FileEntry, change: ProjectPathChange): FileEntry {
   const path = movedPath(entry.path, change);
   if (path === entry.path) return entry;
-  const name = path.split("/").pop()!;
+  const name = basenameWorkspacePath(path) || entry.name;
   return {
     ...entry,
     path,
     name,
-    relativePath: path.slice(prefix(change.root).length),
+    relativePath: relativeWorkspacePath(path, change.root) ?? entry.relativePath,
     ext: entry.isDirectory ? "" : extractLowerExt(name),
   };
 }
@@ -65,8 +70,8 @@ export function movedAttachment(item: PromptAttachment, change: ProjectPathChang
     ...item,
     id,
     path,
-    relativePath: path.slice(prefix(change.root).length),
-    name: path.split("/").pop()!,
+    relativePath: relativeWorkspacePath(path, change.root) ?? item.relativePath,
+    name: basenameWorkspacePath(path) || item.name,
   };
 }
 

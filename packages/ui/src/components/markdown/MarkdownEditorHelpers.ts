@@ -1,4 +1,12 @@
 import { t } from "@veloom/shared/I18n.js";
+import {
+  computeRelativePosixHref,
+  dirnameWorkspacePath,
+  isAbsoluteWorkspacePath,
+  joinWorkspacePath,
+  pathToFileUrl,
+  stripTrailingSeparators,
+} from "@veloom/shared/WorkspacePath.js";
 import { pushFloatingToast } from "../FloatingToast.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 
@@ -119,21 +127,12 @@ export function computeRelativeMarkdownHref(
   documentFilePath?: string,
   projectRoot?: string
 ): string {
-  const normTarget = targetAbsPath.replaceAll("\\", "/");
   const baseDir = documentFilePath
-    ? documentFilePath.replaceAll("\\", "/").replace(/\/[^/]+$/, "")
-    : projectRoot?.replaceAll("\\", "/").replace(/\/+$/, "") || "";
-  if (!baseDir) return normTarget;
-  const fromParts = baseDir.split("/").filter(Boolean);
-  const toParts = normTarget.split("/").filter(Boolean);
-  let common = 0;
-  while (common < fromParts.length && common < toParts.length && fromParts[common] === toParts[common]) {
-    common += 1;
-  }
-  const ups = Array.from({ length: fromParts.length - common }, () => "..");
-  const rel = [...ups, ...toParts.slice(common)].join("/");
-  const prefixed = rel.startsWith(".") ? rel : `./${rel}`;
-  return prefixed.replace(/ /g, "%20");
+    ? dirnameWorkspacePath(documentFilePath)
+    : projectRoot
+      ? stripTrailingSeparators(projectRoot)
+      : "";
+  return computeRelativePosixHref(targetAbsPath, baseDir);
 }
 
 export function formatPickedAttachmentsAsMarkdown(
@@ -141,11 +140,10 @@ export function formatPickedAttachmentsAsMarkdown(
   documentFilePath?: string,
   projectRoot?: string
 ): string {
-  const normRoot = projectRoot?.replaceAll("\\", "/").replace(/\/+$/, "") || "";
   const formatted = items.map((item) => {
     const safeLabel = item.label.replace(/[[\]]/g, "");
-    if (!item.isExternal && (item.absPath || (normRoot && !item.target.startsWith("/")))) {
-      const absTarget = item.absPath || `${normRoot}/${item.target.replace(/^\.\//, "")}`;
+    if (!item.isExternal && (item.absPath || (projectRoot && !isAbsoluteWorkspacePath(item.target)))) {
+      const absTarget = item.absPath || joinWorkspacePath(projectRoot!, item.target);
       const href = computeRelativeMarkdownHref(absTarget, documentFilePath, projectRoot);
       if (item.isImage) {
         const alt = safeLabel.replace(/\.[^.]+$/, "");
@@ -154,8 +152,7 @@ export function formatPickedAttachmentsAsMarkdown(
       return `[${safeLabel}](${href})`;
     }
     const rawAbs = item.absPath || item.target;
-    const encoded = encodeURI(rawAbs.replaceAll("\\", "/"));
-    const fileUrl = encoded.startsWith("file://") ? encoded : `file://${encoded}`;
+    const fileUrl = pathToFileUrl(rawAbs);
     return `[${safeLabel}](${fileUrl})`;
   });
 

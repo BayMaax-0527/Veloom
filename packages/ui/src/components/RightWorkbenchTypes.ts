@@ -1,4 +1,10 @@
 import { t } from "@veloom/shared/I18n.js";
+import {
+  basenameWorkspacePath,
+  isPathWithinRoot,
+  joinWorkspacePath,
+  relativeWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import type {
   FileEntry,
@@ -280,14 +286,16 @@ export function upsertSubagentTab(
 }
 
 export function buildFileEntryFromPath(filePath: string, projectRoot: string): FileEntry {
-  const normRoot = projectRoot.replace(/\/+$/, "");
-  const rel = filePath.slice(normRoot.length).replace(/^\/+/, "");
-  const name = rel.split("/").pop() || rel;
+  const rel = relativeWorkspacePath(filePath, projectRoot) ?? basenameWorkspacePath(filePath);
+  const canonicalPath = isPathWithinRoot(filePath, projectRoot)
+    ? joinWorkspacePath(projectRoot, rel)
+    : filePath;
+  const name = basenameWorkspacePath(canonicalPath) || rel;
   const dotIdx = name.lastIndexOf(".");
   const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : "";
   return {
     name,
-    path: filePath,
+    path: canonicalPath,
     relativePath: rel,
     isDirectory: false,
     size: 0,

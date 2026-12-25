@@ -1,4 +1,9 @@
 import { t as translate } from "@veloom/shared/I18n.js";
+import {
+  isPathEqualOrWithinRoot,
+  isPathWithinRoot,
+  sameWorkspacePath,
+} from "@veloom/shared/WorkspacePath.js";
 import { FileDiff } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -102,9 +107,11 @@ export function resolveTabsAfterFileDeleted(
   nextActiveId: string;
   createdGuide: Extract<RightTabItem, { kind: "guide" }> | null;
 } {
-  const prefix = `${targetPath.replace(/\/+$/, "")}/`;
   const matchesDeleted = (t: RightTabItem) =>
-    t.kind === "preview" && (!isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix));
+    t.kind === "preview" &&
+    (isDirectory
+      ? isPathEqualOrWithinRoot(t.entry.path, targetPath)
+      : sameWorkspacePath(t.entry.path, targetPath));
   const deletedPaths: string[] = [];
   const remaining: RightTabItem[] = [];
   for (const tab of snapshot) {
@@ -466,9 +473,7 @@ export function RightWorkbenchPane({
   // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line, pdf#pN&quote=)
   useEffect(() => {
     if (!requestedFilePath || !projectRoot) return;
-    const normReq = requestedFilePath.replaceAll("\\", "/");
-    const normRoot = projectRoot.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
-    if (normReq.startsWith(normRoot)) {
+    if (isPathWithinRoot(requestedFilePath, projectRoot)) {
       openFileInTab(
         buildFileEntryFromPath(requestedFilePath, projectRoot),
         "preview",
@@ -683,10 +688,11 @@ export function RightWorkbenchPane({
       clearEditorDraft(deletedPath, "md");
       clearEditorDraft(deletedPath, "map");
     }
-    const prefix = `${targetPath.replace(/\/+$/, "")}/`;
     const matchesDeleted = (t: RightTabItem) => {
       if (t.kind !== "preview") return false;
-      return !isDirectory ? t.entry.path === targetPath : t.entry.path.startsWith(prefix);
+      return isDirectory
+        ? isPathEqualOrWithinRoot(t.entry.path, targetPath)
+        : sameWorkspacePath(t.entry.path, targetPath);
     };
     setTabs((prev) => {
       const filtered = prev.filter((t) => !matchesDeleted(t));
@@ -722,7 +728,7 @@ export function RightWorkbenchPane({
       tone: "success",
     });
     await onRefreshDrafts();
-    if (draft.filePath && draft.filePath.startsWith(projectRoot.replace(/\/$/, "") + "/")) {
+    if (draft.filePath && isPathWithinRoot(draft.filePath, projectRoot)) {
       openFileInTab(buildFileEntryFromPath(draft.filePath, projectRoot));
     }
   }
@@ -766,7 +772,7 @@ export function RightWorkbenchPane({
   });
   const activeTab = visibleTabs.find((t) => t.id === activeTabId) ?? null;
   useProjectPathChange(({ root, from, to, directory }) => {
-    if (root === projectRoot) handleFileRenamed(from, to, directory);
+    if (sameWorkspacePath(root, projectRoot)) handleFileRenamed(from, to, directory);
   });
 
   const activePreviewEntry = activeTab?.kind === "preview" ? activeTab.entry : null;
@@ -784,9 +790,11 @@ export function RightWorkbenchPane({
   const activeTabHasOwnDrafts = Boolean(
     activePreviewPath &&
       activePreviewSupportsDraftUi &&
-      pendingDrafts.some((d) => d.filePath === activePreviewPath)
+      pendingDrafts.some((d) => sameWorkspacePath(d.filePath, activePreviewPath))
   );
-  const externalDrafts = pendingDrafts.filter((d) => !activePreviewPath || d.filePath !== activePreviewPath);
+  const externalDrafts = pendingDrafts.filter(
+    (d) => !activePreviewPath || !sameWorkspacePath(d.filePath, activePreviewPath)
+  );
 
   return (
     <aside

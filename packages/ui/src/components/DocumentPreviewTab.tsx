@@ -1,3 +1,4 @@
+import { sameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import { FileText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -318,7 +319,7 @@ function DocumentPreviewFile({
 
   // Handle external disk updates
   useEffect(() => {
-    if (!fileChangedSignal || fileChangedSignal.filePath !== entry.path) return;
+    if (!fileChangedSignal || !sameWorkspacePath(fileChangedSignal.filePath, entry.path)) return;
     if (lastHandledSignalSeqRef.current === fileChangedSignal.seq) return;
     lastHandledSignalSeqRef.current = fileChangedSignal.seq;
     // Ignore file-watcher echo triggered by our own auto-save
@@ -587,12 +588,10 @@ function DocumentPreviewFile({
           <div className="dp-placeholder">{t("cm.doc.loadingFile")}</div>
         ) : errorText ? (
           <div className="dp-placeholder">
-            {t("cm.doc.readFailed", { message: errorText })}
-            {isMap && (
-              <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void loadContent()}>
-                {t("cm.doc.reloadFile")}
-              </button>
-            )}
+            <span>{t("cm.doc.readFailed", { message: errorText })}</span>
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void loadContent()}>
+              {t("cm.doc.reloadFile")}
+            </button>
           </div>
         ) : isMap ? (
           <MindMapCanvas

@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { basenameWorkspacePath } from "@veloom/shared/WorkspacePath.js";
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Edit3,
   FileCheck2,
+  FileText,
   Layers,
   Presentation,
+  RefreshCw,
   Sparkles,
   StickyNote,
   X,
@@ -91,7 +94,7 @@ export function OfficeDocPreview({
 }: Props) {
   const { t } = useT();
   const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
-  const displayName = fileName || relativePath.split("/").pop() || relativePath;
+  const displayName = fileName || basenameWorkspacePath(relativePath) || relativePath;
   const hasPdfLayer = Boolean(data.pdfBase64);
   const canUsePdfLayout = hasPdfLayer && !data.pdfCjkDegraded;
   const defaultNonPdfMode: "canvas" | "structured" =
@@ -326,11 +329,78 @@ export function OfficeDocPreview({
     );
   }
 
+  const backButton = onBack ? (
+    <button
+      type="button"
+      className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
+      title={resolvedBackLabel}
+      aria-label={resolvedBackLabel}
+      onClick={onBack}
+    >
+      <ArrowLeft size={15} />
+    </button>
+  ) : null;
+
   if (data.kind === "pdf") {
+    const fallbackItems: ToolbarActionItem[] = [
+      ...(onReloadFromDisk
+        ? [
+            {
+              id: "pdf-fallback-reload",
+              label: t("cm.doc.reloadFile"),
+              icon: <RefreshCw size={14} />,
+              display: "pill" as const,
+              priority: 5,
+              onSelect: () => void onReloadFromDisk(),
+            },
+          ]
+        : []),
+      ...(onAskHere
+        ? [
+            {
+              id: "pdf-fallback-ask",
+              label: t("sf.common.askHere"),
+              icon: <Sparkles size={14} />,
+              display: "pill" as const,
+              priority: 10,
+              onSelect: onAskHere,
+            },
+          ]
+        : []),
+    ];
     return (
       <div className={`office-wrap${compact ? " compact" : ""}`}>
+        <header
+          className="editor-header office-single-header"
+          role="toolbar"
+          aria-label={t("sf.pdf.toolbarAria")}
+        >
+          <div className="editor-header-start">
+            {backButton}
+            <span
+              className="vl-capsule-pill vl-capsule-identity editor-identity"
+              title={filePath || relativePath}
+            >
+              <FileText size={14} />
+              <strong>{displayName}</strong>
+            </span>
+          </div>
+          <div className="editor-header-actions">
+            <ResponsiveToolbarActions
+              items={fallbackItems}
+              menuLabel={t("sf.pdf.moreActions")}
+              extraMenuChildren={fileActions}
+            />
+          </div>
+        </header>
         <div className="space-empty">
-          {data.warnings?.length ? data.warnings.join(" ") : t("sf.office.pdfLoadFailed")}
+          <span>{data.warnings?.length ? data.warnings.join(" ") : t("sf.office.pdfLoadFailed")}</span>
+          {onReloadFromDisk && (
+            <button type="button" className="btn-ghost mm-tool-btn" onClick={() => void onReloadFromDisk()}>
+              <RefreshCw size={13} />
+              <span>{t("cm.doc.reloadFile")}</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -448,6 +518,34 @@ export function OfficeDocPreview({
       ? Math.round(pptBaseW * activePptZoom)
       : undefined;
 
+  const slideNavCapsule = (
+    <div className="vl-capsule-view pdf-page-capsule" role="group" aria-label={t("sf.office.slideNavAria")}>
+      <button
+        type="button"
+        className="vl-capsule-view-btn"
+        disabled={slideIdx <= 0}
+        onClick={() => goSlide(slideIdx - 1)}
+        title={t("sf.office.prevSlide")}
+        aria-label={t("sf.office.prevSlide")}
+      >
+        <ChevronLeft size={13} />
+      </button>
+      <span className="dp-zoom-label">
+        {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
+      </span>
+      <button
+        type="button"
+        className="vl-capsule-view-btn"
+        disabled={slideIdx >= slides.length - 1}
+        onClick={() => goSlide(slideIdx + 1)}
+        title={t("sf.office.nextSlide")}
+        aria-label={t("sf.office.nextSlide")}
+      >
+        <ChevronRight size={13} />
+      </button>
+    </div>
+  );
+
   return (
     <div className={`office-wrap${compact ? " compact" : ""}`}>
       <header
@@ -456,17 +554,7 @@ export function OfficeDocPreview({
         aria-label={t("sf.office.slideToolbarAria")}
       >
         <div className="editor-header-start">
-          {onBack && (
-            <button
-              type="button"
-              className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
-              title={resolvedBackLabel}
-              aria-label={resolvedBackLabel}
-              onClick={onBack}
-            >
-              <ArrowLeft size={15} />
-            </button>
-          )}
+          {backButton}
           <span
             className="vl-capsule-pill vl-capsule-identity editor-identity"
             title={filePath || relativePath}
@@ -474,37 +562,7 @@ export function OfficeDocPreview({
             <Presentation size={14} />
             <strong>{displayName}</strong>
           </span>
-          {compact && slides.length > 0 && (
-            <div
-              className="vl-capsule-view pdf-page-capsule"
-              role="group"
-              aria-label={t("sf.office.slideNavAria")}
-            >
-              <button
-                type="button"
-                className="vl-capsule-view-btn"
-                disabled={slideIdx <= 0}
-                onClick={() => goSlide(slideIdx - 1)}
-                title={t("sf.office.prevSlide")}
-                aria-label={t("sf.office.prevSlide")}
-              >
-                <ChevronLeft size={13} />
-              </button>
-              <span className="dp-zoom-label">
-                {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
-              </span>
-              <button
-                type="button"
-                className="vl-capsule-view-btn"
-                disabled={slideIdx >= slides.length - 1}
-                onClick={() => goSlide(slideIdx + 1)}
-                title={t("sf.office.nextSlide")}
-                aria-label={t("sf.office.nextSlide")}
-              >
-                <ChevronRight size={13} />
-              </button>
-            </div>
-          )}
+          {compact && slides.length > 0 && slideNavCapsule}
         </div>
 
         <div className="editor-header-actions">
@@ -520,37 +578,7 @@ export function OfficeDocPreview({
                       }),
                       icon: <ChevronRight size={14} />,
                       priority: 5,
-                      control: (
-                        <div
-                          className="vl-capsule-view pdf-page-capsule"
-                          role="group"
-                          aria-label={t("sf.office.slideNavAria")}
-                        >
-                          <button
-                            type="button"
-                            className="vl-capsule-view-btn"
-                            disabled={slideIdx <= 0}
-                            onClick={() => goSlide(slideIdx - 1)}
-                            title={t("sf.office.prevSlide")}
-                            aria-label={t("sf.office.prevSlide")}
-                          >
-                            <ChevronLeft size={13} />
-                          </button>
-                          <span className="dp-zoom-label">
-                            {currentSlide ? currentSlide.slideNumber : 0} / {slides.length}
-                          </span>
-                          <button
-                            type="button"
-                            className="vl-capsule-view-btn"
-                            disabled={slideIdx >= slides.length - 1}
-                            onClick={() => goSlide(slideIdx + 1)}
-                            title={t("sf.office.nextSlide")}
-                            aria-label={t("sf.office.nextSlide")}
-                          >
-                            <ChevronRight size={13} />
-                          </button>
-                        </div>
-                      ),
+                      control: slideNavCapsule,
                       submenu: [
                         {
                           id: "ppt-prev",
@@ -805,6 +833,7 @@ export function OfficeDocPreview({
 
       {currentSlide && (selectedSlideBlock || anchorWholeSlide) && (
         <FloatingSelectionBar
+          ariaLabel={t("sf.office.slideToolbarAria")}
           boundaryRef={pptStageRef}
           repositionKey={`${currentSlide.slideNumber}:${selectedSlideBlock?.id ?? "whole"}:${activePptZoom}`}
           getAnchor={() =>
@@ -866,6 +895,7 @@ export function OfficeDocPreview({
                 onAnchorChange(null);
               }}
               title={t("sf.common.clearAnchor")}
+              aria-label={t("sf.common.clearAnchor")}
             >
               <X size={13} />
             </button>
