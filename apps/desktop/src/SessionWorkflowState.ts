@@ -178,7 +178,8 @@ export class SessionWorkflowManager {
     outcome: "completed" | "cancelled" | "error",
     errorMessage?: string
   ): void {
-    const rec = this.getOrCreate(sessionId);
+    const rec = this.sessions.get(sessionId);
+    if (!rec) return;
     rec.running = false;
     if (outcome === "cancelled" || outcome === "error") {
       if (rec.questionWaiter) {

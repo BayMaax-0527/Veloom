@@ -616,11 +616,13 @@ export function createWindow(rt: MainRuntime): void {
   guardSurfaceNavigation(createdWin.webContents);
   createdWin.on("closed", () => {
     stopActiveFileWatcher(rt);
+    rt.terminalManager?.disposeAll();
     if (rt.mainWindow === createdWin) rt.mainWindow = null;
   });
   rt.mainWindow.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
       stopActiveFileWatcher(rt);
+      rt.terminalManager?.disposeAll();
     }
   });
 

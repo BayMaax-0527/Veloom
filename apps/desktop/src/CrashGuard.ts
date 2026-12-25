@@ -146,6 +146,9 @@ export function attachWindowResilience(
 
   wc.on("render-process-gone", (_event, details) => {
     stopActiveFileWatcher(rt);
+    if (rt.mainWindow === win || options.label === "MainWindow") {
+      rt.terminalManager?.disposeAll();
+    }
     appendRuntimeDiagnostic(
       "error",
       "renderer-crash",

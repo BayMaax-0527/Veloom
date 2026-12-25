@@ -9,8 +9,9 @@ import type {
 import { inspectNativeSearchCapability } from "../../../packages/acp-gateway/src/ApiNativeSearch.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
-import { appendCancelledNoticeBlock } from "./ConversationHistory.js";
-import { electronFetch, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { FAILED_USER_TURN_BLOCK_ID, appendCancelledNoticeBlock } from "./ConversationHistory.js";
+import { electronFetch, extractAcpPromptUsage, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { isSessionDeleting } from "./MainTurnHelpers.js";
 import { runApiAutoSessionTitleTask } from "./SessionAutoTitle.js";
 
 export function isLikelyNativeSlashCommand(
@@ -44,6 +45,29 @@ export function saveCancelledAssistant(params: {
   commitCancelled: () => void;
 }) {
   const { rt, sessionId, providerId, rawBlocks, handoffNotice, commitCancelled } = params;
+  const skippedRecord = {
+    id: "",
+    sessionId,
+    role: "assistant" as const,
+    content: "",
+    thought: "",
+    toolCalls: [],
+    blocks: [],
+    providerId,
+    createdAt: new Date().toISOString(),
+  };
+  if (isSessionDeleting(rt, sessionId)) {
+    return skippedRecord;
+  }
+  let existing: ReturnType<MainRuntime["db"]["getSession"]> = null;
+  try {
+    existing = rt.db?.getSession?.(sessionId) ?? null;
+  } catch {
+    return skippedRecord;
+  }
+  if (!existing || existing.archived) {
+    return skippedRecord;
+  }
   const sanitized = sanitizeBlocksForPersistence(rawBlocks);
   const persistedBlocks = appendCancelledNoticeBlock(
     handoffNotice ? [handoffNotice, ...sanitized] : sanitized
@@ -119,6 +143,108 @@ export function saveTurnAssistant(
 }
 
 export { recordDirectTurnUsage, type DirectUsageTotals } from "./DirectUsageCounter.js";
+
+export function markUserTurnMessageFailed(
+  rt: MainRuntime,
+  sessionId: string,
+  savedUserMessageId: string | null,
+  errorMessage: string,
+  notifyLoom: boolean
+): void {
+  if (!savedUserMessageId) return;
+  try {
+    if (!rt.db?.getSession?.(sessionId)) return;
+    rt.db.markMessageBlocks(savedUserMessageId, [
+      {
+        id: FAILED_USER_TURN_BLOCK_ID,
+        type: "notice",
+        severity: "warning",
+        title: t("rt.turn.failedTitle"),
+        description: errorMessage.slice(0, 240),
+      },
+    ]);
+  } catch {
+    return;
+  }
+  if (notifyLoom) {
+    void rt.loomCore?.sourceChanged?.("chat", sessionId);
+  }
+}
+
+export function recordAcpTurnUsage(
+  rt: MainRuntime,
+  params: {
+    sessionId: string;
+    projectId: string;
+    providerId: ProviderId;
+    modelId: string | null;
+    result: Parameters<typeof extractAcpPromptUsage>[0];
+    lastTurnUsage: Parameters<typeof extractAcpPromptUsage>[1];
+    acpSessionId: string | null;
+    startedAt: number;
+  }
+): void {
+  try {
+    if (!rt.db?.getSession?.(params.sessionId)) return;
+    const extracted = extractAcpPromptUsage(params.result, params.lastTurnUsage);
+    rt.db.recordUsageEvent({
+      sessionId: params.sessionId,
+      projectId: params.projectId,
+      source: "chat",
+      providerId: params.providerId,
+      modelId: params.modelId,
+      ...extracted,
+      costAmount: params.acpSessionId ? extracted.costAmount : null,
+      cumulativeCostSessionId: params.acpSessionId,
+      durationMs: Date.now() - params.startedAt,
+    });
+  } catch {
+    // ignore ledger write failure
+  }
+}
+
+export function shouldAutoCompactDirectTurn(
+  rt: MainRuntime,
+  brief: boolean,
+  totals: { maxContextUsed: number; maxContextSize: number }
+): boolean {
+  return Boolean(
+    !brief &&
+      rt.cachedPreferences.agent?.autoCompactEnabled &&
+      totals.maxContextSize > 0 &&
+      (totals.maxContextUsed / totals.maxContextSize) * 100 >=
+        (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
+  );
+}
+
+export function maybeScheduleFirstReplyAutoTitle(
+  rt: MainRuntime,
+  params: {
+    brief: boolean;
+    retry: boolean;
+    priorLength: number;
+    sessionId: string;
+    projectId: string;
+    providerId: ProviderId;
+    modelId: string | null;
+    profile: ApiProviderProfile;
+    userText: string;
+    assistantText: string;
+    attachments: PromptAttachment[];
+  }
+): void {
+  if (
+    params.brief ||
+    params.retry ||
+    params.priorLength !== 0 ||
+    !rt.autoTitleEligibleSessions.has(params.sessionId) ||
+    process.env.VELOOM_SMOKE_TEST === "1" ||
+    (params.userText.length === 0 && params.assistantText.trim().length === 0)
+  ) {
+    return;
+  }
+  scheduleApiAutoTitleTask(rt, params);
+}
 
 export function scheduleApiAutoTitleTask(
   rt: MainRuntime,

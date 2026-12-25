@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import type { MessageRecord, PromptAttachment, StreamEvent, TurnInboxItem } from "@veloom/shared/Types.js";
 import type { ApiChatTurnMessage } from "@veloom/acp-gateway";
@@ -14,6 +15,188 @@ import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisit
 import { enrichPromptWithSessionReferences } from "./SessionReferenceService.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { veloomLogger } from "./VeloomLogger.js";
+
+interface TrackedTurnEntry {
+  sessionId: string;
+  controller: AbortController;
+  done: Promise<void>;
+}
+
+const trackedTurnsByRuntime = new WeakMap<MainRuntime, Set<TrackedTurnEntry>>();
+const quiescingRuntimes = new WeakSet<MainRuntime>();
+const tearingDownSessions = new WeakMap<MainRuntime, Map<string, "delete" | "archive" | "hide">>();
+
+export function setRuntimeQuiescing(rt: MainRuntime, quiescing: boolean): void {
+  if (quiescing) quiescingRuntimes.add(rt);
+  else quiescingRuntimes.delete(rt);
+}
+
+export function isRuntimeQuiescing(rt: MainRuntime): boolean {
+  return quiescingRuntimes.has(rt);
+}
+
+export function beginSessionTeardown(
+  rt: MainRuntime,
+  sessionId: string,
+  reason: "delete" | "archive" | "hide"
+): () => void {
+  let map = tearingDownSessions.get(rt);
+  if (!map) {
+    map = new Map();
+    tearingDownSessions.set(rt, map);
+  }
+  const prev = map.get(sessionId);
+  map.set(sessionId, reason);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    const current = tearingDownSessions.get(rt);
+    if (!current) return;
+    if (prev !== undefined) current.set(sessionId, prev);
+    else current.delete(sessionId);
+  };
+}
+
+export function isSessionTearingDown(rt: MainRuntime, sessionId: string): boolean {
+  return Boolean(tearingDownSessions.get(rt)?.has(sessionId));
+}
+
+export function isSessionDeleting(rt: MainRuntime, sessionId: string): boolean {
+  return tearingDownSessions.get(rt)?.get(sessionId) === "delete";
+}
+
+export function trackActiveTurn(rt: MainRuntime, sessionId: string, controller: AbortController): () => void {
+  let set = trackedTurnsByRuntime.get(rt);
+  if (!set) {
+    set = new Set();
+    trackedTurnsByRuntime.set(rt, set);
+  }
+  let resolveDone!: () => void;
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+  const entry: TrackedTurnEntry = { sessionId, controller, done };
+  set.add(entry);
+  let settled = false;
+  return () => {
+    if (settled) return;
+    settled = true;
+    set?.delete(entry);
+    resolveDone();
+  };
+}
+
+async function awaitBoundedPromises(
+  promises: readonly Promise<unknown>[],
+  timeoutMs: number
+): Promise<boolean> {
+  if (promises.length === 0) return true;
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    await Promise.race([
+      Promise.allSettled(promises),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            timedOut = true;
+            resolve();
+          },
+          Math.max(50, timeoutMs)
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return !timedOut;
+}
+
+export async function waitForActiveTurn(
+  rt: MainRuntime,
+  sessionId: string,
+  timeoutMs = 3000
+): Promise<boolean> {
+  const set = trackedTurnsByRuntime.get(rt);
+  if (!set || set.size === 0) return true;
+  const matching = [...set].filter((entry) => entry.sessionId === sessionId).map((entry) => entry.done);
+  return awaitBoundedPromises(matching, timeoutMs);
+}
+
+export async function drainAllActiveTurns(rt: MainRuntime, timeoutMs = 4000): Promise<boolean> {
+  const deadline = Date.now() + Math.max(50, timeoutMs);
+  for (let pass = 0; pass < 4; pass += 1) {
+    const set = trackedTurnsByRuntime.get(rt);
+    if (!set || set.size === 0) return true;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return false;
+    const snapshot = [...set].map((entry) => entry.done);
+    const settled = await awaitBoundedPromises(snapshot, remainingMs);
+    if (!settled) return false;
+  }
+  const remaining = trackedTurnsByRuntime.get(rt);
+  return !remaining || remaining.size === 0;
+}
+
+export function emitTurnErrorIfSessionPresent(rt: MainRuntime, sessionId: string, message: string): void {
+  let sessionExists = true;
+  try {
+    sessionExists = Boolean(rt.db?.getSession?.(sessionId));
+  } catch {
+    sessionExists = false;
+  }
+  if (sessionExists && !isSessionTearingDown(rt, sessionId)) {
+    sendEvent(rt, { type: "turn_error", sessionId, error: message });
+  }
+}
+
+export function collectSessionAuthorizedPaths(
+  rt: MainRuntime,
+  safeAttachments: readonly PromptAttachment[],
+  prior: readonly MessageRecord[],
+  getAttachments: (msg: MessageRecord) => PromptAttachment[] | undefined
+): Set<string> {
+  const authorized = new Set<string>();
+  const add = (atts?: readonly PromptAttachment[]) => {
+    if (!atts) return;
+    for (const att of atts) {
+      if (att.path && rt.authorizedChatLocalPaths.has(att.path)) {
+        authorized.add(att.path);
+      }
+    }
+  };
+  add(safeAttachments);
+  for (const msg of prior) add(getAttachments(msg));
+  return authorized;
+}
+
+export function commitOverflowRecoveredScope(
+  rt: MainRuntime,
+  sessionId: string,
+  nextStream: string,
+  opts?: { unverified?: boolean }
+): boolean {
+  const latestScope = rt.db.historyScope?.(sessionId);
+  if (!latestScope) return false;
+  rt.db.saveHistoryScope?.(sessionId, {
+    ...latestScope,
+    salt: latestScope.salt ?? latestScope.stream,
+    stream: nextStream,
+    ...(opts?.unverified ? { recipient: "unverified" } : {}),
+  });
+  return true;
+}
+
+export function isCliAuthFailureMessage(message: string): boolean {
+  return (
+    message.includes("尚未完成登录授权") ||
+    /(?:authentication required|auth(?:entication)? failed|not logged in|please log ?in|login required)/i.test(
+      message
+    )
+  );
+}
 
 export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxItem[]): string {
   return items
@@ -38,7 +221,7 @@ export function scheduleQueuedFollowupTurn(
   sessionId: string,
   runFollowup: (text: string) => Promise<{ ok: boolean; error?: string }>
 ): boolean {
-  if (rt.isQuitting) return false;
+  if (rt.isQuitting || isRuntimeQuiescing(rt) || isSessionTearingDown(rt, sessionId)) return false;
   const inbox = rt.turnInboxes?.get(sessionId);
   if (!inbox) return false;
   if (inbox.hasNextStep) {
@@ -46,7 +229,13 @@ export function scheduleQueuedFollowupTurn(
     const combinedText = formatTurnInboxItemsForStandaloneTurn(stepItems).trim();
     if (stepItems.length > 0 && combinedText) {
       queueMicrotask(() => {
-        if (rt.isQuitting || !rt.db.getSession(sessionId) || rt.activeTurns.has(sessionId)) {
+        if (
+          rt.isQuitting ||
+          isRuntimeQuiescing(rt) ||
+          isSessionTearingDown(rt, sessionId) ||
+          !rt.db.getSession(sessionId) ||
+          rt.activeTurns.has(sessionId)
+        ) {
           inbox.returnClaims(stepItems, "nextStep");
           return;
         }
@@ -67,7 +256,12 @@ export function scheduleQueuedFollowupTurn(
       continue;
     }
     queueMicrotask(() => {
-      if (rt.isQuitting || !rt.db.getSession(sessionId)) {
+      if (
+        rt.isQuitting ||
+        isRuntimeQuiescing(rt) ||
+        isSessionTearingDown(rt, sessionId) ||
+        !rt.db.getSession(sessionId)
+      ) {
         inbox.returnClaims([nextItem], "nextTurn");
         return;
       }
@@ -218,18 +412,20 @@ export function validateDirectProfileForTurn(
   return null;
 }
 
-export function clearSessionTurnState(rt: MainRuntime, sessionId: string): void {
+export async function clearSessionTurnState(rt: MainRuntime, sessionId: string): Promise<void> {
   rt.turnInboxes?.get(sessionId)?.clear();
   rt.turnInboxes?.delete(sessionId);
   rt.sessionRecovery?.dismiss(sessionId);
   rt.sessionWorkflows?.disposeSession(sessionId);
-  rt.jobRegistry?.disposeSession(sessionId);
-  rt.sidechatService?.disposeSession(sessionId);
-  rt.subagents?.disposeSession(sessionId);
   rt.teamBoard?.disposeSession(sessionId);
   rt.goalDriver?.disposeSession(sessionId);
   rt.crossSessionGuard?.disposeSession(sessionId);
   rt.mcpLoadedTools?.delete(sessionId);
+  await Promise.allSettled([
+    Promise.resolve(rt.jobRegistry?.disposeSession(sessionId)),
+    Promise.resolve(rt.sidechatService?.disposeSession(sessionId)),
+    Promise.resolve(rt.subagents?.disposeSession(sessionId)),
+  ]);
 }
 
 export async function recoverContextOverflowHistory(params: {
@@ -238,18 +434,20 @@ export async function recoverContextOverflowHistory(params: {
   retry: boolean;
   prior: MessageRecord[];
   current: ApiChatTurnMessage;
+  currentUserMessageId?: string | null;
   signal: AbortSignal;
   getAttachments: (msg: MessageRecord) => PromptAttachment[];
   imageAccess: Parameters<typeof buildApiChatHistory>[2];
   resolveMentions: Parameters<typeof buildApiChatHistory>[3];
   emitTurnEvent: (event: StreamEvent) => void;
-}): Promise<ApiChatTurnMessage[]> {
+}): Promise<{ messages: ApiChatTurnMessage[]; chatSessionKey: string; compacted: boolean }> {
   const {
     rt,
     sessionId,
     retry,
     prior,
     current,
+    currentUserMessageId,
     signal,
     getAttachments,
     imageAccess,
@@ -264,6 +462,8 @@ export async function recoverContextOverflowHistory(params: {
   });
   let compactedPrior = prior;
   let compactDetail = t("rt.turn.autoCompactTrimmed");
+  let nextStream: string | undefined;
+  let didCompact = false;
   if (!retry && prior.length >= 6) {
     const compacted = await compactSessionHistory(rt, sessionId, {
       allowActiveTurn: true,
@@ -271,11 +471,17 @@ export async function recoverContextOverflowHistory(params: {
     }).catch(() => ({
       ok: false,
       compactedCount: 0,
+      nextStream: undefined as string | undefined,
     }));
     if (compacted.ok) {
+      didCompact = true;
+      nextStream = compacted.nextStream;
       sendEvent(rt, { type: "session_compacted", sessionId });
       const latestList = rt.db.listMessages(sessionId);
-      compactedPrior = scopedHistory(latestList.slice(0, -1), rt.db.historyScope?.(sessionId));
+      const priorRows = currentUserMessageId
+        ? latestList.filter((m) => m.id !== currentUserMessageId)
+        : latestList.slice(0, -1);
+      compactedPrior = scopedHistory(priorRows, rt.db.historyScope?.(sessionId));
       compactDetail = t("rt.turn.autoCompactCount", { count: compacted.compactedCount });
     }
   }
@@ -298,5 +504,9 @@ export async function recoverContextOverflowHistory(params: {
     }
   );
   reducedHistory.push(current);
-  return reducedHistory;
+  return {
+    messages: reducedHistory,
+    chatSessionKey: nextStream ?? rt.db.historyScope?.(sessionId)?.stream ?? randomUUID(),
+    compacted: didCompact,
+  };
 }

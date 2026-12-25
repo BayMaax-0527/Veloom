@@ -43,7 +43,12 @@ import { registerVeloomMediaSchemePrivileges } from "./MediaSession.js";
 import { refreshRemoteMcpGrant } from "./PluginAuthWindow.js";
 import { TaskScheduler } from "./Scheduler.js";
 import { flushCoalescedRendererEvents } from "./SecureIpcPush.js";
-import { registerSettingsSystemIpc, startSettingsMaintenanceLoop } from "./SettingsSystemIpc.js";
+import {
+  abortAndDrainCompactions,
+  registerSettingsSystemIpc,
+  startSettingsMaintenanceLoop,
+} from "./SettingsSystemIpc.js";
+import { drainAllActiveTurns, setRuntimeQuiescing } from "./MainTurnHelpers.js";
 import { createSpeechService, registerSpeechIpc } from "./SpeechIpc.js";
 import { createBrowserBridge, registerBrowserBridgeIpc } from "./BrowserBridgeIpc.js";
 import { createPortableRuntimeService, registerPortableRuntimeIpc } from "./PortableRuntimeIpc.js";
@@ -479,6 +484,7 @@ async function shutDown(): Promise<void> {
     );
   try {
     stopBackgroundLoops?.();
+    setRuntimeQuiescing(rt, true);
     flushCoalescedRendererEvents();
     unregisterGlobalShortcuts();
     rt.loomiPopup?.destroy();
@@ -523,6 +529,8 @@ async function shutDown(): Promise<void> {
       ? settle(rt.scheduler.stop(), "停止定时任务调度器")
       : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
+    const drainTurns = settle(drainAllActiveTurns(rt, 4000), "等待进行中的对话轮次安全退栈", 4500);
+    const drainCompactions = settle(abortAndDrainCompactions(rt, 3000), "等待上下文压缩安全停止", 3500);
     const disposePools = settle(
       Promise.all([
         import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
@@ -545,6 +553,8 @@ async function shutDown(): Promise<void> {
       closeMatterStore,
       stopScheduler,
       closeSessions,
+      drainTurns,
+      drainCompactions,
       disposeJobs,
       disposeSidechats,
       disposeSubagents,

@@ -33,6 +33,7 @@ import { sanitizeFallbackSessionTitle } from "./SessionAutoTitle.js";
 import {
   createTaskRun as createTaskRunRow,
   deleteScheduledTask as deleteScheduledTaskRow,
+  disableProjectScheduledTasks as disableProjectScheduledTasksRow,
   finishTaskRun as finishTaskRunRow,
   getScheduledTask as getScheduledTaskRow,
   getTaskRun as getTaskRunRow,
@@ -217,9 +218,10 @@ export class VeloomDatabase {
     return this.mapProject(r);
   }
 
-  getProject(projectId: string): ProjectRecord | null {
+  getProject(projectId: string, options: { includeHidden?: boolean } = {}): ProjectRecord | null {
+    const filter = options.includeHidden ? "" : " AND hidden = 0";
     const r = this.db
-      .prepare("SELECT id, name, path, created_at, last_opened_at FROM projects WHERE id = ?")
+      .prepare(`SELECT id, name, path, created_at, last_opened_at FROM projects WHERE id = ?${filter}`)
       .get(projectId) as Record<string, string> | undefined;
     return r ? this.mapProject(r) : null;
   }
@@ -677,6 +679,61 @@ export class VeloomDatabase {
     this.db.prepare("UPDATE sessions SET history_scope_json=? WHERE id=?").run(JSON.stringify(scope), id);
   }
 
+  applyScopedCompaction(
+    sessionId: string,
+    nextScope: import("./ConversationHistory.js").HistoryScope,
+    summaryContent: string,
+    afterCreatedAt?: string | null,
+    beforeCreatedAt?: string | null
+  ): { summaryMessage: MessageRecord } {
+    return runTransaction(this.db, () => {
+      const afterMs = afterCreatedAt ? Date.parse(afterCreatedAt) : Number.NaN;
+      const beforeMs = beforeCreatedAt ? Date.parse(beforeCreatedAt) : Number.NaN;
+      const summaryTs =
+        Number.isFinite(afterMs) && Number.isFinite(beforeMs) && afterMs + 1 < beforeMs
+          ? new Date(afterMs + 1).toISOString()
+          : Number.isFinite(beforeMs)
+            ? new Date(beforeMs).toISOString()
+            : new Date().toISOString();
+      const id = randomUUID();
+      const compactionId = `compact-${Date.now().toString(36)}`;
+      const blocks: TimelineBlock[] = [
+        {
+          id: `blk-${compactionId}`,
+          type: "compaction",
+          compactionId,
+          status: "completed",
+          summary: summaryContent,
+        },
+      ];
+      this.db
+        .prepare(
+          "INSERT INTO messages (id, session_id, role, content, thought, tool_calls_json, blocks_json, attachments_json, provider_id, created_at) VALUES (?, ?, 'system', ?, '', '[]', ?, '[]', NULL, ?)"
+        )
+        .run(id, sessionId, summaryContent, JSON.stringify(blocks), summaryTs);
+      indexMessageFts(this.db, this.fts, id, sessionId, summaryContent);
+      const persistedScope = { ...nextScope, exclude: [...new Set([...nextScope.exclude, id])] };
+      this.db
+        .prepare(
+          "UPDATE sessions SET history_scope_json = ?, acp_session_id = NULL, updated_at = ? WHERE id = ?"
+        )
+        .run(JSON.stringify(persistedScope), new Date().toISOString(), sessionId);
+      return {
+        summaryMessage: {
+          id,
+          sessionId,
+          role: "system",
+          content: summaryContent,
+          thought: "",
+          toolCalls: [],
+          blocks,
+          providerId: null,
+          createdAt: summaryTs,
+        },
+      };
+    });
+  }
+
   private inheritScope(id: string, child: string, prefix?: MessageRecord[], source?: SessionRecord) {
     const next = deriveInheritedHistoryScope({
       scope: this.historyScope(id),
@@ -798,6 +855,10 @@ export class VeloomDatabase {
 
   toggleScheduledTask(taskId: string, enabled: boolean): ScheduledTaskRecord {
     return toggleScheduledTaskRow(this.db, taskId, enabled);
+  }
+
+  disableProjectScheduledTasks(projectId: string): number {
+    return disableProjectScheduledTasksRow(this.db, projectId);
   }
 
   hasScheduledReadGrant(taskId: string, toolKey: string): boolean {

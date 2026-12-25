@@ -108,9 +108,23 @@ export function listScheduledTasks(db: DatabaseSync, projectId: string): Schedul
 
 export function listAllEnabledScheduledTasks(db: DatabaseSync): ScheduledTaskRecord[] {
   const rows = db
-    .prepare("SELECT * FROM scheduled_tasks WHERE enabled = 1 ORDER BY updated_at DESC")
+    .prepare(
+      `SELECT t.*
+       FROM scheduled_tasks t
+       INNER JOIN projects p ON p.id = t.project_id
+       WHERE t.enabled = 1 AND p.hidden = 0
+       ORDER BY t.updated_at DESC`
+    )
     .all() as Array<Record<string, unknown>>;
   return rows.map((r) => mapScheduledTask(r));
+}
+
+export function disableProjectScheduledTasks(db: DatabaseSync, projectId: string): number {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare("UPDATE scheduled_tasks SET enabled = 0, updated_at = ? WHERE project_id = ? AND enabled = 1")
+    .run(now, projectId);
+  return Number(res.changes ?? 0);
 }
 
 export function getScheduledTask(db: DatabaseSync, taskId: string): ScheduledTaskRecord | null {
@@ -219,8 +233,15 @@ export function createTaskRun(
 ): ScheduledTaskRunRecord | null {
   return runTransaction(db, () => {
     const current = getScheduledTask(db, task.id);
+    const project = current
+      ? (db.prepare("SELECT hidden FROM projects WHERE id = ?").get(current.projectId) as
+          | { hidden?: number }
+          | undefined)
+      : undefined;
     if (
       !current ||
+      !project ||
+      Number(project.hidden ?? 0) !== 0 ||
       current.retiredReason ||
       scheduleBlockReason(current) ||
       pendingUntil != null ||
@@ -329,7 +350,9 @@ export function finishTaskRun(
 
 export function listTaskRuns(db: DatabaseSync, taskId: string, limit = 20): ScheduledTaskRunRecord[] {
   const rows = db
-    .prepare("SELECT * FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT ?")
+    .prepare(
+      "SELECT * FROM scheduled_task_runs WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?"
+    )
     .all(taskId, limit) as Array<Record<string, unknown>>;
   return rows.map((r) => mapTaskRun(r));
 }
@@ -345,7 +368,7 @@ export function listProjectTaskRuns(
        FROM scheduled_task_runs r
        LEFT JOIN scheduled_tasks t ON t.id = r.task_id
        WHERE r.project_id = ?
-       ORDER BY r.started_at DESC
+       ORDER BY r.started_at DESC, r.rowid DESC
        LIMIT ?`
     )
     .all(projectId, limit) as Array<Record<string, unknown>>;

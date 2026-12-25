@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { dirname, extname, relative, resolve } from "node:path";
@@ -297,8 +298,15 @@ export async function serveLocalHtmlPreview(
 }
 
 export function revokeProjectHtmlPreviewGrants(projectRoot: string): void {
+  const candidates = [resolve(projectRoot)];
+  try {
+    const real = realpathSync(projectRoot);
+    if (!candidates.includes(real)) candidates.push(real);
+  } catch {
+    // Directory may already be moved or removed; resolved path is still checked.
+  }
   for (const [token, grant] of grants.entries()) {
-    if (isContainedPath(grant.projectRoot, projectRoot)) {
+    if (candidates.some((root) => isContainedPath(grant.projectRoot, root))) {
       grants.delete(token);
     }
   }

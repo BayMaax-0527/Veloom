@@ -1,12 +1,14 @@
 import { runCoreAcpCompletion } from "./CoreAcpModel.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import { confirmedSummaryModel } from "./ChatRecipient.js";
+import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 import type {
   BudgetStatusSnapshot,
   RuntimeEnvProbeResult,
@@ -416,6 +418,39 @@ export function startSettingsMaintenanceLoop(rt: MainRuntime): () => void {
 
 // Only a previously verified recipient may receive history. Failed compaction preserves the originals.
 const compactingSessions = new Set<string>();
+const activeCompactionsByRuntime = new WeakMap<
+  MainRuntime,
+  Set<{ sessionId: string; controller: AbortController; done: Promise<void> }>
+>();
+
+export async function abortAndDrainCompactions(rt: MainRuntime, timeoutMs = 3000): Promise<boolean> {
+  const entries = activeCompactionsByRuntime.get(rt);
+  if (!entries || entries.size === 0) return true;
+  const snapshot = [...entries];
+  for (const item of snapshot) {
+    item.controller.abort(new Error("正在停止上下文压缩"));
+  }
+  let timer: NodeJS.Timeout | undefined;
+  let timedOut = false;
+  try {
+    await Promise.race([
+      Promise.allSettled(snapshot.map((item) => item.done)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(
+          () => {
+            timedOut = true;
+            resolve();
+          },
+          Math.max(100, timeoutMs)
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return !timedOut;
+}
 
 export async function compactSessionHistory(
   rt: MainRuntime,
@@ -425,6 +460,7 @@ export async function compactSessionHistory(
   ok: boolean;
   compactedCount: number;
   summary?: string;
+  nextStream?: string;
   extractiveFallback?: boolean;
   error?: string;
 }> {
@@ -438,6 +474,18 @@ export async function compactSessionHistory(
     return { ok: false, compactedCount: 0, error: "当前会话正在生成回复，暂不压缩上下文" };
   }
   compactingSessions.add(sessionId);
+  const abort = new AbortController();
+  let resolveCompactionDone!: () => void;
+  const compactionDone = new Promise<void>((resolve) => {
+    resolveCompactionDone = resolve;
+  });
+  let rtCompactions = activeCompactionsByRuntime.get(rt);
+  if (!rtCompactions) {
+    rtCompactions = new Set();
+    activeCompactionsByRuntime.set(rt, rtCompactions);
+  }
+  const compactionEntry = { sessionId, controller: abort, done: compactionDone };
+  rtCompactions.add(compactionEntry);
   try {
     const sess = rt.db.getSession(sessionId);
     if (!sess) return { ok: false, compactedCount: 0, error: "会话不存在" };
@@ -485,7 +533,6 @@ export async function compactSessionHistory(
     const modelId = profile ? confirmedSummaryModel(rt, sess, profile) : allowedCli() ? sess.modelId : null;
     if (!modelId) return stopped(unavailable);
     const snapshot = JSON.stringify(original.map((m) => [m.id, m.role, m.content, m.blocks]));
-    const abort = new AbortController();
     const signal = options?.signal ? AbortSignal.any([options.signal, abort.signal]) : abort.signal;
     const current = () => {
       const latest = rt.db.getSession(sessionId);
@@ -522,6 +569,7 @@ export async function compactSessionHistory(
     if (transcript.length > 96_000) return stopped("历史超出单次摘要范围，已保留原文。");
     const userPrompt = `请压缩以下 ${validToCompact.length} 条对话记录：\n\n${transcript}`;
 
+    const compactionStartedAt = Date.now();
     const timer = setTimeout(() => abort.abort(), 18_000);
     try {
       if (!current()) return stopped(unavailable);
@@ -542,34 +590,76 @@ export async function compactSessionHistory(
           },
           { stage: "S1", system: systemPrompt, input: userPrompt, hash: sessionId },
           signal,
-          undefined,
+          (res, charge) => {
+            const hasTokens =
+              typeof res.tokens === "number" ||
+              typeof res.inputTokens === "number" ||
+              typeof res.outputTokens === "number";
+            if (!hasTokens && !charge) return;
+            try {
+              rt.db.recordUsageEvent({
+                sessionId,
+                projectId: sess.projectId,
+                source: "chat",
+                providerId: sess.providerId,
+                modelId: res.reported || modelId,
+                tokensReported: hasTokens,
+                inputTokens: res.inputTokens ?? 0,
+                outputTokens: res.outputTokens ?? 0,
+                totalTokens: res.tokens ?? (res.inputTokens ?? 0) + (res.outputTokens ?? 0),
+                contextUsed: res.tokens ?? 0,
+                contextSize: 0,
+                costAmount: charge?.amount ?? null,
+                costCurrency: charge?.currency ?? null,
+                durationMs: Date.now() - compactionStartedAt,
+              });
+            } catch {
+              // ignore ledger write failure
+            }
+          },
           undefined,
           () => Boolean(current())
         );
         collected = result.text;
-      } else
-        await runApiTurn({
-          profile,
-          modelId,
-          thoughtLevel: null,
-          maxToolRounds: 0,
-          systemPrompt,
-          messages: [{ role: "user", content: userPrompt }],
-          tools: [],
-          executeTool: async () => ({ outputText: "" }),
-          nativeSearch: { enabled: false, forceDisable: true },
-          signal,
-          fetchImpl: async (url, init) => {
-            if (!(await authorized()) || !current()) throw new Error(unavailable);
-            return electronFetch(url, { ...init, redirect: "error" });
-          },
-          breaker: rt.llmCircuitBreaker,
-          callbacks: {
-            onTextDelta: (d) => {
-              collected += d;
+      } else {
+        const meter = new DirectUsageCounter();
+        try {
+          await runApiTurn({
+            profile,
+            modelId,
+            thoughtLevel: null,
+            maxToolRounds: 0,
+            systemPrompt,
+            messages: [{ role: "user", content: userPrompt }],
+            tools: [],
+            executeTool: async () => ({ outputText: "" }),
+            nativeSearch: { enabled: false, forceDisable: true },
+            signal,
+            fetchImpl: async (url, init) => {
+              if (!(await authorized()) || !current()) throw new Error(unavailable);
+              return electronFetch(url, { ...init, redirect: "error" });
             },
-          },
-        });
+            breaker: rt.llmCircuitBreaker,
+            callbacks: {
+              onTextDelta: (d) => {
+                collected += d;
+              },
+              onUsage: (usage) => {
+                meter.add(usage);
+              },
+            },
+          });
+        } finally {
+          recordDirectTurnUsage(rt, {
+            sessionId,
+            projectId: sess.projectId,
+            providerId: sess.providerId,
+            modelId,
+            startedAt: compactionStartedAt,
+            totals: { ...meter.totals, searchCount: 0 },
+          });
+        }
+      }
       if (!collected.trim() || !(await authorized())) return stopped(unavailable);
       if (!options?.allowActiveTurn) await closeLiveSession(rt, sessionId);
       if (!(await authorized()) || !current()) return stopped(unavailable);
@@ -577,12 +667,47 @@ export async function compactSessionHistory(
         "### 对话上下文压缩摘要（已压缩 " + toCompactIds.length + " 条历史消息）\n\n" + collected.trim();
       if (scope) {
         const ids = validToCompact.map((m) => m.originMessageId || m.id);
-        rt.db.saveHistoryScope(sessionId, {
+        const nextStream = randomUUID();
+        const nextScope = {
           ...scope,
+          salt: scope.salt ?? scope.stream,
+          stream: nextStream,
           exclude: [...new Set([...scope.exclude, ...ids])],
           summary: { through: ids.at(-1)!, text: summary },
-        });
-        return { ok: true, compactedCount: ids.length, summary };
+        };
+        const lastCompacted = validToCompact.at(-1);
+        const firstKept = allMessages[split];
+        if (typeof rt.db.applyScopedCompaction === "function") {
+          rt.db.applyScopedCompaction(
+            sessionId,
+            nextScope,
+            summary,
+            lastCompacted?.createdAt ?? null,
+            firstKept?.createdAt ?? null
+          );
+        } else {
+          const compactionId = `compact-${Date.now().toString(36)}`;
+          const summaryMsg = rt.db.addMessage({
+            sessionId,
+            role: "system",
+            content: summary,
+            blocks: [
+              {
+                id: `blk-${compactionId}`,
+                type: "compaction",
+                compactionId,
+                status: "completed",
+                summary,
+              },
+            ],
+          });
+          rt.db.saveHistoryScope(sessionId, {
+            ...nextScope,
+            exclude: [...new Set([...nextScope.exclude, summaryMsg.id])],
+          });
+          rt.db.updateSessionConfig?.(sessionId, { resetAcp: true });
+        }
+        return { ok: true, compactedCount: ids.length, summary, nextStream };
       }
       const { compactedCount } = rt.db.replaceSessionMessagesWithCompaction(
         sessionId,
@@ -590,13 +715,15 @@ export async function compactSessionHistory(
         keepRecent,
         toCompactIds
       );
-      return { ok: true, compactedCount, summary };
+      return { ok: true, compactedCount, summary, nextStream: randomUUID() };
     } catch {
       return stopped(signal.aborted ? "压缩取消或超时，已保留原文。" : "当前模型未能完成压缩，已保留原文。");
     } finally {
       clearTimeout(timer);
     }
   } finally {
+    rtCompactions.delete(compactionEntry);
+    resolveCompactionDone();
     compactingSessions.delete(sessionId);
   }
 }

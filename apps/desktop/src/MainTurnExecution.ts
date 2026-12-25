@@ -5,10 +5,13 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import {
   briefForcedSearchError,
   isLikelyNativeSlashCommand,
+  markUserTurnMessageFailed,
+  maybeScheduleFirstReplyAutoTitle,
+  recordAcpTurnUsage,
   recordDirectTurnUsage,
   saveCancelledAssistant,
   saveTurnAssistant,
-  scheduleApiAutoTitleTask,
+  shouldAutoCompactDirectTurn,
 } from "./ChatTurnPersistence.js";
 import {
   extractApiProfileId,
@@ -41,7 +44,6 @@ import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { captureApiRecipient } from "./ChatRecipient.js";
 import { prepareHandoff } from "./ChatHandoff.js";
 import type { MessageInput } from "./Database.js";
-import { FAILED_USER_TURN_BLOCK_ID } from "./DatabaseMessages.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
@@ -57,7 +59,6 @@ import {
   clearTurnPermissions,
   closeLiveSession,
   electronFetch,
-  extractAcpPromptUsage,
   getOrCreateTurnInbox,
   type LiveSessionEntry,
   type MainRuntime,
@@ -66,13 +67,21 @@ import {
 } from "./MainRuntime.js";
 import {
   buildSessionReferenceContext,
+  collectSessionAuthorizedPaths,
+  commitOverflowRecoveredScope,
+  emitTurnErrorIfSessionPresent,
   handleTurnSettledAutomation,
   handleTurnSlashCommands,
+  isCliAuthFailureMessage,
+  isRuntimeQuiescing,
+  isSessionTearingDown,
   recordTurnToolBatchStep,
   recoverContextOverflowHistory,
   scheduleQueuedFollowupTurn,
+  trackActiveTurn,
   validateDirectProfileForTurn,
 } from "./MainTurnHelpers.js";
+export { drainAllActiveTurns, waitForActiveTurn } from "./MainTurnHelpers.js";
 import { sendAppNavigate } from "./MainWindow.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { apiTurnEvents } from "./TurnEvents.js";
@@ -104,6 +113,12 @@ export async function executeChatTurn(
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess
 ): Promise<{ ok: boolean; error?: string }> {
+  if (rt.isQuitting || isRuntimeQuiescing(rt)) {
+    return { ok: false, error: "当前正在恢复备份或退出，请稍候再试" };
+  }
+  if (isSessionTearingDown(rt, sessionId)) {
+    return { ok: false, error: "当前对话正在关闭或删除" };
+  }
   if (rt.activeTurns.has(sessionId)) return { ok: false, error: "当前对话正在生成" };
   rt.goalDriver?.cancelPendingRound(sessionId);
   const slash = handleTurnSlashCommands(
@@ -113,14 +128,24 @@ export async function executeChatTurn(
     Boolean(Array.isArray(attachments) && attachments.length > 0),
     Boolean(retry)
   );
-  if (slash.planSyncPromise) await slash.planSyncPromise;
+  const controller = new AbortController();
+  rt.activeTurns.set(sessionId, controller);
+  const releaseTrackedTurn = trackActiveTurn(rt, sessionId, controller);
   if (slash.handled) {
-    scheduleQueuedFollowupTurn(rt, sessionId, (followupText) => executeChatTurn(rt, sessionId, followupText));
+    try {
+      if (slash.planSyncPromise) await slash.planSyncPromise;
+    } finally {
+      if (rt.activeTurns.get(sessionId) === controller) rt.activeTurns.delete(sessionId);
+      releaseTrackedTurn();
+    }
+    if (!controller.signal.aborted) {
+      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
+        executeChatTurn(rt, sessionId, followupText)
+      );
+    }
     return { ok: true };
   }
   const effectiveText = slash.text;
-  const controller = new AbortController();
-  rt.activeTurns.set(sessionId, controller);
   rt.crossSessionGuard?.beginTurn(sessionId, effectiveText);
   let succeeded = false;
   let turnOutcome: "completed" | "cancelled" | "error" = "error";
@@ -129,6 +154,10 @@ export async function executeChatTurn(
   let forceCloseLiveSession = false;
   let shouldAutoCompact = false;
   try {
+    if (slash.planSyncPromise) {
+      await slash.planSyncPromise;
+      controller.signal.throwIfAborted();
+    }
     const priorScope = rt.db.historyScope?.(sessionId);
     const model = rt.db.getSession(sessionId)?.modelId;
     if (priorScope && model && priorScope.model !== model && rt.liveSessions.has(sessionId))
@@ -183,37 +212,48 @@ export async function executeChatTurn(
     turnOutcome = controller.signal.aborted ? "cancelled" : "error";
     const message = error instanceof Error ? error.message : String(error);
     turnErrorMessage = message;
-    sendEvent(rt, { type: "turn_error", sessionId, error: message });
+    emitTurnErrorIfSessionPresent(rt, sessionId, message);
     return { ok: false, error: message };
   } finally {
     try {
-      clearTurnPermissions(rt, sessionId);
-      rt.sessionRecovery?.clearTurnRunning(sessionId);
-      if (!succeeded || turnOutcome === "cancelled" || forceCloseLiveSession)
-        await closeLiveSession(rt, sessionId);
-    } finally {
-      rt.activeTurns.delete(sessionId);
-      rt.crossSessionGuard?.endTurn(sessionId);
-      rt.onComputerUseTurnEnded?.(sessionId);
-      rt.browserBridge?.endSessionControl(sessionId);
-      if (turnEnteredRunning) {
-        rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);
+      try {
+        clearTurnPermissions(rt, sessionId);
+        rt.sessionRecovery?.clearTurnRunning(sessionId);
+        if (!succeeded || turnOutcome === "cancelled" || forceCloseLiveSession)
+          await closeLiveSession(rt, sessionId);
+      } finally {
+        if (rt.activeTurns.get(sessionId) === controller) rt.activeTurns.delete(sessionId);
+        rt.crossSessionGuard?.endTurn(sessionId);
+        rt.onComputerUseTurnEnded?.(sessionId);
+        rt.browserBridge?.endSessionControl(sessionId);
+        if (turnEnteredRunning) {
+          rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);
+        }
+        sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
       }
-      sendEvent(rt, { type: "turn_released", sessionId, outcome: turnOutcome });
-    }
-    const drainedFollowup = handleTurnSettledAutomation(
-      rt,
-      sessionId,
-      turnOutcome,
-      controller.signal.aborted,
-      (followupText) => executeChatTurn(rt, sessionId, followupText)
-    );
-    if (!drainedFollowup && shouldAutoCompact && turnOutcome === "completed" && !controller.signal.aborted) {
-      void compactSessionHistory(rt, sessionId, { automatic: true })
-        .then((compRes) => {
-          if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
-        })
-        .catch(() => {});
+      if (!rt.isQuitting && !isRuntimeQuiescing(rt) && !isSessionTearingDown(rt, sessionId)) {
+        const drainedFollowup = handleTurnSettledAutomation(
+          rt,
+          sessionId,
+          turnOutcome,
+          controller.signal.aborted,
+          (followupText) => executeChatTurn(rt, sessionId, followupText)
+        );
+        if (
+          !drainedFollowup &&
+          shouldAutoCompact &&
+          turnOutcome === "completed" &&
+          !controller.signal.aborted
+        ) {
+          void compactSessionHistory(rt, sessionId, { automatic: true })
+            .then((compRes) => {
+              if (compRes.ok) sendEvent(rt, { type: "session_compacted", sessionId });
+            })
+            .catch(() => {});
+        }
+      }
+    } finally {
+      releaseTrackedTurn();
     }
   }
 }
@@ -334,19 +374,9 @@ async function executeReservedChatTurn(
   const fallbackTitle =
     trimmed || safeAttachments.map((a) => (a.kind === "image" ? `[图片] ${a.name}` : a.name)).join(" ");
 
-  const sessionAuthorizedPaths = new Set<string>();
-  const collectAuthorizedPaths = (atts?: PromptAttachment[]) => {
-    if (!atts) return;
-    for (const att of atts) {
-      if (att.path && rt.authorizedChatLocalPaths.has(att.path)) {
-        sessionAuthorizedPaths.add(att.path);
-      }
-    }
-  };
-  collectAuthorizedPaths(safeAttachments);
-  for (const msg of prior) {
-    collectAuthorizedPaths(handoff.attachments(msg));
-  }
+  const sessionAuthorizedPaths = collectSessionAuthorizedPaths(rt, safeAttachments, prior, (msg) =>
+    handoff.attachments(msg)
+  );
   const documentScopes = await bindDocumentScopes(
     safeAttachments,
     imageAccess,
@@ -368,21 +398,14 @@ async function executeReservedChatTurn(
     providerId: sess.providerId,
   };
   let savedUserMessageId: string | null = null;
-  const markSavedUserTurnFailed = (errorMessage: string) => {
-    if (!savedUserMessageId) return;
-    rt.db.markMessageBlocks(savedUserMessageId, [
-      {
-        id: FAILED_USER_TURN_BLOCK_ID,
-        type: "notice",
-        severity: "warning",
-        title: t("rt.turn.failedTitle"),
-        description: errorMessage.slice(0, 240),
-      },
-    ]);
-    if (!brief && sess.loomReferenceEnabled) {
-      void rt.loomCore?.sourceChanged?.("chat", sessionId);
-    }
-  };
+  const markSavedUserTurnFailed = (errorMessage: string) =>
+    markUserTurnMessageFailed(
+      rt,
+      sessionId,
+      savedUserMessageId,
+      errorMessage,
+      !brief && Boolean(sess.loomReferenceEnabled)
+    );
   let blocks: TimelineBlock[] = [];
   let accToolSearchCount = 0;
   let accNativeSearchCount = 0;
@@ -484,6 +507,11 @@ async function executeReservedChatTurn(
     const recordDirectUsage = () => {
       if (usageRecorded) return;
       usageRecorded = true;
+      try {
+        if (!rt.db?.getSession?.(sessionId)) return;
+      } catch {
+        return;
+      }
       recordDirectTurnUsage(rt, {
         sessionId,
         projectId: project.id,
@@ -492,6 +520,13 @@ async function executeReservedChatTurn(
         startedAt: turnStartedAt,
         totals: { ...meter.totals, searchCount: totalTurnSearchCount() },
       });
+    };
+    let overflowRecoveredStream: string | null = null;
+    const commitDirectScope = (opts?: { unverified?: boolean }) => {
+      if (overflowRecoveredStream && !brief && !isLikelyNativeCommand) {
+        if (commitOverflowRecoveredScope(rt, sessionId, overflowRecoveredStream, opts)) return;
+      }
+      handoff.commit(opts);
     };
 
     try {
@@ -606,7 +641,7 @@ async function executeReservedChatTurn(
       };
 
       const confirmRecipient = captureApiRecipient(rt, sess, profile);
-      const executeDirectTurn = (turnMessages: typeof history) => {
+      const executeDirectTurn = (turnMessages: typeof history, chatSessionKeyOverride?: string) => {
         // Compaction summaries and attachment renderings can be encoded as
         // user-role API messages. Only intact original user text is authority.
         if (access?.preset === "assist") {
@@ -617,7 +652,7 @@ async function executeReservedChatTurn(
           }));
         }
         return executeDirect(rt, sess, profile, {
-          chatSessionKey: handoff.stream,
+          chatSessionKey: chatSessionKeyOverride ?? handoff.stream,
           systemPrompt: systemParts.join("\n\n"),
           messages: turnMessages,
           tools: toolset?.tools,
@@ -668,19 +703,22 @@ async function executeReservedChatTurn(
         ) {
           throw turnErr;
         }
-        const reducedHistory = await recoverContextOverflowHistory({
+        const recovered = await recoverContextOverflowHistory({
           rt,
           sessionId,
           retry: Boolean(retry),
           prior,
           current,
+          currentUserMessageId: savedUserMessageId,
           signal,
           getAttachments: (msg) => handoff.attachments(msg),
           imageAccess,
           resolveMentions,
           emitTurnEvent,
         });
-        result = await executeDirectTurn(reducedHistory);
+        overflowRecoveredStream =
+          recovered.chatSessionKey === handoff.stream ? randomUUID() : recovered.chatSessionKey;
+        result = await executeDirectTurn(recovered.messages, overflowRecoveredStream);
       }
 
       if (!brief) await syncNewDraftsFromDisk(rt);
@@ -696,7 +734,7 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           rawBlocks: blocks,
           handoffNotice: handoff.notice,
-          commitCancelled: () => handoff.commit({ unverified: true }),
+          commitCancelled: () => commitDirectScope({ unverified: true }),
         });
         return { ok: true, outcome: "cancelled" };
       }
@@ -713,7 +751,7 @@ async function executeReservedChatTurn(
         },
         result.stopReason
       );
-      handoff.commit();
+      commitDirectScope();
       if (!brief) confirmRecipient();
       recordDirectUsage();
       sendEvent(rt, {
@@ -722,32 +760,20 @@ async function executeReservedChatTurn(
         stopReason: result.stopReason,
         message: saved,
       });
-      if (
-        !brief &&
-        !retry &&
-        prior.length === 0 &&
-        rt.autoTitleEligibleSessions.has(sessionId) &&
-        process.env.VELOOM_SMOKE_TEST !== "1" &&
-        (trimmed.length > 0 || saved.content.trim().length > 0)
-      ) {
-        scheduleApiAutoTitleTask(rt, {
-          sessionId,
-          projectId: project.id,
-          providerId: sess.providerId,
-          modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
-          profile,
-          userText: trimmed,
-          assistantText: saved.content,
-          attachments: safeAttachments,
-        });
-      }
-      const shouldAutoCompact = Boolean(
-        !brief &&
-          rt.cachedPreferences.agent?.autoCompactEnabled &&
-          meter.totals.maxContextSize > 0 &&
-          (meter.totals.maxContextUsed / meter.totals.maxContextSize) * 100 >=
-            (rt.cachedPreferences.agent?.autoCompactThresholdPercent ?? 80)
-      );
+      maybeScheduleFirstReplyAutoTitle(rt, {
+        brief,
+        retry: Boolean(retry),
+        priorLength: prior.length,
+        sessionId,
+        projectId: project.id,
+        providerId: sess.providerId,
+        modelId: sess.modelId || profile.defaultModel || profile.models[0] || null,
+        profile,
+        userText: trimmed,
+        assistantText: saved.content,
+        attachments: safeAttachments,
+      });
+      const shouldAutoCompact = shouldAutoCompactDirectTurn(rt, brief, meter.totals);
       if (!brief)
         notifyCompletedReply(rt, sess.title || t("rt.turn.replyDoneFallback"), () =>
           sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
@@ -762,13 +788,13 @@ async function executeReservedChatTurn(
           providerId: sess.providerId,
           rawBlocks: blocks,
           handoffNotice: handoff.notice,
-          commitCancelled: () => handoff.commit({ unverified: true }),
+          commitCancelled: () => commitDirectScope({ unverified: true }),
         });
         return { ok: true, outcome: "cancelled" };
       }
       const message = error instanceof Error ? error.message : String(error);
       markSavedUserTurnFailed(message);
-      sendEvent(rt, { type: "turn_error", sessionId, error: message });
+      emitTurnErrorIfSessionPresent(rt, sessionId, message);
       return { ok: false, error: message, outcome: "error" };
     } finally {
       if (disposeToolset) {
@@ -851,22 +877,16 @@ async function executeReservedChatTurn(
       entry.client.sessionId ?? undefined
     );
     if (entry.handoffInjected || prior.length === 0) handoff.commit({ model: confirmedAcpModel });
-    try {
-      const extracted = extractAcpPromptUsage(result, entry.lastTurnUsage);
-      rt.db.recordUsageEvent({
-        sessionId,
-        projectId: project.id,
-        source: "chat",
-        providerId: entry.providerId,
-        modelId: sess.modelId || entry.configState?.currentModelId || null,
-        ...extracted,
-        costAmount: entry.client.sessionId ? extracted.costAmount : null,
-        cumulativeCostSessionId: entry.client.sessionId,
-        durationMs: Date.now() - turnStartedAt,
-      });
-    } catch {
-      // ignore ledger write failure
-    }
+    recordAcpTurnUsage(rt, {
+      sessionId,
+      projectId: project.id,
+      providerId: entry.providerId,
+      modelId: sess.modelId || entry.configState?.currentModelId || null,
+      result,
+      lastTurnUsage: entry.lastTurnUsage,
+      acpSessionId: entry.client.sessionId,
+      startedAt: turnStartedAt,
+    });
     sendEvent(rt, {
       type: "turn_completed",
       sessionId,
@@ -902,17 +922,12 @@ async function executeReservedChatTurn(
       };
     }
     const message = error instanceof Error ? error.message : String(error);
-    if (
-      message.includes("尚未完成登录授权") ||
-      /(?:authentication required|auth(?:entication)? failed|not logged in|please log ?in|login required)/i.test(
-        message
-      )
-    ) {
+    if (isCliAuthFailureMessage(message)) {
       markCliAuthNeedsLogin(sess.providerId, message);
       invalidateCoreAcpProviderCache(rt);
     }
     markSavedUserTurnFailed(message);
-    sendEvent(rt, { type: "turn_error", sessionId, error: message });
+    emitTurnErrorIfSessionPresent(rt, sessionId, message);
     return { ok: false, error: message, outcome: "error" };
   }
 }

@@ -50,13 +50,17 @@ test("a project from an existing database retains its history and scheduled sett
     assert.deepEqual(db.searchMessages("历史记录"), []);
     assert.deepEqual(
       db.listAllEnabledScheduledTasks().map((t) => t.id),
-      [enabled.id]
+      []
     );
     const reopened = db.upsertProject("目录名", dir);
     assert.equal(reopened.id, project.id);
     assert.equal(reopened.name, project.name);
     assert.equal(reopened.createdAt, created);
     assert.deepEqual(db.listProjects(), [reopened]);
+    assert.deepEqual(
+      db.listAllEnabledScheduledTasks().map((t) => t.id),
+      [enabled.id]
+    );
     assert.equal(db.listSessions(project.id)[0]?.id, session.id);
     assert.deepEqual(
       db.listMessages(session.id).map((m) => [m.id, m.content]),

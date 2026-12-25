@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants as fsConstants } from "node:fs";
-import { basename, join } from "node:path";
+import { accessSync, constants as fsConstants, realpathSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { platformAdapter } from "@veloom/shared/PlatformAdapter.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import type { TerminalEvent } from "@veloom/shared/Types.js";
 
 export function findExecutable(name: string, candidates: string[]): string | null {
@@ -39,7 +40,7 @@ export function findExecutable(name: string, candidates: string[]): string | nul
 // ---------------------------------------------------------------------------
 
 const PYTHON_PTY_BRIDGE = `
-import os, sys, pty, select, signal, struct, fcntl, termios, json
+import os, sys, pty, select, signal, struct, fcntl, termios, json, time
 
 def _on_term(signum, frame):
     raise SystemExit(0)
@@ -120,14 +121,29 @@ finally:
         os.close(master_fd)
     except Exception:
         pass
-    try:
-        os.killpg(pid, signal.SIGHUP)
-    except Exception:
-        pass
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except Exception:
-        pass
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        try:
+            os.killpg(pid, sig)
+        except Exception:
+            pass
+    deadline = time.monotonic() + 0.35
+    while time.monotonic() < deadline:
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except Exception:
+            pass
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            break
+        except Exception:
+            break
+        time.sleep(0.025)
+    else:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except Exception:
+            pass
 `;
 
 interface LiveTerminal {
@@ -172,17 +188,20 @@ export class TerminalSessionManager {
 
     const safeCols = Math.max(20, Math.min(400, Math.floor(cols || 80)));
     const safeRows = Math.max(5, Math.min(200, Math.floor(rows || 24)));
+    const spawnOpts = {
+      cwd: safeRoot,
+      env: cleanEnv,
+      stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+      detached: !platformAdapter.isWindows,
+      windowsHide: true,
+    };
     const child = usePtyBridge
-      ? spawn(pythonBin!, ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)], {
-          cwd: safeRoot,
-          env: cleanEnv,
-          stdio: ["pipe", "pipe", "pipe"],
-        })
-      : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], {
-          cwd: safeRoot,
-          env: cleanEnv,
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+      ? spawn(
+          pythonBin!,
+          ["-u", "-c", PYTHON_PTY_BRIDGE, shell, String(safeCols), String(safeRows)],
+          spawnOpts
+        )
+      : spawn(shell, platformAdapter.isWindows ? [] : ["-i"], spawnOpts);
     child.stdin?.on("error", () => {});
 
     const decoder = new StringDecoder("utf8");
@@ -255,25 +274,88 @@ export class TerminalSessionManager {
     try {
       s.child.stdin?.end();
     } catch {
-      // ignore stdin errors so SIGTERM still executes
+      // ignore stdin errors so process-group termination still executes
     }
-    try {
-      if (s.child.exitCode === null && s.child.signalCode === null) {
-        s.child.kill("SIGTERM");
-        setTimeout(() => {
-          try {
-            if (s.child.exitCode === null && s.child.signalCode === null) {
-              s.child.kill("SIGKILL");
-            }
-          } catch {
-            // ignore
-          }
-        }, 600).unref();
-      }
-    } catch {
-      // ignore
-    }
+    this.terminateChildTree(s.child);
     return true;
+  }
+
+  private terminateChildTree(child: ChildProcess): void {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const pid = child.pid;
+    if (platformAdapter.isWindows) {
+      if (pid && pid > 0) {
+        try {
+          const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          killer.unref();
+          return;
+        } catch {
+          // fallback to direct kill
+        }
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const signalGroup = (sig: "SIGTERM" | "SIGKILL"): void => {
+      if (pid && pid > 0) {
+        try {
+          process.kill(-pid, sig);
+          return;
+        } catch {
+          // Process group may already have exited or not be leader; fallback to direct signal
+        }
+      }
+      try {
+        child.kill(sig);
+      } catch {
+        // ignore
+      }
+    };
+
+    signalGroup("SIGTERM");
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        signalGroup("SIGKILL");
+      }
+    }, 800);
+    timer.unref();
+    child.once("exit", () => clearTimeout(timer));
+  }
+
+  activeCount(): number {
+    return this.sessions.size;
+  }
+
+  disposeProject(projectRoot: string): number {
+    const rootCandidates = [resolve(projectRoot)];
+    try {
+      const real = realpathSync(projectRoot);
+      if (!rootCandidates.includes(real)) rootCandidates.push(real);
+    } catch {
+      // directory may no longer exist
+    }
+    let disposed = 0;
+    for (const [id, session] of Array.from(this.sessions.entries())) {
+      const cwdCandidates = [resolve(session.cwd)];
+      try {
+        const realCwd = realpathSync(session.cwd);
+        if (!cwdCandidates.includes(realCwd)) cwdCandidates.push(realCwd);
+      } catch {
+        // ignore
+      }
+      if (cwdCandidates.some((cwd) => rootCandidates.some((root) => isContainedPath(cwd, root)))) {
+        if (this.kill(id)) disposed += 1;
+      }
+    }
+    return disposed;
   }
 
   disposeAll(): void {

@@ -173,9 +173,10 @@ export function apiSessionProfile(profile: ApiProviderProfile, session?: string)
     Object.keys(headers).some((k) => k.toLowerCase() === "x-opencode-session")
   )
     return profile;
-  const marker = session
+  const trimmedSession = session?.trim();
+  const marker = trimmedSession
     ? createHash("sha256")
-        .update(JSON.stringify([profile.id, session]))
+        .update(JSON.stringify([profile.id, trimmedSession]))
         .digest("hex")
     : randomUUID();
   return { ...profile, headers: { ...headers, "x-opencode-session": marker } };

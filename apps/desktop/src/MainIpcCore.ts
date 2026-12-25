@@ -1,10 +1,12 @@
 import { formatSessionMarkdownExport } from "./ChatWordExport.js";
 import { registerApiProfiles } from "./MainIpcApiProfiles.js";
 import { registerCoreSettingsIpc } from "./MainIpcSettings.js";
+import { realpathSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { dialog } from "electron";
 import { t } from "@veloom/shared/I18nRuntime.js";
+import { isContainedPath } from "@veloom/shared/SecurityRules.js";
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { z } from "zod";
 import {
@@ -23,14 +25,16 @@ import type {
   ProviderConfigState,
   ProviderId,
 } from "../../../packages/shared/src/Types.js";
+import { selectPlanSafeAcpMode } from "./MainAcpConfig.js";
 import { applyAcpMode, isPermissiveAcpMode, probeProviderConfig } from "./MainAcpSession.js";
+import { revokeProjectHtmlPreviewGrants } from "./LocalHtmlPreviewServer.js";
 import { listProviderMentionContext } from "./ProviderMentionContext.js";
 import { CODEX_ISOLATED_CLI_VERSION_RE, detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { registerSearchAndUsageIpc } from "./MainIpcSearchUsage.js";
 import { registerPhase2Ipc } from "./MainIpcPhase2.js";
 import { registerAgentIpc } from "./MainIpcAgent.js";
 import { registerUsabilityIpc } from "./MainIpcUsability.js";
-import { clearSessionTurnState } from "./MainTurnHelpers.js";
+import { beginSessionTeardown, clearSessionTurnState, waitForActiveTurn } from "./MainTurnHelpers.js";
 import { disposeSessionMcpPool } from "./SessionMcpPool.js";
 import { ensureDefaultPersonalProject, isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
@@ -41,12 +45,42 @@ import {
   clearTurnPermissions,
   closeLiveSession,
   sendEvent,
+  unwatchProjectFile,
   type MainRuntime,
 } from "./MainRuntime.js";
 import { cleanupSessionCliScreenshots } from "./CliToolMediaStore.js";
 import { executeChatTurn } from "./MainTurnExecution.js";
 import { compactSessionHistory } from "./SettingsSystemIpc.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
+
+function unwatchProjectFilesUnderRoot(rt: MainRuntime, projectPath: string): void {
+  const roots = [resolve(projectPath)];
+  try {
+    const real = realpathSync(projectPath);
+    if (!roots.includes(real)) roots.push(real);
+  } catch {
+    // directory may no longer exist
+  }
+  const matchesProject = (filePath: string): boolean => {
+    const candidates = [resolve(filePath)];
+    try {
+      const real = realpathSync(filePath);
+      if (!candidates.includes(real)) candidates.push(real);
+    } catch {
+      // ignore
+    }
+    return candidates.some((fp) => roots.some((root) => isContainedPath(fp, root)));
+  };
+  for (const entry of [...(rt.fileWatchers?.values() ?? [])]) {
+    if (!matchesProject(entry.filePath)) continue;
+    entry.refCount = 1;
+    unwatchProjectFile(rt, entry.filePath);
+  }
+  if (rt.activeFileWatcher && matchesProject(rt.activeFileWatcher.filePath)) {
+    rt.activeFileWatcher.refCount = 1;
+    unwatchProjectFile(rt, rt.activeFileWatcher.filePath);
+  }
+}
 
 async function runSessionConfigUpdate<T>(
   rt: MainRuntime,
@@ -157,22 +191,46 @@ export function registerCoreIpc(rt: MainRuntime): void {
   handle(
     "veloom:projects:remove",
     async (_e, projectId: string) => {
-      for (const sess of rt.db.listSessions(projectId)) {
-        rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
-        clearSessionTurnState(rt, sess.id);
-        clearTurnPermissions(rt, sess.id, { includeLifecycleOwned: true });
-        rt.apiSessionApprovedPermissions.delete(sess.id);
-        rt.webSearchGrants?.revokeSession(sess.id);
-        rt.autoTitleEligibleSessions.delete(sess.id);
-        bumpSessionRevision(rt, sess.id);
-        await disposeSessionMcpPool(sess.id).catch(() => {});
-        await closeLiveSession(rt, sess.id);
-      }
+      const project = rt.db.getProject(projectId, { includeHidden: true });
+      const sessions = rt.db.listSessions(projectId);
+      const tasks = rt.db.listScheduledTasks(projectId);
+      rt.db.disableProjectScheduledTasks(projectId);
       rt.db.hideProject(projectId);
+      await Promise.allSettled(tasks.map((task) => rt.scheduler?.cancel(task.id)));
+
+      const endTeardowns = sessions.map((sess) => beginSessionTeardown(rt, sess.id, "hide"));
+      try {
+        for (const sess of sessions) {
+          rt.goalDriver?.cancelPendingRound(sess.id);
+          rt.turnInboxes?.get(sess.id)?.clear();
+          rt.activeTurns.get(sess.id)?.abort(new Error("项目已隐藏"));
+          clearTurnPermissions(rt, sess.id, { includeLifecycleOwned: true });
+        }
+        await Promise.allSettled(sessions.map((sess) => closeLiveSession(rt, sess.id)));
+        await Promise.allSettled(sessions.map((sess) => waitForActiveTurn(rt, sess.id, 3000)));
+        for (const sess of sessions) {
+          await clearSessionTurnState(rt, sess.id);
+          rt.apiSessionApprovedPermissions.delete(sess.id);
+          rt.webSearchGrants?.revokeSession(sess.id);
+          rt.browserBridge?.clearSession(sess.id);
+          rt.autoTitleEligibleSessions.delete(sess.id);
+          bumpSessionRevision(rt, sess.id);
+          await disposeSessionMcpPool(sess.id).catch(() => {});
+        }
+      } finally {
+        for (const end of endTeardowns) end();
+      }
+
+      if (project?.path) {
+        revokeProjectHtmlPreviewGrants(project.path);
+        rt.terminalManager?.disposeProject(project.path);
+        unwatchProjectFilesUnderRoot(rt, project.path);
+      }
       if (rt.activeProjectId === projectId) {
         rt.activeProjectId = null;
         rt.clearLoomiExternalSelection?.();
       }
+      rt.refreshTray?.();
       await rt.loomCore.settingsChanged();
       return { ok: true };
     },
@@ -206,22 +264,30 @@ export function registerCoreIpc(rt: MainRuntime): void {
     "veloom:sessions:delete",
     async (_e, sessionId: string) => {
       const sess = rt.db.getSession(sessionId);
-      rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
-      clearSessionTurnState(rt, sessionId);
-      clearTurnPermissions(rt, sessionId, { includeLifecycleOwned: true });
-      bumpSessionRevision(rt, sessionId);
-      rt.apiSessionApprovedPermissions.delete(sessionId);
-      rt.webSearchGrants?.revokeSession(sessionId);
-      rt.browserBridge?.clearSession(sessionId);
-      rt.autoTitleEligibleSessions.delete(sessionId);
-      await disposeSessionMcpPool(sessionId).catch(() => {});
-      await closeLiveSession(rt, sessionId);
-      await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
-        dataDir: rt.dataDir,
-        codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
-      }).catch(() => {});
-      rt.db.deleteSession(sessionId);
-      await rt.loomCore?.sourceChanged?.("chat", sessionId);
+      const endTeardown = beginSessionTeardown(rt, sessionId, "delete");
+      try {
+        rt.goalDriver?.cancelPendingRound(sessionId);
+        rt.turnInboxes?.get(sessionId)?.clear();
+        rt.activeTurns.get(sessionId)?.abort(new Error("对话已删除"));
+        clearTurnPermissions(rt, sessionId, { includeLifecycleOwned: true });
+        await closeLiveSession(rt, sessionId);
+        await waitForActiveTurn(rt, sessionId, 3000);
+        await clearSessionTurnState(rt, sessionId);
+        bumpSessionRevision(rt, sessionId);
+        rt.apiSessionApprovedPermissions.delete(sessionId);
+        rt.webSearchGrants?.revokeSession(sessionId);
+        rt.browserBridge?.clearSession(sessionId);
+        rt.autoTitleEligibleSessions.delete(sessionId);
+        await disposeSessionMcpPool(sessionId).catch(() => {});
+        await cleanupSessionCliScreenshots(sess?.providerId, sessionId, {
+          dataDir: rt.dataDir,
+          codexHome: rt.cachedPreferences?.runtimeEnv?.customVars?.CODEX_HOME,
+        }).catch(() => {});
+        rt.db.deleteSession(sessionId);
+        await rt.loomCore?.sourceChanged?.("chat", sessionId);
+      } finally {
+        endTeardown();
+      }
       return { ok: true };
     },
     { argsSchema: idArg }
@@ -246,12 +312,23 @@ export function registerCoreIpc(rt: MainRuntime): void {
     "veloom:sessions:setArchived",
     async (_e, sessionId: string, archived: boolean) => {
       if (archived) {
-        rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
-        clearSessionTurnState(rt, sessionId);
-        invalidateSessionApprovals(rt, sessionId);
-        rt.browserBridge?.clearSession(sessionId);
-        await disposeSessionMcpPool(sessionId).catch(() => {});
-        await closeLiveSession(rt, sessionId);
+        const endTeardown = beginSessionTeardown(rt, sessionId, "archive");
+        try {
+          rt.goalDriver?.cancelPendingRound(sessionId);
+          rt.turnInboxes?.get(sessionId)?.clear();
+          rt.activeTurns.get(sessionId)?.abort(new Error("对话已归档"));
+          invalidateSessionApprovals(rt, sessionId);
+          await closeLiveSession(rt, sessionId);
+          await waitForActiveTurn(rt, sessionId, 3000);
+          await clearSessionTurnState(rt, sessionId);
+          rt.browserBridge?.clearSession(sessionId);
+          await disposeSessionMcpPool(sessionId).catch(() => {});
+          const saved = rt.db.setSessionArchived(sessionId, true);
+          await rt.loomCore?.sourceChanged?.("chat", sessionId);
+          return saved;
+        } finally {
+          endTeardown();
+        }
       }
       const saved = rt.db.setSessionArchived(sessionId, archived);
       await rt.loomCore?.sourceChanged?.("chat", sessionId);
@@ -318,12 +395,14 @@ export function registerCoreIpc(rt: MainRuntime): void {
       runSessionConfigUpdate(rt, sessionId, async () => {
         const current = rt.db.getSession(sessionId);
         if (!current) throw new Error("会话不存在");
-        if (
-          patch.modeId &&
-          isPermissiveAcpMode(patch.modeId) &&
+        const isPlanModeActive = () =>
           !isLoomiSessionId(sessionId) &&
-          rt.sessionWorkflows?.getPlanMode(sessionId)
-        ) {
+          Boolean(
+            rt.sessionWorkflows
+              ? rt.sessionWorkflows.getPlanMode(sessionId)
+              : rt.db.getSessionPlanMode?.(sessionId)
+          );
+        if (patch.modeId && isPermissiveAcpMode(patch.modeId) && isPlanModeActive()) {
           throw new Error("计划模式下禁止切换到自动或完全访问模式，请先关闭计划模式。");
         }
         const providerChanged = Boolean(patch.providerId && patch.providerId !== current.providerId);
@@ -384,10 +463,27 @@ export function registerCoreIpc(rt: MainRuntime): void {
               await closeLiveSession(rt, sessionId);
               throw new Error("引擎未确认所选模型，已断开连接，请重新选择。");
             }
+            let nextLiveMode = live.configState.currentModeId ?? updatedSession.modeId ?? null;
+            if (isPlanModeActive() && isPermissiveAcpMode(nextLiveMode)) {
+              const safeMode = selectPlanSafeAcpMode(live.configState.modes, updatedSession.modeId);
+              if (safeMode && safeMode !== live.configState.currentModeId) {
+                try {
+                  await applyAcpMode(live, safeMode);
+                } catch {
+                  await closeLiveSession(rt, sessionId);
+                }
+              } else {
+                await closeLiveSession(rt, sessionId);
+              }
+              nextLiveMode = !isPermissiveAcpMode(live.configState.currentModeId)
+                ? (live.configState.currentModeId ?? null)
+                : (safeMode ??
+                  (isPermissiveAcpMode(updatedSession.modeId) ? null : (updatedSession.modeId ?? null)));
+            }
             updatedSession = rt.db.updateSessionConfig(sessionId, {
               modelId: live.configState.currentModelId,
               thoughtLevel: live.configState.currentThoughtLevel,
-              modeId: live.configState.currentModeId ?? updatedSession.modeId ?? null,
+              modeId: nextLiveMode,
             });
           }
           if (patch.thoughtLevel && live.configState.thoughtConfigId) {
@@ -406,6 +502,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
             });
           }
           if (patch.modeId) {
+            if (isPlanModeActive() && isPermissiveAcpMode(patch.modeId)) {
+              throw new Error("计划模式下禁止切换到自动或完全访问模式，请先关闭计划模式。");
+            }
             try {
               await applyAcpMode(live, patch.modeId);
             } catch (error) {
@@ -419,6 +518,18 @@ export function registerCoreIpc(rt: MainRuntime): void {
               sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
               throw error;
             }
+            if (isPlanModeActive() && isPermissiveAcpMode(live.configState.currentModeId)) {
+              const safeFallback =
+                selectPlanSafeAcpMode(live.configState.modes, current.modeId) ??
+                (isPermissiveAcpMode(current.modeId) ? null : (current.modeId ?? null));
+              await closeLiveSession(rt, sessionId);
+              updatedSession = rt.db.updateSessionConfig(sessionId, {
+                modeId: safeFallback,
+                resetAcp: true,
+              });
+              sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+              throw new Error("计划模式下禁止切换到自动或完全访问模式，请先关闭计划模式。");
+            }
             updatedSession = rt.db.updateSessionConfig(sessionId, { modeId: live.configState.currentModeId });
           }
           config = live.configState;
@@ -427,12 +538,30 @@ export function registerCoreIpc(rt: MainRuntime): void {
           if (providerChanged) {
             const preferredMode =
               rt.cachedPreferences.defaultModesByProvider?.[updatedSession.providerId] ?? null;
+            const defaultMode = config.modes?.some((m) => m.value === preferredMode)
+              ? preferredMode
+              : (config.currentModeId ?? null);
+            let resolvedMode: string | null = defaultMode;
+            if (isPlanModeActive()) {
+              const explicitSafeMode =
+                patch.modeId &&
+                !isPermissiveAcpMode(patch.modeId) &&
+                (!config.modes?.length || config.modes.some((m) => m.value === patch.modeId))
+                  ? patch.modeId
+                  : null;
+              const safeMode = selectPlanSafeAcpMode(config.modes, explicitSafeMode ?? defaultMode);
+              resolvedMode =
+                explicitSafeMode ?? safeMode ?? (isPermissiveAcpMode(defaultMode) ? null : defaultMode);
+            } else if (
+              patch.modeId &&
+              (!config.modes?.length || config.modes.some((m) => m.value === patch.modeId))
+            ) {
+              resolvedMode = patch.modeId;
+            }
             updatedSession = rt.db.updateSessionConfig(sessionId, {
               modelId: config.currentModelId,
               thoughtLevel: config.currentThoughtLevel,
-              modeId: config.modes?.some((m) => m.value === preferredMode)
-                ? preferredMode
-                : (config.currentModeId ?? null),
+              modeId: resolvedMode,
             });
             sendEvent(rt, {
               type: "commands_updated",
