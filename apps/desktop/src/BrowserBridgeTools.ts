@@ -6,12 +6,12 @@ import type { ToolPermission } from "./ExternalToolPermissions.js";
 export const BROWSER_NAVIGATE_TOOL = "veloom_browser_navigate";
 export const BROWSER_SNAPSHOT_TOOL = "veloom_browser_snapshot";
 export const BROWSER_ACT_TOOL = "veloom_browser_act";
-export const BROWSER_SCROLL_WAIT_TOOL = "veloom_browser_scroll_wait";
+const BROWSER_SCROLL_WAIT_TOOL = "veloom_browser_scroll_wait";
 export const BROWSER_EXTRACT_TOOL = "veloom_browser_extract";
-export const BROWSER_SCREENSHOT_TOOL = "veloom_browser_screenshot";
+const BROWSER_SCREENSHOT_TOOL = "veloom_browser_screenshot";
 export const BROWSER_REQUEST_HUMAN_TOOL = "veloom_browser_request_human";
 
-export const BROWSER_BRIDGE_TOOL_NAMES = new Set([
+const BROWSER_BRIDGE_TOOL_NAMES = new Set([
   BROWSER_NAVIGATE_TOOL,
   BROWSER_SNAPSHOT_TOOL,
   BROWSER_ACT_TOOL,

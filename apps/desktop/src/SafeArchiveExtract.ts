@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import {
   chmod,
   cp,
@@ -12,16 +13,135 @@ import {
   rename,
   rm,
   symlink,
-  writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { Transform, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 import JSZip from "jszip";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 
 const execFileAsync = promisify(execFile);
-const MAX_ARCHIVE_ENTRIES = 10_000;
-const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+export const MAX_ARCHIVE_ENTRIES = 10_000;
+export const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+const TAR_HEADER_OVERHEAD_PER_ENTRY = 4096;
+
+/**
+ * Parses declared uncompressed byte totals from `tar -tvzf` output (supports both BSD tar
+ * and GNU tar listing formats) so oversized archives are rejected BEFORE extracting to disk.
+ */
+export function parseTarVerboseDeclaredBytes(verboseOut: string): number {
+  let total = 0;
+  for (const rawLine of verboseOut.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line[0] === "d") continue;
+    // BSD tar: `-rw-r--r--  0 owner group   12345 Dec 26 03:03 path`
+    const bsd = /^[-d?][rwxstST-]{9}\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+/.exec(line);
+    if (bsd) {
+      total += Number(bsd[1]);
+      continue;
+    }
+    // GNU tar: `-rw-r--r-- owner/group   12345 2026-12-26 03:03 path`
+    const gnu = /^[-d?][rwxstST-]{9}\S*\s+\S+\/\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+/.exec(line);
+    if (gnu) {
+      total += Number(gnu[1]);
+    }
+  }
+  return total;
+}
+
+/**
+ * Parses declared uncompressed byte totals from `unzip -Z -l` (ZipInfo) output,
+ * returning the maximum of summed per-entry sizes and the ZipInfo summary line.
+ */
+export function parseZipInfoDeclaredBytes(detailOut: string): number {
+  let entrySum = 0;
+  let summaryBytes = 0;
+  for (const rawLine of detailOut.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const entryMatch = /^[-dl?][rwxstST-]{9}\S*\s+\d+\.\d+\s+\S+\s+(\d+)\s+/.exec(line);
+    if (entryMatch) {
+      entrySum += Number(entryMatch[1]);
+      continue;
+    }
+    const summaryMatch = /^\d+\s+files?,\s+(\d+)\s+bytes\s+uncompressed\b/i.exec(line);
+    if (summaryMatch) {
+      summaryBytes = Number(summaryMatch[1]);
+    }
+  }
+  return Math.max(entrySum, summaryBytes);
+}
+
+/**
+ * Streams `.tar.gz` through gunzip counting raw decompressed bytes with zero disk writes
+ * and ~64 KiB RAM, aborting immediately if a gzip decompression bomb exceeds the ceiling.
+ */
+async function assertGunzipStreamWithinLimit(
+  tgzPath: string,
+  maxBytes: number,
+  entryCount: number
+): Promise<void> {
+  // Allow tar 512-byte blocks + PAX headers + end-of-archive padding over file payload size.
+  const streamCeiling = maxBytes + Math.max(64 * 1024, entryCount * TAR_HEADER_OVERHEAD_PER_ENTRY);
+  let seen = 0;
+  const counter = new Writable({
+    write(chunk: Buffer, _enc, callback) {
+      seen += chunk.byteLength;
+      if (seen > streamCeiling) {
+        callback(
+          new Error(`安全拦截：TAR 压缩包解压流体积超过上限（${Math.round(maxBytes / (1024 * 1024))} MB）`)
+        );
+        return;
+      }
+      callback();
+    },
+  });
+  await pipeline(createReadStream(tgzPath), createGunzip(), counter);
+}
+
+/**
+ * Commits a fully verified staging directory to `destDir` atomically via sibling `rename()`.
+ * In merge mode, untouched entries from an existing `destDir` are copied into `stageDir` FIRST
+ * while `destDir` remains intact; only once `stageDir` is complete are `destDir` and `stageDir`
+ * swapped atomically with rollback on failure, and replaced backups sent to System Trash.
+ */
+async function commitStagedDirectory(
+  stageDir: string,
+  destDir: string,
+  mergeIntoDest: boolean
+): Promise<void> {
+  const resolvedDest = resolve(destDir);
+  const existing = await lstat(resolvedDest).catch(() => null);
+  if (!existing) {
+    await rename(stageDir, resolvedDest);
+    return;
+  }
+
+  if (mergeIntoDest && existing.isDirectory()) {
+    const stagedNames = new Set(await readdir(stageDir));
+    const existingNames = await readdir(resolvedDest);
+    for (const name of existingNames) {
+      if (stagedNames.has(name)) continue;
+      await cp(join(resolvedDest, name), join(stageDir, name), {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
+    }
+  }
+
+  const parentDir = dirname(resolvedDest);
+  const backupDir = join(parentDir, `.veloom-backup-${randomUUID().slice(0, 8)}`);
+  await rename(resolvedDest, backupDir);
+  try {
+    await rename(stageDir, resolvedDest);
+  } catch (err) {
+    await rename(backupDir, resolvedDest).catch(() => {});
+    throw err;
+  }
+  await moveToSystemTrash(backupDir).catch(() => {});
+}
 
 /**
  * Validates that an archive download URL uses HTTPS (allowing loopback HTTP only when
@@ -61,7 +181,10 @@ function assertCleanEntryPath(rawEntry: string): void {
   }
 }
 
-async function verifyExtractedTreeNoSymlinkEscape(rootDir: string): Promise<void> {
+async function verifyExtractedTreeNoSymlinkEscape(
+  rootDir: string,
+  maxBytes = MAX_ARCHIVE_UNCOMPRESSED_BYTES
+): Promise<void> {
   const realRoot = await realpath(rootDir);
   let entryCount = 0;
   let totalBytes = 0;
@@ -90,8 +213,8 @@ async function verifyExtractedTreeNoSymlinkEscape(rootDir: string): Promise<void
       }
       if (info.isFile()) {
         totalBytes += info.size;
-        if (totalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
-          throw new Error("安全拦截：压缩包解压总体积超过 512 MB 上限");
+        if (totalBytes > maxBytes) {
+          throw new Error("安全拦截：压缩包解压总体积超过上限");
         }
       }
       if (info.isDirectory()) {
@@ -103,15 +226,16 @@ async function verifyExtractedTreeNoSymlinkEscape(rootDir: string): Promise<void
 }
 
 /**
- * Safely extracts a `.tgz` / `.tar.gz` archive by pre-scanning for path traversal and
- * symlink/hardlink entries (`tar -tvzf`), extracting into an isolated staging directory,
- * verifying zero symlink escapes, and moving any replaced target directory to System Trash.
+ * Safely extracts a `.tgz` / `.tar.gz` archive by pre-scanning for path traversal,
+ * symlink/hardlink entries, and declared/streamed decompression bomb sizes BEFORE extraction,
+ * verifying zero symlink escapes, and committing atomically via sibling swap.
  */
 export async function safeExtractTarGzArchive(
   tgzPath: string,
   destDir: string,
-  options: { stripComponents?: number; mergeIntoDest?: boolean } = {}
+  options: { stripComponents?: number; mergeIntoDest?: boolean; maxUncompressedBytes?: number } = {}
 ): Promise<void> {
+  const maxBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
   const [{ stdout: namesOut }, { stdout: verboseOut }] = await Promise.all([
     execFileAsync("tar", ["-tzf", tgzPath], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 }),
     execFileAsync("tar", ["-tvzf", tgzPath], { timeout: 30_000, maxBuffer: 12 * 1024 * 1024 }),
@@ -131,6 +255,11 @@ export async function safeExtractTarGzArchive(
       throw new Error(`安全拦截：压缩包包含不允许的链接或设备节点条目（${trimmed.slice(0, 120)}）`);
     }
   }
+  const declaredBytes = parseTarVerboseDeclaredBytes(verboseOut);
+  if (declaredBytes > maxBytes) {
+    throw new Error("安全拦截：TAR 安装包声明解压总体积超过上限");
+  }
+  await assertGunzipStreamWithinLimit(tgzPath, maxBytes, nameLines.length);
 
   const parentDir = dirname(resolve(destDir));
   await mkdir(parentDir, { recursive: true });
@@ -142,40 +271,42 @@ export async function safeExtractTarGzArchive(
     }
     args.push("-C", stageDir);
     await execFileAsync("tar", args, { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
-    await verifyExtractedTreeNoSymlinkEscape(stageDir);
-
-    if (options.mergeIntoDest) {
-      await mkdir(destDir, { recursive: true });
-      const items = await readdir(stageDir);
-      for (const name of items) {
-        const dst = join(destDir, name);
-        const existing = await lstat(dst).catch(() => null);
-        if (existing) await moveToSystemTrash(dst);
-        await cp(join(stageDir, name), dst, { recursive: true });
-      }
-    } else {
-      const existing = await lstat(destDir).catch(() => null);
-      if (existing) await moveToSystemTrash(destDir);
-      await rename(stageDir, destDir);
-    }
+    await verifyExtractedTreeNoSymlinkEscape(stageDir, maxBytes);
+    await commitStagedDirectory(stageDir, destDir, Boolean(options.mergeIntoDest));
   } finally {
     await rm(stageDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
   }
 }
 
-async function extractZipViaJsZip(zipPath: string, stageDir: string): Promise<void> {
+async function extractZipViaJsZip(
+  zipPath: string,
+  stageDir: string,
+  maxBytes = MAX_ARCHIVE_UNCOMPRESSED_BYTES
+): Promise<void> {
   const raw = await readFile(zipPath);
   const zip = await JSZip.loadAsync(raw, { checkCRC32: true });
   const entries = Object.values(zip.files);
   if (entries.length > MAX_ARCHIVE_ENTRIES) {
     throw new Error(`安全拦截：ZIP 安装包条目数超过上限（${MAX_ARCHIVE_ENTRIES}）`);
   }
-  let totalBytes = 0;
+  // Pre-check declared uncompressed sizes before streaming any entry to disk or memory.
+  let declaredTotal = 0;
   for (const entry of entries) {
     assertCleanEntryPath(entry.unsafeOriginalName || entry.name);
     if (typeof entry.unixPermissions === "number" && (entry.unixPermissions & 0o170000) === 0o120000) {
       throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${entry.name}）`);
     }
+    const meta = (entry as unknown as { _data?: { uncompressedSize?: number } })._data;
+    if (typeof meta?.uncompressedSize === "number" && Number.isFinite(meta.uncompressedSize)) {
+      declaredTotal += Math.max(0, meta.uncompressedSize);
+      if (declaredTotal > maxBytes) {
+        throw new Error("安全拦截：ZIP 安装包声明解压总体积超过上限");
+      }
+    }
+  }
+
+  let totalBytes = 0;
+  for (const entry of entries) {
     const cleanRel = entry.name.replaceAll("\\", "/").replace(/^\/+/, "");
     if (!cleanRel) continue;
     const outPath = resolve(stageDir, cleanRel);
@@ -188,12 +319,18 @@ async function extractZipViaJsZip(zipPath: string, stageDir: string): Promise<vo
       continue;
     }
     await mkdir(dirname(outPath), { recursive: true });
-    const buf = await entry.async("nodebuffer");
-    totalBytes += buf.byteLength;
-    if (totalBytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
-      throw new Error("安全拦截：ZIP 安装包解压总体积超过 512 MB 上限");
-    }
-    await writeFile(outPath, buf);
+    // Stream entry through a bounded byte counter instead of buffering whole entries in RAM.
+    const limiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        totalBytes += chunk.byteLength;
+        if (totalBytes > maxBytes) {
+          callback(new Error("安全拦截：ZIP 安装包解压总体积超过上限"));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    await pipeline(entry.nodeStream("nodebuffer"), limiter, createWriteStream(outPath));
     if (
       process.platform !== "win32" &&
       typeof entry.unixPermissions === "number" &&
@@ -206,15 +343,21 @@ async function extractZipViaJsZip(zipPath: string, stageDir: string): Promise<vo
 
 /**
  * Safely extracts a `.zip` archive into an isolated staging directory after rejecting
- * path traversal and symlink entries, then merges verified files into `destDir`.
+ * path traversal, symlink entries, and compression bombs BEFORE extraction, then commits
+ * atomically into `destDir` via sibling swap.
  */
-export async function safeExtractZipArchive(zipPath: string, destDir: string): Promise<void> {
+export async function safeExtractZipArchive(
+  zipPath: string,
+  destDir: string,
+  options: { mergeIntoDest?: boolean; maxUncompressedBytes?: number; forceJsZip?: boolean } = {}
+): Promise<void> {
+  const maxBytes = options.maxUncompressedBytes ?? MAX_ARCHIVE_UNCOMPRESSED_BYTES;
   const parentDir = dirname(resolve(destDir));
   await mkdir(parentDir, { recursive: true });
   const stageDir = await mkdtemp(join(parentDir, ".veloom-stage-zip-"));
   try {
     let usedNativeUnzip = false;
-    if (process.platform !== "win32") {
+    if (process.platform !== "win32" && !options.forceJsZip) {
       try {
         const [{ stdout: namesOut }, { stdout: detailOut }] = await Promise.all([
           execFileAsync("unzip", ["-Z1", zipPath], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }),
@@ -231,6 +374,10 @@ export async function safeExtractZipArchive(zipPath: string, destDir: string): P
             throw new Error(`安全拦截：ZIP 安装包包含不允许的符号链接条目（${trimmed.slice(0, 120)}）`);
           }
         }
+        const declaredBytes = parseZipInfoDeclaredBytes(detailOut);
+        if (declaredBytes > maxBytes) {
+          throw new Error("安全拦截：ZIP 安装包声明解压总体积超过上限");
+        }
         await execFileAsync("unzip", ["-o", zipPath, "-d", stageDir], {
           timeout: 60_000,
           maxBuffer: 8 * 1024 * 1024,
@@ -241,20 +388,39 @@ export async function safeExtractZipArchive(zipPath: string, destDir: string): P
       }
     }
     if (!usedNativeUnzip) {
-      await extractZipViaJsZip(zipPath, stageDir);
+      await extractZipViaJsZip(zipPath, stageDir, maxBytes);
     }
-    await verifyExtractedTreeNoSymlinkEscape(stageDir);
-    await mkdir(destDir, { recursive: true });
-    const items = await readdir(stageDir);
-    for (const name of items) {
-      const dst = join(destDir, name);
-      const existing = await lstat(dst).catch(() => null);
-      if (existing) await moveToSystemTrash(dst);
-      await cp(join(stageDir, name), dst, { recursive: true });
-    }
+    await verifyExtractedTreeNoSymlinkEscape(stageDir, maxBytes);
+    await commitStagedDirectory(stageDir, destDir, options.mergeIntoDest ?? true);
   } finally {
     await rm(stageDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
   }
+}
+
+const WIN_REPLACE_RETRY_CODES = new Set(["EEXIST", "EPERM", "EACCES"]);
+
+/**
+ * Atomically replaces `destPath` with `srcPath` without a delete-before-rename crash window.
+ * On POSIX, `rename()` atomically replaces an existing destination file in one syscall.
+ * On Windows, tries direct `rename()` first and falls back only on `EEXIST`/`EPERM`/`EACCES`.
+ */
+export async function atomicReplaceFile(
+  srcPath: string,
+  destPath: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<void> {
+  await mkdir(dirname(resolve(destPath)), { recursive: true });
+  try {
+    await rename(srcPath, destPath);
+    return;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (platform !== "win32" || !code || !WIN_REPLACE_RETRY_CODES.has(code)) {
+      throw err;
+    }
+  }
+  await rm(destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+  await rename(srcPath, destPath);
 }
 
 /**

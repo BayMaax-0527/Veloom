@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,11 +12,13 @@ import type {
 } from "@veloom/shared/Types.js";
 import {
   buildIsolatedPythonEnv,
+  buildPinnedCoreConstraintsText,
   buildUvDownloadCandidates,
   ESTIMATED_PORTABLE_RUNTIME_BYTES,
   formatRuntimePlatformLabel,
   isSafePythonPackageSpec,
   PORTABLE_CORE_PACKAGES,
+  PORTABLE_PIP_HARDENING_FLAGS,
   PORTABLE_PYTHON_VERSION,
   PYTHON_STANDALONE_CN_MIRROR,
   resolvePortableRuntimePaths,
@@ -31,8 +33,11 @@ import {
   safeExtractZipArchive,
 } from "./SafeArchiveExtract.js";
 import { getDirectorySizeBytes } from "./SpeechInstaller.js";
+import { atomicReplaceFile } from "./SpeechInstallerHelpers.js";
 
 const execFileAsync = promisify(execFile);
+const MAX_ARCHIVE_REDIRECT_HOPS = 5;
+const ARCHIVE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export interface PortableRuntimeManifestRecord {
   version: number;
@@ -119,6 +124,7 @@ export class PortableRuntimeInstaller {
   private activePromise: Promise<void> | null = null;
   private readonly extraControllers = new Set<AbortController>();
   private readonly extraPromises = new Set<Promise<unknown>>();
+  private extraInstallQueue: Promise<unknown> = Promise.resolve();
   private manifestWriteQueue: Promise<void> = Promise.resolve();
   private cachedInstalledBytes: number | null = null;
   private progress: PortableRuntimeProgress | null = null;
@@ -144,15 +150,54 @@ export class PortableRuntimeInstaller {
   }
 
   private async writeManifestAtomic(manifest: PortableRuntimeManifestRecord): Promise<void> {
+    await this.updateManifestAtomic(() => manifest);
+  }
+
+  private async updateManifestAtomic(
+    mutator: (current: PortableRuntimeManifestRecord | null) => PortableRuntimeManifestRecord | null
+  ): Promise<void> {
     const paths = this.getPaths();
     const run = async () => {
-      const tmp = `${paths.manifestPath}.tmp`;
-      await writeFile(tmp, JSON.stringify(manifest, null, 2), "utf8");
-      await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-      await rename(tmp, paths.manifestPath);
+      const current = await readFile(paths.manifestPath, "utf8")
+        .then((raw) => JSON.parse(raw) as PortableRuntimeManifestRecord)
+        .catch(() => null);
+      const next = mutator(current);
+      if (!next) return;
+      const tmp = `${paths.manifestPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
+        await atomicReplaceFile(tmp, paths.manifestPath, this.platform);
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+        throw err;
+      }
     };
     this.manifestWriteQueue = this.manifestWriteQueue.then(run, run);
     await this.manifestWriteQueue;
+  }
+
+  private async fetchArchiveWithSafeRedirects(
+    initialUrl: string,
+    expectedBase: string | undefined,
+    signal: AbortSignal
+  ): Promise<Response> {
+    let currentUrl = assertSafeArchiveDownloadUrl(initialUrl, expectedBase);
+    for (let hop = 0; hop <= MAX_ARCHIVE_REDIRECT_HOPS; hop += 1) {
+      const res = await this.fetchImpl(currentUrl, { redirect: "manual", signal });
+      if (ARCHIVE_REDIRECT_STATUSES.has(res.status)) {
+        const location = res.headers.get("location");
+        await res.body?.cancel().catch(() => {});
+        if (!location) throw new Error(`HTTP ${res.status} 重定向缺少目标地址`);
+        if (hop === MAX_ARCHIVE_REDIRECT_HOPS) throw new Error("uv 安装包下载重定向次数过多，已中止安装");
+        currentUrl = assertSafeArchiveDownloadUrl(new URL(location, currentUrl).href, expectedBase);
+        continue;
+      }
+      if (res.url) {
+        assertSafeArchiveDownloadUrl(res.url, expectedBase);
+      }
+      return res;
+    }
+    throw new Error("uv 安装包下载重定向次数过多，已中止安装");
   }
 
   getPaths() {
@@ -247,13 +292,12 @@ export class PortableRuntimeInstaller {
       let attemptBytes = 0;
       await rm(partPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       try {
-        const safeUrl = assertSafeArchiveDownloadUrl(candidate.url, candidate.expectedBase);
-        const res = await this.fetchImpl(safeUrl, { redirect: "follow", signal: params.signal });
+        const res = await this.fetchArchiveWithSafeRedirects(
+          candidate.url,
+          candidate.expectedBase,
+          params.signal
+        );
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        // Guard against mirror redirect to cleartext HTTP or loopback/private SSRF targets.
-        if (res.url) {
-          assertSafeArchiveDownloadUrl(res.url, candidate.expectedBase);
-        }
         const hash = createHash("sha256");
         const out = createWriteStream(partPath);
         let streamErr: Error | null = null;
@@ -338,8 +382,7 @@ export class PortableRuntimeInstaller {
           if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
           throw new Error("uv 安装包 SHA-256 校验未通过，已中止安装");
         }
-        await rm(params.destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-        await rename(partPath, params.destPath);
+        await atomicReplaceFile(partPath, params.destPath, this.platform);
         return candidate.sourceLabel;
       } catch (err) {
         if (params.signal.aborted) throw err;
@@ -583,24 +626,36 @@ export class PortableRuntimeInstaller {
       }
     }
     const paths = this.getPaths();
-    const env = await this.buildEnvWithProxy("https://pypi.org/simple");
     const controller = new AbortController();
     this.extraControllers.add(controller);
     const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    const task = (async (): Promise<{ ok: boolean; installed: string[]; error?: string }> => {
+    const executeQueuedInstall = async (): Promise<{
+      ok: boolean;
+      installed: string[];
+      error?: string;
+    }> => {
+      if (combinedSignal.aborted) {
+        return { ok: false, installed: [], error: "安装已取消" };
+      }
+      if (this.activePromise) {
+        return { ok: false, installed: [], error: "便携分析运行时正在安装或修复中，请稍后再试。" };
+      }
+      if (!(await this.isReady())) {
+        return { ok: false, installed: [], error: "便携分析运行时尚未安装，请先在设置中一键启用。" };
+      }
+      const env = await this.buildEnvWithProxy("https://pypi.org/simple");
       try {
         await this.installPackagesIntoVenv(clean, source, env, combinedSignal);
-        const manifest = await readFile(paths.manifestPath, "utf8")
-          .then((raw) => JSON.parse(raw) as PortableRuntimeManifestRecord)
-          .catch(() => null);
         const totalBytes = await getDirectorySizeBytes(paths.rootDir);
         this.cachedInstalledBytes = totalBytes;
-        if (manifest) {
-          const merged = Array.from(new Set([...manifest.packages, ...clean]));
-          manifest.packages = merged;
-          manifest.installedBytes = totalBytes;
-          await this.writeManifestAtomic(manifest);
-        }
+        await this.updateManifestAtomic((manifest) => {
+          if (!manifest) return null;
+          return {
+            ...manifest,
+            packages: Array.from(new Set([...manifest.packages, ...clean])),
+            installedBytes: totalBytes,
+          };
+        });
         return { ok: true, installed: clean };
       } catch (err) {
         return {
@@ -608,10 +663,14 @@ export class PortableRuntimeInstaller {
           installed: [],
           error: err instanceof Error ? err.message : String(err),
         };
-      } finally {
-        this.extraControllers.delete(controller);
       }
-    })();
+    };
+    // Serialize extra package installs & manifest read-modify-writes so concurrent calls
+    // never race `uv pip install` or overwrite each other's `manifest.packages`.
+    const task = this.extraInstallQueue.then(executeQueuedInstall, executeQueuedInstall).finally(() => {
+      this.extraControllers.delete(controller);
+    });
+    this.extraInstallQueue = task.catch(() => {});
     this.extraPromises.add(task);
     try {
       return await task;
@@ -628,23 +687,42 @@ export class PortableRuntimeInstaller {
   ): Promise<void> {
     const paths = this.getPaths();
     const indices = resolvePypiIndexUrls(source);
+    await mkdir(paths.tmpDir, { recursive: true });
+    const constraintsPath = join(paths.tmpDir, `core-constraints-${randomUUID().slice(0, 8)}.txt`);
+    await writeFile(constraintsPath, buildPinnedCoreConstraintsText(), "utf8");
     let lastErr: Error | null = null;
-    for (const indexUrl of indices) {
-      if (signal.aborted) throw new DOMException("安装已取消", "AbortError");
-      try {
-        await this.runUv(
-          paths.uvBinaryPath,
-          ["pip", "install", "--python", paths.venvPythonPath, "--index-url", indexUrl, ...packages],
-          env,
-          signal
-        );
-        return;
-      } catch (err) {
-        if (signal.aborted) throw err;
-        lastErr = err instanceof Error ? err : new Error(String(err));
+    try {
+      for (const indexUrl of indices) {
+        if (signal.aborted) throw new DOMException("安装已取消", "AbortError");
+        try {
+          const safeIndex = assertSafeArchiveDownloadUrl(indexUrl);
+          await this.runUv(
+            paths.uvBinaryPath,
+            [
+              "pip",
+              "install",
+              "--python",
+              paths.venvPythonPath,
+              "--index-url",
+              safeIndex,
+              ...PORTABLE_PIP_HARDENING_FLAGS,
+              "--constraint",
+              constraintsPath,
+              ...packages,
+            ],
+            env,
+            signal
+          );
+          return;
+        } catch (err) {
+          if (signal.aborted) throw err;
+          lastErr = err instanceof Error ? err : new Error(String(err));
+        }
       }
+      throw new Error(`安装 Python 分析包失败：${lastErr?.message ?? "PyPI 源不可达"}`);
+    } finally {
+      await rm(constraintsPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
     }
-    throw new Error(`安装 Python 分析包失败：${lastErr?.message ?? "PyPI 源不可达"}`);
   }
 
   cancel(): void {

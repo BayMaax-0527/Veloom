@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { access, mkdir, mkdtemp, rename } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -12,12 +13,117 @@ import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type { PluginManifest } from "@veloom/shared/Types.js";
 import { getDshSearchDirs } from "./ComputerUseRuntime.js";
 import { findSofficeBinary, resetSofficeBinaryCache, setCustomSofficeBinaryPath } from "./OfficePreview.js";
+import { isPrivateOrReservedIp, publicWebHostname } from "./PublicWebDns.js";
+import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
 
 const execFileAsync = promisify(execFile);
 
 export const LIBREOFFICE_PLUGIN_ID = "veloom.tool.libreoffice";
 export const LIBREOFFICE_DOWNLOAD_URL = "https://www.libreoffice.org/download/download-libreoffice/";
+export const LIBREOFFICE_MAC_TEAM_ID = "7P5S3ZLCN7";
 const LIBREOFFICE_STABLE_INDEX_URL = "https://download.documentfoundation.org/libreoffice/stable/";
+const MAX_LIBREOFFICE_REDIRECT_HOPS = 5;
+const LIBREOFFICE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Enforces strict public HTTPS for LibreOffice download endpoints and MirrorBrain redirects,
+ * blocking cleartext HTTP downgrades, embedded credentials, and loopback/private/metadata SSRF.
+ */
+export function assertSafeLibreOfficeDownloadUrl(rawUrl: string): string {
+  const validated = assertSafeArchiveDownloadUrl(rawUrl);
+  const parsed = new URL(validated);
+  if (parsed.protocol !== "https:") {
+    throw new Error(`安全拦截：LibreOffice 安装包地址必须使用 HTTPS（${parsed.protocol}）`);
+  }
+  const cleanHost = parsed.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (!cleanHost) {
+    throw new Error("安全拦截：无效的 LibreOffice 下载主机");
+  }
+  if (isIP(cleanHost) !== 0) {
+    if (isPrivateOrReservedIp(cleanHost)) {
+      throw new Error(`安全拦截：禁止从内网或保留地址下载 LibreOffice（${cleanHost}）`);
+    }
+    return validated;
+  }
+  if (!publicWebHostname(cleanHost)) {
+    throw new Error(`安全拦截：禁止从本机或内网域名下载 LibreOffice（${cleanHost}）`);
+  }
+  return validated;
+}
+
+export async function fetchLibreOfficeWithSafeRedirects(
+  fetchImpl: typeof fetch,
+  initialUrl: string,
+  timeoutMs: number
+): Promise<Response> {
+  let currentUrl = assertSafeLibreOfficeDownloadUrl(initialUrl);
+  const signal = AbortSignal.timeout(timeoutMs);
+  for (let hop = 0; hop <= MAX_LIBREOFFICE_REDIRECT_HOPS; hop += 1) {
+    const res = await fetchImpl(currentUrl, { redirect: "manual", signal });
+    if (LIBREOFFICE_REDIRECT_STATUSES.has(res.status)) {
+      const location = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
+      if (!location) {
+        throw new Error(`LibreOffice 下载重定向缺少目标地址（HTTP ${res.status}）`);
+      }
+      if (hop === MAX_LIBREOFFICE_REDIRECT_HOPS) {
+        throw new Error("LibreOffice 下载重定向次数过多，已中止安装");
+      }
+      currentUrl = assertSafeLibreOfficeDownloadUrl(new URL(location, currentUrl).href);
+      continue;
+    }
+    if (res.url) {
+      assertSafeLibreOfficeDownloadUrl(res.url);
+    }
+    return res;
+  }
+  throw new Error("LibreOffice 下载重定向次数过多，已中止安装");
+}
+
+export function parseCodesignTeamIdentifier(codesignOutput: string): string | null {
+  const match = /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(codesignOutput);
+  return match?.[1] ?? null;
+}
+
+export type CodesignExecFn = (
+  file: string,
+  args: readonly string[],
+  options: { timeout: number; maxBuffer: number }
+) => Promise<{ stdout: string; stderr: string }>;
+
+/**
+ * Verifies macOS code signature integrity (`codesign --verify --deep --strict`) and confirms
+ * The Document Foundation official Apple Developer Team ID (`7P5S3ZLCN7`) before installation.
+ */
+export async function verifyLibreOfficeMacBundleSignature(
+  appBundlePath: string,
+  execImpl: CodesignExecFn = (file, args, options) => execFileAsync(file, [...args], options)
+): Promise<void> {
+  try {
+    await execImpl("/usr/bin/codesign", ["--verify", "--deep", "--strict", appBundlePath], {
+      timeout: 60_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`LibreOffice.app 代码签名完整性校验失败，已中止安装：${msg.slice(0, 160)}`);
+  }
+  const detail = await execImpl("/usr/bin/codesign", ["-dv", "--verbose=2", appBundlePath], {
+    timeout: 30_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const combined = `${detail.stdout ?? ""}\n${detail.stderr ?? ""}`;
+  const teamId = parseCodesignTeamIdentifier(combined);
+  if (teamId !== LIBREOFFICE_MAC_TEAM_ID) {
+    throw new Error(
+      `LibreOffice.app 签名开发团队校验不匹配（期望 ${LIBREOFFICE_MAC_TEAM_ID}，实际 ${teamId ?? "未签名"}），已中止安装`
+    );
+  }
+}
 
 export function getLibreOfficeSearchDirs(): string[] {
   if (process.platform === "win32") {
@@ -96,10 +202,7 @@ export async function resolveLatestLibreOfficeMacRelease(
   fetchImpl: typeof fetch = fetch,
   arch: NodeJS.Architecture = process.arch
 ): Promise<{ version: string; dmgUrl: string; sha256Url: string; fileName: string }> {
-  const indexRes = await fetchImpl(LIBREOFFICE_STABLE_INDEX_URL, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(20_000),
-  });
+  const indexRes = await fetchLibreOfficeWithSafeRedirects(fetchImpl, LIBREOFFICE_STABLE_INDEX_URL, 20_000);
   if (!indexRes.ok) {
     throw new Error(`无法获取 LibreOffice 官方版本列表（HTTP ${indexRes.status}）`);
   }
@@ -127,10 +230,7 @@ async function resolveExecutable(candidates: string[]): Promise<string | null> {
 
 async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
   const release = await resolveLatestLibreOfficeMacRelease(fetchImpl);
-  const shaRes = await fetchImpl(release.sha256Url, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(20_000),
-  });
+  const shaRes = await fetchLibreOfficeWithSafeRedirects(fetchImpl, release.sha256Url, 20_000);
   if (!shaRes.ok) {
     throw new Error(`无法获取官方校验文件（HTTP ${shaRes.status}）`);
   }
@@ -146,10 +246,7 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
   let stageAppToCleanup: string | null = null;
 
   try {
-    const dmgRes = await fetchImpl(release.dmgUrl, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(480_000),
-    });
+    const dmgRes = await fetchLibreOfficeWithSafeRedirects(fetchImpl, release.dmgUrl, 480_000);
     if (!dmgRes.ok || !dmgRes.body) {
       throw new Error(`官方安装包下载失败（HTTP ${dmgRes.status}）`);
     }
@@ -179,6 +276,7 @@ async function installOfficialMacDmg(fetchImpl: typeof fetch): Promise<string> {
 
     const sourceApp = join(mountDir, "LibreOffice.app");
     await access(join(sourceApp, "Contents", "MacOS", "soffice"));
+    await verifyLibreOfficeMacBundleSignature(sourceApp);
 
     const userAppsDir = join(homedir(), "Applications");
     await mkdir(userAppsDir, { recursive: true });

@@ -11,6 +11,7 @@ import type {
   PortableRuntimeSource,
   PortableRuntimeStatus,
 } from "@veloom/shared/Types.js";
+import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import { killProcessTree } from "./OfficeProcessRunner.js";
 import { PortableRuntimeInstaller } from "./PortableRuntimeInstaller.js";
@@ -24,6 +25,30 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 300_000;
 const BACKGROUND_HANDOFF_MS = 2_000;
 const MAX_OUTPUT_CHARS = 32_000;
+
+/**
+ * Slices a UTF-16 string without splitting a surrogate pair (U+D800–U+DBFF / U+DC00–U+DFFF)
+ * at either the start or end boundary, preventing lone surrogates in truncated output.
+ */
+export function safeSliceUtf16(str: string, start: number, end: number = str.length): string {
+  let s = Math.max(0, Math.min(Math.trunc(start), str.length));
+  let e = Math.max(s, Math.min(Math.trunc(end), str.length));
+  if (s > 0 && s < str.length) {
+    const code = str.charCodeAt(s);
+    const prev = str.charCodeAt(s - 1);
+    if (code >= 0xdc00 && code <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+      s += 1;
+    }
+  }
+  if (e > s && e < str.length) {
+    const prev = str.charCodeAt(e - 1);
+    const next = str.charCodeAt(e);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      e -= 1;
+    }
+  }
+  return str.slice(s, e);
+}
 
 export interface PortableRuntimeServiceHost {
   dataDir: string;
@@ -43,7 +68,7 @@ export interface RunPortablePythonInput {
   signal?: AbortSignal;
   label?: string;
   protectedFilePatterns?: string[];
-  onComplete?: () => void;
+  onComplete?: (backgrounded?: boolean) => void;
 }
 
 export interface RunPortablePythonResult {
@@ -76,6 +101,10 @@ export class PortableRuntimeService {
       this.activeForegroundRuns.delete(run);
       run.abort();
     }
+  }
+
+  getDataDir(): string {
+    return this.host.dataDir;
   }
 
   async getStatus(): Promise<PortableRuntimeStatus> {
@@ -135,7 +164,7 @@ export class PortableRuntimeService {
         ok: false,
         ready: false,
         error:
-          "便携数据分析运行时尚未启用。请引导用户前往「设置 → 数据与环境 → 网络与环境」点击一键启用便携 Python 运行时。",
+          "便携数据分析运行时尚未启用。请引导用户前往「设置 → 系统与安全 → 运行环境」点击一键启用便携 Python 运行时。",
       };
     }
 
@@ -160,8 +189,14 @@ export class PortableRuntimeService {
       if (!info.isFile()) {
         return { ok: false, ready: true, error: `Script path is not a regular file: ${input.scriptPath}` };
       }
+      const allowedDataSubdirs =
+        normalizePathForCompare(input.projectRoot) !== normalizePathForCompare(this.host.dataDir)
+          ? [input.projectRoot]
+          : undefined;
       const blocked = isBlockedSensitiveHostPath({
         realTargetPath: scriptFile,
+        dataDir: this.host.dataDir,
+        allowedDataSubdirs,
         protectedFilePatterns: input.protectedFilePatterns,
       });
       if (blocked.blocked) {
@@ -198,7 +233,9 @@ export class PortableRuntimeService {
     }
 
     return await new Promise<RunPortablePythonResult>((resolvePromise) => {
-      const child = spawn(paths.venvPythonPath, ["-u", scriptFile, ...extraArgs], {
+      // `-Pu` enables BOTH `-P` (safe sys.path, prevents workspace `.py` modules from shadowing stdlib/venv)
+      // and `-u` (unbuffered stdio) as a single flag token.
+      const child = spawn(paths.venvPythonPath, ["-Pu", scriptFile, ...extraArgs], {
         cwd: input.projectRoot,
         env,
         detached: process.platform !== "win32",
@@ -216,7 +253,7 @@ export class PortableRuntimeService {
 
       const trimAppend = (cur: string, chunk: string): string => {
         const next = cur + chunk;
-        return next.length > MAX_OUTPUT_CHARS ? next.slice(next.length - MAX_OUTPUT_CHARS) : next;
+        return next.length > MAX_OUTPUT_CHARS ? safeSliceUtf16(next, next.length - MAX_OUTPUT_CHARS) : next;
       };
 
       const onStdout = (chunk: Buffer) => {
@@ -315,7 +352,7 @@ export class PortableRuntimeService {
       child.once("close", (code) => {
         clearTimeout(hardTimeoutTimer);
         cleanupTemp();
-        input.onComplete?.();
+        input.onComplete?.(handedToJob);
         if (handedToJob) return;
         const finalOut = trimAppend(stdout, stdoutDecoder.end());
         const finalErr = trimAppend(stderr, stderrDecoder.end());

@@ -10,6 +10,7 @@ import {
   type PluginManifest,
 } from "@veloom/shared";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -100,6 +101,8 @@ export async function runSpawnedCliBrowserFlow(params: {
 
     const child = spawn(cliPath, args, {
       env,
+      detached: process.platform !== "win32",
+      windowsHide: true,
       stdio: [stdinText !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
     });
 
@@ -114,19 +117,10 @@ export async function runSpawnedCliBrowserFlow(params: {
 
     const terminateChild = () => {
       if (child.exitCode === null && child.signalCode === null) {
-        try {
-          child.kill("SIGTERM");
-          setTimeout(() => {
-            try {
-              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-            } catch {
-              // ignore
-            }
-          }, 500).unref();
-        } catch {
-          // ignore
-        }
+        killProcessTree(child);
       }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     };
 
     const pollTimer = allowEarlyReadyPoll
@@ -380,6 +374,7 @@ export async function executePluginCliBrowserLogin(
 
 export async function importLocalGithubCliTokenToMcp(params: {
   mcpServerId: string;
+  signal?: AbortSignal;
   listMcpServersWithAuth: () => Promise<McpServerConfig[]>;
   upsertMcpServer: (server: Omit<McpServerConfig, "source">) => Promise<McpServerConfig[]>;
   probeLocalCli: (command: string, versionArgs?: string[], extraDirs?: string[]) => Promise<CliProbeResult>;
@@ -390,6 +385,12 @@ export async function importLocalGithubCliTokenToMcp(params: {
   openExternal?: (url: string) => Promise<void>;
   onDeviceCode?: (code: string, url?: string) => void;
 }): Promise<{ ok: boolean; accountLabel?: string; authProbe?: PluginAuthProbeResult; error?: string }> {
+  if (params.signal?.aborted) {
+    return {
+      ok: false,
+      error: params.signal.reason instanceof Error ? params.signal.reason.message : "登录已取消",
+    };
+  }
   const servers = await params.listMcpServersWithAuth();
   const target = servers.find((s) => s.id === params.mcpServerId);
   if (!target || target.transport !== "http" || !isGitHubRemoteMcpUrl(target.url)) {
@@ -411,21 +412,32 @@ export async function importLocalGithubCliTokenToMcp(params: {
       env,
       timeout: 8000,
       maxBuffer: 64 * 1024,
+      signal: params.signal,
     });
     return String(stdout ?? "").trim();
   };
 
   let token = await readGhToken().catch(() => "");
+  if (params.signal?.aborted) {
+    return {
+      ok: false,
+      error: params.signal.reason instanceof Error ? params.signal.reason.message : "登录已取消",
+    };
+  }
   if (!token) {
     const openExternal = params.openExternal ?? launchDefaultBrowser;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("等待浏览器 GitHub CLI 登录超时")), 180_000);
+    timer.unref();
+    const flowSignal = params.signal
+      ? AbortSignal.any([params.signal, controller.signal])
+      : controller.signal;
     try {
       const loginFlow = await runSpawnedCliBrowserFlow({
         cliPath: ghProbe.cliPath,
         args: ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"],
         env,
-        signal: controller.signal,
+        signal: flowSignal,
         stdinText: "\n",
         openExternal,
         checkReady: async () => Boolean(await readGhToken().catch(() => "")),

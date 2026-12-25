@@ -186,74 +186,82 @@ export async function executeLoomi(
     r.attachments
   );
   if (r.attachments?.length) run.update("正在读取 " + r.attachments[0].name);
-  const files = await prepareFiles(rt, project, r, popup, signal);
-  const { documentScopes, sessionAuthorizedPaths } = files;
-  const safeAttachments = [...files.safeAttachments, ...context.background];
-  const settings = rt.liveSessionRevision;
-  const verify = async () => {
-    signal.throwIfAborted();
-    assertVerifiedQuoteAttachments(
-      { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
-      r.attachments
-    );
-    const current = await latest();
-    check(
-      current.enabled &&
-        current.auth.revision === access.auth.revision &&
-        rt.liveSessionRevision === settings &&
-        hash(current.auth.bindings) === hash(access.auth.bindings),
-      "来源或工具授权已更新，请重新核对"
-    );
-    if (expected)
-      check(
-        hash((await rt.configStore.listApiProfiles()).find((p) => p.id === profileId)) === expected,
-        "模型账户已变化，已停止传输"
-      );
-    if (!managed) {
-      const liveProject = rt.db.listProjects().find((p) => p.id === project.id);
-      check(liveProject?.path === project.path, "项目已变化");
-    }
-    signal.throwIfAborted();
-  };
-  const instructions =
-    context.instructions +
-    (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
   let task: ReturnType<typeof openLoomiTask> | undefined;
-  let changedAfterStaging = false;
-  const updates = (includeStaged = false) => {
-    const changes = task?.take(ctx, includeStaged);
-    if (changes)
-      for (const o of changes) {
-        const originalId = ctx.os[Number(o.id.slice(1)) - 1].original_id;
-        if (!context.sources.some((s) => s.originalId === originalId)) context.sources.push({ originalId });
-      }
-    return changes;
-  };
-  const attachUpdate = (output: string) => {
-    const fresh = updates();
-    if (fresh && (submitted || written.length)) changedAfterStaging = true;
-    return !fresh ? output : output + "\n" + JSON.stringify({ loomiChanges: fresh });
-  };
-  const loom = async (name: string, query: string) => {
-    await verify();
-    return attachUpdate(await context.loom(name, query));
-  };
-  const common = { rt, sessionId, project, trimmed: r.text, signal, sessionAuthorizedPaths, documentScopes };
   const written: string[] = [];
-  const start = Date.now();
-  let roundStart = start;
-  const usage = {
-    providerId: model.providerId,
-    modelId: model.modelId,
-    source: "loom_manual" as const,
-    projectId: managed ? null : project.id,
-  };
-  let text = "",
-    submitted: Presentation | undefined;
-  const notices: string[] = [];
   let operated = false;
   let retainedOutput = false;
+  const files = await prepareFiles(rt, project, r, popup, signal);
   try {
+    const { documentScopes, sessionAuthorizedPaths } = files;
+    const safeAttachments = [...files.safeAttachments, ...context.background];
+    const settings = rt.liveSessionRevision;
+    const verify = async () => {
+      signal.throwIfAborted();
+      assertVerifiedQuoteAttachments(
+        { chatDb: rt.db, loomDb: store.db, externalModel: isCloudModel },
+        r.attachments
+      );
+      const current = await latest();
+      check(
+        current.enabled &&
+          current.auth.revision === access.auth.revision &&
+          rt.liveSessionRevision === settings &&
+          hash(current.auth.bindings) === hash(access.auth.bindings),
+        "来源或工具授权已更新，请重新核对"
+      );
+      if (expected)
+        check(
+          hash((await rt.configStore.listApiProfiles()).find((p) => p.id === profileId)) === expected,
+          "模型账户已变化，已停止传输"
+        );
+      if (!managed) {
+        const liveProject = rt.db.listProjects().find((p) => p.id === project.id);
+        check(liveProject?.path === project.path, "项目已变化");
+      }
+      signal.throwIfAborted();
+    };
+    const instructions =
+      context.instructions +
+      (managed ? "\n当前是应用托管的临时目录。成果可直接在此生成，不冒充已保存到用户项目。" : "");
+    let changedAfterStaging = false;
+    const updates = (includeStaged = false) => {
+      const changes = task?.take(ctx, includeStaged);
+      if (changes)
+        for (const o of changes) {
+          const originalId = ctx.os[Number(o.id.slice(1)) - 1].original_id;
+          if (!context.sources.some((s) => s.originalId === originalId)) context.sources.push({ originalId });
+        }
+      return changes;
+    };
+    const attachUpdate = (output: string) => {
+      const fresh = updates();
+      if (fresh && (submitted || written.length)) changedAfterStaging = true;
+      return !fresh ? output : output + "\n" + JSON.stringify({ loomiChanges: fresh });
+    };
+    const loom = async (name: string, query: string) => {
+      await verify();
+      return attachUpdate(await context.loom(name, query));
+    };
+    const common = {
+      rt,
+      sessionId,
+      project,
+      trimmed: r.text,
+      signal,
+      sessionAuthorizedPaths,
+      documentScopes,
+    };
+    const start = Date.now();
+    let roundStart = start;
+    const usage = {
+      providerId: model.providerId,
+      modelId: model.modelId,
+      source: "loom_manual" as const,
+      projectId: managed ? null : project.id,
+    };
+    let text = "",
+      submitted: Presentation | undefined;
+    const notices: string[] = [];
     task = openLoomiTask(store, ctx.domain, access.auth.revision);
     await verify();
     if (selectedProfile) {

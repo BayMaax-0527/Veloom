@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { BrowserWindow, Session } from "electron";
 import {
@@ -117,6 +117,13 @@ function renderOAuthCallbackHtml(pluginTitle: string, ok: boolean, detail: strin
 </html>`;
 }
 
+function safeStateEquals(expected: string, actual: string | null): boolean {
+  if (!actual) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function aborted(signal: AbortSignal): string {
   return signal.reason instanceof Error ? signal.reason.message : "登录已取消";
 }
@@ -166,7 +173,7 @@ async function listenForCode(
       res.writeHead(404).end();
       return;
     }
-    if (url.searchParams.get("state") !== state || used) {
+    if (!safeStateEquals(state, url.searchParams.get("state")) || used) {
       res.writeHead(400).end("授权请求无效，当前登录仍在等待有效回调。");
       return;
     }
@@ -260,10 +267,38 @@ export class PluginAuthWindowManager {
   constructor(private readonly deps: Dependencies) {}
 
   dispose(): void {
-    for (const flow of this.activeFlows.values()) {
-      flow.abort(new Error("登录已取消"));
-    }
+    const flows = [...this.activeFlows.values()];
     this.activeFlows.clear();
+    for (const flow of flows) {
+      try {
+        flow.abort(new Error("登录已取消"));
+      } catch {
+        // Isolate teardown errors so one failing listener never orphans remaining flows.
+      }
+    }
+  }
+
+  /**
+   * Registers an external single-flight auth flow (such as GitHub CLI or Mail OAuth)
+   * so repeat invocations preempt the prior flow and `dispose()` cancels all active flows on quit.
+   */
+  beginExternalFlow(flowKey: string, replaceReason = "已重新发起登录授权"): AbortController {
+    const prior = this.activeFlows.get(flowKey);
+    if (prior) {
+      this.activeFlows.delete(flowKey);
+      try {
+        prior.abort(new Error(replaceReason));
+      } catch {
+        // ignore prior listener errors
+      }
+    }
+    const flow = new AbortController();
+    this.activeFlows.set(flowKey, flow);
+    return flow;
+  }
+
+  endExternalFlow(flowKey: string, flow: AbortController): void {
+    this.end(flowKey, flow);
   }
 
   private flowKeyFor(input: PluginAuthWindowOpenInput): string {
@@ -409,7 +444,13 @@ export class PluginAuthWindowManager {
     signal.addEventListener(
       "abort",
       () => {
-        for (const window of windows) if (!window.isDestroyed()) window.destroy();
+        for (const window of windows) {
+          try {
+            if (!window.isDestroyed()) window.destroy();
+          } catch {
+            // ignore already destroyed window
+          }
+        }
         void authSession.clearStorageData().catch(() => {});
       },
       { once: true }
@@ -438,6 +479,7 @@ export class PluginAuthWindowManager {
     this.activeFlows.set(flowKey, flow);
     const signal = flow.signal;
     const timeout = setTimeout(() => flow.abort(new Error("等待登录授权超时")), 180_000);
+    timeout.unref?.();
     signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
     try {
       if (input.targetKind === "mcp_oauth") {
@@ -534,6 +576,7 @@ export class PluginAuthWindowManager {
                 scheduleNext();
               });
           }, delayMs);
+          timer.unref?.();
         };
         const onFocus = () => {
           if (signal.aborted) return;
@@ -544,12 +587,20 @@ export class PluginAuthWindowManager {
         };
         scheduleNext();
         const parent = this.deps.getParentWindow();
-        parent?.on("focus", onFocus);
+        if (parent && !parent.isDestroyed()) {
+          parent.on("focus", onFocus);
+        }
         signal.addEventListener(
           "abort",
           () => {
             if (timer) clearTimeout(timer);
-            parent?.off("focus", onFocus);
+            if (parent && !parent.isDestroyed()) {
+              try {
+                parent.off("focus", onFocus);
+              } catch {
+                // parent BrowserWindow may already be torn down on quit
+              }
+            }
           },
           { once: true }
         );

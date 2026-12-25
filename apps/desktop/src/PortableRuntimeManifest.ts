@@ -19,6 +19,34 @@ export const PORTABLE_CORE_PACKAGES = [
   "matplotlib",
 ] as const;
 
+export type PortableCorePackage = (typeof PORTABLE_CORE_PACKAGES)[number];
+
+/**
+ * Exact pinned versions for all 12 preinstalled core analysis packages (Python 3.12 wheels).
+ * Passed to `uv pip install` via `--constraint` together with `--only-binary :all:` so
+ * third-party PyPI mirrors cannot serve floating versions or execute sdist `setup.py`.
+ */
+export const PORTABLE_CORE_PACKAGE_VERSIONS: Readonly<Record<PortableCorePackage, string>> = {
+  duckdb: "1.2.2",
+  pandas: "2.2.3",
+  openpyxl: "3.1.5",
+  xlrd: "2.0.1",
+  numpy: "2.2.4",
+  scipy: "1.15.2",
+  pdfplumber: "0.11.6",
+  pypdf: "5.4.0",
+  "python-docx": "1.1.2",
+  "python-pptx": "1.0.2",
+  pillow: "11.1.0",
+  matplotlib: "3.10.1",
+};
+
+export const PORTABLE_PIP_HARDENING_FLAGS = ["--only-binary", ":all:"] as const;
+
+export function buildPinnedCoreConstraintsText(): string {
+  return `${PORTABLE_CORE_PACKAGES.map((pkg) => `${pkg}==${PORTABLE_CORE_PACKAGE_VERSIONS[pkg]}`).join("\n")}\n`;
+}
+
 export const ESTIMATED_PORTABLE_RUNTIME_BYTES = 165 * 1024 * 1024;
 
 export interface UvPlatformArtifact {
@@ -228,6 +256,7 @@ export function buildIsolatedPythonEnv(
 
   env.VIRTUAL_ENV = paths.venvDir;
   env.PYTHONNOUSERSITE = "1";
+  env.PYTHONSAFEPATH = "1";
   env.PYTHONUTF8 = "1";
   env.PYTHONIOENCODING = "utf-8";
   env.MPLBACKEND = "Agg";

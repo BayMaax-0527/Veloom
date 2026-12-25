@@ -1,11 +1,21 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { isIP } from "node:net";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
-import { isPrivateOrReservedIp } from "./PublicWebDns.js";
-import { assertSafeArchiveDownloadUrl, safeExtractTarGzArchive } from "./SafeArchiveExtract.js";
+import {
+  assertSafeSpeechDownloadUrl,
+  atomicReplaceFile,
+  atomicSwapDirectoryPair,
+  getDirectorySizeBytes,
+  isLoopbackRegistryUrl,
+  MAX_SPEECH_REDIRECT_HOPS,
+  nonEmptyFileExists,
+  parseIntegrityHash,
+  safeExtractNpmTarball,
+  SPEECH_REDIRECT_STATUSES,
+} from "./SpeechInstallerHelpers.js";
+export { assertSafeSpeechDownloadUrl, getDirectorySizeBytes, parseIntegrityHash, safeExtractNpmTarball };
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
@@ -34,6 +44,7 @@ import {
 
 export interface SpeechInstalledManifest {
   version: number;
+  status?: "ready" | "installing";
   runtimeVersion: string;
   modelId: string;
   platformPackage: string;
@@ -51,130 +62,6 @@ export interface SpeechInstallerDeps {
   runtimeVersion?: string;
   runtimeIntegrities?: Readonly<Record<string, string>>;
   extractTarGz?: (tgzPath: string, destDir: string) => Promise<void>;
-}
-
-const MAX_SPEECH_REDIRECT_HOPS = 5;
-const SPEECH_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const BLOCKED_SPEECH_HOST_SUFFIXES = [
-  ".localhost",
-  ".local",
-  ".internal",
-  ".localdomain",
-  ".arpa",
-  ".lan",
-  ".home",
-  ".corp",
-  ".intranet",
-  ".private",
-];
-const BLOCKED_SPEECH_HOSTS = new Set([
-  "localhost",
-  "metadata",
-  "metadata.google.internal",
-  "metadata.goog",
-  "instance-data",
-]);
-
-function isLoopbackRegistryUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]";
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Validates that a Speech download / redirect URL uses HTTPS (allowing explicit loopback
- * test fixture origins only) and never targets private, reserved, or metadata hosts/IPs.
- */
-export function assertSafeSpeechDownloadUrl(rawUrl: string, allowedLoopbackBaseUrl?: string): string {
-  const validated = assertSafeArchiveDownloadUrl(rawUrl, allowedLoopbackBaseUrl);
-  const parsed = new URL(validated);
-  if (allowedLoopbackBaseUrl && isLoopbackRegistryUrl(allowedLoopbackBaseUrl)) {
-    try {
-      if (parsed.origin === new URL(allowedLoopbackBaseUrl).origin) {
-        return validated;
-      }
-    } catch {
-      // fall through to strict public HTTPS checks
-    }
-  }
-  if (parsed.protocol !== "https:") {
-    throw new Error(`安全拦截：语音组件下载地址必须使用 HTTPS（${parsed.protocol}）`);
-  }
-  const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
-  const stripped = host.replace(/^\[|\]$/g, "");
-  if (!stripped) {
-    throw new Error("安全拦截：无效的语音组件下载主机");
-  }
-  if (isIP(stripped) !== 0) {
-    if (isPrivateOrReservedIp(stripped)) {
-      throw new Error(`安全拦截：禁止从内网或保留地址下载语音组件（${stripped}）`);
-    }
-    return validated;
-  }
-  if (
-    BLOCKED_SPEECH_HOSTS.has(stripped) ||
-    !stripped.includes(".") ||
-    BLOCKED_SPEECH_HOST_SUFFIXES.some((suffix) => stripped.endsWith(suffix))
-  ) {
-    throw new Error(`安全拦截：禁止从本地或内部主机下载语音组件（${stripped}）`);
-  }
-  return validated;
-}
-
-async function nonEmptyFileExists(p: string): Promise<boolean> {
-  try {
-    const s = await stat(p);
-    return s.isFile() && s.size > 0;
-  } catch {
-    return false;
-  }
-}
-
-export async function getDirectorySizeBytes(targetPath: string): Promise<number> {
-  try {
-    const info = await stat(targetPath);
-    if (!info.isDirectory()) return info.size;
-    const entries = await readdir(targetPath, { withFileTypes: true });
-    let total = 0;
-    for (const entry of entries) {
-      const full = join(targetPath, entry.name);
-      if (entry.isDirectory()) total += await getDirectorySizeBytes(full);
-      else if (entry.isFile()) {
-        const s = await stat(full).catch(() => null);
-        if (s) total += s.size;
-      }
-    }
-    return total;
-  } catch {
-    return 0;
-  }
-}
-
-export async function safeExtractNpmTarball(tgzPath: string, destDir: string): Promise<void> {
-  await safeExtractTarGzArchive(tgzPath, destDir, { stripComponents: 1 });
-}
-
-export function parseIntegrityHash(
-  integrity: string | undefined
-): { algo: "sha512" | "sha256"; encoding: "base64"; expected: string } | null {
-  if (!integrity) return null;
-  const firstToken = integrity.trim().split(/\s+/)[0] ?? "";
-  if (firstToken.startsWith("sha512-")) {
-    const digest = firstToken.slice("sha512-".length);
-    if (/^[A-Za-z0-9+/]+={0,2}$/.test(digest) && Buffer.from(digest, "base64").length === 64) {
-      return { algo: "sha512", encoding: "base64", expected: digest };
-    }
-  }
-  if (firstToken.startsWith("sha256-")) {
-    const digest = firstToken.slice("sha256-".length);
-    if (/^[A-Za-z0-9+/]+={0,2}$/.test(digest) && Buffer.from(digest, "base64").length === 32) {
-      return { algo: "sha256", encoding: "base64", expected: digest };
-    }
-  }
-  return null;
 }
 
 export class SpeechInstaller {
@@ -286,19 +173,18 @@ export class SpeechInstaller {
         .catch(() => null),
     ]);
     if (!jsOk || !nativeOk) return false;
-    if (manifest?.runtimeVersion && manifest.runtimeVersion !== this.runtimeVersion) return false;
+    if (!manifest || manifest.status === "installing" || manifest.runtimeVersion !== this.runtimeVersion) {
+      return false;
+    }
     return true;
   }
 
   async isTierReady(tier: SpeechModelTier): Promise<boolean> {
-    const paths = this.getPaths();
-    if (!paths.nativePackageDir) return false;
+    if (!(await this.isRuntimeReady())) return false;
     const files = this.getFilesForTier(tier);
-    const checks = await Promise.all([
-      nonEmptyFileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
-      nonEmptyFileExists(join(paths.nativePackageDir, "sherpa-onnx.node")),
-      ...files.map((spec) => nonEmptyFileExists(this.resolveModelFileDest(spec))),
-    ]);
+    const checks = await Promise.all(
+      files.map((spec) => nonEmptyFileExists(this.resolveModelFileDest(spec)))
+    );
     return checks.every(Boolean);
   }
 
@@ -337,11 +223,8 @@ export class SpeechInstaller {
     const nativePkg = resolvePlatformPackageName(this.platform, this.arch);
     const effectiveTier = await this.resolveEffectiveTier(preferences);
     const tierFiles = this.getFilesForTier(effectiveTier);
-    const [jsOk, nativeOk, fileChecks, paraReady, senseReady, installedBytes, manifest] = await Promise.all([
-      nonEmptyFileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
-      paths.nativePackageDir
-        ? nonEmptyFileExists(join(paths.nativePackageDir, "sherpa-onnx.node"))
-        : Promise.resolve(false),
+    const [runtimeReady, fileChecks, paraReady, senseReady, installedBytes, manifest] = await Promise.all([
+      this.isRuntimeReady(),
       Promise.all(tierFiles.map((spec) => nonEmptyFileExists(this.resolveModelFileDest(spec)))),
       this.customModelFiles ? Promise.resolve(false) : this.isTierReady("paraformer_zh_en"),
       this.isTierReady("sensevoice_small"),
@@ -355,7 +238,7 @@ export class SpeechInstaller {
     if (paraReady) installedTiers.push("paraformer_zh_en");
     if (senseReady) installedTiers.push("sensevoice_small");
 
-    const ready = Boolean(nativePkg && jsOk && nativeOk && fileChecks.every(Boolean));
+    const ready = Boolean(nativePkg && runtimeReady && fileChecks.every(Boolean));
     const tierError = ready ? null : (this.lastErrorByTier.get(effectiveTier) ?? null);
     const state = this.progress
       ? this.progress.state
@@ -374,7 +257,7 @@ export class SpeechInstaller {
         approxBytes: ESTIMATED_RUNTIME_BYTES,
         officialUrl: `${this.officialMirror.npmBaseUrl}/sherpa-onnx-node/${this.runtimeVersion}`,
         integrityType: "SHA-512",
-        installed: jsOk && nativeOk,
+        installed: runtimeReady,
       },
       ...tierFiles.map((spec, idx) => ({
         id: spec.id,
@@ -636,8 +519,7 @@ export class SpeechInstaller {
           }
         }
 
-        await rm(params.destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-        await rename(partPath, params.destPath);
+        await atomicReplaceFile(partPath, params.destPath, this.platform);
         return candidate.sourceLabel;
       } catch (err) {
         if (params.signal.aborted) throw err;
@@ -752,11 +634,23 @@ export class SpeechInstaller {
               );
         const activeLabel = chosenMirrors[0].label;
 
-        // 1. Download & extract official sherpa-onnx-node JS + platform native binary packages (skip if valid)
+        // 1. Download & stage both official sherpa-onnx-node JS + platform native binary packages
+        // before mutating live directories so an interrupted upgrade never leaves ABI-mismatched binaries.
         if (!runtimeAlreadyReady) {
-          const runtimePkgs: Array<{ name: string; destDir: string }> = [
-            { name: "sherpa-onnx-node", destDir: paths.jsPackageDir },
-            { name: nativePkg, destDir: paths.nativePackageDir! },
+          const runtimeStageRoot = join(paths.tmpDir, "runtime-stage");
+          await rm(runtimeStageRoot, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+          await mkdir(runtimeStageRoot, { recursive: true });
+          const runtimePkgs: Array<{ name: string; destDir: string; stageDir: string }> = [
+            {
+              name: "sherpa-onnx-node",
+              destDir: paths.jsPackageDir,
+              stageDir: join(runtimeStageRoot, "sherpa-onnx-node"),
+            },
+            {
+              name: nativePkg,
+              destDir: paths.nativePackageDir!,
+              stageDir: join(runtimeStageRoot, nativePkg),
+            },
           ];
 
           for (const pkg of runtimePkgs) {
@@ -811,9 +705,18 @@ export class SpeechInstaller {
               },
               true
             );
-            await this.extractTarGz(tgzPath, pkg.destDir);
+            await this.extractTarGz(tgzPath, pkg.stageDir);
             await rm(tgzPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
           }
+
+          // Invalidate manifest BEFORE swapping live runtime directories so a crash mid-swap
+          // can never leave an old manifest paired with half-upgraded native/JS packages.
+          await rename(paths.manifestPath, join(paths.tmpDir, "manifest.prev.json")).catch(async () => {
+            await rm(paths.manifestPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
+          });
+          await atomicSwapDirectoryPair(
+            runtimePkgs.map((pkg) => ({ stageDir: pkg.stageDir, destDir: pkg.destDir }))
+          );
         }
 
         // 2. Download & SHA-256 verify official Silero VAD + selected tier models (skip already valid files)
@@ -845,19 +748,21 @@ export class SpeechInstaller {
             },
           });
           emit({ state: "verifying", currentItem: `校验通过：${spec.label}`, sourceLabel: usedSource }, true);
-          await rm(destPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
-          await rename(tmpFile, destPath);
+          await atomicReplaceFile(tmpFile, destPath, this.platform);
         }
 
         const manifest: SpeechInstalledManifest = {
           version: 2,
+          status: "ready",
           runtimeVersion: this.runtimeVersion,
           modelId: getSpeechModelId(targetTier),
           platformPackage: nativePkg,
           sourceLabel: activeLabel,
           installedAt: new Date().toISOString(),
         };
-        await writeFile(paths.manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+        const manifestTmp = join(paths.tmpDir, "manifest.json.tmp");
+        await writeFile(manifestTmp, JSON.stringify(manifest, null, 2), "utf8");
+        await atomicReplaceFile(manifestTmp, paths.manifestPath, this.platform);
         await rm(paths.tmpDir, { recursive: true, force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
 
         emit({ state: "ready", currentItem: "本地离线语音引擎已就绪", sourceLabel: activeLabel }, true);

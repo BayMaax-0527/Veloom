@@ -3,6 +3,7 @@
  * Zero native dependencies bundled: dynamically loads user-downloaded sherpa-onnx-node
  * from <userData>/speech/runtime/node_modules at runtime.
  */
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -51,7 +52,7 @@ type WorkerRequest =
   | { type: "audio_chunk"; sessionId: string; pcm16Base64: string }
   | { type: "finish_session"; id: number; sessionId: string }
   | { type: "cancel_session"; id: number; sessionId: string }
-  | { type: "transcribe_pcm"; id: number; pcm16Base64: string }
+  | { type: "transcribe_pcm"; id: number; pcm16Base64?: string; pcm16FilePath?: string }
   | { type: "shutdown"; id: number };
 
 const SAMPLE_RATE = 16000;
@@ -344,7 +345,10 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
     send({ type: "response", id: req.id, ok: false, error: "Speech worker not initialized" });
     return;
   }
-  const samples = pcm16BufferToFloat32(Buffer.from(req.pcm16Base64, "base64"));
+  const pcmBuf = req.pcm16FilePath
+    ? await readFile(req.pcm16FilePath)
+    : Buffer.from(req.pcm16Base64 ?? "", "base64");
+  const samples = pcm16BufferToFloat32(pcmBuf);
   if (samples.length < SAMPLE_RATE * 0.12) {
     send({ type: "response", id: req.id, ok: true, text: "", segments: [] });
     return;
@@ -353,9 +357,14 @@ async function handleTranscribePcm(req: Extract<WorkerRequest, { type: "transcri
   const fileVad = createSileroVadInstance();
   const segments: Array<{ startSec: number; endSec: number; text: string }> = [];
   let offset = 0;
+  let framesProcessed = 0;
   while (offset + VAD_WINDOW <= samples.length) {
     fileVad.acceptWaveform(samples.subarray(offset, offset + VAD_WINDOW));
     offset += VAD_WINDOW;
+    framesProcessed += 1;
+    if (framesProcessed % 64 === 0) {
+      await new Promise<void>((r) => setImmediate(r));
+    }
     while (!fileVad.isEmpty()) {
       const seg = fileVad.front(false);
       const segSamples = seg?.samples ? new Float32Array(seg.samples) : new Float32Array(0);

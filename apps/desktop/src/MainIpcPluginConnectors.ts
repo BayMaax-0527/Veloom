@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { MASKED_SECRET, maskCalendarFeedForIpc } from "@veloom/config-store";
-import { dialog, shell } from "electron";
+import { app, dialog, shell } from "electron";
 import type { z } from "zod";
 import { buildCalendarIcs } from "@veloom/shared/CalendarIcsBuilder.js";
 import {
@@ -46,6 +46,52 @@ export function registerPluginConnectorAuthIpc(
     cliProfile?: string;
   }) => Promise<PluginAuthProbeResult>
 ): void {
+  const fallbackAuthFlows = new Map<string, AbortController>();
+  app?.once?.("before-quit", () => {
+    for (const flow of [...fallbackAuthFlows.values()]) {
+      try {
+        flow.abort(new Error("应用正在退出"));
+      } catch {
+        // ignore
+      }
+    }
+    fallbackAuthFlows.clear();
+  });
+
+  const acquireSingleFlightFlow = (
+    flowKey: string,
+    replaceReason: string
+  ): {
+    flow: AbortController;
+    release: () => void;
+  } => {
+    if (rt.pluginAuthManager) {
+      const flow = rt.pluginAuthManager.beginExternalFlow(flowKey, replaceReason);
+      return {
+        flow,
+        release: () => rt.pluginAuthManager?.endExternalFlow(flowKey, flow),
+      };
+    }
+    const prior = fallbackAuthFlows.get(flowKey);
+    if (prior) {
+      fallbackAuthFlows.delete(flowKey);
+      try {
+        prior.abort(new Error(replaceReason));
+      } catch {
+        // ignore
+      }
+    }
+    const flow = new AbortController();
+    fallbackAuthFlows.set(flowKey, flow);
+    return {
+      flow,
+      release: () => {
+        if (fallbackAuthFlows.get(flowKey) === flow) fallbackAuthFlows.delete(flowKey);
+        if (!flow.signal.aborted) flow.abort(new Error("登录流程已结束"));
+      },
+    };
+  };
+
   handle(
     "veloom:ext:probePluginAuth",
     (
@@ -88,10 +134,15 @@ export function registerPluginConnectorAuthIpc(
   });
 
   handle("veloom:ext:importLocalCliTokenToMcp", async (_e, mcpServerId: string) => {
+    const { flow, release } = acquireSingleFlightFlow(
+      `gh-cli:${mcpServerId}`,
+      "已重新发起 GitHub CLI 登录导入"
+    );
     try {
       const pluginKey = `mcp:${mcpServerId}`;
       const res = await importLocalGithubCliTokenToMcp({
         mcpServerId,
+        signal: flow.signal,
         listMcpServersWithAuth: () => rt.configStore.listMcpServersWithAuth(),
         upsertMcpServer: (srv) => rt.configStore.upsertMcpServer(srv),
         probeLocalCli: (cmd, verArgs, dirs) =>
@@ -128,6 +179,8 @@ export function registerPluginConnectorAuthIpc(
       return res;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      release();
     }
   });
 
@@ -257,11 +310,16 @@ export function registerPluginConnectorAuthIpc(
   });
 
   handle("veloom:ext:startMailOAuthLogin", async (_e, input: MailOAuthLoginInput) => {
+    const { flow: authFlow, release } = acquireSingleFlightFlow(
+      `mail-oauth:${input.preset}`,
+      "已重新发起邮箱浏览器授权登录"
+    );
     try {
       const flow = await runMailBrowserOAuthFlow({
         input,
         openExternal: (url) => shell.openExternal(url),
         fetchImpl: electronFetch,
+        signal: authFlow.signal,
       });
       const existingAccounts = await rt.configStore.listMailAccounts();
       const matchedExistingId =
@@ -350,6 +408,8 @@ export function registerPluginConnectorAuthIpc(
         ok: false,
         error: err instanceof Error ? err.message : String(err),
       };
+    } finally {
+      release();
     }
   });
 

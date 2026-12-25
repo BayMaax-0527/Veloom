@@ -354,7 +354,11 @@ export async function listenMailOAuthCallback(options: {
   });
   server.requestTimeout = 10_000;
 
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    options.signal.removeEventListener("abort", onAbort);
     try {
       server.close();
       server.closeAllConnections();
@@ -368,13 +372,18 @@ export async function listenMailOAuthCallback(options: {
   };
   options.signal.addEventListener("abort", onAbort, { once: true });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen({ host: "127.0.0.1", port: 0 }, () => {
-      server.off("error", reject);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen({ host: "127.0.0.1", port: 0 }, () => {
+        server.off("error", reject);
+        resolve();
+      });
     });
-  });
+  } catch (err) {
+    close();
+    throw err;
+  }
 
   const addr = server.address();
   if (!addr || typeof addr === "string") {
@@ -395,7 +404,6 @@ export async function listenMailOAuthCallback(options: {
         }
         return res.code;
       } finally {
-        options.signal.removeEventListener("abort", onAbort);
         close();
       }
     },
@@ -513,7 +521,7 @@ export async function runMailBrowserOAuthFlow(params: {
         redirect: "error",
         credentials: "omit",
         headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
-        signal: AbortSignal.timeout(TOKEN_HTTP_TIMEOUT_MS),
+        signal: AbortSignal.any([combinedSignal, AbortSignal.timeout(TOKEN_HTTP_TIMEOUT_MS)]),
       });
       if (uiRes.ok) {
         const uiJson = await readBoundedJson(uiRes);

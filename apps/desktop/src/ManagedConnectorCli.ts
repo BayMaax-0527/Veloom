@@ -6,8 +6,50 @@ import { promisify } from "node:util";
 import type { MarketplaceInstallSpec, PluginManifest } from "../../../packages/shared/src/Types.js";
 import { CURATED_OPEN_MCP_CATALOG } from "./PluginMarketplaceCuratedData.js";
 import { CURATED_DOMESTIC_OFFICIAL_CATALOG } from "./PluginMarketplaceDomesticData.js";
+import { assertSafeArchiveDownloadUrl } from "./SafeArchiveExtract.js";
 
 const execute = promisify(execFile);
+const SAFE_NPM_PACKAGE_SPEC_RE =
+  /^(?:@[a-z0-9][a-z0-9._-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,63}(?:@[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)?$/;
+
+/**
+ * Audited version pins replacing floating dist-tags (such as `@latest`) for curated
+ * managed CLI connectors. Always installed with `--ignore-scripts` to prevent build-time RCE.
+ */
+export const MANAGED_CONNECTOR_PINNED_SPECS: Readonly<Record<string, string>> = {
+  "@deepseek-ai/dsh@latest": "@deepseek-ai/dsh@0.3.0-rc.4",
+};
+
+export function resolveManagedConnectorInstallSpec(npmPackage: string): string {
+  const trimmed = npmPackage.trim();
+  const resolved = MANAGED_CONNECTOR_PINNED_SPECS[trimmed] ?? trimmed;
+  if (!SAFE_NPM_PACKAGE_SPEC_RE.test(resolved)) {
+    throw new Error(`安全拦截：非法的托管 CLI 包规范（${resolved}）`);
+  }
+  return resolved;
+}
+
+export function buildManagedConnectorInstallArgs(prefix: string, npmPackage: string): string[] {
+  const resolvedSpec = resolveManagedConnectorInstallSpec(npmPackage);
+  return [
+    "install",
+    "--prefix",
+    prefix,
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    "--no-save",
+    resolvedSpec,
+  ];
+}
+
+function assertSafeNpmRegistryEnv(env: NodeJS.ProcessEnv): void {
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === "npm_config_registry" && value?.trim()) {
+      assertSafeArchiveDownloadUrl(value.trim());
+    }
+  }
+}
 const npmConnectors = [...CURATED_DOMESTIC_OFFICIAL_CATALOG, ...CURATED_OPEN_MCP_CATALOG]
   .map((card) => card.installSpec)
   .filter(
@@ -54,12 +96,20 @@ export function installManagedConnectorCli(
 ): Promise<void> {
   const spec = npmConnectors.find((item) => item.npmPackage === npmPackage);
   if (!spec) return Promise.reject(new Error("未登记该官方 CLI 包"));
+  let args: string[];
+  try {
+    assertSafeNpmRegistryEnv(env);
+    const prefix = packagePrefix(dataDir, spec.templateName);
+    args = buildManagedConnectorInstallArgs(prefix, npmPackage);
+  } catch (err) {
+    return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+  }
   const prefix = packagePrefix(dataDir, spec.templateName);
   const active = pendingInstalls.get(prefix);
   if (active) return active;
   const install = (async () => {
     await mkdir(prefix, { recursive: true });
-    await execute(npm, ["install", "--prefix", prefix, "--no-audit", "--no-fund", "--no-save", npmPackage], {
+    await execute(npm, args, {
       env,
       timeout: 240_000,
       maxBuffer: 8 * 1024 * 1024,

@@ -7,6 +7,7 @@ import { isBlockedSensitiveHostPath, isContainedPath } from "@veloom/shared/Secu
 
 interface PreviewGrant {
   projectRoot: string;
+  requestedProjectRoot: string;
   baseDir: string;
   entryFile: string;
   expiresAt: number;
@@ -260,6 +261,7 @@ export async function serveLocalHtmlPreview(
   verifiedFilePath: string,
   verifiedProjectRoot: string
 ): Promise<{ url: string }> {
+  const requestedRoot = resolve(verifiedProjectRoot);
   const realRoot = await realpath(verifiedProjectRoot);
   const realFile = await realpath(verifiedFilePath);
   if (!isContainedPath(realFile, realRoot)) {
@@ -288,6 +290,7 @@ export async function serveLocalHtmlPreview(
     token = randomBytes(16).toString("hex");
     grants.set(token, {
       projectRoot: realRoot,
+      requestedProjectRoot: requestedRoot,
       baseDir,
       entryFile: realFile,
       expiresAt: Date.now() + GRANT_TTL_MS,
@@ -297,16 +300,34 @@ export async function serveLocalHtmlPreview(
   return { url: `http://127.0.0.1:${port}/${token}/${fileName}` };
 }
 
+function resolveWithAncestorRealpath(rawPath: string): string {
+  let cursor = resolve(rawPath);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      const real = realpathSync(cursor);
+      return tail.length > 0 ? resolve(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = dirname(cursor);
+      if (parent === cursor) return resolve(rawPath);
+      const seg = relative(parent, cursor);
+      if (seg) tail.push(seg);
+      cursor = parent;
+    }
+  }
+}
+
 export function revokeProjectHtmlPreviewGrants(projectRoot: string): void {
   const candidates = [resolve(projectRoot)];
-  try {
-    const real = realpathSync(projectRoot);
-    if (!candidates.includes(real)) candidates.push(real);
-  } catch {
-    // Directory may already be moved or removed; resolved path is still checked.
-  }
+  const ancestorReal = resolveWithAncestorRealpath(projectRoot);
+  if (!candidates.includes(ancestorReal)) candidates.push(ancestorReal);
   for (const [token, grant] of grants.entries()) {
-    if (candidates.some((root) => isContainedPath(grant.projectRoot, root))) {
+    if (
+      candidates.some(
+        (root) =>
+          isContainedPath(grant.projectRoot, root) || isContainedPath(grant.requestedProjectRoot, root)
+      )
+    ) {
       grants.delete(token);
     }
   }

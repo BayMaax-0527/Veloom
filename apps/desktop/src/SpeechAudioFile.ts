@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { createPlatformAdapter, platformAdapter } from "@veloom/shared/PlatformAdapter.js";
-import type { ApiProviderProfile, SpeechLanguage } from "@veloom/shared/Types.js";
+import type { ApiProviderProfile, SpeechLanguage, SpeechTranscriptSegment } from "@veloom/shared/Types.js";
 import {
   joinUniquePathDirs,
   mergeProcessEnv,
@@ -16,8 +16,28 @@ import {
 } from "@veloom/shared/WinFsHelpers.js";
 import { decodeWavToPcm16Mono16k, encodePcm16Wav } from "./SpeechManifest.js";
 
+export function joinTranscriptParts(parts: readonly string[]): string {
+  let out = "";
+  for (const raw of parts) {
+    const piece = raw.trim();
+    if (!piece) continue;
+    if (!out) {
+      out = piece;
+      continue;
+    }
+    const needsSpace = /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(piece);
+    out += needsSpace ? ` ${piece}` : piece;
+  }
+  return out;
+}
+
 const MAX_AUDIO_FILE_BYTES = 150 * 1024 * 1024;
 const MAX_AUDIO_DURATION_SEC = 3600;
+const PCM_SAMPLE_RATE = 16000;
+// 7.5 min @ 16kHz PCM16 mono = 14.4 MB WAV (safely below OpenAI's 25 MB multipart limit)
+export const OPENAI_CLOUD_CHUNK_MAX_SEC = 450;
+// 6 min @ 16kHz PCM16 mono = 11.52 MB WAV -> ~15.36 MB base64 (safely below Gemini's 20 MB inlineData limit)
+export const GEMINI_CLOUD_CHUNK_MAX_SEC = 360;
 
 export interface CloudTranscribeRequest {
   profile: Pick<ApiProviderProfile, "protocol" | "baseUrl" | "apiKey" | "defaultModel">;
@@ -26,11 +46,85 @@ export interface CloudTranscribeRequest {
   modelOverride?: string;
   glossaryTerms?: readonly string[];
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  maxChunkSec?: number;
 }
 
-export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promise<string> {
+export interface PcmCloudChunk {
+  pcm16: Int16Array;
+  startSec: number;
+  endSec: number;
+}
+
+function getCloudChunkMaxSec(protocol: ApiProviderProfile["protocol"], overrideSec?: number): number {
+  if (typeof overrideSec === "number" && Number.isFinite(overrideSec) && overrideSec >= 5) {
+    return Math.min(MAX_AUDIO_DURATION_SEC, Math.floor(overrideSec));
+  }
+  return protocol === "gemini" ? GEMINI_CLOUD_CHUNK_MAX_SEC : OPENAI_CLOUD_CHUNK_MAX_SEC;
+}
+
+/**
+ * Splits a 16kHz mono PCM16 buffer into contiguous chunks whose encoded WAV stays safely
+ * below cloud provider payload ceilings, preferring a quiet boundary near the chunk end.
+ */
+export function splitPcm16ForCloudChunks(
+  pcm16: Int16Array,
+  maxChunkSec: number,
+  sampleRate = PCM_SAMPLE_RATE
+): PcmCloudChunk[] {
+  if (pcm16.length === 0) return [];
+  const safeMaxSamples = Math.max(sampleRate * 5, Math.floor(maxChunkSec * sampleRate));
+  if (pcm16.length <= safeMaxSamples) {
+    return [
+      {
+        pcm16,
+        startSec: 0,
+        endSec: Math.round((pcm16.length / sampleRate) * 10) / 10,
+      },
+    ];
+  }
+  const chunks: PcmCloudChunk[] = [];
+  const searchWindowSamples = Math.min(Math.floor(sampleRate * 5), Math.floor(safeMaxSamples * 0.2));
+  const frameSamples = Math.max(160, Math.floor(sampleRate * 0.05)); // 50ms RMS frame
+  let start = 0;
+  while (start < pcm16.length) {
+    const hardEnd = Math.min(pcm16.length, start + safeMaxSamples);
+    let cut = hardEnd;
+    if (hardEnd < pcm16.length && searchWindowSamples >= frameSamples * 2) {
+      const searchStart = Math.max(start + Math.floor(safeMaxSamples * 0.5), hardEnd - searchWindowSamples);
+      let bestEnergy = Number.POSITIVE_INFINITY;
+      let bestPos = hardEnd;
+      for (let pos = searchStart; pos + frameSamples <= hardEnd; pos += frameSamples) {
+        let energy = 0;
+        for (let i = pos; i < pos + frameSamples; i += 1) {
+          const s = pcm16[i]!;
+          energy += s * s;
+        }
+        if (energy < bestEnergy) {
+          bestEnergy = energy;
+          bestPos = pos + Math.floor(frameSamples / 2);
+        }
+      }
+      if (bestPos > start && bestPos <= hardEnd) {
+        cut = bestPos;
+      }
+    }
+    chunks.push({
+      pcm16: pcm16.subarray(start, cut),
+      startSec: Math.round((start / sampleRate) * 10) / 10,
+      endSec: Math.round((cut / sampleRate) * 10) / 10,
+    });
+    start = cut;
+  }
+  return chunks;
+}
+
+async function transcribeSingleWavWithCloudApi(req: CloudTranscribeRequest): Promise<string> {
+  req.signal?.throwIfAborted();
   const fetcher = req.fetchImpl ?? fetch;
   const glossary = (req.glossaryTerms ?? []).filter(Boolean).slice(0, 24);
+  const timeoutSignal = AbortSignal.timeout(90_000);
+  const combinedSignal = req.signal ? AbortSignal.any([req.signal, timeoutSignal]) : timeoutSignal;
   if (req.profile.protocol === "openai-compatible") {
     const base = (req.profile.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
     const endpoint = `${base}/audio/transcriptions`;
@@ -47,7 +141,7 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
       method: "POST",
       headers: { Authorization: `Bearer ${req.profile.apiKey}` },
       body: form,
-      signal: AbortSignal.timeout(90_000),
+      signal: combinedSignal,
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -77,7 +171,7 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
         "Content-Type": "application/json",
         "x-goog-api-key": req.profile.apiKey,
       },
-      signal: AbortSignal.timeout(90_000),
+      signal: combinedSignal,
       body: JSON.stringify({
         contents: [
           {
@@ -115,6 +209,55 @@ export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promi
   throw new Error(
     `当前 API 协议（${req.profile.protocol}）暂不支持云端音频转写，请选择 OpenAI / Gemini 或本地离线引擎`
   );
+}
+
+export async function transcribePcmWithCloudApi(
+  req: Omit<CloudTranscribeRequest, "wavBuffer"> & { pcm16: Int16Array }
+): Promise<{ text: string; segments: SpeechTranscriptSegment[] }> {
+  req.signal?.throwIfAborted();
+  const maxChunkSec = getCloudChunkMaxSec(req.profile.protocol, req.maxChunkSec);
+  const chunks = splitPcm16ForCloudChunks(req.pcm16, maxChunkSec, PCM_SAMPLE_RATE);
+  const segments: SpeechTranscriptSegment[] = [];
+  for (const chunk of chunks) {
+    req.signal?.throwIfAborted();
+    const wav = encodePcm16Wav(chunk.pcm16, PCM_SAMPLE_RATE, 1);
+    const piece = (
+      await transcribeSingleWavWithCloudApi({
+        ...req,
+        wavBuffer: wav,
+      })
+    ).trim();
+    if (piece) {
+      segments.push({ startSec: chunk.startSec, endSec: chunk.endSec, text: piece });
+    }
+  }
+  return {
+    text: joinTranscriptParts(segments.map((s) => s.text)),
+    segments,
+  };
+}
+
+export async function transcribeWithCloudApi(req: CloudTranscribeRequest): Promise<string> {
+  req.signal?.throwIfAborted();
+  const maxChunkSec = getCloudChunkMaxSec(req.profile.protocol, req.maxChunkSec);
+  const maxWavBytes = maxChunkSec * PCM_SAMPLE_RATE * 2 + 44;
+  if (req.wavBuffer.byteLength > maxWavBytes) {
+    const decoded = decodeWavToPcm16Mono16k(req.wavBuffer);
+    if (decoded && decoded.pcm16.length > maxChunkSec * PCM_SAMPLE_RATE) {
+      const res = await transcribePcmWithCloudApi({
+        profile: req.profile,
+        pcm16: decoded.pcm16,
+        language: req.language,
+        modelOverride: req.modelOverride,
+        glossaryTerms: req.glossaryTerms,
+        fetchImpl: req.fetchImpl,
+        signal: req.signal,
+        maxChunkSec,
+      });
+      return res.text;
+    }
+  }
+  return transcribeSingleWavWithCloudApi(req);
 }
 
 const execFileAsync = promisify(execFile);
@@ -354,6 +497,7 @@ export function buildFfmpegTranscodeLaunch(
 export interface LoadAudioFileOptions {
   extraPathDirs?: string[];
   ffmpegPath?: string;
+  signal?: AbortSignal;
 }
 
 /**
@@ -364,6 +508,7 @@ export async function loadAudioFileAsPcm16Mono16k(
   audioPath: string,
   options?: LoadAudioFileOptions
 ): Promise<{ pcm16: Int16Array; durationSec: number }> {
+  options?.signal?.throwIfAborted();
   const info = await stat(audioPath);
   if (info.size > MAX_AUDIO_FILE_BYTES) {
     throw new Error(
@@ -372,7 +517,8 @@ export async function loadAudioFileAsPcm16Mono16k(
   }
   const ext = extname(audioPath).toLowerCase();
   if (ext === ".wav") {
-    const raw = await readFile(audioPath);
+    options?.signal?.throwIfAborted();
+    const raw = await readFile(audioPath, { signal: options?.signal });
     const decoded = decodeWavToPcm16Mono16k(raw);
     if (decoded) {
       const maxSamples = MAX_AUDIO_DURATION_SEC * 16000;
@@ -385,20 +531,24 @@ export async function loadAudioFileAsPcm16Mono16k(
   try {
     let converted = false;
     if (process.platform === "darwin") {
+      options?.signal?.throwIfAborted();
       try {
         await execFileAsync(
           "/usr/bin/afconvert",
           ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", audioPath, tmpOut],
-          { timeout: 60_000 }
+          { timeout: 60_000, signal: options?.signal }
         );
         converted = true;
-      } catch {
+      } catch (err) {
+        if (options?.signal?.aborted) throw err;
         converted = false;
       }
     }
     if (!converted) {
+      options?.signal?.throwIfAborted();
       const ffmpegBin =
         options?.ffmpegPath?.trim() || (await resolveFfmpegBinary(options?.extraPathDirs ?? [])) || "ffmpeg";
+      options?.signal?.throwIfAborted();
       const ffmpegEnv = mergeProcessEnv(process.env, {});
       setSingleEnvPath(
         ffmpegEnv,
@@ -413,10 +563,12 @@ export async function loadAudioFileAsPcm16Mono16k(
         await execFileAsync(launch.command, launch.args, {
           timeout: 90_000,
           env: ffmpegEnv,
+          signal: options?.signal,
           windowsHide: true,
         });
         converted = true;
-      } catch {
+      } catch (err) {
+        if (options?.signal?.aborted) throw err;
         converted = false;
       }
     }
@@ -425,7 +577,8 @@ export async function loadAudioFileAsPcm16Mono16k(
         `无法解码音频文件 "${ext}"：请使用 WAV 格式，或确保系统已安装 ffmpeg（macOS 原生支持 .wav/.m4a/.mp3/.aac）。`
       );
     }
-    const wavBuf = await readFile(tmpOut);
+    options?.signal?.throwIfAborted();
+    const wavBuf = await readFile(tmpOut, { signal: options?.signal });
     const decoded = decodeWavToPcm16Mono16k(wavBuf);
     if (!decoded) {
       throw new Error("转换后的 WAV 音频格式异常，无法解析 PCM 数据。");
@@ -436,4 +589,8 @@ export async function loadAudioFileAsPcm16Mono16k(
   } finally {
     await rm(tmpOut, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
   }
+}
+
+export async function removeTempSpeechPcmFile(tmpPath: string): Promise<void> {
+  await rm(tmpPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
 }

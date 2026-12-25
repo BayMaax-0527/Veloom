@@ -250,17 +250,76 @@ function extractBodyFromMimeEntity({ headers, body }: MimePart, strict: boolean,
   return { plain, text: plain ? text.trim() : stripHtmlTags(text) };
 }
 
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  hellip: "\u2026",
+  copy: "\u00a9",
+  reg: "\u00ae",
+  trade: "\u2122",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201c",
+  rdquo: "\u201d",
+  bull: "\u2022",
+  middot: "\u00b7",
+  laquo: "\u00ab",
+  raquo: "\u00bb",
+  times: "\u00d7",
+  divide: "\u00f7",
+  plusmn: "\u00b1",
+  euro: "\u20ac",
+  pound: "\u00a3",
+  yen: "\u00a5",
+  cent: "\u00a2",
+  deg: "\u00b0",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+};
+
+/**
+ * Single-pass HTML entity decoder supporting named, decimal (`&#20013;`), and hex (`&#x4e2d;`)
+ * entities without double-decoding (e.g. `&#38;lt;` decodes once to `&lt;`, never `<`).
+ */
+export function decodeHtmlEntitiesSinglePass(input: string): string {
+  return input.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z][a-z0-9]+));/gi, (full, dec, hex, named) => {
+    if (dec !== undefined) {
+      const cp = Number.parseInt(dec, 10);
+      if (Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        return String.fromCodePoint(cp);
+      }
+      return full;
+    }
+    if (hex !== undefined) {
+      const cp = Number.parseInt(hex, 16);
+      if (Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        return String.fromCodePoint(cp);
+      }
+      return full;
+    }
+    if (named !== undefined) {
+      const mapped = NAMED_HTML_ENTITIES[String(named).toLowerCase()];
+      if (mapped !== undefined) return mapped;
+    }
+    return full;
+  });
+}
+
 function stripHtmlTags(html: string): string {
-  return html
+  const withoutTags = html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&amp;/gi, "&")
+    .replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntitiesSinglePass(withoutTags)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -290,10 +349,34 @@ export function parseRawMimeMessage(
   };
 }
 
+export function parseImapSelectMetadata(lines: readonly string[]): {
+  mailboxCount: number;
+  uidValidity?: number;
+} {
+  let mailboxCount = 0;
+  let uidValidity: number | undefined;
+  for (const line of lines) {
+    const existsMatch = /^\*\s+(\d+)\s+EXISTS\b/i.exec(line);
+    if (existsMatch) mailboxCount = Number(existsMatch[1]);
+    const uidValidityMatch = /\[\s*UIDVALIDITY\s+(\d+)\s*\]/i.exec(line);
+    if (uidValidityMatch) {
+      const parsed = Number(uidValidityMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0) uidValidity = parsed;
+    }
+  }
+  return uidValidity !== undefined ? { mailboxCount, uidValidity } : { mailboxCount };
+}
+
 export async function fetchRecentInboxMessages(
   account: MailAccountConfig,
-  options: { sinceUid?: number; limit?: number; signal?: AbortSignal } = {}
-): Promise<{ messages: FetchedMailMessage[]; maxUid: number; mailboxCount: number }> {
+  options: { sinceUid?: number; expectedUidValidity?: number; limit?: number; signal?: AbortSignal } = {}
+): Promise<{
+  messages: FetchedMailMessage[];
+  maxUid: number;
+  mailboxCount: number;
+  uidValidity?: number;
+  uidValidityChanged?: boolean;
+}> {
   const isOAuth = account.authType === "xoauth2";
   const secret = isOAuth ? account.oauthAccessToken?.trim() || "" : (account.password ?? "");
   if (!account.imapHost || !account.username || !secret) {
@@ -342,16 +425,15 @@ export async function fetchRecentInboxMessages(
 
     const select = await imapCommand(conn, nextTag(), "SELECT INBOX");
     if (select.status !== "OK") throw new Error("无法打开 INBOX 收件箱");
-    let mailboxCount = 0;
-    for (const line of select.lines) {
-      const m = /^\*\s+(\d+)\s+EXISTS/i.exec(line);
-      if (m) mailboxCount = Number(m[1]);
-    }
+    const { mailboxCount, uidValidity } = parseImapSelectMetadata(select.lines);
+    const uidValidityChanged =
+      typeof options.expectedUidValidity === "number" &&
+      typeof uidValidity === "number" &&
+      uidValidity !== options.expectedUidValidity;
+    // If UIDVALIDITY changed (mailbox rebuilt / UIDs reset), discard stale sinceUid cursor.
+    const effectiveSinceUid = uidValidityChanged ? 0 : (options.sinceUid ?? 0);
 
-    const searchCmd =
-      options.sinceUid && options.sinceUid > 0
-        ? `UID SEARCH UID ${options.sinceUid + 1}:*`
-        : "UID SEARCH ALL";
+    const searchCmd = effectiveSinceUid > 0 ? `UID SEARCH UID ${effectiveSinceUid + 1}:*` : "UID SEARCH ALL";
     const search = await imapCommand(conn, nextTag(), searchCmd);
     if (search.status !== "OK") throw new Error("查询 INBOX 邮件 UID 失败");
     const uids: number[] = [];
@@ -362,15 +444,15 @@ export async function fetchRecentInboxMessages(
           .trim()
           .split(/\s+/)
           .map((n) => Number(n))
-          .filter((n) => Number.isFinite(n) && n > (options.sinceUid ?? 0));
+          .filter((n) => Number.isFinite(n) && n > effectiveSinceUid);
         uids.push(...nums);
       }
     }
     const sortedUids = [...new Set(uids)].sort((a, b) => a - b);
-    // A new account starts with recent mail. Later polls drain the oldest unseen UIDs first.
-    const targetUids = options.sinceUid ? sortedUids.slice(0, limit) : sortedUids.slice(-limit);
+    // A new account (or UIDVALIDITY reset) starts with recent mail. Later polls drain the oldest unseen UIDs first.
+    const targetUids = effectiveSinceUid > 0 ? sortedUids.slice(0, limit) : sortedUids.slice(-limit);
     const messages: FetchedMailMessage[] = [];
-    let maxUid = options.sinceUid ?? 0;
+    let maxUid = effectiveSinceUid;
 
     // Pre-check RFC822.SIZE so an oversized (>32MB) poison-pill message never deadlocks INBOX polling.
     const uidSizes = new Map<number, number>();
@@ -427,7 +509,13 @@ export async function fetchRecentInboxMessages(
     }
 
     await imapCommand(conn, nextTag(), "LOGOUT").catch(() => {});
-    return { messages, maxUid, mailboxCount };
+    return {
+      messages,
+      maxUid,
+      mailboxCount,
+      ...(uidValidity !== undefined ? { uidValidity } : {}),
+      ...(uidValidityChanged ? { uidValidityChanged: true } : {}),
+    };
   } finally {
     options.signal?.removeEventListener("abort", onAbort);
     conn.close();

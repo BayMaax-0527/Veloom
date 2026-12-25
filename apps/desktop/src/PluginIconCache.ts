@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { extname, join } from "node:path";
@@ -388,7 +388,7 @@ export class PluginIconCache {
       await writeFile(tmpPath, bytes, { mode: 0o600 });
       await rename(tmpPath, targetPath);
     } catch {
-      await moveToSystemTrash(tmpPath).catch(() => {});
+      await rm(tmpPath, { force: true }).catch(() => {}); // iron-rule-3-allow: atomic-temp
       return;
     }
     // If the icon's format changed on refresh, trash any stale sibling extension file

@@ -35,9 +35,10 @@ export interface AudioTranscribeToolContext {
   projectRoot: string;
   authorizedLocalPaths?: ReadonlySet<string>;
   permissionPolicy?: PermissionPolicy;
+  signal?: AbortSignal;
   transcribeAudioFile?: (
     filePath: string,
-    opts?: { language?: SpeechLanguage }
+    opts?: { language?: SpeechLanguage; signal?: AbortSignal }
   ) => Promise<SpeechTranscribeFileResult>;
 }
 
@@ -45,6 +46,9 @@ export async function executeAudioTranscribeTool(
   args: Record<string, unknown>,
   ctx: AudioTranscribeToolContext
 ): Promise<ApiToolExecResult> {
+  if (ctx.signal?.aborted) {
+    return { isError: true, outputText: "Audio transcription aborted." };
+  }
   if (!ctx.transcribeAudioFile) {
     return {
       isError: true,
@@ -83,7 +87,14 @@ export async function executeAudioTranscribeTool(
       ? args.language
       : undefined;
 
-  const result = await ctx.transcribeAudioFile(resolved.path, { language: lang });
+  if (ctx.signal?.aborted) {
+    return { isError: true, outputText: "Audio transcription aborted." };
+  }
+
+  const result = await ctx.transcribeAudioFile(resolved.path, {
+    language: lang,
+    signal: ctx.signal,
+  });
   if (!result.ok) {
     return { isError: true, outputText: result.error || "Audio transcription failed." };
   }

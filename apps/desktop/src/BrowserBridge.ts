@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { DownloadItem, WebContents } from "electron";
 import type {
   BrowserBridgeActionResult,
@@ -58,11 +59,14 @@ const USER_TAKEOVER_INPUT_TYPES = new Set([
   "mouseWheel",
 ]);
 
+const MANAGED_DOWNLOAD_GRACE_MS = 60_000;
+
 export class BrowserBridge {
   private readonly host: BrowserBridgeHost;
   private readonly guests = new Map<number, ManagedGuestRecord>();
   private readonly sessionTabs = new Map<string, number>();
   private readonly tabOwners = new Map<number, string>();
+  private readonly tabControlGraceUntil = new Map<number, { sessionId: string; until: number }>();
   private readonly sessionProjectRoots = new Map<string, string>();
   private readonly approvedPrivateHostsBySession = new Map<string, Set<string>>();
   private readonly reservedDownloadPaths = new Set<string>();
@@ -75,6 +79,22 @@ export class BrowserBridge {
 
   constructor(host: BrowserBridgeHost) {
     this.host = host;
+  }
+
+  private clearGraceForSession(sessionId: string): void {
+    for (const [tabId, entry] of this.tabControlGraceUntil.entries()) {
+      if (entry.sessionId === sessionId) this.tabControlGraceUntil.delete(tabId);
+    }
+  }
+
+  private hasActiveDownloadGrace(tabId: number, sessionId: string, now = Date.now()): boolean {
+    const entry = this.tabControlGraceUntil.get(tabId);
+    if (!entry) return false;
+    if (entry.until < now) {
+      this.tabControlGraceUntil.delete(tabId);
+      return false;
+    }
+    return entry.sessionId === sessionId && !this.cancelledSessions.has(sessionId);
   }
 
   getState(): BrowserBridgeControlState {
@@ -252,6 +272,7 @@ export class BrowserBridge {
 
     guest.once("destroyed", () => {
       this.guests.delete(id);
+      this.tabControlGraceUntil.delete(id);
       const owner = this.tabOwners.get(id);
       if (owner) {
         this.tabOwners.delete(id);
@@ -284,7 +305,10 @@ export class BrowserBridge {
         : null;
     const ownerSessionId = activeOwner ?? this.tabOwners.get(guestWebContentsId) ?? null;
     if (!ownerSessionId) return { managed: false };
-    if (!activeOwner && this.state.sessionId !== ownerSessionId) return { managed: false };
+    const inGrace = this.hasActiveDownloadGrace(guestWebContentsId, ownerSessionId);
+    if (!activeOwner && this.state.sessionId !== ownerSessionId && !inGrace) {
+      return { managed: false };
+    }
 
     const projectRoot = this.sessionProjectRoots.get(ownerSessionId);
     if (!projectRoot) return { managed: false };
@@ -336,6 +360,7 @@ export class BrowserBridge {
     const activeSid = this.state.sessionId;
     if (activeSid) {
       this.cancelledSessions.add(activeSid);
+      this.clearGraceForSession(activeSid);
       rejectPendingOpensForSession(this.pendingOpens, activeSid, "用户已取消浏览器操控。");
     }
     this.resetToIdle("cancelled");
@@ -343,19 +368,35 @@ export class BrowserBridge {
   }
 
   endSessionControl(sessionId: string): void {
+    const wasCancelled = this.cancelledSessions.has(sessionId);
     this.cancelledSessions.delete(sessionId);
+    const managedTabId =
+      this.state.sessionId === sessionId && this.state.tabWebContentsId !== null
+        ? this.state.tabWebContentsId
+        : (this.sessionTabs.get(sessionId) ?? null);
+    if (!wasCancelled && managedTabId !== null && this.tabOwners.get(managedTabId) === sessionId) {
+      this.tabControlGraceUntil.set(managedTabId, {
+        sessionId,
+        until: Date.now() + MANAGED_DOWNLOAD_GRACE_MS,
+      });
+    }
     if (this.state.sessionId === sessionId) {
       this.resetToIdle("cancelled");
     }
   }
 
   clearSession(sessionId: string): void {
-    this.endSessionControl(sessionId);
+    this.clearGraceForSession(sessionId);
+    this.cancelledSessions.delete(sessionId);
+    if (this.state.sessionId === sessionId) {
+      this.resetToIdle("cancelled");
+    }
     this.sessionProjectRoots.delete(sessionId);
     this.approvedPrivateHostsBySession.delete(sessionId);
     const tabId = this.sessionTabs.get(sessionId);
     if (tabId !== undefined) {
       this.sessionTabs.delete(sessionId);
+      this.tabControlGraceUntil.delete(tabId);
       if (this.tabOwners.get(tabId) === sessionId) this.tabOwners.delete(tabId);
     }
   }
@@ -433,7 +474,7 @@ export class BrowserBridge {
     const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
     const urlGuardErr = this.assertSessionUrlAllowed(sessionId, safeUrl);
     if (urlGuardErr) return { ok: false, error: urlGuardErr };
-    this.sessionProjectRoots.set(sessionId, projectRoot);
+    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
     if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
@@ -535,7 +576,7 @@ export class BrowserBridge {
     const ownerErr = this.assertSessionOwnership(sessionId);
     if (ownerErr) return { ok: false, error: ownerErr };
 
-    this.sessionProjectRoots.set(sessionId, projectRoot);
+    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
     if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, error: "浏览器操控已由用户取消或暂停。" };
     }
@@ -612,12 +653,13 @@ export class BrowserBridge {
     const ownerErr = this.assertSessionOwnership(sessionId);
     if (ownerErr) return { ok: false, paused: true, error: ownerErr };
 
-    this.sessionProjectRoots.set(sessionId, projectRoot);
+    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
     if (!(await this.waitIfPaused(sessionId, params.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
+    this.bindSessionTab(sessionId, rec.webContents.id);
     const el = rec.refMap.get(params.ref.trim());
     if (!el) {
       return {
@@ -678,12 +720,15 @@ export class BrowserBridge {
     const ownerErr = this.assertSessionOwnership(sessionId);
     if (ownerErr) return { ok: false, paused: true, error: ownerErr };
 
-    this.sessionProjectRoots.set(sessionId, projectRoot);
+    this.sessionProjectRoots.set(sessionId, resolve(projectRoot));
     if (!(await this.waitIfPaused(sessionId, params.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
     }
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
+    const scrollUrlErr = this.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
+    if (scrollUrlErr) return { ok: false, error: scrollUrlErr };
+    this.bindSessionTab(sessionId, rec.webContents.id);
 
     if (params.direction) {
       const delta = Math.max(120, Math.min(2400, Math.round(params.amount ?? 600)));
@@ -751,6 +796,7 @@ export class BrowserBridge {
     const { url, title } = safeWcMeta(rec.webContents);
     const extractUrlErr = this.assertSessionUrlAllowed(sessionId, url);
     if (extractUrlErr) return { ok: false, error: extractUrlErr };
+    this.bindSessionTab(sessionId, rec.webContents.id);
     if (mode === "console") {
       return {
         ok: true,
@@ -789,6 +835,7 @@ export class BrowserBridge {
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
     const shotUrlErr = this.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
     if (shotUrlErr) return { ok: false, error: shotUrlErr };
+    this.bindSessionTab(sessionId, rec.webContents.id);
     try {
       const image = await rec.webContents.capturePage();
       const png = image.toPNG();
@@ -809,8 +856,15 @@ export class BrowserBridge {
     if (signal?.aborted) {
       return { ok: false, resumed: false, error: "等待人工接管已中止。" };
     }
-    if (this.pendingHuman && this.pendingHuman.sessionId !== sessionId) {
-      return { ok: false, resumed: false, error: "另一会话正在等待人工接管浏览器。" };
+    if (this.pendingHuman) {
+      if (this.pendingHuman.sessionId !== sessionId) {
+        return { ok: false, resumed: false, error: "另一会话正在等待人工接管浏览器。" };
+      }
+      return {
+        ok: false,
+        resumed: false,
+        error: "当前会话已在等待人工接管浏览器，请勿并发重复发起。",
+      };
     }
 
     const rec = this.resolveActiveGuest(sessionId);
@@ -870,6 +924,7 @@ export class BrowserBridge {
     this.guests.clear();
     this.sessionTabs.clear();
     this.tabOwners.clear();
+    this.tabControlGraceUntil.clear();
     this.approvedPrivateHostsBySession.clear();
     this.reservedDownloadPaths.clear();
   }

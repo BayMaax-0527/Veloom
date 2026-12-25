@@ -5,12 +5,14 @@ import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { isBlockedSensitiveHostPath } from "@veloom/shared/SecurityRules.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import { normalizePathForCompare } from "@veloom/shared/WinFsHelpers.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import { isSafePythonPackageSpec } from "./PortableRuntimeManifest.js";
-import type { PortableRuntimeService } from "./PortableRuntimeService.js";
+import { type PortableRuntimeService, safeSliceUtf16 } from "./PortableRuntimeService.js";
 
 export const PORTABLE_PYTHON_TOOL_NAME = "veloom_run_python";
+const MAX_APPROVAL_INLINE_CODE_CHARS = 4_000;
 
 const SKIP_SCAN_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "release"]);
 
@@ -83,6 +85,7 @@ export const PORTABLE_PYTHON_TOOL_DEFINITION: ApiToolDefinition = {
 
 export interface PortablePythonToolContext {
   projectRoot: string;
+  dataDir?: string;
   sessionId?: string;
   jobRegistry?: JobRegistry;
   runtimeService?: PortableRuntimeService;
@@ -91,6 +94,42 @@ export interface PortablePythonToolContext {
   permit: (permission: ToolPermission) => Promise<boolean>;
   denied: () => ApiToolExecResult;
   onWrite?: (absPath: string) => void;
+}
+
+export function formatPythonApprovalSummary(params: {
+  projectRoot: string;
+  scriptPath?: string;
+  code?: string;
+  args: readonly string[];
+}): string {
+  const lines: string[] = [`工作目录：${params.projectRoot}`];
+  if (params.scriptPath) {
+    lines.push(`脚本路径：python ${params.scriptPath}`);
+    if (params.args.length > 0) {
+      lines.push(`脚本参数：${JSON.stringify(params.args)}`);
+    }
+    return lines.join("\n");
+  }
+  const source = params.code ?? "";
+  const totalLines = source.length === 0 ? 0 : source.split(/\r?\n/).length;
+  const totalBytes = Buffer.byteLength(source, "utf8");
+  lines.push(`内联 Python 载荷（共 ${totalLines} 行，${totalBytes} 字节）`);
+  if (params.args.length > 0) {
+    lines.push(`脚本参数：${JSON.stringify(params.args)}`);
+  }
+  if (source.length <= MAX_APPROVAL_INLINE_CODE_CHARS) {
+    lines.push(source);
+  } else {
+    const visible = safeSliceUtf16(source, 0, MAX_APPROVAL_INLINE_CODE_CHARS);
+    const omittedText = source.slice(visible.length);
+    const omittedLines = omittedText.split(/\r?\n/).length;
+    const omittedBytes = Buffer.byteLength(omittedText, "utf8");
+    lines.push(visible);
+    lines.push(
+      `... [已截断：省略剩余约 ${omittedLines} 行 / ${omittedBytes} 字节，请完整确认脚本意图后再决定是否允许]`
+    );
+  }
+  return lines.join("\n");
 }
 
 export async function executePortablePythonTool(
@@ -111,9 +150,9 @@ export async function executePortablePythonTool(
         {
           ready: false,
           actionRequired: "enable_portable_runtime",
-          settingsPath: "设置 → 数据与环境 → 网络与环境 → 便携数据分析运行时",
+          settingsPath: "设置 → 系统与安全 → 运行环境 → 便携数据分析运行时",
           message:
-            "本机便携数据分析与脚本运行时尚未启用。你可以提示用户前往「设置 → 数据与环境 → 网络与环境」一键启用便携 Python 运行时（约 165 MB，独立隔离不污染系统），完成后即可执行脚本分析。",
+            "本机便携数据分析与脚本运行时尚未启用。你可以提示用户前往「设置 → 系统与安全 → 运行环境」一键启用便携 Python 运行时（约 165 MB，独立隔离不污染系统），完成后即可执行脚本分析。",
         },
         null,
         2
@@ -160,6 +199,11 @@ export async function executePortablePythonTool(
   }
 
   // Validate scriptPath containment & sensitive file protection BEFORE prompting user approval.
+  const effectiveDataDir = ctx.dataDir ?? svc.getDataDir?.();
+  const allowedDataSubdirs =
+    effectiveDataDir && normalizePathForCompare(ctx.projectRoot) !== normalizePathForCompare(effectiveDataDir)
+      ? [ctx.projectRoot]
+      : undefined;
   if (scriptPath) {
     try {
       const resolvedScript = await resolveProjectPath(ctx.projectRoot, scriptPath, false);
@@ -169,6 +213,8 @@ export async function executePortablePythonTool(
       }
       const blocked = isBlockedSensitiveHostPath({
         realTargetPath: resolvedScript,
+        dataDir: effectiveDataDir,
+        allowedDataSubdirs,
         protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
       });
       if (blocked.blocked) {
@@ -187,30 +233,34 @@ export async function executePortablePythonTool(
     .digest("hex")
     .slice(0, 16);
 
-  const preview = scriptPath
-    ? `python ${scriptPath}`
-    : code!.split(/\r?\n/).slice(0, 6).join("\n").slice(0, 320);
+  const summary = formatPythonApprovalSummary({
+    projectRoot: ctx.projectRoot,
+    scriptPath,
+    code,
+    args: cleanArgs,
+  });
 
   const approved = await ctx.permit({
     title: scriptPath ? `运行便携 Python 脚本：${scriptPath}` : "运行便携 Python 分析脚本",
     kind: "execute",
-    summary: `工作目录：${ctx.projectRoot}\n${preview}`,
+    summary,
     permKey: `portable-py:run:${ctx.projectRoot}:${invocationDigest}`,
     onceOnly: true,
   });
   if (!approved) return ctx.denied();
 
   const beforeFiles = ctx.onWrite ? await snapshotProjectFiles(ctx.projectRoot) : null;
-  const notifyWrittenFiles = () => {
-    if (!ctx.onWrite || !beforeFiles) return;
-    void snapshotProjectFiles(ctx.projectRoot).then((afterFiles) => {
-      for (const [absPath, mtime] of afterFiles.entries()) {
-        const prevMtime = beforeFiles.get(absPath);
-        if (prevMtime === undefined || mtime > prevMtime) {
-          ctx.onWrite?.(absPath);
-        }
+  let notified = false;
+  const notifyWrittenFiles = async (): Promise<void> => {
+    if (notified || !ctx.onWrite || !beforeFiles) return;
+    notified = true;
+    const afterFiles = await snapshotProjectFiles(ctx.projectRoot);
+    for (const [absPath, mtime] of afterFiles.entries()) {
+      const prevMtime = beforeFiles.get(absPath);
+      if (prevMtime === undefined || mtime > prevMtime) {
+        ctx.onWrite?.(absPath);
       }
-    });
+    }
   };
 
   const res = await svc.runPython({
@@ -224,7 +274,9 @@ export async function executePortablePythonTool(
     signal: ctx.signal,
     label: typeof args.label === "string" ? args.label.trim().slice(0, 80) : undefined,
     protectedFilePatterns: ctx.permissionPolicy?.protectedFilePatterns,
-    onComplete: notifyWrittenFiles,
+    onComplete: (backgrounded) => {
+      if (backgrounded) void notifyWrittenFiles();
+    },
   });
 
   if (res.backgrounded && res.jobId) {
@@ -244,6 +296,8 @@ export async function executePortablePythonTool(
       ),
     };
   }
+
+  await notifyWrittenFiles();
 
   return {
     isError: !res.ok,

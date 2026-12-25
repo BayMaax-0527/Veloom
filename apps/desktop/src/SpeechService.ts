@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { delimiter, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
@@ -18,15 +18,22 @@ import type {
   SpeechStartSessionResult,
   SpeechStopSessionResult,
   SpeechTranscribeFileResult,
-  SpeechTranscriptSegment,
 } from "../../../packages/shared/src/Types.js";
 import {
   type CloudTranscribeRequest,
   IncrementalWavRecorder,
-  loadAudioFileAsPcm16Mono16k,
+  joinTranscriptParts,
   transcribeWithCloudApi,
 } from "./SpeechAudioFile.js";
 export { type CloudTranscribeRequest, transcribeWithCloudApi };
+import {
+  buildSpeechWorkerEnv,
+  executeAudioFileTranscription,
+  makeTranscribeError,
+  raceAbortableTranscribe,
+  SpeechFileWorkerClient,
+  terminateChildProcess,
+} from "./SpeechFileTranscribeHelpers.js";
 import { SpeechInstaller } from "./SpeechInstaller.js";
 import { applyGlossaryCorrections, cleanAsrTranscript, encodePcm16Wav } from "./SpeechManifest.js";
 import { veloomLogger } from "./VeloomLogger.js";
@@ -86,24 +93,10 @@ export interface SpeechServiceHost {
   emitSessionEvent: (event: SpeechSessionEvent) => void;
 }
 
-function joinTranscriptParts(parts: readonly string[]): string {
-  let out = "";
-  for (const raw of parts) {
-    const piece = raw.trim();
-    if (!piece) continue;
-    if (!out) {
-      out = piece;
-      continue;
-    }
-    const needsSpace = /[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(piece);
-    out += needsSpace ? ` ${piece}` : piece;
-  }
-  return out;
-}
-
 export class SpeechService {
   private readonly host: SpeechServiceHost;
   readonly installer: SpeechInstaller;
+  private readonly fileWorker: SpeechFileWorkerClient;
 
   private worker: ChildProcess | null = null;
   private workerLanguage: SpeechLanguage | null = null;
@@ -125,6 +118,10 @@ export class SpeechService {
   constructor(host: SpeechServiceHost) {
     this.host = host;
     this.installer = new SpeechInstaller(host.dataDir, { fetchImpl: host.fetchImpl });
+    this.fileWorker = new SpeechFileWorkerClient(
+      () => this.host.workerScriptPath ?? join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs"),
+      () => this.host.forceKillTimeoutMs ?? WORKER_FORCE_KILL_MS
+    );
     this.supervisor = this.createSupervisor();
   }
 
@@ -204,8 +201,9 @@ export class SpeechService {
     const prefs = this.resolvePreferences();
     const targetSource = source ?? prefs.downloadSource;
     const targetTier = modelTier ?? (await this.installer.resolveEffectiveTier(prefs));
-    // Dispose running worker BEFORE installing so native binaries are never locked (Windows EBUSY).
+    // Dispose running workers BEFORE installing so native binaries are never locked (Windows EBUSY).
     this.disposeWorker();
+    this.fileWorker.dispose();
     const res = await this.installer.install(
       targetSource,
       (progress) => {
@@ -224,6 +222,7 @@ export class SpeechService {
 
   async uninstall() {
     this.disposeWorker();
+    this.fileWorker.dispose();
     this.resetWorkerSupervisor();
     const res = await this.installer.uninstall();
     const status = await this.getStatus();
@@ -343,35 +342,11 @@ export class SpeechService {
     };
   }
 
-  private makeTranscribeError(error: string, durationSec?: number): SpeechTranscribeFileResult {
-    return durationSec === undefined
-      ? { ok: false, text: "", segments: [], error }
-      : { ok: false, text: "", segments: [], durationSec, error };
-  }
-
   private disposeWorker(): void {
     const child = this.worker;
     this.workerInitPromise = null;
     this.resetWorkerFields("语音推理进程已关闭");
-    if (child && child.exitCode === null && child.signalCode === null) {
-      const forceMs = Math.max(10, this.host.forceKillTimeoutMs ?? WORKER_FORCE_KILL_MS);
-      const forceTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // ignore
-          }
-        }
-      }, forceMs);
-      forceTimer.unref?.();
-      child.once("exit", () => clearTimeout(forceTimer));
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        clearTimeout(forceTimer);
-      }
-    }
+    terminateChildProcess(child, this.host.forceKillTimeoutMs ?? WORKER_FORCE_KILL_MS);
   }
 
   private async ensureWorkerReady(language: SpeechLanguage, tier: SpeechModelTier): Promise<void> {
@@ -415,21 +390,7 @@ export class SpeechService {
     const initPromise = (async () => {
       const workerScript =
         this.host.workerScriptPath ?? join(this.host.appRoot, "dist", "desktop", "speech-worker.cjs");
-      const env: Record<string, string | undefined> = {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: "1",
-      };
-      if (process.platform === "darwin") {
-        env.DYLD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.DYLD_LIBRARY_PATH]
-          .filter(Boolean)
-          .join(":");
-      } else if (process.platform === "linux") {
-        env.LD_LIBRARY_PATH = [paths.nativePackageDir!, process.env.LD_LIBRARY_PATH]
-          .filter(Boolean)
-          .join(":");
-      } else if (process.platform === "win32") {
-        env.PATH = [paths.nativePackageDir!, process.env.PATH].filter(Boolean).join(delimiter);
-      }
+      const env = buildSpeechWorkerEnv(paths.nativePackageDir!);
 
       const child = spawn(process.execPath, [workerScript], {
         stdio: ["pipe", "pipe", "pipe"],
@@ -819,110 +780,29 @@ export class SpeechService {
 
   async transcribeAudioFile(
     filePath: string,
-    opts?: { language?: SpeechLanguage }
+    opts?: { language?: SpeechLanguage; signal?: AbortSignal }
   ): Promise<SpeechTranscribeFileResult> {
-    const run = () => this.transcribeAudioFileInternal(filePath, opts);
-    const next = this.transcribeQueue.then(run, run);
-    this.transcribeQueue = next.catch(() => {});
-    return next;
-  }
-
-  private async transcribeAudioFileInternal(
-    filePath: string,
-    opts?: { language?: SpeechLanguage }
-  ): Promise<SpeechTranscribeFileResult> {
-    const prefs = this.resolvePreferences();
-    const language = opts?.language ?? prefs.language;
-    let decoded: { pcm16: Int16Array; durationSec: number };
-    try {
-      decoded = await loadAudioFileAsPcm16Mono16k(filePath);
-    } catch (err) {
-      return this.makeTranscribeError(err instanceof Error ? err.message : String(err));
-    }
-    const durationSec = Math.round(decoded.durationSec * 10) / 10;
-
-    // Strictly respect user's engine preference: NEVER silently upload private local audio to cloud APIs when offline mode is selected.
-    if (prefs.engine === "local_sensevoice") {
-      const glossaryTerms = prefs.injectLoomGlossary ? (this.host.glossary?.() ?? []) : [];
-      const effectiveTier = await this.installer.resolveEffectiveTier(prefs);
-      if (!(await this.installer.isTierReady(effectiveTier))) {
-        return this.makeTranscribeError(
-          "离线语音包尚未下载（当前为本地离线隐私模式，不会自动上传音频至云端），请前往「设置 → 对话与输入 → 语音输入」下载离线模型包。",
-          durationSec
-        );
-      }
-      if (
-        this.activeSession?.engine === "local_sensevoice" &&
-        (this.workerLanguage !== language || this.workerTier !== effectiveTier)
-      ) {
-        return this.makeTranscribeError(
-          "当前正在进行实时语音听写，请结束听写后再以不同语种转写音频文件。",
-          durationSec
-        );
-      }
-      try {
-        await this.ensureWorkerReady(language, effectiveTier);
-        const pcmBuf = Buffer.from(decoded.pcm16.buffer, decoded.pcm16.byteOffset, decoded.pcm16.byteLength);
-        const kind: "paraformer" | "sensevoice" =
-          effectiveTier === "paraformer_zh_en" ? "paraformer" : "sensevoice";
-        const res = await this.sendWorkerRpc(
-          { type: "transcribe_pcm", pcm16Base64: pcmBuf.toString("base64") },
-          180_000
-        );
-        const rawSegs = Array.isArray(res.segments)
-          ? (res.segments as Array<{ startSec?: number; endSec?: number; text?: string }>)
-          : [];
-        const segments: SpeechTranscriptSegment[] = rawSegs
-          .map((s) => ({
-            startSec: typeof s.startSec === "number" ? s.startSec : 0,
-            endSec: typeof s.endSec === "number" ? s.endSec : 0,
-            text: applyGlossaryCorrections(cleanAsrTranscript(s.text ?? "", kind), glossaryTerms),
-          }))
-          .filter((s) => s.text.length > 0);
-        return {
-          ok: true,
-          text: joinTranscriptParts(segments.map((s) => s.text)),
-          segments,
-          durationSec,
-          engine: `local:${effectiveTier}`,
-        };
-      } catch (err) {
-        return this.makeTranscribeError(
-          err instanceof Error ? err.message : "本地音频离线转写失败",
-          durationSec
-        );
-      }
-    }
-
-    const profiles = await this.listCompatibleCloudProfiles();
-    const chosen = this.pickCloudProfile(profiles, prefs.cloudProfileId);
-    if (!chosen) {
-      return this.makeTranscribeError(
-        "未配置可用的云端语音 API（OpenAI / Gemini），请在「设置 → 模型与用量」配置，或切换为本地离线语音。",
-        durationSec
-      );
-    }
-    try {
-      const wav = encodePcm16Wav(decoded.pcm16, 16000, 1);
-      const text = (
-        await transcribeWithCloudApi({
-          profile: chosen,
-          wavBuffer: wav,
-          language,
-          modelOverride: prefs.cloudModel,
-          fetchImpl: this.host.fetchImpl,
-        })
-      ).trim();
-      return {
-        ok: true,
-        text,
-        segments: text ? [{ startSec: 0, endSec: durationSec, text }] : [],
-        durationSec,
-        engine: "cloud_api",
-      };
-    } catch (err) {
-      return this.makeTranscribeError(err instanceof Error ? err.message : "云端音频转写失败", durationSec);
-    }
+    const signal = opts?.signal;
+    if (signal?.aborted) return makeTranscribeError("音频转写已取消");
+    const run = () => {
+      if (signal?.aborted) return Promise.resolve(makeTranscribeError("音频转写已取消"));
+      const prefs = this.resolvePreferences();
+      return executeAudioFileTranscription({
+        filePath,
+        prefs,
+        language: opts?.language ?? prefs.language,
+        signal,
+        installer: this.installer,
+        fileWorker: this.fileWorker,
+        glossaryTerms: () => this.host.glossary?.() ?? [],
+        pickCloudProfile: async () =>
+          this.pickCloudProfile(await this.listCompatibleCloudProfiles(), prefs.cloudProfileId),
+        fetchImpl: this.host.fetchImpl,
+      });
+    };
+    const queued = this.transcribeQueue.then(run, run);
+    this.transcribeQueue = queued.catch(() => {});
+    return raceAbortableTranscribe(queued, signal);
   }
 
   dispose(): void {
@@ -934,5 +814,6 @@ export class SpeechService {
       void session.wavRecorder.finalize().catch(() => {});
     }
     this.disposeWorker();
+    this.fileWorker.dispose();
   }
 }
