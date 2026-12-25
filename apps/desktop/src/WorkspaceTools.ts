@@ -47,6 +47,11 @@ import {
   isOfficeDocumentTool,
   OFFICE_DOCUMENT_TOOL_DEFINITIONS,
 } from "./OfficeDocumentTools.js";
+import {
+  executePdfDocumentTool,
+  isPdfDocumentTool,
+  PDF_DOCUMENT_TOOL_DEFINITIONS,
+} from "./PdfDocumentTools.js";
 import { readExternalReference } from "./ScheduledContext.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 import { SessionMcpBridgeAdapter } from "./SessionMcpPool.js";
@@ -240,7 +245,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       mcpWarnings = [`加载外部 MCP 失败：${error instanceof Error ? error.message : String(error)}`];
     }
   }
-  const tools: ApiToolDefinition[] = [...BASE_WORKSPACE_TOOLS, ...OFFICE_DOCUMENT_TOOL_DEFINITIONS];
+  const tools: ApiToolDefinition[] = [
+    ...BASE_WORKSPACE_TOOLS,
+    ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
+    ...PDF_DOCUMENT_TOOL_DEFINITIONS,
+  ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
   }
@@ -562,6 +571,17 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       if (isOfficeDocumentTool(name)) {
         return await executeOfficeDocumentTool(name, args, {
+          projectRoot,
+          authorizedLocalPaths: input.authorizedLocalPaths,
+          permissionPolicy: input.permissionPolicy,
+          signal: activeSignal,
+          permit,
+          denied,
+          onWrite: input.onWrite,
+        });
+      }
+      if (isPdfDocumentTool(name)) {
+        return await executePdfDocumentTool(name, args, {
           projectRoot,
           authorizedLocalPaths: input.authorizedLocalPaths,
           permissionPolicy: input.permissionPolicy,

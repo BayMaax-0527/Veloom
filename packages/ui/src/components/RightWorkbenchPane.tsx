@@ -67,6 +67,7 @@ interface RightWorkbenchPaneProps {
   projectName?: string | null;
   requestedFilePath?: string | null;
   requestedFileLine?: number | null;
+  requestedFileLocation?: SearchLocation | null;
   onConsumeRequestedFile?: () => void;
   requestedWebUrl?: string | null;
   onConsumeRequestedWebUrl?: () => void;
@@ -124,6 +125,7 @@ export function RightWorkbenchPane({
   projectName,
   requestedFilePath,
   requestedFileLine,
+  requestedFileLocation,
   onConsumeRequestedFile,
   requestedWebUrl,
   onConsumeRequestedWebUrl,
@@ -360,7 +362,7 @@ export function RightWorkbenchPane({
     }
   }, [activeSessionId, activeTabId, visible]);
 
-  // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line)
+  // Open local file requested externally (chat diff card, deliverable card, file:// link, file:line, pdf#pN&quote=)
   useEffect(() => {
     if (!requestedFilePath || !projectRoot) return;
     const normReq = requestedFilePath.replaceAll("\\", "/");
@@ -370,11 +372,19 @@ export function RightWorkbenchPane({
         buildFileEntryFromPath(requestedFilePath, projectRoot),
         "preview",
         true,
-        requestedFileLine ?? undefined
+        requestedFileLine ?? undefined,
+        requestedFileLocation ?? undefined
       );
     }
     onConsumeRequestedFile?.();
-  }, [requestedFilePath, requestedFileLine, projectRoot, openFileInTab, onConsumeRequestedFile]);
+  }, [
+    requestedFilePath,
+    requestedFileLine,
+    requestedFileLocation,
+    projectRoot,
+    openFileInTab,
+    onConsumeRequestedFile,
+  ]);
 
   // Open live HTML/SVG/Surface code artifact preview requested from chat code block
   useEffect(() => {

@@ -52,6 +52,8 @@ await Promise.all([
       "mammoth",
       "jszip",
       "pdfjs-dist",
+      "pdf-lib",
+      "@pdf-lib/fontkit",
       "@napi-rs/canvas",
     ],
     sourcemap: true,

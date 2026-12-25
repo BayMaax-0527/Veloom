@@ -458,6 +458,7 @@ export function useAppState() {
     setShowRightPane: rightPane.setShowRightPane,
     setRequestedFilePath: rightPane.setRequestedFilePath,
     setRequestedFileLine: rightPane.setRequestedFileLine,
+    setRequestedFileLocation: rightPane.setRequestedFileLocation,
     setRequestedWebUrl: rightPane.setRequestedWebUrl,
     setRequestedArtifact: rightPane.setRequestedArtifact,
     setRequestedPlanReview: rightPane.setRequestedPlanReview,

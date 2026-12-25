@@ -23,7 +23,7 @@ import {
   Square,
   Workflow,
 } from "lucide-react";
-import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
+import type { SearchLocation, TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
@@ -58,7 +58,7 @@ interface MessageTimelineProps {
   startedAt?: number | null;
   usage?: UsageInfo | null;
   projectRoot?: string | null;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenInSpace?: (filePath: string) => void;
   onPreviewArtifact?: PreviewArtifact;

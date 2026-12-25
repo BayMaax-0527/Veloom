@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PlanReviewRequest, ProjectRecord, ScheduledTaskRecord } from "../../../shared/src/Types.js";
+import type {
+  PlanReviewRequest,
+  ProjectRecord,
+  ScheduledTaskRecord,
+  SearchLocation,
+} from "../../../shared/src/Types.js";
 import type {
   ArtifactPreviewRequest,
   PlanPreviewRequest,
@@ -24,6 +29,7 @@ export function useRightPaneState(activeProjectId: string | null) {
   const [showRightPane, setShowRightPane] = useState(false);
   const [requestedFilePath, setRequestedFilePath] = useState<string | null>(null);
   const [requestedFileLine, setRequestedFileLine] = useState<number | null>(null);
+  const [requestedFileLocation, setRequestedFileLocation] = useState<SearchLocation | null>(null);
   const [requestedWebUrl, setRequestedWebUrl] = useState<string | null>(null);
   const [requestedArtifact, setRequestedArtifact] = useState<ArtifactPreviewRequest | null>(null);
   const [requestedPlanReview, setRequestedPlanReview] = useState<PlanPreviewRequest | null>(null);
@@ -57,6 +63,8 @@ export function useRightPaneState(activeProjectId: string | null) {
     setRequestedFilePath,
     requestedFileLine,
     setRequestedFileLine,
+    requestedFileLocation,
+    setRequestedFileLocation,
     requestedWebUrl,
     setRequestedWebUrl,
     requestedArtifact,
@@ -80,6 +88,7 @@ export function useRightPaneHandlers(opts: {
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
   setRequestedFilePath: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedFileLine: React.Dispatch<React.SetStateAction<number | null>>;
+  setRequestedFileLocation: React.Dispatch<React.SetStateAction<SearchLocation | null>>;
   setRequestedWebUrl: React.Dispatch<React.SetStateAction<string | null>>;
   setRequestedArtifact: React.Dispatch<React.SetStateAction<ArtifactPreviewRequest | null>>;
   setRequestedPlanReview: React.Dispatch<React.SetStateAction<PlanPreviewRequest | null>>;
@@ -93,6 +102,7 @@ export function useRightPaneHandlers(opts: {
     setShowRightPane,
     setRequestedFilePath,
     setRequestedFileLine,
+    setRequestedFileLocation,
     setRequestedWebUrl,
     setRequestedArtifact,
     setRequestedPlanReview,
@@ -101,13 +111,14 @@ export function useRightPaneHandlers(opts: {
   } = opts;
 
   const handleOpenLocalFile = useCallback(
-    async (filePath: string, line?: number) => {
+    async (filePath: string, line?: number, location?: SearchLocation) => {
       if (!(await setNavTab("chat"))) return;
       setShowRightPane(true);
       setRequestedFilePath(filePath);
       setRequestedFileLine(line ?? null);
+      setRequestedFileLocation(location ?? null);
     },
-    [setNavTab, setShowRightPane, setRequestedFilePath, setRequestedFileLine]
+    [setNavTab, setShowRightPane, setRequestedFilePath, setRequestedFileLine, setRequestedFileLocation]
   );
 
   const handleOpenWebUrl = useCallback(

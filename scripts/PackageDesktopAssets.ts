@@ -66,6 +66,8 @@ export const RUNTIME_VERIFICATION_MODULES = [
   "jszip",
   "mammoth",
   "@napi-rs/canvas",
+  "pdf-lib",
+  "@pdf-lib/fontkit",
   "pdfjs-dist/legacy/build/pdf.mjs",
   "pdfjs-dist/legacy/build/pdf.worker.mjs",
 ] as const;

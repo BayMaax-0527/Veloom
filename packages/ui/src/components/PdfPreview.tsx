@@ -18,36 +18,22 @@ import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PdfRegionRect } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { PdfAnchorSelectionBar, PdfSearchBar } from "./PdfPreviewBars.js";
+import { PdfAnchorSelectionBar, PdfQuoteAnchorBar, PdfSearchBar } from "./PdfPreviewBars.js";
+import {
+  base64ToUint8Array,
+  buildHitSnippet,
+  clamp01,
+  computeMatchRects,
+  extractPageSearchIndex,
+  findQuoteMatchRects,
+  type CachedPageText,
+  type PdfAnchor,
+  type PdfSearchHit,
+} from "./PdfPreviewHelpers.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-
-interface PdfAnchor {
-  pageNumber: number;
-  regionRect?: PdfRegionRect;
-  extractedText: string;
-}
-
-interface PdfTextSpan {
-  start: number;
-  end: number;
-  rect: PdfRegionRect;
-}
-
-interface CachedPageText {
-  fullText: string;
-  lowerText: string;
-  spans: PdfTextSpan[];
-}
-
-interface PdfSearchHit {
-  id: string;
-  pageNumber: number;
-  rects: PdfRegionRect[];
-  snippet: string;
-}
 
 interface Props {
   relativePath: string;
@@ -65,95 +51,6 @@ interface Props {
   onAnchorChange: (anchor: PdfAnchor | null) => void;
   onAskAi: (promptText: string) => void;
   onAskHere?: () => void;
-}
-
-function base64ToUint8Array(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function formatRectPct(rect: PdfRegionRect): string {
-  const pct = (n: number) => `${Math.round(n * 100)}%`;
-  return `(${pct(rect.x)}, ${pct(rect.y)}, ${pct(rect.w)}×${pct(rect.h)})`;
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
-
-async function extractPageSearchIndex(
-  doc: pdfjsLib.PDFDocumentProxy,
-  pageNo: number
-): Promise<CachedPageText> {
-  const page = await doc.getPage(pageNo);
-  const viewport = page.getViewport({ scale: 1 });
-  const textContent = await page.getTextContent();
-
-  let fullText = "";
-  const spans: PdfTextSpan[] = [];
-
-  for (const rawItem of textContent.items) {
-    if (!("str" in rawItem) || !rawItem.str) continue;
-    const str = rawItem.str;
-    const start = fullText.length;
-    fullText += str;
-    const end = fullText.length;
-
-    const tx = pdfjsLib.Util.transform(viewport.transform, rawItem.transform);
-    const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]) || rawItem.height || 10);
-    const boxW = Math.max(4, rawItem.width || fontHeight * str.length * 0.55);
-    const x = clamp01(tx[4] / viewport.width);
-    const y = clamp01((tx[5] - fontHeight * 0.85) / viewport.height);
-    const w = clamp01(boxW / viewport.width);
-    const h = clamp01((fontHeight * 1.15) / viewport.height);
-
-    spans.push({
-      start,
-      end,
-      rect: { x, y, w: Math.max(0.01, Math.min(1 - x, w)), h: Math.max(0.012, Math.min(1 - y, h)) },
-    });
-
-    if ("hasEOL" in rawItem && rawItem.hasEOL) {
-      fullText += " ";
-    }
-  }
-
-  return {
-    fullText,
-    lowerText: fullText.toLowerCase(),
-    spans,
-  };
-}
-
-function computeMatchRects(pageText: CachedPageText, matchStart: number, matchEnd: number): PdfRegionRect[] {
-  const rects: PdfRegionRect[] = [];
-  for (const span of pageText.spans) {
-    if (span.end <= matchStart) continue;
-    if (span.start >= matchEnd) break;
-    const spanLen = Math.max(1, span.end - span.start);
-    const overlapStart = Math.max(span.start, matchStart);
-    const overlapEnd = Math.min(span.end, matchEnd);
-    const leftRatio = (overlapStart - span.start) / spanLen;
-    const widthRatio = Math.max(0.08, (overlapEnd - overlapStart) / spanLen);
-    rects.push({
-      x: clamp01(span.rect.x + span.rect.w * leftRatio),
-      y: span.rect.y,
-      w: Math.max(0.01, Math.min(1, span.rect.w * widthRatio)),
-      h: span.rect.h,
-    });
-  }
-  return rects;
-}
-
-function buildHitSnippet(fullText: string, start: number, len: number): string {
-  const from = Math.max(0, start - 36);
-  const to = Math.min(fullText.length, start + len + 48);
-  const piece = fullText.slice(from, to).replace(/\s+/g, " ").trim();
-  return `${from > 0 ? "…" : ""}${piece}${to < fullText.length ? "…" : ""}`;
 }
 
 export function PdfPreview({
@@ -195,6 +92,12 @@ export function PdfPreview({
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [draftRect, setDraftRect] = useState<PdfRegionRect | null>(null);
   const [anchor, setAnchor] = useState<PdfAnchor | null>(null);
+  const [quoteAnchor, setQuoteAnchor] = useState<{
+    page: number;
+    quote: string;
+    rects: PdfRegionRect[];
+  } | null>(null);
+  const firstQuoteRectRef = useRef<HTMLDivElement | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
@@ -261,7 +164,33 @@ export function PdfPreview({
   }, [pdfBase64]);
 
   useEffect(() => {
-    if (pdfDoc && location) setPageNumber(Math.min(pdfDoc.numPages, Math.max(1, location.page)));
+    if (!pdfDoc || !location) return;
+    const targetPage = Math.min(pdfDoc.numPages, Math.max(1, location.page));
+    setPageNumber(targetPage);
+    const rawQuote = location.quote?.trim();
+    if (!rawQuote) {
+      setQuoteAnchor(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      let cached = pageTextCacheRef.current.get(targetPage);
+      if (!cached) {
+        cached = await extractPageSearchIndex(pdfDoc, targetPage);
+        pageTextCacheRef.current.set(targetPage, cached);
+      }
+      if (cancelled) return;
+      const rects = findQuoteMatchRects(cached, rawQuote);
+      setQuoteAnchor({ page: targetPage, quote: rawQuote, rects });
+      if (rects.length > 0) {
+        requestAnimationFrame(() => {
+          firstQuoteRectRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [pdfDoc, location]);
 
   useEffect(() => {
@@ -837,6 +766,15 @@ export function PdfPreview({
         />
       )}
 
+      {quoteAnchor && (
+        <PdfQuoteAnchorBar
+          pageNumber={quoteAnchor.page}
+          quote={quoteAnchor.quote}
+          matchedCount={quoteAnchor.rects.length}
+          onClear={() => setQuoteAnchor(null)}
+        />
+      )}
+
       <div className="pdf-stage" ref={stageRef}>
         {loading ? (
           <div className="tl-waiting" style={{ margin: "32px auto" }}>
@@ -850,6 +788,21 @@ export function PdfPreview({
         ) : (
           <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
             <canvas ref={canvasRef} className="pdf-canvas" />
+            {quoteAnchor &&
+              quoteAnchor.page === pageNumber &&
+              quoteAnchor.rects.map((rect, idx) => (
+                <div
+                  key={`quote-${idx}`}
+                  ref={idx === 0 ? firstQuoteRectRef : undefined}
+                  className="pdf-quote-hit"
+                  style={{
+                    left: `${rect.x * 100}%`,
+                    top: `${rect.y * 100}%`,
+                    width: `${rect.w * 100}%`,
+                    height: `${rect.h * 100}%`,
+                  }}
+                />
+              ))}
             {pageHighlightRects.map((item) => (
               <div
                 key={item.key}

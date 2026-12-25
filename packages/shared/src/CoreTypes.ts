@@ -621,7 +621,7 @@ export interface SpreadsheetSearchLocation {
 
 export type SearchLocation =
   | SpreadsheetSearchLocation
-  | { kind: "pdf"; page: number }
+  | { kind: "pdf"; page: number; quote?: string }
   | { kind: "word"; block: number }
   | { kind: "ppt"; slide: number; blockId?: string }
   | { kind: "mindmap"; nodeId: string }

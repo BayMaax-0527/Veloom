@@ -134,6 +134,39 @@ export interface PdfAnchorSelectionBarProps {
   onClear: () => void;
 }
 
+export function PdfQuoteAnchorBar({
+  pageNumber,
+  quote,
+  matchedCount,
+  onClear,
+}: {
+  pageNumber: number;
+  quote: string;
+  matchedCount: number;
+  onClear: () => void;
+}) {
+  const { t } = useT();
+  return (
+    <div className="pdf-quote-bar" role="status">
+      <span className="pdf-search-page-tag">{t("sf.pdf.pageTag", { page: pageNumber })}</span>
+      <span className="pdf-quote-bar-label">{t("sf.pdf.reviewQuoteAnchor")}</span>
+      <span className="pdf-search-snippet" title={quote}>
+        “{quote}”
+      </span>
+      {matchedCount > 0 && <span className="pdf-quote-bar-match">{t("sf.pdf.quoteHighlighted")}</span>}
+      <button
+        type="button"
+        className="icon-btn-sm"
+        title={t("sf.pdf.dismissQuoteAnchor")}
+        aria-label={t("sf.pdf.dismissQuoteAnchor")}
+        onClick={onClear}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
 export function PdfAnchorSelectionBar({
   relativePath,
   anchor,

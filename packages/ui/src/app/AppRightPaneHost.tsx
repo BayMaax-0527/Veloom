@@ -20,6 +20,8 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
     setRequestedFilePath,
     requestedFileLine,
     setRequestedFileLine,
+    requestedFileLocation,
+    setRequestedFileLocation,
     requestedWebUrl,
     setRequestedWebUrl,
     requestedArtifact,
@@ -115,9 +117,11 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       }
       requestedFilePath={requestedFilePath}
       requestedFileLine={requestedFileLine}
+      requestedFileLocation={requestedFileLocation}
       onConsumeRequestedFile={() => {
         setRequestedFilePath(null);
         setRequestedFileLine(null);
+        setRequestedFileLocation(null);
       }}
       requestedWebUrl={requestedWebUrl}
       onConsumeRequestedWebUrl={() => setRequestedWebUrl(null)}

@@ -1,10 +1,12 @@
 import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
+import type { SearchLocation } from "@veloom/shared/Types.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Check, Copy, Eye, Play, Square } from "lucide-react";
 import { isCompleteHtmlDocument } from "../../../shared/src/HtmlPreviewCsp.js";
+import { parsePdfAnchorHash } from "./PdfPreviewHelpers.js";
 import { useT } from "../app/UseLocale.js";
 
 const LazySandboxHtmlFrame = lazy(() =>
@@ -61,7 +63,7 @@ interface RenderContext {
   trackSourcePositions?: boolean;
   documentFilePath?: string;
   projectRoot?: string;
-  onOpenLocalFile?: (filePath: string, line?: number) => void;
+  onOpenLocalFile?: (filePath: string, line?: number, location?: SearchLocation) => void;
   onOpenWebUrl?: (url: string) => void;
   onPreviewArtifact?: PreviewArtifact;
 }
@@ -230,28 +232,41 @@ function parseFileHref(
   href: string,
   documentFilePath?: string,
   projectRoot?: string
-): { path: string; line?: number } | null {
+): { path: string; line?: number; location?: SearchLocation } | null {
   const trimmed = (href || "").trim();
   if (!trimmed) return null;
+
+  const parseAnchorForPath = (
+    decodedPath: string,
+    rawHash?: string
+  ): { line?: number; location?: SearchLocation } => {
+    if (!rawHash) return {};
+    if (decodedPath.toLowerCase().endsWith(".pdf")) {
+      const pdfAnchor = parsePdfAnchorHash(rawHash);
+      if (pdfAnchor) {
+        return { location: { kind: "pdf", page: pdfAnchor.page, quote: pdfAnchor.quote } };
+      }
+    }
+    const m = /^L?(\d+)/i.exec(rawHash);
+    if (m) return { line: Number.parseInt(m[1]!, 10) };
+    return {};
+  };
 
   if (trimmed.startsWith("file://")) {
     try {
       const withoutScheme = trimmed.replace(/^file:\/\//, "");
       const [rawPath, rawHash] = withoutScheme.split("#");
       let decoded = decodeURIComponent(rawPath);
-      let line: number | undefined;
-      if (rawHash) {
-        const m = /^L?(\d+)/i.exec(rawHash);
-        if (m) line = Number.parseInt(m[1], 10);
-      }
-      if (!line) {
+      const anchor = parseAnchorForPath(decoded, rawHash);
+      let line = anchor.line;
+      if (!line && !anchor.location) {
         const m = /^(.*):(\d+)(?::\d+)?$/.exec(decoded);
         if (m && m[1]) {
           decoded = m[1];
-          line = Number.parseInt(m[2], 10);
+          line = Number.parseInt(m[2]!, 10);
         }
       }
-      return { path: decoded, line };
+      return { path: decoded, line, location: anchor.location };
     } catch {
       return null;
     }
@@ -271,14 +286,10 @@ function parseFileHref(
     decoded = cleanRel;
   }
 
-  let line: number | undefined;
-  if (rawHash) {
-    const m = /^L?(\d+)/i.exec(rawHash);
-    if (m) line = Number.parseInt(m[1], 10);
-  }
+  const anchor = parseAnchorForPath(decoded, rawHash);
 
   if (decoded.startsWith("/")) {
-    return { path: decoded, line };
+    return { path: decoded, line: anchor.line, location: anchor.location };
   }
 
   const baseDir = documentFilePath
@@ -292,7 +303,7 @@ function parseFileHref(
     if (seg === "..") stack.pop();
     else stack.push(seg);
   }
-  return { path: `/${stack.join("/")}`, line };
+  return { path: `/${stack.join("/")}`, line: anchor.line, location: anchor.location };
 }
 
 function getJsxAttr(node: MdxJsxFlowElement | MdxJsxTextElement, name: string): string {
@@ -350,13 +361,20 @@ function renderInlineNodes(
         const localTarget = parseFileHref(href, ctx.documentFilePath, ctx.projectRoot);
         if (localTarget && ctx.onOpenLocalFile) {
           const kindBadge = formatFileLinkCategoryBadge(localTarget.path);
+          const pdfLoc = localTarget.location?.kind === "pdf" ? localTarget.location : null;
           return (
             <button
               type="button"
               key={key}
               className="md-file-link"
-              title={localTarget.line ? `${localTarget.path}:${localTarget.line}` : localTarget.path}
-              onClick={() => ctx.onOpenLocalFile?.(localTarget.path, localTarget.line)}
+              title={
+                pdfLoc
+                  ? `${localTarget.path}#p${pdfLoc.page}`
+                  : localTarget.line
+                    ? `${localTarget.path}:${localTarget.line}`
+                    : localTarget.path
+              }
+              onClick={() => ctx.onOpenLocalFile?.(localTarget.path, localTarget.line, localTarget.location)}
             >
               <AttachmentKindIcon nameOrPath={localTarget.path} size={13} className="md-link-icon" />
               <span>{children}</span>

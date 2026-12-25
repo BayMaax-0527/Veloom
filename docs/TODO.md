@@ -102,7 +102,7 @@
   - **安装与隔离架构**：完全复用离线语音包的按需下载体验（零安装包增重，内置清华/阿里 PyPI 国内镜像 + 官方源回退 + SHA-256 校验，一键卸载移入废纸篓），拉取单文件 `uv`（~15 MB）托管独立 `python-build-standalone` 隔离 venv（`PYTHONNOUSERSITE=1`，不碰系统 Python / Xcode CLT / 宿主 PATH）。
   - **通用瑞士军刀基础包（~150 MB）**：预装 `duckdb`、`pandas`、`openpyxl`、`xlrd`、`numpy`、`scipy`、`pdfplumber`、`pypdf`、`python-docx`、`python-pptx`、`pillow`、`matplotlib`，并允许按需经用户审批后在隔离 venv 内增装包。
   - **薄接线与安全护栏**：绝不造数据清洗工作台/公式目录/指标库 UI；仅透传隔离运行时给 AI 现场写一次性脚本完成大表清洗、对账、统计、复杂 PDF 抽表、图片脱敏压图与批量文件整理；长耗时任务复用 `JobRegistry`/`OutputRing` 后台进度，目录权限与废纸篓保护复用既有边界，产物通过 `veloom_present_files` 直接交付预览。
-- [ ] **VEL-BASE-PDF-WORKBENCH · PDF 纯本地读写原子工具、右栏定位高亮与通用导出 PDF**
+- [x] **VEL-BASE-PDF-WORKBENCH · PDF 纯本地读写原子工具、右栏定位高亮与通用导出 PDF**（2026-12-25 已合入 `main`）
   - **内置纯 Node 原子工具（`pdf-lib` + 既有 `pdfjs-dist` / [ScannedPdfFallback.ts](../apps/desktop/src/ScannedPdfFallback.ts)）**：零 Python 依赖即可开箱完成结构化按页读取与 `AcroForm` 字段识别、合并/拆分/抽页/旋转/加水印、PDF 表单自动填写以及标准 PDF 高亮/便签 Annotation 批注回写（默认输出新文件，覆盖走审批 + 废纸篓）。
   - **右栏审阅定位高亮**：复用 [PdfPreview.tsx](../packages/ui/src/components/PdfPreview.tsx) 既有的 `computeMatchRects` 能力（注意拆出轻量定位/批注子模块以严守单文件 ≤ 950 行铁则），实现聊天审阅结论带页码与段落摘录锚点、点击直跳右栏 PDF 对应页高亮；
   - **全格式统一导出 PDF**：复用既有 [IsolatedPdfPrint.ts](../apps/desktop/src/IsolatedPdfPrint.ts) 为 Markdown、HTML 文件预览与 Surface 快照补齐一键导出排版级 PDF / 长图。

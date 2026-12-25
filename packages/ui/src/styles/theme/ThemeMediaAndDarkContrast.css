@@ -129,6 +129,45 @@
   box-shadow: 0 0 0 1px var(--vl-pdf-hit-active-ring);
 }
 
+.pdf-quote-hit {
+  position: absolute;
+  pointer-events: none;
+  border-radius: var(--vl-radius-xs);
+  background: var(--vl-warn-soft);
+  border: 1.5px solid var(--vl-warning-ink);
+  box-shadow: 0 0 0 1px var(--vl-warn-border);
+}
+
+.pdf-quote-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+  background: var(--vl-subtle);
+  font-size: var(--vl-text-xs);
+  color: var(--vl-ink-2);
+}
+
+.pdf-quote-bar-label {
+  font-weight: var(--vl-weight-medium);
+  color: var(--vl-ink);
+  white-space: nowrap;
+}
+
+.pdf-quote-bar-match {
+  padding: 0 6px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--vl-radius-pill);
+  background: var(--vl-warn-soft);
+  color: var(--vl-warning-ink);
+  font-size: var(--vl-text-2xs);
+  font-weight: var(--vl-weight-medium);
+  white-space: nowrap;
+}
+
 /* =========================================================
    Vendor & Rich Editor Theme Integration (Token-Driven, Theme-Agnostic)
    ========================================================= */
