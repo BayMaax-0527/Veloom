@@ -168,8 +168,18 @@ body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backd
   padding: 2px 4px;
   margin: 0;
   font-size: var(--vl-text-md);
-  line-height: var(--vl-leading-normal);
+  line-height: 24px;
   resize: none;
+}
+
+.composer-box.is-quick-bar .vl-quick-bar-row:not(.is-expanded) .vl-quick-bar-input {
+  overflow-y: hidden;
+}
+
+.composer-box.is-quick-bar .vl-quick-bar-row:not(.is-expanded) .vl-quick-bar-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .vl-quick-bar-actions {

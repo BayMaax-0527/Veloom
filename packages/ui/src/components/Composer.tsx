@@ -199,11 +199,12 @@ export function Composer({
   }, [autoFocus]);
 
   useLayoutEffect(() => {
+    const el = textareaRef.current;
     if (!isQuickBar) {
       if (quickBarExpanded) setQuickBarExpanded(false);
+      if (el) el.style.height = "";
       return;
     }
-    const el = textareaRef.current;
     if (!el) return;
     const cs = window.getComputedStyle(el);
     const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
@@ -212,11 +213,22 @@ export function Composer({
       if (usable > 40) quickBarCollapsedWidthRef.current = usable;
     }
 
+    if (!value) {
+      if (quickBarExpanded) {
+        setQuickBarExpanded(false);
+        return;
+      }
+      // Keep the empty single-row pill locked to 28px so long wrapped placeholders
+      // (e.g. "以此创作") never inflate or vertically misalign the textarea.
+      el.style.height = "28px";
+      return;
+    }
+
     el.style.height = "auto";
     const scrollH = el.scrollHeight;
 
     let measuredTextWidth: number | null = null;
-    if (quickBarExpanded && value && !value.includes("\n")) {
+    if (quickBarExpanded && !value.includes("\n")) {
       if (!measureCanvasRef.current) {
         measureCanvasRef.current = document.createElement("canvas");
       }
@@ -246,7 +258,7 @@ export function Composer({
 
     const minH = nextExpanded ? 36 : 28;
     el.style.height = `${Math.min(180, Math.max(minH, scrollH))}px`;
-  }, [value, isQuickBar, quickBarExpanded]);
+  }, [value, placeholder, isQuickBar, quickBarExpanded]);
   const [projectFiles, setProjectFiles] = useState<FileEntry[]>([]);
   const [mentionContext, setMentionContext] = useState<ProviderMentionContext | null>(null);
   const [sessionRefCandidates, setSessionRefCandidates] = useState<SessionReferenceCandidate[]>([]);

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Composer } from "./Composer.js";
 import {
   MarkdownDocAudioOverlay,
   MarkdownDocDictationCapsule,
@@ -317,5 +318,49 @@ describe("PDF Bidirectional Editing Workbench UI", () => {
       deletePages: [2],
       rotations: { "1": 90 },
     });
+  });
+
+  it("keeps quick-bar textarea locked to single-line 28px height when opening and dismissing long-placeholder quick sources", () => {
+    const scrollHeightSpy = vi
+      .spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
+      .mockReturnValue(56);
+
+    const commonProps = {
+      quickMode: "bar" as const,
+      value: "",
+      onChange: vi.fn(),
+      attachments: [],
+      onChangeAttachments: vi.fn(),
+      projectRoot: null,
+      projectName: null,
+      loomEnabled: false,
+      availableCommands: [],
+      skills: [],
+      providers: [],
+      providerId: "openai",
+      config: null,
+      selectedModelId: "gpt-4.1",
+      selectedThoughtLevel: null,
+      loadingConfig: false,
+      isStreaming: false,
+      onSelectProvider: vi.fn(),
+      onSelectModel: vi.fn(),
+      onSelectThoughtLevel: vi.fn(),
+      onSend: vi.fn(),
+      onCancel: vi.fn(),
+    };
+
+    const { rerender, container } = render(
+      <Composer {...commonProps} placeholder="告诉 AI 想基于此素材生成什么，例如：生成 8 页汇报 PPT…" />
+    );
+    const textarea = container.querySelector("textarea.vl-quick-bar-input") as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+    expect(textarea.style.height).toBe("28px");
+
+    // Dismissing quick source restores short default placeholder — height must remain 28px (never stuck at 56px!)
+    rerender(<Composer {...commonProps} placeholder="继续提问，或描述你想完成的任务…" />);
+    expect(textarea.style.height).toBe("28px");
+
+    scrollHeightSpy.mockRestore();
   });
 });
