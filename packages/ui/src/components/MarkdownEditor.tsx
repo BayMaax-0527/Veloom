@@ -5,7 +5,11 @@ import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
-import { MarkdownDocAudioBar, type MarkdownDocAudioBarHandle } from "./markdown/MarkdownDocAudioBar.js";
+import {
+  MarkdownDocAudioOverlay,
+  type MarkdownDocAudioBarHandle,
+  type MarkdownDocAudioPlayerState,
+} from "./markdown/MarkdownDocAudioBar.js";
 import { useMarkdownEditorDictation } from "./markdown/UseMarkdownEditorDictation.js";
 import type { MarkdownExportFormat } from "./markdown/Export.js";
 import { computeManualRevisions, replaceRevisionText, type ManualRevision } from "./markdown/Revisions.js";
@@ -532,7 +536,12 @@ function MarkdownEditorDocument({
 
   const isSourceEditing = mode === "edit" || mode === "split";
   const isRichMode = isMarkdown && mode === "rich";
-  const { dictation, linkedAudioPaths, bufferedSegmentPreview, handleTimestampClick, handleBodyBlurCapture } =
+  const isBlankDoc = isMarkdown && body.trim().length === 0;
+  const [audioPlayerState, setAudioPlayerState] = useState<MarkdownDocAudioPlayerState>({
+    playing: false,
+    viewMode: "closed",
+  });
+  const { dictation, linkedAudioPaths, handleToggleDictation, handleTimestampClick, handleBodyBlurCapture } =
     useMarkdownEditorDictation({
       isMarkdown,
       managed: Boolean(managed),
@@ -546,6 +555,7 @@ function MarkdownEditorDocument({
       bodyHostRef,
       richRef,
       audioBarRef,
+      setMode,
       setLocalDraft,
       flashToast,
     });
@@ -629,12 +639,12 @@ function MarkdownEditorDocument({
         onTriggerRewriteDocument={onRewriteDocument}
         rewriteDocumentLabel={rewriteDocumentLabel}
         rewriteDocumentActive={rewriteDocumentActive}
-        dictationAvailable={dictation.available}
-        dictationActive={dictation.phase !== "idle"}
-        onToggleDictation={() => {
-          if (dictation.phase === "idle") void dictation.start();
-          else void dictation.stop();
-        }}
+        isBlankDoc={isBlankDoc}
+        dictation={dictation}
+        onToggleDictation={handleToggleDictation}
+        hasLinkedAudio={linkedAudioPaths.length > 0}
+        audioCardActive={audioPlayerState.viewMode !== "closed" || audioPlayerState.playing}
+        onToggleAudioCard={() => audioBarRef.current?.toggleFullCard()}
         onTriggerAskHere={
           onAskHere
             ? () =>
@@ -659,13 +669,14 @@ function MarkdownEditorDocument({
         onChange={sourceOps.handleSourceImageUpload}
       />
       {headerBanner}
-      <MarkdownDocAudioBar
+      <MarkdownDocAudioOverlay
         ref={audioBarRef}
         linkedAudioPaths={linkedAudioPaths}
         documentFilePath={documentFilePath}
         projectRoot={projectRoot}
-        dictation={dictation}
-        bufferedSegmentPreview={bufferedSegmentPreview}
+        isDictating={dictation.phase !== "idle"}
+        activeAudioRelPath={dictation.activeAudioRelPath}
+        onPlayerStateChange={setAudioPlayerState}
         onSendToAi={
           onAskHere
             ? () => onAskHere(t("mr.dictation.sendToAiPrompt"))

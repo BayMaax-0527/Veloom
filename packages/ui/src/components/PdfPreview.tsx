@@ -1,24 +1,23 @@
 import { useEffectEvent } from "react";
-import type { SearchLocation } from "../../../shared/src/Types.js";
+import type { PdfRegionRect, SearchLocation } from "@veloom/shared";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  FileCheck2,
-  FileText,
-  Loader2,
-  Search,
-  Sparkles,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ArrowLeft, Check, Edit3, FileText, Loader2 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { PdfRegionRect } from "../../../shared/src/Types.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
-import { PdfAnchorSelectionBar, PdfQuoteAnchorBar, PdfSearchBar } from "./PdfPreviewBars.js";
+import {
+  PdfAnnotationLayer,
+  PdfFormFieldsPanel,
+  PdfPageOrganizerPanel,
+  PdfWatermarkPanel,
+} from "./PdfEditOverlays.js";
+import {
+  buildPdfToolbarItems,
+  PdfAnchorSelectionBar,
+  PdfQuoteAnchorBar,
+  PdfSearchBar,
+} from "./PdfPreviewBars.js";
 import {
   base64ToUint8Array,
   buildHitSnippet,
@@ -30,6 +29,7 @@ import {
   type PdfAnchor,
   type PdfSearchHit,
 } from "./PdfPreviewHelpers.js";
+import { usePdfWorkbench } from "./UsePdfWorkbench.js";
 import { t as translate } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 
@@ -39,6 +39,9 @@ interface Props {
   relativePath: string;
   fileName?: string;
   filePath?: string;
+  projectRoot?: string;
+  canEdit?: boolean;
+  onReloadFromDisk?: () => Promise<boolean | void> | void;
   pdfBase64: string;
   docKindLabel?: string;
   modeSwitchItem?: ToolbarActionItem;
@@ -57,6 +60,9 @@ export function PdfPreview({
   relativePath,
   fileName,
   filePath,
+  projectRoot,
+  canEdit = false,
+  onReloadFromDisk,
   pdfBase64,
   docKindLabel = "PDF",
   modeSwitchItem,
@@ -72,6 +78,14 @@ export function PdfPreview({
 }: Props) {
   const { t } = useT();
   const resolvedBackLabel = backLabel ?? t("sf.common.backToFiles");
+  const isEditable = Boolean(canEdit && filePath && projectRoot);
+  const workbench = usePdfWorkbench({
+    filePath,
+    projectRoot,
+    canEdit: isEditable,
+    pdfBase64,
+    onReloadFromDisk,
+  });
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
@@ -80,6 +94,9 @@ export function PdfPreview({
   const [stageWidth, setStageWidth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const lastLoadedFileKeyRef = useRef<string | null>(null);
+  const pageNumberRef = useRef(1);
+  pageNumberRef.current = pageNumber;
 
   // In-document search state
   const [searchOpen, setSearchOpen] = useState(false);
@@ -116,15 +133,20 @@ export function PdfPreview({
   }, [pageNumber]);
 
   const notifyAnchor = useEffectEvent(onAnchorChange);
+  const docIdentity = filePath || relativePath;
   useEffect(() => {
     let cancelled = false;
-    setPdfDoc(null);
-    setNumPages(0);
-    setLoading(true);
+    const isSameFile = lastLoadedFileKeyRef.current === docIdentity;
+    lastLoadedFileKeyRef.current = docIdentity;
+    if (!isSameFile) {
+      setPdfDoc(null);
+      setNumPages(0);
+      setLoading(true);
+      setQuoteAnchor(null);
+    }
     setError(null);
     setAnchor(null);
     setDraftRect(null);
-    setQuoteAnchor(null);
     setRenderedPage(0);
     setSearchHits([]);
     setActiveHitIdx(0);
@@ -148,7 +170,8 @@ export function PdfPreview({
         }
         setPdfDoc(doc);
         setNumPages(doc.numPages);
-        setPageNumber(1);
+        const preservedPage = isSameFile ? Math.max(1, Math.min(doc.numPages, pageNumberRef.current)) : 1;
+        setPageNumber(preservedPage);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -164,7 +187,7 @@ export function PdfPreview({
       cancelled = true;
       void loadingTask?.destroy();
     };
-  }, [pdfBase64]);
+  }, [pdfBase64, docIdentity]);
 
   useEffect(() => {
     if (!pdfDoc) return;
@@ -581,187 +604,87 @@ export function PdfPreview({
         </div>
 
         <div className="editor-header-actions">
-          {(() => {
-            const zoomPct = Math.round(zoom * 100);
-            const pdfItems: ToolbarActionItem[] = [
-              {
-                id: "pdf-pages",
-                label: t("sf.pdf.pagingLabel", { page: pageNumber, total: numPages || "—" }),
-                icon: <ChevronRight size={14} />,
-                priority: 5,
-                control: (
-                  <div
-                    className="vl-capsule-view pdf-page-capsule"
-                    role="group"
-                    aria-label={t("sf.pdf.pagingAria")}
-                  >
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      disabled={pageNumber <= 1}
-                      onClick={() => goPage(pageNumber - 1)}
-                      title={t("sf.pdf.prevPage")}
-                      aria-label={t("sf.pdf.prevPage")}
-                    >
-                      <ChevronLeft size={13} />
-                    </button>
-                    <span className="pdf-page-jump">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        className="pdf-page-input"
-                        aria-label={t("sf.pdf.jumpPageAria")}
-                        title={t("sf.pdf.jumpPageTitle")}
-                        value={pageInput}
-                        disabled={numPages <= 0}
-                        onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
-                        onBlur={commitPageInput}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            commitPageInput();
-                            e.currentTarget.blur();
-                          } else if (e.key === "Escape") {
-                            setPageInput(String(pageNumber));
-                            e.currentTarget.blur();
-                          }
-                        }}
-                      />
-                      <span className="pdf-page-total">/ {numPages || "—"}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      disabled={pageNumber >= numPages}
-                      onClick={() => goPage(pageNumber + 1)}
-                      title={t("sf.pdf.nextPage")}
-                      aria-label={t("sf.pdf.nextPage")}
-                    >
-                      <ChevronRight size={13} />
-                    </button>
-                  </div>
-                ),
-                submenu: [
-                  {
-                    id: "pdf-prev",
-                    label: t("sf.pdf.prevPage"),
-                    icon: <ChevronLeft size={14} />,
-                    disabled: pageNumber <= 1,
-                    onSelect: () => goPage(pageNumber - 1),
-                  },
-                  {
-                    id: "pdf-next",
-                    label: t("sf.pdf.nextPage"),
-                    icon: <ChevronRight size={14} />,
-                    disabled: pageNumber >= numPages,
-                    onSelect: () => goPage(pageNumber + 1),
-                  },
-                ],
+          <ResponsiveToolbarActions
+            items={buildPdfToolbarItems({
+              t,
+              pageNumber,
+              numPages,
+              pageInput,
+              zoom,
+              searchOpen,
+              canEdit: isEditable,
+              editMode: workbench.editMode,
+              activePanel: workbench.activePanel,
+              formFieldCount: workbench.formFields.length,
+              modeSwitchItem,
+              onChangePageInput: setPageInput,
+              onCommitPageInput: commitPageInput,
+              onResetPageInput: () => setPageInput(String(pageNumber)),
+              onGoPage: goPage,
+              onZoomChange: setZoom,
+              onToggleSearch: () => {
+                if (searchOpen) setSearchOpen(false);
+                else openSearchBar();
               },
-              {
-                id: "pdf-zoom",
-                label: t("sf.common.zoomPct", { pct: zoomPct }),
-                icon: <ZoomIn size={14} />,
-                priority: 30,
-                control: (
-                  <div
-                    className="vl-capsule-view pdf-zoom-capsule"
-                    role="group"
-                    aria-label={t("sf.pdf.zoomAria")}
-                  >
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                      title={t("sf.common.zoomOut")}
-                      aria-label={t("sf.common.zoomOut")}
-                    >
-                      <ZoomOut size={13} />
-                    </button>
-                    <span className="dp-zoom-label">{zoomPct}%</span>
-                    <button
-                      type="button"
-                      className="vl-capsule-view-btn"
-                      onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                      title={t("sf.common.zoomIn")}
-                      aria-label={t("sf.common.zoomIn")}
-                    >
-                      <ZoomIn size={13} />
-                    </button>
-                  </div>
-                ),
-                submenu: [
-                  {
-                    id: "pdf-zoom-in",
-                    label: t("sf.common.zoomInPct", { pct: zoomPct }),
-                    icon: <ZoomIn size={14} />,
-                    onSelect: () => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2)))),
-                  },
-                  {
-                    id: "pdf-zoom-out",
-                    label: t("sf.common.zoomOut"),
-                    icon: <ZoomOut size={14} />,
-                    onSelect: () => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
-                  },
-                  {
-                    id: "pdf-zoom-reset",
-                    label: t("sf.common.zoomReset"),
-                    onSelect: () => setZoom(1),
-                  },
-                ],
-              },
-              {
-                id: "pdf-search",
-                label: t("sf.pdf.searchLabel"),
-                title: t("sf.pdf.searchTitle"),
-                icon: <Search size={13} />,
-                priority: 20,
-                active: searchOpen,
-                activeHint: t("sf.pdf.searchOpenHint"),
-                onSelect: () => {
-                  if (searchOpen) setSearchOpen(false);
-                  else openSearchBar();
-                },
-              },
-              ...(modeSwitchItem ? [modeSwitchItem] : []),
-              ...(onAskHere
-                ? [
-                    {
-                      id: "ask-here",
-                      label: t("sf.common.askHere"),
-                      icon: <Sparkles size={14} />,
-                      display: "pill" as const,
-                      priority: 10,
-                      onSelect: onAskHere,
-                    },
-                  ]
-                : []),
-              {
-                id: "anchor-full-page",
-                label: t("sf.pdf.anchorFullPage"),
-                icon: <FileCheck2 size={14} />,
-                menuOnly: true,
-                onSelect: () => void handleAnchorFullPage(),
-              },
-            ];
-
-            return (
-              <ResponsiveToolbarActions
-                items={pdfItems}
-                menuLabel={t("sf.pdf.moreActions")}
-                extraMenuChildren={
-                  extraMenuActions || fileActions ? (
-                    <>
-                      {extraMenuActions}
-                      {fileActions}
-                    </>
-                  ) : undefined
-                }
-              />
-            );
-          })()}
+              onTogglePanel: workbench.togglePanel,
+              onAskHere,
+              onAnchorFullPage: () => void handleAnchorFullPage(),
+            })}
+            primary={
+              isEditable ? (
+                <button
+                  type="button"
+                  className={`vl-capsule-pill ${workbench.editMode ? "vl-capsule-neutral" : "vl-capsule-primary"}`}
+                  title={workbench.editMode ? t("sf.pdf.doneEditBtnTitle") : t("sf.pdf.editBtnTitle")}
+                  onClick={workbench.toggleEditMode}
+                >
+                  {workbench.editMode ? <Check size={14} /> : <Edit3 size={14} />}
+                  <span>{workbench.editMode ? t("sf.pdf.doneEditBtn") : t("sf.pdf.editBtn")}</span>
+                </button>
+              ) : undefined
+            }
+            menuLabel={t("sf.pdf.moreActions")}
+            extraMenuChildren={
+              extraMenuActions || fileActions ? (
+                <>
+                  {extraMenuActions}
+                  {fileActions}
+                </>
+              ) : undefined
+            }
+          />
         </div>
       </header>
+
+      {isEditable && workbench.editMode && workbench.activePanel === "pages" && numPages > 0 && (
+        <PdfPageOrganizerPanel
+          numPages={numPages}
+          currentPage={pageNumber}
+          saving={workbench.saving}
+          onJumpPage={goPage}
+          onApply={workbench.applyPageChanges}
+          onExtract={workbench.extractPages}
+          onMerge={workbench.mergePdfs}
+          onClose={() => workbench.setActivePanel("none")}
+        />
+      )}
+
+      {isEditable && workbench.editMode && workbench.activePanel === "forms" && (
+        <PdfFormFieldsPanel
+          fields={workbench.formFields}
+          saving={workbench.saving}
+          onSave={workbench.saveForm}
+          onClose={() => workbench.setActivePanel("none")}
+        />
+      )}
+
+      {isEditable && workbench.editMode && workbench.activePanel === "watermark" && (
+        <PdfWatermarkPanel
+          saving={workbench.saving}
+          onApply={workbench.applyWatermark}
+          onClose={() => workbench.setActivePanel("none")}
+        />
+      )}
 
       {searchOpen && (
         <PdfSearchBar
@@ -803,6 +726,15 @@ export function PdfPreview({
         ) : (
           <div ref={canvasBoxRef} className="pdf-canvas-box" onMouseDown={handleMouseDown}>
             <canvas ref={canvasRef} className="pdf-canvas" />
+            <PdfAnnotationLayer
+              annotations={workbench.annotations}
+              pageNumber={pageNumber}
+              editMode={isEditable && workbench.editMode}
+              saving={workbench.saving}
+              selectedId={workbench.selectedAnnotationId}
+              onSelect={workbench.setSelectedAnnotationId}
+              onDelete={(item) => void workbench.deleteAnnotation(item)}
+            />
             {quoteAnchor &&
               quoteAnchor.page === pageNumber &&
               quoteAnchor.rects.map((rect, idx) => (
@@ -849,6 +781,14 @@ export function PdfPreview({
         <PdfAnchorSelectionBar
           relativePath={relativePath}
           anchor={anchor}
+          editMode={isEditable && workbench.editMode}
+          saving={workbench.saving}
+          onHighlight={(rect, note) =>
+            workbench.addAnnotation({ page: anchor.pageNumber, kind: "highlight", rect, note })
+          }
+          onAddNote={(rect, note) =>
+            workbench.addAnnotation({ page: anchor.pageNumber, kind: "note", rect, note })
+          }
           onAskAi={onAskAi}
           onClear={clearAnchor}
         />
@@ -865,8 +805,15 @@ export function PdfPreview({
               zoom: Math.round(zoom * 100),
             })}
           </span>
+          {workbench.annotations.length > 0 && (
+            <span className="vl-pdf-annot-count-pill">
+              · {t("sf.pdf.annotCountBadge", { count: workbench.annotations.length })}
+            </span>
+          )}
         </span>
-        <span className="vl-viewer-statusbar-right">{t("sf.common.readOnlyPreview")}</span>
+        <span className="vl-viewer-statusbar-right">
+          {isEditable && workbench.editMode ? t("sf.pdf.editStatusHint") : t("sf.common.readOnlyPreview")}
+        </span>
       </footer>
     </div>
   );

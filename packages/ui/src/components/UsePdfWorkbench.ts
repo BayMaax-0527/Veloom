@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useState } from "react";
+import type {
+  PdfAnnotationItem,
+  PdfFormFieldItem,
+  PdfRegionRect,
+  PdfWorkbenchEditInput,
+} from "@veloom/shared";
+import { useT } from "../app/UseLocale.js";
+import { getVeloomClient } from "../services/VeloomClient.js";
+import { useFloatingToast } from "./FloatingToast.js";
+
+export type PdfEditPanel = "none" | "pages" | "forms" | "watermark";
+
+export interface UsePdfWorkbenchOptions {
+  filePath?: string;
+  projectRoot?: string;
+  canEdit: boolean;
+  pdfBase64: string;
+  onReloadFromDisk?: () => Promise<boolean | void> | void;
+}
+
+export interface PdfWorkbenchController {
+  editMode: boolean;
+  setEditMode: (next: boolean) => void;
+  toggleEditMode: () => void;
+  activePanel: PdfEditPanel;
+  setActivePanel: (panel: PdfEditPanel) => void;
+  togglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
+  saving: boolean;
+  annotations: PdfAnnotationItem[];
+  formFields: PdfFormFieldItem[];
+  selectedAnnotationId: string | null;
+  setSelectedAnnotationId: (id: string | null) => void;
+  addAnnotation: (opts: {
+    page: number;
+    kind: "highlight" | "note";
+    rect: PdfRegionRect;
+    note?: string;
+  }) => Promise<boolean>;
+  deleteAnnotation: (item: PdfAnnotationItem) => Promise<boolean>;
+  saveForm: (
+    fields: Record<string, string | boolean | string[]>,
+    flatten: boolean,
+    saveAsCopy: boolean
+  ) => Promise<boolean>;
+  applyPageChanges: (opts: {
+    order: number[];
+    deletePages: number[];
+    rotations: Record<string, number>;
+  }) => Promise<boolean>;
+  extractPages: (pages: number[]) => Promise<boolean>;
+  mergePdfs: () => Promise<boolean>;
+  applyWatermark: (opts: {
+    watermark: string;
+    header: string;
+    footer: string;
+    pageNumbers: boolean;
+    saveAsCopy: boolean;
+  }) => Promise<boolean>;
+}
+
+export function usePdfWorkbench({
+  filePath,
+  projectRoot,
+  canEdit,
+  pdfBase64,
+  onReloadFromDisk,
+}: UsePdfWorkbenchOptions): PdfWorkbenchController {
+  const { t } = useT();
+  const toast = useFloatingToast();
+  const [editMode, setEditModeRaw] = useState(false);
+  const [activePanel, setActivePanel] = useState<PdfEditPanel>("none");
+  const [saving, setSaving] = useState(false);
+  const [annotations, setAnnotations] = useState<PdfAnnotationItem[]>([]);
+  const [formFields, setFormFields] = useState<PdfFormFieldItem[]>([]);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+
+  // Reset edit panels when switching to a different file
+  useEffect(() => {
+    setEditModeRaw(false);
+    setActivePanel("none");
+    setSelectedAnnotationId(null);
+  }, [filePath]);
+
+  const refreshInspect = useCallback(async () => {
+    if (!canEdit || !filePath || !projectRoot) {
+      setAnnotations([]);
+      setFormFields([]);
+      return;
+    }
+    try {
+      const res = await getVeloomClient().files.inspectPdf(filePath, projectRoot);
+      if (res.ok) {
+        setAnnotations(res.annotations);
+        setFormFields(res.formFields);
+      }
+    } catch {
+      // Non-fatal: PDF preview still renders normally
+    }
+  }, [canEdit, filePath, projectRoot]);
+
+  useEffect(() => {
+    void refreshInspect();
+  }, [refreshInspect, pdfBase64]);
+
+  const setEditMode = useCallback((next: boolean) => {
+    setEditModeRaw(next);
+    if (!next) setActivePanel("none");
+  }, []);
+
+  const toggleEditMode = useCallback(() => {
+    setEditModeRaw((prev) => {
+      if (prev) setActivePanel("none");
+      return !prev;
+    });
+  }, []);
+
+  const togglePanel = useCallback((panel: Exclude<PdfEditPanel, "none">) => {
+    setActivePanel((prev) => (prev === panel ? "none" : panel));
+  }, []);
+
+  const runEdit = useCallback(
+    async (
+      payload: Omit<PdfWorkbenchEditInput, "filePath" | "projectRoot">,
+      successMessage: (res: { relativePath?: string; pageCount?: number }) => string,
+      reloadInPlace = true
+    ): Promise<boolean> => {
+      if (!canEdit || !filePath || !projectRoot) return false;
+      setSaving(true);
+      try {
+        const res = await getVeloomClient().files.editPdf({
+          ...payload,
+          filePath,
+          projectRoot,
+        });
+        if (!res.ok) {
+          toast.error(t("sf.pdf.editFailed", { error: res.error || "Unknown error" }));
+          return false;
+        }
+        toast.success(successMessage(res));
+        if (reloadInPlace && !payload.saveAsCopy) {
+          await onReloadFromDisk?.();
+          await refreshInspect();
+        }
+        return true;
+      } catch (err) {
+        toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [canEdit, filePath, projectRoot, onReloadFromDisk, refreshInspect, toast, t]
+  );
+
+  const addAnnotation = useCallback(
+    async (opts: { page: number; kind: "highlight" | "note"; rect: PdfRegionRect; note?: string }) =>
+      runEdit(
+        {
+          action: "annotate",
+          annotation: {
+            page: opts.page,
+            kind: opts.kind,
+            rect: opts.rect,
+            note: opts.note,
+          },
+        },
+        () => (opts.kind === "note" ? t("sf.pdf.savedNote") : t("sf.pdf.savedHighlight"))
+      ),
+    [runEdit, t]
+  );
+
+  const deleteAnnotation = useCallback(
+    async (item: PdfAnnotationItem) => {
+      const ok = await runEdit(
+        {
+          action: "delete_annotation",
+          deleteAnnotation: { page: item.page, indexOnPage: item.indexOnPage },
+        },
+        () => t("sf.pdf.deletedAnnot")
+      );
+      if (ok) setSelectedAnnotationId(null);
+      return ok;
+    },
+    [runEdit, t]
+  );
+
+  const saveForm = useCallback(
+    async (fields: Record<string, string | boolean | string[]>, flatten: boolean, saveAsCopy: boolean) =>
+      runEdit(
+        { action: "fill_form", fields, flatten, saveAsCopy },
+        (res) =>
+          saveAsCopy && res.relativePath
+            ? t("sf.pdf.savedFormCopy", { path: res.relativePath })
+            : t("sf.pdf.savedForm"),
+        !saveAsCopy
+      ),
+    [runEdit, t]
+  );
+
+  const applyPageChanges = useCallback(
+    async (opts: { order: number[]; deletePages: number[]; rotations: Record<string, number> }) =>
+      runEdit(
+        {
+          action: "reorder_rotate_delete",
+          order: opts.order,
+          deletePages: opts.deletePages,
+          rotations: opts.rotations,
+        },
+        (res) => t("sf.pdf.savedPages", { count: res.pageCount ?? opts.order.length })
+      ),
+    [runEdit, t]
+  );
+
+  const extractPages = useCallback(
+    async (pages: number[]) =>
+      runEdit(
+        { action: "extract_pages", pages, saveAsCopy: true },
+        (res) =>
+          t("sf.pdf.extractedPages", {
+            count: res.pageCount ?? pages.length,
+            path: res.relativePath ?? "",
+          }),
+        false
+      ),
+    [runEdit, t]
+  );
+
+  const mergePdfs = useCallback(async () => {
+    if (!canEdit || !filePath || !projectRoot) return false;
+    try {
+      const picked = await getVeloomClient().files.pickLocalAttachments(projectRoot);
+      const pdfPaths = picked.attachments
+        .map((a) => a.path)
+        .filter((p): p is string => Boolean(p && p.toLowerCase().endsWith(".pdf")));
+      if (pdfPaths.length === 0) {
+        if (picked.attachments.length > 0) {
+          toast.info(t("sf.pdf.orgNoPdfPicked"));
+        }
+        return false;
+      }
+      return runEdit({ action: "merge", mergePaths: pdfPaths }, (res) =>
+        t("sf.pdf.mergedPdfs", { count: res.pageCount ?? 0 })
+      );
+    } catch (err) {
+      toast.error(t("sf.pdf.editFailed", { error: err instanceof Error ? err.message : String(err) }));
+      return false;
+    }
+  }, [canEdit, filePath, projectRoot, runEdit, toast, t]);
+
+  const applyWatermark = useCallback(
+    async (opts: {
+      watermark: string;
+      header: string;
+      footer: string;
+      pageNumbers: boolean;
+      saveAsCopy: boolean;
+    }) => {
+      if (!opts.watermark.trim() && !opts.header.trim() && !opts.footer.trim() && !opts.pageNumbers) {
+        toast.info(t("sf.pdf.wmNeedInput"));
+        return false;
+      }
+      return runEdit(
+        {
+          action: "watermark_header_footer",
+          watermark: opts.watermark.trim() || undefined,
+          header: opts.header.trim() || undefined,
+          footer: opts.footer.trim() || undefined,
+          pageNumbers: opts.pageNumbers,
+          saveAsCopy: opts.saveAsCopy,
+        },
+        (res) =>
+          opts.saveAsCopy && res.relativePath
+            ? t("sf.pdf.savedWatermarkCopy", { path: res.relativePath })
+            : t("sf.pdf.savedWatermark"),
+        !opts.saveAsCopy
+      );
+    },
+    [runEdit, toast, t]
+  );
+
+  return {
+    editMode,
+    setEditMode,
+    toggleEditMode,
+    activePanel,
+    setActivePanel,
+    togglePanel,
+    saving,
+    annotations,
+    formFields,
+    selectedAnnotationId,
+    setSelectedAnnotationId,
+    addAnnotation,
+    deleteAnnotation,
+    saveForm,
+    applyPageChanges,
+    extractPages,
+    mergePdfs,
+    applyWatermark,
+  };
+}

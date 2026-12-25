@@ -1,0 +1,311 @@
+import { lstat, readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative } from "node:path";
+import { degrees, PDFDocument } from "pdf-lib";
+import type { PdfInspectResult, PdfWorkbenchEditInput, PdfWorkbenchEditResult } from "@veloom/shared";
+import { parsePdfPageSelection } from "./PdfDocumentToolDefs.js";
+import {
+  appendStandardPdfAnnotation,
+  applyPdfFormFields,
+  applyPdfWatermarkHeaderFooter,
+  extractPdfAnnotations,
+  extractPdfFormFields,
+  MAX_PDF_READ_BYTES,
+  normalizedRectToPdfRect,
+  writePdfBytesAtomicallyWithTrash,
+} from "./PdfLibHelpers.js";
+
+export async function inspectPdfDocument(absPath: string): Promise<PdfInspectResult> {
+  if (extname(absPath).toLowerCase() !== ".pdf") {
+    return {
+      ok: false,
+      pageCount: 0,
+      metadata: { title: null, author: null, subject: null },
+      formFields: [],
+      annotations: [],
+      error: "Not a .pdf file.",
+    };
+  }
+  try {
+    const info = await stat(absPath);
+    if (info.size > MAX_PDF_READ_BYTES) {
+      return {
+        ok: false,
+        pageCount: 0,
+        metadata: { title: null, author: null, subject: null },
+        formFields: [],
+        annotations: [],
+        error: `PDF exceeds 120 MB limit (${Math.round(info.size / (1024 * 1024))} MB).`,
+      };
+    }
+    const rawBuf = await readFile(absPath);
+    const libDoc = await PDFDocument.load(rawBuf, { ignoreEncryption: true });
+    return {
+      ok: true,
+      pageCount: libDoc.getPageCount(),
+      metadata: {
+        title: libDoc.getTitle() ?? null,
+        author: libDoc.getAuthor() ?? null,
+        subject: libDoc.getSubject() ?? null,
+      },
+      formFields: extractPdfFormFields(libDoc),
+      annotations: extractPdfAnnotations(libDoc),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      pageCount: 0,
+      metadata: { title: null, author: null, subject: null },
+      formFields: [],
+      annotations: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+async function pickNonCollidingCopyPath(sourcePath: string, suffix: string): Promise<string> {
+  const dir = dirname(sourcePath);
+  const stem = basename(sourcePath, extname(sourcePath));
+  let candidate = join(dir, `${stem}-${suffix}.pdf`);
+  let seq = 2;
+  while (
+    await lstat(candidate)
+      .then(() => true)
+      .catch(() => false)
+  ) {
+    candidate = join(dir, `${stem}-${suffix}-${seq}.pdf`);
+    seq += 1;
+    if (seq > 200) break;
+  }
+  return candidate;
+}
+
+export interface EditPdfFromUiContext {
+  safeSourcePath: string;
+  safeProjectRoot: string;
+  resolveOutputPath: (relPath: string) => Promise<string>;
+  resolveMergeSourcePath: (rawPath: string) => Promise<string>;
+  onSaved?: (savedPath: string) => void;
+}
+
+export async function editPdfFromUi(
+  input: PdfWorkbenchEditInput,
+  ctx: EditPdfFromUiContext
+): Promise<PdfWorkbenchEditResult> {
+  if (extname(ctx.safeSourcePath).toLowerCase() !== ".pdf") {
+    return { ok: false, error: "Source file must be a .pdf document." };
+  }
+  try {
+    const info = await stat(ctx.safeSourcePath);
+    if (info.size > MAX_PDF_READ_BYTES) {
+      return { ok: false, error: "PDF file exceeds the 120 MB edit limit." };
+    }
+
+    const resolveTarget = async (defaultCopySuffix: string, forceCopy = false): Promise<string> => {
+      if (input.outputRelativePath?.trim()) {
+        const out = await ctx.resolveOutputPath(input.outputRelativePath.trim());
+        if (extname(out).toLowerCase() !== ".pdf") {
+          throw new Error("Output path must end with .pdf.");
+        }
+        return out;
+      }
+      if (forceCopy || input.saveAsCopy) {
+        return pickNonCollidingCopyPath(ctx.safeSourcePath, defaultCopySuffix);
+      }
+      return ctx.safeSourcePath;
+    };
+
+    const srcBytes = await readFile(ctx.safeSourcePath);
+
+    if (input.action === "annotate") {
+      const ann = input.annotation;
+      if (!ann) return { ok: false, error: "Missing annotation payload." };
+      const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      const pages = doc.getPages();
+      if (ann.page < 1 || ann.page > pages.length) {
+        return { ok: false, error: `Page ${ann.page} is out of range (1..${pages.length}).` };
+      }
+      const page = pages[ann.page - 1]!;
+      const pdfRect = normalizedRectToPdfRect(page, ann.rect);
+      appendStandardPdfAnnotation(doc, page, {
+        kind: ann.kind,
+        rect: pdfRect,
+        contents: (ann.note ?? "").trim(),
+        author: (ann.author ?? "").trim() || "User",
+      });
+      const outBytes = await doc.save();
+      const targetPath = await resolveTarget("annotated");
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: pages.length,
+      };
+    }
+
+    if (input.action === "delete_annotation") {
+      const del = input.deleteAnnotation;
+      if (!del) return { ok: false, error: "Missing deleteAnnotation payload." };
+      const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      const pages = doc.getPages();
+      if (del.page < 1 || del.page > pages.length) {
+        return { ok: false, error: `Page ${del.page} is out of range.` };
+      }
+      const page = pages[del.page - 1]!;
+      const annots = page.node.Annots();
+      if (!annots || del.indexOnPage < 0 || del.indexOnPage >= annots.size()) {
+        return { ok: false, error: "Annotation index not found on page." };
+      }
+      annots.remove(del.indexOnPage);
+      const outBytes = await doc.save();
+      const targetPath = await resolveTarget("edited");
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: pages.length,
+      };
+    }
+
+    if (input.action === "fill_form") {
+      const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      await applyPdfFormFields(doc, input.fields ?? {}, Boolean(input.flatten));
+      const outBytes = await doc.save();
+      const targetPath = await resolveTarget("filled");
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: doc.getPageCount(),
+      };
+    }
+
+    if (input.action === "reorder_rotate_delete") {
+      const loaded = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      const total = loaded.getPageCount();
+      const deleteSet = new Set(parsePdfPageSelection(input.deletePages, total));
+      const baseOrder =
+        Array.isArray(input.order) && input.order.length > 0
+          ? parsePdfPageSelection(input.order, total)
+          : Array.from({ length: total }, (_, i) => i + 1);
+      const finalOrder = baseOrder.filter((p) => !deleteSet.has(p));
+      if (finalOrder.length === 0) {
+        return { ok: false, error: "Cannot delete all pages from PDF." };
+      }
+      const rotations = input.rotations ?? {};
+      const nextDoc = await PDFDocument.create();
+      const copied = await nextDoc.copyPages(
+        loaded,
+        finalOrder.map((p) => p - 1)
+      );
+      copied.forEach((page, i) => {
+        const origPageNum = finalOrder[i]!;
+        const degVal = Number(rotations[String(origPageNum)] ?? 0);
+        if (Number.isFinite(degVal) && degVal % 90 === 0 && degVal !== 0) {
+          const nextAngle = (((page.getRotation().angle + degVal) % 360) + 360) % 360;
+          page.setRotation(degrees(nextAngle));
+        }
+        nextDoc.addPage(page);
+      });
+      const outBytes = await nextDoc.save();
+      const targetPath = await resolveTarget("reordered");
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: finalOrder.length,
+      };
+    }
+
+    if (input.action === "extract_pages") {
+      const loaded = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      const selected = parsePdfPageSelection(input.pages, loaded.getPageCount());
+      if (selected.length === 0) {
+        return { ok: false, error: "Select at least one valid page to extract." };
+      }
+      const nextDoc = await PDFDocument.create();
+      const copied = await nextDoc.copyPages(
+        loaded,
+        selected.map((p) => p - 1)
+      );
+      for (const page of copied) nextDoc.addPage(page);
+      const outBytes = await nextDoc.save();
+      const targetPath = await resolveTarget("pages", true);
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: nextDoc.getPageCount(),
+      };
+    }
+
+    if (input.action === "merge") {
+      const extraRaw = input.mergePaths ?? [];
+      if (extraRaw.length === 0) {
+        return { ok: false, error: "Provide at least one PDF file to merge." };
+      }
+      const merged = await PDFDocument.create();
+      const baseDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+      const basePages = await merged.copyPages(baseDoc, baseDoc.getPageIndices());
+      for (const page of basePages) merged.addPage(page);
+
+      for (const rawOther of extraRaw) {
+        const safeOther = await ctx.resolveMergeSourcePath(rawOther);
+        if (extname(safeOther).toLowerCase() !== ".pdf") {
+          return { ok: false, error: `Merge source is not a PDF: ${basename(safeOther)}` };
+        }
+        const otherBytes = await readFile(safeOther);
+        const otherDoc = await PDFDocument.load(otherBytes, { ignoreEncryption: true });
+        const copied = await merged.copyPages(otherDoc, otherDoc.getPageIndices());
+        for (const page of copied) merged.addPage(page);
+      }
+      const outBytes = await merged.save();
+      const targetPath = await resolveTarget("merged");
+      await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+      ctx.onSaved?.(targetPath);
+      return {
+        ok: true,
+        savedPath: targetPath,
+        relativePath: relative(ctx.safeProjectRoot, targetPath),
+        pageCount: merged.getPageCount(),
+      };
+    }
+
+    // action === "watermark_header_footer"
+    const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+    const { pageCount, unicodeFallbackUsed } = await applyPdfWatermarkHeaderFooter(doc, {
+      watermark: input.watermark,
+      header: input.header,
+      footer: input.footer,
+      pageNumbers: input.pageNumbers,
+      opacity: input.opacity,
+    });
+    const outBytes = await doc.save();
+    const targetPath = await resolveTarget("watermarked");
+    await writePdfBytesAtomicallyWithTrash(targetPath, outBytes);
+    ctx.onSaved?.(targetPath);
+    return {
+      ok: true,
+      savedPath: targetPath,
+      relativePath: relative(ctx.safeProjectRoot, targetPath),
+      pageCount,
+      ...(unicodeFallbackUsed
+        ? {
+            warning:
+              "System CJK TrueType font unavailable; non-ASCII characters were replaced with ASCII fallback.",
+          }
+        : {}),
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}

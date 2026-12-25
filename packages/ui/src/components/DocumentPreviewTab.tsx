@@ -130,14 +130,14 @@ function DocumentPreviewFile({
 
   const loadSequence = useRef(0);
   const loadContent = useCallback(
-    async (discardLocalDraft = false): Promise<boolean> => {
+    async (discardLocalDraft = false, silent = false): Promise<boolean> => {
       const sequence = ++loadSequence.current;
       const replaceEditor =
         discardLocalDraft && (isMap || isChart || isTextEditable || (isSheet && isCsvOrTsv && csvSourceMode));
       if (replaceEditor) {
         reloadingRef.current = true;
         setDiskReloadPending(true);
-      } else {
+      } else if (!silent) {
         setLoading(true);
         setExternalConflict(false);
       }
@@ -304,10 +304,10 @@ function DocumentPreviewFile({
       setExternalConflict(true);
       return;
     }
-    void loadContent().then((ok) => {
+    void loadContent(false, isOffice).then((ok) => {
       if (ok) toast.info(t("cm.doc.syncedExternalUpdate"));
     });
-  }, [fileChangedSignal, entry.path, dirty, loadContent, toast, t]);
+  }, [fileChangedSignal, entry.path, dirty, isOffice, loadContent, toast, t]);
 
   const handleTextSelection = useCallback(
     (selectedText: string) => {
@@ -740,6 +740,11 @@ function DocumentPreviewFile({
             relativePath={entry.relativePath}
             fileName={entry.name}
             filePath={entry.path}
+            projectRoot={projectRoot}
+            onReloadFromDisk={() => {
+              lastSelfSaveAtRef.current = Date.now();
+              return loadContent(false, true);
+            }}
             data={officeData}
             location={location}
             compact

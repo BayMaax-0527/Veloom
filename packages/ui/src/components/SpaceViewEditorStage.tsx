@@ -475,6 +475,11 @@ export function SpaceViewEditorStage({
             relativePath={openFile.relativePath}
             fileName={openFile.name}
             filePath={openFile.path}
+            projectRoot={project.path}
+            onReloadFromDisk={async () => {
+              await onReloadFromDisk(true);
+              await onRefreshFiles();
+            }}
             data={officeData}
             location={location}
             onBack={onReturnToDirectory}

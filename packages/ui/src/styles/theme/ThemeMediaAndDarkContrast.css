@@ -469,69 +469,215 @@
   background: var(--vl-subtle);
 }
 
-/* Wave C: Markdown Inline Live Dictation & Sticky Audio Bar */
-.vl-doc-audio-bar {
-  display: flex;
-  align-items: center;
-  padding: 8px 16px;
-  border-bottom: var(--vl-border-width) solid var(--vl-border);
-  background: var(--vl-surface);
-  font-size: var(--vl-text-xs);
-  color: var(--vl-ink);
+/* Wave C V2: Compact Inline Dictation Capsule, Timestamp Mini-Wave Pill & Full Audio Popover Card */
+.mde-root {
+  position: relative;
 }
 
-.vl-doc-audio-recording,
-.vl-doc-audio-player {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
+.vl-doc-dictation-capsule {
+  width: 224px;
+  height: var(--vl-capsule-height);
+  margin: 0;
+  padding: 0 4px 0 10px;
+  gap: 6px;
 }
 
-.vl-doc-rec-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--vl-radius-pill);
-  corner-shape: round;
-  background: var(--vl-danger);
-  flex-shrink: 0;
+.vl-doc-dictation-capsule.is-paused {
+  opacity: 0.9;
 }
 
-.vl-doc-rec-dot.is-paused {
-  background: var(--vl-warn);
-}
-
-.vl-doc-rec-status {
-  font-weight: 500;
-  color: var(--vl-ink);
-  white-space: nowrap;
-}
-
-.vl-doc-rec-timer,
-.vl-doc-audio-time {
+.vl-doc-capsule-timer {
   font-family: var(--mono);
   font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.vl-doc-rec-partial {
-  flex: 1;
-  min-width: 120px;
+.vl-doc-capsule-pause,
+.vl-doc-capsule-expand {
+  background: var(--vl-subtle);
+  color: var(--vl-ink);
+}
+
+.vl-doc-capsule-pause:hover:not(:disabled),
+.vl-doc-capsule-expand:hover:not(:disabled) {
+  background: var(--vl-hover-solid);
+}
+
+.vl-doc-audio-mini {
+  position: absolute;
+  top: 52px;
+  right: 16px;
+  z-index: var(--vl-z-above);
+  width: auto;
+  min-width: 196px;
+  max-width: 260px;
+  margin: 0;
+  padding: 0 6px 0 12px;
+  gap: 8px;
+}
+
+.vl-doc-mini-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.vl-doc-mini-wave-bar {
+  width: 2.2px;
+  height: calc(4px + var(--vl-wave-amp, 0.5) * 12px);
+  border-radius: var(--vl-radius-pill);
+  background: var(--vl-ink);
+  opacity: 0.35;
+  transform-origin: center;
+  transform: scaleY(0.35);
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+
+.vl-doc-audio-mini.is-playing .vl-doc-mini-wave-bar {
+  opacity: 0.85;
+  animation: vl-doc-wave-pulse 900ms ease-in-out infinite alternate;
+  animation-delay: var(--vl-wave-delay, 0ms);
+}
+
+@keyframes vl-doc-wave-pulse {
+  0% {
+    transform: scaleY(0.32);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-doc-audio-mini.is-playing .vl-doc-mini-wave-bar {
+    animation: none;
+    transform: scaleY(0.75);
+  }
+}
+
+.vl-doc-mini-time {
+  border: 0;
+  padding: 2px 4px;
+  border-radius: var(--vl-radius-xs);
+  background: transparent;
+  color: var(--vl-ink);
+  font-family: var(--mono);
+  font-size: var(--vl-text-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vl-doc-mini-time:hover {
+  background: var(--vl-hover);
+}
+
+.vl-doc-audio-card {
+  position: absolute;
+  top: 52px;
+  right: 16px;
+  z-index: var(--vl-z-raised);
+  width: min(316px, calc(100% - 32px));
+  padding: 12px 14px;
+  border-radius: var(--vl-radius-lg);
+  border: var(--vl-border-width) solid var(--vl-float-stroke);
+  background: var(--vl-layer-2);
+  box-shadow: var(--vl-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--vl-ink);
+}
+
+.vl-doc-audio-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vl-doc-audio-card-title {
+  font-size: var(--vl-text-xs);
+  font-weight: 500;
+  color: var(--vl-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.vl-doc-audio-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vl-doc-audio-progress-track {
+  position: relative;
+  height: 6px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: color-mix(in srgb, var(--vl-ink) 16%, transparent);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.vl-doc-audio-progress-fill {
+  height: 100%;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: var(--vl-accent);
+}
+
+.vl-doc-audio-progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--vl-radius-pill);
+  corner-shape: round;
+  background: var(--vl-accent);
+  border: 2px solid var(--vl-layer-2);
+  transform: translate(-50%, -50%);
+  box-shadow: var(--vl-elevation-soft);
+}
+
+.vl-doc-audio-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: var(--vl-text-2xs);
   color: var(--vl-muted);
 }
 
-.vl-doc-audio-actions {
-  margin-left: auto;
+.vl-doc-audio-card-controls {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
+}
+
+.vl-doc-audio-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vl-doc-audio-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: var(--vl-border-width) solid var(--vl-border);
 }
 
 .vl-doc-audio-play-btn,
@@ -550,6 +696,18 @@
   flex-shrink: 0;
 }
 
+.vl-doc-audio-play-btn.is-primary {
+  width: 32px;
+  height: 32px;
+  border-color: transparent;
+  background: var(--vl-primary-bg);
+  color: var(--vl-primary-fg);
+}
+
+.vl-doc-audio-play-btn.is-primary:hover {
+  background: var(--vl-primary-bg-hover);
+}
+
 .vl-doc-audio-play-btn:hover,
 .vl-doc-audio-icon-btn:hover {
   background: var(--vl-hover);
@@ -558,21 +716,11 @@
 .vl-doc-audio-play-btn:focus-visible,
 .vl-doc-audio-icon-btn:focus-visible,
 .vl-doc-audio-rate:focus-visible,
+.vl-doc-mini-time:focus-visible,
+.vl-doc-audio-progress-track:focus-visible,
 .md-doc-ts-btn:focus-visible {
   outline: 2px solid var(--vl-focus-ring);
   outline-offset: 1px;
-}
-
-.vl-doc-audio-icon {
-  color: var(--vl-icon);
-  flex-shrink: 0;
-}
-
-.vl-doc-audio-slider {
-  flex: 1;
-  min-width: 80px;
-  accent-color: var(--vl-accent);
-  cursor: pointer;
 }
 
 .vl-doc-audio-rate {
@@ -594,8 +742,9 @@
 }
 
 .vl-doc-audio-select {
-  max-width: 184px;
-  flex-shrink: 0;
+  max-width: 210px;
+  flex: 1;
+  min-width: 0;
 }
 
 .md-doc-ts-btn {

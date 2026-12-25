@@ -8,6 +8,7 @@
 @import "./theme/ThemeMarkdownMindmapBase.css" layer(components);
 @import "./theme/ThemeLoomSidebarAndEditor.css" layer(components);
 @import "./theme/ThemeOfficeAndSchedules.css" layer(components);
+@import "./theme/ThemePdfWorkbench.css" layer(components);
 @import "./theme/ThemeTimelineStream.css" layer(components);
 @import "./theme/ThemeNavigatorAndDrop.css" layer(components);
 @import "./theme/ThemeComposerAndPalette.css" layer(components);

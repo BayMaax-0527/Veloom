@@ -1,34 +1,184 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { FolderOpen, Pause, Play, Sparkles, Square, Volume2 } from "lucide-react";
+import type React from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  FolderOpen,
+  Loader2,
+  Maximize2,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
 import { formatDocTimestamp, resolveRelativeAudioPath } from "../../../../shared/src/DocDictationHelpers.js";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import { useT } from "../../app/UseLocale.js";
 import { Select } from "../../primitives/Select.js";
+import { SPEECH_WAVE_BAR_COUNT } from "../UseSpeechRecorder.js";
 import type { DocDictationController } from "./UseDocDictation.js";
 
 export interface MarkdownDocAudioBarHandle {
   seekTo: (seconds: number) => void;
+  toggleFullCard: () => void;
+  closePlayer: () => void;
 }
 
-interface MarkdownDocAudioBarProps {
+export interface MarkdownDocAudioPlayerState {
+  playing: boolean;
+  viewMode: "closed" | "mini" | "card";
+}
+
+interface MarkdownDocDictationCapsuleProps {
+  dictation: DocDictationController;
+}
+
+/**
+ * Compact live dictation capsule placed inline inside the Markdown editor toolbar.
+ * Reuses the exact `.vl-speech-capsule` aesthetic of the chat composer voice input bar.
+ */
+export function MarkdownDocDictationCapsule({ dictation }: MarkdownDocDictationCapsuleProps) {
+  const { t } = useT();
+  const micClipId = useId();
+  if (dictation.phase === "idle") return null;
+
+  const isPaused = dictation.phase === "paused";
+  const isBusy = dictation.phase === "starting" || dictation.phase === "finalizing";
+
+  return (
+    <div
+      className={`vl-speech-capsule vl-doc-dictation-capsule${isPaused ? " is-paused" : ""}${isBusy ? " is-finalizing" : ""}`}
+      role="status"
+      aria-live="polite"
+      aria-label={isPaused ? t("mr.dictation.paused") : t("mr.dictation.recording")}
+    >
+      <span className="vl-speech-capsule-mic" aria-hidden="true">
+        <svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+          <defs>
+            <clipPath id={micClipId}>
+              <rect x="8.5" y="2.5" width="7" height="12" rx="3.5" />
+            </clipPath>
+          </defs>
+          <rect
+            ref={(node) => {
+              dictation.micFillRef.current = node;
+            }}
+            x="8.5"
+            y="14.5"
+            width="7"
+            height="0"
+            className="vl-speech-capsule-mic-fill"
+            clipPath={`url(#${micClipId})`}
+          />
+          <rect x="8.5" y="2.5" width="7" height="12" rx="3.5" stroke="currentColor" strokeWidth="1.8" />
+          <path
+            d="M18.5 10.5v1.5a6.5 6.5 0 0 1-13 0v-1.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <line
+            x1="12"
+            y1="18.5"
+            x2="12"
+            y2="21.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+
+      <svg
+        className="vl-speech-capsule-wave"
+        viewBox={`0 0 ${SPEECH_WAVE_BAR_COUNT * 5} 20`}
+        preserveAspectRatio="xMidYMid meet"
+        aria-hidden="true"
+      >
+        {Array.from({ length: SPEECH_WAVE_BAR_COUNT }, (_, idx) => (
+          <rect
+            key={idx}
+            ref={(node) => {
+              dictation.barRefs.current[idx] = node;
+            }}
+            x={idx * 5 + 1.4}
+            y="8.7"
+            width="2.2"
+            height="2.6"
+            rx="1.1"
+            fillOpacity="0.26"
+            className="vl-speech-capsule-wave-bar"
+          />
+        ))}
+      </svg>
+
+      <span className="vl-doc-capsule-timer">{formatDocTimestamp(dictation.elapsedSec)}</span>
+
+      <div className="vl-speech-capsule-actions">
+        <button
+          type="button"
+          className="vl-speech-capsule-btn vl-doc-capsule-pause"
+          title={isPaused ? t("mr.dictation.resume") : t("mr.dictation.pause")}
+          aria-label={isPaused ? t("mr.dictation.resume") : t("mr.dictation.pause")}
+          disabled={isBusy}
+          onClick={dictation.togglePause}
+        >
+          {isPaused ? <Play size={11} /> : <Pause size={11} />}
+        </button>
+        <button
+          type="button"
+          className="vl-speech-capsule-btn is-confirm"
+          title={t("mr.dictation.stop")}
+          aria-label={t("mr.dictation.stop")}
+          disabled={isBusy}
+          onClick={() => void dictation.stop()}
+        >
+          {isBusy ? <Loader2 size={12} className="vl-speech-spin" /> : <Check size={13} strokeWidth={2.6} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface MarkdownDocAudioOverlayProps {
   linkedAudioPaths: string[];
   documentFilePath?: string;
   projectRoot?: string;
-  dictation: DocDictationController;
-  bufferedSegmentPreview?: string | null;
+  isDictating: boolean;
+  activeAudioRelPath?: string | null;
   onSendToAi?: () => void;
+  onPlayerStateChange?: (state: MarkdownDocAudioPlayerState) => void;
 }
 
-const PLAYBACK_RATES = [1, 1.5, 2] as const;
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
+const MINI_WAVE_BARS = [0.42, 0.78, 0.56, 0.96, 0.64, 0.88, 0.48, 0.72, 0.38] as const;
 
-export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, MarkdownDocAudioBarProps>(
-  function MarkdownDocAudioBar(
-    { linkedAudioPaths, documentFilePath, projectRoot, dictation, bufferedSegmentPreview, onSendToAi },
+/**
+ * Zero-bar-at-rest floating audio controller for Markdown documents:
+ * - Clicking a `[MM:SS]` timestamp spawns a compact `.vl-speech-capsule` mini waveform pill.
+ * - Clicking the top toolbar recording button starts from 0:00 inside a full Popover operation card.
+ */
+export const MarkdownDocAudioOverlay = forwardRef<MarkdownDocAudioBarHandle, MarkdownDocAudioOverlayProps>(
+  function MarkdownDocAudioOverlay(
+    {
+      linkedAudioPaths,
+      documentFilePath,
+      projectRoot,
+      isDictating,
+      activeAudioRelPath,
+      onSendToAi,
+      onPlayerStateChange,
+    },
     ref
   ) {
     const { t } = useT();
     const audioRef = useRef<HTMLAudioElement | null>(null);
+    const cardRef = useRef<HTMLDivElement | null>(null);
+    const progressTrackRef = useRef<HTMLDivElement | null>(null);
     const [selectedRel, setSelectedRel] = useState<string>(linkedAudioPaths[0] ?? "");
+    const [viewMode, setViewMode] = useState<"closed" | "mini" | "card">("closed");
     const [playing, setPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -37,14 +187,14 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
     const prevDictatingRef = useRef(false);
 
     useEffect(() => {
-      if (dictation.activeAudioRelPath && linkedAudioPaths.includes(dictation.activeAudioRelPath)) {
-        setSelectedRel(dictation.activeAudioRelPath);
+      if (activeAudioRelPath && linkedAudioPaths.includes(activeAudioRelPath)) {
+        setSelectedRel(activeAudioRelPath);
         return;
       }
       if (!linkedAudioPaths.includes(selectedRel)) {
         setSelectedRel(linkedAudioPaths[linkedAudioPaths.length - 1] ?? "");
       }
-    }, [linkedAudioPaths, dictation.activeAudioRelPath, selectedRel]);
+    }, [linkedAudioPaths, activeAudioRelPath, selectedRel]);
 
     const resolvedAbsPath = useMemo(() => {
       if (!selectedRel || !documentFilePath) return null;
@@ -56,39 +206,36 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
       return buildLocalMediaUrl(projectRoot, resolvedAbsPath);
     }, [resolvedAbsPath, projectRoot]);
 
-    const isDictating = dictation.phase !== "idle";
-
-    // Reset playback metadata cleanly whenever source changes or a live recording finalizes
     useEffect(() => {
       setPlaying(false);
       setCurrentTime(0);
       setDuration(0);
+      if (isDictating) setViewMode("closed");
       if (prevDictatingRef.current && !isDictating) {
         setReloadSeq((n) => n + 1);
       }
       prevDictatingRef.current = isDictating;
     }, [mediaSrc, isDictating]);
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        seekTo(seconds: number) {
-          const el = audioRef.current;
-          if (!el || isDictating) return;
-          el.currentTime = Math.max(0, seconds);
-          setCurrentTime(Math.max(0, seconds));
-          void el.play().catch(() => {});
-        },
-      }),
-      [isDictating]
-    );
+    useEffect(() => {
+      onPlayerStateChange?.({ playing, viewMode });
+    }, [playing, viewMode, onPlayerStateChange]);
 
     useEffect(() => {
       const el = audioRef.current;
       if (el) el.playbackRate = PLAYBACK_RATES[rateIdx] ?? 1;
     }, [rateIdx, mediaSrc, reloadSeq]);
 
-    if (!isDictating && linkedAudioPaths.length === 0) return null;
+    const stopAndClose = () => {
+      const el = audioRef.current;
+      if (el) {
+        el.pause();
+        el.currentTime = 0;
+      }
+      setPlaying(false);
+      setCurrentTime(0);
+      setViewMode("closed");
+    };
 
     const togglePlay = () => {
       const el = audioRef.current;
@@ -100,115 +247,179 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
       }
     };
 
+    const skipBy = (deltaSec: number) => {
+      const el = audioRef.current;
+      if (!el) return;
+      const maxD = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration || 0;
+      const next = Math.max(
+        0,
+        maxD > 0 ? Math.min(maxD, el.currentTime + deltaSec) : el.currentTime + deltaSec
+      );
+      el.currentTime = next;
+      setCurrentTime(next);
+    };
+
+    const seekFromPointer = (clientX: number) => {
+      const track = progressTrackRef.current;
+      const el = audioRef.current;
+      if (!track || !el) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const maxD = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration || 0;
+      if (maxD <= 0) return;
+      const next = ratio * maxD;
+      el.currentTime = next;
+      setCurrentTime(next);
+    };
+
+    const handleProgressPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      seekFromPointer(e.clientX);
+      const onMove = (ev: PointerEvent) => seekFromPointer(ev.clientX);
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    };
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        seekTo(seconds: number) {
+          const el = audioRef.current;
+          if (!el || isDictating) return;
+          el.currentTime = Math.max(0, seconds);
+          setCurrentTime(Math.max(0, seconds));
+          setViewMode("mini");
+          void el.play().catch(() => {});
+        },
+        toggleFullCard() {
+          if (isDictating) return;
+          if (viewMode === "card") {
+            setViewMode(playing ? "mini" : "closed");
+            return;
+          }
+          setViewMode("card");
+          const el = audioRef.current;
+          if (el && el.paused) {
+            // Opening from top bar starts cleanly from the beginning when idle
+            if (viewMode === "closed") {
+              el.currentTime = 0;
+              setCurrentTime(0);
+            }
+            void el.play().catch(() => {});
+          }
+        },
+        closePlayer() {
+          stopAndClose();
+        },
+      }),
+      [isDictating, viewMode, playing]
+    );
+
+    if (isDictating || linkedAudioPaths.length === 0 || !mediaSrc) return null;
+
+    const progressPct = duration > 0 ? Math.max(0, Math.min(100, (currentTime / duration) * 100)) : 0;
+    const trackName = selectedRel.split("/").pop() || selectedRel;
+
     const handleRevealAudio = () => {
       if (!resolvedAbsPath || !projectRoot) return;
       void window.veloom?.files?.revealInFinder?.(resolvedAbsPath, projectRoot);
     };
 
-    const livePreviewText = dictation.partialText || bufferedSegmentPreview || "";
-
     return (
-      <div className="vl-doc-audio-bar" role="region" aria-label={t("mr.dictation.start")}>
-        {isDictating ? (
-          <div className="vl-doc-audio-recording">
-            <span
-              className={`vl-doc-rec-dot${dictation.phase === "paused" ? " is-paused" : ""}`}
-              aria-hidden="true"
-            />
-            <span className="vl-doc-rec-status">
-              {dictation.phase === "paused"
-                ? t("mr.dictation.paused")
-                : dictation.phase === "finalizing"
-                  ? t("mr.dictation.finalizing")
-                  : t("mr.dictation.recording")}
-            </span>
-            <span className="vl-doc-rec-timer">{formatDocTimestamp(dictation.elapsedSec)}</span>
-            {livePreviewText && (
-              <span className="vl-doc-rec-partial" title={livePreviewText}>
-                {livePreviewText}
-              </span>
-            )}
-            <div className="vl-doc-audio-actions">
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-neutral"
-                disabled={dictation.phase === "starting" || dictation.phase === "finalizing"}
-                onClick={dictation.togglePause}
-              >
-                {dictation.phase === "paused" ? <Play size={12} /> : <Pause size={12} />}
-                <span>
-                  {dictation.phase === "paused" ? t("mr.dictation.resume") : t("mr.dictation.pause")}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="vl-capsule-pill vl-capsule-primary"
-                disabled={dictation.phase === "starting" || dictation.phase === "finalizing"}
-                onClick={() => void dictation.stop()}
-              >
-                <Square size={11} />
-                <span>{t("mr.dictation.stop")}</span>
-              </button>
+      <>
+        <audio
+          key={`${mediaSrc}:${reloadSeq}`}
+          ref={audioRef}
+          src={mediaSrc}
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            setDuration(Number.isFinite(d) && d > 0 ? d : 0);
+          }}
+          onDurationChange={(e) => {
+            const d = e.currentTarget.duration;
+            setDuration(Number.isFinite(d) && d > 0 ? d : 0);
+          }}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+        />
+
+        {viewMode === "mini" && (
+          <div
+            className={`vl-speech-capsule vl-doc-audio-mini${playing ? " is-playing" : ""}`}
+            role="region"
+            aria-label={t("mr.dictation.audioCardAria")}
+          >
+            <div className="vl-doc-mini-wave" aria-hidden="true">
+              {MINI_WAVE_BARS.map((amp, idx) => (
+                <span
+                  key={idx}
+                  className="vl-doc-mini-wave-bar"
+                  style={
+                    {
+                      "--vl-wave-amp": amp,
+                      "--vl-wave-delay": `${idx * 75}ms`,
+                    } as React.CSSProperties
+                  }
+                />
+              ))}
             </div>
-          </div>
-        ) : (
-          mediaSrc && (
-            <div className="vl-doc-audio-player">
-              <audio
-                key={`${mediaSrc}:${reloadSeq}`}
-                ref={audioRef}
-                src={mediaSrc}
-                preload="metadata"
-                onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
-                onEnded={() => setPlaying(false)}
-                onLoadedMetadata={(e) => {
-                  const d = e.currentTarget.duration;
-                  setDuration(Number.isFinite(d) && d > 0 ? d : 0);
-                }}
-                onDurationChange={(e) => {
-                  const d = e.currentTarget.duration;
-                  setDuration(Number.isFinite(d) && d > 0 ? d : 0);
-                }}
-                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
-              />
+            <button
+              type="button"
+              className="vl-doc-mini-time"
+              title={t("mr.dictation.expandPlayer")}
+              onClick={() => setViewMode("card")}
+            >
+              {formatDocTimestamp(currentTime)}
+            </button>
+            <div className="vl-speech-capsule-actions">
               <button
                 type="button"
-                className="vl-doc-audio-play-btn"
+                className="vl-speech-capsule-btn vl-doc-capsule-pause"
                 title={playing ? t("mr.dictation.pauseAudio") : t("mr.dictation.play")}
                 aria-label={playing ? t("mr.dictation.pauseAudio") : t("mr.dictation.play")}
                 onClick={togglePlay}
               >
-                {playing ? <Pause size={13} /> : <Play size={13} />}
+                {playing ? <Pause size={11} /> : <Play size={11} />}
               </button>
-              <Volume2 size={13} className="vl-doc-audio-icon" aria-hidden="true" />
-              <span className="vl-doc-audio-time">
-                {formatDocTimestamp(currentTime)} / {formatDocTimestamp(duration)}
-              </span>
-              <input
-                type="range"
-                className="vl-doc-audio-slider"
-                min={0}
-                max={Math.max(1, duration || 1)}
-                step={0.5}
-                value={Math.min(currentTime, Math.max(1, duration || 1))}
-                aria-label={`${t("mr.dictation.play")} ${formatDocTimestamp(currentTime)}`}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  setCurrentTime(next);
-                  if (audioRef.current) audioRef.current.currentTime = next;
-                }}
-              />
               <button
                 type="button"
-                className="vl-doc-audio-rate"
-                title={t("mr.dictation.speed")}
-                aria-label={`${t("mr.dictation.speed")} ${PLAYBACK_RATES[rateIdx]}x`}
-                onClick={() => setRateIdx((idx) => (idx + 1) % PLAYBACK_RATES.length)}
+                className="vl-speech-capsule-btn is-cancel"
+                title={t("mr.dictation.stopAudio")}
+                aria-label={t("mr.dictation.stopAudio")}
+                onClick={stopAndClose}
               >
-                {PLAYBACK_RATES[rateIdx]}x
+                <Square size={10} />
               </button>
-              {linkedAudioPaths.length > 1 && (
+              <button
+                type="button"
+                className="vl-speech-capsule-btn vl-doc-capsule-expand"
+                title={t("mr.dictation.expandPlayer")}
+                aria-label={t("mr.dictation.expandPlayer")}
+                onClick={() => setViewMode("card")}
+              >
+                <Maximize2 size={10} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {viewMode === "card" && (
+          <div
+            ref={cardRef}
+            className="vl-doc-audio-card"
+            role="dialog"
+            aria-label={t("mr.dictation.audioCardAria")}
+          >
+            <div className="vl-doc-audio-card-head">
+              {linkedAudioPaths.length > 1 ? (
                 <Select
                   size="sm"
                   className="vl-doc-audio-select"
@@ -227,15 +438,110 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                     </option>
                   ))}
                 </Select>
+              ) : (
+                <span className="vl-doc-audio-card-title" title={trackName}>
+                  {trackName}
+                </span>
               )}
               <button
                 type="button"
+                className="icon-btn-sm"
+                title={t("common.close")}
+                aria-label={t("common.close")}
+                onClick={() => setViewMode(playing ? "mini" : "closed")}
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            <div className="vl-doc-audio-progress-wrap">
+              <div
+                ref={progressTrackRef}
+                role="slider"
+                tabIndex={0}
+                className="vl-doc-audio-progress-track"
+                aria-label={t("mr.dictation.seekBarAria")}
+                aria-valuemin={0}
+                aria-valuemax={Math.round(duration)}
+                aria-valuenow={Math.round(currentTime)}
+                onPointerDown={handleProgressPointerDown}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    skipBy(-5);
+                  } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    skipBy(5);
+                  }
+                }}
+              >
+                <div className="vl-doc-audio-progress-fill" style={{ width: `${progressPct}%` }} />
+                <span className="vl-doc-audio-progress-thumb" style={{ left: `${progressPct}%` }} />
+              </div>
+              <div className="vl-doc-audio-time-row">
+                <span>{formatDocTimestamp(currentTime)}</span>
+                <span>{formatDocTimestamp(duration)}</span>
+              </div>
+            </div>
+
+            <div className="vl-doc-audio-card-controls">
+              <button
+                type="button"
+                className="vl-doc-audio-rate"
+                title={t("mr.dictation.speed")}
+                aria-label={`${t("mr.dictation.speed")} ${PLAYBACK_RATES[rateIdx]}x`}
+                onClick={() => setRateIdx((idx) => (idx + 1) % PLAYBACK_RATES.length)}
+              >
+                {PLAYBACK_RATES[rateIdx]}x
+              </button>
+              <div className="vl-doc-audio-transport">
+                <button
+                  type="button"
+                  className="vl-doc-audio-icon-btn"
+                  title={t("mr.dictation.skipBack")}
+                  aria-label={t("mr.dictation.skipBack")}
+                  onClick={() => skipBy(-10)}
+                >
+                  <RotateCcw size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="vl-doc-audio-play-btn is-primary"
+                  title={playing ? t("mr.dictation.pauseAudio") : t("mr.dictation.play")}
+                  aria-label={playing ? t("mr.dictation.pauseAudio") : t("mr.dictation.play")}
+                  onClick={togglePlay}
+                >
+                  {playing ? <Pause size={14} /> : <Play size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className="vl-doc-audio-icon-btn"
+                  title={t("mr.dictation.skipForward")}
+                  aria-label={t("mr.dictation.skipForward")}
+                  onClick={() => skipBy(10)}
+                >
+                  <RotateCw size={13} />
+                </button>
+              </div>
+              <button
+                type="button"
                 className="vl-doc-audio-icon-btn"
-                title={t("mr.dictation.revealAudio")}
-                aria-label={t("mr.dictation.revealAudio")}
+                title={t("mr.dictation.stopAudio")}
+                aria-label={t("mr.dictation.stopAudio")}
+                onClick={stopAndClose}
+              >
+                <Square size={11} />
+              </button>
+            </div>
+
+            <div className="vl-doc-audio-card-foot">
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
                 onClick={handleRevealAudio}
               >
-                <FolderOpen size={13} />
+                <FolderOpen size={12} />
+                <span>{t("mr.dictation.revealAudio")}</span>
               </button>
               {onSendToAi && (
                 <button type="button" className="vl-capsule-pill vl-capsule-neutral" onClick={onSendToAi}>
@@ -244,9 +550,9 @@ export const MarkdownDocAudioBar = forwardRef<MarkdownDocAudioBarHandle, Markdow
                 </button>
               )}
             </div>
-          )
+          </div>
         )}
-      </div>
+      </>
     );
   }
 );

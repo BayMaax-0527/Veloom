@@ -10,6 +10,8 @@ import {
   PDF_READ_TOOL_NAME,
   parsePdfPageSelection,
 } from "../apps/desktop/src/PdfDocumentTools.js";
+import { normalizedRectToPdfRect, pdfRectToNormalizedRect } from "../apps/desktop/src/PdfLibHelpers.js";
+import { editPdfFromUi, inspectPdfDocument } from "../apps/desktop/src/PdfWorkbenchOps.js";
 import {
   findQuoteMatchRects,
   parsePdfAnchorHash,
@@ -270,4 +272,173 @@ test("Wave B: veloom_read_pdf & veloom_edit_pdf run end-to-end (read, merge, ext
   );
   assert.equal(badExt.isError, true);
   assert.ok(writes.length >= 9);
+});
+
+test("Wave B2: Bidirectional UI PDF Workbench inspect/edit + rotated coords + AI annotation readback", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "veloom-wave-b2-pdf-ui-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const pdfA = join(dir, "review.pdf");
+  const pdfExtra = join(dir, "extra.pdf");
+  writeFileSync(pdfA, await createSamplePdf(["Page 1: Clause A", "Page 2: Clause B"], true));
+  writeFileSync(pdfExtra, await createSamplePdf(["Extra Page 3"], false));
+
+  const savedEvents: string[] = [];
+  const uiCtx = {
+    safeSourcePath: pdfA,
+    safeProjectRoot: dir,
+    resolveOutputPath: async (rel: string) => join(dir, rel),
+    resolveMergeSourcePath: async (raw: string) => (raw.startsWith(dir) ? raw : join(dir, raw)),
+    onSaved: (p: string) => savedEvents.push(p),
+  };
+
+  // 1. User highlights & adds note on Page 1 via UI IPC
+  const hlRes = await editPdfFromUi(
+    {
+      action: "annotate",
+      filePath: pdfA,
+      projectRoot: dir,
+      annotation: {
+        page: 1,
+        kind: "highlight",
+        rect: { x: 0.1, y: 0.12, w: 0.45, h: 0.04 },
+        note: "Clause A",
+        author: "Reviewer",
+      },
+    },
+    uiCtx
+  );
+  assert.equal(hlRes.ok, true, hlRes.error);
+
+  const noteRes = await editPdfFromUi(
+    {
+      action: "annotate",
+      filePath: pdfA,
+      projectRoot: dir,
+      annotation: {
+        page: 1,
+        kind: "note",
+        rect: { x: 0.6, y: 0.2, w: 0.05, h: 0.05 },
+        note: "用户批注：请核实付款周期",
+        author: "张三",
+      },
+    },
+    uiCtx
+  );
+  assert.equal(noteRes.ok, true, noteRes.error);
+
+  // 2. Inspect PDF returns both annotations with accurate normalized rects & form fields
+  const inspected = await inspectPdfDocument(pdfA);
+  assert.equal(inspected.ok, true, inspected.error);
+  assert.equal(inspected.pageCount, 2);
+  assert.equal(inspected.formFields.length, 2);
+  assert.equal(inspected.annotations.length, 2);
+  assert.equal(inspected.annotations[0]?.kind, "highlight");
+  assert.ok(Math.abs((inspected.annotations[0]?.rect.x ?? 0) - 0.1) < 0.005);
+  assert.ok(Math.abs((inspected.annotations[0]?.rect.y ?? 0) - 0.12) < 0.005);
+  assert.equal(inspected.annotations[1]?.kind, "note");
+  assert.equal(inspected.annotations[1]?.contents, "用户批注：请核实付款周期");
+  assert.equal(inspected.annotations[1]?.author, "张三");
+
+  // 3. Bidirectional loop: AI veloom_read_pdf immediately sees user-created annotations!
+  const aiRead = await executePdfDocumentTool(
+    PDF_READ_TOOL_NAME,
+    { path: "review.pdf" },
+    {
+      projectRoot: dir,
+      permit: async () => true,
+      denied: () => ({ isError: true, outputText: "denied" }),
+      onWrite: () => {},
+    }
+  );
+  assert.ok(!aiRead.isError, aiRead.outputText);
+  const aiParsed = JSON.parse(aiRead.outputText) as {
+    annotations: Array<{ page: number; kind: string; contents: string; author: string }>;
+  };
+  assert.equal(aiParsed.annotations.length, 2);
+  assert.equal(aiParsed.annotations[1]?.contents, "用户批注：请核实付款周期");
+
+  // 4. Delete first annotation & fill form fields via UI IPC
+  const delRes = await editPdfFromUi(
+    {
+      action: "delete_annotation",
+      filePath: pdfA,
+      projectRoot: dir,
+      deleteAnnotation: { page: 1, indexOnPage: inspected.annotations[0]!.indexOnPage },
+    },
+    uiCtx
+  );
+  assert.equal(delRes.ok, true, delRes.error);
+
+  const formRes = await editPdfFromUi(
+    {
+      action: "fill_form",
+      filePath: pdfA,
+      projectRoot: dir,
+      fields: { signer_name: "Bob Li", agreed: true },
+    },
+    uiCtx
+  );
+  assert.equal(formRes.ok, true, formRes.error);
+
+  const afterForm = await inspectPdfDocument(pdfA);
+  assert.equal(afterForm.annotations.length, 1);
+  assert.equal(afterForm.formFields.find((f) => f.name === "signer_name")?.value, "Bob Li");
+  assert.equal(afterForm.formFields.find((f) => f.name === "agreed")?.value, true);
+
+  // 5. Extract page 1 as copy, merge extra.pdf, reorder + rotate, watermark
+  const extractRes = await editPdfFromUi(
+    { action: "extract_pages", filePath: pdfA, projectRoot: dir, pages: [1], saveAsCopy: true },
+    uiCtx
+  );
+  assert.equal(extractRes.ok, true, extractRes.error);
+  assert.equal(extractRes.pageCount, 1);
+  assert.ok(extractRes.savedPath && extractRes.savedPath !== pdfA);
+
+  const mergeRes = await editPdfFromUi(
+    { action: "merge", filePath: pdfA, projectRoot: dir, mergePaths: [pdfExtra] },
+    uiCtx
+  );
+  assert.equal(mergeRes.ok, true, mergeRes.error);
+  assert.equal(mergeRes.pageCount, 3);
+
+  const reorderRes = await editPdfFromUi(
+    {
+      action: "reorder_rotate_delete",
+      filePath: pdfA,
+      projectRoot: dir,
+      order: [3, 1, 2],
+      deletePages: [2],
+      rotations: { "3": 90 },
+    },
+    uiCtx
+  );
+  assert.equal(reorderRes.ok, true, reorderRes.error);
+  assert.equal(reorderRes.pageCount, 2);
+
+  // 6. Verify rotated page (90° CW) normalized<->PDF coordinate round-trip accuracy
+  const rotDoc = await PDFDocument.load(readFileSync(pdfA));
+  const rotPage = rotDoc.getPage(0);
+  assert.equal(rotPage.getRotation().angle, 90);
+  const inputRect = { x: 0.15, y: 0.25, w: 0.3, h: 0.1 };
+  const pdfRect = normalizedRectToPdfRect(rotPage, inputRect);
+  const roundTrip = pdfRectToNormalizedRect(rotPage, pdfRect);
+  assert.ok(Math.abs(roundTrip.x - inputRect.x) < 0.002);
+  assert.ok(Math.abs(roundTrip.y - inputRect.y) < 0.002);
+  assert.ok(Math.abs(roundTrip.w - inputRect.w) < 0.002);
+  assert.ok(Math.abs(roundTrip.h - inputRect.h) < 0.002);
+
+  const wmRes = await editPdfFromUi(
+    {
+      action: "watermark_header_footer",
+      filePath: pdfA,
+      projectRoot: dir,
+      watermark: "DRAFT",
+      pageNumbers: true,
+      saveAsCopy: true,
+    },
+    uiCtx
+  );
+  assert.equal(wmRes.ok, true, wmRes.error);
+  assert.ok(savedEvents.length >= 7);
 });

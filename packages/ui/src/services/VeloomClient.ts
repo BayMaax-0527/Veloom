@@ -298,6 +298,14 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
         pickLocalAttachments: async () => ({ attachments: [], warnings: [] }),
         inspectLocalPaths: async () => ({ attachments: [], warnings: [] }),
         resolveDroppedFiles: async () => ({ attachments: [], warnings: [] }),
+        inspectPdf: async () => ({
+          ok: true,
+          pageCount: 0,
+          metadata: { title: null, author: null, subject: null },
+          formFields: [],
+          annotations: [],
+        }),
+        editPdf: async () => ({ ok: true }),
       },
       overrides.files
     ),

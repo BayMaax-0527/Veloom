@@ -41,6 +41,7 @@ import {
 } from "./MainRuntime.js";
 import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
+import { registerPdfWorkbenchIpc } from "./PdfWorkbenchIpc.js";
 import { writeOfficeDeliverableToProject, type GenerateOfficeRequest } from "./OfficeWorkspaceOps.js";
 import {
   discardGitFile,
@@ -499,6 +500,8 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     },
     { argsSchema: twoPathsArgs }
   );
+
+  registerPdfWorkbenchIpc(rt, handle, assertInside);
 
   handle(
     "veloom:files:watchFile",

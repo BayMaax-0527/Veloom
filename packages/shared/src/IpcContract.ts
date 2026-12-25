@@ -70,6 +70,8 @@ export interface VeloomInvokeContractMap {
   "veloom:projects:pick": FnContract<VeloomApi["projects"]["pickAndOpen"]>;
   "veloom:projects:ensureDefault": FnContract<VeloomApi["projects"]["ensureDefault"]>;
   "veloom:projects:remove": FnContract<VeloomApi["projects"]["remove"]>;
+  "veloom:files:inspectPdf": FnContract<VeloomApi["files"]["inspectPdf"]>;
+  "veloom:files:editPdf": FnContract<VeloomApi["files"]["editPdf"]>;
 
   // Chat & Settings
   "veloom:chat:send": FnContract<VeloomApi["chat"]["send"]>;

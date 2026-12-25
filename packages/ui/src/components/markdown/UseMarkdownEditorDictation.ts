@@ -1,8 +1,8 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  appendDictationSegmentToMarkdown,
   parseLinkedAudioPaths,
+  upsertLiveDictationLine,
 } from "../../../../shared/src/DocDictationHelpers.js";
 import { useT } from "../../app/UseLocale.js";
 import type { MarkdownEditorMode } from "./MarkdownEditorHelpers.js";
@@ -23,6 +23,7 @@ export interface UseMarkdownEditorDictationOptions {
   bodyHostRef: React.RefObject<HTMLDivElement | null>;
   richRef: React.RefObject<RichMarkdownSurfaceHandle | null>;
   audioBarRef: React.RefObject<MarkdownDocAudioBarHandle | null>;
+  setMode: React.Dispatch<React.SetStateAction<MarkdownEditorMode>>;
   setLocalDraft: (next: string) => void;
   flashToast: (msg: string, duration?: number) => void;
 }
@@ -40,6 +41,7 @@ export function useMarkdownEditorDictation({
   bodyHostRef,
   richRef,
   audioBarRef,
+  setMode,
   setLocalDraft,
   flashToast,
 }: UseMarkdownEditorDictationOptions) {
@@ -48,16 +50,25 @@ export function useMarkdownEditorDictation({
     () => (isMarkdown ? parseLinkedAudioPaths(draft) : []),
     [isMarkdown, draft]
   );
-  const richBufferRef = useRef<Array<{ text: string; offsetSec: number }>>([]);
-  const [bufferedSegmentPreview, setBufferedSegmentPreview] = useState<string | null>(null);
+
+  // Tracks the in-progress live "typed" line in the document so partial speech updates in place.
+  const liveLineRef = useRef<string | null>(null);
+  const imeComposingRef = useRef(false);
+  const deferredQueueRef = useRef<Array<{ kind: "partial" | "segment"; text: string; offsetSec: number }>>(
+    []
+  );
   const isRichModeRef = useRef(isRichMode);
   isRichModeRef.current = isRichMode;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const applyDictationDraft = useCallback(
     (next: string) => {
       const ta = textareaRef.current;
       const preserveCaret =
-        Boolean(ta) && (mode === "edit" || mode === "split") && document.activeElement === ta;
+        Boolean(ta) &&
+        (modeRef.current === "edit" || modeRef.current === "split") &&
+        document.activeElement === ta;
       const prevSelStart = ta?.selectionStart ?? 0;
       const prevSelEnd = ta?.selectionEnd ?? 0;
       const prevScroll = ta?.scrollTop ?? 0;
@@ -73,23 +84,49 @@ export function useMarkdownEditorDictation({
         });
       }
     },
-    [mode, setLocalDraft, textareaRef]
+    [setLocalDraft, textareaRef]
   );
 
-  const flushRichDictationBuffer = useCallback(() => {
-    if (richBufferRef.current.length === 0) return;
-    const queued = richBufferRef.current.splice(0);
-    setBufferedSegmentPreview(null);
-    let next = currentDraftRef.current;
-    for (const seg of queued) {
-      next = appendDictationSegmentToMarkdown(next, seg.text, seg.offsetSec, t("mr.dictation.sectionTitle"));
+  const applyDictationEntry = useCallback(
+    (kind: "partial" | "segment", text: string, offsetSec: number) => {
+      const { markdown, line } = upsertLiveDictationLine(
+        currentDraftRef.current,
+        liveLineRef.current,
+        text,
+        offsetSec,
+        t("mr.dictation.sectionTitle")
+      );
+      liveLineRef.current = kind === "partial" ? line : null;
+      applyDictationDraft(markdown);
+    },
+    [applyDictationDraft, currentDraftRef, t]
+  );
+
+  const flushDeferredDictation = useCallback(() => {
+    if (deferredQueueRef.current.length === 0) return;
+    const items = deferredQueueRef.current.splice(0);
+    for (const item of items) {
+      applyDictationEntry(item.kind, item.text, item.offsetSec);
     }
-    applyDictationDraft(next);
-  }, [applyDictationDraft, currentDraftRef, t]);
+  }, [applyDictationEntry]);
 
   useEffect(() => {
-    if (!isRichMode) flushRichDictationBuffer();
-  }, [isRichMode, flushRichDictationBuffer]);
+    const host = bodyHostRef.current;
+    if (!host) return;
+    const onCompStart = () => {
+      imeComposingRef.current = true;
+    };
+    const onCompEnd = () => {
+      imeComposingRef.current = false;
+      flushDeferredDictation();
+    };
+    host.addEventListener("compositionstart", onCompStart, true);
+    host.addEventListener("compositionend", onCompEnd, true);
+    return () => {
+      host.removeEventListener("compositionstart", onCompStart, true);
+      host.removeEventListener("compositionend", onCompEnd, true);
+    };
+  }, [bodyHostRef, flushDeferredDictation]);
 
   const dictation = useDocDictation({
     enabled: Boolean(isMarkdown && !managed && documentFilePath && projectRoot),
@@ -97,26 +134,39 @@ export function useMarkdownEditorDictation({
     projectRoot,
     getDraft: () => currentDraftRef.current,
     applyDraftUpdate: applyDictationDraft,
-    onSegment: ({ text, offsetSec }) => {
-      const richFocused =
-        isRichModeRef.current && Boolean(richRef.current?.getHostElement()?.contains(document.activeElement));
-      if (richFocused) {
-        // Buffer live transcript while user is actively typing/composing in Rich mode so cursor & IME never jump.
-        richBufferRef.current.push({ text, offsetSec });
-        setBufferedSegmentPreview(text);
+    onPartial: ({ text, offsetSec }) => {
+      if (imeComposingRef.current) {
+        deferredQueueRef.current.push({ kind: "partial", text, offsetSec });
         return;
       }
-      const next = appendDictationSegmentToMarkdown(
-        currentDraftRef.current,
-        text,
-        offsetSec,
-        t("mr.dictation.sectionTitle")
-      );
-      applyDictationDraft(next);
+      applyDictationEntry("partial", text, offsetSec);
     },
-    onPauseOrStop: flushRichDictationBuffer,
+    onSegment: ({ text, offsetSec }) => {
+      if (imeComposingRef.current) {
+        deferredQueueRef.current.push({ kind: "segment", text, offsetSec });
+        return;
+      }
+      applyDictationEntry("segment", text, offsetSec);
+    },
+    onPauseOrStop: () => {
+      imeComposingRef.current = false;
+      flushDeferredDictation();
+      liveLineRef.current = null;
+    },
     onNotice: (msg) => flashToast(msg, 3200),
   });
+
+  const handleToggleDictation = useCallback(() => {
+    if (dictation.phase === "idle") {
+      // Blank docs opened in preview mode automatically enter editing mode before live transcription starts
+      if (modeRef.current === "preview") {
+        setMode(isMarkdown ? "rich" : "edit");
+      }
+      void dictation.start();
+    } else {
+      void dictation.stop();
+    }
+  }, [dictation, isMarkdown, setMode]);
 
   const handleTimestampClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -133,22 +183,17 @@ export function useMarkdownEditorDictation({
     [linkedAudioPaths.length, dictation.phase, audioBarRef]
   );
 
-  const handleBodyBlurCapture = useCallback(
-    (event: React.FocusEvent<HTMLDivElement>) => {
-      if (
-        richBufferRef.current.length > 0 &&
-        !bodyHostRef.current?.contains(event.relatedTarget as Node | null)
-      ) {
-        flushRichDictationBuffer();
-      }
-    },
-    [bodyHostRef, flushRichDictationBuffer]
-  );
+  const handleBodyBlurCapture = useCallback(() => {
+    if (!richRef.current?.getHostElement()?.contains(document.activeElement)) {
+      imeComposingRef.current = false;
+      flushDeferredDictation();
+    }
+  }, [flushDeferredDictation, richRef]);
 
   return {
     dictation,
     linkedAudioPaths,
-    bufferedSegmentPreview,
+    handleToggleDictation,
     handleTimestampClick,
     handleBodyBlurCapture,
   };

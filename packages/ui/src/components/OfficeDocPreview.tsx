@@ -54,6 +54,8 @@ interface Props {
   relativePath: string;
   fileName?: string;
   filePath?: string;
+  projectRoot?: string;
+  onReloadFromDisk?: () => Promise<boolean | void> | void;
   data: OfficePreviewData;
   location?: SearchLocation;
   compact?: boolean;
@@ -69,6 +71,8 @@ export function OfficeDocPreview({
   relativePath,
   fileName,
   filePath,
+  projectRoot,
+  onReloadFromDisk,
   data,
   location,
   compact = false,
@@ -186,6 +190,9 @@ export function OfficeDocPreview({
         relativePath={relativePath}
         fileName={displayName}
         filePath={filePath}
+        projectRoot={projectRoot}
+        canEdit={data.kind === "pdf" && Boolean(filePath && projectRoot)}
+        onReloadFromDisk={onReloadFromDisk}
         pdfBase64={data.pdfBase64}
         docKindLabel={docKindLabel}
         modeSwitchItem={modeSwitchItem}

@@ -244,6 +244,11 @@ export function setAppPreferencesOp(
       speech: patch.speech
         ? {
             engine: patch.speech.engine ?? current.speech?.engine ?? "local_sensevoice",
+            ...(patch.speech.modelTier !== undefined
+              ? { modelTier: patch.speech.modelTier }
+              : current.speech?.modelTier !== undefined
+                ? { modelTier: current.speech.modelTier }
+                : {}),
             downloadSource: patch.speech.downloadSource ?? current.speech?.downloadSource ?? "auto",
             language: patch.speech.language ?? current.speech?.language ?? "auto",
             inputDeviceId:

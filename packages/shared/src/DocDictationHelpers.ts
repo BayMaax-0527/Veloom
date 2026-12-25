@@ -163,6 +163,47 @@ export function appendDictationSegmentToMarkdown(
   return `${trimmedEnd}${lead}## ${headingTitle}\n\n${line}\n`;
 }
 
+/**
+ * Streams live partial speech directly into the document as a single in-place line
+ * (real-time "typing" effect). Replaces `previousLine` at its last occurrence so edits
+ * made above the live line stay intact; falls back to appending a new line when absent.
+ */
+export function upsertLiveDictationLine(
+  markdown: string,
+  previousLine: string | null,
+  text: string,
+  offsetSec: number,
+  headingTitle = "实时转写"
+): { markdown: string; line: string } {
+  const clean = text.trim();
+  if (!clean) {
+    return { markdown, line: previousLine ?? "" };
+  }
+  const line = `- [${formatDocTimestamp(offsetSec)}] ${clean}`;
+  if (previousLine) {
+    const idx = markdown.lastIndexOf(previousLine);
+    if (idx >= 0) {
+      return {
+        markdown: `${markdown.slice(0, idx)}${line}${markdown.slice(idx + previousLine.length)}`,
+        line,
+      };
+    }
+  }
+  return {
+    markdown: appendDictationSegmentToMarkdown(markdown, clean, offsetSec, headingTitle),
+    line,
+  };
+}
+
+export function removeLiveDictationLine(markdown: string, previousLine: string | null): string {
+  if (!previousLine) return markdown;
+  const idx = markdown.lastIndexOf(previousLine);
+  if (idx < 0) return markdown;
+  const before = markdown.slice(0, idx);
+  const after = markdown.slice(idx + previousLine.length).replace(/^\r?\n/, "");
+  return `${before}${after}`;
+}
+
 export function buildDocAudioRelativePath(documentFilePath: string, now = new Date()): string {
   const norm = documentFilePath.replaceAll("\\", "/");
   const baseName = norm.split("/").pop() || "note.md";

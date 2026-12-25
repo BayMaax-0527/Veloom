@@ -16,6 +16,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  Headphones,
   Highlighter,
   ImagePlus,
   Italic,
@@ -31,7 +32,6 @@ import {
   Redo2,
   Search,
   Sparkles,
-  Square,
   Strikethrough,
   Table2,
   Underline,
@@ -40,7 +40,9 @@ import {
 } from "lucide-react";
 import { useT } from "../../app/UseLocale.js";
 import type { MarkdownExportFormat } from "./Export.js";
+import { MarkdownDocDictationCapsule } from "./MarkdownDocAudioBar.js";
 import { SOURCE_TOOL_PRIORITY, type MarkdownEditorMode } from "./MarkdownEditorHelpers.js";
+import type { DocDictationController } from "./UseDocDictation.js";
 import { EditorToolStrip, ResponsiveToolbarActions, type ToolbarActionItem } from "../EditorTools.js";
 import { DocumentAiStatusCapsule, type DocumentAiStatus } from "../DocumentAiStatusCapsule.js";
 
@@ -86,9 +88,12 @@ export interface MarkdownEditorHeaderProps {
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
   onTriggerAskHere?: () => void;
-  dictationAvailable?: boolean;
-  dictationActive?: boolean;
+  isBlankDoc?: boolean;
+  dictation?: DocDictationController;
   onToggleDictation?: () => void;
+  hasLinkedAudio?: boolean;
+  audioCardActive?: boolean;
+  onToggleAudioCard?: () => void;
   onToggleOutline: () => void;
   onToggleFind: () => void;
   onToggleRevisionMode: () => void;
@@ -139,9 +144,12 @@ export function MarkdownEditorHeader({
   rewriteDocumentLabel,
   rewriteDocumentActive = false,
   onTriggerAskHere,
-  dictationAvailable = false,
-  dictationActive = false,
+  isBlankDoc = false,
+  dictation,
   onToggleDictation,
+  hasLinkedAudio = false,
+  audioCardActive = false,
+  onToggleAudioCard,
   onToggleOutline,
   onToggleFind,
   onToggleRevisionMode,
@@ -198,16 +206,32 @@ export function MarkdownEditorHeader({
           },
         ]
       : []),
-    ...(dictationAvailable && onToggleDictation
+    ...(dictation?.available &&
+    dictation.phase === "idle" &&
+    onToggleDictation &&
+    (mode !== "preview" || isBlankDoc)
       ? [
           {
             id: "doc-dictation",
-            label: dictationActive ? t("mr.dictation.stop") : t("mr.dictation.start"),
-            icon: dictationActive ? <Square size={12} /> : <Mic size={14} />,
+            label: t("mr.dictation.voiceTranscribe"),
+            icon: <Mic size={14} />,
             display: "pill" as const,
             priority: 14,
-            active: dictationActive,
             onSelect: onToggleDictation,
+          },
+        ]
+      : []),
+    ...(hasLinkedAudio && (!dictation || dictation.phase === "idle") && onToggleAudioCard
+      ? [
+          {
+            id: "doc-audio-card",
+            label: t("mr.dictation.audioCardBtn"),
+            title: t("mr.dictation.play"),
+            icon: <Headphones size={14} />,
+            display: "icon" as const,
+            priority: 16,
+            active: audioCardActive,
+            onSelect: onToggleAudioCard,
           },
         ]
       : []),
@@ -618,6 +642,7 @@ export function MarkdownEditorHeader({
         </EditorToolStrip>
       )}
       <div className="editor-header-actions">
+        {dictation && dictation.phase !== "idle" && <MarkdownDocDictationCapsule dictation={dictation} />}
         {effectiveAiStatus && (
           <DocumentAiStatusCapsule
             status={effectiveAiStatus}

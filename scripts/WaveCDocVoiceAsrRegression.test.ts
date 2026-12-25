@@ -24,11 +24,14 @@ import {
   formatDocTimestamp,
   parseLinkedAudioPaths,
   parseTimestampToSeconds,
+  removeLiveDictationLine,
   resolveRelativeAudioPath,
   splitLeadingDocMetaPrefix,
   stripDocAudioComments,
   upsertLinkedAudioComment,
+  upsertLiveDictationLine,
 } from "../packages/shared/src/DocDictationHelpers.js";
+import { ConfigStore } from "../packages/config-store/src/Store.js";
 import { DEFAULT_APP_PREFERENCES, sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
 
 test("Wave C: Paraformer manifest SHA-256 digests, model tier preference, and ASR text cleanup", () => {
@@ -215,6 +218,48 @@ test("Wave C: IncrementalWavRecorder writes valid RIFF WAV and decodes/resamples
     );
     assert.equal(escRes.isError, true);
     assert.equal(AUDIO_TRANSCRIBE_TOOL_NAME, "veloom_transcribe_audio");
+  } finally {
+    await rm(dir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
+  }
+});
+
+test("Wave C2: ConfigStore persists speech.modelTier toggle and live dictation streams partial text cleanly", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "veloom-wavec2-speech-tier-"));
+  try {
+    const store = new ConfigStore(dir, dir);
+    // Persist switch to sensevoice_small then back to paraformer_zh_en
+    const afterLite = await store.setAppPreferences({
+      speech: { modelTier: "sensevoice_small" },
+    });
+    assert.equal(afterLite.speech?.modelTier, "sensevoice_small");
+
+    const afterHigh = await store.setAppPreferences({
+      speech: { modelTier: "paraformer_zh_en" },
+    });
+    assert.equal(afterHigh.speech?.modelTier, "paraformer_zh_en");
+
+    // Reload fresh ConfigStore from disk to confirm persistence
+    const reloaded = await new ConfigStore(dir, dir).getAppPreferences();
+    assert.equal(reloaded.speech?.modelTier, "paraformer_zh_en");
+
+    // Live real-time typing into Markdown document body (partial -> update partial -> finalize segment)
+    const baseDoc = "# 会议手记\n\n- 上方人工记录\n\n## 后续事项\n- 确认上线\n";
+    const step1 = upsertLiveDictationLine(baseDoc, null, "今天我们讨论", 14);
+    assert.ok(step1.markdown.includes("- [00:14] 今天我们讨论"));
+    assert.ok(step1.markdown.includes("## 实时转写"));
+    assert.ok(step1.markdown.includes("## 后续事项"));
+
+    // Updating partial replaces the live line in-place rather than duplicating lines
+    const step2 = upsertLiveDictationLine(step1.markdown, step1.line, "今天我们讨论 PDF 双向编辑", 14);
+    assert.equal(step2.markdown.split("[00:14]").length - 1, 1);
+    assert.ok(step2.markdown.includes("- [00:14] 今天我们讨论 PDF 双向编辑"));
+
+    // Clearing partial then appending final segment leaves clean permanent timestamp line
+    const cleared = removeLiveDictationLine(step2.markdown, step2.line);
+    const finalized = appendDictationSegmentToMarkdown(cleared, "今天我们讨论 PDF 双向编辑方案。", 14);
+    assert.ok(finalized.includes("- [00:14] 今天我们讨论 PDF 双向编辑方案。"));
+    assert.ok(finalized.includes("- 上方人工记录"));
+    assert.ok(finalized.includes("## 后续事项"));
   } finally {
     await rm(dir, { recursive: true, force: true }); // iron-rule-3-allow: atomic-temp
   }
