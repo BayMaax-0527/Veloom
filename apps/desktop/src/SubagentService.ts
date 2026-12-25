@@ -29,6 +29,7 @@ import {
   executeSubagentTurn,
   formatSubagentCompletionNotice,
   makeSubagentPreview,
+  prepareSubagentContinuationFromInbox,
   resolveDirectSubagentProfile,
   toSubagentSummary,
   waitForSubagentEvent,
@@ -341,6 +342,8 @@ export class SubagentService {
         ...(effectiveAccess ? { access: effectiveAccess } : {}),
         ...(effectiveLocalOnly ? { localOnly: true } : {}),
         activeAbort: null,
+        activeRunPromise: null,
+        pendingParentMessageIds: new Map(),
       };
 
       this.agents.set(id, agent);
@@ -380,7 +383,8 @@ export class SubagentService {
       agent.transcript.push(msg);
       agent.updatedAt = Date.now();
       agent.lastMessagePreview = makeSubagentPreview(text);
-      agent.inbox.steer(text, "parent-message");
+      const inboxItem = agent.inbox.steer(text, "parent-message");
+      agent.pendingParentMessageIds.set(inboxItem.id, msg.id);
       this.emitUpdated(agent.rootSessionId);
       return { ok: true, agent: toSubagentSummary(agent) };
     }
@@ -422,9 +426,27 @@ export class SubagentService {
     if (agent.status !== "running") return { ok: true, agent: toSubagentSummary(agent) };
     const controller = agent.activeAbort;
     agent.activeAbort = null;
+    // Detach old inbox immediately so an unwinding turn cannot steal messages sent to a later resume.
+    agent.inbox.clear();
+    agent.inbox = new TurnInbox();
+    agent.pendingParentMessageIds.clear();
     controller?.abort(new Error("Subagent interrupted"));
     this.settleAgent(agent, "interrupted", "Interrupted by parent or user.", false);
     return { ok: true, agent: toSubagentSummary(agent) };
+  }
+
+  async waitForAgentTeardown(agentId: string): Promise<void> {
+    const pending: Promise<void>[] = [];
+    const target = this.agents.get(agentId);
+    if (target?.activeRunPromise) pending.push(target.activeRunPromise);
+    for (const child of this.agents.values()) {
+      if (child.parentSessionId === agentId && child.activeRunPromise) {
+        pending.push(child.activeRunPromise);
+      }
+    }
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
+    }
   }
 
   async waitForAgent(params: {
@@ -503,6 +525,9 @@ export class SubagentService {
     for (const agent of matching) {
       agent.activeAbort?.abort(new Error("Parent session disposed"));
       agent.activeAbort = null;
+      agent.inbox.clear();
+      agent.inbox = new TurnInbox();
+      agent.pendingParentMessageIds.clear();
       if (agent.status === "running") {
         agent.status = "interrupted";
         for (const listener of [...this.settleListeners]) listener(agent);
@@ -524,27 +549,67 @@ export class SubagentService {
 
   private startBackgroundExecution(agent: InternalSubagent): void {
     const controller = new AbortController();
+    const prevRun = agent.activeRunPromise;
     agent.activeAbort = controller;
 
     const run = (async () => {
+      // R2-P1-05: Serialize strictly behind any unwinding previous run so interrupt + immediate resume
+      // can never overlap execution, corrupt transcript ordering, or fight over TurnInbox.
+      if (prevRun) {
+        await prevRun.catch(() => {});
+      }
+      if (agent.activeAbort !== controller || controller.signal.aborted) return;
+
       try {
-        const res = await executeSubagentTurn({
-          agent,
-          maxDepth: this.maxDepth,
-          opts: this.opts,
-          signal: controller.signal,
-        });
-        if (res.modelId) agent.modelId = res.modelId;
-        if (agent.activeAbort !== controller) return;
-        agent.activeAbort = null;
-        if (controller.signal.aborted || res.stopReason === "cancelled") {
-          this.settleAgent(agent, "interrupted", res.text || "Subagent execution cancelled.", false);
-        } else {
+        const MAX_INBOX_CONTINUATIONS = 32;
+        for (let continuation = 0; continuation <= MAX_INBOX_CONTINUATIONS; continuation += 1) {
+          if (agent.activeAbort !== controller || controller.signal.aborted) return;
+
+          // Drain parent messages that were appended to `agent.transcript` while awaiting `prevRun`
+          // so the upcoming turn receives them once in `messages` without duplicating via `inbox`.
+          const preIncluded = agent.inbox.drainWhere((item) => agent.pendingParentMessageIds.has(item.id));
+          for (const item of preIncluded) {
+            agent.pendingParentMessageIds.delete(item.id);
+          }
+
+          const res = await executeSubagentTurn({
+            agent,
+            maxDepth: this.maxDepth,
+            opts: this.opts,
+            signal: controller.signal,
+          });
+          // Guard BEFORE mutating `agent.modelId` or settling so a stale run never clobbers a newer run.
+          if (agent.activeAbort !== controller) return;
+          if (res.modelId) agent.modelId = res.modelId;
+
+          if (controller.signal.aborted || res.stopReason === "cancelled") {
+            agent.activeAbort = null;
+            agent.inbox.clear();
+            agent.pendingParentMessageIds.clear();
+            this.settleAgent(agent, "interrupted", res.text || "Subagent execution cancelled.", false);
+            return;
+          }
+
+          // R1-P1-06: Drain any unconsumed queued/concurrent messages (e.g. ACP subagent follow-ups
+          // or Direct subagent steers returned to nextTurn after maxRounds) in a continuation turn.
+          if (
+            continuation < MAX_INBOX_CONTINUATIONS &&
+            prepareSubagentContinuationFromInbox(agent, res.text)
+          ) {
+            this.emitUpdated(agent.rootSessionId);
+            continue;
+          }
+
+          agent.activeAbort = null;
+          agent.pendingParentMessageIds.clear();
           this.settleAgent(agent, "completed", res.text.trim() || "(Completed without text output.)", true);
+          return;
         }
       } catch (err) {
         if (agent.activeAbort !== controller) return;
         agent.activeAbort = null;
+        agent.inbox.clear();
+        agent.pendingParentMessageIds.clear();
         if (controller.signal.aborted) {
           this.settleAgent(agent, "interrupted", "Subagent execution cancelled.", false);
         } else {
@@ -553,9 +618,13 @@ export class SubagentService {
         }
       }
     })();
+    agent.activeRunPromise = run;
     this.activeExecutions.add(run);
     void run.finally(() => {
       this.activeExecutions.delete(run);
+      if (agent.activeRunPromise === run) {
+        agent.activeRunPromise = null;
+      }
     });
   }
 

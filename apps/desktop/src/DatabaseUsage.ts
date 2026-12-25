@@ -22,6 +22,26 @@ function usageSource(value: unknown): UsageSource {
     : "chat";
 }
 
+function parseUsageCharges(raw: unknown): Record<string, number> {
+  if (typeof raw !== "string" || !raw.trim()) return Object.create(null);
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return Object.create(null);
+    const safe: Record<string, number> = Object.create(null);
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const code = key.trim().toUpperCase();
+      if (!/^[A-Z]{3}$/.test(code)) continue;
+      const num = typeof val === "number" ? val : Number(val);
+      if (Number.isFinite(num) && num >= 0) {
+        safe[code] = num;
+      }
+    }
+    return safe;
+  } catch {
+    return Object.create(null);
+  }
+}
+
 function emptyUsageRollup(): UsageRollup {
   return {
     reportedTokenTurns: 0,
@@ -246,7 +266,7 @@ export function getUsageStats(
     const reported = Boolean(r.tokens_reported);
     const costAmount = r.cost_amount != null ? Number(r.cost_amount) : null;
     const costCurrency = r.cost_currency ? String(r.cost_currency).toUpperCase() : null;
-    const charges: Record<string, number> = r.charges ? JSON.parse(String(r.charges)) : {};
+    const charges = parseUsageCharges(r.charges);
     const applyReceipt = (target: UsageRollup, correction?: Record<string, number>) => {
       addUsageReceipt(target, reported, costAmount, costCurrency, correction);
       for (const [currency, amount] of Object.entries(charges))
@@ -495,17 +515,7 @@ export function listSessionUsageRows(db: DatabaseSync, sessionId: string): Sessi
     .all(sessionId) as Array<Record<string, unknown>>;
 
   return rows.map((r) => {
-    let charges: Record<string, number> = {};
-    if (typeof r.charges === "string" && r.charges.trim()) {
-      try {
-        const parsed = JSON.parse(r.charges) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          charges = parsed as Record<string, number>;
-        }
-      } catch {
-        charges = {};
-      }
-    }
+    const charges: Record<string, number> = { ...parseUsageCharges(r.charges) };
     return {
       id: String(r.id),
       sessionId: String(r.session_id ?? sessionId),

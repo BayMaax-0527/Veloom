@@ -3,10 +3,58 @@ import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
+import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { electronFetch, markAppWritten, syncNewDraftsFromDisk, type MainRuntime } from "./MainRuntime.js";
+import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+
+const DEFAULT_PROXY_PROBE_URL = "https://example.com";
+
+export function isSubagentProxyPacActive(pac: string): boolean {
+  return Boolean(systemCliProxy(pac));
+}
+
+export async function resolveSubagentSystemProxyActive(
+  targetUrl = DEFAULT_PROXY_PROBE_URL,
+  options?: {
+    resolveProxy?: (url: string) => Promise<string>;
+    env?: NodeJS.ProcessEnv;
+  }
+): Promise<boolean> {
+  let resolver = options?.resolveProxy ?? null;
+  if (!resolver && process.versions?.electron) {
+    try {
+      const electronMod = await import("electron");
+      const defaultSession = electronMod?.session?.defaultSession;
+      if (typeof defaultSession?.resolveProxy === "function") {
+        resolver = (url: string) => defaultSession.resolveProxy(url);
+      }
+    } catch {
+      // Non-Electron runtime: fall through to environment proxy check.
+    }
+  }
+  if (resolver) {
+    try {
+      const pac = await resolver(targetUrl);
+      if (typeof pac === "string" && pac.trim()) {
+        return isSubagentProxyPacActive(pac);
+      }
+    } catch {
+      // Fall through to environment proxy check if Electron resolveProxy fails.
+    }
+  }
+  const env = options?.env ?? process.env;
+  return Boolean(
+    env.HTTPS_PROXY?.trim() ||
+      env.HTTP_PROXY?.trim() ||
+      env.ALL_PROXY?.trim() ||
+      env.https_proxy?.trim() ||
+      env.http_proxy?.trim() ||
+      env.all_proxy?.trim()
+  );
+}
 
 export function buildEffectiveSubagentAccess(params: {
   providerId: string;
@@ -50,7 +98,10 @@ export async function runDesktopDirectSubagent(
   params: SubagentDirectRunParams
 ): Promise<{ text: string; stopReason: string }> {
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
-  const parentPlanMode = Boolean(rt.sessionWorkflows?.getPlanMode(params.rootSessionId));
+  const parentPlanMode = Boolean(
+    rt.sessionWorkflows?.getPlanMode(params.rootSessionId) ||
+      rt.db?.getSessionPlanMode?.(params.rootSessionId)
+  );
   const childAccess = buildEffectiveSubagentAccess({
     providerId: params.providerId,
     modelId: params.modelId,
@@ -89,16 +140,20 @@ export async function runDesktopDirectSubagent(
       : {}),
   };
 
+  const systemProxyActive =
+    childAccess?.noNetwork || params.localOnly ? false : await resolveSubagentSystemProxyActive();
+
   const toolset = await buildApiWorkspaceToolset({
     access: childAccess,
     sessionKey: params.agentId,
+    mcpFetch: electronFetch,
     projectRoot: params.projectRoot,
     projectName: params.projectName,
     dataDir: rt.dataDir,
     draftsDir: rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
-    proxyEnabled: false,
+    ...(systemProxyActive ? { proxyEnabled: true } : {}),
     skills: skillContext.skills,
     cliPlugins: isRestricted ? [] : skillContext.cli,
     jobs:
@@ -119,6 +174,8 @@ export async function runDesktopDirectSubagent(
     signal: params.signal,
   });
 
+  const startedAt = Date.now();
+  const usageCounter = new DirectUsageCounter();
   try {
     const systemPrompt = [
       params.systemPrompt,
@@ -154,10 +211,46 @@ export async function runDesktopDirectSubagent(
         onTextDelta: (chunk) => {
           text += chunk;
         },
+        onUsage: (usage) => {
+          usageCounter.add(usage);
+        },
       },
     });
     return { text, stopReason: result.stopReason };
   } finally {
+    const totals = usageCounter.totals;
+    if (
+      rt.db?.recordUsageEvent &&
+      (totals.tokensReported ||
+        totals.inputTokens > 0 ||
+        totals.outputTokens > 0 ||
+        totals.totalTokens > 0 ||
+        Object.keys(totals.costsByCurrency).length > 0)
+    ) {
+      try {
+        const rootSession = rt.db.getSession?.(params.rootSessionId);
+        rt.db.recordUsageEvent({
+          sessionId: params.rootSessionId,
+          projectId: rootSession?.projectId ?? null,
+          source: "chat",
+          providerId: params.providerId,
+          modelId: params.modelId,
+          tokensReported: totals.tokensReported,
+          inputTokens: totals.inputTokens,
+          outputTokens: totals.outputTokens,
+          thoughtTokens: totals.thoughtTokens,
+          cachedTokens: totals.cachedTokens,
+          totalTokens: totals.totalTokens,
+          contextUsed: totals.maxContextUsed,
+          contextSize: totals.maxContextSize,
+          costsByCurrency: totals.costsByCurrency,
+          searchCount: 0,
+          durationMs: Date.now() - startedAt,
+        });
+      } catch {
+        // ignore usage ledger write failure
+      }
+    }
     await toolset.dispose().catch(() => {});
   }
 }

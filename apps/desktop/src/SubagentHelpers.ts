@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import {
   extractApiProfileId,
+  formatTurnInboxItemsForModel,
   isApiProviderId,
   runApiTurn,
   type ApiChatTurnMessage,
@@ -21,12 +23,14 @@ import type {
   SubagentProviderKind,
   SubagentStatus,
   SubagentSummary,
+  UsageEventInput,
 } from "@veloom/shared/Types.js";
 import {
   isCancelledAssistantMessage,
   isFailedUserTurnMessage,
   type HistoryScope,
 } from "./ConversationHistory.js";
+import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { isLocalOnlyModelEndpoint, verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 
 export const DEFAULT_SUBAGENT_MAX_CONCURRENT = 4;
@@ -90,6 +94,7 @@ export interface SubagentServiceOptions {
   runAcpSubagent?: (
     params: SubagentAcpRunParams
   ) => Promise<{ text: string; stopReason: string; modelId?: string }>;
+  recordUsageEvent?: (input: UsageEventInput) => void;
   fetchImpl?: typeof fetch;
   breaker?: EndpointCircuitBreaker;
 }
@@ -136,6 +141,63 @@ export interface InternalSubagent {
   access?: TaskAccess;
   localOnly?: boolean;
   activeAbort: AbortController | null;
+  activeRunPromise: Promise<void> | null;
+  pendingParentMessageIds: Map<string, string>;
+}
+
+export function prepareSubagentContinuationFromInbox(
+  agent: InternalSubagent,
+  completedTurnText: string
+): boolean {
+  if (!agent.inbox.hasPending) return false;
+  const drained = agent.inbox.drainWhere(() => true);
+  if (drained.length === 0) return false;
+
+  const pendingTranscriptIds = new Set<string>();
+  const extraInboxItems = [];
+  for (const item of drained) {
+    const transcriptId = agent.pendingParentMessageIds.get(item.id);
+    if (transcriptId) {
+      pendingTranscriptIds.add(transcriptId);
+      agent.pendingParentMessageIds.delete(item.id);
+    } else {
+      extraInboxItems.push(item);
+    }
+  }
+
+  const trimmedReply = completedTurnText.trim();
+  if (trimmedReply) {
+    const assistantMsg: SubagentMessage = {
+      id: `sm_${randomUUID().slice(0, 8)}`,
+      role: "assistant",
+      text: trimmedReply,
+      createdAt: Date.now(),
+    };
+    const firstPendingIdx =
+      pendingTranscriptIds.size > 0 ? agent.transcript.findIndex((m) => pendingTranscriptIds.has(m.id)) : -1;
+    if (firstPendingIdx >= 0) {
+      agent.transcript.splice(firstPendingIdx, 0, assistantMsg);
+    } else {
+      agent.transcript.push(assistantMsg);
+    }
+    agent.lastMessagePreview = makeSubagentPreview(trimmedReply);
+  }
+
+  if (extraInboxItems.length > 0) {
+    const formatted = formatTurnInboxItemsForModel(extraInboxItems);
+    if (formatted) {
+      agent.transcript.push({
+        id: `sm_${randomUUID().slice(0, 8)}`,
+        role: "user",
+        text: formatted,
+        createdAt: Date.now(),
+      });
+      agent.lastMessagePreview = makeSubagentPreview(formatted);
+    }
+  }
+
+  agent.updatedAt = Date.now();
+  return true;
 }
 
 export function escapeXmlAttr(value: string): string {
@@ -458,23 +520,64 @@ export async function executeSubagentTurn(params: {
   }
 
   let acc = "";
-  const turnRes = await runApiTurn({
-    profile: agent.profile!,
-    modelId: agent.modelId!,
-    thoughtLevel: null,
-    systemPrompt,
-    messages,
-    inbox: agent.inbox,
-    signal,
-    breaker: opts.breaker,
-    fetchImpl: opts.fetchImpl,
-    callbacks: {
-      onTextDelta: (chunk) => {
-        acc += chunk;
+  const startedAt = Date.now();
+  const usageCounter = new DirectUsageCounter();
+  try {
+    const turnRes = await runApiTurn({
+      profile: agent.profile!,
+      modelId: agent.modelId!,
+      thoughtLevel: null,
+      systemPrompt,
+      messages,
+      inbox: agent.inbox,
+      signal,
+      breaker: opts.breaker,
+      fetchImpl: opts.fetchImpl,
+      callbacks: {
+        onTextDelta: (chunk) => {
+          acc += chunk;
+        },
+        onUsage: (usage) => {
+          usageCounter.add(usage);
+        },
       },
-    },
-  });
-  return { text: acc, stopReason: turnRes.stopReason };
+    });
+    return { text: acc, stopReason: turnRes.stopReason };
+  } finally {
+    const totals = usageCounter.totals;
+    if (
+      opts.recordUsageEvent &&
+      (totals.tokensReported ||
+        totals.inputTokens > 0 ||
+        totals.outputTokens > 0 ||
+        totals.totalTokens > 0 ||
+        Object.keys(totals.costsByCurrency).length > 0)
+    ) {
+      try {
+        const rootSession = opts.getSession(agent.rootSessionId);
+        opts.recordUsageEvent({
+          sessionId: agent.rootSessionId,
+          projectId: rootSession?.projectId ?? null,
+          source: "chat",
+          providerId: agent.providerId!,
+          modelId: agent.modelId ?? null,
+          tokensReported: totals.tokensReported,
+          inputTokens: totals.inputTokens,
+          outputTokens: totals.outputTokens,
+          thoughtTokens: totals.thoughtTokens,
+          cachedTokens: totals.cachedTokens,
+          totalTokens: totals.totalTokens,
+          contextUsed: totals.maxContextUsed,
+          contextSize: totals.maxContextSize,
+          costsByCurrency: totals.costsByCurrency,
+          searchCount: 0,
+          durationMs: Date.now() - startedAt,
+        });
+      } catch {
+        // ignore usage ledger write failure
+      }
+    }
+  }
 }
 
 export function waitForSubagentEvent(params: {

@@ -15,9 +15,12 @@ import type {
   SidechatMessage,
   SidechatStreamEvent,
   SidechatThread,
+  UsageEventInput,
+  UsageInfo,
 } from "@veloom/shared/Types.js";
 import { assertAllowedApiProfile, assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { scopedHistory, type HistoryScope } from "./ConversationHistory.js";
+import { DirectUsageCounter } from "./DirectUsageCounter.js";
 import { verifyHistoryScopeForTarget } from "./HistoryScopeGuard.js";
 import {
   buildParentHistorySnapshot,
@@ -53,9 +56,12 @@ export interface SidechatDirectRunnerParams {
   signal: AbortSignal;
   onTextDelta: (text: string) => void;
   onThoughtDelta: (text: string) => void;
+  onUsage?: (usage: UsageInfo) => void;
 }
 
 export interface SidechatAcpRunnerParams {
+  parentSessionId?: string;
+  projectId?: string;
   providerId: ProviderId;
   modelId?: string | null;
   projectPath: string;
@@ -74,6 +80,7 @@ export interface SidechatServiceOptions {
   isProjectLocalOnly?: (projectId: string) => boolean | Promise<boolean>;
   listApiProfiles: () => Promise<ApiProviderProfile[]>;
   getDefaultProviderId?: () => ProviderId | null | undefined;
+  recordUsageEvent?: (input: UsageEventInput) => void;
   fetchImpl?: typeof fetch;
   breaker?: EndpointCircuitBreaker;
   onEvent?: (event: SidechatStreamEvent) => void;
@@ -286,24 +293,64 @@ export class SidechatService {
 
     try {
       if (runner.kind === "direct") {
+        const startedAt = Date.now();
+        const usageCounter = new DirectUsageCounter();
         const priorSidechat: ApiChatTurnMessage[] = thread.messages
           .slice(0, -1)
           .filter((m) => m.content.trim().length > 0)
           .map((m) => ({ role: m.role, content: m.content }));
-        const res = await this.executeDirectRunner({
-          profile: runner.profile,
-          modelId: runner.modelId,
-          thoughtLevel: parentSession?.thoughtLevel ?? null,
-          systemPrompt,
-          messages: [...thread.parentSnapshot, ...priorSidechat],
-          signal: controller.signal,
-          onTextDelta,
-          onThoughtDelta,
-        });
-        stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
+        try {
+          const res = await this.executeDirectRunner({
+            profile: runner.profile,
+            modelId: runner.modelId,
+            thoughtLevel: parentSession?.thoughtLevel ?? null,
+            systemPrompt,
+            messages: [...thread.parentSnapshot, ...priorSidechat],
+            signal: controller.signal,
+            onTextDelta,
+            onThoughtDelta,
+            onUsage: (usage) => usageCounter.add(usage),
+          });
+          stopReason = controller.signal.aborted ? "cancelled" : res.stopReason;
+        } finally {
+          const totals = usageCounter.totals;
+          if (
+            this.opts.recordUsageEvent &&
+            (totals.tokensReported ||
+              totals.inputTokens > 0 ||
+              totals.outputTokens > 0 ||
+              totals.totalTokens > 0 ||
+              Object.keys(totals.costsByCurrency).length > 0)
+          ) {
+            try {
+              this.opts.recordUsageEvent({
+                sessionId: thread.parentSessionId,
+                projectId: thread.projectId,
+                source: "chat",
+                providerId: runner.providerId,
+                modelId: runner.modelId,
+                tokensReported: totals.tokensReported,
+                inputTokens: totals.inputTokens,
+                outputTokens: totals.outputTokens,
+                thoughtTokens: totals.thoughtTokens,
+                cachedTokens: totals.cachedTokens,
+                totalTokens: totals.totalTokens,
+                contextUsed: totals.maxContextUsed,
+                contextSize: totals.maxContextSize,
+                costsByCurrency: totals.costsByCurrency,
+                searchCount: 0,
+                durationMs: Date.now() - startedAt,
+              });
+            } catch {
+              // ignore usage ledger write failure
+            }
+          }
+        }
       } else {
         const transcript = formatAcpSidechatTranscript(thread.parentSnapshot, thread.messages.slice(0, -1));
         const res = await this.opts.runAcpPrompt!({
+          parentSessionId: thread.parentSessionId,
+          projectId: thread.projectId,
           providerId: runner.providerId,
           modelId: runner.modelId,
           projectPath: thread.projectPath,
@@ -523,6 +570,7 @@ export class SidechatService {
       callbacks: {
         onTextDelta: params.onTextDelta,
         onThoughtDelta: params.onThoughtDelta,
+        onUsage: params.onUsage,
       },
     });
   }

@@ -92,6 +92,9 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
     isProjectLocalOnly: (projectId) => isProjectLocalOnly(rt, projectId),
     listApiProfiles: () => rt.configStore?.listApiProfiles() ?? Promise.resolve([]),
     getDefaultProviderId: () => rt.cachedPreferences?.defaultProviderId ?? null,
+    recordUsageEvent: (input) => {
+      rt.db?.recordUsageEvent?.(input);
+    },
     fetchImpl: electronFetch,
     breaker: rt.llmCircuitBreaker,
     onEvent: (event) => {
@@ -151,6 +154,9 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
         throw new Error("ACP subagent runner is not initialized.");
       }
       return await rt.runSubagentAcp(params);
+    },
+    recordUsageEvent: (input) => {
+      rt.db?.recordUsageEvent?.(input);
     },
     fetchImpl: electronFetch,
     breaker: rt.llmCircuitBreaker,
