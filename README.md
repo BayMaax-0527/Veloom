@@ -288,6 +288,7 @@ Veloom 现已以 **`AGPL-3.0-only`** 协议公开开源，当前版本为 **`0.1
 
 ## 深入文档
 
+- [CHANGELOG.md](CHANGELOG.md) / [CHANGELOG_EN.md](CHANGELOG_EN.md) — 重大版本演进与核心能力更新日志（中 / 英）
 - [AGENTS.md](AGENTS.md) — 工程铁则（单文件 ≤ 950 行 / PascalCase 无 `-` 命名 / 仅废纸篓清理）与提交门禁
 - [llms.txt](llms.txt) — 面向 AI Agent 与检索爬虫的项目结构化摘要
 - [docs/architecture.md](docs/architecture.md) — 系统架构、模块边界与安全纵深防御总纲

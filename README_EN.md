@@ -12,7 +12,7 @@
 
 *`Vela` (catch the wind) + `Loom` (weave context) — Gather context from plugins, MCP, local folders, email, and calendar to organize, connect, infer todos, and pre-draft proposals & replies locally.*
 
-[简体中文](README.md) · **English** · [Changelog](CHANGELOG.md) · [llms.txt](llms.txt)
+[简体中文](README.md) · **English** · [Changelog](CHANGELOG_EN.md) · [llms.txt](llms.txt)
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/BayMaax-0527/Veloom?style=flat&logo=github)](https://github.com/BayMaax-0527/Veloom/stargazers)
@@ -290,6 +290,7 @@ See [docs/TODO.md](docs/TODO.md) for the full roadmap and release checklist.
 
 > Note: Most in-depth engineering design docs are currently written in Chinese.
 
+- [CHANGELOG_EN.md](CHANGELOG_EN.md) / [CHANGELOG.md](CHANGELOG.md) — Major releases & core capability changelog (EN / ZH)
 - [AGENTS.md](AGENTS.md) — Mandatory engineering iron rules (≤ 950 lines/file, PascalCase without `-`, OS Trash only) & pre-commit gates
 - [llms.txt](llms.txt) — Structured project overview for LLM agents and search crawlers
 - [docs/architecture.md](docs/architecture.md) — System architecture, module boundaries & defense-in-depth overview
