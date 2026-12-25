@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { dirname } from "node:path";
 import {
   isBlockedApiBaseUrl,
@@ -421,10 +422,44 @@ export function buildCuratedWithRegistryEnrichment(
   };
   const isSafeHttpsUrl = (url: string) => {
     try {
-      return new URL(url).protocol === "https:";
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+      const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
+      const stripped = host.replace(/^\[|\]$/g, "");
+      if (!stripped || stripped === "localhost" || stripped.endsWith(".localhost")) return false;
+      if (
+        stripped === "metadata.google.internal" ||
+        stripped.endsWith(".metadata.google.internal") ||
+        stripped === "metadata.goog" ||
+        stripped === "metadata" ||
+        stripped.endsWith(".local") ||
+        stripped.endsWith(".internal") ||
+        stripped.endsWith(".localdomain")
+      ) {
+        return false;
+      }
+      if (isIP(stripped) !== 0) {
+        // Reject literal private, loopback, link-local, unspecified, or IPv4-mapped IPv6 addresses
+        if (
+          /^(?:0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(
+            stripped
+          ) ||
+          stripped === "::" ||
+          stripped === "::1" ||
+          stripped.startsWith("::ffff:") ||
+          /^f[cde][0-9a-f]{2}:/i.test(stripped)
+        ) {
+          return false;
+        }
+      }
+      return stripped.includes(".") || isIP(stripped) !== 0;
     } catch {
       return false;
     }
+  };
+  const normalizeValidSha256 = (raw?: string): string | undefined => {
+    const clean = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    return /^[0-9a-f]{64}$/.test(clean) ? clean : undefined;
   };
 
   for (const agent of registryAgents) {
@@ -477,6 +512,7 @@ export function buildCuratedWithRegistryEnrichment(
         const list = curatedInstallExtras.get(matchedCuratedId) ?? [];
         const cmdBase = normalizeBinaryCmdName(binTarget.cmd, matchedCuratedId);
         const version = agent.version?.trim().replace(/^v?(?=\d)/i, "v") ?? "";
+        const verifiedSha256 = normalizeValidSha256(binTarget.sha256);
         list.push({
           id: `${matchedCuratedId}-registry-binary`,
           label: `ACP 官方预编译包 (${version ? `${version} · ` : ""}${platformKey})`,
@@ -484,9 +520,10 @@ export function buildCuratedWithRegistryEnrichment(
           commandPreview: `下载并校验官方二进制归档 (${cmdBase}${version ? ` ${version}` : ""})`,
           supportsCustomDir: true,
           defaultSelected:
-            matchedCuratedId === "antigravity" || Boolean(curatedRecipe?.preferRegistryDistribution),
+            Boolean(verifiedSha256) &&
+            (matchedCuratedId === "antigravity" || Boolean(curatedRecipe?.preferRegistryDistribution)),
           binaryArchiveUrl: binTarget.archive,
-          binarySha256: binTarget.sha256,
+          binarySha256: verifiedSha256,
           binaryCmd: binTarget.cmd,
           binaryArgs: binTarget.args ?? [],
         });
@@ -517,15 +554,16 @@ export function buildCuratedWithRegistryEnrichment(
       }
     }
     if (binTarget?.archive && binTarget?.cmd) {
+      const verifiedSha256 = normalizeValidSha256(binTarget.sha256);
       installOptions.push({
         id: `${rawId}-binary`,
         label: `官方预编译二进制 (${platformKey})`,
         kind: "binary_archive",
         commandPreview: `下载并校验 ${normalizeBinaryCmdName(binTarget.cmd, rawId)}`,
         supportsCustomDir: true,
-        defaultSelected: installOptions.length === 0,
+        defaultSelected: Boolean(verifiedSha256) && installOptions.length === 0,
         binaryArchiveUrl: binTarget.archive,
-        binarySha256: binTarget.sha256,
+        binarySha256: verifiedSha256,
         binaryCmd: binTarget.cmd,
         binaryArgs: registryLaunchArgs(rawId, binTarget.args),
       });

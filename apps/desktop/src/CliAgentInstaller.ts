@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, readdir, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { shell } from "electron";
@@ -32,6 +33,7 @@ import type {
   ProviderInfo,
 } from "@veloom/shared/Types.js";
 import { managedConnectorSearchDirs } from "./ManagedConnectorCli.js";
+import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import {
   assertSafeArchiveDownloadUrl,
   atomicReplaceSymlink,
@@ -45,6 +47,60 @@ import { syncProviderAfterLifecycleChange } from "./AcpProviderLaunchSync.js";
 
 const SAFE_CLI_PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SAFE_PACKAGE_ARG_RE = /^[a-zA-Z0-9@][a-zA-Z0-9@._/:+-]{0,213}$/;
+const MAX_CLI_DOWNLOAD_REDIRECTS = 5;
+const CLI_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const BLOCKED_CLI_DOWNLOAD_HOSTS = new Set([
+  "localhost",
+  "metadata",
+  "metadata.google.internal",
+  "metadata.goog",
+  "instance-data",
+]);
+const BLOCKED_CLI_DOWNLOAD_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".arpa",
+  ".lan",
+  ".home",
+  ".corp",
+  ".intranet",
+  ".private",
+];
+
+export function assertSafeCliArchiveDownloadUrl(rawUrl: string): string {
+  const validated = assertSafeArchiveDownloadUrl(rawUrl) || rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(validated);
+  } catch {
+    throw new Error(`无效的预编译包下载地址：${rawUrl.slice(0, 120)}`);
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`安全拦截：预编译包下载地址必须使用 HTTPS（${parsed.protocol}）`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("安全拦截：拒绝包含内嵌凭据的下载地址");
+  }
+  const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
+  const stripped = host.replace(/^\[|\]$/g, "");
+  if (!stripped) throw new Error("安全拦截：无效的下载主机");
+  if (isIP(stripped) !== 0) {
+    if (isPrivateOrReservedIp(stripped)) {
+      throw new Error(`安全拦截：禁止从内网或保留地址下载预编译包（${stripped}）`);
+    }
+    return parsed.href;
+  }
+  if (
+    BLOCKED_CLI_DOWNLOAD_HOSTS.has(stripped) ||
+    !stripped.includes(".") ||
+    BLOCKED_CLI_DOWNLOAD_SUFFIXES.some((suffix) => stripped.endsWith(suffix))
+  ) {
+    throw new Error(`安全拦截：禁止从本地或内部主机下载预编译包（${stripped}）`);
+  }
+  return parsed.href;
+}
 
 export function assertSafeCliPackageArg(pkg: string, label: string): string {
   if (label === "uvx") {
@@ -147,7 +203,7 @@ export class CliAgentInstaller {
       const info = byId.get(recipe.id);
       const extraOptions = curatedInstallExtras.get(recipe.id) ?? [];
       const promoteRegistry =
-        extraOptions.length > 0 &&
+        extraOptions.some((o) => o.defaultSelected) &&
         (recipe.id === "antigravity" || Boolean(recipe.preferRegistryDistribution));
       const installOptions = promoteRegistry
         ? [...extraOptions, ...recipe.installOptions.map((o) => ({ ...o, defaultSelected: false }))]
@@ -462,21 +518,9 @@ export class CliAgentInstaller {
           await this.installAdapterBestEffort(providerId, entry, option.adapterPackage, env, overridePatch);
         }
       } else if (option.kind === "script") {
-        if (!option.scriptUrl || !option.scriptUrl.startsWith("https://")) {
-          throw new Error("官方安装脚本地址无效");
-        }
-        this.onEvent({
-          providerId,
-          phase: "installing",
-          message: `正在拉取并执行官方安装脚本 (${option.scriptUrl})…`,
-        });
-        const scriptRes = await this.fetchImpl(option.scriptUrl, { signal: controller.signal });
-        if (!scriptRes.ok) throw new Error(`下载安装脚本失败：HTTP ${scriptRes.status}`);
-        const scriptText = await scriptRes.text();
-        await this.runSpawned(providerId, entry, "bash", ["-s"], env, scriptText);
-        if (option.adapterPackage) {
-          await this.installAdapterBestEffort(providerId, entry, option.adapterPackage, env, overridePatch);
-        }
+        throw new Error(
+          "出于供应链安全策略，已禁止直接通过 bash 管道执行未校验的远程安装脚本，请改用已校验的包管理器或手动安装。"
+        );
       } else if (option.kind === "binary_archive") {
         if (
           !option.binaryArchiveUrl ||
@@ -573,6 +617,30 @@ export class CliAgentInstaller {
     }
   }
 
+  private async fetchArchiveWithSafeRedirects(initialUrl: string, signal: AbortSignal): Promise<Response> {
+    let currentUrl = assertSafeCliArchiveDownloadUrl(initialUrl);
+    for (let hop = 0; hop <= MAX_CLI_DOWNLOAD_REDIRECTS; hop += 1) {
+      const response = await this.fetchImpl(currentUrl, { redirect: "manual", signal });
+      if (CLI_REDIRECT_STATUSES.has(response.status)) {
+        const location = response.headers.get("location");
+        await response.body?.cancel().catch(() => {});
+        if (!location) {
+          throw new Error(`预编译包重定向响应缺少 Location 头（HTTP ${response.status}）`);
+        }
+        if (hop === MAX_CLI_DOWNLOAD_REDIRECTS) {
+          throw new Error("预编译包下载重定向次数过多，已中止安装");
+        }
+        currentUrl = assertSafeCliArchiveDownloadUrl(new URL(location, currentUrl).href);
+        continue;
+      }
+      if (response.url) {
+        assertSafeCliArchiveDownloadUrl(response.url);
+      }
+      return response;
+    }
+    throw new Error("预编译包下载重定向次数过多，已中止安装");
+  }
+
   private async installBinaryArchive(
     providerId: string,
     option: CliInstallOption,
@@ -581,6 +649,11 @@ export class CliAgentInstaller {
     signal: AbortSignal
   ): Promise<string> {
     const safeProviderId = assertSafeCliProviderId(providerId);
+    const expectedSha = option.binarySha256?.trim().toLowerCase() ?? "";
+    if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
+      throw new Error("预编译包缺少有效的 64 位 SHA-256 校验值，已拒绝安装以保障供应链安全");
+    }
+
     const resolvedBase = resolve(baseTargetDir);
     const targetDir = resolve(resolvedBase, safeProviderId);
     if (!isContainedPath(targetDir, resolvedBase) || targetDir === resolvedBase) {
@@ -598,8 +671,8 @@ export class CliAgentInstaller {
       message: `正在下载官方预编译包…`,
     });
 
-    const safeArchiveUrl = assertSafeArchiveDownloadUrl(option.binaryArchiveUrl!);
-    const response = await this.fetchImpl(safeArchiveUrl, { signal });
+    const safeArchiveUrl = assertSafeCliArchiveDownloadUrl(option.binaryArchiveUrl!);
+    const response = await this.fetchArchiveWithSafeRedirects(safeArchiveUrl, signal);
     if (!response.ok) {
       throw new Error(`下载预编译包失败：HTTP ${response.status}`);
     }
@@ -608,24 +681,16 @@ export class CliAgentInstaller {
       throw new Error("下载的预编译包内容异常（非二进制归档）");
     }
     const actualSha = createHash("sha256").update(buf).digest("hex").toLowerCase();
-    const expectedSha = option.binarySha256?.trim().toLowerCase() ?? "";
-    if (expectedSha) {
-      if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
-        throw new Error("预编译包 SHA-256 摘要格式无效");
-      }
-      if (actualSha !== expectedSha) {
-        throw new Error(
-          `SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`
-        );
-      }
-      this.onEvent({
-        providerId: safeProviderId,
-        phase: "installing",
-        logChunk: `SHA-256 校验通过 (${actualSha.slice(0, 16)}…)\n`,
-      });
-    } else if (!getCuratedCliRecipe(safeProviderId)) {
-      throw new Error("动态注册表预编译包缺少 SHA-256 校验值，已拒绝安装以保障安全");
+    if (actualSha !== expectedSha) {
+      throw new Error(
+        `SHA-256 校验失败（预期 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`
+      );
     }
+    this.onEvent({
+      providerId: safeProviderId,
+      phase: "installing",
+      logChunk: `SHA-256 校验通过 (${actualSha.slice(0, 16)}…)\n`,
+    });
 
     const urlPath = new URL(safeArchiveUrl).pathname.toLowerCase();
     const archiveExt = urlPath.endsWith(".zip")

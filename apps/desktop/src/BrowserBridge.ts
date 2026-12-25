@@ -1,5 +1,3 @@
-import { mkdirSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
 import type { DownloadItem, WebContents } from "electron";
 import type {
   BrowserBridgeActionResult,
@@ -7,8 +5,8 @@ import type {
   BrowserSnapshotElement,
   BrowserSnapshotResult,
 } from "@veloom/shared/BrowserBridgeTypes.js";
-import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import {
+  type ActLiveVerificationExpectation,
   captureAxSnapshotOnGuest,
   dispatchGuestDomAction,
   extractGuestContent,
@@ -16,11 +14,13 @@ import {
   type ManagedGuestRecord,
   safeOrigin,
   safeWcMeta,
+  verifyLiveElementBeforeAct,
 } from "./BrowserBridgeDomOps.js";
 import {
   ALLOWED_BROWSER_BRIDGE_PARTITION,
   assertSafeBrowserNavigationUrl,
-  buildInboxDownloadTarget,
+  classifyBrowserHostScope,
+  resolveSafeManagedInboxDownload,
 } from "./BrowserBridgePolicy.js";
 
 interface PendingOpenRequest {
@@ -70,6 +70,7 @@ export class BrowserBridge {
   private readonly sessionTabs = new Map<string, number>();
   private readonly tabOwners = new Map<number, string>();
   private readonly sessionProjectRoots = new Map<string, string>();
+  private readonly approvedPrivateHostsBySession = new Map<string, Set<string>>();
   private readonly reservedDownloadPaths = new Set<string>();
   private readonly cancelledSessions = new Set<string>();
   private readonly pendingOpens: PendingOpenRequest[] = [];
@@ -83,6 +84,70 @@ export class BrowserBridge {
 
   getState(): BrowserBridgeControlState {
     return { ...this.state };
+  }
+
+  approvePrivateHost(sessionId: string, host: string): void {
+    const clean = host
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "");
+    if (!clean) return;
+    let set = this.approvedPrivateHostsBySession.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.approvedPrivateHostsBySession.set(sessionId, set);
+    }
+    set.add(clean);
+  }
+
+  isPrivateHostApproved(sessionId: string, host: string): boolean {
+    const clean = host
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "");
+    return Boolean(clean && this.approvedPrivateHostsBySession.get(sessionId)?.has(clean));
+  }
+
+  isGuestDispatchingCdpInput(guestId: number): boolean {
+    return Boolean(this.guests.get(guestId)?.dispatchingCdpInput);
+  }
+
+  checkGuestNavigationAllowed(guestId: number, rawUrl: string): { allowed: boolean; reason?: string } {
+    if (!rawUrl || rawUrl === "about:blank") return { allowed: true };
+    const scope = classifyBrowserHostScope(rawUrl);
+    if (scope.scope === "blocked_metadata") {
+      return { allowed: false, reason: "安全拦截：禁止访问链路本地、未指定或云元数据地址。" };
+    }
+    const ownerSessionId =
+      this.state.phase !== "idle" && this.state.tabWebContentsId === guestId
+        ? this.state.sessionId
+        : (this.tabOwners.get(guestId) ?? null);
+    if (
+      ownerSessionId &&
+      (scope.scope === "loopback" || scope.scope === "private_network") &&
+      !this.isPrivateHostApproved(ownerSessionId, scope.host)
+    ) {
+      return {
+        allowed: false,
+        reason: `安全拦截：AI 操控标签页试图跳转到未经授权的本机/内网地址（${scope.host}），已阻止。`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  private assertSessionUrlAllowed(sessionId: string, rawUrl: string): string | null {
+    if (!rawUrl || rawUrl === "about:blank") return null;
+    const scope = classifyBrowserHostScope(rawUrl);
+    if (scope.scope === "blocked_metadata") {
+      return `安全拦截：禁止访问链路本地、未指定或云元数据地址（${scope.host || rawUrl}）。`;
+    }
+    if (
+      (scope.scope === "loopback" || scope.scope === "private_network") &&
+      !this.isPrivateHostApproved(sessionId, scope.host)
+    ) {
+      return `安全拦截：当前页面位于未经确认的本机/内网地址（${scope.host}），请先通过导航工具逐主机确认授权。`;
+    }
+    return null;
   }
 
   private updateState(patch: Partial<BrowserBridgeControlState>): void {
@@ -163,6 +228,14 @@ export class BrowserBridge {
       record.refMap.clear();
       record.snapshotUrl = "";
     });
+    const guardGuestNavigation = (event: { preventDefault: () => void }, targetUrl: string) => {
+      const check = this.checkGuestNavigationAllowed(id, targetUrl);
+      if (!check.allowed) {
+        event.preventDefault();
+      }
+    };
+    guest.on("will-navigate", guardGuestNavigation);
+    guest.on("will-redirect", guardGuestNavigation);
 
     const onPhysicalInput = (inputType?: string) => {
       if (record.dispatchingCdpInput) return;
@@ -235,14 +308,13 @@ export class BrowserBridge {
     const projectRoot = this.sessionProjectRoots.get(ownerSessionId);
     if (!projectRoot) return { managed: false };
 
+    const target = resolveSafeManagedInboxDownload(
+      projectRoot,
+      item.getFilename(),
+      this.reservedDownloadPaths
+    );
+    if (!target) return { managed: false };
     try {
-      const inboxDir = join(projectRoot, SPACE_INBOX_DIR_NAME);
-      mkdirSync(inboxDir, { recursive: true });
-      const diskNames = new Set(readdirSync(inboxDir).map((name) => name.toLowerCase()));
-      for (const reserved of this.reservedDownloadPaths) {
-        if (reserved.startsWith(inboxDir)) diskNames.add(basename(reserved).toLowerCase());
-      }
-      const target = buildInboxDownloadTarget(projectRoot, item.getFilename(), diskNames);
       this.reservedDownloadPaths.add(target.absPath);
       item.setSavePath(target.absPath);
       item.once("done", (_event, state) => {
@@ -307,6 +379,7 @@ export class BrowserBridge {
   clearSession(sessionId: string): void {
     this.endSessionControl(sessionId);
     this.sessionProjectRoots.delete(sessionId);
+    this.approvedPrivateHostsBySession.delete(sessionId);
     const tabId = this.sessionTabs.get(sessionId);
     if (tabId !== undefined) {
       this.sessionTabs.delete(sessionId);
@@ -400,6 +473,8 @@ export class BrowserBridge {
     if (ownerErr) return { ok: false, paused: true, error: ownerErr };
 
     const safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
+    const urlGuardErr = this.assertSessionUrlAllowed(sessionId, safeUrl);
+    if (urlGuardErr) return { ok: false, error: urlGuardErr };
     this.sessionProjectRoots.set(sessionId, projectRoot);
     if (!(await this.waitIfPaused(sessionId, opts?.signal))) {
       return { ok: false, paused: true, error: "浏览器操控已由用户取消或暂停。" };
@@ -478,6 +553,11 @@ export class BrowserBridge {
       });
       await this.waitForLoadSettle(rec.webContents, 15_000, opts?.signal);
       const { url, title } = safeWcMeta(rec.webContents);
+      const landedErr = this.assertSessionUrlAllowed(sessionId, url);
+      if (landedErr) {
+        this.updateState({ activeAction: null });
+        return { ok: false, error: landedErr };
+      }
       this.updateState({ url, title, activeAction: null });
       return {
         ok: true,
@@ -513,6 +593,8 @@ export class BrowserBridge {
     }
     this.bindSessionTab(sessionId, rec.webContents.id);
     const metaStart = safeWcMeta(rec.webContents);
+    const snapUrlErr = this.assertSessionUrlAllowed(sessionId, metaStart.url);
+    if (snapUrlErr) return { ok: false, error: snapUrlErr };
     this.updateState({
       phase: "controlling",
       sessionId,
@@ -569,6 +651,7 @@ export class BrowserBridge {
       ref: string;
       value?: string;
       signal?: AbortSignal;
+      verification?: ActLiveVerificationExpectation;
     }
   ): Promise<BrowserBridgeActionResult> {
     const ownerErr = this.assertSessionOwnership(sessionId);
@@ -587,6 +670,13 @@ export class BrowserBridge {
         error: `未找到元素引用 ${params.ref}，请先调用 veloom_browser_snapshot 刷新页面编号。`,
       };
     }
+
+    const verified = await verifyLiveElementBeforeAct(rec, el, params);
+    if (!verified.ok) {
+      return { ok: false, error: verified.error };
+    }
+    const liveUrlErr = this.assertSessionUrlAllowed(sessionId, verified.url);
+    if (liveUrlErr) return { ok: false, error: liveUrlErr };
 
     this.updateState({
       phase: "controlling",
@@ -698,6 +788,8 @@ export class BrowserBridge {
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
     const { url, title } = safeWcMeta(rec.webContents);
+    const extractUrlErr = this.assertSessionUrlAllowed(sessionId, url);
+    if (extractUrlErr) return { ok: false, error: extractUrlErr };
     if (mode === "console") {
       return {
         ok: true,
@@ -734,6 +826,8 @@ export class BrowserBridge {
     }
     const rec = this.resolveActiveGuest(sessionId);
     if (!rec) return { ok: false, error: "没有可用的右栏浏览器标签页。" };
+    const shotUrlErr = this.assertSessionUrlAllowed(sessionId, safeWcMeta(rec.webContents).url);
+    if (shotUrlErr) return { ok: false, error: shotUrlErr };
     try {
       const image = await rec.webContents.capturePage();
       const png = image.toPNG();
@@ -815,6 +909,7 @@ export class BrowserBridge {
     this.guests.clear();
     this.sessionTabs.clear();
     this.tabOwners.clear();
+    this.approvedPrivateHostsBySession.clear();
     this.reservedDownloadPaths.clear();
   }
 }

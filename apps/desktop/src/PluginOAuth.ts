@@ -1,3 +1,6 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import { buildDiscoveryUrls, extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { mcpProbeSummary } from "@veloom/shared/Types.js";
@@ -7,6 +10,14 @@ import type {
   McpTestResult,
   PluginAuthProbeResult,
 } from "../../../packages/shared/src/Types.js";
+import {
+  isPrivateOrReservedIp,
+  pinPublicWebRoute,
+  pinnedWebSocketOptions,
+  type PublicWebRoute,
+} from "./PublicWebDns.js";
+
+export type OAuthDnsLookup = (host: string) => Promise<Array<{ address: string }>>;
 
 export interface OAuthDiscoveryResult {
   authorizationEndpoint: string;
@@ -21,6 +32,10 @@ export interface DiscoverRemoteMcpOAuthOptions {
   checkProtectedResourceOnOk?: boolean;
   /** Configured static OAuth 2.0/2.1 client ID for providers without RFC 7591 Dynamic Client Registration. */
   staticClientId?: string;
+  /** Optional DNS lookup implementation for SSRF verification & unit testing. */
+  lookupImpl?: OAuthDnsLookup;
+  /** Force pinned direct HTTPS socket transport when a public route is resolved. */
+  pinResolvedIp?: boolean;
 }
 
 type Discovery = {
@@ -31,25 +46,223 @@ type Discovery = {
   unavailable?: boolean;
 };
 
-function loopback(hostname: string) {
-  return hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
+const UNSAFE_OAUTH_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+const BLOCKED_OAUTH_METADATA_HOSTS = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+  "instance-data",
+]);
+const BLOCKED_OAUTH_INTERNAL_SUFFIXES = [
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".arpa",
+  ".lan",
+  ".home",
+  ".corp",
+  ".intranet",
+  ".private",
+  ".onion",
+  ".invalid",
+];
+
+export function isLoopbackOAuthHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, "");
+  const stripped = normalized.replace(/^\[|\]$/g, "");
+  if (stripped === "localhost" || stripped.endsWith(".localhost") || stripped === "::1") {
+    return true;
+  }
+  return isIP(stripped) === 4 && stripped.startsWith("127.");
 }
 
-// The registered resource may be a local-development server. Its metadata must never downgrade an external resource.
+function isReservedTestHostname(host: string): boolean {
+  return (
+    host.endsWith(".test") ||
+    host.endsWith(".example") ||
+    host === "example.com" ||
+    host.endsWith(".example.com")
+  );
+}
+
+// The registered resource may be a local-development server. Its metadata must never downgrade
+// an external resource or target private/reserved/metadata/IPv4-mapped-IPv6 endpoints.
 export function oauthUrl(raw: unknown, resource?: URL): URL {
-  if (typeof raw !== "string") throw new Error("缺少授权地址");
-  const url = new URL(raw);
-  const local = loopback(url.hostname);
+  const rawString = raw instanceof URL ? raw.href : raw;
+  if (typeof rawString !== "string") throw new Error("缺少授权地址");
+  const trimmed = rawString.trim();
+  if (!trimmed || trimmed.length > 4096 || UNSAFE_OAUTH_URL_CHARS_RE.test(trimmed)) {
+    throw new Error("无效或不安全的授权地址");
+  }
+  const url = new URL(trimmed);
+  const host = url.hostname.trim().toLowerCase().replace(/\.$/, "");
+  const stripped = host.replace(/^\[|\]$/g, "");
+  const local = isLoopbackOAuthHost(host);
+  const resourceLocal = resource ? isLoopbackOAuthHost(resource.hostname) : false;
   if (
+    !stripped ||
     url.username ||
     url.password ||
     url.hash ||
-    (resource && local && !loopback(resource.hostname)) ||
+    (resource && local && !resourceLocal) ||
     (url.protocol !== "https:" && !(url.protocol === "http:" && local))
   ) {
     throw new Error("授权地址必须使用 HTTPS，本机回环地址可使用 HTTP");
   }
+  if (!local) {
+    if (isIP(stripped) !== 0) {
+      if (isPrivateOrReservedIp(stripped)) {
+        throw new Error(`安全拦截：授权地址禁止指向内网、保留或云元数据地址（${stripped}）`);
+      }
+    } else if (
+      BLOCKED_OAUTH_METADATA_HOSTS.has(stripped) ||
+      stripped.endsWith(".metadata.google.internal") ||
+      !stripped.includes(".") ||
+      BLOCKED_OAUTH_INTERNAL_SUFFIXES.some((suffix) => stripped.endsWith(suffix))
+    ) {
+      throw new Error(`安全拦截：授权地址禁止指向内部或云元数据域名（${stripped}）`);
+    }
+  }
   return url;
+}
+
+export async function resolveSafeOAuthTarget(
+  raw: string | URL,
+  options?: {
+    resource?: URL;
+    signal?: AbortSignal;
+    lookupImpl?: OAuthDnsLookup;
+    allowUnresolvableTestTld?: boolean;
+  }
+): Promise<{ url: URL; route?: PublicWebRoute }> {
+  const url = oauthUrl(raw.toString(), options?.resource);
+  const host = url.hostname.trim().toLowerCase().replace(/\.$/, "");
+  const stripped = host.replace(/^\[|\]$/g, "");
+  if (isLoopbackOAuthHost(host)) {
+    return { url };
+  }
+  if (isIP(stripped) !== 0) {
+    return { url, route: { pinnedAddress: stripped } };
+  }
+  if (options?.allowUnresolvableTestTld && !options?.lookupImpl && isReservedTestHostname(stripped)) {
+    // In-memory mock fetchImpl unit tests use RFC 2606 .test/.example hosts; skip OS DNS
+    // (which may return ENOTFOUND or local TUN Fake-IPs) while preserving all literal IP/SSRF checks above.
+    return { url };
+  }
+  const lookupImpl =
+    options?.lookupImpl ?? (async (hostname: string) => dnsLookup(hostname, { all: true, verbatim: true }));
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookupImpl(stripped);
+  } catch {
+    if (options?.allowUnresolvableTestTld && !options?.lookupImpl && isReservedTestHostname(stripped)) {
+      return { url };
+    }
+    throw new Error(`安全拦截：无法核验授权域名「${stripped}」的公网解析地址`);
+  }
+  if (!resolved.length) {
+    if (options?.allowUnresolvableTestTld && !options?.lookupImpl && isReservedTestHostname(stripped)) {
+      return { url };
+    }
+    throw new Error(`安全拦截：授权域名「${stripped}」未解析出有效公网地址`);
+  }
+  const verificationSignal = options?.lookupImpl ? undefined : options?.signal;
+  const route = await pinPublicWebRoute(url, resolved, verificationSignal);
+  return { url, route };
+}
+
+async function hasSystemProxyForOAuthUrl(targetUrl: URL): Promise<boolean> {
+  if (
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    process.env.ALL_PROXY ||
+    process.env.all_proxy
+  ) {
+    return true;
+  }
+  if (process.versions.electron) {
+    try {
+      const { session } = await import("electron");
+      const proxy = await session.defaultSession.resolveProxy(targetUrl.href);
+      return Boolean(proxy && !/^\s*DIRECT\s*$/i.test(proxy));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function pinnedOAuthHttpsRequest(
+  targetUrl: URL,
+  route: PublicWebRoute,
+  init: RequestInit,
+  signal: AbortSignal
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const method = (init.method ?? "GET").toUpperCase();
+    const wireHeaders: Record<string, string> = {};
+    new Headers(init.headers).forEach((value, key) => {
+      wireHeaders[key] = value;
+    });
+    const payload =
+      typeof init.body === "string"
+        ? Buffer.from(init.body, "utf8")
+        : init.body instanceof Uint8Array
+          ? Buffer.from(init.body)
+          : undefined;
+    if (payload && !Object.keys(wireHeaders).some((k) => k.toLowerCase() === "content-length")) {
+      wireHeaders["Content-Length"] = String(payload.byteLength);
+    }
+    const req = httpsRequest(
+      targetUrl,
+      {
+        method,
+        ...pinnedWebSocketOptions(targetUrl, route),
+        headers: wireHeaders,
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          reject(new Error(`授权服务发生重定向，已中止请求（HTTP ${status}）`));
+          return;
+        }
+        const respHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (Array.isArray(v)) respHeaders.set(k, v.join(", "));
+          else if (typeof v === "string") respHeaders.set(k, v);
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        const limit = 512 * 1024 + 1024;
+        res.on("data", (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.byteLength;
+          if (size > limit) {
+            res.destroy(new Error("授权响应内容过大"));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("error", reject);
+        res.on("end", () => {
+          const bodyBytes = Buffer.concat(chunks);
+          resolve(
+            new Response(status === 204 || status === 304 ? null : bodyBytes, {
+              status,
+              headers: respHeaders,
+            })
+          );
+        });
+      }
+    );
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
 }
 
 function signalFor(signal: AbortSignal | undefined, ms: number) {
@@ -109,13 +322,28 @@ async function request(
   url: string | URL,
   init: RequestInit,
   signal?: AbortSignal,
-  _resource?: URL
+  resource?: URL,
+  options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ): Promise<Response> {
-  const current = new URL(url.toString());
   const timeoutSignal = signalFor(signal, 7000);
+  const isMockFetch =
+    fetchImpl !== globalThis.fetch && fetchImpl.name !== "electronFetch" && !options?.pinResolvedIp;
+  const target = await resolveSafeOAuthTarget(url, {
+    resource,
+    signal: timeoutSignal,
+    lookupImpl: options?.lookupImpl,
+    allowUnresolvableTestTld: isMockFetch,
+  });
+  if (
+    target.route &&
+    target.url.protocol === "https:" &&
+    (options?.pinResolvedIp || (!isMockFetch && !(await hasSystemProxyForOAuthUrl(target.url))))
+  ) {
+    return pinnedOAuthHttpsRequest(target.url, target.route, init, timeoutSignal);
+  }
   // Per RFC 9700, OAuth discovery/registration/token/refresh requests must never follow HTTP redirects
   // that could leak authorization codes, refresh tokens, or client credentials.
-  const res = await fetchImpl(current.href, {
+  const res = await fetchImpl(target.url.href, {
     ...init,
     redirect: "error",
     credentials: "omit",
@@ -135,6 +363,7 @@ export async function discoverRemoteMcpOAuth(
   resourceHeaders?: Record<string, string>,
   options?: DiscoverRemoteMcpOAuthOptions
 ): Promise<Discovery> {
+  const reqOpts = { lookupImpl: options?.lookupImpl, pinResolvedIp: options?.pinResolvedIp };
   let endpoint: URL;
   try {
     endpoint = oauthUrl(mcpUrl);
@@ -177,13 +406,15 @@ export async function discoverRemoteMcpOAuth(
           },
         }),
       },
-      signal
+      signal,
+      endpoint,
+      reqOpts
     );
     if (res.status === 404 || res.status === 405) {
       await res.body?.cancel();
       headers.delete("Content-Type");
       headers.set("Accept", "text/event-stream");
-      res = await request(fetchImpl, endpoint, { headers }, signal);
+      res = await request(fetchImpl, endpoint, { headers }, signal, endpoint, reqOpts);
     }
     const protectedResource = res.status === 401 || res.status === 403;
     if (!protectedResource) {
@@ -228,7 +459,14 @@ export async function discoverRemoteMcpOAuth(
   for (const raw of urls) {
     try {
       const metadataUrl = oauthUrl(raw, endpoint);
-      const res = await request(fetchImpl, metadataUrl, { headers: { Accept: "application/json" } }, signal);
+      const res = await request(
+        fetchImpl,
+        metadataUrl,
+        { headers: { Accept: "application/json" } },
+        signal,
+        endpoint,
+        reqOpts
+      );
       if (!res.ok) {
         await res.body?.cancel();
         continue;
@@ -281,11 +519,14 @@ export async function discoverRemoteMcpOAuth(
   for (const issuer of issuers) {
     for (const candidate of buildDiscoveryUrls(issuer)) {
       try {
+        const discoveryUrl = oauthUrl(candidate.url.href, endpoint);
         const res = await request(
           fetchImpl,
-          candidate.url,
+          discoveryUrl,
           { headers: { Accept: "application/json" } },
-          signal
+          signal,
+          endpoint,
+          reqOpts
         );
         if (!res.ok) {
           await res.body?.cancel();
@@ -337,13 +578,16 @@ export async function registerMcpClient(
   oauth: OAuthDiscoveryResult,
   redirectUri: string,
   fetchImpl: typeof fetch,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ) {
   if (!oauth.registrationEndpoint) throw new Error("目标服务未提供动态客户端注册，请填写 OAuth Client ID");
+  const resource = oauth.resource ? oauthUrl(oauth.resource) : undefined;
+  const registrationUrl = oauthUrl(oauth.registrationEndpoint, resource);
   const doc = await jsonResponse(
     await request(
       fetchImpl,
-      oauth.registrationEndpoint,
+      registrationUrl,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -355,7 +599,9 @@ export async function registerMcpClient(
           token_endpoint_auth_method: "none",
         }),
       },
-      signal
+      signal,
+      resource,
+      options
     )
   );
   if (typeof doc.client_id !== "string" || !doc.client_id.trim())
@@ -367,18 +613,23 @@ async function exchange(
   form: URLSearchParams,
   tokenEndpoint: string,
   fetchImpl: typeof fetch,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  resource?: URL,
+  options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ) {
+  const safeTokenEndpoint = oauthUrl(tokenEndpoint, resource);
   const doc = await jsonResponse(
     await request(
       fetchImpl,
-      tokenEndpoint,
+      safeTokenEndpoint,
       {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
         body: form.toString(),
       },
-      signal
+      signal,
+      resource,
+      options
     )
   );
   if (
@@ -423,8 +674,9 @@ export async function exchangeMcpAuthorization(
   });
   const trimmedSecret = clientSecret?.trim();
   if (trimmedSecret) form.set("client_secret", trimmedSecret);
+  const resource = oauth.resource ? oauthUrl(oauth.resource) : undefined;
   return {
-    ...(await exchange(form, oauth.tokenEndpoint, fetchImpl, signal)),
+    ...(await exchange(form, oauth.tokenEndpoint, fetchImpl, signal, resource)),
     resource: oauth.resource,
     tokenEndpoint: oauth.tokenEndpoint,
     clientId,
@@ -448,7 +700,7 @@ export async function refreshRemoteMcpGrant(
     });
     if (grant.clientSecret?.trim()) form.set("client_secret", grant.clientSecret.trim());
     if (grant.resource) form.set("resource", grant.resource);
-    const next = await exchange(form, endpoint.href, fetchImpl, signal);
+    const next = await exchange(form, endpoint.href, fetchImpl, signal, resource);
     return { ...grant, ...next, refreshToken: next.refreshToken ?? grant.refreshToken };
   } catch (error) {
     if (signal?.aborted) throw new DOMException("已取消插件续期", "AbortError");

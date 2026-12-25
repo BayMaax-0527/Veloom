@@ -1,6 +1,6 @@
 import type { ApiToolDefinition, ApiToolExecResult } from "@veloom/acp-gateway";
 import type { BrowserBridge } from "./BrowserBridge.js";
-import { assertSafeBrowserNavigationUrl, classifyHighRiskBrowserAction } from "./BrowserBridgePolicy.js";
+import { classifyHighRiskBrowserAction, inspectBrowserNavigationTarget } from "./BrowserBridgePolicy.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 
 export const BROWSER_NAVIGATE_TOOL = "veloom_browser_navigate";
@@ -160,13 +160,32 @@ export async function executeBrowserBridgeTool(
 
   if (name === BROWSER_NAVIGATE_TOOL) {
     const rawUrl = typeof args.url === "string" ? args.url : "";
-    let safeUrl: string;
+    let target: Awaited<ReturnType<typeof inspectBrowserNavigationTarget>>;
     try {
-      safeUrl = assertSafeBrowserNavigationUrl(rawUrl);
+      target = await inspectBrowserNavigationTarget(rawUrl);
     } catch (err) {
       return { isError: true, outputText: err instanceof Error ? err.message : String(err) };
     }
-    const res = await ctx.bridge.navigate(ctx.sessionId, ctx.projectRoot, safeUrl, {
+    if (
+      (target.scope === "loopback" || target.scope === "private_network") &&
+      !ctx.bridge.isPrivateHostApproved(ctx.sessionId, target.host)
+    ) {
+      const approvedPrivate = await ctx.permit({
+        title: `允许 AI 浏览器访问本机/内网地址（${target.host}）`,
+        kind: "execute",
+        summary: [
+          `目标地址：${target.safeUrl}`,
+          `网络类型：${target.scope === "loopback" ? "本机回环地址" : "局域网/内网私有地址"}${target.resolvedIp ? `（解析 IP：${target.resolvedIp}）` : ""}`,
+          "为防止 SSRF 越权访问本机或内网服务，访问非公网地址需要按主机显式确认。",
+        ].join("\n"),
+        permKey: `browser:private-host:${ctx.sessionId}:${target.host}`,
+        onceOnly: true,
+        requireLiveConfirm: true,
+      });
+      if (!approvedPrivate) return ctx.denied();
+      ctx.bridge.approvePrivateHost(ctx.sessionId, target.host);
+    }
+    const res = await ctx.bridge.navigate(ctx.sessionId, ctx.projectRoot, target.safeUrl, {
       newTab: Boolean(args.newTab),
       signal: ctx.signal,
     });
@@ -191,43 +210,50 @@ export async function executeBrowserBridgeTool(
     // Tier 2: Re-inspect the live DOM node right before acting (prevents SPA mutation TOCTOU)
     // and force mandatory one-time live approval even in elevated presets.
     const inspected = await ctx.bridge.inspectElementForAct(ctx.sessionId, ref);
-    if (inspected) {
-      if (inspected.staleReason) {
-        return { isError: true, outputText: inspected.staleReason };
+    if (!inspected) {
+      return {
+        isError: true,
+        outputText: `未找到元素引用 ${ref}，请先调用 veloom_browser_snapshot 刷新页面编号。`,
+      };
+    }
+    if (inspected.staleReason) {
+      return { isError: true, outputText: inspected.staleReason };
+    }
+    const expectedLiveName = inspected.liveName ?? inspected.element.name ?? "";
+    const expectedLiveInputType = inspected.liveInputType ?? inspected.element.inputType ?? "";
+    const risk = classifyHighRiskBrowserAction({
+      action,
+      url: inspected.url,
+      elementRole: inspected.element.role,
+      elementName: expectedLiveName,
+      inputType: expectedLiveInputType,
+      intent,
+    });
+    let highRiskApproved = false;
+    if (risk.highRisk) {
+      let host = inspected.url;
+      try {
+        host = new URL(inspected.url).hostname || inspected.url;
+      } catch {
+        // keep raw
       }
-      const risk = classifyHighRiskBrowserAction({
-        action,
-        url: inspected.url,
-        elementRole: inspected.element.role,
-        elementName: inspected.liveName || inspected.element.name,
-        inputType: inspected.liveInputType || inspected.element.inputType,
-        intent,
+      const safeValuePreview =
+        risk.category === "credential" ? "••••••••（已脱敏）" : value ? value.slice(0, 80) : "";
+      const approved = await ctx.permit({
+        title: `高危网页操作确认（${host}）`,
+        kind: "execute",
+        summary: [
+          `风险分类：${risk.reason}`,
+          `目标元素：[${ref}] ${inspected.element.role} "${expectedLiveName}"`,
+          `执行动作：${action}${safeValuePreview ? ` · 内容：${safeValuePreview}` : ""}`,
+          ...(intent ? [`操作意图：${intent}`] : []),
+        ].join("\n"),
+        permKey: `browser:highrisk:${Date.now()}:${ref}`,
+        onceOnly: true,
+        requireLiveConfirm: true,
       });
-      if (risk.highRisk) {
-        let host = inspected.url;
-        try {
-          host = new URL(inspected.url).hostname || inspected.url;
-        } catch {
-          // keep raw
-        }
-        const safeValuePreview =
-          risk.category === "credential" ? "••••••••（已脱敏）" : value ? value.slice(0, 80) : "";
-        const displayName = inspected.liveName || inspected.element.name || "";
-        const approved = await ctx.permit({
-          title: `高危网页操作确认（${host}）`,
-          kind: "execute",
-          summary: [
-            `风险分类：${risk.reason}`,
-            `目标元素：[${ref}] ${inspected.element.role} "${displayName}"`,
-            `执行动作：${action}${safeValuePreview ? ` · 内容：${safeValuePreview}` : ""}`,
-            ...(intent ? [`操作意图：${intent}`] : []),
-          ].join("\n"),
-          permKey: `browser:highrisk:${Date.now()}:${ref}`,
-          onceOnly: true,
-          requireLiveConfirm: true,
-        });
-        if (!approved) return ctx.denied();
-      }
+      if (!approved) return ctx.denied();
+      highRiskApproved = true;
     }
 
     const res = await ctx.bridge.act(ctx.sessionId, ctx.projectRoot, {
@@ -235,6 +261,13 @@ export async function executeBrowserBridgeTool(
       ref,
       value,
       signal: ctx.signal,
+      verification: {
+        expectedUrl: inspected.url,
+        expectedLiveName,
+        expectedLiveInputType,
+        highRiskApproved,
+        intent,
+      },
     });
     return { isError: !res.ok, outputText: JSON.stringify(res, null, 2) };
   }

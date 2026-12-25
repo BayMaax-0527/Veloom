@@ -1,6 +1,10 @@
 import type { WebContents } from "electron";
 import type { BrowserSnapshotElement } from "@veloom/shared/BrowserBridgeTypes.js";
-import { buildCompactAxSnapshot, type RawCdpAxNode } from "./BrowserBridgePolicy.js";
+import {
+  buildCompactAxSnapshot,
+  classifyHighRiskBrowserAction,
+  type RawCdpAxNode,
+} from "./BrowserBridgePolicy.js";
 
 export interface ManagedGuestRecord {
   webContents: WebContents;
@@ -152,6 +156,13 @@ export async function inspectLiveDomElement(
   liveInputType?: string;
   staleReason?: string;
 }> {
+  if (rec.webContents.isDestroyed()) {
+    return {
+      url: "",
+      element: el,
+      staleReason: "目标浏览器标签页已关闭，请重新打开页面并调用 veloom_browser_snapshot。",
+    };
+  }
   const currentUrl = safeWcMeta(rec.webContents).url;
   if (rec.snapshotUrl && currentUrl && safeOrigin(rec.snapshotUrl) !== safeOrigin(currentUrl)) {
     rec.refMap.clear();
@@ -188,24 +199,117 @@ export async function inspectLiveDomElement(
             this.value ||
             "";
           return {
+            connected: this.isConnected !== false,
             type: String(type).toLowerCase(),
             name: String(label).replace(/\\s+/g, " ").trim().slice(0, 140),
           };
         }`,
-      })) as { result?: { value?: { type?: string; name?: string } } };
+      })) as {
+        result?: {
+          value?: {
+            connected?: boolean;
+            type?: string;
+            inputType?: string;
+            name?: string;
+            label?: string;
+          };
+        };
+      };
       const live = res?.result?.value;
+      if (!live || typeof live !== "object") {
+        return {
+          url: currentUrl,
+          element: el,
+          staleReason: `无法核验目标元素 [${ref}] 的实时状态，已中止操作，请重新调用 veloom_browser_snapshot。`,
+        };
+      }
+      if (live.connected === false) {
+        return {
+          url: currentUrl,
+          element: el,
+          staleReason: `元素 [${ref}] 已从当前页面移除，请重新调用 veloom_browser_snapshot。`,
+        };
+      }
       return {
         url: currentUrl,
         element: el,
-        liveName: live?.name || el.name,
-        liveInputType: live?.type || el.inputType,
+        liveName: live.name || live.label || el.name,
+        liveInputType: live.type || live.inputType || el.inputType,
       };
     } finally {
       await dbg.sendCommand("Runtime.releaseObject", { objectId }).catch(() => {});
     }
-  } catch {
-    return { url: currentUrl, element: el };
+  } catch (err) {
+    // Fail-closed: never fall back to a stale snapshot when live DOM verification fails
+    return {
+      url: currentUrl,
+      element: el,
+      staleReason: `实时核验目标元素 [${ref}] 失败（${err instanceof Error ? err.message : String(err)}），已中止操作以防绕过高危确认，请重新调用 veloom_browser_snapshot。`,
+    };
   }
+}
+
+export interface ActLiveVerificationExpectation {
+  expectedUrl: string;
+  expectedLiveName: string;
+  expectedLiveInputType: string;
+  highRiskApproved: boolean;
+  intent?: string;
+}
+
+/**
+ * Re-inspects the live DOM element immediately before dispatching CDP mouse/input events
+ * to prevent post-approval TOCTOU clickjacking or silent SPA mutation into a high-risk control.
+ */
+export async function verifyLiveElementBeforeAct(
+  rec: ManagedGuestRecord,
+  el: BrowserSnapshotElement,
+  params: {
+    action: "click" | "fill" | "select";
+    ref: string;
+    verification?: ActLiveVerificationExpectation;
+  }
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const live = await inspectLiveDomElement(rec, params.ref.trim(), el);
+  if (live.staleReason) {
+    return { ok: false, error: live.staleReason };
+  }
+  if (params.verification) {
+    const v = params.verification;
+    if (safeOrigin(live.url) !== safeOrigin(v.expectedUrl) || live.url !== v.expectedUrl) {
+      return {
+        ok: false,
+        error:
+          "操作确认期间页面地址或来源发生变化，已中止执行以防点击劫持，请重新调用 veloom_browser_snapshot。",
+      };
+    }
+    const actualName = live.liveName ?? el.name ?? "";
+    const actualInputType = live.liveInputType ?? el.inputType ?? "";
+    if (actualName !== v.expectedLiveName || actualInputType !== v.expectedLiveInputType) {
+      return {
+        ok: false,
+        error:
+          "操作确认期间目标元素内容或类型发生变化，已中止执行以防点击劫持，请重新调用 veloom_browser_snapshot。",
+      };
+    }
+    if (!v.highRiskApproved) {
+      const freshRisk = classifyHighRiskBrowserAction({
+        action: params.action,
+        url: live.url,
+        elementRole: el.role,
+        elementName: actualName,
+        inputType: actualInputType,
+        intent: v.intent,
+      });
+      if (freshRisk.highRisk) {
+        return {
+          ok: false,
+          error: "目标元素在执行前变为高危操作，已中止执行，请重新快照并确认。",
+        };
+      }
+    }
+  }
+  return { ok: true, url: live.url };
 }
 
 export async function dispatchGuestDomAction(

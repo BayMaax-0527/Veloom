@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { moveToSystemTrash } from "../../../packages/shared/src/SafeTrash.js";
+import { isPrivateOrReservedIp } from "./PublicWebDns.js";
 import { assertSafeArchiveDownloadUrl, safeExtractTarGzArchive } from "./SafeArchiveExtract.js";
 import type {
   SpeechDownloadSource,
@@ -16,6 +18,7 @@ import {
   buildModelCandidateUrls,
   ESTIMATED_RUNTIME_BYTES,
   formatPlatformLabel,
+  getPinnedRuntimePackageIntegrity,
   getSpeechModelFiles,
   getSpeechModelId,
   orderMirrorsByPreference,
@@ -46,7 +49,79 @@ export interface SpeechInstallerDeps {
   cnMirror?: SpeechRegistryMirror;
   modelFiles?: readonly SpeechModelFileSpec[];
   runtimeVersion?: string;
+  runtimeIntegrities?: Readonly<Record<string, string>>;
   extractTarGz?: (tgzPath: string, destDir: string) => Promise<void>;
+}
+
+const MAX_SPEECH_REDIRECT_HOPS = 5;
+const SPEECH_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const BLOCKED_SPEECH_HOST_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".arpa",
+  ".lan",
+  ".home",
+  ".corp",
+  ".intranet",
+  ".private",
+];
+const BLOCKED_SPEECH_HOSTS = new Set([
+  "localhost",
+  "metadata",
+  "metadata.google.internal",
+  "metadata.goog",
+  "instance-data",
+]);
+
+function isLoopbackRegistryUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates that a Speech download / redirect URL uses HTTPS (allowing explicit loopback
+ * test fixture origins only) and never targets private, reserved, or metadata hosts/IPs.
+ */
+export function assertSafeSpeechDownloadUrl(rawUrl: string, allowedLoopbackBaseUrl?: string): string {
+  const validated = assertSafeArchiveDownloadUrl(rawUrl, allowedLoopbackBaseUrl);
+  const parsed = new URL(validated);
+  if (allowedLoopbackBaseUrl && isLoopbackRegistryUrl(allowedLoopbackBaseUrl)) {
+    try {
+      if (parsed.origin === new URL(allowedLoopbackBaseUrl).origin) {
+        return validated;
+      }
+    } catch {
+      // fall through to strict public HTTPS checks
+    }
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error(`安全拦截：语音组件下载地址必须使用 HTTPS（${parsed.protocol}）`);
+  }
+  const host = parsed.hostname.trim().toLowerCase().replace(/\.$/, "");
+  const stripped = host.replace(/^\[|\]$/g, "");
+  if (!stripped) {
+    throw new Error("安全拦截：无效的语音组件下载主机");
+  }
+  if (isIP(stripped) !== 0) {
+    if (isPrivateOrReservedIp(stripped)) {
+      throw new Error(`安全拦截：禁止从内网或保留地址下载语音组件（${stripped}）`);
+    }
+    return validated;
+  }
+  if (
+    BLOCKED_SPEECH_HOSTS.has(stripped) ||
+    !stripped.includes(".") ||
+    BLOCKED_SPEECH_HOST_SUFFIXES.some((suffix) => stripped.endsWith(suffix))
+  ) {
+    throw new Error(`安全拦截：禁止从本地或内部主机下载语音组件（${stripped}）`);
+  }
+  return validated;
 }
 
 async function nonEmptyFileExists(p: string): Promise<boolean> {
@@ -82,24 +157,22 @@ export async function safeExtractNpmTarball(tgzPath: string, destDir: string): P
   await safeExtractTarGzArchive(tgzPath, destDir, { stripComponents: 1 });
 }
 
-function parseIntegrityHash(
-  integrity: string | undefined,
-  shasum?: string
-):
-  | { algo: "sha512" | "sha256"; encoding: "base64"; expected: string }
-  | { algo: "sha1"; encoding: "hex"; expected: string }
-  | null {
-  if (integrity) {
-    const firstToken = integrity.trim().split(/\s+/)[0] ?? "";
-    if (firstToken.startsWith("sha512-") && firstToken.length > 16) {
-      return { algo: "sha512", encoding: "base64", expected: firstToken.slice("sha512-".length) };
-    }
-    if (firstToken.startsWith("sha256-") && firstToken.length > 16) {
-      return { algo: "sha256", encoding: "base64", expected: firstToken.slice("sha256-".length) };
+export function parseIntegrityHash(
+  integrity: string | undefined
+): { algo: "sha512" | "sha256"; encoding: "base64"; expected: string } | null {
+  if (!integrity) return null;
+  const firstToken = integrity.trim().split(/\s+/)[0] ?? "";
+  if (firstToken.startsWith("sha512-")) {
+    const digest = firstToken.slice("sha512-".length);
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(digest) && Buffer.from(digest, "base64").length === 64) {
+      return { algo: "sha512", encoding: "base64", expected: digest };
     }
   }
-  if (shasum && /^[0-9a-f]{40}$/i.test(shasum.trim())) {
-    return { algo: "sha1", encoding: "hex", expected: shasum.trim().toLowerCase() };
+  if (firstToken.startsWith("sha256-")) {
+    const digest = firstToken.slice("sha256-".length);
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(digest) && Buffer.from(digest, "base64").length === 32) {
+      return { algo: "sha256", encoding: "base64", expected: digest };
+    }
   }
   return null;
 }
@@ -113,6 +186,8 @@ export class SpeechInstaller {
   private readonly cnMirror: SpeechRegistryMirror;
   private readonly customModelFiles: readonly SpeechModelFileSpec[] | null;
   private readonly runtimeVersion: string;
+  private readonly customRuntimeIntegrities: Readonly<Record<string, string>> | null;
+  private readonly allowUnpinnedLoopbackFixture: boolean;
   private readonly extractTarGz: (tgzPath: string, destDir: string) => Promise<void>;
 
   private activeController: AbortController | null = null;
@@ -130,7 +205,55 @@ export class SpeechInstaller {
     this.cnMirror = deps?.cnMirror ?? SPEECH_REGISTRY_MIRROR;
     this.customModelFiles = deps?.modelFiles ?? null;
     this.runtimeVersion = deps?.runtimeVersion ?? SHERPA_ONNX_VERSION;
+    this.customRuntimeIntegrities = deps?.runtimeIntegrities ?? null;
+    this.allowUnpinnedLoopbackFixture = Boolean(
+      !deps?.runtimeIntegrities &&
+        deps?.modelFiles &&
+        deps?.officialMirror &&
+        isLoopbackRegistryUrl(deps.officialMirror.npmBaseUrl)
+    );
     this.extractTarGz = deps?.extractTarGz ?? safeExtractNpmTarball;
+  }
+
+  private resolvePinnedRuntimeIntegrity(packageName: string): string | null {
+    if (this.customRuntimeIntegrities) {
+      return this.customRuntimeIntegrities[packageName] ?? null;
+    }
+    return getPinnedRuntimePackageIntegrity(packageName, this.runtimeVersion);
+  }
+
+  private async fetchWithSafeRedirects(
+    initialUrl: string,
+    allowedLoopbackBaseUrl: string | undefined,
+    init: { method?: "GET" | "HEAD"; headers?: Record<string, string>; signal: AbortSignal }
+  ): Promise<Response> {
+    let currentUrl = assertSafeSpeechDownloadUrl(initialUrl, allowedLoopbackBaseUrl);
+    for (let hop = 0; hop <= MAX_SPEECH_REDIRECT_HOPS; hop += 1) {
+      const res = await this.fetchImpl(currentUrl, {
+        method: init.method ?? "GET",
+        headers: init.headers,
+        redirect: "manual",
+        signal: init.signal,
+      });
+      if (SPEECH_REDIRECT_STATUSES.has(res.status)) {
+        const location = res.headers.get("location");
+        await res.body?.cancel().catch(() => {});
+        if (!location) {
+          throw new Error(`HTTP ${res.status} 重定向缺少目标地址`);
+        }
+        if (hop === MAX_SPEECH_REDIRECT_HOPS) {
+          throw new Error("语音组件下载重定向次数过多，已中止下载");
+        }
+        const resolvedNext = new URL(location, currentUrl).href;
+        currentUrl = assertSafeSpeechDownloadUrl(resolvedNext, allowedLoopbackBaseUrl);
+        continue;
+      }
+      if (res.url) {
+        assertSafeSpeechDownloadUrl(res.url, allowedLoopbackBaseUrl);
+      }
+      return res;
+    }
+    throw new Error("语音组件下载重定向次数过多，已中止下载");
   }
 
   getPaths() {
@@ -293,10 +416,14 @@ export class SpeechInstaller {
       signal.addEventListener("abort", onParentAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 3200);
       try {
-        const res = await this.fetchImpl(`${mirror.npmBaseUrl}/sherpa-onnx-node/${this.runtimeVersion}`, {
-          method: "HEAD",
-          signal: controller.signal,
-        });
+        const res = await this.fetchWithSafeRedirects(
+          `${mirror.npmBaseUrl}/sherpa-onnx-node/${this.runtimeVersion}`,
+          mirror.npmBaseUrl,
+          {
+            method: "HEAD",
+            signal: controller.signal,
+          }
+        );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return mirror.id;
       } finally {
@@ -317,16 +444,23 @@ export class SpeechInstaller {
     signal: AbortSignal
   ): Promise<{
     tarballUrl: string;
-    integrity?: string;
-    shasum?: string;
+    integrity: string;
     sourceLabel: string;
+    allowedLoopbackBaseUrl?: string;
     sizeHint?: number;
   }> {
+    const pinnedIntegrity = this.resolvePinnedRuntimeIntegrity(packageName);
+    if (!this.allowUnpinnedLoopbackFixture && (!pinnedIntegrity || !parseIntegrityHash(pinnedIntegrity))) {
+      throw new Error(
+        `运行时包 ${packageName}@${this.runtimeVersion} 缺少内置强完整性摘要（SHA-512/SHA-256），已拒绝加载原生模块`
+      );
+    }
+
     let lastErr: Error | null = null;
     for (const mirror of mirrors) {
       const url = `${mirror.npmBaseUrl.replace(/\/+$/, "")}/${packageName}/${this.runtimeVersion}`;
       try {
-        const res = await this.fetchImpl(url, {
+        const res = await this.fetchWithSafeRedirects(url, mirror.npmBaseUrl, {
           headers: { Accept: "application/json" },
           signal,
         });
@@ -336,15 +470,33 @@ export class SpeechInstaller {
         };
         const rawTarball = json.dist?.tarball;
         if (!rawTarball) throw new Error("官方源元数据缺少 tarball 地址");
-        const tarball = assertSafeArchiveDownloadUrl(rawTarball, mirror.npmBaseUrl);
-        if (!parseIntegrityHash(json.dist?.integrity, json.dist?.shasum)) {
-          throw new Error("官方源元数据缺少完整性校验哈希（integrity/shasum），已拒绝加载原生模块");
+        const tarball = assertSafeSpeechDownloadUrl(rawTarball, mirror.npmBaseUrl);
+
+        let verifiedIntegrity: string;
+        if (this.allowUnpinnedLoopbackFixture && isLoopbackRegistryUrl(mirror.npmBaseUrl)) {
+          const fixtureIntegrity = json.dist?.integrity?.trim();
+          if (!parseIntegrityHash(fixtureIntegrity)) {
+            throw new Error("官方源元数据缺少强完整性校验哈希（仅接受 SHA-512/SHA-256，已拒绝 SHA-1）");
+          }
+          verifiedIntegrity = fixtureIntegrity!;
+        } else {
+          if (
+            typeof json.dist?.integrity === "string" &&
+            json.dist.integrity.trim() &&
+            json.dist.integrity.trim() !== pinnedIntegrity
+          ) {
+            throw new Error(
+              `镜像源返回的 ${packageName} 完整性摘要与内置官方固定摘要不匹配，已拒绝加载原生模块`
+            );
+          }
+          verifiedIntegrity = pinnedIntegrity!;
         }
+
         return {
           tarballUrl: tarball,
-          integrity: json.dist?.integrity,
-          shasum: json.dist?.shasum,
+          integrity: verifiedIntegrity,
           sourceLabel: mirror.id === "mirror" ? "npmmirror 镜像" : "npm 官方源",
+          allowedLoopbackBaseUrl: isLoopbackRegistryUrl(mirror.npmBaseUrl) ? mirror.npmBaseUrl : undefined,
           sizeHint:
             typeof json.dist?.unpackedSize === "number"
               ? Math.round(json.dist.unpackedSize * 0.45)
@@ -361,11 +513,10 @@ export class SpeechInstaller {
   }
 
   private async streamDownloadFile(params: {
-    urls: Array<{ url: string; sourceLabel: string }>;
+    urls: Array<{ url: string; sourceLabel: string; allowedLoopbackBaseUrl?: string }>;
     destPath: string;
     expectedSha256Hex?: string;
     expectedIntegrity?: string;
-    expectedShasum?: string;
     signal: AbortSignal;
     onChunk: (deltaBytes: number, sourceLabel: string) => void;
   }): Promise<string> {
@@ -376,16 +527,15 @@ export class SpeechInstaller {
       const partPath = `${params.destPath}.part`;
       await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
       try {
-        const res = await this.fetchImpl(candidate.url, {
-          redirect: "follow",
+        const integrity = parseIntegrityHash(params.expectedIntegrity);
+        if (!params.expectedSha256Hex && !integrity) {
+          throw new Error("缺少强下载完整性校验摘要（仅接受 SHA-512/SHA-256），已中止下载");
+        }
+        const res = await this.fetchWithSafeRedirects(candidate.url, candidate.allowedLoopbackBaseUrl, {
           signal: params.signal,
         });
         if (!res.ok || !res.body) {
           throw new Error(`HTTP ${res.status}`);
-        }
-        const integrity = parseIntegrityHash(params.expectedIntegrity, params.expectedShasum);
-        if (!params.expectedSha256Hex && !integrity) {
-          throw new Error("缺少下载文件完整性校验摘要，已中止下载");
         }
         const hash = params.expectedSha256Hex ? createHash("sha256") : createHash(integrity!.algo);
 
@@ -478,8 +628,7 @@ export class SpeechInstaller {
             throw new Error(`SHA-256 校验未通过（文件可能损坏或被篡改）`);
           }
         } else if (integrity && hash) {
-          const actual =
-            integrity.encoding === "hex" ? hash.digest("hex").toLowerCase() : hash.digest("base64");
+          const actual = hash.digest("base64");
           if (actual !== integrity.expected) {
             await rm(partPath, { force: true }); // iron-rule-3-allow: atomic-temp
             if (attemptBytes > 0) params.onChunk(-attemptBytes, candidate.sourceLabel);
@@ -627,10 +776,15 @@ export class SpeechInstaller {
               try {
                 const meta = await this.fetchNpmPackageMeta(pkg.name, [mirror], controller.signal);
                 usedSourceLabel = await this.streamDownloadFile({
-                  urls: [{ url: meta.tarballUrl, sourceLabel: meta.sourceLabel }],
+                  urls: [
+                    {
+                      url: meta.tarballUrl,
+                      sourceLabel: meta.sourceLabel,
+                      allowedLoopbackBaseUrl: meta.allowedLoopbackBaseUrl,
+                    },
+                  ],
                   destPath: tgzPath,
                   expectedIntegrity: meta.integrity,
-                  expectedShasum: meta.shasum,
                   signal: controller.signal,
                   onChunk: (delta, srcLabel) => {
                     downloadedTotal += delta;
@@ -670,8 +824,18 @@ export class SpeechInstaller {
             { state: "downloading", currentItem: `正在下载 ${spec.label}…`, sourceLabel: activeLabel },
             true
           );
+          const modelUrls = buildModelCandidateUrls(spec, chosenMirrors).map((entry) => {
+            const matchedMirror = chosenMirrors.find(
+              (m) =>
+                isLoopbackRegistryUrl(m.hfBaseUrl) && entry.url.startsWith(m.hfBaseUrl.replace(/\/+$/, ""))
+            );
+            return {
+              ...entry,
+              allowedLoopbackBaseUrl: matchedMirror?.hfBaseUrl,
+            };
+          });
           const usedSource = await this.streamDownloadFile({
-            urls: buildModelCandidateUrls(spec, chosenMirrors),
+            urls: modelUrls,
             destPath: tmpFile,
             expectedSha256Hex: spec.sha256,
             signal: controller.signal,

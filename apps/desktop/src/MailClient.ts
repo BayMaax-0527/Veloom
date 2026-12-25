@@ -1,11 +1,28 @@
 import { randomUUID } from "node:crypto";
-import net from "node:net";
-import tls from "node:tls";
 import type {
   MailAccountConfig,
   MailConnectionTestResult,
 } from "../../../packages/shared/src/OfficeConnectorTypes.js";
+import {
+  connectSocket,
+  ensureImapTransportSecurity,
+  IMAP_LITERAL_KEEP_BYTES,
+  imapCommand,
+  imapQuote,
+  isLoopbackMailHost,
+  LineSocket,
+} from "./MailImapTlsHelpers.js";
 import { detectSmtpAuthRestriction } from "./MailOAuth.js";
+
+export {
+  connectSocket,
+  ensureImapTransportSecurity,
+  IMAP_LITERAL_KEEP_BYTES,
+  imapCommand,
+  imapQuote,
+  isLoopbackMailHost,
+  LineSocket,
+};
 
 export interface FetchedMailMessage {
   uid: number;
@@ -24,198 +41,6 @@ export interface SendMailRequest {
   body: string;
   inReplyTo?: string;
   references?: string;
-}
-
-class LineSocket {
-  private buf: Buffer = Buffer.alloc(0);
-  private closed = false;
-  private err: Error | null = null;
-  private waiters: Array<() => void> = [];
-
-  constructor(private socket: net.Socket) {
-    this.attach(socket);
-  }
-
-  private attach(sock: net.Socket): void {
-    sock.on("data", (chunk: Buffer | string) => {
-      const next = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-      this.buf = this.buf.length === 0 ? next : Buffer.concat([this.buf, next]);
-      this.flush();
-    });
-    sock.on("error", (error: Error) => {
-      this.err = error;
-      this.flush();
-    });
-    sock.on("close", () => {
-      this.closed = true;
-      this.flush();
-    });
-  }
-
-  private flush(): void {
-    const list = this.waiters.splice(0);
-    for (const fn of list) fn();
-  }
-
-  private waitMore(timeoutMs: number): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (this.err) return reject(this.err);
-      if (this.closed) return reject(new Error("连接已关闭"));
-      const timer = setTimeout(() => {
-        const idx = this.waiters.indexOf(onWake);
-        if (idx >= 0) this.waiters.splice(idx, 1);
-        reject(new Error("邮件服务器响应超时"));
-      }, timeoutMs);
-      const onWake = () => {
-        clearTimeout(timer);
-        if (this.err) reject(this.err);
-        else resolve();
-      };
-      this.waiters.push(onWake);
-    });
-  }
-
-  async readLine(timeoutMs = 12_000): Promise<string> {
-    while (true) {
-      const idx = this.buf.indexOf(0x0a);
-      if (idx >= 0) {
-        // IMAP and SMTP replies end in CRLF. A partial tagged OK left at EOF,
-        // or a stray newline in a broken response, cannot acknowledge a command.
-        if (idx === 0 || this.buf[idx - 1] !== 0x0d || this.buf.subarray(0, idx - 1).includes(0x0d)) {
-          throw new Error("邮件服务器响应行格式错误");
-        }
-        const line = this.buf.subarray(0, idx - 1).toString("utf8");
-        this.buf = this.buf.subarray(idx + 1);
-        return line;
-      }
-      if (this.err) throw this.err;
-      if (this.closed) {
-        throw new Error("邮件服务器意外断开连接");
-      }
-      await this.waitMore(timeoutMs);
-    }
-  }
-
-  /**
-   * Reads EXACTLY `byteLen` bytes from the IMAP stream while capping retained
-   * memory at `maxKeepBytes`. Oversized literals (>1MB attachments) are drained
-   * cleanly in chunks so the stream stays synchronized and never wedges INBOX.
-   */
-  async readBytesCapped(
-    byteLen: number,
-    maxKeepBytes = 256 * 1024,
-    timeoutMs = 20_000
-  ): Promise<{ text: string; truncated: boolean }> {
-    let remaining = Math.max(0, byteLen);
-    let keptBytes = 0;
-    const keptChunks: Buffer[] = [];
-    let truncated = false;
-
-    while (remaining > 0) {
-      if (this.buf.length === 0) {
-        if (this.err) throw this.err;
-        if (this.closed) throw new Error("邮件服务器在读取正文时断开连接");
-        await this.waitMore(timeoutMs);
-        continue;
-      }
-      const take = Math.min(remaining, this.buf.length);
-      const chunk = this.buf.subarray(0, take);
-      this.buf = this.buf.subarray(take);
-      remaining -= take;
-      if (keptBytes < maxKeepBytes) {
-        const allow = Math.min(take, maxKeepBytes - keptBytes);
-        keptChunks.push(Buffer.from(chunk.subarray(0, allow)));
-        keptBytes += allow;
-        if (allow < take) truncated = true;
-      } else {
-        truncated = true;
-      }
-    }
-    return { text: Buffer.concat(keptChunks).toString("utf8"), truncated };
-  }
-
-  async readBytes(byteLen: number, timeoutMs = 15_000): Promise<string> {
-    const res = await this.readBytesCapped(byteLen, byteLen, timeoutMs);
-    return res.text;
-  }
-
-  write(data: string): void {
-    this.socket.write(data);
-  }
-
-  async upgradeTls(servername: string, timeoutMs = 12_000): Promise<void> {
-    this.socket.removeAllListeners("data");
-    this.socket.removeAllListeners("error");
-    this.socket.removeAllListeners("close");
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("STARTTLS 握手超时")), timeoutMs);
-      const tlsSock = tls.connect({ socket: this.socket, servername, rejectUnauthorized: true }, () => {
-        clearTimeout(timer);
-        this.socket = tlsSock;
-        this.attach(tlsSock);
-        resolve();
-      });
-      tlsSock.once("error", (e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-    });
-  }
-
-  close(): void {
-    try {
-      this.socket.end();
-      this.socket.destroy();
-    } catch {
-      // ignore
-    }
-  }
-}
-
-export function connectSocket(
-  host: string,
-  port: number,
-  useTls: boolean,
-  timeoutMs = 12_000,
-  signal?: AbortSignal
-): Promise<LineSocket> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    const dispose = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-    };
-    const abort = () => {
-      dispose();
-      sock.destroy();
-      reject(signal?.reason);
-    };
-    const onReady = () => {
-      dispose();
-      if (!sock.destroyed) resolve(new LineSocket(sock));
-    };
-    const sock = useTls
-      ? tls.connect(
-          { host, port, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: true },
-          onReady
-        )
-      : net.connect({ host, port }, onReady);
-    const timer = setTimeout(() => {
-      dispose();
-      sock.destroy();
-      reject(new Error(`连接邮件服务器 ${host}:${port} 超时`));
-    }, timeoutMs);
-    signal?.addEventListener("abort", abort, { once: true });
-    sock.once("error", (e) => {
-      dispose();
-      reject(e);
-    });
-  });
-}
-
-export function imapQuote(str: string): string {
-  if (/[\r\n\0]/.test(str)) throw new Error("IMAP 参数包含非法换行");
-  return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string, strict = false): string {
@@ -465,52 +290,6 @@ export function parseRawMimeMessage(
   };
 }
 
-export const IMAP_LITERAL_KEEP_BYTES = 512 * 1024;
-
-export async function imapCommand(
-  conn: LineSocket,
-  tag: string,
-  command: string,
-  keepBytes = IMAP_LITERAL_KEEP_BYTES
-): Promise<{ status: "OK" | "NO" | "BAD"; lines: string[]; literals: string[] }> {
-  conn.write(`${tag} ${command}\r\n`);
-  const lines: string[] = [];
-  const literals: string[] = [];
-  const isXoauth2Cmd = /^AUTHENTICATE\s+XOAUTH2\b/i.test(command);
-  let sentSaslErrorAck = false;
-  while (true) {
-    const line = await conn.readLine();
-    if (isXoauth2Cmd && (line === "+" || line.startsWith("+ ")) && !sentSaslErrorAck) {
-      // RFC 7628 / Google & Microsoft XOAUTH2: on auth error the server sends a "+ <base64>"
-      // SASL continuation challenge and waits for an empty CRLF before sending the tagged NO.
-      sentSaslErrorAck = true;
-      lines.push(line);
-      conn.write("\r\n");
-      continue;
-    }
-    if (line.startsWith(`${tag} `)) {
-      const token = line
-        .slice(tag.length + 1)
-        .split(" ", 1)[0]
-        .toUpperCase();
-      const status = token === "OK" || token === "NO" ? token : "BAD";
-      return { status, lines, literals };
-    }
-    lines.push(line);
-    const litMatch = /\{(\d+)\}$/.exec(line);
-    if (litMatch) {
-      const len = Number(litMatch[1]);
-      if (len > 0) {
-        if (len > 32 * 1024 * 1024) {
-          throw new Error(`IMAP 邮件正文过大 (${Math.round(len / (1024 * 1024))} MB)，超出读取保护上限`);
-        }
-        const { text, truncated } = await conn.readBytesCapped(len, keepBytes);
-        literals.push(truncated ? `${text}\n\n[邮件过大，剩余附件内容已跳过]` : text);
-      }
-    }
-  }
-}
-
 export async function fetchRecentInboxMessages(
   account: MailAccountConfig,
   options: { sinceUid?: number; limit?: number; signal?: AbortSignal } = {}
@@ -522,7 +301,13 @@ export async function fetchRecentInboxMessages(
   }
   options.signal?.throwIfAborted();
   const limit = Math.max(1, Math.min(options.limit ?? 12, 25));
-  const conn = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls);
+  const conn = await connectSocket(
+    account.imapHost,
+    account.imapPort || 993,
+    account.imapTls,
+    12_000,
+    options.signal
+  );
   const onAbort = () => conn.close();
   options.signal?.addEventListener("abort", onAbort, { once: true });
   let seq = 1;
@@ -531,6 +316,14 @@ export async function fetchRecentInboxMessages(
     options.signal?.throwIfAborted();
     const greeting = await conn.readLine();
     if (!greeting.startsWith("*")) throw new Error(`IMAP 握手异常：${greeting}`);
+
+    await ensureImapTransportSecurity({
+      conn,
+      host: account.imapHost,
+      imapTls: account.imapTls,
+      greeting,
+      nextTag,
+    });
 
     const login = isOAuth
       ? await imapCommand(
@@ -745,14 +538,6 @@ function smtpXoauth2Token(username: string, accessToken: string): string {
   return Buffer.from(`user=${username}\x01auth=Bearer ${accessToken}\x01\x01`, "utf8").toString("base64");
 }
 
-function isLoopbackMailHost(host: string): boolean {
-  const normalized = host
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
-}
-
 async function smtpAuthXoauth2(conn: LineSocket, username: string, accessToken: string): Promise<void> {
   conn.write(`AUTH XOAUTH2 ${smtpXoauth2Token(username, accessToken)}\r\n`);
   let reply = await readSmtpReply(conn);
@@ -844,7 +629,16 @@ export async function testMailConnection(account: MailAccountConfig): Promise<Ma
   try {
     const conn = await connectSocket(account.imapHost, account.imapPort || 993, account.imapTls, 10_000);
     try {
-      await conn.readLine(8_000);
+      const greeting = await conn.readLine(8_000);
+      if (!greeting.startsWith("*")) throw new Error(`IMAP 握手异常：${greeting}`);
+      let preSeq = 0;
+      await ensureImapTransportSecurity({
+        conn,
+        host: account.imapHost,
+        imapTls: account.imapTls,
+        greeting,
+        nextTag: () => `T00${String.fromCharCode(65 + preSeq++)}`,
+      });
       const oauthToken = account.oauthAccessToken?.trim() || "";
       if (isOAuth && !oauthToken) throw new Error("缺少有效 OAuth 访问令牌，请重新登录");
       const login = isOAuth

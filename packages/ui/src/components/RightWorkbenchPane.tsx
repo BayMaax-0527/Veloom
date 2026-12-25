@@ -55,6 +55,40 @@ export type {
   WorkbenchTabs,
 } from "./RightWorkbenchTypes.js";
 
+export const MAX_RIGHT_BROWSER_TABS = 12;
+
+export function upsertBoundedBrowserTab(
+  prev: RightTabItem[],
+  tab: RightTabItem,
+  currentActiveTabId: string,
+  replaceGuideId?: string
+): { tabs: RightTabItem[]; nextActiveId: string } {
+  const targetUrl = tab.kind === "browser" ? tab.currentUrl.trim() : "";
+  if (targetUrl) {
+    const duplicate = prev.find((t) => t.kind === "browser" && t.currentUrl.trim() === targetUrl);
+    if (duplicate) {
+      return { tabs: prev, nextActiveId: duplicate.id };
+    }
+  }
+  const browserTabs = prev.filter((t) => t.kind === "browser");
+  if (browserTabs.length >= MAX_RIGHT_BROWSER_TABS) {
+    const victim = browserTabs.find((t) => t.id !== currentActiveTabId) ?? browserTabs[0];
+    if (victim) {
+      const replaced = prev
+        .filter((t) => !replaceGuideId || t.id !== replaceGuideId)
+        .map((t) => (t.id === victim.id ? tab : t));
+      return { tabs: replaced, nextActiveId: tab.id };
+    }
+  }
+  if (replaceGuideId) {
+    return {
+      tabs: prev.map((t) => (t.id === replaceGuideId ? tab : t)),
+      nextActiveId: tab.id,
+    };
+  }
+  return { tabs: [...prev, tab], nextActiveId: tab.id };
+}
+
 interface RightWorkbenchPaneProps {
   loomiAgent?: { agent: AgentController; refreshSignal: number; loomiName?: string };
   agentTab?: { body: React.ReactNode };
@@ -286,13 +320,17 @@ export function RightWorkbenchPane({
 
   const openBrowserTab = useCallback((url = "", replaceGuideId?: string) => {
     const tab = createBrowserTabItem(url);
-    setTabs((prev) => {
-      if (replaceGuideId) {
-        return prev.map((t) => (t.id === replaceGuideId ? tab : t));
-      }
-      return [...prev, tab];
-    });
-    setActiveTabId(tab.id);
+    const snapshot = tabsRef.current;
+    const { tabs: nextTabs, nextActiveId } = upsertBoundedBrowserTab(
+      snapshot,
+      tab,
+      activeTabIdRef.current,
+      replaceGuideId
+    );
+    if (nextTabs !== snapshot) {
+      setTabs((prev) => upsertBoundedBrowserTab(prev, tab, activeTabIdRef.current, replaceGuideId).tabs);
+    }
+    setActiveTabId(nextActiveId);
   }, []);
 
   const openFileInTab = useCallback(
@@ -435,8 +473,22 @@ export function RightWorkbenchPane({
     if (!requestedWebUrl) return;
     const targetUrl = typeof requestedWebUrl === "string" ? requestedWebUrl : requestedWebUrl.url;
     const targetSeq = typeof requestedWebUrl === "string" ? undefined : requestedWebUrl.seq;
-    const onlyGuideId = findSoleVisibleGuideTabId(tabsRef.current, activeSessionIdRef.current) ?? undefined;
-    openBrowserTab(targetUrl, onlyGuideId);
+    let isAllowed = !targetUrl;
+    if (targetUrl) {
+      try {
+        const parsed = new URL(targetUrl);
+        isAllowed =
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          !parsed.username &&
+          !parsed.password;
+      } catch {
+        isAllowed = false;
+      }
+    }
+    if (isAllowed) {
+      const onlyGuideId = findSoleVisibleGuideTabId(tabsRef.current, activeSessionIdRef.current) ?? undefined;
+      openBrowserTab(targetUrl, onlyGuideId);
+    }
     onConsumeRequestedWebUrl?.(targetSeq);
   }, [requestedWebUrl, openBrowserTab, onConsumeRequestedWebUrl]);
 

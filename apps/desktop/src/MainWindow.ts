@@ -1,6 +1,6 @@
 import { guardSurfaceNavigation, installSurfaceSandbox } from "./SurfaceSandbox.js";
 import { sendTypedRendererEvent } from "./SecureIpcPush.js";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { getLoomiDisplayName } from "@veloom/shared";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { app, BrowserWindow, Menu, nativeImage, nativeTheme, session, Tray } from "electron";
@@ -11,8 +11,17 @@ import {
   resolveSystemAppearance,
   syncDesktopSystemIcons,
 } from "./AppIcons.js";
-import { ALLOWED_BROWSER_BRIDGE_PARTITION } from "./BrowserBridgePolicy.js";
+import {
+  ALLOWED_BROWSER_BRIDGE_PARTITION,
+  GuestPopupGuard,
+  sanitizeBrowserDownloadFilename,
+} from "./BrowserBridgePolicy.js";
 import { attachWindowResilience } from "./CrashGuard.js";
+import {
+  buildLocalHtmlPreviewPartition,
+  extractLocalHtmlPreviewToken,
+  LOCAL_HTML_PREVIEW_PARTITION_PREFIX,
+} from "./LocalHtmlPreviewServer.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import {
   assertInsideProject,
@@ -26,6 +35,14 @@ import { buildTrayCopy, formatTrayScanTime } from "./TrayMenuLabels.js";
 import { attachWindowStatePersistence, loadWindowState } from "./WindowState.js";
 
 const ALLOWED_WEBVIEW_PARTITIONS = new Set(["persist:veloom-browser"]);
+const LOCAL_HTML_PREVIEW_PARTITION_RE = /^veloom-html-preview-[a-f0-9]{32}$/;
+const GUEST_POPUP_GESTURE_INPUT_TYPES = new Set([
+  "mouseDown",
+  "pointerDown",
+  "touchStart",
+  "keyDown",
+  "rawKeyDown",
+]);
 const hardenedWebviewPartitions = new Set<string>();
 let hostSessionCspInstalled = false;
 
@@ -68,18 +85,38 @@ export function installHostSessionCsp(): void {
 function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): void {
   if (hardenedWebviewPartitions.has(partitionName)) return;
   hardenedWebviewPartitions.add(partitionName);
-  const guestSession = session.fromPartition(partitionName);
+  const isLocalPreviewPartition = LOCAL_HTML_PREVIEW_PARTITION_RE.test(partitionName);
+  const guestSession = isLocalPreviewPartition
+    ? session.fromPartition(partitionName, { cache: false })
+    : session.fromPartition(partitionName);
   guestSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(false);
   });
   guestSession.setPermissionCheckHandler(() => false);
+  if (isLocalPreviewPartition) {
+    const allowedToken = partitionName.slice(LOCAL_HTML_PREVIEW_PARTITION_PREFIX.length);
+    guestSession.on("will-download", (event) => {
+      event.preventDefault();
+    });
+    guestSession.webRequest.onBeforeRequest((details, callback) => {
+      const reqUrl = details.url;
+      if (
+        reqUrl === "about:blank" ||
+        reqUrl.startsWith("data:") ||
+        reqUrl.startsWith("blob:") ||
+        extractLocalHtmlPreviewToken(reqUrl) === allowedToken
+      ) {
+        callback({ cancel: false });
+        return;
+      }
+      callback({ cancel: true });
+    });
+    return;
+  }
   guestSession.on("will-download", (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const rawFileName = item.getFilename() || t("rt.download.fallbackName");
-    const safeFileName =
-      basename(rawFileName)
-        .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")
-        .trim() || "download";
+    const safeFileName = sanitizeBrowserDownloadFilename(rawFileName);
     const guestId = webContents && !webContents.isDestroyed() ? webContents.id : null;
     const emit = (state: "progressing" | "completed" | "cancelled" | "interrupted") => {
       const savePath = item.getSavePath() || undefined;
@@ -461,7 +498,10 @@ export function createWindow(rt: MainRuntime): void {
     attachWindowStatePersistence(rt.dataDir, rt.mainWindow);
   }
 
-  // Harden embedded <webview> guests (right-pane browser + Media Studio official portals)
+  // Harden embedded <webview> guests (right-pane browser + isolated offline local HTML previews)
+  const guestPopupGuard = new GuestPopupGuard();
+  const activeBrowserGuests = new Set<number>();
+
   rt.mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     const src = typeof params.src === "string" ? params.src : "about:blank";
     if (src && !isAllowedGuestUrl(src)) {
@@ -469,9 +509,12 @@ export function createWindow(rt: MainRuntime): void {
       return;
     }
     const requestedPartition = typeof params.partition === "string" ? params.partition : "";
-    const resolvedPartition = ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
-      ? requestedPartition
-      : "persist:veloom-browser";
+    const previewToken = src ? extractLocalHtmlPreviewToken(src) : null;
+    const resolvedPartition = previewToken
+      ? buildLocalHtmlPreviewPartition(previewToken)
+      : ALLOWED_WEBVIEW_PARTITIONS.has(requestedPartition)
+        ? requestedPartition
+        : ALLOWED_BROWSER_BRIDGE_PARTITION;
     ensureHardenedGuestPartition(resolvedPartition, rt);
     delete webPreferences.preload;
     Object.assign(webPreferences, {
@@ -491,24 +534,79 @@ export function createWindow(rt: MainRuntime): void {
 
   rt.mainWindow.webContents.on("did-attach-webview", (_event, guest) => {
     const browserSession = session.fromPartition(ALLOWED_BROWSER_BRIDGE_PARTITION);
-    if (guest.session === browserSession) {
+    const isBrowserPartition = guest.session === browserSession;
+    const guestId = guest.id;
+    let previewToken: string | null = null;
+    if (isBrowserPartition) {
+      activeBrowserGuests.add(guestId);
       rt.browserBridge?.registerGuest(guest, ALLOWED_BROWSER_BRIDGE_PARTITION);
+      const recordPhysicalGesture = (inputType?: string) => {
+        if (!inputType || !GUEST_POPUP_GESTURE_INPUT_TYPES.has(inputType)) return;
+        if (rt.browserBridge?.isGuestDispatchingCdpInput(guestId)) return;
+        guestPopupGuard.recordUserGesture(guestId);
+      };
+      guest.on("input-event", (_e, inputEvent) => {
+        recordPhysicalGesture((inputEvent as { type?: string } | undefined)?.type);
+      });
+      guest.on("before-input-event", (_e, input) => {
+        recordPhysicalGesture(input?.type);
+      });
+      guest.once("destroyed", () => {
+        activeBrowserGuests.delete(guestId);
+        guestPopupGuard.clearGuest(guestId);
+      });
+    } else {
+      previewToken = extractLocalHtmlPreviewToken(guest.getURL());
+      guest.once("destroyed", () => {
+        void guest.session.clearStorageData().catch(() => {});
+      });
     }
+
     guest.on("will-attach-webview", (e) => e.preventDefault());
-    guest.on("will-navigate", (e, url) => {
-      if (!isAllowedGuestUrl(url)) e.preventDefault();
-    });
-    guest.on("will-redirect", (e, url) => {
-      if (!isAllowedGuestUrl(url)) e.preventDefault();
-    });
-    guest.setWindowOpenHandler(({ url }) => {
-      try {
-        const parsed = new URL(url);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          sendEvent(rt, { type: "browser_open_url", url: parsed.href });
+    const guardGuestNav = (e: { preventDefault: () => void }, url: string) => {
+      if (!isAllowedGuestUrl(url)) {
+        e.preventDefault();
+        return;
+      }
+      if (!isBrowserPartition) {
+        if (url === "about:blank") return;
+        const nextToken = extractLocalHtmlPreviewToken(url);
+        if (!previewToken && nextToken) {
+          previewToken = nextToken;
+          return;
         }
-      } catch {
-        // ignore malformed popup URL
+        if (!nextToken || nextToken !== previewToken) {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (rt.browserBridge) {
+        const navPolicy = rt.browserBridge.checkGuestNavigationAllowed(guestId, url);
+        if (!navPolicy.allowed) {
+          e.preventDefault();
+        }
+      }
+    };
+    guest.on("will-navigate", guardGuestNav);
+    guest.on("will-redirect", guardGuestNav);
+    guest.setWindowOpenHandler(({ url }) => {
+      if (!isBrowserPartition) return { action: "deny" };
+      const decision = guestPopupGuard.evaluatePopup({
+        guestId,
+        targetUrl: url,
+        sourceUrl: guest.getURL(),
+        activeBrowserTabCount: activeBrowserGuests.size,
+        mainWindowActive: Boolean(
+          rt.mainWindow &&
+            !rt.mainWindow.isDestroyed() &&
+            rt.mainWindow.isVisible() &&
+            rt.mainWindow.isFocused()
+        ),
+        guestFocused: guest.isFocused(),
+        isPreviewPartition: false,
+      });
+      if (decision.allowed) {
+        sendEvent(rt, { type: "browser_open_url", url: decision.safeUrl });
       }
       return { action: "deny" };
     });

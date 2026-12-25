@@ -29,6 +29,8 @@ export async function exportHtmlDocument(
   }
 }
 
+const LOCAL_HTML_PREVIEW_URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}(?:\/|$)/i;
+
 export async function openLocalHtmlInBrowser(
   filePath: string | undefined,
   projectRoot: string | undefined,
@@ -42,6 +44,10 @@ export async function openLocalHtmlInBrowser(
   }
   try {
     const { url } = await serveHtmlPreview(filePath, projectRoot);
+    if (!LOCAL_HTML_PREVIEW_URL_RE.test(url)) {
+      notify(t("ms.app.loadFileFailed"), "error");
+      return;
+    }
     if (onOpenWebUrl) {
       onOpenWebUrl(url);
     } else {

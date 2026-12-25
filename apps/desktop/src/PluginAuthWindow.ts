@@ -10,8 +10,10 @@ import type { McpAuthBinding, McpOAuthGrant } from "@veloom/config-store";
 import {
   discoverRemoteMcpOAuth,
   exchangeMcpAuthorization,
+  isLoopbackOAuthHost,
   oauthUrl,
   registerMcpClient,
+  resolveSafeOAuthTarget,
 } from "./PluginOAuth.js";
 export {
   discoverRemoteMcpOAuth,
@@ -119,7 +121,7 @@ function aborted(signal: AbortSignal): string {
   return signal.reason instanceof Error ? signal.reason.message : "登录已取消";
 }
 
-function browserAuthUrl(raw: string, origin?: URL): URL {
+export function browserAuthUrl(raw: string, origin?: URL): URL {
   const url = new URL(raw);
   const endpoint = new URL(url);
   endpoint.hash = "";
@@ -278,10 +280,19 @@ export class PluginAuthWindowManager {
     url: string,
     flow: AbortController,
     closed: () => void,
-    redirectUri?: string
+    redirectUri?: string,
+    originResource?: URL
   ) {
-    const trusted = browserAuthUrl(url);
+    const trusted = browserAuthUrl(url, originResource);
     const signal = flow.signal;
+    signal.throwIfAborted();
+    const isMockFetch =
+      this.deps.fetchImpl !== globalThis.fetch && this.deps.fetchImpl.name !== "electronFetch";
+    await resolveSafeOAuthTarget(trusted.href, {
+      resource: originResource,
+      signal,
+      allowUnresolvableTestTld: isMockFetch,
+    });
     signal.throwIfAborted();
     if (input.openExternal) {
       const launch =
@@ -306,6 +317,32 @@ export class PluginAuthWindowManager {
     authSession.setDevicePermissionHandler(() => false);
     authSession.on("will-download", (e) => e.preventDefault());
     authSession.setUserAgent(buildStandardChromeUserAgent(authSession.getUserAgent()));
+    const policyOrigin = originResource ?? trusted;
+    const allowLoopbackResourceOrigin =
+      originResource && isLoopbackOAuthHost(originResource.hostname) ? originResource.origin : null;
+    const callbackUrl = redirectUri ? new URL(redirectUri) : null;
+    authSession.webRequest.onBeforeRequest((details, callback) => {
+      const reqUrl = details.url;
+      if (reqUrl === "about:blank" || reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
+        callback({ cancel: false });
+        return;
+      }
+      try {
+        const parsed = new URL(reqUrl);
+        if (callbackUrl && parsed.origin === callbackUrl.origin && parsed.pathname === callbackUrl.pathname) {
+          callback({ cancel: false });
+          return;
+        }
+        if (allowLoopbackResourceOrigin && parsed.origin === allowLoopbackResourceOrigin) {
+          callback({ cancel: false });
+          return;
+        }
+        browserAuthUrl(reqUrl, policyOrigin);
+        callback({ cancel: false });
+      } catch {
+        callback({ cancel: true });
+      }
+    });
     const prefs = {
       partition,
       contextIsolation: true,
@@ -332,11 +369,10 @@ export class PluginAuthWindowManager {
     function allowed(raw: string) {
       try {
         const target = new URL(raw);
-        if (redirectUri) {
-          const callback = new URL(redirectUri);
-          if (target.origin === callback.origin && target.pathname === callback.pathname) return true;
+        if (callbackUrl && target.origin === callbackUrl.origin && target.pathname === callbackUrl.pathname) {
+          return true;
         }
-        browserAuthUrl(raw, trusted);
+        browserAuthUrl(raw, policyOrigin);
         return true;
       } catch {
         return false;
@@ -603,7 +639,8 @@ export class PluginAuthWindowManager {
       () => {
         if (!received()) flow.abort(new Error("登录窗口已关闭"));
       },
-      redirectUri
+      redirectUri,
+      new URL(binding.url)
     );
     const result = await interruptible(callback, signal);
     if (!result.code) throw new Error(result.error || "授权已取消");

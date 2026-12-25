@@ -124,6 +124,35 @@ const SUPPORTED_PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
   "linux-arm64": "sherpa-onnx-linux-arm64",
 };
 
+/**
+ * Pinned official npm registry SHA-512 SRI digests for sherpa-onnx runtime packages
+ * at SHERPA_ONNX_VERSION. Mirrors may only serve tarballs matching these pinned digests.
+ */
+export const OFFICIAL_SPEECH_RUNTIME_INTEGRITIES: Readonly<Record<string, string>> = {
+  "sherpa-onnx-node":
+    "sha512-VAwp1vsgjFH7k9OyLiAldKujzEGW7fUqXxBLgYfxIA4nQoJL5sHbpuMA+xfT0bo6XIIlOMPQUMTHaVR96++BhA==",
+  "sherpa-onnx-darwin-arm64":
+    "sha512-s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==",
+  "sherpa-onnx-darwin-x64":
+    "sha512-5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q==",
+  "sherpa-onnx-win-x64":
+    "sha512-Lf1A2KpglbuiGpGDZYmZmsCmo52VzpKJD/3UU2ZGbva1vx2SdrOy6regSTJEJ5+qLS+eyJTYZ6O78gwWNFPR3g==",
+  "sherpa-onnx-win-arm64":
+    "sha512-kYLuNMj2Gl+smZhqwrxeVa1t+TyM4Q/flcQ05aAWgt9xZp82augzRZCOozrROZ+Ez/z4teI1d92KmNp5tB/lww==",
+  "sherpa-onnx-linux-x64":
+    "sha512-jN2ZD8zg7WNLJtE9+qBytyQ6okyppEEfnjOZYE2dRQL1fLlfCwpA94y2W1RoF99dI6KxYHanvWILIqs0jsRSBQ==",
+  "sherpa-onnx-linux-arm64":
+    "sha512-iou2bxfwlEhQ+mx5D44dBL3RtpkZGdPmpFUrNEy2wORZRVJHZKSI4o+GyafWw/IkCpRF9eCGGZtFM0K1Nx6eMA==",
+};
+
+export function getPinnedRuntimePackageIntegrity(
+  packageName: string,
+  version: string = SHERPA_ONNX_VERSION
+): string | null {
+  if (version !== SHERPA_ONNX_VERSION) return null;
+  return OFFICIAL_SPEECH_RUNTIME_INTEGRITIES[packageName] ?? null;
+}
+
 export function resolvePlatformPackageName(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch

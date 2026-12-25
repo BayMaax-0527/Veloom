@@ -18,6 +18,25 @@ import type {
 } from "@veloom/shared";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
 
+const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
+const BROWSER_OPEN_MAX_BURST = 4;
+const BROWSER_OPEN_DEDUPE_MS = 800;
+
+export function isSafeBrowserOpenUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface UseChatStreamEventsParams {
   activeProjectId: string | null;
   activeSessionId: string | null;
@@ -75,6 +94,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
   const [liveTurns, setLiveTurns] = useState<Record<string, LiveTurnState>>({});
   const liveTurnsRef = useRef<Record<string, LiveTurnState>>({});
+  const recentBrowserOpensRef = useRef<Array<{ url: string; ts: number }>>([]);
   const ephemeralGroundingRef = useRef<Map<string, TimelineBlock[]>>(new Map());
   const hydrateEphemeralGrounding = useCallback((list: MessageRecord[]): MessageRecord[] => {
     const overlay = ephemeralGroundingRef.current;
@@ -188,7 +208,27 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       }
 
       if (ev.type === "browser_open_url") {
-        navigateRef.current("chat");
+        if (!isSafeBrowserOpenUrl(ev.url)) return;
+        const hasActiveTurn = Object.keys(liveTurnsRef.current).length > 0;
+        if (navTabRef && navTabRef.current !== "chat" && !hasActiveTurn) {
+          return;
+        }
+        const now = Date.now();
+        const recent = recentBrowserOpensRef.current.filter(
+          (item) => now - item.ts < BROWSER_OPEN_BURST_WINDOW_MS
+        );
+        if (
+          recent.some((item) => item.url === ev.url && now - item.ts < BROWSER_OPEN_DEDUPE_MS) ||
+          recent.length >= BROWSER_OPEN_MAX_BURST
+        ) {
+          recentBrowserOpensRef.current = recent;
+          return;
+        }
+        recent.push({ url: ev.url, ts: now });
+        recentBrowserOpensRef.current = recent;
+        if (hasActiveTurn && navTabRef && navTabRef.current !== "chat") {
+          navigateRef.current("chat");
+        }
         if (setChatRightPaneOpen) setChatRightPaneOpen(true);
         else setShowRightPane(true);
         enqueueWebUrl(ev.url);

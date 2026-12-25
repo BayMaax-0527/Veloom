@@ -37,6 +37,28 @@ interface BrowserHistoryItem {
 
 const HISTORY_KEY = "veloom:browser-history";
 const MAX_HISTORY = 50;
+const LOCAL_HTML_PREVIEW_URL_RE = /^http:\/\/127\.0\.0\.1:\d+\/([a-f0-9]{32})(?:\/|$)/i;
+const LOCAL_HTML_PREVIEW_PARTITION_PREFIX = "veloom-html-preview-";
+
+export function extractLocalHtmlPreviewToken(rawUrl: string): string | null {
+  const match = LOCAL_HTML_PREVIEW_URL_RE.exec(rawUrl.trim());
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
+export function isLocalHtmlPreviewUrl(rawUrl: string): boolean {
+  return extractLocalHtmlPreviewToken(rawUrl) !== null;
+}
+
+export function resolveBrowserWebviewPartition(rawUrl: string): string {
+  const token = extractLocalHtmlPreviewToken(rawUrl);
+  return token ? `${LOCAL_HTML_PREVIEW_PARTITION_PREFIX}${token}` : "persist:veloom-browser";
+}
+
+export function shouldPersistBrowserHistoryUrl(rawUrl: string): boolean {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+  if (isLocalHtmlPreviewUrl(rawUrl)) return false;
+  return true;
+}
 
 const QUICK_BOOKMARKS: Array<{ label: string; url: string; descKey: I18nKey }> = [
   { label: "Localhost 3000", url: "http://localhost:3000", descKey: "dr.browser.bmLocal" },
@@ -51,7 +73,13 @@ function loadHistory(): BrowserHistoryItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as BrowserHistoryItem[];
     return Array.isArray(parsed)
-      ? parsed.filter((h) => h && typeof h.url === "string" && typeof h.title === "string")
+      ? parsed.filter(
+          (h) =>
+            h &&
+            typeof h.url === "string" &&
+            typeof h.title === "string" &&
+            shouldPersistBrowserHistoryUrl(h.url)
+        )
       : [];
   } catch {
     return [];
@@ -206,7 +234,7 @@ export function RightBrowserTab({
   }
 
   function recordHistoryVisit(url: string, title?: string) {
-    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (!shouldPersistBrowserHistoryUrl(url)) return;
     const latest = loadHistory();
     const nextItem: BrowserHistoryItem = {
       url,
@@ -757,15 +785,28 @@ export function RightBrowserTab({
         </div>
       ) : (
         <div className="rb-webview-wrap">
-          <webview
-            ref={(el) => {
-              webviewRef.current = el as unknown as ElectronWebviewElement | null;
-            }}
-            className="rb-webview"
-            src={committedUrl}
-            partition="persist:veloom-browser"
-            allowpopups
-          />
+          {isLocalHtmlPreviewUrl(committedUrl) ? (
+            <webview
+              key={resolveBrowserWebviewPartition(committedUrl)}
+              ref={(el) => {
+                webviewRef.current = el as unknown as ElectronWebviewElement | null;
+              }}
+              className="rb-webview"
+              src={committedUrl}
+              partition={resolveBrowserWebviewPartition(committedUrl)}
+            />
+          ) : (
+            <webview
+              key="persist:veloom-browser"
+              ref={(el) => {
+                webviewRef.current = el as unknown as ElectronWebviewElement | null;
+              }}
+              className="rb-webview"
+              src={committedUrl}
+              partition="persist:veloom-browser"
+              allowpopups
+            />
+          )}
         </div>
       )}
     </div>

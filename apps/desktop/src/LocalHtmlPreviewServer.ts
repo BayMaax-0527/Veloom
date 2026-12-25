@@ -37,6 +37,25 @@ const MAX_SERVED_BYTES = 16 * 1024 * 1024;
 const MAX_GRANTS = 24;
 const GRANT_TTL_MS = 30 * 60 * 1000;
 
+export const LOCAL_HTML_PREVIEW_PARTITION_PREFIX = "veloom-html-preview-";
+export const LOCAL_HTML_PREVIEW_CSP =
+  "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+const LOCAL_HTML_PREVIEW_URL_RE = /^http:\/\/127\.0\.0\.1:(\d+)\/([a-f0-9]{32})(?:\/|$)/i;
+
+export function extractLocalHtmlPreviewToken(rawUrl: string): string | null {
+  const m = LOCAL_HTML_PREVIEW_URL_RE.exec(rawUrl.trim());
+  return m?.[2] ? m[2].toLowerCase() : null;
+}
+
+export function buildLocalHtmlPreviewPartition(token: string): string {
+  return `${LOCAL_HTML_PREVIEW_PARTITION_PREFIX}${token.trim().toLowerCase()}`;
+}
+
+export function isLocalHtmlPreviewUrl(rawUrl: string): boolean {
+  return extractLocalHtmlPreviewToken(rawUrl) !== null;
+}
+
 let server: Server | null = null;
 let boundPort = 0;
 let serverStartPromise: Promise<number> | null = null;
@@ -128,16 +147,20 @@ async function ensureServer(): Promise<number> {
           res.writeHead(404).end("Not Found");
           return;
         }
+        const buf = req.method === "HEAD" ? null : await readFile(realTarget);
         res.writeHead(200, {
           "Content-Type": mime,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": LOCAL_HTML_PREVIEW_CSP,
+          "Referrer-Policy": "no-referrer",
+          "X-Frame-Options": "DENY",
+          "Cross-Origin-Resource-Policy": "same-origin",
         });
         if (req.method === "HEAD") {
           res.end();
           return;
         }
-        const buf = await readFile(realTarget);
         res.end(buf);
       } catch {
         res.writeHead(404).end("Not Found");

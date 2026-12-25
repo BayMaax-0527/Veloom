@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { protocol } from "electron";
+import { assertSafeBrowserNavigationUrl } from "./BrowserBridgePolicy.js";
 
 const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -39,9 +40,11 @@ export function buildStandardChromeUserAgent(fallbackUa: string): string {
 }
 
 export function isAllowedGuestUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (trimmed === "about:blank") return true;
   try {
-    const parsed = new URL(rawUrl);
-    return ["http:", "https:", "about:", "data:", "blob:"].includes(parsed.protocol);
+    assertSafeBrowserNavigationUrl(trimmed);
+    return true;
   } catch {
     return false;
   }
