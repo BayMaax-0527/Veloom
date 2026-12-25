@@ -56,6 +56,7 @@ interface InternalJob {
   spillBytes: number;
   child?: ChildProcess;
   abortController?: AbortController;
+  detachStreams?: () => void;
   waiters: Set<() => void>;
 }
 
@@ -190,22 +191,35 @@ export class JobRegistry {
       if (stderrTail) this.appendChunk(job, stderrTail, "stderr", true);
     };
 
-    input.child.stdout?.on("data", (buf: Buffer | string) => {
+    const onStdoutData = (buf: Buffer | string) => {
       const text = typeof buf === "string" ? buf : stdoutDecoder.write(buf);
       if (text) this.appendChunk(job, text, "stdout", true);
-    });
-    input.child.stdout?.once("end", () => {
+    };
+    const onStdoutEnd = () => {
       const tail = stdoutDecoder.end();
       if (tail) this.appendChunk(job, tail, "stdout", true);
-    });
-    input.child.stderr?.on("data", (buf: Buffer | string) => {
+    };
+    const onStderrData = (buf: Buffer | string) => {
       const text = typeof buf === "string" ? buf : stderrDecoder.write(buf);
       if (text) this.appendChunk(job, text, "stderr", true);
-    });
-    input.child.stderr?.once("end", () => {
+    };
+    const onStderrEnd = () => {
       const tail = stderrDecoder.end();
       if (tail) this.appendChunk(job, tail, "stderr", true);
-    });
+    };
+    job.detachStreams = () => {
+      input.child.stdout?.removeListener("data", onStdoutData);
+      input.child.stdout?.removeListener("end", onStdoutEnd);
+      input.child.stdout?.resume?.();
+      input.child.stderr?.removeListener("data", onStderrData);
+      input.child.stderr?.removeListener("end", onStderrEnd);
+      input.child.stderr?.resume?.();
+    };
+
+    input.child.stdout?.on("data", onStdoutData);
+    input.child.stdout?.once("end", onStdoutEnd);
+    input.child.stderr?.on("data", onStderrData);
+    input.child.stderr?.once("end", onStderrEnd);
     input.child.once("error", (err) => {
       flushDecoders();
       this.settleJob(job, "failed", { error: err.message });
@@ -409,7 +423,7 @@ export class JobRegistry {
     channel: BackgroundJobOutputChannel | undefined,
     notify: boolean
   ): void {
-    if (!text) return;
+    if (!text || job.status !== "running" || this.jobs.get(job.id) !== job) return;
     const textBytes = Buffer.byteLength(text, "utf8");
     const prevTotal = job.ring.total;
 
@@ -487,6 +501,8 @@ export class JobRegistry {
     if (job.status !== "running") return;
     job.status = status;
     job.finishedAt = Date.now();
+    job.detachStreams?.();
+    job.detachStreams = undefined;
     if (meta.exitCode !== undefined) job.exitCode = meta.exitCode;
     if (meta.signal !== undefined) job.signal = meta.signal;
     if (meta.error) job.error = meta.error;

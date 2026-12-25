@@ -80,7 +80,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
         rt.mainWindow,
         "veloom:agent:jobsUpdated",
         { sessionId, jobs },
-        urgent ? undefined : { coalesceMs: 120 }
+        urgent ? { coalesceKey: sessionId } : { coalesceMs: 120, coalesceKey: sessionId }
       );
     },
   });

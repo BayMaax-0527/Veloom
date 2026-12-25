@@ -47,7 +47,10 @@ import { LiteAssistant } from "./LiteAssistant.js";
 import type { LiteRequest } from "@veloom/shared/LoomLite.js";
 import { migrateQuickInbox } from "./QuickInboxMigration.js";
 import { veloomLogger } from "./VeloomLogger.js";
-import { WorkerSupervisor, type WorkerHealthSnapshot } from "./WorkerSupervisor.js";
+import { isFatalWorkerFault, WorkerSupervisor, type WorkerHealthSnapshot } from "./WorkerSupervisor.js";
+
+const HOST_STORAGE_FAULT_RE =
+  /SQLITE_|file is not a database|not a database|database is not open|database has been closed|cannot operate on a closed database|I\/O error|disk full/i;
 
 export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   private readonly captureIndex: CaptureIndex = new Map();
@@ -79,6 +82,8 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   constructor(readonly rt: MainRuntime) {
     this.supervisor = new WorkerSupervisor({
       name: "loom-core-worker",
+      isFatalFault: (reason) =>
+        isFatalWorkerFault(reason) || /file is not a database|not a database/i.test(reason),
       restart: () => this.recoverWorker(),
       onRecovered: () => {
         this.notify("recovered");
@@ -165,14 +170,38 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     return requireItem(this.connection, this.failure || "脉络未启动");
   }
 
+  private isStateHostFault(error: unknown): boolean {
+    const reason = error instanceof Error ? error.message : String(error ?? "");
+    return Boolean(reason) && (isFatalWorkerFault(reason) || HOST_STORAGE_FAULT_RE.test(reason));
+  }
+
+  private reportStateHostFault(error: unknown): void {
+    if (this.closing || this.rt.isQuitting) return;
+    const reason = error instanceof Error ? error.message : String(error ?? "脉络状态存储异常");
+    this.supervisor.reportCrash(reason);
+  }
+
   private async attachWorker(): Promise<void> {
-    let worker: CoreWorkerClient;
+    let rawHost: LiteStateHost;
     try {
-      worker = new LiteStateHost(this.rt.dataDir) as unknown as CoreWorkerClient;
+      rawHost = new LiteStateHost(this.rt.dataDir);
     } catch (error) {
       this.failure ||= error instanceof Error ? error.message : "脉络状态存储初始化失败";
       throw error;
     }
+    const rawCall = rawHost.call.bind(rawHost);
+    const supervisedCall: CoreWorkerClient["call"] = async (method, ...args) => {
+      try {
+        return await (rawCall as (m: string, ...a: unknown[]) => Promise<never>)(method, ...args);
+      } catch (error) {
+        if (this.isStateHostFault(error)) {
+          this.reportStateHostFault(error);
+        }
+        throw error;
+      }
+    };
+    const worker = rawHost as unknown as CoreWorkerClient;
+    worker.call = supervisedCall;
     this.connection = worker;
     try {
       this.exportOrigins = new Set(await worker.call("exportOrigins"));
@@ -291,9 +320,14 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         veloomLogger.warn("loom-worker", "收集箱原件未完成整理，原始资料保留", { error })
       );
     }
-    await this.attachWorker();
-    await this.refresh();
-    this.supervisor.markRunning();
+    try {
+      await this.attachWorker();
+      await this.refresh();
+      this.supervisor.markRunning();
+    } catch (error) {
+      this.reportStateHostFault(error);
+      throw error;
+    }
   }
   async enterForeground() {
     this.backgroundOnly = false;

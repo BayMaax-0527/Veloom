@@ -1,4 +1,3 @@
-import { createConnection } from "node:net";
 import { app, globalShortcut, nativeTheme, Notification, safeStorage, session } from "electron";
 import { DEFAULT_APP_PREFERENCES, type SecretCodec } from "@veloom/config-store";
 import type { AppPreferences } from "@veloom/shared/Types.js";
@@ -156,53 +155,18 @@ export async function resolveSystemProxyActive(
   }
 }
 
+/**
+ * Built-in in-app proxy testing has been removed (app always follows OS system proxy).
+ * Retained as a fail-closed stub for legacy re-exports; never opens any socket.
+ */
 export async function testNetworkProxy(
-  rawUrl: string
+  _rawUrl: string
 ): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return { ok: false, latencyMs: 0, error: "请输入代理地址（如 http://127.0.0.1:7890）" };
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return { ok: false, latencyMs: 0, error: "代理地址格式无效，请包含协议（如 http:// 或 socks5://）" };
-  }
-  const proto = parsed.protocol.toLowerCase();
-  if (!["http:", "https:", "socks5:", "socks5h:", "socks4:"].includes(proto)) {
-    return { ok: false, latencyMs: 0, error: `不支持的代理协议：${proto}` };
-  }
-  const host = parsed.hostname;
-  const port = Number(parsed.port || (proto === "https:" ? 443 : proto.startsWith("socks") ? 1080 : 80));
-  if (!host || !Number.isFinite(port) || port <= 0 || port > 65535) {
-    return { ok: false, latencyMs: 0, error: "代理主机或端口无效" };
-  }
-  const started = Date.now();
-  return new Promise((resolveProbe) => {
-    let settled = false;
-    const finish = (res: { ok: boolean; latencyMs: number; error?: string }) => {
-      if (settled) return;
-      settled = true;
-      try {
-        socket.destroy();
-      } catch {
-        // ignore
-      }
-      resolveProbe(res);
-    };
-    const socket = createConnection({ host, port });
-    socket.setTimeout(4000);
-    socket.once("connect", () => finish({ ok: true, latencyMs: Date.now() - started }));
-    socket.once("timeout", () =>
-      finish({ ok: false, latencyMs: Date.now() - started, error: `连接 ${host}:${port} 超时` })
-    );
-    socket.once("error", (err) =>
-      finish({
-        ok: false,
-        latencyMs: Date.now() - started,
-        error: `无法连接 ${host}:${port}：${err.message}`,
-      })
-    );
-  });
+  return {
+    ok: false,
+    latencyMs: 0,
+    error: "内置代理探测已停用，应用统一跟随系统网络设置",
+  };
 }
 
 async function applyNetworkProxy(): Promise<void> {

@@ -593,6 +593,81 @@ export function isShellSegmentSafeForAutoAllow(
   return true;
 }
 
+function matchesSemanticShellDenyRule(segment: string, rule: string): boolean {
+  const ruleLower = rule.trim().toLowerCase().replace(/\s+/g, " ");
+  const tokens = tokenizeShellSegment(segment);
+  if (tokens.length === 0) return false;
+  const cmdBase = basename(tokens[0]!.replaceAll("\\", "/"))
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/i, "");
+  const args = tokens.slice(1);
+  if (cmdBase === "rm" && (/^rm\s+-rf\s+\/\*?$/.test(ruleLower) || /^rm\s+-rf\s+~\*?$/.test(ruleLower))) {
+    let hasRec = false;
+    let hasForce = false;
+    let pastDd = false;
+    const targets: string[] = [];
+    for (const a of args) {
+      if (a === "--" && !pastDd) {
+        pastDd = true;
+        continue;
+      }
+      if (!pastDd && a.startsWith("--")) {
+        if (a === "--recursive") hasRec = true;
+        else if (a === "--force") hasForce = true;
+      } else if (!pastDd && a.startsWith("-") && a.length > 1) {
+        if (/[rR]/.test(a)) hasRec = true;
+        if (a.includes("f")) hasForce = true;
+      } else targets.push(a);
+    }
+    if (!hasRec || !hasForce) return false;
+    const isHome = ruleLower.includes("~");
+    return targets.some((t) =>
+      isHome
+        ? t.startsWith("~") || t === "$HOME" || t.startsWith("$HOME/") || t.startsWith("${HOME}")
+        : t.startsWith("/")
+    );
+  }
+  if (cmdBase === "dd" && /^dd\s+if=\*$/.test(ruleLower)) {
+    return args.some((a) => /^if=/i.test(a) || /^of=\/dev\//i.test(a));
+  }
+  if (
+    cmdBase === "git" &&
+    (/^git\s+push\s+--force\*?$/.test(ruleLower) || /^git\s+push\s+-f\*?$/.test(ruleLower))
+  ) {
+    let subIdx = -1;
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i]!;
+      if (a === "-C" || a === "-c" || a === "--git-dir" || a === "--work-tree" || a === "--namespace") {
+        i += 1;
+        continue;
+      }
+      if (a.startsWith("-")) continue;
+      subIdx = i;
+      break;
+    }
+    if (subIdx < 0 || args[subIdx]!.toLowerCase() !== "push") return false;
+    let pastDd = false;
+    for (const a of args.slice(subIdx + 1)) {
+      if (a === "--" && !pastDd) {
+        pastDd = true;
+        continue;
+      }
+      if (!pastDd && a.startsWith("--")) {
+        if (
+          a === "--force" ||
+          a === "--force-with-lease" ||
+          a.startsWith("--force-with-lease=") ||
+          a === "--force-if-includes"
+        )
+          return true;
+      } else if (!pastDd && a.startsWith("-") && a.length > 1) {
+        if (a.includes("f")) return true;
+      } else if (a.startsWith("+") && a.length > 1) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Evaluates a Shell command against Deny list (highest precedence), Allow list,
  * and finally `requireConfirmForShell`.
@@ -619,7 +694,10 @@ export function evaluateShellCommandPolicy(
     }
     for (const seg of segments) {
       for (const variant of normalizeShellSegmentVariants(seg)) {
-        if (matchGlobPattern(variant, trimmedRule, true)) {
+        if (
+          matchGlobPattern(variant, trimmedRule, true) ||
+          matchesSemanticShellDenyRule(variant, trimmedRule)
+        ) {
           return { decision: "deny", matchedRule: trimmedRule };
         }
       }
@@ -726,39 +804,12 @@ export function isBackgroundPausedByBudget(snapshot: BudgetStatusSnapshot): bool
   return Boolean(snapshot.pauseBackgroundOnLimit && (snapshot.dailyExceeded || snapshot.monthlyExceeded));
 }
 
-const BLOCKED_PROBE_BINARIES = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "fish",
-  "csh",
-  "tcsh",
-  "ksh",
-  "dash",
-  "cmd",
-  "cmd.exe",
-  "powershell",
-  "powershell.exe",
-  "pwsh",
-  "pwsh.exe",
-  "osascript",
-  "open",
-  "xdg-open",
-  "sudo",
-  "su",
-  "doas",
-  "env",
-  "xargs",
-  "curl",
-  "wget",
-  "rm",
-  "dd",
-  "chmod",
-  "chown",
-  "kill",
-  "pkill",
-  "eval",
-]);
+const BLOCKED_PROBE_BINARIES = new Set(
+  (
+    "sh bash zsh fish csh tcsh ksh dash cmd cmd.exe powershell powershell.exe pwsh pwsh.exe " +
+    "osascript open xdg-open sudo su doas env xargs curl wget rm dd chmod chown kill pkill eval"
+  ).split(" ")
+);
 
 const SAFE_PROBE_ARG_RE = /^(--?(?:version|v|V|help|h)|-version|version|help|info|status)$/;
 const SAFE_BIN_NAME_RE = /^[A-Za-z0-9._@+-]+$/;
@@ -827,19 +878,8 @@ export function isContainedPath(target: string, root: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
-const DEFAULT_SENSITIVE_PATTERNS = [
-  ".env",
-  ".env.*",
-  "*.pem",
-  "*.key",
-  "id_rsa",
-  "id_ed25519",
-  "id_ecdsa",
-  "credentials.json",
-  ".netrc",
-  ".npmrc",
-  ".pypirc",
-];
+const DEFAULT_SENSITIVE_PATTERNS =
+  ".env .env.* *.pem *.key id_rsa id_ed25519 id_ecdsa credentials.json .netrc .npmrc .pypirc".split(" ");
 
 function canonicalizeHostPath(rawPath: string): string {
   const resolved = resolve(rawPath);

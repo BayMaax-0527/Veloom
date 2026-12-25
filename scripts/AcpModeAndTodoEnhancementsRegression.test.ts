@@ -134,10 +134,10 @@ test("VeloomDatabase enforces a single empty '新对话' per project and prunes 
     const s1 = db.createOrReuseEmptySession(proj.id, "antigravity");
     assert.equal(s1.title, "新对话");
 
-    // 2. Calling again while empty reuses the exact same session and keeps count at 1
+    // 2. Calling again while empty reuses the exact same session, updates providerId, and keeps count at 1
     const s1Again = db.createOrReuseEmptySession(proj.id, "codex");
     assert.equal(s1Again.id, s1.id);
-    assert.equal(s1Again.providerId, "antigravity");
+    assert.equal(s1Again.providerId, "codex");
     assert.equal(db.listSessions(proj.id).length, 1);
 
     // 3. Active turn exclusion prevents hijacking an empty session that just started executing

@@ -556,7 +556,7 @@ function applyTables(db: DatabaseSync, names: string[], snapshot: Snapshot, data
     try {
       db.exec("DELETE FROM messages_fts;");
       db.exec(
-        "INSERT INTO messages_fts (message_id, session_id, content) SELECT id, session_id, content FROM messages WHERE content IS NOT NULL AND content != '';"
+        "INSERT INTO messages_fts (message_id, session_id, project_id, content) SELECT m.id, m.session_id, COALESCE(s.project_id, ''), m.content FROM messages m LEFT JOIN sessions s ON s.id = m.session_id WHERE m.content IS NOT NULL AND m.content != '';"
       );
     } catch {
       // Ignore if FTS virtual table cannot be populated in constrained test environments

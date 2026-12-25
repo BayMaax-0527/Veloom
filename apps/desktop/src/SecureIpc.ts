@@ -7,7 +7,7 @@ import type {
   IpcInvokeResult,
   VeloomTypedInvokeChannel,
 } from "../../../packages/shared/src/IpcContract.js";
-import { isAllowedMainWindowUrl } from "./CrashGuardPolicy.js";
+import { isAllowedIpcSenderUrl } from "./CrashGuardPolicy.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "./IpcSchemas.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import {
@@ -48,7 +48,7 @@ function isWindowMainFrame(
     const allowedEntryFileUrl = rt.appRoot
       ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
       : null;
-    if (!isAllowedMainWindowUrl(rawFrameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
+    if (!isAllowedIpcSenderUrl(rawFrameUrl, process.env.VELOOM_DEV_URL, allowedEntryFileUrl)) return false;
   }
   return true;
 }

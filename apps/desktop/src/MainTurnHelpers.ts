@@ -226,9 +226,12 @@ export function scheduleQueuedFollowupTurn(
   if (!inbox) return false;
   if (inbox.hasNextStep) {
     const stepItems = inbox.claimStep();
+    const claimedClearGen = inbox.clearGeneration;
+    const claimedIds = stepItems.map((item) => item.id);
     const combinedText = formatTurnInboxItemsForStandaloneTurn(stepItems).trim();
     if (stepItems.length > 0 && combinedText) {
       queueMicrotask(() => {
+        if (inbox.clearGeneration !== claimedClearGen) return;
         if (
           rt.isQuitting ||
           isRuntimeQuiescing(rt) ||
@@ -239,44 +242,100 @@ export function scheduleQueuedFollowupTurn(
           inbox.returnClaims(stepItems, "nextStep");
           return;
         }
-        inbox.settleClaims();
-        void runFollowup(combinedText).catch((error) => {
-          veloomLogger.warn("turn-inbox", "自动执行未消费插话失败", { sessionId, error });
-        });
+        const runPromise = runFollowup(combinedText);
+        const reserved = rt.activeTurns.has(sessionId);
+        if (reserved) inbox.settleClaims(claimedIds);
+        void runPromise.then(
+          (res) => {
+            if (reserved) return;
+            if (res?.ok) {
+              inbox.settleClaims(claimedIds);
+            } else if (
+              inbox.clearGeneration === claimedClearGen &&
+              !rt.isQuitting &&
+              !isRuntimeQuiescing(rt) &&
+              !isSessionTearingDown(rt, sessionId) &&
+              rt.db.getSession(sessionId)
+            ) {
+              inbox.returnClaims(stepItems, "nextStep");
+            } else {
+              inbox.settleClaims(claimedIds);
+            }
+          },
+          (error) => {
+            if (!reserved) inbox.settleClaims(claimedIds);
+            veloomLogger.warn("turn-inbox", "自动执行未消费插话失败", { sessionId, error });
+          }
+        );
       });
       return true;
     }
-    if (stepItems.length > 0) inbox.settleClaims();
+    if (stepItems.length > 0) inbox.settleClaims(claimedIds);
   }
   while (inbox.hasNextTurn) {
     const nextItem: TurnInboxItem | null = inbox.claimTurn();
     if (!nextItem) return false;
+    const claimedClearGen = inbox.clearGeneration;
     if (nextItem.source === "goal-round" && rt.goalDriver && !rt.goalDriver.hasArmedGoal(sessionId)) {
-      inbox.settleClaims();
+      inbox.settleClaims([nextItem.id]);
       continue;
     }
     queueMicrotask(() => {
+      if (inbox.clearGeneration !== claimedClearGen) {
+        if (nextItem.source === "goal-round") {
+          rt.goalDriver?.discardQueuedRoundOnClear(sessionId, nextItem.id);
+        }
+        return;
+      }
+      if (nextItem.source === "goal-round" && rt.goalDriver?.isQueuedRoundCancelled(nextItem.id)) {
+        rt.goalDriver.claimQueuedRoundForExecution(sessionId, nextItem.id);
+        inbox.settleClaims([nextItem.id]);
+        return;
+      }
       if (
         rt.isQuitting ||
         isRuntimeQuiescing(rt) ||
         isSessionTearingDown(rt, sessionId) ||
-        !rt.db.getSession(sessionId)
+        !rt.db.getSession(sessionId) ||
+        rt.activeTurns.has(sessionId)
       ) {
         inbox.returnClaims([nextItem], "nextTurn");
         return;
       }
-      if (rt.activeTurns.has(sessionId)) {
-        inbox.returnClaims([nextItem], "nextTurn");
+      const goalClaim =
+        nextItem.source === "goal-round" && rt.goalDriver
+          ? rt.goalDriver.claimQueuedRoundForExecution(sessionId, nextItem.id)
+          : undefined;
+      if (nextItem.source === "goal-round" && rt.goalDriver && !goalClaim) {
+        inbox.settleClaims([nextItem.id]);
         return;
       }
-      if (nextItem.source === "goal-round" && rt.goalDriver && !rt.goalDriver.hasArmedGoal(sessionId)) {
-        inbox.settleClaims();
-        return;
-      }
-      inbox.settleClaims();
-      void runFollowup(nextItem.text).catch((error) => {
-        veloomLogger.warn("turn-inbox", "自动执行排队追问失败", { sessionId, itemId: nextItem.id, error });
-      });
+      const runPromise = runFollowup(nextItem.text);
+      const reserved = rt.activeTurns.has(sessionId);
+      if (reserved) inbox.settleClaims([nextItem.id]);
+      void runPromise.then(
+        (res) => {
+          if (reserved) return;
+          if (res?.ok) {
+            inbox.settleClaims([nextItem.id]);
+          } else if (
+            inbox.clearGeneration === claimedClearGen &&
+            !rt.isQuitting &&
+            !isRuntimeQuiescing(rt) &&
+            !isSessionTearingDown(rt, sessionId) &&
+            rt.db.getSession(sessionId)
+          ) {
+            goalClaim?.restore();
+            inbox.returnClaims([nextItem], "nextTurn");
+          } else {
+            inbox.settleClaims([nextItem.id]);
+          }
+        },
+        (error) => {
+          if (!reserved) inbox.settleClaims([nextItem.id]);
+          veloomLogger.warn("turn-inbox", "自动执行排队追问失败", { sessionId, itemId: nextItem.id, error });
+        }
+      );
     });
     return true;
   }

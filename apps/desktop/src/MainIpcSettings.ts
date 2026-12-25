@@ -16,7 +16,6 @@ import {
   type MainRuntime,
   prepareGlobalShortcut,
   sendEvent,
-  testNetworkProxy,
 } from "./MainRuntime.js";
 import { invalidateProviderMentionCache } from "./ProviderMentionContext.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
@@ -55,13 +54,15 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
   handle("veloom:settings:getPreferences", () => rt.configStore.getAppPreferencesPublic());
   let preferencesChain: Promise<unknown> = Promise.resolve();
   const applySetPreferences = async (patch: AppPreferencesPatch) => {
+    const { networkProxy: _ignoredProxy, ...effectivePatch } = patch;
     const prevOverrides = JSON.stringify(rt.cachedPreferences.cliOverrides);
     const prevRuntimeEnv = JSON.stringify(rt.cachedPreferences.runtimeEnv);
     const prevInstallDir = rt.cachedPreferences.cliInstallDir ?? "";
-    const prevProxy = JSON.stringify(rt.cachedPreferences.networkProxy);
     const updated = await rt.configStore.setAppPreferences(
-      patch,
-      patch.globalShortcut === undefined ? undefined : (prefs) => prepareGlobalShortcut(prefs.globalShortcut)
+      effectivePatch,
+      effectivePatch.globalShortcut === undefined
+        ? undefined
+        : (prefs) => prepareGlobalShortcut(prefs.globalShortcut)
     );
     const previous = rt.cachedPreferences;
     rt.cachedPreferences = updated;
@@ -69,7 +70,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
     if (getLoomiDisplayName(previous.loomiAppearance) !== getLoomiDisplayName(updated.loomiAppearance)) {
       rt.refreshTray?.();
     }
-    if (previous.locale !== updated.locale || "locale" in patch) {
+    if (previous.locale !== updated.locale || "locale" in effectivePatch) {
       const preference = updated.locale ?? "system";
       const resolved = resolveLocalePreference(preference, app.getLocale());
       setActiveLocale(resolved);
@@ -85,8 +86,6 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       JSON.stringify(updated.cliOverrides) !== prevOverrides ||
       JSON.stringify(updated.runtimeEnv) !== prevRuntimeEnv ||
       (updated.cliInstallDir ?? "") !== prevInstallDir;
-    const proxyChanged = JSON.stringify(updated.networkProxy) !== prevProxy;
-    if (proxyChanged && !cliEnvChanged) invalidateTaskApprovals(rt);
     if (cliEnvChanged) {
       rt.providerConfigCache.clear();
       invalidateProviderLaunchCache();
@@ -94,7 +93,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
       await closeAllLiveSessions(rt);
       warmAllReadyProvidersSilently(rt);
     }
-    if (cliEnvChanged || proxyChanged || "loomEnabled" in patch) {
+    if (cliEnvChanged || "loomEnabled" in effectivePatch) {
       await rt.loomCore?.settingsChanged?.();
     } else if (
       [
@@ -108,7 +107,7 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
         "defaultProviderId",
         "defaultModelId",
         "defaultThoughtLevel",
-      ].some((k) => k in patch)
+      ].some((k) => k in effectivePatch)
     ) {
       const [profiles, acpProviders] = await Promise.all([
         rt.configStore.listApiProfiles().catch(() => null),
@@ -153,8 +152,5 @@ export function registerCoreSettingsIpc(rt: MainRuntime): void {
   handle("veloom:settings:openDataDir", async () => {
     await shell.openPath(rt.dataDir);
     return { ok: true, path: rt.dataDir };
-  });
-  handle("veloom:settings:testProxy", async (_e, proxyUrl: string) => testNetworkProxy(proxyUrl), {
-    argsSchema: z.tuple([z.string()]),
   });
 }

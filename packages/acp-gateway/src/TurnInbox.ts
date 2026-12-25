@@ -16,9 +16,14 @@ export class TurnInbox {
   private pendingClaims: TurnInboxItem[] = [];
   private lastClaimTarget: TurnInboxQueueTarget = "nextStep";
   private claimDiscarded = false;
+  private clearGen = 0;
 
   constructor(onChange?: TurnInboxChangeListener) {
     if (onChange) this.listeners.add(onChange);
+  }
+
+  get clearGeneration(): number {
+    return this.clearGen;
   }
 
   onChange(listener: TurnInboxChangeListener): () => void {
@@ -74,7 +79,7 @@ export class TurnInbox {
     if (this.nextTurnQueue.length === 0) return null;
     this.claimDiscarded = false;
     const item = this.nextTurnQueue.shift()!;
-    this.pendingClaims = [item];
+    this.pendingClaims = [...this.pendingClaims, item];
     this.lastClaimTarget = "nextTurn";
     this.notify();
     return { ...item };
@@ -82,8 +87,15 @@ export class TurnInbox {
 
   /**
    * Marks previously claimed items as consumed so a subsequent `returnClaims()` is a no-op.
+   * When `ids` are provided, only those claimed items are settled so concurrent claims remain tracked.
    */
-  settleClaims(): void {
+  settleClaims(ids?: readonly string[]): void {
+    if (ids && ids.length > 0) {
+      const settledIds = new Set(ids);
+      this.pendingClaims = this.pendingClaims.filter((item) => !settledIds.has(item.id));
+      if (this.pendingClaims.length === 0) this.claimDiscarded = false;
+      return;
+    }
     this.pendingClaims = [];
     this.claimDiscarded = false;
   }
@@ -159,6 +171,7 @@ export class TurnInbox {
 
   clear(): boolean {
     const hadItems = this.nextStepQueue.length > 0 || this.nextTurnQueue.length > 0;
+    this.clearGen += 1;
     this.claimDiscarded = true;
     this.pendingClaims = [];
     this.nextStepQueue.length = 0;

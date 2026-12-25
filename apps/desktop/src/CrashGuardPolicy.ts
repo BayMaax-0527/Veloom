@@ -1,5 +1,7 @@
 const RELOAD_WINDOW_MS = 60_000;
 const MAX_AUTO_RELOADS_IN_WINDOW = 2;
+const MAX_EXTERNAL_URL_LEN = 4096;
+const UNSAFE_EXTERNAL_URL_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
 
 const BENIGN_TRANSIENT_CODES = new Set([
   "EPIPE",
@@ -69,6 +71,72 @@ export function isAllowedMainWindowUrl(
     return false;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Strict origin check for privileged Electron IPC callers (decoupled from navigation fallbacks):
+ * - Rejects `about:blank` and `devtools:` origins.
+ * - Fails closed for `file:` URLs when `allowedEntryFileUrl` is missing.
+ * - Permits only the exact packaged `index.html` entry or the configured HTTP(S) `devUrl` origin.
+ */
+export function isAllowedIpcSenderUrl(
+  rawUrl: string,
+  devUrl?: string | null,
+  allowedEntryFileUrl?: string | null
+): boolean {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "file:") {
+      if (!allowedEntryFileUrl) return false;
+      const expected = new URL(allowedEntryFileUrl);
+      if (expected.protocol !== "file:") return false;
+      const isWinFilePath =
+        process.platform === "win32" ||
+        /^\/[A-Za-z]:\//.test(parsed.pathname) ||
+        /^\/[A-Za-z]:\//.test(expected.pathname);
+      return isWinFilePath
+        ? parsed.pathname.toLowerCase() === expected.pathname.toLowerCase()
+        : parsed.pathname === expected.pathname;
+    }
+    if (devUrl) {
+      const expected = new URL(devUrl);
+      if (
+        (expected.protocol === "http:" || expected.protocol === "https:") &&
+        parsed.origin === expected.origin
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates an external HTTP(S) URL before handing it to `shell.openExternal`:
+ * - Allows only `http:` / `https:`
+ * - Rejects embedded userinfo (`https://trusted.com@evil.com` or `https://@evil.com`)
+ * - Rejects ASCII control characters and Unicode Bidi spoofing code points
+ */
+export function sanitizeExternalHttpUrl(rawUrl: string): string | null {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed || trimmed.length > MAX_EXTERNAL_URL_LEN || UNSAFE_EXTERNAL_URL_CHARS_RE.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    const afterScheme = trimmed.slice(parsed.protocol.length + 2);
+    const authority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+    if (authority.includes("@")) return null;
+    return parsed.href;
+  } catch {
+    return null;
   }
 }
 

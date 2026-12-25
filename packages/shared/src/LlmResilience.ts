@@ -376,6 +376,13 @@ export class EndpointCircuitBreaker {
     }
   }
 
+  releaseHalfOpenProbe(rawUrlOrKey: string): void {
+    const endpoint = normalizeEndpointKey(rawUrlOrKey);
+    const bucket = this.buckets.get(endpoint);
+    if (!bucket) return;
+    bucket.halfOpenInFlight = false;
+  }
+
   reset(rawUrlOrKey?: string): void {
     if (rawUrlOrKey === undefined) {
       this.buckets.clear();
@@ -404,8 +411,7 @@ export async function fetchWithResilience(options: ResilientFetchOptions): Promi
     if (!options.signal?.aborted && isRetryableFetchError(error, options.signal)) {
       breaker?.recordFailure(options.url);
     } else if (breaker) {
-      const state = breaker.getState(options.url);
-      if (state.status === "half_open") breaker.reset(options.url);
+      breaker.releaseHalfOpenProbe(options.url);
     }
     throw error;
   }

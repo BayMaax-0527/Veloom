@@ -250,13 +250,6 @@ const appPreferencesPatchSchema = z.looseObject({
       end: z.string().max(16).optional(),
     })
     .optional(),
-  networkProxy: z
-    .looseObject({
-      enabled: z.boolean().optional(),
-      url: z.string().max(2048).optional(),
-      bypass: z.string().max(4096).optional(),
-    })
-    .optional(),
   agent: z
     .looseObject({
       customInstructions: z.string().max(100_000).optional(),

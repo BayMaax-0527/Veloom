@@ -335,13 +335,17 @@ function createPopup(rt: MainRuntime) {
     win.setAlwaysOnTop(true, "floating");
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   }
+  const resetPopupSpeech = () => {
+    rt.loomiPopupRecording = false;
+    void cancelLoomiPopupSpeechSession(rt).catch(() => {});
+  };
   win.on("blur", () => {
     if (!rt.pickingLoomiFile && !rt.loomiPopupPinned && !rt.loomiPopupRecording && !win.isDestroyed()) {
       win.hide();
     }
   });
   win.on("hide", () => {
-    void cancelLoomiPopupSpeechSession(rt);
+    resetPopupSpeech();
     clearLoomiExternalSelection(rt);
   });
   win.on("close", (event) => {
@@ -350,17 +354,17 @@ function createPopup(rt: MainRuntime) {
     win.hide();
   });
   win.on("closed", () => {
-    void cancelLoomiPopupSpeechSession(rt);
+    resetPopupSpeech();
     clearLoomiExternalSelection(rt);
     if (rt.loomiPopup === win) rt.loomiPopup = null;
   });
   win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
     if (!isInPlace && isMainFrame) {
-      void cancelLoomiPopupSpeechSession(rt);
+      resetPopupSpeech();
     }
   });
   win.webContents.on("render-process-gone", () => {
-    void cancelLoomiPopupSpeechSession(rt);
+    resetPopupSpeech();
   });
   const devUrl = process.env.VELOOM_DEV_URL;
   const load = () => {

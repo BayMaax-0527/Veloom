@@ -56,6 +56,14 @@ export function resolveAppBundleCandidates(
   return list.map(expandHomePath).filter((p) => isAbsolute(p));
 }
 
+export function normalizeCanonicalExecutableKey(
+  resolvedPath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const normalized = platform === "win32" ? resolvedPath.replaceAll("/", "\\") : resolvedPath;
+  return platform === "win32" || platform === "darwin" ? normalized.toLowerCase() : normalized;
+}
+
 export async function findAllCandidateExecutables(params: {
   command: string;
   env: NodeJS.ProcessEnv;
@@ -63,8 +71,10 @@ export async function findAllCandidateExecutables(params: {
   defaultBinDirs: string[];
   appBundleBinPaths?: AppBundleBinPaths;
   checkExecutable: (targetPath: string) => Promise<string | null>;
+  platform?: NodeJS.Platform;
 }): Promise<string[]> {
-  const { command, env, extraDirs, defaultBinDirs, appBundleBinPaths, checkExecutable } = params;
+  const { command, env, extraDirs, defaultBinDirs, appBundleBinPaths, checkExecutable, platform } = params;
+  const activePlatform = platform ?? process.platform;
   const clean = command.trim();
   if (!clean) return [];
   if (clean.includes("/") || clean.includes("\\")) {
@@ -74,7 +84,7 @@ export async function findAllCandidateExecutables(params: {
 
   const pathVal =
     env.PATH ??
-    (process.platform === "win32"
+    (activePlatform === "win32"
       ? (Object.entries(env).find(([k]) => k.toLowerCase() === "path")?.[1] ?? "")
       : "");
   const pathDirs = pathVal
@@ -86,7 +96,7 @@ export async function findAllCandidateExecutables(params: {
 
   const rawTargets: string[] = [
     ...candidateDirs.map((dir) => join(dir, clean)),
-    ...resolveAppBundleCandidates(appBundleBinPaths),
+    ...resolveAppBundleCandidates(appBundleBinPaths, activePlatform),
   ];
 
   const found: string[] = [];
@@ -95,8 +105,9 @@ export async function findAllCandidateExecutables(params: {
     const okPath = await checkExecutable(target);
     if (!okPath) continue;
     const canonical = await realpath(okPath).catch(() => okPath);
-    if (seenCanonical.has(canonical)) continue;
-    seenCanonical.add(canonical);
+    const canonicalKey = normalizeCanonicalExecutableKey(canonical, activePlatform);
+    if (seenCanonical.has(canonicalKey)) continue;
+    seenCanonical.add(canonicalKey);
     found.push(okPath);
   }
   return found;
@@ -159,12 +170,14 @@ function providerPriorityScore(
  */
 export async function deduplicateProvidersByRealpath(
   providers: ProviderInfo[],
-  cliOverrides?: Record<string, CliOverrideConfig>
+  cliOverrides?: Record<string, CliOverrideConfig>,
+  platform: NodeJS.Platform = process.platform
 ): Promise<ProviderInfo[]> {
   const canonicalByIdx = await Promise.all(
     providers.map(async (p) => {
       if (!p.cliInstalled || !p.cliPath) return null;
-      return realpath(p.cliPath).catch(() => p.cliPath!);
+      const resolved = await realpath(p.cliPath).catch(() => p.cliPath!);
+      return normalizeCanonicalExecutableKey(resolved, platform);
     })
   );
 

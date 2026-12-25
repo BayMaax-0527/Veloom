@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, relative, resolve, win32 as win32Path } from "node:path";
 import { promisify } from "node:util";
 import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
 import type {
@@ -22,6 +23,7 @@ import {
   isBinaryOfficeOrRichFile,
   searchWorkspaceRichDocs,
 } from "./FullTextIndexer.js";
+import { killProcessTree } from "./OfficeProcessRunner.js";
 import { findExecutable, TerminalSessionManager } from "./ProjectTerminalManager.js";
 
 export { TerminalSessionManager };
@@ -107,6 +109,31 @@ async function assertSafeRelativePath(
 // 1. Cross-File Content Search (ripgrep primary + pure-Node fallback)
 // ---------------------------------------------------------------------------
 
+export function resolveRipgrepCandidates(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): string[] {
+  if (platform === "win32") {
+    const profile = env.USERPROFILE?.trim() || homedir();
+    const localAppData =
+      env.LOCALAPPDATA?.trim() || (profile ? win32Path.join(profile, "AppData", "Local") : "");
+    const programFiles = env.ProgramFiles?.trim() || "C:\\Program Files";
+    const choco = env.ChocolateyInstall?.trim() || "C:\\ProgramData\\chocolatey";
+    return Array.from(
+      new Set(
+        [
+          profile ? win32Path.join(profile, "scoop", "shims", "rg.exe") : "",
+          profile ? win32Path.join(profile, ".cargo", "bin", "rg.exe") : "",
+          localAppData ? win32Path.join(localAppData, "Microsoft", "WinGet", "Links", "rg.exe") : "",
+          win32Path.join(choco, "bin", "rg.exe"),
+          win32Path.join(programFiles, "ripgrep", "rg.exe"),
+        ].filter(Boolean)
+      )
+    );
+  }
+  return ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg", join(homedir(), ".cargo", "bin", "rg")];
+}
+
 export async function searchProjectContent(
   safeRoot: string,
   rawQuery: string,
@@ -118,7 +145,7 @@ export async function searchProjectContent(
   }
 
   const maxMatches = Math.max(1, Math.min(500, Math.floor(opts.maxMatches ?? 250)));
-  const rgBin = findExecutable("rg", ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg"]);
+  const rgBin = findExecutable("rg", resolveRipgrepCandidates());
   let baseResult: ProjectContentSearchResult;
   if (rgBin) {
     try {
@@ -185,7 +212,12 @@ function searchWithRipgrep(
     }
     args.push("--", query, safeRoot);
 
-    const child = spawn(rgBin, args, { cwd: safeRoot, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(rgBin, args, {
+      cwd: safeRoot,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
     const byFile = new Map<string, ProjectContentSearchFileGroup>();
     let totalMatches = 0;
     let truncated = false;
@@ -206,20 +238,7 @@ function searchWithRipgrep(
     };
 
     const terminateChild = () => {
-      try {
-        if (child.exitCode === null && child.signalCode === null) {
-          child.kill("SIGTERM");
-          setTimeout(() => {
-            try {
-              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-            } catch {
-              // ignore
-            }
-          }, 500).unref();
-        }
-      } catch {
-        // ignore
-      }
+      killProcessTree(child, 500);
     };
 
     const timer = setTimeout(() => {

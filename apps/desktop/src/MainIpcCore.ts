@@ -156,7 +156,10 @@ export function registerCoreIpc(rt: MainRuntime): void {
       const normalizedTitle = title?.trim();
       if (mode === "fresh") return rt.db.createSession(projectId, providerId, normalizedTitle || "新对话");
       if (!normalizedTitle || normalizedTitle === "新对话") {
-        return rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
+        const sess = rt.db.createOrReuseEmptySession(projectId, providerId, new Set(rt.activeTurns.keys()));
+        rt.goalDriver?.disposeSession(sess.id);
+        rt.sessionWorkflows?.disposeSession(sess.id);
+        return sess;
       }
       return rt.db.createSession(projectId, providerId, normalizedTitle);
     }
@@ -330,6 +333,9 @@ export function registerCoreIpc(rt: MainRuntime): void {
       expected?: MatterTurnTarget,
       access?: import("@veloom/shared/TaskAccess.js").RetryAccess
     ) => {
+      if (rt.activeTurns.has(sessionId)) {
+        return { ok: false, error: "当前对话正在生成" };
+      }
       const messages = rt.db.listMessages(sessionId);
       const idx = messages.findIndex((m) => m.id === messageId);
       if (idx === -1) return { ok: false, error: "找不到目标消息" };
@@ -344,6 +350,7 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
       }
       if (!targetUser) return { ok: false, error: "未找到对应的用户提问，无法重新生成" };
+      const targetUserIndex = messages.indexOf(targetUser);
 
       const nextText = editedText !== undefined ? editedText.trim() : targetUser.content;
       const nextAttachments = targetUser.attachments;
@@ -379,14 +386,26 @@ export function registerCoreIpc(rt: MainRuntime): void {
         }
       }
 
+      if (rt.activeTurns.has(sessionId)) {
+        return { ok: false, error: "当前对话正在生成" };
+      }
+      const latestMessages = rt.db.listMessages(sessionId);
+      if (
+        latestMessages.length !== messages.length ||
+        latestMessages.some((m, i) => m.id !== messages[i]?.id) ||
+        latestMessages[targetUserIndex]?.id !== targetUser.id
+      ) {
+        return { ok: false, error: "对话已更新，请重新选择要重试的消息" };
+      }
+
       return executeChatTurn(
         rt,
         sessionId,
         nextText,
         nextAttachments,
         {
-          messages,
-          fromIndex: messages.indexOf(targetUser),
+          messages: latestMessages,
+          fromIndex: targetUserIndex,
         },
         retryTarget,
         undefined,

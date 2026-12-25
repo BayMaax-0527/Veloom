@@ -4,6 +4,7 @@ import type {
   SessionGoalActivation,
   SessionGoalState,
   SessionGoalUpdatePatch,
+  TurnInboxItem,
 } from "@veloom/shared/Types.js";
 import {
   BLOCKED_CHECK_FLOOR,
@@ -54,10 +55,21 @@ export interface GoalMutationResult {
  * - Enforces CAS `expectedRevision` and anti-premature-block floor (`consecutiveBlockedChecks >= 2`).
  * - Schedules real full-tool continuation rounds after turns AND subagent tree work settle cleanly.
  */
+interface PendingQueuedGoalRound {
+  itemId: string;
+  previousRoundCount: number;
+  targetRoundCount: number;
+  foldedNotices: TurnInboxItem[];
+}
+
+const MAX_CANCELLED_ROUND_IDS = 128;
+
 export class GoalDriver {
   private readonly cache = new Map<string, SessionGoalState | null>();
   private readonly armedSessions = new Set<string>();
   private readonly pendingWaits = new Map<string, AbortController>();
+  private readonly pendingQueuedRounds = new Map<string, PendingQueuedGoalRound>();
+  private readonly cancelledRoundItemIds = new Set<string>();
   private readonly opts: GoalDriverOptions;
 
   constructor(options: GoalDriverOptions) {
@@ -172,20 +184,29 @@ export class GoalDriver {
         this.cancelPendingRound(sessionId);
       } else if (patch.status === "active") {
         nextStatus = "active";
+        nextActivation = "armed";
         nextBlockedChecks = 0;
         nextBlockedReason = undefined;
+        this.armedSessions.add(sessionId);
       }
     } else if (patch.progressSummary?.trim()) {
       nextBlockedChecks = 0;
       nextBlockedReason = undefined;
     }
 
+    const latestAfterCancel = this.loadGoal(sessionId) ?? existing;
     const nextObjective =
       typeof patch.objective === "string" && patch.objective.trim()
         ? patch.objective.trim().slice(0, 4000)
         : existing.objective;
     const nextMaxRounds =
-      patch.maxRounds !== undefined ? clampGoalMaxRounds(patch.maxRounds) : existing.maxRounds;
+      patch.maxRounds !== undefined
+        ? clampGoalMaxRounds(patch.maxRounds)
+        : patch.status === "active" &&
+            existing.activation !== "armed" &&
+            latestAfterCancel.roundCount >= existing.maxRounds
+          ? Math.min(MAX_GOAL_ROUNDS_CAP, latestAfterCancel.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
+          : existing.maxRounds;
     const nextProgressSummary =
       patch.progressSummary !== undefined
         ? patch.progressSummary.trim().slice(0, 2000) || undefined
@@ -196,6 +217,7 @@ export class GoalDriver {
 
     const updated: SessionGoalState = {
       ...existing,
+      roundCount: latestAfterCancel.roundCount,
       objective: nextObjective,
       status: nextStatus,
       activation: nextActivation,
@@ -222,12 +244,13 @@ export class GoalDriver {
     const existing = this.loadGoal(sessionId);
     if (!existing) return { ok: false, error: "No goal exists for this session." };
     this.cancelPendingRound(sessionId);
+    const current = this.loadGoal(sessionId) ?? existing;
     this.armedSessions.delete(sessionId);
     const updated: SessionGoalState = {
-      ...existing,
+      ...current,
       status: "paused",
       activation: "disarmed",
-      revision: existing.revision + 1,
+      revision: current.revision + 1,
       updatedAt: Date.now(),
     };
     this.saveGoal(sessionId, updated);
@@ -238,22 +261,23 @@ export class GoalDriver {
     const existing = this.loadGoal(sessionId);
     if (!existing) return { ok: false, error: "No goal exists for this session." };
     this.cancelPendingRound(sessionId);
+    const current = this.loadGoal(sessionId) ?? existing;
     this.armedSessions.add(sessionId);
     const maxRounds =
-      existing.roundCount >= existing.maxRounds
-        ? Math.min(MAX_GOAL_ROUNDS_CAP, existing.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
-        : existing.maxRounds;
+      current.roundCount >= current.maxRounds
+        ? Math.min(MAX_GOAL_ROUNDS_CAP, current.roundCount + DEFAULT_GOAL_MAX_ROUNDS)
+        : current.maxRounds;
     const nextRoundCount = options?.advanceRound
-      ? Math.min(maxRounds, existing.roundCount + 1)
-      : existing.roundCount;
+      ? Math.min(maxRounds, current.roundCount + 1)
+      : current.roundCount;
     const updated: SessionGoalState = {
-      ...existing,
+      ...current,
       status: "active",
       activation: "armed",
       roundCount: nextRoundCount,
       maxRounds,
       consecutiveBlockedChecks: 0,
-      revision: existing.revision + 1,
+      revision: current.revision + 1,
       updatedAt: Date.now(),
     };
     delete updated.blockedReason;
@@ -271,12 +295,45 @@ export class GoalDriver {
     return { ok: true, cleared: hadGoal };
   }
 
-  cancelPendingRound(sessionId: string): void {
-    this.purgeQueuedGoalRounds(sessionId);
+  cancelPendingRound(sessionId: string, options?: { replayNotices?: boolean }): void {
+    this.purgeQueuedGoalRounds(sessionId, options?.replayNotices ?? true);
     const controller = this.pendingWaits.get(sessionId);
     if (!controller) return;
     this.pendingWaits.delete(sessionId);
     controller.abort(new Error("Pending goal round cancelled"));
+  }
+
+  isQueuedRoundCancelled(itemId: string): boolean {
+    return this.cancelledRoundItemIds.has(itemId);
+  }
+
+  claimQueuedRoundForExecution(sessionId: string, itemId: string): { restore: () => void } | null {
+    if (this.cancelledRoundItemIds.delete(itemId)) {
+      return null;
+    }
+    if (!this.hasArmedGoal(sessionId)) {
+      this.purgeQueuedGoalRounds(sessionId, true);
+      return null;
+    }
+    const pending = this.pendingQueuedRounds.get(sessionId);
+    if (pending && pending.itemId === itemId) {
+      this.pendingQueuedRounds.delete(sessionId);
+      return {
+        restore: () => {
+          if (!this.pendingQueuedRounds.has(sessionId)) {
+            this.pendingQueuedRounds.set(sessionId, pending);
+          }
+        },
+      };
+    }
+    return { restore: () => {} };
+  }
+
+  discardQueuedRoundOnClear(sessionId: string, itemId: string): void {
+    const pending = this.pendingQueuedRounds.get(sessionId);
+    if (pending && pending.itemId === itemId) {
+      this.purgeQueuedGoalRounds(sessionId, false);
+    }
   }
 
   onTurnSettled(sessionId: string, outcome: "completed" | "cancelled" | "error"): boolean {
@@ -319,15 +376,17 @@ export class GoalDriver {
   }
 
   disposeSession(sessionId: string): void {
-    this.cancelPendingRound(sessionId);
+    this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.delete(sessionId);
     this.cache.delete(sessionId);
   }
 
   disposeAll(): void {
-    for (const sessionId of [...this.pendingWaits.keys()]) this.cancelPendingRound(sessionId);
+    const sessionIds = new Set([...this.pendingWaits.keys(), ...this.pendingQueuedRounds.keys()]);
+    for (const sessionId of sessionIds) this.cancelPendingRound(sessionId, { replayNotices: false });
     this.armedSessions.clear();
     this.cache.clear();
+    this.cancelledRoundItemIds.clear();
   }
 
   private async driveNextRound(sessionId: string, waitController: AbortController): Promise<void> {
@@ -339,6 +398,10 @@ export class GoalDriver {
         return;
       }
 
+      const inbox = this.opts.getInbox?.(sessionId);
+      if (!inbox) return;
+
+      this.purgeQueuedGoalRounds(sessionId, true);
       const latest = this.loadGoal(sessionId);
       if (!latest || latest.activation !== "armed" || latest.status !== "active") return;
       if (latest.roundCount >= latest.maxRounds) {
@@ -358,18 +421,20 @@ export class GoalDriver {
         roundCount: latest.roundCount + 1,
         updatedAt: Date.now(),
       };
-      this.saveGoal(sessionId, nextGoal);
-
-      const inbox = this.opts.getInbox?.(sessionId);
-      if (!inbox) return;
-      this.purgeQueuedGoalRounds(sessionId);
       const settledNotices = inbox.drainWhere((item) => item.source === "subagent-completed");
       const basePrompt = buildGoalRoundPrompt(nextGoal);
       const combinedPrompt =
         settledNotices.length > 0
           ? `${settledNotices.map((item) => item.text).join("\n\n")}\n\n${basePrompt}`
           : basePrompt;
-      inbox.followup(combinedPrompt, "goal-round");
+      const queued = inbox.followup(combinedPrompt, "goal-round");
+      this.pendingQueuedRounds.set(sessionId, {
+        itemId: queued.id,
+        previousRoundCount: latest.roundCount,
+        targetRoundCount: nextGoal.roundCount,
+        foldedNotices: settledNotices,
+      });
+      this.saveGoal(sessionId, nextGoal);
       this.opts.launchFullTurn?.(sessionId);
     } catch {
       // Ignore abort/cancellation cleanly
@@ -380,8 +445,33 @@ export class GoalDriver {
     }
   }
 
-  private purgeQueuedGoalRounds(sessionId: string): void {
-    this.opts.getInbox?.(sessionId)?.drainWhere((item) => item.source === "goal-round");
+  private trackCancelledRoundItemId(itemId: string): void {
+    while (this.cancelledRoundItemIds.size >= MAX_CANCELLED_ROUND_IDS) {
+      const oldest = this.cancelledRoundItemIds.values().next();
+      if (oldest.done) break;
+      this.cancelledRoundItemIds.delete(oldest.value);
+    }
+    this.cancelledRoundItemIds.add(itemId);
+  }
+
+  private purgeQueuedGoalRounds(sessionId: string, replayNotices = true): void {
+    const inbox = this.opts.getInbox?.(sessionId);
+    inbox?.drainWhere((item) => item.source === "goal-round");
+    const pending = this.pendingQueuedRounds.get(sessionId);
+    if (!pending) return;
+    this.pendingQueuedRounds.delete(sessionId);
+    this.trackCancelledRoundItemId(pending.itemId);
+    const current = this.loadGoal(sessionId);
+    if (current && current.roundCount === pending.targetRoundCount) {
+      this.saveGoal(sessionId, {
+        ...current,
+        roundCount: pending.previousRoundCount,
+        updatedAt: Date.now(),
+      });
+    }
+    if (replayNotices && pending.foldedNotices.length > 0 && inbox) {
+      inbox.returnClaims(pending.foldedNotices, "nextTurn");
+    }
   }
 
   private loadGoal(sessionId: string): SessionGoalState | null {

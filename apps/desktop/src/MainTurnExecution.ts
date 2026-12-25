@@ -291,6 +291,16 @@ async function executeReservedChatTurn(
   checkTaskAccess(access, sess.providerId, sess.modelId);
   const project = rt.db.getProject(sess.projectId);
   if (!project) return { ok: false, error: "关联项目不存在" };
+  if (retry && !retry.appendToExistingAnchor) {
+    const liveMsgs = rt.db.listMessages(sessionId);
+    if (
+      liveMsgs.length !== retry.messages.length ||
+      liveMsgs.some((m, i) => m.id !== retry.messages[i]?.id) ||
+      liveMsgs[retry.fromIndex]?.role !== "user"
+    ) {
+      return { ok: false, error: "对话已更新，请重新选择要重试的消息" };
+    }
+  }
 
   const brief = hasBrief(handles);
   const raw = retry ? retry.messages.slice(0, retry.fromIndex) : rt.db.listMessages(sessionId);

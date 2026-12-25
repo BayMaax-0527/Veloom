@@ -170,7 +170,8 @@ test("fetchWithResilience opens circuit on retryable upstream faults without bla
       }),
     (err: unknown) => err instanceof Error && err.name === "AbortError"
   );
-  assert.equal(breaker.getState(url).status, "closed");
+  assert.equal(breaker.getState(url).status, "half_open");
+  assert.equal(breaker.getState(url).consecutiveFailures, 2);
 });
 
 test("extractStructuredJson repairs fenced/prose-wrapped JSON, trailing commas, and validates Zod schemas", () => {

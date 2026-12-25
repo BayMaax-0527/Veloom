@@ -51,12 +51,9 @@ export class CliAgentAuthManager {
     if (isBlockedCliProviderId(providerId)) {
       return { ok: false, providerId, error: BLOCKED_CLAUDE_POLICY_REASON };
     }
+    // Reserve new session synchronously BEFORE awaiting cancelAuth on any prior session so
+    // rapid concurrent clicks serialize cleanly and cannot leak duplicate auth child processes.
     const existingSessionId = this.activeSessionByProvider.get(providerId);
-    if (existingSessionId) {
-      await this.cancelAuth(existingSessionId);
-    }
-
-    // Reserve session synchronously before async detection so concurrent clicks cannot leak duplicate auth processes
     const sessionId = randomUUID();
     const session: ActiveAuthSession = {
       sessionId,
@@ -71,6 +68,14 @@ export class CliAgentAuthManager {
     };
     this.activeBySession.set(sessionId, session);
     this.activeSessionByProvider.set(providerId, sessionId);
+
+    if (existingSessionId) {
+      await this.cancelAuth(existingSessionId);
+      if (session.canceled) {
+        await this.cleanupSession(sessionId);
+        return { ok: false, providerId, error: "已取消登录授权" };
+      }
+    }
 
     const providers = await this.detectProvidersFn();
     if (session.canceled) {

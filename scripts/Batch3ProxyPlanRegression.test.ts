@@ -135,7 +135,7 @@ function makeFakeWindow(events: StreamEvent[]) {
     send: (channel: string, payload: unknown) => {
       if (channel === "veloom:event") events.push(payload as StreamEvent);
     },
-    mainFrame: { url: "file:///app/index.html" },
+    mainFrame: { url: "file:///app/dist/ui/index.html" },
   };
   return {
     isDestroyed: () => false,
@@ -325,6 +325,7 @@ test("R1-P1-01: Dynamic OS system proxy detection via resolveProxy across web_se
   const events: StreamEvent[] = [];
   const win = makeFakeWindow(events);
   const ipcRt = {
+    appRoot: "/app",
     mainWindow: win,
     dataDir: workDir,
     configStore: {
@@ -454,6 +455,7 @@ test("R1-P1-02 & R5-P1-02: Plan Mode blocks unsolicited ACP escalation, blocks I
 
   const liveEntry = makeLiveEntry("full-access");
   const rt = {
+    appRoot: "/app",
     db,
     mainWindow: win,
     liveSessions: new Map<string, LiveSessionEntry>([[sess.id, liveEntry]]),

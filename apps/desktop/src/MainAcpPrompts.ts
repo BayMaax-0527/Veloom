@@ -253,6 +253,16 @@ export async function handleAcpPermissionRequest(
   if (!current()) return { outcome: { outcome: "cancelled" } };
   const chosenOpt = effectiveOptions.find((o) => o.optionId === chosenOptionId);
   if (!chosenOpt) return { outcome: { outcome: "cancelled" } };
+  const isRejectChoice = chosenOpt.kind === "reject_once" || chosenOpt.kind === "reject_always";
+  if (isRejectChoice) {
+    if (chosenOpt.kind === "reject_always" && verdict.permKey) {
+      entry.approvedPermissionKeys.delete(verdict.permKey);
+    }
+    if (!hasRemainingSessionPrompts(rt, eventSessionId)) {
+      emitStage(rt, eventSessionId, entry, "waiting_response", t("rt.stage.cancelledWaiting"));
+    }
+    return { outcome: { outcome: "selected", optionId: chosenOpt.optionId } };
+  }
   if (chosenOpt.kind === "allow_always" && !permitRemember) {
     return { outcome: { outcome: "cancelled" } };
   }

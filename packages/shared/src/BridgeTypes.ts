@@ -511,7 +511,6 @@ export interface VeloomApi {
       error?: string;
     }>;
     exportDiagnostics: () => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
-    testProxy: (proxyUrl: string) => Promise<{ ok: boolean; latencyMs: number; error?: string }>;
     getRuntimeEnvCheck: () => Promise<import("./CoreTypes.js").RuntimeEnvProbeResult>;
     getStorageBreakdown: () => Promise<
       import("./CoreTypes.js").StorageBreakdownResult & { lastBackupPartial?: boolean }

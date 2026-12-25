@@ -7,14 +7,23 @@ import { appendRuntimeDiagnostic } from "./BackupDiagnostics.js";
 import {
   CrashReloadTracker,
   formatErrorSummary,
+  isAllowedIpcSenderUrl,
   isAllowedMainWindowUrl,
   isBenignTransientError,
+  sanitizeExternalHttpUrl,
 } from "./CrashGuardPolicy.js";
 import type { MainRuntime } from "./MainRuntime.js";
 import { stopActiveFileWatcher } from "./MainRuntimeWorkspace.js";
 import { veloomLogger } from "./VeloomLogger.js";
 
-export { CrashReloadTracker, formatErrorSummary, isAllowedMainWindowUrl, isBenignTransientError };
+export {
+  CrashReloadTracker,
+  formatErrorSummary,
+  isAllowedIpcSenderUrl,
+  isAllowedMainWindowUrl,
+  isBenignTransientError,
+  sanitizeExternalHttpUrl,
+};
 
 let crashGuardsInstalled = false;
 
@@ -118,36 +127,33 @@ export function attachWindowResilience(
   const allowedEntryFileUrl = rt.appRoot
     ? pathToFileURL(join(rt.appRoot, "dist", "ui", "index.html")).href
     : null;
+  const isMainWindow = () => rt.mainWindow === win || options.label === "MainWindow";
+  const isLoomiPopupWindow = () => rt.loomiPopup === win || options.label === "LoomiPopup";
   wc.on("will-navigate", (event, targetUrl) => {
     if (isAllowedMainWindowUrl(targetUrl, options.devUrl, allowedEntryFileUrl)) return;
     event.preventDefault();
     appendRuntimeDiagnostic("warn", "security", `[${options.label}] Blocked host navigation to ${targetUrl}`);
-    try {
-      const parsed = new URL(targetUrl);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        void shell.openExternal(parsed.href);
-      }
-    } catch {
-      // ignore malformed URL
+    const safeUrl = sanitizeExternalHttpUrl(targetUrl);
+    if (safeUrl) {
+      void shell.openExternal(safeUrl);
     }
   });
 
   wc.setWindowOpenHandler(({ url }) => {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        void shell.openExternal(parsed.href);
-      }
-    } catch {
-      // ignore malformed popup URL
+    const safeUrl = sanitizeExternalHttpUrl(url);
+    if (safeUrl) {
+      void shell.openExternal(safeUrl);
     }
     return { action: "deny" };
   });
 
   wc.on("render-process-gone", (_event, details) => {
-    stopActiveFileWatcher(rt);
-    if (rt.mainWindow === win || options.label === "MainWindow") {
+    const mainWin = isMainWindow();
+    if (mainWin) {
+      stopActiveFileWatcher(rt);
       rt.terminalManager?.disposeAll();
+    } else if (isLoomiPopupWindow()) {
+      rt.loomiPopupRecording = false;
     }
     appendRuntimeDiagnostic(
       "error",
@@ -166,6 +172,11 @@ export function attachWindowResilience(
         if (options.reloadTarget) options.reloadTarget();
         else win.webContents.reload();
       }, 350);
+      return;
+    }
+
+    if (!mainWin) {
+      if (!win.isDestroyed()) win.hide();
       return;
     }
 

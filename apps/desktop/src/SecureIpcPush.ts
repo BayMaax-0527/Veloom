@@ -30,6 +30,12 @@ export interface SendRendererEventOptions {
    * guaranteeing the latest state is always flushed at the end of the window.
    */
   coalesceMs?: number;
+  /**
+   * Optional sub-key within `(webContentsId, channel)` so distinct entities
+   * (e.g. different `sessionId`s sharing `veloom:agent:jobsUpdated`) coalesce
+   * and flush independently without overwriting or cancelling each other.
+   */
+  coalesceKey?: string;
 }
 
 interface CoalescedBucket {
@@ -77,7 +83,8 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
   }
 
   const wcId = typeof wc.id === "number" ? wc.id : 0;
-  const key = `${wcId}:${channel}`;
+  const subKey = options?.coalesceKey ? `:${options.coalesceKey}` : "";
+  const key = `${wcId}:${channel}${subKey}`;
   const coalesceMs = options?.coalesceMs ?? 0;
   if (coalesceMs <= 0) {
     const existing = coalescedBuckets.get(key);
@@ -86,12 +93,20 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
         clearTimeout(existing.timer);
         existing.timer = null;
       }
+      existing.latestPayload = undefined;
       coalescedBuckets.delete(key);
     }
     return deliverNow(win, channel, payload);
   }
 
   const now = Date.now();
+  if (coalescedBuckets.size > 64) {
+    for (const [k, entry] of coalescedBuckets) {
+      if (!entry.timer && (entry.win.isDestroyed() || now - entry.lastSentAt > 60_000)) {
+        coalescedBuckets.delete(k);
+      }
+    }
+  }
   let bucket = coalescedBuckets.get(key);
   if (!bucket) {
     bucket = {
@@ -110,6 +125,7 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
   const elapsed = now - bucket.lastSentAt;
   if (elapsed >= coalesceMs && !bucket.timer) {
     bucket.lastSentAt = now;
+    bucket.latestPayload = undefined;
     return deliverNow(win, channel, payload);
   }
 
@@ -119,7 +135,9 @@ export function sendTypedRendererEvent<C extends VeloomPushChannel>(
     activeBucket.timer = setTimeout(() => {
       activeBucket.timer = null;
       activeBucket.lastSentAt = Date.now();
-      deliverNow(activeBucket.win, activeBucket.channel, activeBucket.latestPayload);
+      const pendingPayload = activeBucket.latestPayload;
+      activeBucket.latestPayload = undefined;
+      deliverNow(activeBucket.win, activeBucket.channel, pendingPayload);
       if (coalescedBuckets.get(key) === activeBucket) {
         coalescedBuckets.delete(key);
       }

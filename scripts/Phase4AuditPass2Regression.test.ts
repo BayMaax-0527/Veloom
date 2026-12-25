@@ -585,9 +585,11 @@ test("BE2-P1-6: GoalDriver folds subagent notices into resumed goal round and pu
   assert.match(snap.nextTurn[0]!.text, /subagent_completed id="sub2"/);
   assert.match(snap.nextTurn[0]!.text, /<goal_round\b/);
 
-  // Pausing goal purges queued goal-round item so it never fires after pause
+  // Pausing goal purges goal-round, replays folded subagent notices, and rolls back roundCount
   driver.pauseGoal("s1");
-  assert.equal(inbox.snapshot().nextTurn.length, 0);
+  assert.ok(inbox.snapshot().nextTurn.every((i) => i.source === "subagent-completed"));
+  assert.equal(driver.getGoal("s1")?.roundCount, 1);
+  inbox.clear();
 
   // Same for terminal complete & clearGoal
   driver.resumeGoal("s1");

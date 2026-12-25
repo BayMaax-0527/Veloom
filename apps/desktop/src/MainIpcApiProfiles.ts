@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fetchApiModels, testApiProfile } from "@veloom/acp-gateway";
 import { MASKED_SECRET, maskApiProfileForIpc } from "@veloom/config-store";
+import { canonicalizeApiProfileId } from "@veloom/config-store/StoreProfiles.js";
 import type { ApiProviderProfile } from "@veloom/shared/Types.js";
 import { GLOBAL_LOOM_ID } from "@veloom/shared/LoomTypes.js";
 import {
@@ -33,10 +34,13 @@ async function resolveMaskedApiCredentials<
 
   const saved = await rt.configStore.listApiProfiles();
   const targetUrl = normalizeProfileUrl(draft.baseUrl);
+  const canonicalDraftId = canonicalizeApiProfileId(draft.id);
   const candidate = draft.id
     ? saved.find(
         (p) =>
-          p.id === draft.id && p.protocol === draft.protocol && normalizeProfileUrl(p.baseUrl) === targetUrl
+          (p.id === draft.id || (canonicalDraftId && p.id === canonicalDraftId)) &&
+          p.protocol === draft.protocol &&
+          normalizeProfileUrl(p.baseUrl) === targetUrl
       )
     : saved.find((p) => p.protocol === draft.protocol && normalizeProfileUrl(p.baseUrl) === targetUrl);
   if (!candidate) {
@@ -66,31 +70,57 @@ export function registerApiProfiles(rt: MainRuntime) {
   const idArg = z.tuple([z.string().min(1)]);
   const idAndBoolArgs = z.tuple([z.string().min(1), z.boolean()]);
   handle("veloom:providers:listApiProfiles", () => rt.configStore.listApiProfilesPublic());
-  async function changeApiProfile(id: string, save: () => Promise<ApiProviderProfile[]>) {
+  async function changeApiProfile(rawId: string | undefined, save: () => Promise<ApiProviderProfile[]>) {
     const previous = await rt.configStore.listApiProfiles().catch(() => null);
     const updated = await save();
-    rt.providerConfigCache.delete(`api:${id}`);
+    const affectedIds = new Set<string>();
+    const canonical = canonicalizeApiProfileId(rawId);
+    if (canonical) affectedIds.add(canonical);
+    if (typeof rawId === "string" && rawId.trim() && rawId.trim() !== canonical) {
+      affectedIds.add(rawId.trim());
+    }
+    if (previous) {
+      const prevById = new Map(previous.map((p) => [p.id, p]));
+      const nextById = new Map(updated.map((p) => [p.id, p]));
+      for (const p of updated) {
+        const prev = prevById.get(p.id);
+        if (!prev || JSON.stringify(prev) !== JSON.stringify(p)) affectedIds.add(p.id);
+      }
+      for (const p of previous) {
+        if (!nextById.has(p.id)) affectedIds.add(p.id);
+      }
+    }
+    for (const id of affectedIds) {
+      rt.providerConfigCache.delete(`api:${id}`);
+    }
     invalidateTaskApprovals(rt);
     const before = previous && coreProvider(rt.cachedPreferences, previous);
     const after = coreProvider(rt.cachedPreferences, updated);
-    const prior = previous?.find((p) => p.id === id);
-    const next = updated.find((p) => p.id === id);
-    if (
-      !previous ||
-      (prior &&
-        (!next ||
-          prior.enabled !== next.enabled ||
-          prior.baseUrl !== next.baseUrl ||
-          prior.protocol !== next.protocol ||
-          !sameCoreCredentials(prior, next)))
-    )
-      sendEvent(rt, { type: "approvals_cleared", providerId: "api:" + id });
+    let usesAffectedReader = false;
+    for (const id of affectedIds) {
+      const prior = previous?.find((p) => p.id === id);
+      const next = updated.find((p) => p.id === id);
+      if (
+        !previous ||
+        (prior &&
+          (!next ||
+            prior.enabled !== next.enabled ||
+            prior.baseUrl !== next.baseUrl ||
+            prior.protocol !== next.protocol ||
+            !sameCoreCredentials(prior, next)))
+      ) {
+        sendEvent(rt, { type: "approvals_cleared", providerId: "api:" + id });
+      }
+      if (rt.loomCore.usesReader?.("api:" + id)) {
+        usesAffectedReader = true;
+      }
+    }
     const { changed } = observeChatInstances(rt, updated);
     if (
       !before ||
       before.engine !== after.engine ||
       !sameCorePlanCredentials(before, after) ||
-      rt.loomCore.usesReader?.("api:" + id)
+      usesAffectedReader
     ) {
       await rt.loomCore.settingsChanged();
     } else if (changed) notifyLoom2Updated(rt, GLOBAL_LOOM_ID, "chat-instance");

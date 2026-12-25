@@ -547,6 +547,8 @@ export function validateElicitationUrl(rawUrl: string): string | null {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return null;
     if (parsed.username || parsed.password) return null;
+    const authority = trimmed.slice(parsed.protocol.length + 2).split(/[/?#]/, 1)[0] ?? "";
+    if (authority.includes("@")) return null;
     if (isPrivateOrLocalHostname(parsed.hostname)) return null;
     return parsed.href;
   } catch {

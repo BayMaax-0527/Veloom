@@ -446,11 +446,12 @@ export async function ensureLiveSession(
       // Conversation-visible screenshots (`image_block`): persist directly to project folder (`assets/`),
       // never storing base64 in SQLite.
       if (rawStreamEvent.type === "image_block" && (rawStreamEvent.dataBase64 || rawStreamEvent.url)) {
+        const targetEventSessionId = eventSessionId;
         entry.mediaWorkQueue = entry.mediaWorkQueue
           .then(async () => {
             const saved = await materializeConversationImageToProject({
               providerId: entry.providerId,
-              sessionId,
+              sessionId: targetEventSessionId,
               projectRoot: project.path,
               mimeType: rawStreamEvent.mimeType,
               dataBase64: rawStreamEvent.dataBase64,
@@ -470,7 +471,7 @@ export async function ensureLiveSession(
             if (!saved) return;
             const materializedEvent = {
               type: "image_block" as const,
-              sessionId,
+              sessionId: targetEventSessionId,
               mimeType: saved.mimeType,
               localPath: saved.localPath,
               relativePath: saved.relativePath,
@@ -478,7 +479,7 @@ export async function ensureLiveSession(
               storageScope: saved.storageScope,
               alt: saved.alt,
             };
-            if (entry.inTurn) {
+            if (entry.inTurn && (entry.activeEventSessionId ?? sessionId) === targetEventSessionId) {
               applyTurnStreamEvent(materializedEvent);
             }
             sendEvent(rt, materializedEvent);
@@ -564,11 +565,12 @@ export async function ensureLiveSession(
 
       if (pendingToolImages) {
         const { toolCallId, images: rawImages } = pendingToolImages;
+        const targetEventSessionId = eventSessionId;
         entry.mediaWorkQueue = entry.mediaWorkQueue
           .then(async () => {
             const materialized = await materializeToolImagesToCliDir({
               providerId: entry.providerId,
-              sessionId,
+              sessionId: targetEventSessionId,
               images: rawImages,
               budget: entry.turnScreenshotBudget,
               envOptions: mediaEnvOptions,
@@ -576,11 +578,11 @@ export async function ensureLiveSession(
             if (materialized.length === 0) return;
             const mediaEvent = {
               type: "tool_call_update" as const,
-              sessionId,
+              sessionId: targetEventSessionId,
               toolCallId,
               images: materialized,
             };
-            if (entry.inTurn) {
+            if (entry.inTurn && (entry.activeEventSessionId ?? sessionId) === targetEventSessionId) {
               applyTurnStreamEvent(mediaEvent);
               sendEvent(rt, mediaEvent);
             }

@@ -359,6 +359,9 @@ export async function executeModelSwitchRetry(
     return { ok: true, deduplicated: true };
   }
   if (req.mode === "in_place") {
+    if (rt.activeTurns.has(req.sessionId)) {
+      return { ok: false, error: "当前对话正在生成" };
+    }
     if (inFlightInPlaceSessions.has(req.sessionId)) {
       return { ok: false, error: "当前会话已有正在进行的重答请求，请等待完成后再试。" };
     }
@@ -415,6 +418,28 @@ export async function executeModelSwitchRetry(
             : {}),
         };
       }
+    }
+
+    // Re-read & validate snapshot after async preview/overview lookups so concurrent mutations fail fast
+    // before forking a branch or spending LLM tokens.
+    const latestMessages = rt.db.listMessages(req.sessionId);
+    if (req.mode === "in_place") {
+      if (rt.activeTurns.has(req.sessionId)) {
+        return { ok: false, error: "当前对话正在生成" };
+      }
+      if (
+        latestMessages.length !== messages.length ||
+        latestMessages.some((m, i) => m.id !== messages[i]?.id) ||
+        latestMessages[anchor.userIdx]?.id !== anchor.userMsg.id
+      ) {
+        return { ok: false, error: "对话已更新，请重新选择要重试的消息" };
+      }
+    } else if (
+      latestMessages.length <= anchor.userIdx ||
+      latestMessages[anchor.userIdx]?.id !== anchor.userMsg.id ||
+      latestMessages[anchor.userIdx]?.content !== anchorText
+    ) {
+      return { ok: false, error: "对话已更新，请重新选择要重试的消息" };
     }
 
     const normalizedTarget = {
@@ -487,7 +512,7 @@ export async function executeModelSwitchRetry(
       anchorText,
       anchorAttachments,
       {
-        messages,
+        messages: latestMessages,
         fromIndex: anchor.userIdx,
         targetOverride: normalizedTarget,
         onBackupSessionCreated: (backup) => {

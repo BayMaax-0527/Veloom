@@ -23,6 +23,7 @@ import type {
   SpreadsheetSearchLocation,
 } from "../../../packages/shared/src/Types.js";
 import { inspectHostPathsForChat } from "./ChatAttachments.js";
+import { sanitizeExternalHttpUrl } from "./CrashGuardPolicy.js";
 import { promoteCliScreenshotToProject, readCliScreenshotDataUrl } from "./CliToolMediaStore.js";
 import { saveImageAssetToProject } from "./DocumentPromptCompiler.js";
 import {
@@ -377,19 +378,14 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:openExternalUrl",
     async (_e, rawUrl: string) => {
+      const safeUrl = sanitizeExternalHttpUrl(rawUrl);
+      if (!safeUrl) return { ok: false };
       try {
-        const parsed = new URL(rawUrl);
-        if (parsed.username || parsed.password) {
-          return { ok: false };
-        }
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          await shell.openExternal(parsed.href);
-          return { ok: true };
-        }
+        await shell.openExternal(safeUrl);
+        return { ok: true };
       } catch {
-        // ignore invalid URL
+        return { ok: false };
       }
-      return { ok: false };
     },
     { argsSchema: z.tuple([z.string()]), scope: "main-or-loomi" }
   );

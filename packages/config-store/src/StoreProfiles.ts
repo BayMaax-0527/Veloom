@@ -451,19 +451,23 @@ export async function readApiProfilesOp(
   return decoded;
 }
 
+export function canonicalizeApiProfileId(rawId: string | null | undefined): string {
+  if (typeof rawId !== "string") return "";
+  return rawId
+    .trim()
+    .toLowerCase()
+    .replace(/^api:/, "")
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function allocateUniqueApiProfileId(baseId: string, existingIds: Iterable<string>): string {
   const used = new Set<string>();
   for (const raw of existingIds) {
     const normalized = raw.trim().toLowerCase().replace(/^api:/, "");
     if (normalized) used.add(normalized);
   }
-  const base =
-    baseId
-      .trim()
-      .toLowerCase()
-      .replace(/^api:/, "")
-      .replace(/[^a-z0-9._-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+  const base = canonicalizeApiProfileId(baseId) || `api-${randomUUID().slice(0, 6)}`;
   if (!used.has(base)) return base;
   let suffix = 2;
   while (used.has(`${base}-${suffix}`)) suffix += 1;
@@ -485,7 +489,7 @@ export function upsertApiProfileOp(
       headers: input.headers,
     });
     const list = await readApiProfilesOp(apiProvidersPath, secretCodec, true);
-    const rawId = input.id.trim();
+    const rawId = typeof input.id === "string" ? input.id.trim() : "";
     const shouldAllocateUnique = Boolean(input.createNew) || !rawId;
     const baseId = rawId || input.name || `api-${randomUUID().slice(0, 6)}`;
     const cleanId = shouldAllocateUnique
@@ -493,11 +497,7 @@ export function upsertApiProfileOp(
           baseId,
           list.map((p) => p.id)
         )
-      : baseId
-          .toLowerCase()
-          .replace(/^api:/, "")
-          .replace(/[^a-z0-9._-]+/g, "-")
-          .replace(/^-+|-+$/g, "") || `api-${randomUUID().slice(0, 6)}`;
+      : canonicalizeApiProfileId(baseId) || `api-${randomUUID().slice(0, 6)}`;
     const cleanName = input.name.trim() || cleanId;
     const cleanModels = Array.from(
       new Set([

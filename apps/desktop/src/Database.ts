@@ -328,8 +328,14 @@ export class VeloomDatabase {
       const minOrder = Number(minRow?.min_order ?? 0);
       const nextOrder = reused.sortOrder <= minOrder ? reused.sortOrder : minOrder - 1;
       this.db
-        .prepare("UPDATE sessions SET sort_order = ?, updated_at = ? WHERE id = ?")
-        .run(nextOrder, now, reused.id);
+        .prepare(
+          `UPDATE sessions
+           SET provider_id = ?, model_id = NULL, thought_level = NULL, mode_id = NULL, acp_session_id = NULL,
+               plan_mode = 0, active_goal_json = NULL, loom_reference_enabled = 0, history_scope_json = NULL,
+               sort_order = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(providerId, nextOrder, now, reused.id);
       return this.getSession(reused.id)!;
     });
   }

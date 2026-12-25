@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
 import { confirmedSummaryModel } from "./ChatRecipient.js";
 import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 import type {
@@ -238,7 +239,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ...buildCliSpawnEnv(null, extraDirs, customPath),
     };
     const tools = await Promise.all(RUNTIME_PROBES.map((spec) => probeSingleTool(spec, spawnEnv)));
-    const proxySummary = "跟随系统网络";
+    const proxySummary = getActiveLocale() === "en-US" ? "System network proxy" : "跟随系统网络";
     return {
       appVersion: app.getVersion(),
       platform: process.platform,

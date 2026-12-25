@@ -502,7 +502,6 @@ const api: VeloomApi = {
     exportBackup: () => ipcRenderer.invoke("veloom:settings:exportBackup"),
     restoreBackup: () => ipcRenderer.invoke("veloom:settings:restoreBackup"),
     exportDiagnostics: () => ipcRenderer.invoke("veloom:settings:exportDiagnostics"),
-    testProxy: (proxyUrl: string) => ipcRenderer.invoke("veloom:settings:testProxy", proxyUrl),
     getRuntimeEnvCheck: () => ipcRenderer.invoke("veloom:settings:getRuntimeEnvCheck"),
     getStorageBreakdown: () => ipcRenderer.invoke("veloom:settings:getStorageBreakdown"),
     cleanupStorage: () => ipcRenderer.invoke("veloom:settings:cleanupStorage"),
