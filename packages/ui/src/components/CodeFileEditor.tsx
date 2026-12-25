@@ -5,9 +5,12 @@ import {
   Check,
   Code2,
   Copy,
+  Download,
   Edit3,
   Eye,
   FileCode2,
+  Globe,
+  Image as ImageIcon,
   ListTree,
   RefreshCw,
   Search,
@@ -17,7 +20,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Compartment, EditorState } from "@codemirror/state";
-import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import { exportHtmlDocument, openLocalHtmlInBrowser } from "./CodeFileHtmlActions.js";
+import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 import {
   Decoration,
   type DecorationSet,
@@ -65,6 +69,8 @@ interface CodeFileEditorProps {
   fileName: string;
   relativePath: string;
   filePath?: string;
+  projectRoot?: string;
+  onOpenWebUrl?: (url: string) => void;
   ext: string;
   compact?: boolean;
   initialMode?: "preview" | "edit";
@@ -97,6 +103,8 @@ export function CodeFileEditor({
   fileName,
   relativePath,
   filePath,
+  projectRoot,
+  onOpenWebUrl,
   ext,
   compact = false,
   initialMode = "preview",
@@ -569,6 +577,37 @@ export function CodeFileEditor({
           },
         ]
       : []),
+    ...(isHtml
+      ? [
+          {
+            id: "export-html-pdf",
+            label: t("ms.app.exportPdf"),
+            icon: <Download size={14} />,
+            menuOnly: true,
+            dividerBefore: true,
+            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "pdf", (m) => flashToast(m)),
+          },
+          {
+            id: "export-html-png",
+            label: t("ms.app.exportPng"),
+            icon: <ImageIcon size={14} />,
+            menuOnly: true,
+            onSelect: () => void exportHtmlDocument(draftRef.current, fileName, "png", (m) => flashToast(m)),
+          },
+          ...(filePath && projectRoot
+            ? [
+                {
+                  id: "open-html-browser",
+                  label: t("ms.app.openInBrowser"),
+                  icon: <Globe size={14} />,
+                  menuOnly: true,
+                  onSelect: () =>
+                    void openLocalHtmlInBrowser(filePath, projectRoot, onOpenWebUrl, (m) => flashToast(m)),
+                },
+              ]
+            : []),
+        ]
+      : []),
     {
       id: "copy-all",
       label: copiedAll ? t("sf.code.copiedSource") : t("sf.code.copySource"),
@@ -772,12 +811,12 @@ export function CodeFileEditor({
 
       <div className="vl-code-editor-body" ref={bodyHostRef}>
         {viewKind === "preview" && isHtml ? (
-          <iframe
+          <SandboxHtmlFrame
             key={previewKey}
             className="vl-html-preview-frame"
             title={t("sf.code.htmlPreviewTitle", { fileName })}
-            sandbox="allow-scripts"
-            srcDoc={injectSrcDocCsp(draft)}
+            html={draft}
+            mode="raw"
           />
         ) : viewKind === "preview" && isSvg && svgDataUrl ? (
           <div className="dp-image-view">

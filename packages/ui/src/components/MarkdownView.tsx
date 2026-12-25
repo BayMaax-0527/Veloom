@@ -2,9 +2,14 @@ import { t } from "@veloom/shared/I18n.js";
 import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
-import React, { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Eye } from "lucide-react";
+import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Check, Copy, Eye, Play, Square } from "lucide-react";
+import { isCompleteHtmlDocument } from "../../../shared/src/HtmlPreviewCsp.js";
 import { useT } from "../app/UseLocale.js";
+
+const LazySandboxHtmlFrame = lazy(() =>
+  import("./SandboxHtmlFrame.js").then((m) => ({ default: m.SandboxHtmlFrame }))
+);
 import type {
   Code as MdastCode,
   Heading as MdastHeading,
@@ -74,6 +79,7 @@ function CodeBlock({
 }) {
   const { t: tr } = useT();
   const [copied, setCopied] = useState(false);
+  const [inlinePreviewOpen, setInlinePreviewOpen] = useState(false);
   const lowerLang = (lang || "").trim().toLowerCase();
   const isChartFence = lowerLang === VELOOM_CHART_FENCE_LANG || lowerLang === EVERCALC_COMPAT_FENCE_LANG;
   const chartResult = useMemo(
@@ -120,6 +126,17 @@ function CodeBlock({
       <div className="md-code-head">
         <span>{lang || "text"}</span>
         <div className="md-code-head-actions">
+          {artifactLang === "html" && !isStreaming && (
+            <button
+              type="button"
+              className="md-code-copy"
+              aria-pressed={inlinePreviewOpen}
+              onClick={() => setInlinePreviewOpen((v) => !v)}
+            >
+              {inlinePreviewOpen ? <Square size={11} /> : <Play size={11} />}
+              <span>{tr(inlinePreviewOpen ? "ms.app.hideInline" : "ms.app.runInline")}</span>
+            </button>
+          )}
           {artifactLang && onPreviewArtifact && (
             <button
               type="button"
@@ -137,6 +154,19 @@ function CodeBlock({
           </button>
         </div>
       </div>
+      {inlinePreviewOpen && artifactLang === "html" && (
+        <div className="md-code-inline-preview">
+          <Suspense fallback={<div className="md-code-inline-frame" aria-busy="true" />}>
+            <LazySandboxHtmlFrame
+              className="md-code-inline-frame"
+              title={tr("ms.app.htmlDocumentTitle")}
+              html={code}
+              mode="raw"
+              inlineStage
+            />
+          </Suspense>
+        </div>
+      )}
       <pre className="md-code-pre">
         <code>{code}</code>
       </pre>
@@ -436,7 +466,12 @@ function isStandaloneCardNode(node: Nodes, ctx: RenderContext): boolean {
   if (node.type !== "code") return false;
   const c = node as MdastCode;
   const lang = c.lang?.toLowerCase();
-  if (ctx.surface && (lang === "veloom-ui" || (lang === "veloom-app" && ctx.surface.allowApp))) {
+  const isCompleteHtmlFence =
+    Boolean(ctx.surface?.allowApp) && (lang === "html" || lang === "htm") && isCompleteHtmlDocument(c.value);
+  if (
+    ctx.surface &&
+    (lang === "veloom-ui" || (lang === "veloom-app" && ctx.surface.allowApp) || isCompleteHtmlFence)
+  ) {
     const start = c.position?.start.line ?? 0;
     const end = c.position?.end.line ?? 0;
     const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
@@ -481,7 +516,14 @@ function renderBlockNode(
       const lang = c.lang?.toLowerCase();
       const surface = keyPrefix === "md" ? ctx.surface : undefined;
       const allowChart = surface && (lang === VELOOM_CHART_FENCE_LANG || lang === EVERCALC_COMPAT_FENCE_LANG);
-      if (surface && (lang === "veloom-ui" || (lang === "veloom-app" && surface.allowApp))) {
+      const isCompleteHtmlFence =
+        Boolean(surface?.allowApp) && (lang === "html" || lang === "htm") && isCompleteHtmlDocument(c.value);
+      if (
+        surface &&
+        (lang === "veloom-ui" || (lang === "veloom-app" && surface.allowApp) || isCompleteHtmlFence)
+      ) {
+        const entryKind: "veloom-ui" | "veloom-app" | "html" =
+          lang === "veloom-ui" ? "veloom-ui" : lang === "veloom-app" ? "veloom-app" : "html";
         const start = c.position?.start.line ?? 0;
         const end = c.position?.end.line ?? 0;
         const open = ctx.sourceLines?.[start - 1]?.trimStart().match(/^(`{3,}|~{3,})/)?.[0];
@@ -495,13 +537,13 @@ function renderBlockNode(
           return (
             <SurfaceEntry
               key={key}
-              kind={lang}
+              kind={entryKind}
               code={c.value}
               pending={Boolean(ctx.isStreaming && !complete)}
               bridge={{ ...surface, location }}
               expand={
                 ctx.onPreviewArtifact
-                  ? (title) => ctx.onPreviewArtifact?.(lang, c.value, title, location)
+                  ? (title) => ctx.onPreviewArtifact?.(entryKind, c.value, title, location)
                   : undefined
               }
             />

@@ -9,7 +9,7 @@ import type {
 import type { CalendarFeedConfig } from "@veloom/shared/OfficeConnectorTypes";
 import { Calendar, Code2, Copy, Download, FileSpreadsheet, FileText, GitBranch, Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
 import type { AgentController } from "../app/UseProactiveAgent.js";
@@ -709,7 +709,7 @@ export function ArtifactInspector({
   const isHtml = artifact.kind === "html";
   const Icon = isMap ? GitBranch : isHtml ? Code2 : FileText;
   const iconTone = isMap ? cardStyles.toneMap : isHtml ? cardStyles.toneHtml : cardStyles.toneDoc;
-  const safeHtml = isHtml && artifact.content ? injectSrcDocCsp(artifact.content) : undefined;
+  const hasHtmlContent = isHtml && Boolean(artifact.content);
 
   return (
     <div className={insp.canvasScroll}>
@@ -729,7 +729,7 @@ export function ArtifactInspector({
                 >
                   {artifactLabel(artifact)}
                 </span>
-                {safeHtml && (
+                {hasHtmlContent && (
                   <span className={`${cardStyles.tag} ${cardStyles.tagSuccess}`}>
                     <span className={cardStyles.statusDot} />
                     {t("dr.insp.cspSandbox")}
@@ -779,13 +779,12 @@ export function ArtifactInspector({
                 agent={agent}
                 loomiName={loomiName}
               />
-            ) : isHtml && safeHtml ? (
+            ) : hasHtmlContent && artifact.content ? (
               htmlMode === "preview" ? (
-                <iframe
+                <SandboxHtmlFrame
                   title={artifact.title}
-                  sandbox="allow-scripts"
-                  referrerPolicy="no-referrer"
-                  srcDoc={safeHtml}
+                  html={artifact.content}
+                  mode="raw"
                   className={insp.sandboxFrame}
                 />
               ) : (

@@ -121,6 +121,9 @@ const api: VeloomApi = {
     openExternalUrl: (url: string) => ipcRenderer.invoke("veloom:files:openExternalUrl", url),
     saveExportFile: (params) => ipcRenderer.invoke("veloom:files:saveExportFile", params),
     exportHtmlToPdf: (params) => ipcRenderer.invoke("veloom:files:exportHtmlToPdf", params),
+    exportHtmlToPng: (params) => ipcRenderer.invoke("veloom:files:exportHtmlToPng", params),
+    serveHtmlPreview: (filePath, projectRoot) =>
+      ipcRenderer.invoke("veloom:files:serveHtmlPreview", filePath, projectRoot),
     readSpreadsheet: (filePath, projectRoot, target) =>
       ipcRenderer.invoke("veloom:files:readSpreadsheet", filePath, projectRoot, target),
     readOfficePreview: (filePath: string, projectRoot: string) =>
@@ -259,7 +262,7 @@ const api: VeloomApi = {
   },
   surface: {
     promote: (input) => invokeContract("veloom:surface:promote", input),
-    app: (html) => invokeContract("veloom:surface:app", html),
+    app: (html, options) => invokeContract("veloom:surface:app", html, options),
     state: (request) => invokeContract("veloom:surface:state", request),
   },
   sessions: {

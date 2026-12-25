@@ -672,6 +672,7 @@ function DocumentPreviewFile({
             fileName={entry.name}
             relativePath={entry.relativePath}
             filePath={entry.path}
+            projectRoot={projectRoot}
             ext={entry.ext}
             compact
             initialMode="edit"
@@ -820,6 +821,7 @@ function DocumentPreviewFile({
             fileName={entry.name}
             relativePath={entry.relativePath}
             filePath={entry.path}
+            projectRoot={projectRoot}
             ext={entry.ext}
             compact
             initialMode={initialMode === "edit" || initialMode === "split" ? "edit" : "preview"}

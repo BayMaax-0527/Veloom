@@ -130,6 +130,7 @@ export const ZH_MARKDOWN_RICH = {
   "mr.header.exportPrint": "导出与打印",
   "mr.header.exportWord": "导出 Word",
   "mr.header.exportPdf": "导出 PDF",
+  "mr.header.exportPng": "导出长图 (PNG)",
   "mr.header.exportHtml": "导出 HTML",
   "mr.header.saveMarkdown": "另存 Markdown",
   "mr.header.printDoc": "打印文档",

@@ -289,6 +289,22 @@ async function openInteractive() {
               document.body.append(appFrame);
               const appIsolated=await appReply;
               appFrame.remove();
+              const rawFrame = document.createElement("iframe");
+              rawFrame.sandbox="allow-scripts allow-forms";
+              rawFrame.hidden=true;
+              const rawReply=new Promise(resolve=>{
+                const listener=event=>{
+                  if(event.source!==rawFrame.contentWindow || event.data?.type!=="raw_html_probe")return;
+                  window.removeEventListener("message",listener);
+                  resolve(event.origin==="null" && event.data.ok===true);
+                };
+                window.addEventListener("message",listener);
+                setTimeout(()=>resolve(false),3500);
+              });
+              rawFrame.src=await window.veloom.surface.app('<!doctype html><html><body><button id="b" onclick="window.__hit=true">go</button><script>document.getElementById("b").click();parent.postMessage({type:"raw_html_probe",ok:window.__hit===true&&!window.veloomApp&&!window.veloom},"*")</script></body></html>',{mode:"raw"});
+              document.body.append(rawFrame);
+              const rawHtmlInteractive=await rawReply;
+              rawFrame.remove();
               const segProbe = document.createElement("button");
               segProbe.className = "vl-segmented-tab";
               segProbe.textContent = "Probe";
@@ -334,7 +350,7 @@ async function openInteractive() {
               return {
                 rootMounted: rootChildren > 0,
                 rootChildren,
-                sandboxIsolated,appIsolated,
+                sandboxIsolated,appIsolated,rawHtmlInteractive,
                 ipcProjectsOk: Array.isArray(projects),ipcAgentOk,
                 ipcPreferencesOk: Boolean(prefs && typeof prefs.theme === "string"),
                 ipcBudgetOk: Boolean(budget && typeof budget.dailyExceeded === "boolean"),
@@ -500,8 +516,11 @@ async function shutDown(): Promise<void> {
       : Promise.resolve();
     const closeSessions = settle(closeAllLiveSessions(rt), "关闭活跃引擎会话");
     const disposePools = settle(
-      import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
-      "关闭会话 MCP 连接池"
+      Promise.all([
+        import("./SessionMcpPool.js").then((m) => m.disposeAllSessionMcpPools()),
+        import("./LocalHtmlPreviewServer.js").then((m) => m.closeLocalHtmlPreviewServer()),
+      ]),
+      "关闭会话 MCP 连接池与本地预览服务"
     );
     const closeCuaBridge = settle(
       Promise.all([

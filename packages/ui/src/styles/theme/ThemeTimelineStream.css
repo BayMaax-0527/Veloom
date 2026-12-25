@@ -836,3 +836,29 @@
   background: var(--vl-subtle);
   color: var(--vl-ink);
 }
+
+.md-code-inline-preview {
+  border-bottom: var(--vl-border-width) solid var(--vl-border-l1);
+  background: var(--vl-bg);
+}
+
+.md-code-inline-frame {
+  display: block;
+  width: 100%;
+  height: clamp(240px, 36vh, 420px);
+  border: 0;
+  background: var(--vl-bg);
+}
+
+.tl-outcome-inline-html {
+  margin-top: var(--vl-space-2);
+}
+
+.tl-outcome-inline-error {
+  padding: var(--vl-space-2) var(--vl-space-3);
+  border-radius: var(--vl-radius-sm);
+  border: var(--vl-border-width) solid var(--vl-border-l2);
+  background: var(--vl-subtle);
+  color: var(--vl-muted);
+  font-size: var(--vl-text-xs);
+}

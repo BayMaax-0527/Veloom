@@ -5,9 +5,12 @@ import { prepareSurfaceApp } from "./SurfaceSandbox.js";
 
 export function registerSurfaceIpc(rt: MainRuntime) {
   const popupReply = new WeakMap<Electron.WebContents, string>();
-  registerTypedIpc(rt, "veloom:surface:app", (event, html) => prepareSurfaceApp(event.sender.id, html), {
-    scope: "main-or-loomi",
-  });
+  registerTypedIpc(
+    rt,
+    "veloom:surface:app",
+    (event, html, options) => prepareSurfaceApp(event.sender.id, html, options),
+    { scope: "main-or-loomi" }
+  );
   registerTypedIpc(
     rt,
     "veloom:surface:state",

@@ -3,7 +3,7 @@ import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
 import { t } from "@veloom/shared/I18n.js";
 import { computeQuoteVersionDigest } from "@veloom/shared/SelectionQuote.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
   AlertTriangle,
@@ -18,7 +18,9 @@ import {
   Loader2,
   Maximize2,
   MoreHorizontal,
+  Play,
   RotateCcw,
+  Square,
   Workflow,
 } from "lucide-react";
 import type { TimelineBlock, TurnStage, UsageInfo } from "../../../shared/src/Types.js";
@@ -26,6 +28,8 @@ import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { ConversationImageCard } from "./SafeMediaPreview.js";
 import { WebCitationsView } from "./WebCitationsView.js";
+
+const LazyAppBlock = lazy(() => import("./surface/AppBlock.js"));
 import {
   CompactionBlockView,
   DeliverableIcon,
@@ -205,6 +209,31 @@ export function MessageTimeline({
     void locale;
     return isStreaming ? [] : extractDeliverables(blocks, projectRoot);
   }, [blocks, isStreaming, projectRoot, locale]);
+
+  const [inlineHtmlCard, setInlineHtmlCard] = useState<{
+    path: string;
+    name: string;
+    html: string | null;
+    error?: string;
+  } | null>(null);
+
+  const toggleInlineHtmlDeliverable = async (item: { path: string; name: string }) => {
+    if (inlineHtmlCard?.path === item.path) {
+      setInlineHtmlCard(null);
+      return;
+    }
+    if (!projectRoot || !window.veloom?.files?.readText) {
+      setInlineHtmlCard({ path: item.path, name: item.name, html: null, error: tr("ms.app.loadFileFailed") });
+      return;
+    }
+    setInlineHtmlCard({ path: item.path, name: item.name, html: null });
+    try {
+      const res = await window.veloom.files.readText(item.path, projectRoot);
+      setInlineHtmlCard({ path: item.path, name: item.name, html: res.content });
+    } catch {
+      setInlineHtmlCard({ path: item.path, name: item.name, html: null, error: tr("ms.app.loadFileFailed") });
+    }
+  };
 
   const plainReplyText = useMemo(
     () =>
@@ -515,26 +544,73 @@ export function MessageTimeline({
                       <span className="tl-outcome-hover-hint">{tr("cm.tl.clickPreviewRightShort")}</span>
                     </span>
                   </div>
-                  {onOpenInSpace && (
+                  {(onOpenInSpace || item.ext === ".html" || item.ext === ".htm") && (
                     <div className="tl-outcome-actions">
-                      <button
-                        type="button"
-                        className="tl-outcome-icon-btn"
-                        title={tr("cm.tl.openSpaceFullscreen")}
-                        aria-label={tr("cm.tl.openSpaceFullscreenAria", { name: item.name })}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenInSpace(item.path);
-                        }}
-                      >
-                        <Maximize2 size={14} />
-                      </button>
+                      {(item.ext === ".html" || item.ext === ".htm") && (
+                        <button
+                          type="button"
+                          className="tl-outcome-icon-btn"
+                          title={tr(
+                            inlineHtmlCard?.path === item.path
+                              ? "ms.app.collapseInline"
+                              : "ms.app.expandInline"
+                          )}
+                          aria-label={tr(
+                            inlineHtmlCard?.path === item.path
+                              ? "ms.app.collapseInline"
+                              : "ms.app.expandInline"
+                          )}
+                          aria-pressed={inlineHtmlCard?.path === item.path}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleInlineHtmlDeliverable(item);
+                          }}
+                        >
+                          {inlineHtmlCard?.path === item.path ? <Square size={12} /> : <Play size={13} />}
+                        </button>
+                      )}
+                      {onOpenInSpace && (
+                        <button
+                          type="button"
+                          className="tl-outcome-icon-btn"
+                          title={tr("cm.tl.openSpaceFullscreen")}
+                          aria-label={tr("cm.tl.openSpaceFullscreenAria", { name: item.name })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenInSpace(item.path);
+                          }}
+                        >
+                          <Maximize2 size={14} />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
             ))}
           </div>
+          {inlineHtmlCard && (
+            <div className="tl-outcome-inline-html">
+              {inlineHtmlCard.error ? (
+                <div className="tl-outcome-inline-error">{inlineHtmlCard.error}</div>
+              ) : inlineHtmlCard.html !== null ? (
+                <Suspense fallback={<div className="tl-outcome-inline-error">{tr("ms.app.loading")}</div>}>
+                  <LazyAppBlock
+                    code={inlineHtmlCard.html}
+                    rawMode
+                    fileName={inlineHtmlCard.name}
+                    active
+                    location={surface?.location}
+                    draftKey={surface?.draftKey}
+                    prefill={surface?.prefill}
+                    expand={onOpenLocalFile ? () => onOpenLocalFile(inlineHtmlCard.path) : undefined}
+                  />
+                </Suspense>
+              ) : (
+                <div className="tl-outcome-inline-error">{tr("ms.app.loading")}</div>
+              )}
+            </div>
+          )}
           {deliverables.length > 4 && (
             <button
               type="button"

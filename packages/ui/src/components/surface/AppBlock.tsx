@@ -1,8 +1,10 @@
-import { Code2, Download, PanelRightOpen, Play, Square } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Code2, Download, Image as ImageIcon, PanelRightOpen, Play, Square } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
+import { computeInlineHtmlScale, extractHtmlDocumentTitle } from "@veloom/shared/HtmlPreviewCsp.js";
 import { useT } from "../../app/UseLocale.js";
 import { getVeloomClient, tryGetVeloomClient } from "../../services/VeloomClient.js";
+import { exportHtmlDocument } from "../CodeFileHtmlActions.js";
 import type { SurfaceBridge } from "./SurfaceSession.js";
 import { fingerprint } from "./SurfaceDigest.js";
 import styles from "./AppBlock.module.css";
@@ -11,7 +13,13 @@ const intentSchema = z.strictObject({ type: z.enum(["ask", "copy", "expand"]), t
 const frameMessage = z.union([
   intentSchema,
   z.strictObject({ type: z.literal("resize"), height: z.number().finite() }),
+  z.strictObject({
+    type: z.literal("measure"),
+    width: z.number().finite(),
+    height: z.number().finite(),
+  }),
 ]);
+
 function syncTheme(target: Window | null) {
   const root = document.documentElement;
   const values = getComputedStyle(root);
@@ -46,6 +54,8 @@ export default function AppBlock({
   location,
   draftKey,
   embedded = false,
+  rawMode = false,
+  fileName,
 }: {
   code: string;
   active: boolean;
@@ -54,15 +64,21 @@ export default function AppBlock({
   location?: SurfaceBridge["location"];
   draftKey?: string;
   embedded?: boolean;
+  rawMode?: boolean;
+  fileName?: string;
 }) {
   const { t } = useT();
   const frame = useRef<HTMLIFrameElement>(null);
+  const stageBoxRef = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState("");
   const [source, setSource] = useState(false);
   const [busy, setBusy] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [status, setStatus] = useState("");
   const [intent, setIntent] = useState<z.infer<typeof intentSchema>>();
+  const [autoFit, setAutoFit] = useState(true);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
   const version = useRef(0);
   const lastRequest = useRef(0);
   const acceptingRef = useRef(false);
@@ -73,6 +89,26 @@ export default function AppBlock({
   useEffect(() => {
     setIntent(undefined);
   }, [draftKey]);
+
+  const cardTitle = useMemo(() => {
+    if (rawMode) {
+      return extractHtmlDocumentTitle(code) || fileName || t("ms.app.htmlDocumentTitle");
+    }
+    return t("ms.app.title");
+  }, [rawMode, code, fileName, t]);
+  const chromeName = fileName || (rawMode ? "index.html" : "VeloomApp.html");
+
+  const computedScale = useMemo(() => {
+    if (embedded || !naturalSize || !stageSize) return 1;
+    return computeInlineHtmlScale({
+      contentW: naturalSize.width,
+      contentH: naturalSize.height,
+      stageW: stageSize.width,
+      stageH: stageSize.height,
+    });
+  }, [embedded, naturalSize, stageSize]);
+  const appliedScale = embedded || !autoFit ? 1 : computedScale;
+
   const stop = useCallback(() => {
     version.current++;
     acceptingRef.current = false;
@@ -81,16 +117,40 @@ export default function AppBlock({
     setAccepting(false);
     setIntent(undefined);
     setStatus("");
+    setNaturalSize(null);
   }, []);
+
   useEffect(() => {
-    if (active && url) syncTheme(frame.current?.contentWindow ?? null);
-  }, [active, url]);
+    if (active && url && !rawMode) syncTheme(frame.current?.contentWindow ?? null);
+  }, [active, url, rawMode]);
+
+  useEffect(() => {
+    if (!url || embedded) return;
+    frame.current?.contentWindow?.postMessage({ type: "scale", scale: appliedScale }, "*");
+  }, [url, embedded, appliedScale]);
+
+  useEffect(() => {
+    if (embedded || !url || !stageBoxRef.current || typeof ResizeObserver === "undefined") return;
+    const el = stageBoxRef.current;
+    const measureBox = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0)
+        setStageSize((prev) => (prev?.width === w && prev?.height === h ? prev : { width: w, height: h }));
+    };
+    measureBox();
+    const ro = new ResizeObserver(measureBox);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [embedded, url]);
+
   useEffect(
     () => () => {
       version.current++;
     },
     []
   );
+
   // The sandbox can post its first message as soon as the frame is mounted.
   useLayoutEffect(() => {
     if (!url) return;
@@ -106,12 +166,18 @@ export default function AppBlock({
       const result = frameMessage.safeParse(event.data);
       if (!result.success) return;
       const data = result.data;
+      if (data.type === "measure") {
+        setNaturalSize({ width: data.width, height: data.height });
+        return;
+      }
       if (data.type === "resize") {
-        height = Math.round(Math.max(120, Math.min(data.height, 640)));
-        resize ||= requestAnimationFrame(() => {
-          resize = 0;
-          if (frame.current) frame.current.height = String(height);
-        });
+        if (embedded) {
+          height = Math.round(Math.max(120, Math.min(data.height, 640)));
+          resize ||= requestAnimationFrame(() => {
+            resize = 0;
+            if (frame.current) frame.current.height = String(height);
+          });
+        }
         return;
       }
       if (
@@ -129,18 +195,21 @@ export default function AppBlock({
       setStatus("");
       setIntent((previous) => previous ?? data);
     };
-    const observer = new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null));
-    observer.observe(document.documentElement, {
+    const observer = !rawMode
+      ? new MutationObserver(() => syncTheme(frame.current?.contentWindow ?? null))
+      : null;
+    observer?.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["data-theme", "data-palette", "data-accent", "style"],
     });
     window.addEventListener("message", receive);
     return () => {
       cancelAnimationFrame(resize);
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener("message", receive);
     };
-  }, [url, active, expand, prefill]);
+  }, [url, active, expand, prefill, embedded, rawMode]);
+
   const start = async () => {
     const current = ++version.current;
     lastRequest.current = 0;
@@ -148,7 +217,10 @@ export default function AppBlock({
     setIntent(undefined);
     setStatus("");
     try {
-      const prepared = await getVeloomClient().surface.app(code);
+      const prepared = await getVeloomClient().surface.app(code, {
+        mode: rawMode ? "raw" : "app",
+        inlineStage: !embedded,
+      });
       if (current !== version.current) return;
       if (!/^veloom-app:\/\/sandbox\/[a-f0-9-]{36}$/.test(prepared)) throw Error();
       setUrl(prepared);
@@ -158,6 +230,7 @@ export default function AppBlock({
       if (current === version.current) setBusy(false);
     }
   };
+
   const accept = async () => {
     if (!intent || acceptingRef.current) return;
     const pending = intent;
@@ -165,7 +238,7 @@ export default function AppBlock({
     const startDraftKey = latest.current.draftKey;
     if (pending.type === "expand") {
       setIntent(undefined);
-      expand?.(latest.current.t("ms.app.title"));
+      expand?.(cardTitle);
       return;
     }
     acceptingRef.current = true;
@@ -226,28 +299,32 @@ export default function AppBlock({
       }
     }
   };
+
   const download = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([code], { type: "text/html" }));
-    a.download = "VeloomApp.html";
+    a.download = chromeName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  const oversized = code.length > 262144;
+
+  const maxLimit = rawMode ? 4 * 1024 * 1024 : 262144;
+  const oversized = code.length > maxLimit;
 
   return (
     <section
       className={styles.app}
       data-veloom-surface="app"
+      data-raw-html={rawMode ? "true" : undefined}
       data-embedded={embedded ? "true" : undefined}
-      aria-label={t("ms.app.title")}
+      aria-label={cardTitle}
     >
       <header className={styles.head}>
         <span className={styles.icon} aria-hidden="true">
           <Code2 size={15} strokeWidth={1.75} />
         </span>
         <div className={styles.headMain}>
-          <span className={styles.title}>{t("ms.app.title")}</span>
+          <span className={styles.title}>{cardTitle}</span>
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${styles.tagPurple}`}>{t("ms.app.htmlInteractiveView")}</span>
             <span className={`${styles.tag} ${url ? styles.tagSuccess : styles.tagTeal}`}>
@@ -256,33 +333,53 @@ export default function AppBlock({
             </span>
           </div>
         </div>
-        {(!embedded || expand) && (
-          <div className={styles.headTools}>
-            {!embedded && (
-              <button
-                type="button"
-                className={styles.iconBtn}
-                aria-label={t("ms.app.viewSource")}
-                title={source ? t("ms.app.backToView") : t("ms.app.viewSource")}
-                aria-pressed={source}
-                onClick={() => setSource(!source)}
-              >
-                <Code2 size={14} strokeWidth={1.75} />
-              </button>
-            )}
-            {expand && (
-              <button
-                type="button"
-                className={styles.iconBtn}
-                aria-label={t("ms.app.openInRightPane")}
-                title={t("ms.app.openInRightPane")}
-                onClick={() => expand(t("ms.app.title"))}
-              >
-                <PanelRightOpen size={14} strokeWidth={1.75} />
-              </button>
-            )}
-          </div>
-        )}
+        <div className={styles.headTools}>
+          {!embedded && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={t("ms.app.exportPdf")}
+              title={t("ms.app.exportPdf")}
+              onClick={() => void exportHtmlDocument(code, cardTitle, "pdf", (msg) => setStatus(msg))}
+            >
+              <Download size={14} strokeWidth={1.75} />
+            </button>
+          )}
+          {!embedded && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={t("ms.app.exportPng")}
+              title={t("ms.app.exportPng")}
+              onClick={() => void exportHtmlDocument(code, cardTitle, "png", (msg) => setStatus(msg))}
+            >
+              <ImageIcon size={14} strokeWidth={1.75} />
+            </button>
+          )}
+          {!embedded && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={t("ms.app.viewSource")}
+              title={source ? t("ms.app.backToView") : t("ms.app.viewSource")}
+              aria-pressed={source}
+              onClick={() => setSource(!source)}
+            >
+              <Code2 size={14} strokeWidth={1.75} />
+            </button>
+          )}
+          {expand && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              aria-label={t("ms.app.openInRightPane")}
+              title={t("ms.app.openInRightPane")}
+              onClick={() => expand(cardTitle)}
+            >
+              <PanelRightOpen size={14} strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
       </header>
 
       <div className={styles.body}>
@@ -294,7 +391,7 @@ export default function AppBlock({
         {!source && !url && (
           <div className={styles.stage}>
             <div className={styles.stageChrome}>
-              <span>VeloomApp.html</span>
+              <span>{chromeName}</span>
               <span>{t("ms.app.secureSandbox")}</span>
             </div>
             <div className={styles.stageNotice}>
@@ -305,19 +402,41 @@ export default function AppBlock({
         {url && (
           <div className={styles.stage} hidden={source || !active}>
             <div className={styles.stageChrome}>
-              <span>VeloomApp.html</span>
-              <span>{t("ms.app.runningIsolated")}</span>
+              <span>{chromeName}</span>
+              <div className={styles.stageChromeRight}>
+                {!embedded && (
+                  <button
+                    type="button"
+                    className={styles.scaleToggle}
+                    title={t("ms.app.scaleToggleTitle")}
+                    aria-pressed={autoFit}
+                    onClick={() => setAutoFit((v) => !v)}
+                  >
+                    {autoFit
+                      ? t("ms.app.scaleAuto", { percent: Math.round(appliedScale * 100) })
+                      : t("ms.app.scaleOriginal")}
+                  </button>
+                )}
+                <span>{t("ms.app.runningIsolated")}</span>
+              </div>
             </div>
-            <iframe
-              ref={frame}
-              title={t("ms.app.previewTitle")}
-              src={url}
-              sandbox="allow-scripts"
-              hidden={source || !active}
-              height="240"
-              referrerPolicy="no-referrer"
-              onLoad={() => syncTheme(frame.current?.contentWindow ?? null)}
-            />
+            <div ref={stageBoxRef} className={embedded ? styles.stageFrameFluid : styles.stageFrameFixed}>
+              <iframe
+                ref={frame}
+                title={t("ms.app.previewTitle")}
+                src={url}
+                sandbox="allow-scripts allow-forms"
+                hidden={source || !active}
+                height={embedded ? "240" : undefined}
+                referrerPolicy="no-referrer"
+                onLoad={() => {
+                  if (!rawMode) syncTheme(frame.current?.contentWindow ?? null);
+                  if (!embedded && appliedScale !== 1) {
+                    frame.current?.contentWindow?.postMessage({ type: "scale", scale: appliedScale }, "*");
+                  }
+                }}
+              />
+            </div>
           </div>
         )}
         {intent && (

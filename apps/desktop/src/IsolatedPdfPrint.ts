@@ -1,32 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { BrowserWindow, session } from "electron";
+import { buildIsolatedPdfHtml, ISOLATED_PDF_CSP } from "@veloom/shared/HtmlPreviewCsp.js";
 
-export const ISOLATED_PDF_CSP =
-  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;";
+export { buildIsolatedPdfHtml, ISOLATED_PDF_CSP };
 
-/**
- * Injects strict offline CSP into HTML so isolated PDF printing can never fetch remote
- * stylesheets, scripts, fonts, or images.
- */
-export function buildIsolatedPdfHtml(rawHtml: string): string {
-  const cspTag = `<meta http-equiv="Content-Security-Policy" content="${ISOLATED_PDF_CSP}">`;
-  const source = String(rawHtml ?? "");
-  let injectedHead = false;
-  const isolatedHtml = source.replace(/<!--[\s\S]*?-->|<head\b[^>]*>/gi, (match) => {
-    if (injectedHead || match.startsWith("<!--")) return match;
-    injectedHead = true;
-    return `${match}${cspTag}`;
-  });
-  return injectedHead
-    ? isolatedHtml
-    : `<!doctype html><html><head><meta charset="utf-8">${cspTag}</head><body>${source}</body></html>`;
-}
-
-/**
- * Renders self-contained HTML to PDF bytes inside a zero-JS, zero-network ephemeral
- * BrowserWindow partition. Waits for load and inline data-URI asset decode before printing.
- */
-export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
+async function withIsolatedStaticWindow<T>(
+  rawHtml: string,
+  width: number,
+  height: number,
+  fn: (win: BrowserWindow) => Promise<T>
+): Promise<T> {
   const partitionName = `veloom-pdf-export-${randomUUID()}`;
   const pdfSession = session.fromPartition(partitionName);
   pdfSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
@@ -37,8 +20,9 @@ export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
   });
   const win = new BrowserWindow({
     show: false,
-    width: 960,
-    height: 1200,
+    width,
+    height,
+    backgroundColor: "#ffffff",
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -63,14 +47,66 @@ export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
     await loaded;
     // Allow Chromium compositor one frame to decode inline data: images & embedded fonts.
     await new Promise((resolve) => setTimeout(resolve, 60));
+    return await fn(win);
+  } finally {
+    if (!win.isDestroyed()) win.destroy();
+    await pdfSession.clearStorageData().catch(() => {});
+  }
+}
+
+/**
+ * Renders self-contained HTML to PDF bytes inside a zero-JS, zero-network ephemeral
+ * BrowserWindow partition. Waits for load and inline data-URI asset decode before printing.
+ */
+export async function printHtmlToPdfBuffer(rawHtml: string): Promise<Buffer> {
+  return withIsolatedStaticWindow(rawHtml, 960, 1200, async (win) => {
     const pdfBytes = await win.webContents.printToPDF({
       printBackground: true,
       pageSize: "A4",
       margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
     });
     return Buffer.from(pdfBytes);
-  } finally {
-    if (!win.isDestroyed()) win.destroy();
-    await pdfSession.clearStorageData().catch(() => {});
-  }
+  });
+}
+
+/**
+ * Renders self-contained HTML to a crisp full-length PNG image inside the exact same
+ * zero-JS, zero-network ephemeral BrowserWindow. Uses CDP captureBeyondViewport so tall
+ * Markdown / HTML documents capture cleanly without running page JavaScript.
+ */
+export async function captureHtmlToPngBuffer(
+  rawHtml: string,
+  options?: { width?: number; maxHeight?: number }
+): Promise<Buffer> {
+  const width = Math.max(480, Math.min(1600, Math.round(options?.width ?? 960)));
+  const maxHeight = Math.max(800, Math.min(12000, Math.round(options?.maxHeight ?? 10000)));
+  return withIsolatedStaticWindow(rawHtml, width, 1200, async (win) => {
+    const dbg = win.webContents.debugger;
+    try {
+      dbg.attach("1.3");
+      const metrics = (await dbg.sendCommand("Page.getLayoutMetrics")) as {
+        cssContentSize?: { width?: number; height?: number };
+        contentSize?: { width?: number; height?: number };
+      };
+      const content = metrics.cssContentSize ?? metrics.contentSize;
+      const clipWidth = Math.max(width, Math.min(1600, Math.ceil(content?.width ?? width)));
+      const clipHeight = Math.max(240, Math.min(maxHeight, Math.ceil(content?.height ?? 1200)));
+      const shot = (await dbg.sendCommand("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width: clipWidth, height: clipHeight, scale: 2 },
+      })) as { data: string };
+      return Buffer.from(shot.data, "base64");
+    } catch {
+      const image = await win.webContents.capturePage();
+      return image.toPNG();
+    } finally {
+      try {
+        if (dbg.isAttached()) dbg.detach();
+      } catch {
+        // ignore
+      }
+    }
+  });
 }

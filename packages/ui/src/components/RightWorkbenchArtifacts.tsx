@@ -1,9 +1,10 @@
 import { SurfaceEntry } from "./surface/SurfaceEntry.js";
 import type { SurfaceLocation } from "./surface/SurfaceSession.js";
 import { useEffect, useId, useMemo, useState } from "react";
-import { BarChart3, Eye } from "lucide-react";
-import { injectSrcDocCsp } from "../../../shared/src/HtmlPreviewCsp.js";
+import { BarChart3, Download, Eye, Image as ImageIcon } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
+import { pushFloatingToast } from "./FloatingToast.js";
+import { SandboxHtmlFrame } from "./SandboxHtmlFrame.js";
 import type { ArtifactPreviewLang } from "./RightWorkbenchTypes.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
 import { VeloomChartCard, VeloomChartErrorCard, tryPrepareVeloomChart } from "./charts/VeloomChartCard.js";
@@ -59,6 +60,22 @@ export function ArtifactPreviewTab({
   }, [active, isChart, lang, code, title, onRegisterSendAction, onSendToChat, surface, t]);
 
   const svgSrc = lang === "svg" ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(code)}` : "";
+  const canExportHtml = lang === "html" || lang === "veloom-app";
+  const handleExportHtml = async (format: "pdf" | "png") => {
+    const files = window.veloom?.files;
+    if (!files) return;
+    const base = (title || "VeloomPreview").replace(/\.[^.]+$/, "");
+    const res =
+      format === "pdf"
+        ? await files.exportHtmlToPdf({ defaultFileName: `${base}.pdf`, html: code })
+        : await files.exportHtmlToPng({ defaultFileName: `${base}.png`, html: code });
+    if (res.canceled) return;
+    if (res.ok && res.savedPath) {
+      pushFloatingToast(t("ms.app.exportSuccess", { path: res.savedPath }), { tone: "info" });
+    } else if (res.error) {
+      pushFloatingToast(t("ms.app.exportFailed", { error: res.error }), { tone: "error" });
+    }
+  };
 
   return (
     <div className="dp-root" style={{ display: active ? "flex" : "none" }}>
@@ -75,6 +92,28 @@ export function ArtifactPreviewTab({
           </span>
         </div>
         <div className="rp-subtoolbar-actions">
+          {canExportHtml && (
+            <>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                title={t("ms.app.exportPdf")}
+                onClick={() => void handleExportHtml("pdf")}
+              >
+                <Download size={13} />
+                <span>{t("ms.app.exportPdf")}</span>
+              </button>
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                title={t("ms.app.exportPng")}
+                onClick={() => void handleExportHtml("png")}
+              >
+                <ImageIcon size={13} />
+                <span>{t("ms.app.exportPng")}</span>
+              </button>
+            </>
+          )}
           <ViewFilterStrip
             ariaLabel={t("dr.art.modeSwitchAria")}
             groupKey={`artifact-mode:${tabId ?? fallbackGroupId}`}
@@ -145,12 +184,7 @@ export function ArtifactPreviewTab({
             </div>
           </div>
         ) : lang === "html" ? (
-          <iframe
-            className="vl-html-preview-frame"
-            title={title}
-            sandbox="allow-scripts"
-            srcDoc={injectSrcDocCsp(code)}
-          />
+          <SandboxHtmlFrame className="vl-html-preview-frame" title={title} html={code} mode="raw" />
         ) : (
           <div className="dp-image-view">
             <div className="dp-image-stage">

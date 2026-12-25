@@ -147,6 +147,7 @@ export function MarkdownEditorHeader({
         [
           ["docx", "mr.header.exportWord"],
           ["pdf", "mr.header.exportPdf"],
+          ["png", "mr.header.exportPng"],
           ["html", "mr.header.exportHtml"],
           ["markdown", "mr.header.saveMarkdown"],
           ["print", "mr.header.printDoc"],

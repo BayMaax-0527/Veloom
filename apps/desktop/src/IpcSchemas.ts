@@ -707,6 +707,14 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
       html: z.string(),
     }),
   ]),
+  "veloom:files:exportHtmlToPng": z.tuple([
+    z.strictObject({
+      defaultFileName: nonEmptyStr,
+      html: z.string(),
+      width: finiteNum.optional(),
+    }),
+  ]),
+  "veloom:files:serveHtmlPreview": z.tuple([nonEmptyStr, nonEmptyStr]),
   "veloom:files:readSpreadsheet": z.tuple([nonEmptyStr, nonEmptyStr, spreadsheetTargetSchema]),
   "veloom:files:setActiveCanvas": z.tuple([nonEmptyStr, activeCanvasSchema]),
   "veloom:files:resolveDraft": z.tuple([
@@ -728,7 +736,26 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:loomi:context": emptyTuple,
   "veloom:loomi:drop": z.tuple([z.array(z.string().min(1).max(4096))]),
   "veloom:loomi:stop": z.tuple([boundedId]),
-  "veloom:surface:app": z.tuple([z.string().min(1).max(262144)]),
+  "veloom:surface:app": z.union([
+    z.tuple([
+      z
+        .string()
+        .min(1)
+        .max(4 * 1024 * 1024),
+    ]),
+    z.tuple([
+      z
+        .string()
+        .min(1)
+        .max(4 * 1024 * 1024),
+      z
+        .strictObject({
+          mode: z.enum(["app", "raw"]).optional(),
+          inlineStage: z.boolean().optional(),
+        })
+        .optional(),
+    ]),
+  ]),
   "veloom:surface:promote": z.tuple([surfacePromotion]),
   "veloom:surface:state": z.tuple([surfaceRequest]),
   "veloom:loomi:chat": z.tuple([z.string().trim(), domainScopeEnum, popupForegroundOptions.optional()]),

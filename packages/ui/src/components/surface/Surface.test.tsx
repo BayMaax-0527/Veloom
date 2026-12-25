@@ -282,7 +282,7 @@ describe("Veloom Surface", () => {
     expect(container.querySelector("iframe")).toBeNull();
     fireEvent.click(run);
     const frame = await view.findByTitle("应用预览");
-    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
     expect(frame.hasAttribute("srcdoc")).toBe(false);
     fireEvent.click(view.getByText("停止"));
     expect(container.querySelector("iframe")).toBeNull();

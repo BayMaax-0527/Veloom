@@ -17,6 +17,7 @@ interface DeepSmokeProbePayload {
   rootChildren: number;
   sandboxIsolated: boolean;
   appIsolated: boolean;
+  rawHtmlInteractive: boolean;
   ipcProjectsOk: boolean;
   ipcAgentOk: boolean;
   ipcPreferencesOk: boolean;
@@ -91,6 +92,8 @@ async function main() {
     }
     if (!probe.appIsolated)
       throw new Error("Surface AppBlock isolation/inline-script probe failed: " + JSON.stringify(probe));
+    if (!probe.rawHtmlInteractive)
+      throw new Error("Raw HTML sandbox inline-script probe failed: " + JSON.stringify(probe));
     if (!probe.sandboxIsolated) {
       throw new Error(`Renderer contextIsolation / sandbox check failed: ${JSON.stringify(probe)}`);
     }

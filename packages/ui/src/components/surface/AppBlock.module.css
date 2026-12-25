@@ -151,7 +151,7 @@
     overflow: hidden;
   }
   .stageChrome {
-    height: 26px;
+    height: 28px;
     padding: 0 10px;
     display: flex;
     align-items: center;
@@ -161,6 +161,51 @@
     background: var(--vl-subtle);
     font-size: var(--vl-text-2xs);
     color: var(--vl-muted);
+  }
+  .stageChromeRight {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .scaleToggle {
+    height: 20px;
+    padding: 0 8px;
+    border-radius: var(--vl-radius-pill);
+    corner-shape: round;
+    border: var(--vl-border-width) solid var(--vl-border-l2);
+    background: var(--vl-loomi-card-bg);
+    color: var(--vl-ink-2);
+    font: inherit;
+    font-size: var(--vl-text-2xs);
+    font-weight: var(--vl-weight-medium);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .scaleToggle:hover {
+    background: var(--vl-hover-solid);
+    color: var(--vl-ink);
+  }
+  .scaleToggle:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+  .stageFrameFixed {
+    width: 100%;
+    height: clamp(320px, 48vh, 540px);
+    overflow: auto;
+    background: var(--vl-loomi-card-bg);
+  }
+  .stageFrameFixed iframe {
+    display: block;
+    border: none;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    background: var(--vl-loomi-card-bg);
+  }
+  .stageFrameFluid {
+    width: 100%;
   }
   .stageNotice {
     padding: 10px 12px;

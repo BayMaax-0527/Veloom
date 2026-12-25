@@ -18,7 +18,7 @@ export function SurfaceEntry({
   active = true,
   embedded = false,
 }: {
-  kind: "veloom-ui" | "veloom-app";
+  kind: "veloom-ui" | "veloom-app" | "html";
   code: string;
   bridge: SurfaceBridge;
   expand?: (title: string) => void;
@@ -84,6 +84,7 @@ export function SurfaceEntry({
           <AppBlock
             key={JSON.stringify([bridge.location, bridge.draftKey]) + code}
             code={code}
+            rawMode={kind === "html"}
             expand={expand}
             active={active}
             embedded={embedded}

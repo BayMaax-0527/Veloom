@@ -368,6 +368,18 @@
   .error .source {
     margin: 0 14px 14px;
   }
+  .panel[data-density="compact"] .head {
+    padding: 10px 12px 8px;
+    gap: 8px;
+  }
+  .panel[data-density="compact"] .panelBody {
+    padding: 0 12px 10px;
+    max-height: clamp(320px, 48vh, 540px);
+    overflow-y: auto;
+  }
+  .panel[data-density="compact"] .foot {
+    padding: 6px 12px;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .panel,

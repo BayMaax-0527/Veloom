@@ -485,6 +485,7 @@ export function SpaceViewEditorStage({
             fileName={openFile.name}
             relativePath={openFile.relativePath}
             filePath={openFile.path}
+            projectRoot={projectRoot}
             ext={openFile.ext}
             initialMode="edit"
             autoSaveScope="space"
@@ -723,6 +724,7 @@ export function SpaceViewEditorStage({
             fileName={openFile.name}
             relativePath={openFile.relativePath}
             filePath={openFile.path}
+            projectRoot={projectRoot}
             ext={openFile.ext}
             initialLine={location?.kind === "line" ? location.line : undefined}
             lineLocation={location?.kind === "line" ? location : undefined}

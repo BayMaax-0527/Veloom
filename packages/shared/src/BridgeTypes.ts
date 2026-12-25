@@ -68,7 +68,7 @@ import type {
 
 export interface VeloomApi {
   surface: {
-    app: (html: string) => Promise<string>;
+    app: (html: string, options?: import("./HtmlPreviewCsp.js").SurfaceAppOptions) => Promise<string>;
     promote: (input: import("./surface/SurfaceStorage.js").SurfacePromotion) => Promise<boolean>;
     state: (
       request: import("./surface/SurfaceStorage.js").SurfaceRequest
@@ -177,6 +177,12 @@ export interface VeloomApi {
       defaultFileName: string;
       html: string;
     }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    exportHtmlToPng: (params: {
+      defaultFileName: string;
+      html: string;
+      width?: number;
+    }) => Promise<{ ok: boolean; savedPath?: string; canceled?: boolean; error?: string }>;
+    serveHtmlPreview: (filePath: string, projectRoot: string) => Promise<{ url: string }>;
     readSpreadsheet: (
       filePath: string,
       projectRoot: string,

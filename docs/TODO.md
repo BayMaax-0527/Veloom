@@ -82,7 +82,7 @@
 > 2. **插件/Skill 优先**：第三方平台接入与垂直批处理技能全部交给插件与 Skill 生态按需安装，本体绝不膨胀；
 > 3. **本体只建 4 块最基础、最通用、不限制 AI、且强耦合界面/安全边界的薄底座**，交付物始终保持开放标准文件（`.md` / `.html` / `.docx` / `.xlsx` / `.pptx` / `.pdf` / 通用音视频）。
 
-- [ ] **VEL-BASE-HTML-INTERACTIVE · 修复右栏 HTML 预览生产态无法交互 Bug、标准 HTML 反向接入对话内交互与通用导出 PDF / 高清图**
+- [x] **VEL-BASE-HTML-INTERACTIVE · 修复右栏 HTML 预览生产态无法交互 Bug、标准 HTML 反向接入对话内交互与通用导出 PDF / 高清图**（2026-12-25 已合入 `main`）
   - **已定位根因**：生产态主机窗口 CSP（[HtmlPreviewCsp.ts](../packages/shared/src/HtmlPreviewCsp.ts)）为 `script-src 'self' 'wasm-unsafe-eval'`（不含 `'unsafe-inline'`），而 [CodeFileEditor.tsx](../packages/ui/src/components/CodeFileEditor.tsx)、[RightWorkbenchArtifacts.tsx](../packages/ui/src/components/RightWorkbenchArtifacts.tsx) 与 [RightAgentRichInspector.tsx](../packages/ui/src/components/RightAgentRichInspector.tsx) 使用 `<iframe srcDoc>`，按 Chromium 规范强继承父窗口 CSP 导致内联 `<script>`/`onclick` 全部被拦截；同时 `sandbox="allow-scripts"` 缺失 `allow-forms`。
   - **已定修复与交互设计**：
     1. 默认 HTML 预览（工作区 `.html`、聊天 HTML 代码块、Loomi HTML 卡片）不切入带持久化登录态与联网权限的右栏 `<webview>`（`persist:veloom-browser`），而是复用现有离线自定义协议 [SurfaceSandbox.ts](../apps/desktop/src/SurfaceSandbox.ts)（新增不注入 `AppBlock` 默认样式的 `raw` 模式并放行 `allow-forms`），以独立离线 HTTP CSP 响应头脱离父窗口继承，保留「预览 ↔ 源码」切换、AI 修订确认卡与零外网泄露隔离；

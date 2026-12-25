@@ -20,7 +20,7 @@ import {
   sanitizeInlineTextStyle,
 } from "./RichFormatting.js";
 
-export type MarkdownExportFormat = "html" | "docx" | "pdf" | "markdown" | "print";
+export type MarkdownExportFormat = "html" | "docx" | "pdf" | "png" | "markdown" | "print";
 
 export interface MarkdownExportResult {
   ok: boolean;
@@ -634,6 +634,14 @@ export async function exportMarkdownToFile(
       const html = buildStandaloneDocumentHtml(title || baseName, resolvedMarkdown);
       return await veloom.files.exportHtmlToPdf({
         defaultFileName: `${baseName}.pdf`,
+        html,
+      });
+    }
+
+    if (format === "png") {
+      const html = buildStandaloneDocumentHtml(title || baseName, resolvedMarkdown);
+      return await veloom.files.exportHtmlToPng({
+        defaultFileName: `${baseName}.png`,
         html,
       });
     }

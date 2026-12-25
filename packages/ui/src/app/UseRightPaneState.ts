@@ -119,6 +119,17 @@ export function useRightPaneHandlers(opts: {
     [setNavTab, setShowRightPane, setRequestedWebUrl]
   );
 
+  useEffect(() => {
+    const onOpenWebUrl = (e: Event) => {
+      const url = (e as CustomEvent<{ url?: string }>).detail?.url;
+      if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+        void handleOpenWebUrl(url);
+      }
+    };
+    window.addEventListener("veloom:open-web-url", onOpenWebUrl);
+    return () => window.removeEventListener("veloom:open-web-url", onOpenWebUrl);
+  }, [handleOpenWebUrl]);
+
   const handlePreviewArtifact = useCallback(
     async (
       lang: ArtifactPreviewRequest["lang"],

@@ -432,6 +432,7 @@ function MarkdownEditorDocument({
             html: "HTML",
             docx: "Word (.docx)",
             pdf: "PDF",
+            png: "PNG",
             markdown: "Markdown",
             print: t("cc.mdEditor.printLabel"),
           };

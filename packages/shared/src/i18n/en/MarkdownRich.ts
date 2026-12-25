@@ -130,6 +130,7 @@ export const EN_MARKDOWN_RICH = {
   "mr.header.exportPrint": "Export & print",
   "mr.header.exportWord": "Export Word",
   "mr.header.exportPdf": "Export PDF",
+  "mr.header.exportPng": "Export PNG image",
   "mr.header.exportHtml": "Export HTML",
   "mr.header.saveMarkdown": "Save Markdown copy",
   "mr.header.printDoc": "Print document",

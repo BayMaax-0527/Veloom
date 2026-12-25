@@ -1,6 +1,8 @@
 import {
   ChevronRight,
   Code2,
+  Download,
+  Image as ImageIcon,
   MessageSquarePlus,
   PanelRightOpen,
   RotateCcw,
@@ -16,6 +18,7 @@ import {
   type SurfaceState,
 } from "@veloom/shared/surface/SurfaceProtocol.js";
 import { useT } from "../../app/UseLocale.js";
+import { exportHtmlDocument } from "../CodeFileHtmlActions.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import { SurfaceRegistry } from "./SurfaceRegistry.js";
 import { type SurfaceBridge, useSurfaceSession } from "./SurfaceSession.js";
@@ -40,6 +43,7 @@ function Panel({
   const { session, state, status, canShare } = useSurfaceSession(plan, bridge.location);
   const [source, setSource] = useState(false);
   const [notice, setNotice] = useState("");
+  const panelBodyRef = useRef<HTMLDivElement>(null);
   const latest = useRef(bridge);
   const active = useRef(false);
   useEffect(() => {
@@ -143,12 +147,22 @@ function Panel({
         ? t("ms.surface.paramsAdjusted")
         : t("ms.surface.panelTitle");
 
+  const exportSurfaceSnapshot = (format: "pdf" | "png") => {
+    const bodyHtml = panelBodyRef.current?.innerHTML ?? "";
+    const safeTitle = displayTitle.replace(/[<>&"]/g, (ch) =>
+      ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === "&" ? "&amp;" : "&quot;"
+    );
+    const snapshotHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#ffffff;margin:24px;line-height:1.55;font-size:14px}h1{font-size:18px;margin:0 0 12px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid #e5e7eb;padding:6px 8px;text-align:left}button,input,select{font:inherit}</style></head><body><h1>${safeTitle}</h1>${bodyHtml}</body></html>`;
+    void exportHtmlDocument(snapshotHtml, displayTitle, format, (msg) => setNotice(msg));
+  };
+
   return (
     <section
       className={styles.panel}
       aria-label={panelTitle}
       data-veloom-surface="ui"
       data-tone={rootTone}
+      data-density={embedded ? "spacious" : "compact"}
       data-embedded={embedded ? "true" : undefined}
     >
       <header className={styles.head}>
@@ -167,6 +181,30 @@ function Panel({
           </div>
         </div>
         <div className={styles.headTools}>
+          {!embedded && (
+            <>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label={t("ms.app.exportPdf")}
+                title={t("ms.app.exportPdf")}
+                disabled={status === "loading" || source}
+                onClick={() => exportSurfaceSnapshot("pdf")}
+              >
+                <Download size={14} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label={t("ms.app.exportPng")}
+                title={t("ms.app.exportPng")}
+                disabled={status === "loading" || source}
+                onClick={() => exportSurfaceSnapshot("png")}
+              >
+                <ImageIcon size={14} strokeWidth={1.75} />
+              </button>
+            </>
+          )}
           <button
             type="button"
             className={styles.iconBtn}
@@ -205,7 +243,7 @@ function Panel({
           )}
         </div>
       </header>
-      <div className={styles.panelBody}>
+      <div ref={panelBodyRef} className={styles.panelBody}>
         {source ? (
           <pre className={styles.source}>
             <code>{code}</code>

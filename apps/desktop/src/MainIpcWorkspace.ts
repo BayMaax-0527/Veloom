@@ -450,6 +450,42 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   });
 
   handle(
+    "veloom:files:exportHtmlToPng",
+    async (_e, params: { defaultFileName: string; html: string; width?: number }) => {
+      const res = await dialog.showSaveDialog({
+        title: "导出高清长图 (PNG)",
+        defaultPath: params.defaultFileName.endsWith(".png")
+          ? params.defaultFileName
+          : `${params.defaultFileName}.png`,
+        filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: false, canceled: true };
+      }
+      try {
+        const { captureHtmlToPngBuffer } = await import("./IsolatedPdfPrint.js");
+        const pngBytes = await captureHtmlToPngBuffer(String(params.html ?? ""), {
+          width: params.width,
+        });
+        await writeFile(res.filePath, pngBytes);
+        return { ok: true, savedPath: res.filePath };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
+
+  handle(
+    "veloom:files:serveHtmlPreview",
+    async (_e, filePath: string, projectRoot: string) => {
+      const safeFile = await assertInside(filePath, projectRoot);
+      const { serveLocalHtmlPreview } = await import("./LocalHtmlPreviewServer.js");
+      return serveLocalHtmlPreview(safeFile, projectRoot);
+    },
+    { argsSchema: twoPathsArgs }
+  );
+
+  handle(
     "veloom:files:readSpreadsheet",
     async (_e, filePath: string, projectRoot: string, target?: SpreadsheetSearchLocation) => {
       const safeFile = await assertInside(filePath, projectRoot);
