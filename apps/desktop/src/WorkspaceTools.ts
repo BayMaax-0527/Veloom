@@ -24,6 +24,11 @@ import type {
   ScheduledTaskRecord,
   SkillInfo,
 } from "@veloom/shared/Types.js";
+import {
+  executeBaseCapabilityTool,
+  getBaseCapabilityToolDefinitions,
+  type BaseCapabilityBindings,
+} from "./BaseCapabilityTools.js";
 import { bindChartWorkspace } from "./ChartWorkspace.js";
 import {
   executeAgentWorkflowTool,
@@ -165,6 +170,7 @@ interface WorkspaceToolsInput {
   workflow?: WorkspaceWorkflowBinding;
   jobs?: WorkspaceJobBinding;
   collab?: WorkspaceCollabBindings;
+  capabilities?: BaseCapabilityBindings;
   mcpLoadedTools?: Map<string, Map<string, Set<string>>>;
   mcpOnDemandThreshold?: number;
   skills?: SkillInfo[];
@@ -249,6 +255,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     ...BASE_WORKSPACE_TOOLS,
     ...OFFICE_DOCUMENT_TOOL_DEFINITIONS,
     ...PDF_DOCUMENT_TOOL_DEFINITIONS,
+    ...getBaseCapabilityToolDefinitions(input.capabilities),
   ];
   if (!task && input.workflow) {
     tools.push(...getWorkflowToolDefinitions(input.workflow));
@@ -591,6 +598,17 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           onWrite: input.onWrite,
         });
       }
+      const capRes = await executeBaseCapabilityTool(name, args, {
+        projectRoot,
+        authorizedLocalPaths: input.authorizedLocalPaths,
+        permissionPolicy: input.permissionPolicy,
+        signal: activeSignal,
+        permit,
+        denied,
+        onWrite: input.onWrite,
+        bindings: input.capabilities,
+      });
+      if (capRes) return capRes;
       const extraRes = await executeExtraWorkspaceTool(name, args, {
         projectRoot,
         authorizedLocalPaths: input.authorizedLocalPaths,

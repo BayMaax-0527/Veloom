@@ -333,7 +333,14 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.speech.titleEngineAndMic": "Speech Engine & Microphone",
   "sp.speech.goToProviders": "Open Models & Usage",
   "sp.speech.modeLabel": "Transcription Mode",
-  "sp.speech.modeLocalDesc": "Offline SenseVoiceSmall transcription — audio never leaves your device",
+  "sp.speech.modeLocalDesc":
+    "Local sherpa-onnx offline ASR (Paraformer bilingual or SenseVoice multilingual) — audio never leaves your device",
+  "sp.speech.tierLabel": "Offline Model Tier",
+  "sp.speech.tierDesc":
+    "Paraformer delivers higher accuracy for Mandarin & mixed Chinese/English; SenseVoice adds Cantonese, Japanese & Korean",
+  "sp.speech.tierTabsAria": "Offline speech model tier",
+  "sp.speech.tierParaformer": "Paraformer ZH/EN",
+  "sp.speech.tierSenseVoice": "SenseVoice Multi",
   "sp.speech.modeCloudDesc":
     "Skip local downloads and reuse your configured OpenAI / Gemini API for cloud transcription",
   "sp.speech.modeTabsAria": "Speech transcription mode",

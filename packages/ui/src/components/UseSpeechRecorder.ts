@@ -459,7 +459,8 @@ export function useSpeechRecorder({
       channelCount: 1,
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
+      // Disable Chromium aggressive AGC to preserve natural dynamic range & Mandarin tones on near-field mics
+      autoGainControl: false,
     };
     if (deviceId) {
       try {

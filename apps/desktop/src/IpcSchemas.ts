@@ -281,6 +281,7 @@ const appPreferencesPatchSchema = z.looseObject({
   speech: z
     .looseObject({
       engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
+      modelTier: z.enum(["paraformer_zh_en", "sensevoice_small"]).optional(),
       downloadSource: z.enum(["auto", "official", "mirror"]).optional(),
       language: z.enum(["auto", "zh", "en", "yue", "ja", "ko"]).optional(),
       inputDeviceId: z.string().max(512).nullish(),
@@ -493,6 +494,8 @@ const speechStartSessionSchema = z
     engine: z.enum(["local_sensevoice", "cloud_api"]).optional(),
     language: z.string().max(32).optional(),
     projectId: z.string().max(256).nullish(),
+    projectRoot: z.string().max(2048).nullish(),
+    recordAudioPath: z.string().max(2048).nullish(),
   })
   .nullish();
 
@@ -818,7 +821,10 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:speech:cancelInstall": emptyTuple,
   "veloom:speech:uninstall": emptyTuple,
   "veloom:speech:openSettings": emptyTuple,
-  "veloom:speech:install": z.tuple([z.string().nullish()]),
+  "veloom:speech:install": z.tuple([
+    z.string().nullish(),
+    z.enum(["paraformer_zh_en", "sensevoice_small"]).nullish(),
+  ]),
   "veloom:speech:checkMicPermission": z.tuple([z.boolean().optional()]),
   "veloom:speech:startSession": z.tuple([speechStartSessionSchema]),
 

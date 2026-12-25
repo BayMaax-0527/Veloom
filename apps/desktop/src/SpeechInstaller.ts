@@ -7,6 +7,7 @@ import { assertSafeArchiveDownloadUrl, safeExtractTarGzArchive } from "./SafeArc
 import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
+  SpeechModelTier,
   SpeechOfficialSourceInfo,
   SpeechPreferences,
   SpeechRuntimeStatus,
@@ -14,13 +15,13 @@ import type {
 import {
   buildModelCandidateUrls,
   ESTIMATED_RUNTIME_BYTES,
-  ESTIMATED_TOTAL_SPEECH_BYTES,
   formatPlatformLabel,
-  OFFICIAL_SPEECH_MODEL_FILES,
+  getSpeechModelFiles,
+  getSpeechModelId,
   orderMirrorsByPreference,
   resolvePlatformPackageName,
+  resolveSpeechModelTier,
   resolveSpeechPaths,
-  SENSEVOICE_MODEL_ID,
   SHERPA_ONNX_VERSION,
   SPEECH_REGISTRY_MIRROR,
   SPEECH_REGISTRY_OFFICIAL,
@@ -109,7 +110,7 @@ export class SpeechInstaller {
   private readonly arch: string;
   private readonly officialMirror: SpeechRegistryMirror;
   private readonly cnMirror: SpeechRegistryMirror;
-  private readonly modelFiles: readonly SpeechModelFileSpec[];
+  private readonly customModelFiles: readonly SpeechModelFileSpec[] | null;
   private readonly runtimeVersion: string;
   private readonly extractTarGz: (tgzPath: string, destDir: string) => Promise<void>;
 
@@ -125,7 +126,7 @@ export class SpeechInstaller {
     this.arch = deps?.arch ?? process.arch;
     this.officialMirror = deps?.officialMirror ?? SPEECH_REGISTRY_OFFICIAL;
     this.cnMirror = deps?.cnMirror ?? SPEECH_REGISTRY_MIRROR;
-    this.modelFiles = deps?.modelFiles ?? OFFICIAL_SPEECH_MODEL_FILES;
+    this.customModelFiles = deps?.modelFiles ?? null;
     this.runtimeVersion = deps?.runtimeVersion ?? SHERPA_ONNX_VERSION;
     this.extractTarGz = deps?.extractTarGz ?? safeExtractNpmTarball;
   }
@@ -138,17 +139,54 @@ export class SpeechInstaller {
     return Boolean(this.activePromise);
   }
 
-  async isReady(): Promise<boolean> {
+  private resolveModelFileDest(spec: SpeechModelFileSpec): string {
+    const paths = this.getPaths();
+    if (spec.subdir === "vad") return join(paths.vadDir, spec.fileName);
+    if (spec.subdir === "paraformer") return join(paths.paraformerDir, spec.fileName);
+    return join(paths.senseVoiceDir, spec.fileName);
+  }
+
+  private getFilesForTier(tier: SpeechModelTier): readonly SpeechModelFileSpec[] {
+    return this.customModelFiles ?? getSpeechModelFiles(tier);
+  }
+
+  async isTierReady(tier: SpeechModelTier): Promise<boolean> {
     const paths = this.getPaths();
     if (!paths.nativePackageDir) return false;
+    const files = this.getFilesForTier(tier);
     const checks = await Promise.all([
       fileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
       fileExists(join(paths.nativePackageDir, "sherpa-onnx.node")),
-      fileExists(paths.senseVoiceModelPath),
-      fileExists(paths.senseVoiceTokensPath),
-      fileExists(paths.sileroVadPath),
+      ...files.map((spec) => fileExists(this.resolveModelFileDest(spec))),
     ]);
     return checks.every(Boolean);
+  }
+
+  async isReady(tier?: SpeechModelTier): Promise<boolean> {
+    if (this.customModelFiles) {
+      return this.isTierReady("sensevoice_small");
+    }
+    if (tier) {
+      return this.isTierReady(tier);
+    }
+    const [paraOk, senseOk] = await Promise.all([
+      this.isTierReady("paraformer_zh_en"),
+      this.isTierReady("sensevoice_small"),
+    ]);
+    return paraOk || senseOk;
+  }
+
+  async resolveEffectiveTier(preferences?: Partial<SpeechPreferences> | null): Promise<SpeechModelTier> {
+    if (this.customModelFiles) return "sensevoice_small";
+    if (preferences?.modelTier === "paraformer_zh_en" || preferences?.modelTier === "sensevoice_small") {
+      return preferences.modelTier;
+    }
+    const [paraOk, senseOk] = await Promise.all([
+      this.isTierReady("paraformer_zh_en"),
+      this.isTierReady("sensevoice_small"),
+    ]);
+    if (!paraOk && senseOk) return "sensevoice_small";
+    return resolveSpeechModelTier(preferences);
   }
 
   async inspectStatus(
@@ -157,21 +195,27 @@ export class SpeechInstaller {
   ): Promise<SpeechRuntimeStatus> {
     const paths = this.getPaths();
     const nativePkg = resolvePlatformPackageName(this.platform, this.arch);
-    const [jsOk, nativeOk, vadOk, tokensOk, modelOk, installedBytes, manifest] = await Promise.all([
+    const effectiveTier = await this.resolveEffectiveTier(preferences);
+    const tierFiles = this.getFilesForTier(effectiveTier);
+    const [jsOk, nativeOk, fileChecks, paraReady, senseReady, installedBytes, manifest] = await Promise.all([
       fileExists(join(paths.jsPackageDir, "sherpa-onnx.js")),
       paths.nativePackageDir
         ? fileExists(join(paths.nativePackageDir, "sherpa-onnx.node"))
         : Promise.resolve(false),
-      fileExists(paths.sileroVadPath),
-      fileExists(paths.senseVoiceTokensPath),
-      fileExists(paths.senseVoiceModelPath),
+      Promise.all(tierFiles.map((spec) => fileExists(this.resolveModelFileDest(spec)))),
+      this.customModelFiles ? Promise.resolve(false) : this.isTierReady("paraformer_zh_en"),
+      this.isTierReady("sensevoice_small"),
       getDirectorySizeBytes(paths.rootDir),
       readFile(paths.manifestPath, "utf8")
         .then((raw) => JSON.parse(raw) as SpeechInstalledManifest)
         .catch(() => null),
     ]);
 
-    const ready = Boolean(nativePkg && jsOk && nativeOk && vadOk && tokensOk && modelOk);
+    const installedTiers: SpeechModelTier[] = [];
+    if (paraReady) installedTiers.push("paraformer_zh_en");
+    if (senseReady) installedTiers.push("sensevoice_small");
+
+    const ready = Boolean(nativePkg && jsOk && nativeOk && fileChecks.every(Boolean));
     const state = this.progress
       ? this.progress.state
       : ready
@@ -180,6 +224,7 @@ export class SpeechInstaller {
           ? "error"
           : "not_installed";
 
+    const activeModelId = getSpeechModelId(effectiveTier);
     const sources: SpeechOfficialSourceInfo[] = [
       {
         id: "runtime",
@@ -190,25 +235,29 @@ export class SpeechInstaller {
         integrityType: "SHA-512",
         installed: jsOk && nativeOk,
       },
-      ...this.modelFiles.map((spec) => ({
+      ...tierFiles.map((spec, idx) => ({
         id: spec.id,
         label: spec.label,
-        version: spec.subdir === "vad" ? "Silero VAD" : SENSEVOICE_MODEL_ID,
+        version: spec.subdir === "vad" ? "Silero VAD" : activeModelId,
         approxBytes: spec.sizeBytes,
         officialUrl: `${this.officialMirror.hfBaseUrl}/${spec.repoId}/resolve/main/${spec.fileName}`,
         integrityType: "SHA-256" as const,
-        installed: spec.id === "silero_vad" ? vadOk : spec.id === "sensevoice_tokens" ? tokensOk : modelOk,
+        installed: Boolean(fileChecks[idx]),
       })),
     ];
+
+    const expectedTotalBytes = ESTIMATED_RUNTIME_BYTES + tierFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
 
     return {
       state,
       platformSupported: Boolean(nativePkg),
       platformLabel: formatPlatformLabel(this.platform, this.arch),
       runtimeVersion: this.runtimeVersion,
-      modelVersion: SENSEVOICE_MODEL_ID,
+      modelVersion: activeModelId,
+      modelTier: effectiveTier,
+      installedTiers,
       installedBytes,
-      expectedTotalBytes: ESTIMATED_TOTAL_SPEECH_BYTES,
+      expectedTotalBytes,
       installDir: paths.rootDir,
       activeSourceLabel: this.progress?.sourceLabel ?? manifest?.sourceLabel ?? null,
       sources,
@@ -422,11 +471,15 @@ export class SpeechInstaller {
 
   async install(
     source: SpeechDownloadSource,
-    onProgress?: (progress: SpeechInstallProgress) => void
+    onProgress?: (progress: SpeechInstallProgress) => void,
+    tier?: SpeechModelTier
   ): Promise<{ ok: boolean; canceled?: boolean; error?: string }> {
+    const targetTier: SpeechModelTier = this.customModelFiles
+      ? "sensevoice_small"
+      : (tier ?? "paraformer_zh_en");
     if (this.activePromise) {
       await this.activePromise;
-      return { ok: await this.isReady(), error: this.lastError ?? undefined };
+      return { ok: await this.isTierReady(targetTier), error: this.lastError ?? undefined };
     }
 
     const nativePkg = resolvePlatformPackageName(this.platform, this.arch);
@@ -440,7 +493,8 @@ export class SpeechInstaller {
     this.activeController = controller;
     this.lastError = null;
     const paths = this.getPaths();
-    const expectedTotal = ESTIMATED_RUNTIME_BYTES + this.modelFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const tierFiles = this.getFilesForTier(targetTier);
+    const expectedTotal = ESTIMATED_RUNTIME_BYTES + tierFiles.reduce((sum, f) => sum + f.sizeBytes, 0);
     let downloadedTotal = 0;
     const startedAt = Date.now();
     let lastEmitAt = 0;
@@ -473,6 +527,7 @@ export class SpeechInstaller {
         await mkdir(paths.tmpDir, { recursive: true });
         await mkdir(paths.nodeModulesDir, { recursive: true });
         await mkdir(paths.senseVoiceDir, { recursive: true });
+        await mkdir(paths.paraformerDir, { recursive: true });
         await mkdir(paths.vadDir, { recursive: true });
 
         emit({ state: "downloading", currentItem: "正在检测最快官方下载源…" }, true);
@@ -540,12 +595,9 @@ export class SpeechInstaller {
           await rm(tgzPath, { force: true }); // iron-rule-3-allow: atomic-temp
         }
 
-        // 2. Download & SHA-256 verify official Silero VAD + SenseVoiceSmall INT8 models
-        for (const spec of this.modelFiles) {
-          const destPath =
-            spec.subdir === "vad"
-              ? join(paths.vadDir, spec.fileName)
-              : join(paths.senseVoiceDir, spec.fileName);
+        // 2. Download & SHA-256 verify official Silero VAD + selected tier models
+        for (const spec of tierFiles) {
+          const destPath = this.resolveModelFileDest(spec);
           const tmpFile = join(paths.tmpDir, spec.fileName);
           emit(
             { state: "downloading", currentItem: `正在下载 ${spec.label}…`, sourceLabel: activeLabel },
@@ -566,9 +618,9 @@ export class SpeechInstaller {
         }
 
         const manifest: SpeechInstalledManifest = {
-          version: 1,
+          version: 2,
           runtimeVersion: this.runtimeVersion,
-          modelId: SENSEVOICE_MODEL_ID,
+          modelId: getSpeechModelId(targetTier),
           platformPackage: nativePkg,
           sourceLabel: activeLabel,
           installedAt: new Date().toISOString(),

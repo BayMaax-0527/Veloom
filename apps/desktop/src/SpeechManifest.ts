@@ -1,8 +1,13 @@
 import { join } from "node:path";
-import type { SpeechDownloadSource } from "../../../packages/shared/src/Types.js";
+import type {
+  SpeechDownloadSource,
+  SpeechModelTier,
+  SpeechPreferences,
+} from "../../../packages/shared/src/Types.js";
 
 export const SHERPA_ONNX_VERSION = "2.0.4";
 export const SENSEVOICE_MODEL_ID = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09";
+export const PARAFORMER_MODEL_ID = "sherpa-onnx-paraformer-zh-2024-03-09";
 export const SILERO_VAD_REPO = "csukuangfj/vad";
 
 export interface SpeechRegistryMirror {
@@ -27,27 +32,29 @@ export const SPEECH_REGISTRY_MIRROR: SpeechRegistryMirror = {
 };
 
 export interface SpeechModelFileSpec {
-  id: "silero_vad" | "sensevoice_tokens" | "sensevoice_model";
+  id: "silero_vad" | "sensevoice_tokens" | "sensevoice_model" | "paraformer_tokens" | "paraformer_model";
   label: string;
   fileName: string;
-  subdir: "vad" | "sensevoice";
+  subdir: "vad" | "sensevoice" | "paraformer";
   repoId: string;
   sizeBytes: number;
   sha256: string;
   githubFallbackUrl?: string;
 }
 
+const SILERO_VAD_SPEC: SpeechModelFileSpec = {
+  id: "silero_vad",
+  label: "Silero VAD 语音端点检测模型",
+  fileName: "silero_vad.onnx",
+  subdir: "vad",
+  repoId: SILERO_VAD_REPO,
+  sizeBytes: 1_807_522,
+  sha256: "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28",
+  githubFallbackUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+};
+
 export const OFFICIAL_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
-  {
-    id: "silero_vad",
-    label: "Silero VAD 语音端点检测模型",
-    fileName: "silero_vad.onnx",
-    subdir: "vad",
-    repoId: SILERO_VAD_REPO,
-    sizeBytes: 1_807_522,
-    sha256: "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28",
-    githubFallbackUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
-  },
+  SILERO_VAD_SPEC,
   {
     id: "sensevoice_tokens",
     label: "SenseVoice 词表",
@@ -68,9 +75,45 @@ export const OFFICIAL_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
   },
 ];
 
+export const PARAFORMER_SPEECH_MODEL_FILES: readonly SpeechModelFileSpec[] = [
+  SILERO_VAD_SPEC,
+  {
+    id: "paraformer_tokens",
+    label: "Paraformer 双语词表",
+    fileName: "tokens.txt",
+    subdir: "paraformer",
+    repoId: `csukuangfj/${PARAFORMER_MODEL_ID}`,
+    sizeBytes: 75_354,
+    sha256: "6c0e3b35cece259829e6cb5b8d90d13db88f61ea3a2953d11898e4b2bfd7a2e2",
+  },
+  {
+    id: "paraformer_model",
+    label: "Paraformer INT8 高精中英双语离线识别模型",
+    fileName: "model.int8.onnx",
+    subdir: "paraformer",
+    repoId: `csukuangfj/${PARAFORMER_MODEL_ID}`,
+    sizeBytes: 227_330_205,
+    sha256: "90bc03034ae1bef9575f8cc798cd1519c8be8aa9e8b458a033e32017ff4d584c",
+  },
+];
+
+export function resolveSpeechModelTier(preferences?: Partial<SpeechPreferences> | null): SpeechModelTier {
+  return preferences?.modelTier === "sensevoice_small" ? "sensevoice_small" : "paraformer_zh_en";
+}
+
+export function getSpeechModelFiles(tier: SpeechModelTier): readonly SpeechModelFileSpec[] {
+  return tier === "sensevoice_small" ? OFFICIAL_SPEECH_MODEL_FILES : PARAFORMER_SPEECH_MODEL_FILES;
+}
+
+export function getSpeechModelId(tier: SpeechModelTier): string {
+  return tier === "sensevoice_small" ? SENSEVOICE_MODEL_ID : PARAFORMER_MODEL_ID;
+}
+
 export const ESTIMATED_RUNTIME_BYTES = 14_500_000;
 export const ESTIMATED_TOTAL_SPEECH_BYTES =
   ESTIMATED_RUNTIME_BYTES + OFFICIAL_SPEECH_MODEL_FILES.reduce((sum, f) => sum + f.sizeBytes, 0);
+export const ESTIMATED_PARAFORMER_SPEECH_BYTES =
+  ESTIMATED_RUNTIME_BYTES + PARAFORMER_SPEECH_MODEL_FILES.reduce((sum, f) => sum + f.sizeBytes, 0);
 
 const SUPPORTED_PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
   "darwin-arm64": "sherpa-onnx-darwin-arm64",
@@ -113,9 +156,12 @@ export interface SpeechInstallPaths {
   nativePackageDir: string | null;
   modelsDir: string;
   senseVoiceDir: string;
+  paraformerDir: string;
   vadDir: string;
   senseVoiceModelPath: string;
   senseVoiceTokensPath: string;
+  paraformerModelPath: string;
+  paraformerTokensPath: string;
   sileroVadPath: string;
   manifestPath: string;
 }
@@ -132,6 +178,7 @@ export function resolveSpeechPaths(
   const nativePkg = resolvePlatformPackageName(platform, arch);
   const modelsDir = join(rootDir, "models");
   const senseVoiceDir = join(modelsDir, "sensevoice");
+  const paraformerDir = join(modelsDir, "paraformer");
   const vadDir = join(modelsDir, "vad");
   return {
     rootDir,
@@ -142,9 +189,12 @@ export function resolveSpeechPaths(
     nativePackageDir: nativePkg ? join(nodeModulesDir, nativePkg) : null,
     modelsDir,
     senseVoiceDir,
+    paraformerDir,
     vadDir,
     senseVoiceModelPath: join(senseVoiceDir, "model.int8.onnx"),
     senseVoiceTokensPath: join(senseVoiceDir, "tokens.txt"),
+    paraformerModelPath: join(paraformerDir, "model.int8.onnx"),
+    paraformerTokensPath: join(paraformerDir, "tokens.txt"),
     sileroVadPath: join(vadDir, "silero_vad.onnx"),
     manifestPath: join(rootDir, "manifest.json"),
   };
@@ -253,4 +303,129 @@ export function applyGlossaryCorrections(text: string, terms: readonly string[])
     result = result.replace(re, term);
   }
   return result;
+}
+
+function isCjkIdeograph(code: number): boolean {
+  return (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff);
+}
+
+/**
+ * Normalizes Paraformer / SenseVoice transcripts: strips metadata tags, collapses
+ * Paraformer CJK inter-character spaces without stripping spaces between English words.
+ */
+export function cleanAsrTranscript(
+  raw: string,
+  modelKind: "paraformer" | "sensevoice" = "sensevoice"
+): string {
+  const base = cleanSenseVoiceTranscript(raw);
+  if (!base || modelKind !== "paraformer") return base;
+  let out = "";
+  for (let i = 0; i < base.length; i += 1) {
+    const ch = base[i]!;
+    if (ch === " ") {
+      const prevCode = out.length > 0 ? out.charCodeAt(out.length - 1) : 0;
+      let nextIdx = i + 1;
+      while (nextIdx < base.length && base[nextIdx] === " ") nextIdx += 1;
+      const nextCode = nextIdx < base.length ? base.charCodeAt(nextIdx) : 0;
+      if (isCjkIdeograph(prevCode) && isCjkIdeograph(nextCode)) {
+        i = nextIdx - 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
+/**
+ * Pure Node RIFF WAVE decoder -> 16kHz mono PCM16 Int16Array (supports 16-bit PCM & 32-bit IEEE float).
+ */
+export function decodeWavToPcm16Mono16k(
+  wavBuf: Buffer
+): { pcm16: Int16Array; sampleRate: number; durationSec: number } | null {
+  if (wavBuf.byteLength < 44) return null;
+  if (wavBuf.subarray(0, 4).toString("ascii") !== "RIFF") return null;
+  if (wavBuf.subarray(8, 12).toString("ascii") !== "WAVE") return null;
+
+  let audioFormat = 0;
+  let numChannels = 0;
+  let sampleRate = 0;
+  let bitsPerSample = 0;
+  let dataOffset = -1;
+  let dataSize = 0;
+
+  let offset = 12;
+  while (offset + 8 <= wavBuf.byteLength) {
+    const id = wavBuf.subarray(offset, offset + 4).toString("ascii");
+    const size = wavBuf.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+    if (bodyStart + size > wavBuf.byteLength && id !== "data") break;
+    if (id === "fmt " && size >= 16) {
+      audioFormat = wavBuf.readUInt16LE(bodyStart);
+      numChannels = wavBuf.readUInt16LE(bodyStart + 2);
+      sampleRate = wavBuf.readUInt32LE(bodyStart + 4);
+      bitsPerSample = wavBuf.readUInt16LE(bodyStart + 14);
+    } else if (id === "data") {
+      dataOffset = bodyStart;
+      dataSize = Math.min(size, wavBuf.byteLength - bodyStart);
+      break;
+    }
+    offset = bodyStart + size + (size % 2);
+  }
+
+  if (
+    dataOffset < 0 ||
+    dataSize <= 0 ||
+    numChannels < 1 ||
+    numChannels > 8 ||
+    sampleRate < 8000 ||
+    sampleRate > 192000
+  ) {
+    return null;
+  }
+
+  const bytesPerSample = bitsPerSample / 8;
+  if (!((audioFormat === 1 && bitsPerSample === 16) || (audioFormat === 3 && bitsPerSample === 32))) {
+    return null;
+  }
+  const frameBytes = numChannels * bytesPerSample;
+  const totalFrames = Math.floor(dataSize / frameBytes);
+  if (totalFrames <= 0) return null;
+
+  const monoFloat = new Float32Array(totalFrames);
+  for (let i = 0; i < totalFrames; i += 1) {
+    let acc = 0;
+    const framePos = dataOffset + i * frameBytes;
+    for (let ch = 0; ch < numChannels; ch += 1) {
+      const pos = framePos + ch * bytesPerSample;
+      const sample = audioFormat === 1 ? wavBuf.readInt16LE(pos) / 32768 : wavBuf.readFloatLE(pos);
+      acc += sample;
+    }
+    monoFloat[i] = acc / numChannels;
+  }
+
+  const durationSec = totalFrames / sampleRate;
+  const targetRate = 16000;
+  if (sampleRate === targetRate) {
+    const out = new Int16Array(totalFrames);
+    for (let i = 0; i < totalFrames; i += 1) {
+      const c = Math.max(-1, Math.min(1, monoFloat[i]!));
+      out[i] = c < 0 ? Math.round(c * 0x8000) : Math.round(c * 0x7fff);
+    }
+    return { pcm16: out, sampleRate: targetRate, durationSec };
+  }
+
+  const ratio = sampleRate / targetRate;
+  const outLen = Math.max(1, Math.floor(totalFrames / ratio));
+  const out = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = monoFloat[idx] ?? 0;
+    const s1 = monoFloat[Math.min(idx + 1, totalFrames - 1)] ?? s0;
+    const c = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    out[i] = c < 0 ? Math.round(c * 0x8000) : Math.round(c * 0x7fff);
+  }
+  return { pcm16: out, sampleRate: targetRate, durationSec };
 }

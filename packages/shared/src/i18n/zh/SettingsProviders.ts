@@ -322,7 +322,14 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.speech.titleEngineAndMic": "识别引擎与麦克风",
   "sp.speech.goToProviders": "前往模型与用量",
   "sp.speech.modeLabel": "转写模式",
-  "sp.speech.modeLocalDesc": "SenseVoiceSmall 本机离线识别，语音数据不离机",
+  "sp.speech.modeLocalDesc":
+    "本机 sherpa-onnx 离线识别（可选 Paraformer 高精双语 / SenseVoice 轻量多语），语音数据不离机",
+  "sp.speech.tierLabel": "离线识别模型档位",
+  "sp.speech.tierDesc":
+    "高精双语（Paraformer）针对中文与中英混说准确率更高；轻量多语（SenseVoice）额外支持粤语、日语与韩语",
+  "sp.speech.tierTabsAria": "离线语音模型档位",
+  "sp.speech.tierParaformer": "高精双语（推荐）",
+  "sp.speech.tierSenseVoice": "轻量多语",
   "sp.speech.modeCloudDesc": "免下载本地模型，直接复用已配置的 OpenAI / Gemini API 进行云端转写",
   "sp.speech.modeTabsAria": "语音转写模式",
   "sp.speech.modeLocal": "本地离线",

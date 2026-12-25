@@ -643,7 +643,7 @@ const api: VeloomApi = {
   },
   speech: {
     getStatus: () => ipcRenderer.invoke("veloom:speech:getStatus"),
-    install: (source) => ipcRenderer.invoke("veloom:speech:install", source),
+    install: (source, modelTier) => ipcRenderer.invoke("veloom:speech:install", source, modelTier),
     cancelInstall: () => ipcRenderer.invoke("veloom:speech:cancelInstall"),
     uninstall: () => ipcRenderer.invoke("veloom:speech:uninstall"),
     checkMicPermission: (request = false) => ipcRenderer.invoke("veloom:speech:checkMicPermission", request),

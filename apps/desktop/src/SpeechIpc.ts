@@ -6,6 +6,7 @@ import type {
   SpeechDownloadSource,
   SpeechInstallProgress,
   SpeechMicrophonePermission,
+  SpeechModelTier,
   SpeechSessionEvent,
   SpeechStartSessionInput,
 } from "../../../packages/shared/src/Types.js";
@@ -91,8 +92,8 @@ export function registerSpeechIpc(rt: MainRuntime): void {
 
   handleShared("veloom:speech:getStatus", () => rt.speechService.getStatus());
 
-  handleMain("veloom:speech:install", (_e, source?: SpeechDownloadSource) =>
-    rt.speechService.install(source)
+  handleMain("veloom:speech:install", (_e, source?: SpeechDownloadSource, modelTier?: SpeechModelTier) =>
+    rt.speechService.install(source, modelTier)
   );
 
   handleMain("veloom:speech:cancelInstall", () => {

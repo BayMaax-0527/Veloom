@@ -716,6 +716,9 @@ export function sanitizePreferences(raw: Partial<AppPreferences> | null | undefi
     },
     speech: {
       engine: raw?.speech?.engine === "cloud_api" ? "cloud_api" : "local_sensevoice",
+      ...(raw?.speech?.modelTier === "paraformer_zh_en" || raw?.speech?.modelTier === "sensevoice_small"
+        ? { modelTier: raw.speech.modelTier }
+        : {}),
       downloadSource:
         raw?.speech?.downloadSource === "official" || raw?.speech?.downloadSource === "mirror"
           ? raw.speech.downloadSource

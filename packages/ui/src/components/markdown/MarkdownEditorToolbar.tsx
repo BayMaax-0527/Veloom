@@ -23,6 +23,7 @@ import {
   List,
   ListOrdered,
   ListTree,
+  Mic,
   Minus,
   Paperclip,
   Printer,
@@ -30,6 +31,7 @@ import {
   Redo2,
   Search,
   Sparkles,
+  Square,
   Strikethrough,
   Table2,
   Underline,
@@ -84,6 +86,9 @@ export interface MarkdownEditorHeaderProps {
   rewriteDocumentLabel?: string;
   rewriteDocumentActive?: boolean;
   onTriggerAskHere?: () => void;
+  dictationAvailable?: boolean;
+  dictationActive?: boolean;
+  onToggleDictation?: () => void;
   onToggleOutline: () => void;
   onToggleFind: () => void;
   onToggleRevisionMode: () => void;
@@ -134,6 +139,9 @@ export function MarkdownEditorHeader({
   rewriteDocumentLabel,
   rewriteDocumentActive = false,
   onTriggerAskHere,
+  dictationAvailable = false,
+  dictationActive = false,
+  onToggleDictation,
   onToggleOutline,
   onToggleFind,
   onToggleRevisionMode,
@@ -187,6 +195,19 @@ export function MarkdownEditorHeader({
             menuOnly: mode !== "preview",
             active: rewriteDocumentActive,
             onSelect: onTriggerRewriteDocument,
+          },
+        ]
+      : []),
+    ...(dictationAvailable && onToggleDictation
+      ? [
+          {
+            id: "doc-dictation",
+            label: dictationActive ? t("mr.dictation.stop") : t("mr.dictation.start"),
+            icon: dictationActive ? <Square size={12} /> : <Mic size={14} />,
+            display: "pill" as const,
+            priority: 14,
+            active: dictationActive,
+            onSelect: onToggleDictation,
           },
         ]
       : []),

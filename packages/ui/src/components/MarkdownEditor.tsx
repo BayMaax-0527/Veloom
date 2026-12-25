@@ -1,9 +1,12 @@
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { parseLinkedAudioPaths, parseTimestampToSeconds } from "../../../shared/src/DocDictationHelpers.js";
 import { applyTextReplacement } from "../../../shared/src/TextDrafts.js";
 import type { CanvasDraftRecord, SearchLocation } from "../../../shared/src/Types.js";
 import { MarkdownView } from "./MarkdownView.js";
 import { RichMarkdownSurface, type RichMarkdownSurfaceHandle } from "./markdown/RichMarkdownSurface.js";
+import { MarkdownDocAudioBar, type MarkdownDocAudioBarHandle } from "./markdown/MarkdownDocAudioBar.js";
+import { useDocDictation } from "./markdown/UseDocDictation.js";
 import type { MarkdownExportFormat } from "./markdown/Export.js";
 import { computeManualRevisions, replaceRevisionText, type ManualRevision } from "./markdown/Revisions.js";
 import { RevisionReviewLayer } from "./markdown/RevisionReviewLayer.js";
@@ -194,6 +197,7 @@ function MarkdownEditorDocument({
   const previewRef = useRef<HTMLDivElement | null>(null);
   const bodyHostRef = useRef<HTMLDivElement | null>(null);
   const richRef = useRef<RichMarkdownSurfaceHandle | null>(null);
+  const audioBarRef = useRef<MarkdownDocAudioBarHandle | null>(null);
   const fileImageInputRef = useRef<HTMLInputElement | null>(null);
   const lastPushAtRef = useRef<number>(0);
 
@@ -527,6 +531,36 @@ function MarkdownEditorDocument({
     );
   }
 
+  const linkedAudioPaths = useMemo(
+    () => (isMarkdown ? parseLinkedAudioPaths(draft) : []),
+    [isMarkdown, draft]
+  );
+
+  const dictation = useDocDictation({
+    enabled: Boolean(isMarkdown && !managed && documentFilePath && projectRoot),
+    documentFilePath,
+    projectRoot,
+    getDraft: () => currentDraft.current,
+    applyDraftUpdate: (next) => setLocalDraft(next),
+    onNotice: (msg) => flashToast(msg, 3200),
+  });
+
+  const handleTimestampClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (linkedAudioPaths.length === 0 || dictation.phase !== "idle") return;
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest("a, button, input, textarea")) return;
+      const text = target.textContent ?? "";
+      const match = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/.exec(text);
+      if (!match?.[1]) return;
+      const sec = parseTimestampToSeconds(match[1]);
+      if (sec !== null) {
+        audioBarRef.current?.seekTo(sec);
+      }
+    },
+    [linkedAudioPaths.length, dictation.phase]
+  );
+
   const lineCount = useMemo(() => (body ? body.split("\n").length : 0), [body]);
   const readingMinutes = useMemo(() => estimateReadingMinutes(body), [body]);
   const isSourceEditing = mode === "edit" || mode === "split";
@@ -608,6 +642,12 @@ function MarkdownEditorDocument({
         onTriggerRewriteDocument={onRewriteDocument}
         rewriteDocumentLabel={rewriteDocumentLabel}
         rewriteDocumentActive={rewriteDocumentActive}
+        dictationAvailable={dictation.available}
+        dictationActive={dictation.phase !== "idle"}
+        onToggleDictation={() => {
+          if (dictation.phase === "idle") void dictation.start();
+          else void dictation.stop();
+        }}
         onTriggerAskHere={
           onAskHere
             ? () =>
@@ -632,6 +672,20 @@ function MarkdownEditorDocument({
         onChange={sourceOps.handleSourceImageUpload}
       />
       {headerBanner}
+      <MarkdownDocAudioBar
+        ref={audioBarRef}
+        linkedAudioPaths={linkedAudioPaths}
+        documentFilePath={documentFilePath}
+        projectRoot={projectRoot}
+        dictation={dictation}
+        onSendToAi={
+          onAskHere
+            ? () => onAskHere(t("mr.dictation.sendToAiPrompt"))
+            : onRewriteDocument
+              ? onRewriteDocument
+              : undefined
+        }
+      />
       {recovery.error && (
         <div role="alert" className="disk-conflict-banner">
           {t("cc.mdEditor.draftStorageLow")}
@@ -714,6 +768,7 @@ function MarkdownEditorDocument({
       <div
         ref={bodyHostRef}
         className={`mde-body mode-${mode} ${showOutline ? "with-outline" : ""} ${revisionActive ? "in-revision" : ""}`}
+        onClick={handleTimestampClick}
       >
         {showOutline && (
           <MarkdownOutlineSidebar

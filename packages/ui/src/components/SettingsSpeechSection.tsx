@@ -23,6 +23,7 @@ import type {
   SpeechInstallProgress,
   SpeechLanguage,
   SpeechMicrophonePermission,
+  SpeechModelTier,
   SpeechRuntimeStatus,
 } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
@@ -287,11 +288,13 @@ export function SettingsSpeechSection({
     }
   }
 
+  const activeTier: SpeechModelTier = speechPref.modelTier ?? status?.modelTier ?? "paraformer_zh_en";
+
   async function handleInstall() {
     if (busyAction) return;
     setBusyAction("install");
     try {
-      const res = await window.veloom.speech.install(speechPref.downloadSource);
+      const res = await window.veloom.speech.install(speechPref.downloadSource, activeTier);
       if (res.status) setStatus(res.status);
       if (res.ok) {
         setProgress(null);
@@ -394,6 +397,35 @@ export function SettingsSpeechSection({
 
         {speechPref.engine === "local_sensevoice" ? (
           <>
+            <div className="vl-settings-row">
+              <div>
+                <div className="vl-setting-label">{t("sp.speech.tierLabel")}</div>
+                <p>{t("sp.speech.tierDesc")}</p>
+              </div>
+              <div className="vl-segmented" role="tablist" aria-label={t("sp.speech.tierTabsAria")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTier === "paraformer_zh_en"}
+                  className="vl-segmented-tab"
+                  disabled={isDownloading}
+                  onClick={() => void patchSpeech({ modelTier: "paraformer_zh_en" })}
+                >
+                  <span>{t("sp.speech.tierParaformer")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTier === "sensevoice_small"}
+                  className="vl-segmented-tab"
+                  disabled={isDownloading}
+                  onClick={() => void patchSpeech({ modelTier: "sensevoice_small" })}
+                >
+                  <span>{t("sp.speech.tierSenseVoice")}</span>
+                </button>
+              </div>
+            </div>
+
             <div className="vl-settings-row">
               <div className="vl-settings-flex-fill">
                 <div className="vl-setting-label vl-settings-inline-row">

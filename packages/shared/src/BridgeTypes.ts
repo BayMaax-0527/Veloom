@@ -685,7 +685,10 @@ export interface VeloomApi {
   };
   speech: {
     getStatus: () => Promise<import("./SpeechTypes.js").SpeechRuntimeStatus>;
-    install: (source?: import("./SpeechTypes.js").SpeechDownloadSource) => Promise<{
+    install: (
+      source?: import("./SpeechTypes.js").SpeechDownloadSource,
+      modelTier?: import("./SpeechTypes.js").SpeechModelTier
+    ) => Promise<{
       ok: boolean;
       status?: import("./SpeechTypes.js").SpeechRuntimeStatus;
       error?: string;

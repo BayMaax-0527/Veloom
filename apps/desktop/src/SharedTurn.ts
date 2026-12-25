@@ -186,6 +186,9 @@ export async function openDirectWorkspace({
         : undefined,
     jobs: !isLoomiTurn && !managed && rt.jobRegistry ? { sessionId, registry: rt.jobRegistry } : undefined,
     collab,
+    capabilities: {
+      transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
+    },
     mcpLoadedTools: rt.mcpLoadedTools,
     review:
       access?.preset === "assist" && modelId

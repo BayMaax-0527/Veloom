@@ -19,6 +19,12 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   ".mov": "video/quicktime",
   ".m4v": "video/x-m4v",
   ".ogv": "video/ogg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
 };
 
 export function buildStandardChromeUserAgent(fallbackUa: string): string {

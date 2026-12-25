@@ -1,11 +1,14 @@
 export type SpeechEngineMode = "local_sensevoice" | "cloud_api";
 
+export type SpeechModelTier = "paraformer_zh_en" | "sensevoice_small";
+
 export type SpeechDownloadSource = "auto" | "official" | "mirror";
 
 export type SpeechLanguage = "auto" | "zh" | "en" | "yue" | "ja" | "ko";
 
 export interface SpeechPreferences {
   engine: SpeechEngineMode;
+  modelTier?: SpeechModelTier;
   downloadSource: SpeechDownloadSource;
   language: SpeechLanguage;
   inputDeviceId: string | null;
@@ -44,6 +47,8 @@ export interface SpeechRuntimeStatus {
   platformLabel: string;
   runtimeVersion: string;
   modelVersion: string;
+  modelTier?: SpeechModelTier;
+  installedTiers?: SpeechModelTier[];
   installedBytes: number;
   expectedTotalBytes: number;
   installDir: string;
@@ -66,12 +71,16 @@ export interface SpeechStartSessionInput {
   engine?: SpeechEngineMode;
   language?: SpeechLanguage;
   projectId?: string | null;
+  projectRoot?: string | null;
+  recordAudioPath?: string | null;
 }
 
 export interface SpeechStartSessionResult {
   ok: boolean;
   sessionId?: string;
   engine?: SpeechEngineMode;
+  recordedAudioPath?: string;
+  recordedRelativePath?: string;
   error?: string;
   needsInstall?: boolean;
 }
@@ -81,6 +90,23 @@ export interface SpeechStopSessionResult {
   text: string;
   rawText?: string;
   durationMs?: number;
+  recordedAudioPath?: string;
+  recordedRelativePath?: string;
+  error?: string;
+}
+
+export interface SpeechTranscriptSegment {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface SpeechTranscribeFileResult {
+  ok: boolean;
+  text: string;
+  segments: SpeechTranscriptSegment[];
+  durationSec?: number;
+  engine?: string;
   error?: string;
 }
 
@@ -94,6 +120,7 @@ export type SpeechSessionEvent =
       type: "segment";
       sessionId: string;
       text: string;
+      offsetSec?: number;
     }
   | {
       type: "final";
