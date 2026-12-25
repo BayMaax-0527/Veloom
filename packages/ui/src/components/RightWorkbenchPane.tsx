@@ -80,6 +80,7 @@ interface RightWorkbenchPaneProps {
   onApprovePlanReview?: (sessionId: string, reviewId: string) => Promise<void> | void;
   requestedSidechat?: SidechatTabRequest | null;
   onConsumeRequestedSidechat?: () => void;
+  onOpenSidechat?: (replaceGuideId?: string) => void;
   sidechats?: SidechatThread[];
   onSendSidechatMessage?: (
     sidechatId: string,
@@ -138,6 +139,7 @@ export function RightWorkbenchPane({
   onApprovePlanReview,
   requestedSidechat,
   onConsumeRequestedSidechat,
+  onOpenSidechat,
   sidechats,
   onSendSidechatMessage,
   onStopSidechat,
@@ -741,6 +743,7 @@ export function RightWorkbenchPane({
             onAttachImageToChat={onAttachImageToChat}
             onOpenInSpace={onOpenInSpace}
             onOpenFiles={openOrFocusFiles}
+            onOpenSidechat={onOpenSidechat}
             onOpenBrowser={openBrowserTab}
             onOpenChanges={openOrFocusChanges}
             onOpenTerminal={openTerminalTab}

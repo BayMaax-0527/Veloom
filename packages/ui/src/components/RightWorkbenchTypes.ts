@@ -38,6 +38,7 @@ export interface SidechatTabRequest {
   sidechatId: string;
   sessionId?: string;
   title?: string;
+  replaceGuideId?: string;
   seq: number;
 }
 
@@ -242,7 +243,17 @@ export function upsertSidechatTab(
     title,
   };
   if (prev.some((tab) => tab.id === tabId)) {
-    return { tabs: prev.map((tab) => (tab.id === tabId ? nextTab : tab)), activeTabId: tabId };
+    const updated = prev.map((tab) => (tab.id === tabId ? nextTab : tab));
+    return {
+      tabs: req.replaceGuideId ? updated.filter((tab) => tab.id !== req.replaceGuideId) : updated,
+      activeTabId: tabId,
+    };
+  }
+  if (req.replaceGuideId && prev.some((tab) => tab.id === req.replaceGuideId)) {
+    return {
+      tabs: prev.map((tab) => (tab.id === req.replaceGuideId ? nextTab : tab)),
+      activeTabId: tabId,
+    };
   }
   return { tabs: appendOrReplaceSoleGuideTab(prev, nextTab, scopeSessionId), activeTabId: tabId };
 }

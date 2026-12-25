@@ -1,7 +1,7 @@
 /* EverCalc-style Cascading EnginePicker (Provider / Model / Effort) */
 .engine-trigger-effort {
-  flex-shrink: 1000;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 108px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

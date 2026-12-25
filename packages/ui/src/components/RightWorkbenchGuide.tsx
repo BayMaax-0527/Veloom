@@ -6,6 +6,7 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  MessagesSquare,
   Search,
   Terminal,
   X,
@@ -60,8 +61,10 @@ interface RightWorkbenchGuideProps {
   active: boolean;
   projectRoot: string | null;
   pendingDraftsCount: number;
+  runningSidechatsCount?: number;
   onOpenFile: (entry: FileEntry, replaceGuideId: string) => void;
   onOpenFiles: (replaceGuideId: string) => void;
+  onOpenSidechat?: (replaceGuideId: string) => void;
   onOpenBrowser: (url: string, replaceGuideId: string) => void;
   onOpenChanges: (subTab: "git" | "drafts", replaceGuideId: string) => void;
   onOpenTerminal: (replaceGuideId: string) => void;
@@ -73,8 +76,10 @@ export function RightWorkbenchGuide({
   active,
   projectRoot,
   pendingDraftsCount,
+  runningSidechatsCount = 0,
   onOpenFile,
   onOpenFiles,
+  onOpenSidechat,
   onOpenBrowser,
   onOpenChanges,
   onOpenTerminal,
@@ -306,7 +311,7 @@ export function RightWorkbenchGuide({
           )}
         </div>
 
-        {/* Section Header + 3-Column Soft Rounded Tile Grid */}
+        {/* Section Header + 2x2 Soft Rounded Tile Grid */}
         <div className="rp-guide-section">
           <div className="rp-guide-section-head">
             <span className="rp-guide-section-title">{t("dr.guide.openSection")}</span>
@@ -334,6 +339,25 @@ export function RightWorkbenchGuide({
                 <FolderOpen size={16} strokeWidth={1.75} />
               </span>
               <span className="rp-guide-tile-label">{t("dr.localFiles")}</span>
+            </button>
+
+            <button
+              type="button"
+              className="rp-guide-tile"
+              title={t("dr.guide.sidechatTooltip")}
+              onClick={() => onOpenSidechat?.(tabId)}
+            >
+              <span className="rp-guide-tile-top">
+                <MessagesSquare size={16} strokeWidth={1.75} />
+                {runningSidechatsCount > 0 && (
+                  <span
+                    className="rp-guide-tile-dot"
+                    role="img"
+                    aria-label={t("dr.guide.sidechatRunningAria", { count: runningSidechatsCount })}
+                  />
+                )}
+              </span>
+              <span className="rp-guide-tile-label">{t("dr.guide.sidechat")}</span>
             </button>
 
             <button

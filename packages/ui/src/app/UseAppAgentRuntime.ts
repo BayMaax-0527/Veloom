@@ -2,7 +2,8 @@ import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useCallback } from "react";
 import { parseControlSlashCommand } from "../components/ComposerHelpers.js";
-import { pushFloatingToast } from "../components/FloatingToast.js";
+import { pushFloatingToast, type ToastScope } from "../components/FloatingToast.js";
+import type { SidechatTabRequest } from "../components/RightWorkbenchTypes.js";
 import type { AppNavTab } from "./AppTypes.js";
 import { useAgentCollab } from "./UseAgentCollab.js";
 import { useAgentPowerTools } from "./UseAgentPowerTools.js";
@@ -17,9 +18,7 @@ export interface UseAppAgentRuntimeParams {
   activeSessionRef: React.RefObject<string | null>;
   loom2RefreshSignal: number;
   setShowRightPane: React.Dispatch<React.SetStateAction<boolean>>;
-  setRequestedSidechat: React.Dispatch<
-    React.SetStateAction<{ sidechatId: string; sessionId?: string; title?: string; seq: number } | null>
-  >;
+  setRequestedSidechat: React.Dispatch<React.SetStateAction<SidechatTabRequest | null>>;
 }
 
 export function useAppAgentRuntime({
@@ -50,11 +49,31 @@ export function useAppAgentRuntime({
       quoteText?: string;
       sourceMessageId?: string;
       title?: string;
+      replaceGuideId?: string;
+      reuseEmpty?: boolean;
+      toastScope?: ToastScope;
     }) => {
       const sid = activeSessionRef.current;
+      const scope = opts?.toastScope;
       if (!sid) {
-        pushFloatingToast(t("apt.sidechat.noSessionToast"));
+        pushFloatingToast(t("apt.sidechat.noSessionToast"), scope ? { scope } : undefined);
         return;
+      }
+      if (opts?.reuseEmpty && !opts.initialPrompt?.trim() && !opts.quoteText?.trim()) {
+        const reusable = agentPowerTools.sidechats.find(
+          (item) => item.parentSessionId === sid && item.messages.length === 0 && !item.running
+        );
+        if (reusable) {
+          setShowRightPane(true);
+          setRequestedSidechat({
+            sidechatId: reusable.id,
+            sessionId: sid,
+            title: reusable.title,
+            replaceGuideId: opts.replaceGuideId,
+            seq: Date.now(),
+          });
+          return;
+        }
       }
       const res = await agentPowerTools.createSidechat({
         parentSessionId: sid,
@@ -63,7 +82,10 @@ export function useAppAgentRuntime({
         sourceMessageId: opts?.sourceMessageId,
       });
       if (!res.ok || !res.thread) {
-        pushFloatingToast(res.error || t("apt.sidechat.createFailedToast"), { tone: "error" });
+        pushFloatingToast(res.error || t("apt.sidechat.createFailedToast"), {
+          tone: "error",
+          ...(scope ? { scope } : {}),
+        });
         return;
       }
       setShowRightPane(true);
@@ -71,12 +93,13 @@ export function useAppAgentRuntime({
         sidechatId: res.thread.id,
         sessionId: sid,
         title: res.thread.title,
+        replaceGuideId: opts?.replaceGuideId,
         seq: Date.now(),
       });
       if (opts?.initialPrompt?.trim()) {
         void agentPowerTools.sendSidechatMessage(res.thread.id, opts.initialPrompt.trim()).then((sendRes) => {
           if (!sendRes.ok && sendRes.error) {
-            pushFloatingToast(sendRes.error, { tone: "error" });
+            pushFloatingToast(sendRes.error, { tone: "error", ...(scope ? { scope } : {}) });
           }
         });
       }

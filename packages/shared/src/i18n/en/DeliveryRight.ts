@@ -472,6 +472,10 @@ export const EN_DELIVERY_RIGHT = {
   "dr.guide.fullTextTooltip": "Open global full-text search (⌘⇧F)",
   "dr.guide.fullText": "Full-text Search",
   "dr.guide.filesTooltip": "Browse and manage local project files",
+  "dr.guide.sidechat": "Sidechat",
+  "dr.guide.sidechatTooltip":
+    "Open a sidechat in the right pane without cluttering main chat (or type /side)",
+  "dr.guide.sidechatRunningAria": "{count} active sidechat(s)",
   "dr.guide.changesTooltipCount": "View Git diff and {count} pending AI revision drafts",
   "dr.guide.changesTooltip": "View Git diff and pending AI revision drafts",
   "dr.guide.pendingDraftsAria": "{count} pending drafts",

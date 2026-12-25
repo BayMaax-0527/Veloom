@@ -32,8 +32,10 @@ import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import {
   filterTabsForSession,
   resolveActiveTabForSession,
+  upsertSidechatTab,
   type RightTabItem,
 } from "./RightWorkbenchTypes.js";
+import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 
 afterEach(() => {
@@ -619,5 +621,47 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     expect(onUpdatePreferences).toHaveBeenCalledWith({
       agentRuntime: { maxParallelToolCalls: 4 },
     });
+  });
+
+  it("renders 4 quick-open tiles in RightWorkbenchGuide including Sidechat and replaces target guide tab cleanly", () => {
+    const onOpenFiles = vi.fn();
+    const onOpenSidechat = vi.fn();
+    const onOpenChanges = vi.fn();
+    const onOpenTerminal = vi.fn();
+
+    render(
+      <RightWorkbenchGuide
+        tabId="guide:2"
+        active
+        projectRoot="/tmp/proj"
+        pendingDraftsCount={0}
+        runningSidechatsCount={1}
+        onOpenFile={() => {}}
+        onOpenFiles={onOpenFiles}
+        onOpenSidechat={onOpenSidechat}
+        onOpenBrowser={() => {}}
+        onOpenChanges={onOpenChanges}
+        onOpenTerminal={onOpenTerminal}
+      />
+    );
+
+    const tiles = document.querySelectorAll(".rp-guide-tile");
+    expect(tiles).toHaveLength(4);
+
+    fireEvent.click(screen.getByRole("button", { name: /侧边聊天/ }));
+    expect(onOpenSidechat).toHaveBeenCalledWith("guide:2");
+
+    // Replacing a specific guide tab alongside other open tabs
+    const prev: RightTabItem[] = [
+      { id: "files", kind: "files", title: "本地文件" },
+      { id: "guide:2", kind: "guide", title: "新标签页" },
+    ];
+    const replaced = upsertSidechatTab(
+      prev,
+      { sidechatId: "side-9", sessionId: "sess-1", title: "旁白追问", replaceGuideId: "guide:2", seq: 1 },
+      "sess-1"
+    );
+    expect(replaced.activeTabId).toBe("sidechat:side-9");
+    expect(replaced.tabs.map((item) => item.id)).toEqual(["files", "sidechat:side-9"]);
   });
 });

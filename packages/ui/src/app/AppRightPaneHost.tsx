@@ -136,6 +136,9 @@ export function AppRightPaneHost({ app }: { app: AppState }) {
       }}
       requestedSidechat={requestedSidechat}
       onConsumeRequestedSidechat={() => setRequestedSidechat(null)}
+      onOpenSidechat={(replaceGuideId) =>
+        void app.handleStartSidechat({ replaceGuideId, reuseEmpty: true, toastScope: "right" })
+      }
       sidechats={agentPowerTools.sidechats}
       onSendSidechatMessage={agentPowerTools.sendSidechatMessage}
       onStopSidechat={agentPowerTools.stopSidechat}

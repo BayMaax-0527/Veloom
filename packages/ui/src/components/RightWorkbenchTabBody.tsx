@@ -56,6 +56,7 @@ interface RightWorkbenchTabBodyProps {
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
   onOpenFiles: (replaceGuideId?: string) => void;
+  onOpenSidechat?: (replaceGuideId?: string) => void;
   onOpenBrowser: (url?: string, replaceGuideId?: string) => void;
   onOpenChanges: (subTab?: "git" | "drafts", replaceGuideId?: string) => void;
   onOpenTerminal: (replaceGuideId?: string) => void;
@@ -110,6 +111,7 @@ export function RightWorkbenchTabBody({
   onAttachImageToChat,
   onOpenInSpace,
   onOpenFiles,
+  onOpenSidechat,
   onOpenBrowser,
   onOpenChanges,
   onOpenTerminal,
@@ -155,6 +157,7 @@ export function RightWorkbenchTabBody({
               />
             );
           }
+          const runningSidechatsCount = (sidechats ?? []).filter((s) => s.running).length;
           return (
             <RightWorkbenchGuide
               key={tab.id}
@@ -162,8 +165,10 @@ export function RightWorkbenchTabBody({
               active={activeTabId === tab.id}
               projectRoot={projectRoot}
               pendingDraftsCount={pendingDrafts.length}
+              runningSidechatsCount={runningSidechatsCount}
               onOpenFile={(entry) => onOpenFile(entry, undefined, true)}
               onOpenFiles={onOpenFiles}
+              onOpenSidechat={onOpenSidechat}
               onOpenBrowser={onOpenBrowser}
               onOpenChanges={onOpenChanges}
               onOpenTerminal={onOpenTerminal}
