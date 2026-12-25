@@ -275,4 +275,10 @@ export const EN_COMMON = {
   "palette.act.switchSpace": "Switch workspace: {name}",
   "palette.act.switchEngine": "Switch AI engine: {label}",
   "palette.act.switchEngineSub": "Switch the active session engine to {label}",
+  "template.conflictSource.builtin": "Built-in command",
+  "template.conflictSource.engineCommand": "Engine command",
+  "template.conflictSource.skillProject": "Workspace skill",
+  "template.conflictSource.skillPlugin": "Plugin skill",
+  "template.conflictSource.skillLocal": "Local skill",
+  "template.conflictSource.template": "Existing template “{title}”",
 } as const;

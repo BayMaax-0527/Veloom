@@ -105,12 +105,6 @@ export const EN_CHAT = {
   "template.deleteConfirmTitle": "Delete prompt template “{title}”?",
   "template.deleteConfirmDesc":
     "This removes the /{trigger} prompt template. Built-in defaults can be restored anytime via “Restore defaults”.",
-  "template.conflictSource.builtin": "Built-in command",
-  "template.conflictSource.engineCommand": "Engine command",
-  "template.conflictSource.skillProject": "Workspace skill",
-  "template.conflictSource.skillPlugin": "Plugin skill",
-  "template.conflictSource.skillLocal": "Local skill",
-  "template.conflictSource.template": "Existing template “{title}”",
   "template.noticeSaved": "Saved template /{trigger}",
   "template.noticeDeleted": "Deleted template /{trigger}",
   "template.noticeAllExist": "All default templates already exist",

@@ -7,7 +7,10 @@ import { t } from "@veloom/shared/I18nRuntime.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
 import { detectDesktopAcpProviders } from "./MainIpcCliAgents.js";
 import { resolveProjectPath } from "../../../packages/shared/src/ProjectFiles.js";
-import { applyStreamEventToBlocks } from "../../../packages/shared/src/Timeline.js";
+import {
+  applyStreamEventToBlocks,
+  MutableTimelineAccumulator,
+} from "../../../packages/shared/src/Timeline.js";
 import { scopedTools } from "./LiteTools.js";
 import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
@@ -269,6 +272,16 @@ export async function ensureLiveSession(
     await closeLiveSession(rt, sessionId);
   }
 
+  const blockAccumulator = new MutableTimelineAccumulator();
+  let externalBlocksOverride: import("../../../packages/shared/src/Types.js").TimelineBlock[] | null = null;
+  const applyTurnStreamEvent = (event: import("../../../packages/shared/src/Types.js").StreamEvent) => {
+    if (externalBlocksOverride !== null) {
+      externalBlocksOverride = applyStreamEventToBlocks(externalBlocksOverride, event);
+      return;
+    }
+    blockAccumulator.apply(event);
+  };
+
   const entry: LiveSessionEntry = {
     authorizationFile: join(rt.canvasRuntimeDir, `access-${randomUUID()}.json`),
     mcpHeaderKey,
@@ -287,7 +300,17 @@ export async function ensureLiveSession(
     customInstructionsInjected: false,
     approvedPermissionKeys: new Set(),
     nativeCommands: new Set(),
-    currentBlocks: [],
+    get currentBlocks() {
+      return externalBlocksOverride ?? blockAccumulator.getBlocks();
+    },
+    set currentBlocks(next) {
+      if (next.length === 0) {
+        blockAccumulator.reset();
+        externalBlocksOverride = null;
+      } else {
+        externalBlocksOverride = next;
+      }
+    },
     turnWrittenFiles: new Set(),
     mediaWorkQueue: Promise.resolve(),
     turnScreenshotBudget: createTurnScreenshotBudget(),
@@ -456,7 +479,7 @@ export async function ensureLiveSession(
               alt: saved.alt,
             };
             if (entry.inTurn) {
-              entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, materializedEvent);
+              applyTurnStreamEvent(materializedEvent);
             }
             sendEvent(rt, materializedEvent);
           })
@@ -520,7 +543,7 @@ export async function ensureLiveSession(
       }
 
       if (entry.inTurn) {
-        entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, streamEvent);
+        applyTurnStreamEvent(streamEvent);
         if (
           (ev.type === "tool_call" || ev.type === "tool_call_update") &&
           ev.kind === "edit" &&
@@ -558,7 +581,7 @@ export async function ensureLiveSession(
               images: materialized,
             };
             if (entry.inTurn) {
-              entry.currentBlocks = applyStreamEventToBlocks(entry.currentBlocks, mediaEvent);
+              applyTurnStreamEvent(mediaEvent);
               sendEvent(rt, mediaEvent);
             }
           })

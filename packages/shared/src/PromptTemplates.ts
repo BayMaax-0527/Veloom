@@ -1,4 +1,4 @@
-import { t, type VeloomLocale } from "./I18n.js";
+import { t, type VeloomLocale } from "./I18nRuntime.js";
 
 export type BuiltInPromptTemplateId = "weekly" | "polish_email" | "contract_review";
 

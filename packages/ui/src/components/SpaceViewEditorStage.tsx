@@ -14,8 +14,6 @@ import {
   Image as ImageIcon,
   MessageSquare,
   Sparkles,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { isChartFileName, isMarkdownExt, isTextReviewableExt } from "../../../shared/src/AttachmentTypes.js";
 import { ChartPreviewCanvas } from "./charts/ChartPreviewCanvas.js";
@@ -444,64 +442,7 @@ export function SpaceViewEditorStage({
           </div>
           <div className="vl-catalog-actions">
             {(() => {
-              const zoomPct = Math.round(mediaZoom * 100);
               const spaceViewerItems: ToolbarActionItem[] = [
-                ...(kind === "media" && isImageMediaExt(openFile.ext)
-                  ? [
-                      {
-                        id: "image-zoom",
-                        label: t("sf.common.zoomPct", { pct: zoomPct }),
-                        icon: <ZoomIn size={14} />,
-                        priority: 20,
-                        control: (
-                          <div
-                            className="vl-capsule-view"
-                            role="group"
-                            aria-label={t("sf.stage.imageZoomAria")}
-                          >
-                            <button
-                              type="button"
-                              className="vl-capsule-view-btn"
-                              title={t("sf.common.zoomOut")}
-                              aria-label={t("sf.common.zoomOut")}
-                              onClick={() => onChangeMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                            >
-                              <ZoomOut size={13} />
-                            </button>
-                            <span className="dp-zoom-label">{zoomPct}%</span>
-                            <button
-                              type="button"
-                              className="vl-capsule-view-btn"
-                              title={t("sf.common.zoomIn")}
-                              aria-label={t("sf.common.zoomIn")}
-                              onClick={() => onChangeMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                            >
-                              <ZoomIn size={13} />
-                            </button>
-                          </div>
-                        ),
-                        submenu: [
-                          {
-                            id: "image-zoom-in",
-                            label: t("sf.common.zoomInPct", { pct: zoomPct }),
-                            icon: <ZoomIn size={14} />,
-                            onSelect: () => onChangeMediaZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
-                          },
-                          {
-                            id: "image-zoom-out",
-                            label: t("sf.common.zoomOut"),
-                            icon: <ZoomOut size={14} />,
-                            onSelect: () => onChangeMediaZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
-                          },
-                          {
-                            id: "image-zoom-reset",
-                            label: t("sf.common.zoomReset"),
-                            onSelect: () => onChangeMediaZoom(1),
-                          },
-                        ],
-                      },
-                    ]
-                  : []),
                 {
                   id: "ask-here",
                   label: t("sf.common.askHere"),

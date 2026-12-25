@@ -7,6 +7,7 @@ import {
 } from "@veloom/shared/WorkspacePath.js";
 import { Folder } from "lucide-react";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { MovePreview, type SpaceSelection } from "./SpaceSelection.js";
 
@@ -144,7 +145,7 @@ export function SpaceDialogs({
           <Dialog.Content
             className="vl-dialog-content"
             onEscapeKeyDown={(e) => {
-              if (e.isComposing || e.keyCode === 229) e.preventDefault();
+              if (isImeComposing(e)) e.preventDefault();
             }}
           >
             <Dialog.Title className="vl-dialog-title">
@@ -172,7 +173,7 @@ export function SpaceDialogs({
               value={createName}
               onChange={(e) => onChangeCreateName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter" && createName.trim()) onSubmitCreate();
               }}
             />
@@ -205,7 +206,7 @@ export function SpaceDialogs({
           <Dialog.Content
             className="vl-dialog-content"
             onEscapeKeyDown={(e) => {
-              if (e.isComposing || e.keyCode === 229) e.preventDefault();
+              if (isImeComposing(e)) e.preventDefault();
             }}
           >
             <Dialog.Title className="vl-dialog-title">{t("sf.common.rename")}</Dialog.Title>
@@ -215,7 +216,7 @@ export function SpaceDialogs({
               value={renameValue}
               onChange={(e) => onChangeRenameValue(e.target.value)}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter" && renameValue.trim()) onSubmitRename();
               }}
             />

@@ -8,6 +8,7 @@ import {
   relativeWorkspacePath,
   sameWorkspacePath,
 } from "@veloom/shared/WorkspacePath.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useProjectPathChange } from "../app/ProjectPathChanges.js";
 import { useT } from "../app/UseLocale.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -505,7 +506,7 @@ export function WorkspaceFileTree({
         onChange={(event) => setRenameDraft(event.target.value)}
         onBlur={() => void handleCommitRename()}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (isImeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             void handleCommitRename();
@@ -763,7 +764,7 @@ export function WorkspaceFileTree({
             onBlur={() => setSearchFocused(false)}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (isImeComposing(e)) return;
               if (e.key === "Escape") {
                 setSearchQuery("");
                 e.currentTarget.blur();

@@ -268,4 +268,10 @@ export const ZH_COMMON = {
   "palette.act.switchSpace": "切换到空间：{name}",
   "palette.act.switchEngine": "切换 AI 引擎：{label}",
   "palette.act.switchEngineSub": "将当前会话引擎切换为 {label}",
+  "template.conflictSource.builtin": "内置命令",
+  "template.conflictSource.engineCommand": "引擎命令",
+  "template.conflictSource.skillProject": "工作区技能",
+  "template.conflictSource.skillPlugin": "插件技能",
+  "template.conflictSource.skillLocal": "本地技能",
+  "template.conflictSource.template": "已有模板「{title}」",
 } as const;
