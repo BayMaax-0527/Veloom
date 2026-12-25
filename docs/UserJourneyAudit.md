@@ -82,7 +82,7 @@
 ### P0-11 · 【ChatGPT 二轮新增 `P0·04` · 源码已核实】预约邮件签发或提交待核后提案从待办消失，但资料库文档详情与全局均无「待执行 / 撤回」入口
 - **定位代码**：
   - [Tasks.ts](../packages/context-loom/src/core/Tasks.ts)（第 126–137 行）与 [Brief.ts](../packages/context-loom/src/core/Brief.ts)（第 121–139 行：`occupiedProposals` 将 `authorized`、`attempting`、`accepted`、`unknown`、`verified` 提案从普通待办隐藏）
-  - [TodoManuscripts.tsx](../packages/ui/src/components/TodoManuscripts.tsx)（第 349 行）与 [LoomWorkbenchV2DocDetail.tsx](../packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx)（第 767–779 行：资料库文档详情未挂载 `<CoreDeliveryReview>` 的执行回执与撤回面板）
+  - `TodoManuscripts.tsx`（原第 349 行，已随旧版脉络退场）与 `LoomWorkbenchV2DocDetail.tsx`（原第 767–779 行：资料库文档详情未挂载 `<CoreDeliveryReview>` 的执行回执与撤回面板）
 - **真实危害**：用户给邮件设了未来时段预约发送（`authorized`）后，待办项立即消失，去事项、资料库文档详情、星图和全局搜索全都找不到这封待发邮件的「撤回」按钮，普通用户在界面上完全失去叫停能力（只能靠内部接口 `deliveryRevoke`）。
 - **修复方案**：
   1. 在「待办与文稿」页补齐独立的「受控签发与执行记录（待执行 / 已提交 / 待核实）」视图分组（重启后仍可按状态、收件人、标题检索，并在预约到期前一键点击 `撤回` 退回待审状态）；
@@ -188,7 +188,7 @@
 
 ### P1-26 · 【ChatGPT 二轮新增 `P1·11` · 源码已核实】日历来源显示 `已归纳 3/3 段`，但因 `LibraryMeaning` 校验未通过实际写入 0 份日历文档，计数误导且缺重试成文提示
 - **定位代码**：
-  - [LoomCoverageCard.tsx](../packages/ui/src/components/LoomCoverageCard.tsx)（第 48 行：`已归纳 ${c.processed}/${c.blocks} 段` 统计的是 S1 分块提取数，而非最终落库成文数）
+  - `LoomCoverageCard.tsx`（原第 48 行，已随旧版脉络退场：`已归纳 ${c.processed}/${c.blocks} 段` 统计的是 S1 分块提取数，而非最终落库成文数）
   - `LibraryMeaning.ts`（已于 LLM-Native 重构退役，由 [NativeSynthesis.ts](../packages/context-loom/src/core/NativeSynthesis.ts) 替代）
   - [CoreCalendar.ts](../apps/desktop/src/CoreCalendar.ts)（第 146–170 行）
 - **修复方案**：
@@ -216,7 +216,7 @@
 - **定位代码**：[MainWindow.ts](../apps/desktop/src/MainWindow.ts) 第 381–425 行、[RightBrowserTab.tsx](../packages/ui/src/components/RightBrowserTab.tsx) 第 327–363 行。
 
 ### P2-7 · 【ChatGPT 首轮新增 `16`】纯提醒型 AI 待办（`origin === "ai"`、`actionKind === "todo"`）缺少用户侧「我已处理 / 完成提醒」闭环
-- **定位代码**：[TodoManuscripts.tsx](../packages/ui/src/components/TodoManuscripts.tsx) 第 214–273 行、[Tasks.ts](../packages/context-loom/src/core/Tasks.ts) 第 156–160 行。
+- **定位代码**：`TodoManuscripts.tsx` 原第 214–273 行（已退场）、[Tasks.ts](../packages/context-loom/src/core/Tasks.ts) 第 156–160 行。
 
 ### P2-8 · 【ChatGPT 首轮新增 `18` ∩ 二轮 `11`】脉络 `Pipeline` 将面向大模型的内部重试指令原文直接暴露到用户状态面板
 - **定位代码**：[Pipeline.ts](../packages/context-loom/src/core/Pipeline.ts)、`LibraryWriter.ts`（已退役）。

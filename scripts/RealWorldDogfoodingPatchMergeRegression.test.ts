@@ -11,32 +11,20 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-  emptySelection,
-  key,
-  type Binding,
-  type ReadPage,
-  type StoredOriginal,
-} from "../packages/context-loom/src/core/Contracts.js";
+import { emptySelection, type ReadPage } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { DeliveryJournal } from "../packages/context-loom/src/core/Delivery.js";
 import { deliveryMaterial, fileTarget } from "../packages/context-loom/src/core/DeliveryMaterial.js";
 import { projectActivePreviews } from "../packages/context-loom/src/core/DeliveryProjection.js";
 import { outputProof } from "../packages/context-loom/src/core/Duties.js";
 import { Documents } from "../packages/context-loom/src/core/Documents.js";
-import {
-  canonicalTopicStem,
-  groupObservations,
-  type Claim,
-  type Observation,
-} from "../packages/context-loom/src/core/Evidence.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline, PIPELINE_MAX_CALLS } from "../packages/context-loom/src/core/Pipeline.js";
 import { matchesSafePattern } from "../apps/desktop/src/CoreConnectorSession.js";
 import { DesktopDelivery } from "../apps/desktop/src/CoreDelivery.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
-import { noon, original, owner } from "./fixtures/CoreSamples.js";
+import { noon, owner } from "./fixtures/CoreSamples.js";
 
 function makeTempDir(t: TestContext, prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -333,134 +321,9 @@ test("Barrier 4: Grounded workspace content patch succeeds end-to-end while ungr
   );
 });
 
-test("Barrier 5 & 3b: canonicalTopicStem merges cross-source topic variants and budget/safety guards stay intact", () => {
+test("Barrier 5 & 3b: budget and regex safety guards stay intact", () => {
   assert.equal(PIPELINE_MAX_CALLS, 40);
   assert.equal(matchesSafePattern("(a+)+$", "aaaaaaaa"), false, "ReDoS pattern must fail closed");
   assert.equal(matchesSafePattern("[invalid", "cid_1"), false, "Invalid regex pattern must fail closed");
   assert.equal(matchesSafePattern("^[A-Za-z0-9_]+$", "cid_1"), true);
-  assert.equal(canonicalTopicStem("容灾演练方案"), "容灾演练");
-  assert.equal(canonicalTopicStem("容灾演练会议纪要"), "容灾演练");
-  assert.equal(canonicalTopicStem("容灾演练进展"), "容灾演练");
-  assert.equal(
-    canonicalTopicStem("项目方案"),
-    "项目方案",
-    "Short 2-char generic stems must not over-collapse"
-  );
-
-  const makeFact = (
-    category: Binding["category"],
-    source: string,
-    origin: string,
-    grp: string,
-    per: string,
-    topic: string,
-    quote: string
-  ): Observation => {
-    const id = key(source, origin, quote);
-    const o: StoredOriginal = {
-      ...original(quote, origin, { when: noon }),
-      source,
-      category,
-      account: "acc1",
-      domain: "work",
-      collected: noon,
-      id,
-    };
-    const claim: Claim = {
-      group: grp,
-      period: per,
-      topic,
-      subject: "",
-      attribute: "进展",
-      value: quote,
-      kind: "fact",
-      quote,
-      effective: "",
-      start: 0,
-      end: quote.length,
-    };
-    return {
-      original: o,
-      claim,
-      alternatives: [id],
-      view: {
-        ...claim,
-        id,
-        origin: id,
-        source,
-        type: "fact",
-        version: o.version,
-        actor: "",
-        when: noon,
-        title: o.title,
-        locator: o.locator,
-        positions: [o.locator],
-      },
-    };
-  };
-
-  // Cross-source with partial scope + different doc suffixes
-  const docObs = makeFact(
-    "workspace",
-    "workspace:w1",
-    "容灾演练方案.md",
-    "基础架构组",
-    "2026Q4",
-    "容灾演练方案",
-    "容灾演练方案初稿已完成。"
-  );
-  const mailObs = makeFact(
-    "mail",
-    "mail:m1",
-    "msg-1",
-    "基础架构组",
-    "",
-    "容灾演练会议纪要",
-    "容灾演练会议纪要确认压测窗口。"
-  );
-  const cliObs = makeFact(
-    "cli",
-    "cli:c1",
-    "chat-1",
-    "",
-    "",
-    "容灾演练进展",
-    "容灾演练进展：主备切换耗时30秒。"
-  );
-  const groupedScoped = groupObservations([docObs, mailObs, cliObs]);
-  assert.equal(
-    groupedScoped.length,
-    1,
-    "Cross-source observations sharing canonical stem must merge into 1 Matter"
-  );
-  assert.equal(groupedScoped[0].facts.length, 3);
-  assert.equal(groupedScoped[0].group, "基础架构组");
-  assert.equal(groupedScoped[0].period, "2026Q4");
-
-  // Unscoped workspace + CLI observation sharing specific 4+ char topic stem
-  const unscopedDoc = makeFact(
-    "workspace",
-    "workspace:w1",
-    "订单中心迁移方案.md",
-    "",
-    "",
-    "订单中心迁移方案",
-    "订单中心迁移方案定于周五评审。"
-  );
-  const unscopedCli = makeFact(
-    "cli",
-    "cli:c1",
-    "chat-2",
-    "",
-    "",
-    "订单中心迁移",
-    "订单中心迁移压测脚本已准备。"
-  );
-  const groupedUnscoped = groupObservations([unscopedDoc, unscopedCli]);
-  assert.equal(
-    groupedUnscoped.length,
-    1,
-    "Unscoped workspace + CLI connector sharing >=4-char topic stem must cluster"
-  );
-  assert.equal(groupedUnscoped[0].facts.length, 2);
 });

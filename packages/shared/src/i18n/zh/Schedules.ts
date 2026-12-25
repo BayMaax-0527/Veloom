@@ -1,7 +1,5 @@
 export const ZH_SCHEDULES = {
-  "sk.sidebarNavAria": "定时任务导航",
   "sk.title": "定时任务",
-  "sk.taskManagement": "任务管理",
   "sk.viewsAria": "定时任务视图",
   "sk.taskList": "任务列表",
   "sk.runHistory": "运行记录",

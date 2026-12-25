@@ -1,7 +1,5 @@
 export const ZH_LOOMI = {
-  "loom.scopeSettings": "Loomi 设置",
   "loom.scopeLabel": "范围",
-  "loom.refresh": "更新 Loomi",
   "loom.search.open": "页内搜索 (⌘F)",
   "loom.search.placeholder": "搜索历史轮次、卡片与表格内容…",
   "loom.search.allDomains": "全部",

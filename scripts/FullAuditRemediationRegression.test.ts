@@ -19,8 +19,6 @@ import {
   date,
   emptySelection,
   hash,
-  iso,
-  key,
   matchesReportedModel,
   type Binding,
   type Services,
@@ -28,13 +26,6 @@ import {
 } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { pendingSubmission } from "../packages/context-loom/src/core/DeliveryCondition.js";
-import {
-  groupObservations,
-  observations,
-  responsible,
-  type Claim,
-  type Observation,
-} from "../packages/context-loom/src/core/Evidence.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline, PIPELINE_MAX_CALLS } from "../packages/context-loom/src/core/Pipeline.js";
 import { sourceRead } from "../packages/context-loom/src/core/SourceVerification.js";
@@ -735,7 +726,7 @@ test("P0-14 & P1-5: submitPatch restores live original file on concurrent modifi
   assert.equal(subj, "安全自查表");
 });
 
-test("P0-16 & P0-17: ICS prefers LAST-MODIFIED over dynamic DTSTAMP; Evidence merges partial-scope cross-source facts and matches aliases", (t) => {
+test("P0-16: ICS prefers LAST-MODIFIED over dynamic DTSTAMP", () => {
   const ics = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -760,117 +751,6 @@ test("P0-16 & P0-17: ICS prefers LAST-MODIFIED over dynamic DTSTAMP; Evidence me
     "Online ICS feed with dynamic DTSTAMP > asOf must not drop events when LAST-MODIFIED <= asOf"
   );
   assert.match(parsed.items[0].title, /架构评审会/);
-
-  const makeObs = (
-    source: string,
-    grp: string,
-    per: string,
-    topic: string,
-    subject: string,
-    quote: string
-  ): Observation => {
-    const id = key(source, quote);
-    const o: StoredOriginal = {
-      ...original(quote, id, { when: noon }),
-      source,
-      category: "workspace",
-      account: "p1",
-      domain: "work",
-      collected: noon,
-      id,
-    };
-    const claim: Claim = {
-      group: grp,
-      period: per,
-      topic,
-      subject,
-      attribute: "进展",
-      value: "周五",
-      kind: "request",
-      quote,
-      effective: "",
-      start: 0,
-      end: quote.length,
-    };
-    return {
-      original: o,
-      claim,
-      alternatives: [id],
-      view: {
-        ...claim,
-        id,
-        origin: id,
-        source,
-        type: "request",
-        version: o.version,
-        actor: "",
-        when: noon,
-        title: o.title,
-        locator: o.locator,
-        positions: [o.locator],
-      },
-    };
-  };
-  const fromDoc = makeObs(
-    "workspace:w1",
-    "基础架构组",
-    "2026Q4",
-    "容灾演练方案",
-    "@陈澈",
-    "@陈澈 请于周五前提交容灾演练方案。"
-  );
-  const fromCli = makeObs("cli:c1", "", "", "容灾演练方案", "Alex", "Alex 请同步更新容灾演练方案压测指标。");
-  const clustered = groupObservations([fromDoc, fromCli]);
-  assert.equal(
-    clustered.length,
-    1,
-    "Partial-scope CLI fact with matching specific topic must join canonical Matter"
-  );
-  assert.equal(clustered[0].facts.length, 2);
-
-  const meWithAlias = { ...owner, name: "陈澈 (Alex Chen)" };
-  assert.equal(responsible(fromDoc, meWithAlias), true);
-  assert.equal(responsible(fromCli, meWithAlias), true);
-
-  const h = makeTestHarness(t, [workspace]);
-  const longText = "第一段：请核对季度结算口径为120万元。\n" + "补充背景说明。".repeat(450);
-  const g = h.journal.start(fixtureModel, h.db.auth.revision);
-  h.journal.receive(
-    g,
-    page(workspace, [original(longText, "长文档.md")], iso(h.journal.now())),
-    new Set(),
-    ""
-  );
-  const blocks = h.db.sql.prepare("SELECT id, parent, offset FROM blocks ORDER BY offset").all() as Array<{
-    id: string;
-    parent: string;
-    offset: number;
-  }>;
-  assert.ok(blocks.length >= 2);
-  const firstResult = {
-    status: "facts",
-    reason: "",
-    hash: "f".repeat(64),
-    claims: [
-      {
-        topic: "季度结算",
-        period: "",
-        group: "",
-        subject: "",
-        attribute: "金额",
-        value: "120万元",
-        kind: "fact",
-        quote: "第一段：请核对季度结算口径为120万元。",
-        effective: "",
-        start: 0,
-        end: 21,
-      },
-    ],
-  };
-  h.db.run("UPDATE blocks SET result=? WHERE id=?", JSON.stringify(firstResult), blocks[0].id);
-  const obs = observations(h.db, noon);
-  assert.equal(obs.length, 1);
-  assert.equal(obs[0].claim.value, "120万元");
 });
 
 test("VP0-3, VP0-4, VP0-6 & VP1-5: SafeOfficeZip blocks zip bombs, SafeArchiveExtract blocks HTTP & corrupt archives, and SecurityRules blocks zsh/quote-split bypasses", async (t) => {

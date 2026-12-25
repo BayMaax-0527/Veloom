@@ -32,8 +32,14 @@ export type WireApi = import("../../../packages/context-loom/src/core/Brief.js")
   import("../../../packages/context-loom/src/core/Forget.js").ForgetWire &
   import("../../../packages/context-loom/src/core/Pulse.js").PulseWire &
   import("../../../packages/context-loom/src/core/Delivery.js").DeliveryWire &
-  Pick<LoomCoreBridge, "history" | "decide" | "editPreview" | "inspect" | "cancel"> & {
-    remember(input: Parameters<LoomCoreBridge["remember"]>[0]): Promise<ReviewTarget | undefined>;
+  Pick<LoomCoreBridge, "cancel"> & {
+    history(id: string): Promise<CoreRevision[]>;
+    decide(input: CoreDecision): Promise<CoreRevision>;
+    editPreview(input: CorePreviewEdit): Promise<CoreRevision>;
+    inspect(id: string, ref: string): Promise<{ content: string; start: number; end: number; label: string }>;
+    remember(
+      input: import("../../../packages/shared/src/LoomMemoryTypes.js").MemoryInput
+    ): Promise<ReviewTarget | undefined>;
     edit(input: CoreEdit): Promise<CoreRevision & { reviewTargets?: ReviewTarget[] }>;
     resolveReview(item: ReviewTarget): Promise<MatterRecheck | undefined>;
     authorize(input: Authorization, expected: number): Promise<Authorization>;

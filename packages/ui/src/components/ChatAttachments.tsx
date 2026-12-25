@@ -22,7 +22,6 @@ import {
 import { t } from "@veloom/shared/I18n.js";
 import { useT } from "../app/UseLocale.js";
 import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
-import { ChatCorrection } from "./MatterCorrection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
 import { isChartFileName, isMindMapFileName } from "../../../shared/src/AttachmentTypes.js";
@@ -706,7 +705,6 @@ export function ComposerAttachmentRail({
                     )}
                   </span>
                 </span>
-                {allowCorrection && att.kind === "loom_note" && <ChatCorrection item={att} />}
                 <button
                   type="button"
                   className="vl-att-remove"

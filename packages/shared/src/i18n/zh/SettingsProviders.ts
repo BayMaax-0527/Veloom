@@ -18,33 +18,8 @@ export const ZH_SETTINGS_PROVIDERS = {
   "sp.common.unreported": "未上报",
 
   // UsageStatsSidebar
-  "sp.usage.navAria": "用量与统计导航",
-  "sp.usage.navTitle": "用量与统计",
-  "sp.usage.navViewsGroup": "统计视图",
-  "sp.usage.navOverview": "总览与趋势",
-  "sp.usage.navClis": "官方 CLI 状态",
-  "sp.usage.navBreakdown": "引擎与模型明细",
-  "sp.usage.navScopeGroup": "本地账本范围",
-  "sp.usage.allProjects": "全部项目",
-  "sp.usage.openProjectHint": "请先打开一个本地项目",
-  "sp.usage.noProject": "未打开项目",
 
   // UsageStatsView
-  "sp.usage.titleOverview": "用量总览",
-  "sp.usage.titleClis": "官方 CLI 实时状态",
-  "sp.usage.thisDevice": "此设备",
-  "sp.usage.rangeGroupAria": "统计时间范围",
-  "sp.usage.refreshLedger": "刷新账本",
-  "sp.usage.selectProjectPrompt": "请先选择项目，或切换到全部项目。",
-  "sp.usage.loadingLedger": "正在读取账本…",
-  "sp.usage.loadLedgerError": "无法读取账本。{error}",
-  "sp.usage.totalTokens": "累计 Tokens",
-  "sp.usage.engineReportedTurns": "引擎上报 · {reported}/{turns} 轮",
-  "sp.usage.tokensSummaryDesc": "汇总当前范围内官方 CLI（ACP）与直连 API 返回的 Token 用量。",
-  "sp.usage.tokensBreakdown": "输入 {input} · 输出 {output} · 缓存 {cached}",
-  "sp.usage.turnsSummary": "对话 {chat} · 定时 {schedule} · Loomi {loom}",
-  "sp.usage.turnsDesc":
-    "每次执行在本地账本中计为一轮。本范围另有 {sessions} 个新会话、{messages} 条助理消息。",
 
   // UsageStatsDetails
   "sp.usage.peakTokens": "峰值 {value}",

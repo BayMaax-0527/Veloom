@@ -9,7 +9,6 @@ import "../../packages/ui/src/styles/Theme.css";
 import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
 import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction.js";
-import { LoomCoverageCard } from "../../packages/ui/src/components/LoomCoverageCard.js";
 import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
 import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
@@ -397,7 +396,6 @@ function SceneLoomPluginsSchedules() {
       }}
     >
       <div className="lc" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
-        <LoomCoverageCard state={isEn ? sampleCoreStateEn : sampleCoreState} />
         <DisclosureNotice
           body={
             isEn
@@ -834,8 +832,8 @@ const SCENE_REQUIRED_PROBES: Record<SceneId, string[]> = {
   settings_loomi_en: [".vl-settings-panel", ".vl-settings-active-title"],
   settings_usage: [".vl-settings-panel"],
   settings_usage_en: [".vl-settings-panel"],
-  loom_plugins: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
-  loom_plugins_en: [".lc-coverage", ".lc-proposal", ".cmdk-dialog"],
+  loom_plugins: [".lc-proposal", ".cmdk-dialog"],
+  loom_plugins_en: [".lc-proposal", ".cmdk-dialog"],
   primitives_showcase: ['[data-testid="primitives-showcase"]'],
   onboarding_step1: [".vl-onboarding-modal"],
   onboarding_step1_en: [".vl-onboarding-modal"],

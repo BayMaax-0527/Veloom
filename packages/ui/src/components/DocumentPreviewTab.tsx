@@ -44,7 +44,6 @@ interface DocumentPreviewTabProps {
   onOpenLocalFile?: (filePath: string) => void;
   onOpenWebUrl?: (url: string) => void;
   onOpenFileTree?: () => void;
-  onOpenCatalog?: () => void;
   onOpenInSpace?: (filePath: string) => void;
   onAskAiForSelection: (promptText: string) => void;
   inlineAiStatus?: DocumentAiStatus | null;
@@ -75,7 +74,6 @@ function DocumentPreviewFile({
   onOpenLocalFile,
   onOpenWebUrl,
   onOpenFileTree,
-  onOpenCatalog,
   onOpenInSpace,
   onAskAiForSelection,
   inlineAiStatus = null,
@@ -392,7 +390,6 @@ function DocumentPreviewFile({
       projectRoot={projectRoot}
       dirty={dirty}
       onOpenInSpace={onOpenInSpace}
-      onOpenCatalog={onOpenCatalog}
       onOpenFileTree={onOpenFileTree}
       onReloadFromDisk={async () => {
         await loadContent(true);

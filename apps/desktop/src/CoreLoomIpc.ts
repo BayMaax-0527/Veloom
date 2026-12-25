@@ -26,12 +26,7 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("configure", core.configure);
   handle("run", core.run);
   handle("retry", core.retry);
-  handle("recheck", core.recheck);
   handle("inspectConnector", core.inspectConnector);
-  handle("remember", core.remember);
-  handle("planWork", core.planWork);
-  handle("exportDocuments", core.exportDocuments);
-  handle("arrange", core.arrange);
   handle("clearSource", core.clearSource);
   handle("resetSourceClear", core.resetSourceClear);
   handle("deliveryIssue", core.deliveryIssue);
@@ -42,12 +37,6 @@ export function registerCoreLoomIpc(rt: MainRuntime) {
   handle("deliveryReview", core.deliveryReview);
   handle("cancel", core.cancel);
   handle("controlBackground", core.controlBackground);
-  handle("history", core.history);
-  handle("inspect", core.inspect);
-  handle("edit", core.edit);
-  handle("decide", core.decide);
-  handle("editPreview", core.editPreview);
-  handle("checkPreview", core.checkPreview);
   handle("saveQuote", core.saveQuote);
   handle("previewBriefExport", core.previewBriefExport);
   handle("exportBrief", core.exportBrief);

@@ -173,21 +173,3 @@ export function ArtifactPreviewTab({
     </div>
   );
 }
-
-interface LoomNoteRightTabProps {
-  active: boolean;
-  onOpenCatalog: () => void;
-}
-
-export function LoomNoteRightTab({ onOpenCatalog, active }: LoomNoteRightTabProps) {
-  const { t } = useT();
-  if (!active) return null;
-  return (
-    <div className="empty-state">
-      <p>{t("dr.art.legacyRemoved")}</p>
-      <button className="vl-modal-pill-btn" type="button" onClick={onOpenCatalog}>
-        {t("dr.art.selectCurrentMatter")}
-      </button>
-    </div>
-  );
-}

@@ -267,8 +267,6 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
       const loom = new DesktopLoom(rt);
       await assert.rejects(loom.overview(), /未启动/); // A startup fault must never look like an empty store.
       await assert.rejects(loom.deliveryList(), /未启动/);
-      const preview = () => loom.checkPreview("doc", 1, "proposal");
-      await assert.rejects(preview(), /未启动/);
       const { client } = await makeClient(t, bundle, async () => {});
       Object.assign(loom, { connection: client });
       const events: string[] = [];
@@ -286,13 +284,8 @@ test("T7 actual desktop storage worker, isolated bundles and services", { timeou
         loom.cachedActions = [{ origin: "ai" } as (typeof loom.cachedActions)[number]];
         const pending = loom.overview();
         const receipts = loom.deliveryList();
-        const verifying = preview();
         const stop = loom.close();
-        const results = await Promise.all([verifying, stop.then(preview)]);
-        for (const result of results) {
-          assert.equal(result.valid, false);
-          assert.match(result.message, /关闭/);
-        }
+        await stop;
         assert.deepEqual(await receipts, []);
         assert.deepEqual(await stop.then(() => loom.deliveryList()), []);
         const [during, after] = await Promise.all([pending, stop.then(() => loom.overview())]);

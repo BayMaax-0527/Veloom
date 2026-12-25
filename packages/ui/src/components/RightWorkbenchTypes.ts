@@ -59,7 +59,6 @@ export interface RightWorkbenchSubagentCollabProps {
 
 export type RightTabItem =
   | { id: string; kind: "guide"; title: string }
-  | { id: "catalog"; kind: "catalog"; title: string }
   | { id: "files"; kind: "files"; title: string }
   | { id: "changes"; kind: "changes"; title: string; initialSubTab?: "git" | "drafts"; subTabSeq?: number }
   | { id: string; kind: "terminal"; title: string }
@@ -74,29 +73,6 @@ export type RightTabItem =
       location?: SearchLocation;
       lineSeq?: number;
       dirty?: boolean;
-    }
-  | {
-      id: string;
-      kind: "loom_note";
-      loomId: string;
-      title: string;
-      relativePath: string;
-      dirty?: boolean;
-    }
-  | {
-      id: string;
-      kind: "loom2_doc";
-      docId: string;
-      anchor?: string;
-      anchorSeq?: number;
-      title: string;
-      dirty?: boolean;
-    }
-  | {
-      id: string;
-      kind: "loom2_action";
-      actionId: string;
-      title: string;
     }
   | {
       id: string;

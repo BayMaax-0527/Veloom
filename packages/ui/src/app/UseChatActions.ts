@@ -28,7 +28,6 @@ import type {
   ProviderInfo,
   SessionRecord,
 } from "../../../shared/src/Types.js";
-import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { WorkbenchTabs } from "../components/RightWorkbenchPane.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import {
@@ -128,17 +127,10 @@ export interface UseChatActionsParams {
   saveBeforeProjectChange: (removingId?: string) => Promise<boolean>;
   recordVisit: () => void;
   openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
-  handleSelectLoomFile: (relPath: string) => Promise<void>;
-  setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
-  setLoomHighlightedAnchorId: (id: string | null) => void;
-  setLoomDocReturnTarget?: (value: "list" | "graph") => void;
   openInboxDate: (date: string) => void;
-  setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
-  setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   focusTodoAction: (actionId: string) => void;
   focusLoomSelection?: (target?: import("./UseProactiveAgent.js").AgentSelection) => void;
   focusLoomTurn?: (target: import("./UseProactiveAgent.js").AgentTurnTarget) => Promise<{ found: boolean }>;
-  setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   rightTabsByProject: React.MutableRefObject<Map<string, WorkbenchTabs>>;
   spacesByProject: React.MutableRefObject<Map<string, { space: SpaceLocation; category: SpaceCategory }>>;
   forgetProjectDrafts: (projectId: string) => void;
@@ -215,7 +207,6 @@ export function useChatActions(params: UseChatActionsParams) {
     setNavTab,
     saveBeforeProjectChange,
     recordVisit,
-    setSelectedTodoActionId,
     rightTabsByProject,
     spacesByProject,
   } = params;

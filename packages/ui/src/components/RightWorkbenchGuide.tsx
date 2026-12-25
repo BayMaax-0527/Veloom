@@ -7,11 +7,10 @@ import {
   GitBranch,
   Globe,
   Search,
-  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
-import type { FileEntry, LoomDocSummaryCard } from "@veloom/shared";
+import type { FileEntry } from "@veloom/shared";
 import { isChartFileName, isMindMapFileName } from "@veloom/shared/AttachmentTypes";
 import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -54,7 +53,6 @@ function normalizeUrl(raw: string): string {
 type OmniboxSuggestion =
   | { id: string; kind: "url"; label: string; subtitle: string; url: string }
   | { id: string; kind: "file"; label: string; subtitle: string; entry: FileEntry }
-  | { id: string; kind: "loom"; label: string; subtitle: string; doc: LoomDocSummaryCard }
   | { id: string; kind: "global_search"; label: string; subtitle: string; query: string };
 
 interface RightWorkbenchGuideProps {
@@ -62,14 +60,11 @@ interface RightWorkbenchGuideProps {
   active: boolean;
   projectRoot: string | null;
   pendingDraftsCount: number;
-  loom2Docs: LoomDocSummaryCard[];
   onOpenFile: (entry: FileEntry, replaceGuideId: string) => void;
   onOpenFiles: (replaceGuideId: string) => void;
-  onOpenCatalog?: (replaceGuideId: string) => void;
   onOpenBrowser: (url: string, replaceGuideId: string) => void;
   onOpenChanges: (subTab: "git" | "drafts", replaceGuideId: string) => void;
   onOpenTerminal: (replaceGuideId: string) => void;
-  onOpenLoom2Doc: (docId: string, title: string, replaceGuideId: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
 }
 
@@ -78,13 +73,11 @@ export function RightWorkbenchGuide({
   active,
   projectRoot,
   pendingDraftsCount,
-  loom2Docs,
   onOpenFile,
   onOpenFiles,
   onOpenBrowser,
   onOpenChanges,
   onOpenTerminal,
-  onOpenLoom2Doc,
   onOpenGlobalSearch,
 }: RightWorkbenchGuideProps) {
   const { t } = useT();
@@ -160,25 +153,6 @@ export function RightWorkbenchGuide({
       });
     }
 
-    const matchedDocs = loom2Docs
-      .filter(
-        (doc) =>
-          doc.title.toLowerCase().includes(q) ||
-          doc.semanticSummary.toLowerCase().includes(q) ||
-          doc.tags.some((tag) => tag.toLowerCase().includes(q))
-      )
-      .slice(0, 3);
-
-    for (const doc of matchedDocs) {
-      out.push({
-        id: `loom:${doc.docId}`,
-        kind: "loom",
-        label: doc.title,
-        subtitle: doc.docId.startsWith("doc:") ? t("dr.loomDocs") : t("dr.loomMatters"),
-        doc,
-      });
-    }
-
     if (onOpenGlobalSearch && !looksLikeUrl(raw)) {
       out.push({
         id: `global:${raw}`,
@@ -190,7 +164,7 @@ export function RightWorkbenchGuide({
     }
 
     return out;
-  }, [files, loom2Docs, onOpenGlobalSearch, query, t]);
+  }, [files, onOpenGlobalSearch, query, t]);
 
   useEffect(() => {
     if (query !== undefined || suggestions.length >= 0) {
@@ -205,8 +179,6 @@ export function RightWorkbenchGuide({
       onOpenBrowser(item.url, tabId);
     } else if (item.kind === "file") {
       onOpenFile(item.entry, tabId);
-    } else if (item.kind === "loom") {
-      onOpenLoom2Doc(item.doc.docId, item.doc.title, tabId);
     } else {
       onOpenGlobalSearch?.(item.query);
     }
@@ -312,8 +284,6 @@ export function RightWorkbenchGuide({
                   <span className="rp-guide-suggest-ico" aria-hidden="true">
                     {item.kind === "url" ? (
                       <Globe size={14} />
-                    ) : item.kind === "loom" ? (
-                      <Sparkles size={14} />
                     ) : item.kind === "global_search" ? (
                       <Search size={14} />
                     ) : isMindMapFileName(item.entry.name) ? (

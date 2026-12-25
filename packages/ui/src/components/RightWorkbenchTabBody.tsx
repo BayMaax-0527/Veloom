@@ -1,8 +1,6 @@
 import type {
   CanvasDraftRecord,
   FileEntry,
-  LoomActionItem,
-  LoomDocSummaryCard,
   PromptAttachment,
   SearchLocation,
   SidechatThread,
@@ -13,12 +11,10 @@ import type { DocumentAiStatus } from "./DocumentAiStatusCapsule.js";
 import { DocumentPreviewTab } from "./DocumentPreviewTab.js";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { RightTerminalTab } from "./LazyDocumentEditors.js";
-import type { LoomCatalog, OpenLoomItem } from "./LoomCatalog.js";
 import type { MarkdownEditorMode } from "./MarkdownEditor.js";
 import { RightBrowserTab } from "./RightBrowserTab.js";
 import { RightChangesTab } from "./RightChangesTab.js";
-import { RightContentCatalog } from "./RightContentCatalog.js";
-import { ArtifactPreviewTab, LoomNoteRightTab } from "./RightWorkbenchArtifacts.js";
+import { ArtifactPreviewTab } from "./RightWorkbenchArtifacts.js";
 import { RightWorkbenchGuide } from "./RightWorkbenchGuide.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import { SidechatTab } from "./SidechatTab.js";
@@ -40,19 +36,11 @@ interface RightWorkbenchTabBodyProps {
   projectId: string | null;
   projectRoot: string | null;
   projectName?: string | null;
-  loom2Docs: LoomDocSummaryCard[];
-  loomCatalog?: LoomCatalog | null;
-  loom2Actions: LoomActionItem[];
   pendingDrafts: CanvasDraftRecord[];
   activePreviewPath: string | null;
-  activeLoom2DocId: string | null;
-  activeLoom2ActionId: string | null;
   fileChangedSignal?: { filePath: string; seq: number } | null;
   inlineAiStatusByFile?: Record<string, DocumentAiStatus>;
-  onRefreshLoom2?: () => Promise<void> | void;
   onRefreshDrafts: () => Promise<void>;
-  onOpenLoom2DocInMain?: OpenLoomItem;
-  onOpenTodoActionInMain?: (actionId: string) => void;
   onInlineAiRewrite?: (payload: {
     filePath: string;
     label: string;
@@ -68,12 +56,9 @@ interface RightWorkbenchTabBodyProps {
   onAttachImageToChat?: (attachment: PromptAttachment) => void;
   onOpenInSpace?: (filePath: string) => void;
   onOpenFiles: (replaceGuideId?: string) => void;
-  onOpenCatalog: (replaceGuideId?: string) => void;
   onOpenBrowser: (url?: string, replaceGuideId?: string) => void;
   onOpenChanges: (subTab?: "git" | "drafts", replaceGuideId?: string) => void;
   onOpenTerminal: (replaceGuideId?: string) => void;
-  onOpenLoom2Doc: (docId: string, title: string, replaceGuideId?: string, anchor?: string) => void;
-  onOpenLoom2Action: (actionId: string, title: string, replaceGuideId?: string) => void;
   onOpenGlobalSearch?: (query?: string) => void;
   onOpenFile: (
     entry: FileEntry,
@@ -112,19 +97,11 @@ export function RightWorkbenchTabBody({
   projectId,
   projectRoot,
   projectName,
-  loom2Docs,
-  loomCatalog,
-  loom2Actions,
   pendingDrafts,
   activePreviewPath,
-  activeLoom2DocId,
-  activeLoom2ActionId,
   fileChangedSignal,
   inlineAiStatusByFile,
-  onRefreshLoom2,
   onRefreshDrafts,
-  onOpenLoom2DocInMain,
-  onOpenTodoActionInMain,
   onInlineAiRewrite,
   onOpenInlineAiReply,
   onAskAiForSelection,
@@ -133,12 +110,9 @@ export function RightWorkbenchTabBody({
   onAttachImageToChat,
   onOpenInSpace,
   onOpenFiles,
-  onOpenCatalog,
   onOpenBrowser,
   onOpenChanges,
   onOpenTerminal,
-  onOpenLoom2Doc,
-  onOpenLoom2Action,
   onOpenGlobalSearch,
   onOpenFile,
   onFileRenamed,
@@ -188,43 +162,13 @@ export function RightWorkbenchTabBody({
               active={activeTabId === tab.id}
               projectRoot={projectRoot}
               pendingDraftsCount={pendingDrafts.length}
-              loom2Docs={loom2Docs}
               onOpenFile={(entry) => onOpenFile(entry, undefined, true)}
               onOpenFiles={onOpenFiles}
               onOpenBrowser={onOpenBrowser}
               onOpenChanges={onOpenChanges}
               onOpenTerminal={onOpenTerminal}
-              onOpenLoom2Doc={onOpenLoom2Doc}
               onOpenGlobalSearch={onOpenGlobalSearch}
             />
-          );
-        }
-
-        if (tab.kind === "catalog") {
-          return (
-            <div
-              key={tab.id}
-              className="rp-pane-slot"
-              style={{ display: activeTabId === tab.id ? "flex" : "none" }}
-            >
-              <RightContentCatalog
-                projectRoot={projectRoot}
-                projectName={projectName}
-                loom2Docs={loom2Docs}
-                loomCatalog={loomCatalog}
-                loom2Actions={loom2Actions}
-                activeFilePath={activePreviewPath}
-                activeLoom2DocId={activeLoom2DocId}
-                activeLoom2ActionId={activeLoom2ActionId}
-                fileChangedSignal={fileChangedSignal}
-                onOpenFile={onOpenFile}
-                onOpenLoom2Doc={(docId, title, anchor) => onOpenLoom2Doc(docId, title, undefined, anchor)}
-                onOpenLoom2Action={(actionId, title) => onOpenLoom2Action(actionId, title)}
-                onRefreshLoom={onRefreshLoom2}
-                onAttachFileToChat={onAttachFileToChat}
-                onOpenFileTree={() => onOpenFiles()}
-              />
-            </div>
           );
         }
 
@@ -266,10 +210,6 @@ export function RightWorkbenchTabBody({
           );
         }
 
-        if (tab.kind === "loom_note") {
-          return <LoomNoteRightTab key={tab.id} active={isTabActive} onOpenCatalog={() => onOpenCatalog()} />;
-        }
-
         if (tab.kind === "changes") {
           return (
             <RightChangesTab
@@ -307,8 +247,6 @@ export function RightWorkbenchTabBody({
             </ErrorBoundary>
           );
         }
-
-        if (tab.kind === "loom2_doc" || tab.kind === "loom2_action") return null;
 
         if (tab.kind === "artifact") {
           return (
@@ -427,7 +365,6 @@ export function RightWorkbenchTabBody({
                 }}
                 onOpenWebUrl={(url) => onOpenBrowser(url)}
                 onOpenFileTree={() => onOpenFiles()}
-                onOpenCatalog={() => onOpenCatalog()}
                 onOpenInSpace={onOpenInSpace}
                 onAskAiForSelection={onAskAiForSelection}
               />

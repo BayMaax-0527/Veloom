@@ -9,13 +9,9 @@ import type {
 } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
 import { saveRightPane } from "../components/LoomEditorSaves.js";
-import type { LoomDocCategoryFilter } from "../components/LoomRoleLabels.js";
-import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
-import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
-import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
-import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
 import type { MarketplaceCatalog } from "../MarketplaceCatalog.js";
 import { COLLAPSE_WIDTH, workspaceColumns } from "../WorkspaceLayout.js";
 import {
@@ -51,29 +47,7 @@ export interface UseAppNavigationParams {
   setMessageTarget: React.Dispatch<
     React.SetStateAction<{ sessionId: string; id: string; query: string } | null>
   >;
-  activeLoomProfileId: string | null;
-  loomSelectedFile: string;
-  loomSubView: LoomSubView;
-  setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
-  loomSelectedDocId: string | null;
-  setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
-  loomHighlightedAnchorId?: string | null;
-  setLoomHighlightedAnchorId?(id: string | null): void;
-  loomFocusedCoreId?: string | null;
-  restoreLoomFocus?(id: string | null): void;
-  loomDocReturnTarget?: "graph" | "list";
-  setLoomDocReturnTarget?(view: "graph" | "list"): void;
-  loomDocRoleFilter: LoomDocCategoryFilter;
-  setLoomDocRoleFilter: React.Dispatch<React.SetStateAction<LoomDocCategoryFilter>>;
-  todoCategory: TodoSidebarCategory;
-  setTodoCategory: React.Dispatch<React.SetStateAction<TodoSidebarCategory>>;
-  todoProposalId: string | null;
-  setTodoProposalId: React.Dispatch<React.SetStateAction<string | null>>;
-  selectedTodoActionId: string | null;
-  setSelectedTodoActionId: React.Dispatch<React.SetStateAction<string | null>>;
   confirmDiscardLoomDirty: () => Promise<boolean>;
-  handleSelectLoom: (loomId: string, file?: string, remember?: boolean) => Promise<void>;
-  openLoomFile: (loomId: string | undefined, file: string, mode: MarkdownEditorMode) => Promise<void>;
   scheduleView: ScheduleSidebarView;
   setScheduleView: React.Dispatch<React.SetStateAction<ScheduleSidebarView>>;
   selectedScheduleTaskId: string | null;
@@ -120,23 +94,7 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     setErrorText,
     setSessionToast,
     setMessageTarget,
-    activeLoomProfileId,
-    loomSelectedFile,
-    loomSubView,
-    setLoomSubView,
-    loomSelectedDocId,
-    setLoomSelectedDocId,
-    loomDocRoleFilter,
-    setLoomDocRoleFilter,
-    todoCategory,
-    setTodoCategory,
-    todoProposalId,
-    setTodoProposalId,
-    selectedTodoActionId,
-    setSelectedTodoActionId,
     confirmDiscardLoomDirty,
-    handleSelectLoom,
-    openLoomFile,
     scheduleView,
     setScheduleView,
     selectedScheduleTaskId,
@@ -334,17 +292,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     sessionId: activeSessionId,
     space: spaceLocation,
     category: spaceCategory,
-    loomId: activeLoomProfileId,
-    loomFile: loomSelectedFile,
-    loomSubView,
-    loomSelectedDocId,
-    loomHighlightedAnchorId: params.loomHighlightedAnchorId,
-    loomFocusedCoreId: params.loomFocusedCoreId,
-    loomDocReturnTarget: params.loomDocReturnTarget,
-    loomDocRoleFilter,
-    todoCategory,
-    todoProposalId,
-    selectedTodoActionId,
     scheduleView,
     taskId: selectedScheduleTaskId,
     pluginView: pluginsNavView,
@@ -550,10 +497,6 @@ export function useAppNavigation(params: UseAppNavigationParams) {
     selectTab(destination.tab);
     if (destination.tab === "chat") {
       setActiveSessionId(destination.sessionId);
-    } else if (destination.tab === "todo") {
-      setTodoCategory(destination.todoCategory);
-      setTodoProposalId(destination.todoProposalId ?? null);
-      setSelectedTodoActionId(destination.selectedTodoActionId);
     } else if (destination.tab === "space") {
       setVisitedSpace(true);
       if (
@@ -570,21 +513,12 @@ export function useAppNavigation(params: UseAppNavigationParams) {
           setRequestedSpaceFilePath(`${activeProject.path.replace(/\/+$/, "")}/${destination.space.path}`);
         }
       }
-    } else if (destination.tab === "loom") {
-      setLoomSubView(destination.loomSubView);
-      setLoomDocRoleFilter(destination.loomDocRoleFilter);
-      setLoomSelectedDocId(destination.loomSelectedDocId);
-      params.setLoomHighlightedAnchorId?.(destination.loomHighlightedAnchorId ?? null);
-      params.restoreLoomFocus?.(destination.loomFocusedCoreId ?? null);
-      params.setLoomDocReturnTarget?.(destination.loomDocReturnTarget ?? "graph");
+    } else if (destination.tab === "loom" || destination.tab === "todo") {
       if (params.agent) {
-        params.agent.setFilter(destination.agentFilter ?? "all");
+        params.agent.setFilter(
+          destination.agentFilter ?? (destination.tab === "todo" ? "owner_todo" : "all")
+        );
         params.agent.focus(destination.agentSelection);
-      }
-      if (destination.loomId && destination.loomId !== activeLoomProfileId) {
-        void handleSelectLoom(destination.loomId, destination.loomFile, false);
-      } else if (destination.loomId && destination.loomFile !== loomSelectedFile) {
-        void openLoomFile(destination.loomId, destination.loomFile, "preview");
       }
     } else if (destination.tab === "schedules") {
       setScheduleView(destination.scheduleView);

@@ -13,7 +13,6 @@ import type {
   AvailableCommandItem,
   FileEntry,
   LoomDocSummaryCard,
-  LoomOverview,
   PromptAttachment,
   ProviderMentionContext,
   SessionRecord,
@@ -301,9 +300,8 @@ function matchesMentionQuery(item: MentionOption, q: string): boolean {
 
 export function buildLoomMentionCandidates(
   loomDocs: LoomDocSummaryCard[],
-  loomSpaceDir: string | null,
+  _loomSpaceDir: string | null,
   loomEnabled: boolean,
-  loomOverview: LoomOverview | null,
   state?: CoreState | null,
   translateFn: typeof t = t
 ): MentionOption[] {

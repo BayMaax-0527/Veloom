@@ -2,24 +2,15 @@ import type { SurfaceRequest } from "@veloom/shared/surface/SurfaceStorage.js";
 import { surfaceRecord } from "./SurfaceStorage.js";
 import { dialog } from "electron";
 import { GLOBAL_LOOM_ID, type LoomActionItem } from "../../../packages/shared/src/LoomTypes.js";
-import type {
-  CoreDecision,
-  CoreEdit,
-  CorePreviewEdit,
-  CoreSelection,
-  CoreState,
-  LoomCoreBridge,
-} from "@veloom/shared/LoomCoreTypes.js";
+import type { CoreSelection, CoreState, LoomCoreBridge, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import {
   check,
   emptySelection,
   hash,
-  recheckSchema,
   requireItem,
 } from "../../../packages/context-loom/src/core/Contracts.js";
 import type { CoreBackup, SnapshotPort } from "../../../packages/context-loom/src/core/SnapshotSchema.js";
 import type { TaskOperation } from "../../../packages/context-loom/src/core/TaskContract.js";
-import type { BriefCommand } from "../../../packages/shared/src/LoomBrief.js";
 import {
   closeAllLiveSessions,
   notifyLoom2Updated,
@@ -31,23 +22,18 @@ import { LiteStateHost } from "./LiteStateHost.js";
 import { findAccess, invalidateCoreAcpProviderCache, type Access, ReadSession } from "./CoreAccess.js";
 import { closeCoreAcpPool } from "./CoreAcpModel.js";
 import type { CaptureIndex } from "./CoreCaptures.js";
-import type { MatterRecheck, RunTrigger } from "@veloom/shared/LoomCoreTypes.js";
 import type {
   DeliverySelection,
   DeliveryIssue,
   DeliveryBatch,
 } from "../../../packages/shared/src/LoomDelivery.js";
-import type { MemoryInput } from "../../../packages/shared/src/LoomMemoryTypes.js";
 import { pairedTargets } from "../../../packages/context-loom/src/core/ReadPlan.js";
 import { routeReceipt } from "./CoreRoutes.js";
-import { DesktopDelivery } from "./CoreDelivery.js";
-import { isLegacyProposalValid, notifyLegacyBrief, projectLegacyCoreState } from "./DesktopLoomLegacy.js";
 import {
   configureDesktopLoomScope,
   inspectDesktopLoomConnector,
   resolveDesktopLoomAccess,
 } from "./DesktopLoomScopeOps.js";
-import { exportDocuments, invalidateCoreExports } from "./CoreExport.js";
 import { retainExportOrigin } from "./CoreExportOrigins.js";
 import { captureConnectorVersions } from "./ConnectorCapture.js";
 import { nextWake, nextAlarm } from "@veloom/context-loom/lite/LoomSchedule";
@@ -108,7 +94,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       pulse: (input) => this.client.call("pulse", input),
       run: (trigger, targets, revision) => this.queue(trigger, targets, revision),
       busy: () => this.runs.busy || !!this.current || !!this.opening || this.closing || !!this.controlling,
-      notify: () => (this.assistant ? Promise.resolve() : this.notifyBrief()),
+      notify: () => Promise.resolve(),
       capture: (access, binding, set) =>
         captureConnectorVersions(requireItem(this.assistant).store, access, binding, set),
       directDue: (now) => this.assistant?.directDue?.(now) ?? false,
@@ -320,7 +306,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   async close() {
     this.closing = true;
     this.supervisor.stop();
-    invalidateCoreExports(this.rt);
     this.cachedActions = [];
     this.glossaryTerms = [];
     this.epoch++;
@@ -339,7 +324,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     this.connection = undefined;
   }
   private notify(reason: string) {
-    invalidateCoreExports(this.rt);
     if (!this.closing) notifyLoom2Updated(this.rt, GLOBAL_LOOM_ID, reason);
   }
   captureSaved(domain: "personal" | "work" = "work", id?: string) {
@@ -401,7 +385,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     else await revokeExtensionConnections(this.rt);
   }
   async settingsChanged() {
-    invalidateCoreExports(this.rt);
     invalidateCoreAcpProviderCache(this.rt);
     this.cachedActions = this.cachedActions.filter((a) => a.origin === "user");
     this.glossaryTerms = [];
@@ -511,33 +494,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     }
     return result;
   }
-  private notifyBrief() {
-    return notifyLegacyBrief({
-      rt: this.rt,
-      client: this.client,
-      isRunning: () => this.background.running,
-      isClosing: () => this.closing,
-      project: (stale) => this.project(stale),
-    });
-  }
   private recordOrigin = async (digest: string) => {
     await this.client.call("recordExportOrigin", digest);
     retainExportOrigin(this.exportOrigins, digest);
   };
   recordExportOrigin = (digest: string) => this.recordOrigin(digest);
-  async planWork(input: import("../../../packages/shared/src/LoomPlanWork.js").PlanWorkRequest) {
-    this.requireArchive();
-    const { desktopPlanWork } = await import("./CorePlanHost.js");
-    return desktopPlanWork(this.rt, input, {
-      state: () => this.overview(),
-      access: () => this.access(),
-      journal: (command) => this.client.call("planJournal", command),
-      record: this.recordOrigin,
-    });
-  }
-  exportDocuments(input: import("../../../packages/shared/src/LoomExport.js").ExportRequest) {
-    return exportDocuments(this.rt, input, () => this.overview(), this.recordOrigin);
-  }
   async previewBriefExport(
     input: import("@veloom/shared/LoomBriefExportTypes.js").LoomBriefExportPreviewRequest
   ) {
@@ -567,16 +528,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       input
     );
   }
-  async arrange(input: BriefCommand) {
-    this.requireArchive();
-    const stale = new Set<string>();
-    const state = await this.project(stale);
-    check(state.options.enabled, "脉络已停用");
-    const result = await this.client.call("arrange", input, [...stale]);
-    if (input.op !== "arrange" || result.held.length) await this.changed("brief");
-    return result;
-  }
-  private async project(stale = new Set<string>()) {
+  private async project() {
     const access = await this.access();
     check(!this.closing, "脉络正在关闭");
     this.readsRecords = Boolean(access.options.selection.captures);
@@ -591,15 +543,12 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       this.cachedActions = view.actions;
       return { ...view, background: this.background };
     }
-    const { view, glossaryTerms } = await projectLegacyCoreState({
-      client: this.client,
-      access,
-      stale,
-      isClosing: () => this.closing,
-    });
+    const view = await this.client.call("view");
+    check(!this.closing, "脉络正在关闭");
     this.authorized = access.enabled;
-    this.glossaryTerms = glossaryTerms;
+    this.glossaryTerms = [];
     await this.continuity.sync(access);
+    check(!this.closing, "脉络正在关闭");
     this.syncDelivery();
     this.cachedActions = view.actions;
     return { ...view, options: access.options, background: this.background };
@@ -659,47 +608,8 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     const access = await this.access();
     return this.assistant.searchLite(query, access.enabled);
   }
-  async checkPreview(id: string, revision: number, proposal: string) {
-    this.requireArchive();
-    // A final focus event can reach the patch card while the storage worker drains.
-    const closed = { valid: false, message: "脉络正在关闭" };
-    if (this.closing) return closed;
-    try {
-      const access = await this.access();
-      if (this.closing) return closed;
-      const doc = (await this.client.call("view")).documents.find((d) => d.id === id);
-      if (this.closing) return closed;
-      const valid =
-        !!doc &&
-        access.enabled &&
-        doc.revision === revision &&
-        (await isLegacyProposalValid(doc, proposal, access));
-      if (this.closing) return closed;
-      if (!valid && this.cachedActions.some((a) => a.actionId === proposal)) {
-        this.cachedActions = this.cachedActions.filter((a) => a.actionId !== proposal);
-        this.notify("preview-invalid");
-      }
-      return { valid, message: valid ? "已核对当前版本，仅供审阅" : "文件、范围或依据已变，预览已失效" };
-    } catch (error) {
-      if (!this.closing) throw error;
-      return closed;
-    }
-  }
-  private requireArchive() {
-    check(!this.assistant, "旧版操作已停用，请在智能体中查看当前工作");
-  }
   private async canRead() {
     check((await this.access()).enabled, "脉络已停用");
-  }
-  async history(id: string) {
-    this.requireArchive();
-    await this.canRead();
-    return this.client.call("history", id);
-  }
-  async inspect(id: string, ref: string) {
-    this.requireArchive();
-    await this.canRead();
-    return this.client.call("inspect", id, ref);
   }
   private async changed(reason: string) {
     try {
@@ -709,39 +619,12 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     }
     this.notify(reason);
   }
-  async edit(input: CoreEdit) {
-    this.requireArchive();
-    await this.canRead();
-    const { reviewTargets: _, ...saved } = await this.client.call("edit", input);
-    await this.changed("edit");
-    return saved;
-  }
-  async editPreview(input: CorePreviewEdit) {
-    this.requireArchive();
-    await this.canRead();
-    const v = await this.client.call("editPreview", input);
-    await this.changed("preview");
-    return v;
-  }
-  async decide(input: CoreDecision) {
-    this.requireArchive();
-    await this.canRead();
-    const v = await this.client.call("decide", input);
-    await this.changed("decision");
-    return v;
-  }
   async update(task: TaskOperation) {
     const item = this.assistant
       ? this.assistant.legacy(task, (await this.access()).enabled)
       : await this.client.call("update", task);
     await this.changed("manual");
     return item;
-  }
-  async remember(input: MemoryInput) {
-    this.requireArchive();
-    await this.canRead();
-    await this.client.call("remember", input);
-    await this.changed("memory");
   }
   private get sender() {
     return requireItem(this.delivery, "交付服务未启动");
@@ -763,25 +646,11 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     const legacy = await this.client.call("delivery", { op: "list" });
     const archived = legacy.list?.find((r) => r.ticket === ticket);
     if (!archived) return this.sender.deliveryVerify(ticket);
-    if (this.assistant) {
-      check(
-        archived.status === "verified" || archived.status === "accepted" || archived.status === "revoked",
-        "旧版执行记录已归档，请直接核对目标邮箱或文件"
-      );
-      return archived;
-    }
-    const verifier = new DesktopDelivery(
-      this.rt,
-      this.client,
-      () => this.access(),
-      async () => false,
-      () => this.notify("verification")
+    check(
+      archived.status === "verified" || archived.status === "accepted" || archived.status === "revoked",
+      "旧版执行记录已归档，请直接核对目标邮箱或文件"
     );
-    try {
-      return await verifier.deliveryVerify(ticket);
-    } finally {
-      await verifier.close();
-    }
+    return archived;
   }
   async deliveryList() {
     if (this.closing) return [];
@@ -820,11 +689,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
   run() {
     return this.queue("manual");
   }
-  recheck(item: MatterRecheck) {
-    this.requireArchive();
-    const target = recheckSchema.parse(item);
-    return this.queue("retry", undefined, undefined, target);
-  }
   private queueClock(access: Access, focus: string[]) {
     const id = hash(this.epoch, "clock", focus.toSorted());
     const epoch = this.epoch;
@@ -850,13 +714,13 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
       }
     });
   }
-  private queue(trigger: RunTrigger, targets?: string[], revision?: number, recheck?: MatterRecheck) {
-    const id = hash(this.epoch, trigger, targets?.toSorted(), revision, recheck);
+  private queue(trigger: RunTrigger, targets?: string[], revision?: number) {
+    const id = hash(this.epoch, trigger, targets?.toSorted(), revision);
     const epoch = this.epoch;
     return this.runs.schedule(id, async () => {
       check(!this.closing && this.epoch === epoch, "更新已取消");
       if (trigger === "manual" || trigger === "retry") this.continuity.interrupt();
-      return this.execute(trigger, targets, revision, recheck);
+      return this.execute(trigger, targets, revision);
     });
   }
   retry(sources: string[]) {
@@ -869,7 +733,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
     );
     return this.queue("retry", sources);
   }
-  private async execute(trigger: RunTrigger, targets?: string[], revision?: number, recheck?: MatterRecheck) {
+  private async execute(trigger: RunTrigger, targets?: string[], revision?: number) {
     check(!this.current && !this.opening, "脉络正在更新");
     this.opening = trigger;
     const epoch = this.epoch;
@@ -882,8 +746,7 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
         this.rt.isQuitting,
         trigger,
         targets,
-        revision,
-        recheck
+        revision
       );
       check(epoch === this.epoch && !this.closing && !this.rt.isQuitting, "任务已取消");
       const session = new ReadSession(this.rt, access, this.captureIndex, focus, trigger);
@@ -895,7 +758,6 @@ export class DesktopLoom implements LoomCoreBridge, SnapshotPort {
           ...routeReceipt(access.routes, access.auth.bindings),
           trigger,
           focus,
-          ...(recheck && { recheck }),
         });
       } finally {
         session.close();

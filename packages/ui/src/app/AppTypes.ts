@@ -20,14 +20,9 @@ import type {
 import type { ChatTurnRailItem } from "../components/ChatTurnNavigator.js";
 import type { PaletteAction } from "../components/CommandPalette.js";
 import type { DocumentAiStatus } from "../components/DocumentAiStatusCapsule.js";
-import type { LoomDocCategoryFilter } from "../components/LoomRoleLabels.js";
-import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import type { PluginsNavView } from "../components/PluginsSidebar.js";
-import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import { SPACE_CATEGORY_TITLES, type SpaceCategory } from "../components/SpaceViewHelpers.js";
-import type { TodoSidebarCategory } from "../components/TodoReviewHubView.js";
-
-export const LOOM_OVERVIEW_PATH = "SUMMARY.md";
 
 export type AppNavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
 
@@ -41,17 +36,6 @@ export interface PageVisit {
   sessionId: string | null;
   space: SpaceLocation;
   category: SpaceCategory;
-  loomId: string | null;
-  loomFile: string;
-  loomSubView: LoomSubView;
-  loomSelectedDocId: string | null;
-  loomHighlightedAnchorId?: string | null;
-  loomFocusedCoreId?: string | null;
-  loomDocReturnTarget?: "list" | "graph";
-  loomDocRoleFilter: LoomDocCategoryFilter;
-  todoCategory: TodoSidebarCategory;
-  todoProposalId?: string | null;
-  selectedTodoActionId: string | null;
   scheduleView: ScheduleSidebarView;
   taskId: string | null;
   pluginView: PluginsNavView;

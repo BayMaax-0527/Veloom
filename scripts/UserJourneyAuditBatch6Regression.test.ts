@@ -12,7 +12,7 @@ import {
 } from "../apps/desktop/src/BackupArchive.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 import { DEFAULT_IPC_ARGS_SCHEMAS } from "../apps/desktop/src/IpcSchemas.js";
-import { extractSafeGlossaryTerms } from "../apps/desktop/src/LoomGlossaryTerms.js";
+import { extractLiteGlossaryTerms } from "../apps/desktop/src/LoomGlossaryTerms.js";
 import {
   assertApiProfileCredentialsAvailable,
   formatRuntimePrerequisiteGuidance,
@@ -20,10 +20,9 @@ import {
 import { buildScheduledPrompt } from "../apps/desktop/src/ScheduledContext.js";
 import { TaskScheduler } from "../apps/desktop/src/Scheduler.js";
 import { SpeechService } from "../apps/desktop/src/SpeechService.js";
-import type { CoreDocument, CoreProposal } from "../packages/shared/src/LoomCoreTypes.js";
+import type { CoreProposal } from "../packages/shared/src/LoomCoreTypes.js";
 import type { DeliveryReview } from "../packages/shared/src/LoomDelivery.js";
-import { CoreDeliveryReview } from "../packages/ui/src/components/CoreDeliveryReview.js";
-import { readReviews, ReviewContent } from "../packages/ui/src/components/CoreDeliveryReviewParts.js";
+import { ReviewContent } from "../packages/ui/src/components/CoreDeliveryReviewParts.js";
 import { OfficeConnectorsPanel } from "../packages/ui/src/components/OfficeConnectorsPanel.js";
 import { ScheduleTaskHistory } from "../packages/ui/src/components/ScheduleRunDetails.js";
 import { ScheduleTaskEditor } from "../packages/ui/src/components/ScheduleTaskEditor.js";
@@ -332,7 +331,7 @@ test("P2-1, P1-11 & P1-12: bare-metal runtime guidance, calendar connector IPC/U
   const connectorsHtml = renderToStaticMarkup(createElement(OfficeConnectorsPanel, { mode: "all" }));
   assert.match(connectorsHtml, /向经原件核实的单一对象发送独立邮件/);
 
-  // 3. P1-12: Multi-channel CLI/MCP plugin dispatch passes readReviews without mail thread & renders channel labels
+  // 3. P1-12: Multi-channel CLI/MCP plugin dispatch renders channel labels in ReviewContent
   const cliProposal: CoreProposal = {
     id: "prop-cli-1",
     request: "req-1",
@@ -350,62 +349,11 @@ test("P2-1, P1-11 & P1-12: bare-metal runtime guidance, calendar connector IPC/U
     risk: "",
     edited: false,
   };
-  const cliDoc: CoreDocument = {
-    id: "doc-cli-1",
-    revision: 2,
-    author: "model",
-    createdAt: "2026-12-15T01:00:00.000Z",
-    note: "",
-    domain: "work",
-    status: "current",
-    title: "灰度排期",
-    body: "排期已定",
-    conclusion: "需同步至群",
-    proposals: [cliProposal],
-    period: "2026Q4",
-    group: "平台组",
-    topic: "灰度发布",
-    unknowns: [],
-    reasons: [],
-    decisions: [],
-    links: [],
-    evidence: [
-      {
-        id: "ev-cli-1",
-        source: "cli:dingtalk",
-        origin: "orig-1",
-        version: "v1",
-        locator: "dingtalk://chat/1",
-        title: "排期确认",
-        when: "2026-12-15T00:30:00.000Z",
-        actor: "张三",
-        quote: "请问灰度发布定在什么时候？",
-        start: 0,
-        end: 14,
-        positions: ["dingtalk://chat/1"],
-        type: "request",
-        subject: "陈澈",
-        attribute: "灰度时间",
-        value: "确认时间",
-        effective: "",
-      },
-    ],
-  };
-
-  const choiceHtml = renderToStaticMarkup(
-    createElement(CoreDeliveryReview, {
-      doc: cliDoc,
-      disabled: false,
-      onRefresh: async () => {},
-    })
-  );
-  assert.match(choiceHtml, /发送至通道/);
-  assert.match(choiceHtml, /审阅发送/);
 
   const pluginReviewView: DeliveryReview = {
     reviewId: "rev-cli-1",
     channel: "plugin_cli",
-    item: { id: cliDoc.id, revision: cliDoc.revision, proposal: cliProposal.id },
+    item: { id: "doc-cli-1", revision: 2, proposal: cliProposal.id },
     kind: "draft",
     title: cliProposal.title,
     target: "研发协同群",
@@ -415,54 +363,23 @@ test("P2-1, P1-11 & P1-12: bare-metal runtime guidance, calendar connector IPC/U
     risk: "",
     expiresAt: new Date(Date.now() + 300_000).toISOString(),
   };
-  const checked = await readReviews(
-    {
-      async deliveryReview() {
-        return pluginReviewView;
-      },
-    },
-    cliDoc,
-    [cliProposal]
-  );
-  assert.equal(checked.errors.length, 0, checked.errors.join("; "));
-  assert.equal(checked.ready.length, 1);
 
-  const reviewContentHtml = renderToStaticMarkup(createElement(ReviewContent, { entry: checked.ready[0]! }));
+  const reviewContentHtml = renderToStaticMarkup(
+    createElement(ReviewContent, { entry: { view: pluginReviewView, proposal: cliProposal } })
+  );
   assert.match(reviewContentHtml, /接收对象/);
   assert.match(reviewContentHtml, /发送通道/);
   assert.match(reviewContentHtml, /关联事项/);
   assert.doesNotMatch(reviewContentHtml, /原线程/);
 });
 
-test("P2-5: extractSafeGlossaryTerms keeps only non-sensitive work proper nouns and SpeechService excludes credentialsUnavailable cloud profiles", async () => {
-  const mkDoc = (partial: Partial<CoreDocument>): CoreDocument => ({
-    id: "d1",
-    revision: 1,
-    author: "model",
-    createdAt: "2026-12-15T01:00:00.000Z",
-    note: "",
-    domain: "work",
-    status: "current",
-    title: "标题",
-    body: "机密正文 980 万元 user@secret.test",
-    conclusion: "",
-    proposals: [],
-    period: "2026Q4",
-    group: "星云架构组",
-    topic: "Veloom引擎",
-    unknowns: [],
-    reasons: [],
-    decisions: [],
-    links: [],
-    evidence: [],
-    ...partial,
-  });
-
-  const terms = extractSafeGlossaryTerms([
-    mkDoc({ group: "星云架构组", topic: "Veloom引擎", risk: "" }),
-    mkDoc({ id: "d2", group: "涉密并购组", topic: "蓝杉底价", risk: "含未公开底价" }),
-    mkDoc({ id: "d3", domain: "personal", group: "家庭账单", topic: "体检预约" }),
-    mkDoc({ id: "d4", group: "带数字2026", topic: "alice@example.com" }),
+test("P2-5: extractLiteGlossaryTerms keeps only non-sensitive proper nouns and SpeechService excludes credentialsUnavailable cloud profiles", async () => {
+  const terms = extractLiteGlossaryTerms([
+    "星云架构组",
+    "Veloom引擎",
+    "带数字2026",
+    "alice@example.com",
+    "a",
   ]);
   assert.deepEqual(terms, ["星云架构组", "Veloom引擎"]);
 

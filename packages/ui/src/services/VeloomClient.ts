@@ -228,7 +228,6 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
     {
       overview: async () => createEmptyCoreState(),
       lite: async () => ({ turns: [], cards: [], work: [], gaps: [] }),
-      history: async () => [],
       deliveryList: async () => [],
       saveQuote: async (input) => ({
         ok: true,

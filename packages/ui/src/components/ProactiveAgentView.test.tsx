@@ -55,7 +55,6 @@ function Host({ active = true, signal = 0, ...props }: HostProps) {
             agent={agent}
             refreshSignal={signal}
             onOpenFiles={() => {}}
-            onOpenCatalog={() => {}}
             onOpenChanges={() => {}}
             onOpenTerminal={() => {}}
           />
@@ -367,7 +366,7 @@ describe("Loomi 初次启用与轻量浮层", () => {
     expect(screen.getByRole("toolbar", { name: "事项筛选" })).toBeTruthy();
     const toolsBar = screen.getByLabelText("本地空间工具");
     expect(within(toolsBar).getByRole("button", { name: "本地文件" })).toBeTruthy();
-    expect(within(toolsBar).getByRole("button", { name: "内容索引" })).toBeTruthy();
+    expect(within(toolsBar).queryByRole("button", { name: "内容索引" })).toBeNull();
     expect(within(toolsBar).getByRole("button", { name: "变更" })).toBeTruthy();
     expect(within(toolsBar).getByRole("button", { name: "终端" })).toBeTruthy();
   });

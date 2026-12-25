@@ -1,7 +1,6 @@
 import {
   BarChart3,
   Bot,
-  CheckSquare,
   ClipboardList,
   Eye,
   FileDiff,
@@ -10,7 +9,6 @@ import {
   FolderTree,
   GitBranch,
   Globe,
-  Layers,
   Maximize,
   MessagesSquare,
   Minimize,
@@ -30,8 +28,6 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
   switch (tab.kind) {
     case "guide":
       return loomiMode ? <Sparkles size={13} /> : <Plus size={13} />;
-    case "catalog":
-      return <Layers size={13} />;
     case "files":
       return <FolderTree size={13} />;
     case "changes":
@@ -41,11 +37,7 @@ function TabIcon({ tab, loomiMode }: { tab: StripTab; loomiMode?: boolean }) {
     case "browser":
       return <Globe size={13} />;
     case "agent":
-    case "loom_note":
-    case "loom2_doc":
       return <Sparkles size={13} />;
-    case "loom2_action":
-      return <CheckSquare size={13} />;
     case "artifact":
       return tab.lang === "veloom-chart" ? <BarChart3 size={13} /> : <Eye size={13} />;
     case "plan_preview":
@@ -178,15 +170,11 @@ export function RightWorkbenchTabStrip({
                       ? tab.currentUrl || t("dr.builtinBrowser")
                       : tab.kind === "preview"
                         ? tab.entry.relativePath
-                        : tab.kind === "loom_note"
-                          ? t("dr.strip.loomNoteTitle", { path: tab.relativePath })
-                          : tab.kind === "catalog"
-                            ? t("dr.strip.catalogTitle")
-                            : tab.kind === "files"
-                              ? t("dr.strip.filesTitle")
-                              : loomiMode
-                                ? t("dr.strip.loomiGuideTitle")
-                                : t("dr.strip.startTitle")
+                        : tab.kind === "files"
+                          ? t("dr.strip.filesTitle")
+                          : loomiMode
+                            ? t("dr.strip.loomiGuideTitle")
+                            : t("dr.strip.startTitle")
                 }
               >
                 <span className="rp-tab-icon" data-tab-kind={tab.kind}>

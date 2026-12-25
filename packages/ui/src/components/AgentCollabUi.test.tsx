@@ -158,7 +158,6 @@ function ComposerTestHarness({
       projectRoot={null}
       projectName={null}
       loomEnabled={false}
-      loomOverview={null}
       availableCommands={[]}
       skills={[]}
       activeSessionId="sess-current"

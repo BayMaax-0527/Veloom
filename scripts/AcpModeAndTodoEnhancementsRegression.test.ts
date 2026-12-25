@@ -5,14 +5,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { extractProviderConfigState } from "../packages/acp-gateway/src/Index.js";
 import { sanitizePreferences } from "../packages/config-store/src/StoreHelpers.js";
-import { GLOBAL_LOOM_ID, type LoomActionItem } from "../packages/shared/src/Types.js";
-import {
-  buildTodoQuickContext,
-  extractUserTodoNotes,
-  getDetailIdentityLabel,
-  getOriginBadgeLabel,
-  isUserOrigin,
-} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
 
 test("ACP extractProviderConfigState reads official modes from both configOptions and session_mode", () => {
@@ -110,72 +102,6 @@ test("VeloomDatabase persists session modeId and copies it on fork", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("TodoReviewHubHelpers classifies user manual todos vs AI suggestions cleanly", () => {
-  const base: LoomActionItem = {
-    actionId: "todo-1",
-    projectId: GLOBAL_LOOM_ID,
-    actionKind: "todo",
-    origin: "user",
-    domainScope: "work",
-    status: "pending",
-    dueAt: "2026-12-11T18:00:00",
-    snoozedUntil: null,
-    title: "周五前寄出法务盖章合同",
-    shortLabel: "",
-    ownerPrincipal: "owner",
-    reasoningView: {
-      origin: "用户自建",
-      goal: "附带最新报价单附件",
-      considerations: "",
-      appliedRules: [],
-      risks: [],
-      simulationCheck: "",
-    },
-    compiledAnchorIds: [],
-    compiledInferenceIds: [],
-    compiledRuleIds: [],
-    evidenceVersionIds: [],
-    conflictSlotKey: null,
-    threadKey: null,
-    fingerprint: "user-todo-1",
-    staleNeedsRefresh: false,
-    staleReason: null,
-    approvalHash: null,
-    aiDraftText: null,
-    draftText: null,
-    dispatchPreview: null,
-    aiExecutionPlan: null,
-    executionPlan: null,
-    linkedSessionId: null,
-    executionSummary: null,
-    producedArtifacts: [],
-    decisionOptions: [],
-    chosenOptionId: null,
-    chosenSummary: null,
-    createdAt: "2026-12-08T10:00:00.000Z",
-    updatedAt: "2026-12-08T10:00:00.000Z",
-  };
-  assert.equal(isUserOrigin(base), true);
-  assert.equal(getOriginBadgeLabel(base), "自建待办");
-  assert.equal(getDetailIdentityLabel(base), "自建待办");
-  assert.equal(extractUserTodoNotes(base), "附带最新报价单附件");
-  const quickCtx = buildTodoQuickContext(base);
-  assert.ok(quickCtx.label.includes("周五前寄出法务盖章合同"));
-  assert.ok(quickCtx.text.includes("用户自建待办"));
-  assert.ok(quickCtx.text.includes("附带最新报价单附件"));
-
-  const aiAction: LoomActionItem = {
-    ...base,
-    actionId: "ai-1",
-    actionKind: "decision",
-    origin: "ai",
-    title: "确认合同审批人",
-  };
-  assert.equal(isUserOrigin(aiAction), false);
-  assert.equal(getOriginBadgeLabel(aiAction), "AI 建议");
-  assert.equal(getDetailIdentityLabel(aiAction), "AI 决策建议");
 });
 
 test("sanitizePreferences preserves allowed default modes, strips blocked claude mode, and keeps Loom/proxy settings", () => {

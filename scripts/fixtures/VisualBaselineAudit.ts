@@ -29,7 +29,6 @@ const DEFAULT_PROBES = [
   ".vl-settings-panel",
   ".vl-settings-nav-cell",
   ".vl-settings-active-title",
-  ".lc-coverage",
   ".lc-proposal",
   ".cmdk-dialog",
   ".vl-floating-toast",

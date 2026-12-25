@@ -412,31 +412,16 @@ export type CorePreviewEdit = CoreChange & { proposal: string } & (
   );
 export interface LoomCoreBridge extends LoomDeliveryBridge {
   lite(request: import("./LoomLite.js").LiteRequest): Promise<import("./LoomLite.js").LiteView>;
-  planWork(
-    input: import("./LoomPlanWork.js").PlanWorkRequest
-  ): Promise<import("./LoomPlanWork.js").PlanWorkReview>;
-  exportDocuments(
-    input: import("./LoomExport.js").ExportRequest
-  ): Promise<import("./LoomExport.js").ExportResult>;
-  arrange(input: import("./LoomBrief.js").BriefCommand): Promise<import("./LoomBrief.js").BriefReply>;
   clearSource(source: string, revision: number): Promise<{ cleared: boolean; matters: number }>;
   resetSourceClear(source: string, revision: number): Promise<{ reset: boolean }>;
-  remember(input: import("./LoomMemoryTypes.js").MemoryInput): Promise<void>;
   overview(): Promise<CoreState>;
   setEnabled(enabled: boolean): Promise<void>;
   configure(input: CoreSelection, revision: number, approvedPlan?: string): Promise<void>;
   run(): Promise<CoreProgress>;
   retry(sources: string[]): Promise<CoreProgress>;
-  recheck(item: MatterRecheck): Promise<CoreProgress>;
   inspectConnector(instance: string): Promise<ConnectorReadOption[]>;
   cancel(): Promise<void>;
   controlBackground(action: "pause" | "resume"): Promise<void>;
-  history(id: string): Promise<CoreRevision[]>;
-  edit(input: CoreEdit): Promise<CoreRevision>;
-  decide(input: CoreDecision): Promise<CoreRevision>;
-  editPreview(input: CorePreviewEdit): Promise<CoreRevision>;
-  inspect(id: string, ref: string): Promise<{ content: string; start: number; end: number; label: string }>;
-  checkPreview(id: string, revision: number, proposal: string): Promise<{ valid: boolean; message: string }>;
   saveQuote(
     input: import("./SelectionQuote.js").SelectionQuoteSaveRequest
   ): Promise<import("./SelectionQuote.js").SelectionQuoteSaveResult>;

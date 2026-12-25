@@ -3,8 +3,6 @@
  * styles in click-dependent order. New UI components must use *.module.css instead. */
 @import "../components/LoomCore.css";
 @import "../components/FileWorkspace.css";
-@import "../components/LibrarySuggestion.css";
-@import "../components/MatterCorrection.css";
 @import "../components/EditorTools.css";
 @import "../components/SchedulesView.css";
 @import "../components/ScheduleTaskEditor.css";

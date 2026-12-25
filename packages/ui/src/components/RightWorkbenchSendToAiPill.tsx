@@ -1,6 +1,6 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, Link2, Loader2, SendHorizontal } from "lucide-react";
+import { Check, Loader2, SendHorizontal } from "lucide-react";
 import type { PromptAttachment } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { pushFloatingToast } from "./FloatingToast.js";
@@ -40,8 +40,6 @@ export function RightWorkbenchSendToAiPill({
 
   const canSend =
     (activeTab.kind === "preview" && Boolean(onAttachFileToChat)) ||
-    (activeTab.kind === "loom2_doc" && Boolean(onAskAiForSelection)) ||
-    (activeTab.kind === "loom2_action" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "changes" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "terminal" && Boolean(onAskAiForSelection)) ||
     (activeTab.kind === "artifact" &&
@@ -54,15 +52,13 @@ export function RightWorkbenchSendToAiPill({
   if (!canSend) return null;
 
   const sendLabel =
-    activeTab.kind === "loom2_doc"
-      ? t("dr.sendAi.loomDoc")
-      : activeTab.kind === "browser"
-        ? t("dr.sendAi.browser")
-        : activeTab.kind === "terminal"
-          ? t("dr.sendAi.terminal")
-          : activeTab.kind === "changes"
-            ? t("dr.sendAi.changes")
-            : t("dr.sendAi.default");
+    activeTab.kind === "browser"
+      ? t("dr.sendAi.browser")
+      : activeTab.kind === "terminal"
+        ? t("dr.sendAi.terminal")
+        : activeTab.kind === "changes"
+          ? t("dr.sendAi.changes")
+          : t("dr.sendAi.default");
 
   const handleSendCurrentTab = async () => {
     if (sendingToAi) return;
@@ -89,7 +85,7 @@ export function RightWorkbenchSendToAiPill({
         }, 1800);
       }
     } catch {
-      pushFloatingToast(activeTab.kind === "loom2_doc" ? t("dr.sendAi.loomFailed") : t("dr.sendAi.failed"), {
+      pushFloatingToast(t("dr.sendAi.failed"), {
         scope: "right",
         tone: "error",
       });
@@ -99,7 +95,7 @@ export function RightWorkbenchSendToAiPill({
   };
 
   return (
-    <div className={activeTab.kind === "loom2_doc" ? "rp-send-ai is-matter" : "rp-send-ai"}>
+    <div className="rp-send-ai">
       <button
         type="button"
         className="rp-send-ai-btn"
@@ -112,8 +108,6 @@ export function RightWorkbenchSendToAiPill({
           <Loader2 size={15} className="spin" />
         ) : sendFeedback ? (
           <Check size={15} />
-        ) : activeTab.kind === "loom2_doc" ? (
-          <Link2 size={16} />
         ) : (
           <SendHorizontal size={15} className="rp-send-ai-icon" />
         )}

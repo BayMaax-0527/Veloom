@@ -107,15 +107,6 @@ test("Unified edge-to-edge disclosure styles and Space/RightCatalog category SSO
   );
   assert.match(providersCss, /\.vl-api-advanced\s*\{[^}]*padding:\s*0;/s);
 
-  const catalogSrc = readFileSync(
-    join(repoRoot, "packages/ui/src/components/RightContentCatalog.tsx"),
-    "utf8"
-  );
-  assert.match(catalogSrc, /from\s+"\.\/SpaceViewHelpers\.js"/);
-  assert.match(catalogSrc, /\bclassifyFileEntry\b/);
-  assert.match(catalogSrc, /\bSPACE_FILE_CATEGORIES\b/);
-  assert.doesNotMatch(catalogSrc, /const\s+OFFICE_EXTS\s*=/);
-
   const sidebarCss = readFileSync(
     join(repoRoot, "packages/ui/src/styles/theme/ThemeUnifiedSidebar.css"),
     "utf8"

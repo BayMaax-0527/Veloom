@@ -551,47 +551,12 @@ export interface VeloomApi {
   };
   loom2: {
     core: import("./LoomCoreTypes.js").LoomCoreBridge;
-    completeActionManually: (
-      projectId: string,
-      actionId: string,
-      note?: string
-    ) => Promise<{ action: import("./LoomTypes.js").LoomActionItem; clearedBlockingEdgeIds: string[] }>;
-    dismissAction: (
-      projectId: string,
-      params: {
-        actionId: string;
-        suppressCategory?: { audience: string; channel: string; docKind: string; statement: string };
-      }
-    ) => Promise<{
-      action: import("./LoomTypes.js").LoomActionItem;
-      createdRule: import("./LoomTypes.js").LoomUserRule | null;
-    }>;
-    deleteAction: (projectId: string, actionId: string) => Promise<{ deleted: boolean }>;
     createManualTodo: (input: {
       title: string;
       domainScope: import("./LoomTypes.js").LoomDomainScope;
       notes?: string;
       dueAt?: string | null;
     }) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    updateManualTodo: (input: {
-      actionId: string;
-      title: string;
-      domainScope: import("./LoomTypes.js").LoomDomainScope;
-      notes?: string;
-      dueAt?: string | null;
-    }) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    updateActionDomain: (
-      actionId: string,
-      domainScope: import("./LoomTypes.js").LoomDomainScope
-    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    snoozeAction: (
-      actionId: string,
-      snoozedUntil: string | null
-    ) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    reopenAction: (actionId: string) => Promise<import("./LoomTypes.js").LoomActionItem>;
-    markProposalViewed?: (actionId: string) => Promise<{ ok: boolean }>;
-    pinProposal?: (actionId: string, locked: boolean) => Promise<{ ok: boolean; locked: boolean }>;
-    dismissCloseHint?: (actionId: string, hint: string) => Promise<{ ok: boolean }>;
     listAttachableFiles?: (
       domain?: "work" | "personal"
     ) => Promise<import("./LoomDelivery.js").AttachableWorkspaceFile[]>;

@@ -12,7 +12,6 @@ import {
   unique,
 } from "@veloom/context-loom/core/Contracts";
 import { CoreDatabase } from "@veloom/context-loom/core/Database";
-import { publicEntry } from "@veloom/context-loom/core/Delivery";
 import { deliveryGuards, restoreDeliveryGuards } from "@veloom/context-loom/core/DeliveryGuards";
 import { forgetInTransaction, sourceImpact, type ClearImpact } from "@veloom/context-loom/core/Forget";
 import { verifiedModels } from "@veloom/context-loom/core/ModelScope";
@@ -107,25 +106,68 @@ export class LiteStateHost {
   private retiredDeliveries(): DeliveryReceipt[] {
     const list: DeliveryReceipt[] = [];
     const cutoff = Date.now() - 31 * DAY_MS;
+    const retiredDetail = (status: DeliveryReceipt["status"], onlyIfPending?: boolean): string => {
+      if (onlyIfPending && status === "changed") return "未能确认仍未交，或审阅依据已变化。未发送。";
+      switch (status) {
+        case "authorized":
+          return "已授权，等待执行。";
+        case "attempting":
+          return "正在提交，请等待或核对结果。";
+        case "accepted":
+          return "目标系统已受理，请核对最终结果。";
+        case "verified":
+          return "已核对目标结果，确认生效。";
+        case "unknown":
+          return "结果尚不明确，系统不会自动重发，请先核对。";
+        case "rejected":
+          return "未执行成功，请查看原因。";
+        case "expired":
+          return "已超过本次授权时间窗，未执行。";
+        case "revoked":
+          return "已撤回本次授权，未执行。";
+        case "changed":
+          return "内容、账户、版本或依据未通过复核，未提交。请更新后重新审阅。";
+      }
+    };
     for (const row of this.db.sql.prepare("SELECT value FROM meta WHERE id GLOB 'delivery:*'").all()) {
       try {
-        const parsed = JSON.parse(String(row.value)) as Partial<Parameters<typeof publicEntry>[0]>;
+        const parsed = JSON.parse(String(row.value)) as Partial<
+          DeliveryReceipt & {
+            pluginDispatch?: boolean;
+            onlyIfPending?: boolean;
+            stopped?: boolean;
+            submitted?: boolean;
+          }
+        >;
         if (!parsed || typeof parsed.ticket !== "string" || typeof parsed.status !== "string") {
           continue;
         }
         const updatedAtMs = typeof parsed.updatedAt === "string" ? Date.parse(parsed.updatedAt) : NaN;
         if (Number.isFinite(updatedAtMs) && updatedAtMs < cutoff) continue;
-        const normalized = {
-          ...parsed,
+        const kind = parsed.kind ?? "draft";
+        const status = parsed.status;
+        const receipt: DeliveryReceipt = {
           ticket: parsed.ticket,
-          status: parsed.status,
-          kind: parsed.kind ?? "draft",
           item: parsed.item ?? { id: "", revision: 0, proposal: "" },
+          kind,
+          status,
           notBefore: parsed.notBefore ?? "",
           expiresAt: parsed.expiresAt ?? "",
           updatedAt: parsed.updatedAt ?? "",
-        } as Parameters<typeof publicEntry>[0];
-        list.push(publicEntry(normalized));
+          detail: retiredDetail(status, parsed.onlyIfPending),
+          ...(parsed.proof ? { proof: parsed.proof } : {}),
+          ...(parsed.pluginDispatch && (status === "accepted" || status === "unknown")
+            ? { readback: "manual" as const }
+            : {}),
+        };
+        if (parsed.onlyIfPending && parsed.pendingSubject) {
+          receipt.pendingSubject = parsed.pendingSubject;
+        }
+        if (parsed.stopped && parsed.submitted === false && kind === "draft") {
+          receipt.amendment = {};
+          receipt.detail = "原稿未提交，不会重试。需要继续时，请修改回信正文后重新审阅。";
+        }
+        list.push(receipt);
       } catch {
         /* ignore malformed legacy row */
       }

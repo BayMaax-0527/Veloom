@@ -1,25 +1,29 @@
 import { t } from "@veloom/shared/I18n.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { LoomActionItem } from "../../../shared/src/Types.js";
 import { flushAllAutoSaves } from "../components/AutoSaveRegistry.js";
+import { type LoomWorkspaceSnapshot, progressText, toSnapshot } from "../components/CoreOverview.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
-import type { LoomActionItem, LoomOverview, LoomRegistryState } from "../../../shared/src/Types.js";
-import { progressText, toSnapshot } from "../components/CoreOverview.js";
-import { buildLoomCatalog } from "../components/LoomCatalog.js";
+import type { AppNavTab } from "./AppTypes.js";
 import { formatIpcError } from "./ErrorMessages.js";
-import type { LoomDocCategoryFilter } from "../components/LoomRoleLabels.js";
-import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
-import type { MarkdownEditorMode } from "../components/MarkdownEditor.js";
-import type {
-  TodoDomainFilter,
-  TodoFilterTab,
-  TodoSidebarCategory,
-} from "../components/TodoReviewHubView.js";
-import {
-  computeTodoCategoryCounts,
-  isActionSnoozed,
-  isOpenStatus,
-} from "../components/TodoReviewHubHelpers.js";
-import { LOOM_OVERVIEW_PATH, type AppNavTab } from "./AppTypes.js";
+
+const CLOSED_TODO_STATUSES = new Set<LoomActionItem["status"]>([
+  "completed",
+  "completed_manually",
+  "dismissed",
+  "rejected_as_wrong",
+  "cancelled_source_deleted",
+]);
+
+function isOpenTodoStatus(status: LoomActionItem["status"]): boolean {
+  return !CLOSED_TODO_STATUSES.has(status);
+}
+
+function isTodoSnoozed(action: LoomActionItem, nowMs: number): boolean {
+  if (!action.snoozedUntil) return false;
+  const ts = Date.parse(action.snoozedUntil);
+  return Number.isFinite(ts) && ts > nowMs;
+}
 
 export interface UseLoomStateParams {
   activeProjectId: string | null;
@@ -33,60 +37,26 @@ export interface UseLoomStateParams {
 export function useLoomState(params: UseLoomStateParams) {
   const { activeProjectId, navTab, loomEnabledPreference, setSessionToast } = params;
 
-  // Legacy Loom V1 registry/profile state (used by RightWorkbenchPane, PluginsWorkbenchView, Composer, SchedulesView)
-  const [loomRegistry, setLoomRegistry] = useState<LoomRegistryState>({ activeLoomId: null, looms: [] });
-  const [loomOverview] = useState<LoomOverview | null>(null);
-  const [loomSelectedFile] = useState<string>(LOOM_OVERVIEW_PATH);
-  const loomDirtyRef = useRef(false);
-
-  // M7 Single-Space Loom & Foreground Todo Review Hub State
   const [loom2Snapshot, setLoom2Snapshot] = useState<LoomWorkspaceSnapshot | null>(null);
-  const loomCatalog = useMemo(
-    () => (loom2Snapshot ? buildLoomCatalog(loom2Snapshot) : undefined),
-    [loom2Snapshot]
-  );
   const [loom2Actions, setLoom2Actions] = useState<LoomActionItem[]>([]);
-  const loom2ActionsRef = useRef(loom2Actions);
-  loom2ActionsRef.current = loom2Actions;
   const [todoNowMs, setTodoNowMs] = useState(Date.now);
   const latestLoomRequest = useRef(0);
   const [loom2Error, setLoom2Error] = useState("");
   const [loom2Loading, setLoom2Loading] = useState(false);
   const [loom2RunningCycle, setLoom2RunningCycle] = useState(false);
-  const loom2Feedback: { tone: "info" | "error"; text: string } | null = null;
   const setLoom2Feedback = useCallback((next: { tone: "info" | "error"; text: string } | null) => {
     if (!next?.text) return;
     pushFloatingToast(next.text, { tone: next.tone === "error" ? "error" : "info" });
   }, []);
   const [loom2RefreshSignal, setLoom2RefreshSignal] = useState(0);
-  const [todoFilter, setTodoFilter] = useState<TodoFilterTab>("open");
-  const [todoDomainFilter, setTodoDomainFilter] = useState<TodoDomainFilter>("all");
-  const [todoCategory, setTodoCategory] = useState<TodoSidebarCategory>("open");
-  const [todoSearchQuery, setTodoSearchQuery] = useState("");
-  const [todoCreateSignal, setTodoCreateSignal] = useState(0);
-  const [todoProposalId, setTodoProposalId] = useState<string | null>(null);
-  const [selectedTodoActionId, setSelectedTodoActionId] = useState<string | null>(null);
-  const [loomSubView, setLoomSubView] = useState<LoomSubView>("graph");
-  const [loomDocRoleFilter, setLoomDocRoleFilter] = useState<LoomDocCategoryFilter>("all");
-  const [loomDocSearchQuery, setLoomDocSearchQuery] = useState("");
-  const [loomDocReturnTarget, setLoomDocReturnTarget] = useState<"graph" | "list">("graph");
-  const [loomStarMapMode, setLoomStarMapMode] = useState<"panorama" | "focus">("panorama");
-  const [loomFocusedCoreId, setLoomFocusedCoreId] = useState<string | null>(null);
-  const [loomSelectedDocId, setLoomSelectedDocId] = useState<string | null>(null);
-  const [loomHighlightedAnchorId, setLoomHighlightedAnchorId] = useState<string | null>(null);
 
   const loomEnabled = loom2Snapshot?.options.enabled ?? Boolean(loomEnabledPreference);
-  const activeLoomProfile = useMemo(
-    () => loomRegistry.looms.find((l) => l.id === loomRegistry.activeLoomId) ?? loomRegistry.looms[0] ?? null,
-    [loomRegistry]
-  );
 
   const refreshLoom2State = useCallback(async (_projectIdOverride?: string | null) => {
     const request = ++latestLoomRequest.current;
     if (!window.veloom?.loom2) {
       setLoom2Snapshot(null);
       setLoom2Actions([]);
-      setSelectedTodoActionId(null);
       return;
     }
     setLoom2Loading(true);
@@ -95,10 +65,7 @@ export function useLoomState(params: UseLoomStateParams) {
       if (latestLoomRequest.current !== request) return;
       setLoom2Snapshot(snap);
       setLoom2Error("");
-      const actions = snap.actions;
-      const nonDeleted = actions.filter((a) => a.status !== "deleted");
-      setLoom2Actions(nonDeleted);
-      setSelectedTodoActionId((prev) => (prev && nonDeleted.some((a) => a.actionId === prev) ? prev : null));
+      setLoom2Actions(snap.actions.filter((a) => a.status !== "deleted"));
     } catch (e) {
       if (latestLoomRequest.current !== request) return;
       setLoom2Error(formatIpcError(e, t("ah.loom.loadStateFailed")));
@@ -146,32 +113,6 @@ export function useLoomState(params: UseLoomStateParams) {
     }
   }, [loom2RunningCycle, navTab, refreshLoom2State, setLoom2Feedback]);
 
-  const selectedTodoAction = useMemo(
-    () => loom2Actions.find((a) => a.actionId === selectedTodoActionId) ?? null,
-    [loom2Actions, selectedTodoActionId]
-  );
-
-  const focusTodoAction = useCallback((actionId: string) => {
-    const target = loom2ActionsRef.current.find((a) => a.actionId === actionId);
-    if (!target) {
-      setTodoCategory("open");
-    } else if (!isOpenStatus(target.status)) {
-      setTodoCategory("closed");
-    } else if (isActionSnoozed(target, Date.now())) {
-      setTodoCategory("snoozed");
-    } else {
-      setTodoCategory((prev) => {
-        if (prev === "closed" || prev === "snoozed") return "open";
-        if (prev === "work" && target.domainScope === "personal") return "open";
-        if (prev === "personal" && target.domainScope !== "personal") return "open";
-        return prev;
-      });
-    }
-    setTodoProposalId(null);
-    setTodoSearchQuery("");
-    setSelectedTodoActionId(actionId);
-  }, []);
-
   useEffect(() => {
     let timer: number | undefined;
     const updateClock = () => {
@@ -180,7 +121,7 @@ export function useLoomState(params: UseLoomStateParams) {
       setTodoNowMs(now);
       let next = Infinity;
       for (const action of loom2Actions) {
-        if (!action.snoozedUntil || !isOpenStatus(action.status)) continue;
+        if (!action.snoozedUntil || !isOpenTodoStatus(action.status)) continue;
         const expiry = Date.parse(action.snoozedUntil);
         if (expiry > now && expiry < next) next = expiry;
       }
@@ -193,8 +134,9 @@ export function useLoomState(params: UseLoomStateParams) {
       window.removeEventListener("focus", updateClock);
     };
   }, [loom2Actions]);
+
   const pendingTodoCount = useMemo(
-    () => computeTodoCategoryCounts(loom2Actions, todoNowMs).open,
+    () => loom2Actions.filter((a) => isOpenTodoStatus(a.status) && !isTodoSnoozed(a, todoNowMs)).length,
     [loom2Actions, todoNowMs]
   );
 
@@ -206,31 +148,9 @@ export function useLoomState(params: UseLoomStateParams) {
     return () => window.removeEventListener("veloom:todo-mutated", onTodoMutated);
   }, [activeProjectId, refreshLoom2State]);
 
-  const refreshLoomOverview = refreshLoom2State;
-
   const confirmDiscardLoomDirty = useCallback(async (): Promise<boolean> => {
-    if (!(await flushAllAutoSaves("loom"))) return false;
-    loomDirtyRef.current = false;
-    return true;
+    return flushAllAutoSaves("loom");
   }, []);
-
-  // Restored navigation entries can open the current overview but cannot resurrect a legacy profile.
-  const openLoomFile = useCallback(
-    async (_id?: string, _path?: string, _mode?: MarkdownEditorMode) => {
-      if (!(await confirmDiscardLoomDirty())) return;
-      setLoomSelectedDocId(null);
-      setLoomSubView("graph");
-    },
-    [confirmDiscardLoomDirty]
-  );
-  const handleSelectLoomFile = useCallback(
-    async (_path: string, _mode?: MarkdownEditorMode) => openLoomFile(),
-    [openLoomFile]
-  );
-  const handleSelectLoom = useCallback(
-    async (_id: string, _file?: string, _remember?: boolean) => openLoomFile(),
-    [openLoomFile]
-  );
 
   const handleDistillContentToLoom = useCallback(
     async (snippet: string, sourceLabel: string) => {
@@ -267,13 +187,12 @@ export function useLoomState(params: UseLoomStateParams) {
       const title = rawTitle.length > 48 ? `${rawTitle.slice(0, 47)}…` : rawTitle;
       const notes = snippet.trim().slice(0, 1500);
       try {
-        const created = await window.veloom.loom2.createManualTodo({
+        await window.veloom.loom2.createManualTodo({
           title,
           domainScope,
           notes,
         });
         await refreshLoom2State();
-        setSelectedTodoActionId(created.actionId);
         setSessionToast(
           t("ah.loom.convertedToTodo", {
             domain: t(domainScope === "personal" ? "ah.personal" : "ah.work"),
@@ -292,64 +211,18 @@ export function useLoomState(params: UseLoomStateParams) {
   );
 
   return {
-    loomRegistry,
-    setLoomRegistry,
-    loomOverview,
-    loomSelectedFile,
-    loomDirtyRef,
     loomEnabled,
-    activeLoomProfile,
     loom2Snapshot,
-    loomCatalog,
     loom2Actions,
     loom2Loading,
     loom2Error,
     loom2RunningCycle,
-    loom2Feedback,
-    setLoom2Feedback,
     loom2RefreshSignal,
     setLoom2RefreshSignal,
-    todoFilter,
-    setTodoFilter,
-    todoDomainFilter,
-    setTodoDomainFilter,
-    todoCategory,
-    setTodoCategory,
-    todoSearchQuery,
-    setTodoSearchQuery,
-    todoCreateSignal,
-    setTodoCreateSignal,
-    todoProposalId,
-    setTodoProposalId,
-    selectedTodoActionId,
-    setSelectedTodoActionId,
-    focusTodoAction,
-    selectedTodoAction,
     pendingTodoCount,
-    todoNowMs,
-    loomSubView,
-    setLoomSubView,
-    loomDocRoleFilter,
-    setLoomDocRoleFilter,
-    loomDocSearchQuery,
-    setLoomDocSearchQuery,
-    loomDocReturnTarget,
-    setLoomDocReturnTarget,
-    loomStarMapMode,
-    setLoomStarMapMode,
-    loomFocusedCoreId,
-    setLoomFocusedCoreId,
-    loomSelectedDocId,
-    setLoomSelectedDocId,
-    loomHighlightedAnchorId,
-    setLoomHighlightedAnchorId,
     refreshLoom2State,
     handleRunLoom2FastCycle,
-    openLoomFile,
-    refreshLoomOverview,
     confirmDiscardLoomDirty,
-    handleSelectLoomFile,
-    handleSelectLoom,
     handleDistillContentToLoom,
     handleCreateTodoFromMessage,
   };

@@ -3,7 +3,6 @@ import type {
   AppPreferences,
   CanvasDraftRecord,
   ConversationOrganization,
-  LoomRegistryState,
   MessageRecord,
   ProjectRecord,
   ProviderConfigState,
@@ -34,7 +33,6 @@ export interface UseWorkspaceBootstrapParams {
   setDraftModelId: React.Dispatch<React.SetStateAction<string | null>>;
   setDraftThoughtLevel: React.Dispatch<React.SetStateAction<string | null>>;
   setProjects: React.Dispatch<React.SetStateAction<ProjectRecord[]>>;
-  setLoomRegistry: React.Dispatch<React.SetStateAction<LoomRegistryState>>;
   setActiveProjectId: React.Dispatch<React.SetStateAction<string | null>>;
   setScheduleTasks: React.Dispatch<React.SetStateAction<ScheduledTaskRecord[]>>;
   setSelectedScheduleTaskId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -71,7 +69,6 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
     setDraftModelId,
     setDraftThoughtLevel,
     setProjects,
-    setLoomRegistry,
     setActiveProjectId,
     setScheduleTasks,
     setSelectedScheduleTaskId,
@@ -120,7 +117,6 @@ export function useWorkspaceBootstrap(params: UseWorkspaceBootstrapParams): void
         setDraftThoughtLevel(savedPrefs.defaultThoughtLevel);
       }
       setProjects(projs);
-      setLoomRegistry({ activeLoomId: null, looms: [] });
       if (projs.length > 0) {
         const savedProjectId = loadPersistedWorkspace().lastProjectId;
         const matched = savedProjectId ? projs.find((p) => p.id === savedProjectId) : null;

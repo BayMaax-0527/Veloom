@@ -10,13 +10,7 @@ import { coreCompletion } from "../apps/desktop/src/CoreModel.js";
 import { saveQuickInboxCapture } from "../apps/desktop/src/QuickInbox.js";
 import { collectInboxForBackup, planInboxMerge } from "../apps/desktop/src/QuickInboxMigration.js";
 import { commitInboxFiles } from "../apps/desktop/src/QuickInboxStorage.js";
-import {
-  key,
-  type ReadIndex,
-  type ReadPage,
-  type Services,
-} from "../packages/context-loom/src/core/Contracts.js";
-import { authoredByOwner } from "../packages/context-loom/src/core/SelfCommitments.js";
+import type { ReadIndex, ReadPage, Services } from "../packages/context-loom/src/core/Contracts.js";
 import { dayMs, historicalCapture } from "../packages/context-loom/src/core/WindowAging.js";
 import { GLOBAL_LOOM_ID } from "../packages/shared/src/LoomTypes.js";
 import { generateDocxBuffer } from "../packages/shared/src/OfficeDeliverables.js";
@@ -87,22 +81,6 @@ test("Capture text consent cannot read pixels; native results stay separate from
   assert.equal(full.items.length, 2);
   assert.deepEqual(full.gaps, []);
   assert.doesNotMatch(JSON.stringify(full), /不可靠的名称|iVBOR|assets\//);
-  const b = captureBinding("work", "vision");
-  for (const item of full.items) {
-    const id = key(b.source, b.fingerprint, item.object, item.version);
-    assert.equal(
-      authoredByOwner(
-        {
-          selection: { ...owner, captures: true, captureAttachments: "vision" },
-          bindings: [b],
-          revision: 1,
-          engine: "test",
-        },
-        { ...b, ...item, id, collected: noon }
-      ),
-      item.text === "记录完成"
-    );
-  }
   const known = full.items.map(({ object, version, stamp }) => ({ object, version, stamp, id: object }));
   assert.equal((await scan(dataDir, options, known)).reused.length, 2);
   assert.equal(calls, 1);

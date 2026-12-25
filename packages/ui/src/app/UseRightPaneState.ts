@@ -7,7 +7,7 @@ import type {
   SubagentTabRequest,
   WorkbenchTabs,
 } from "../components/RightWorkbenchPane.js";
-import type { ScheduleSidebarView } from "../components/SchedulesSidebar.js";
+import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { AppNavTab } from "./AppTypes.js";
 
 export function useRightPaneState(activeProjectId: string | null) {

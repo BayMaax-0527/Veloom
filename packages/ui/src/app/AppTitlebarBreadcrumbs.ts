@@ -1,8 +1,6 @@
 import { SPACE_INBOX_DIR_NAME } from "@veloom/shared/SpaceInbox.js";
 import { t, type VeloomLocale } from "@veloom/shared/I18n.js";
 import type { MarketplaceCatalogResponse, ProjectRecord } from "../../../shared/src/Types.js";
-import { safeCaption } from "../../../shared/src/LibraryAccess.js";
-import type { LoomSubView, LoomWorkspaceSnapshot } from "../components/LoomWorkbenchV2View.js";
 import type { InstalledPluginEntry, PluginsNavView } from "../components/PluginsSidebar.js";
 import type { SpaceCategory } from "../components/SpaceView.js";
 import { getNavLabel, type AppNavTab, type SpaceLocation } from "./AppTypes.js";
@@ -28,16 +26,7 @@ export interface BuildTitlebarBreadcrumbsInput {
   pluginsNavView: PluginsNavView;
   installedPluginEntries: ReadonlyArray<Pick<InstalledPluginEntry, "key" | "displayName">>;
   marketplaceCatalog: Pick<MarketplaceCatalogResponse, "items"> | null;
-  loomSubView?: LoomSubView;
-  loom2Snapshot?:
-    | (Pick<LoomWorkspaceSnapshot, "docs"> & Partial<Pick<LoomWorkspaceSnapshot, "libraryCards" | "matters">>)
-    | null;
-  loomSelectedDocId?: string | null;
-  todoSelectedTitle?: string | null;
-  todoCreating?: boolean;
   onBrowseSpaceBreadcrumb: (path: string, category?: SpaceCategory) => void;
-  onReturnTodoList?: () => void;
-  onReturnLoomHome?: () => void;
   onOpenPluginHome: () => void;
 }
 
@@ -58,14 +47,7 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
     pluginsNavView,
     installedPluginEntries,
     marketplaceCatalog,
-    loomSubView,
-    loom2Snapshot,
-    loomSelectedDocId,
-    todoSelectedTitle,
-    todoCreating,
     onBrowseSpaceBreadcrumb,
-    onReturnTodoList,
-    onReturnLoomHome,
     onOpenPluginHome,
   } = input;
 
@@ -114,55 +96,16 @@ export function buildTitlebarBreadcrumbs(input: BuildTitlebarBreadcrumbsInput): 
   }
 
   if (navTab === "todo") {
-    const todoLabel = getNavLabel("todo", locale);
-    const todoAria = t("titlebar.bcTodo", undefined, locale);
-    if (todoCreating) {
-      return {
-        ariaLabel: todoAria,
-        items: [
-          { id: "todo-root", label: todoLabel, onClick: onReturnTodoList },
-          { id: "todo-create", label: t("titlebar.bcTodoCreate", undefined, locale) },
-        ],
-      };
-    }
-    if (todoSelectedTitle) {
-      const title = safeCaption(todoSelectedTitle, t("titlebar.bcTodoSensitive", undefined, locale));
-      return {
-        ariaLabel: todoAria,
-        items: [
-          { id: "todo-root", label: todoLabel, onClick: onReturnTodoList },
-          { id: "todo-detail", label: title, title },
-        ],
-      };
-    }
     return {
-      ariaLabel: todoAria,
-      items: [{ id: "todo-root", label: todoLabel }],
+      ariaLabel: t("titlebar.bcTodo", undefined, locale),
+      items: [{ id: "todo-root", label: getNavLabel("todo", locale) }],
     };
   }
 
   if (navTab === "loom") {
-    const loomLabel = getNavLabel("loom", locale);
-    const loomAria = t("titlebar.bcLoom", undefined, locale);
-    const loomDetailFallback = t("titlebar.bcLoomDetail", undefined, locale);
-    if ((loomSubView === "docs" || loomSubView === "matters") && loomSelectedDocId) {
-      const rawTitle =
-        loom2Snapshot?.libraryCards?.find((d) => d.docId === loomSelectedDocId)?.title ??
-        loom2Snapshot?.matters?.find((m) => m.id === loomSelectedDocId)?.title ??
-        loom2Snapshot?.docs.find((doc) => doc.docId === loomSelectedDocId)?.title ??
-        loomDetailFallback;
-      const docTitle = safeCaption(rawTitle, loomDetailFallback);
-      return {
-        ariaLabel: loomAria,
-        items: [
-          { id: "loom-root", label: loomLabel, onClick: onReturnLoomHome },
-          { id: "loom-doc", label: docTitle, title: docTitle },
-        ],
-      };
-    }
     return {
-      ariaLabel: loomAria,
-      items: [{ id: "loom-root", label: loomLabel }],
+      ariaLabel: t("titlebar.bcLoom", undefined, locale),
+      items: [{ id: "loom-root", label: getNavLabel("loom", locale) }],
     };
   }
 

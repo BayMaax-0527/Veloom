@@ -523,15 +523,10 @@ const api: VeloomApi = {
       configure: (...args) => ipcRenderer.invoke("veloom:core:configure", ...args),
       run: () => ipcRenderer.invoke("veloom:core:run"),
       retry: (sources) => ipcRenderer.invoke("veloom:core:retry", sources),
-      recheck: (item) => ipcRenderer.invoke("veloom:core:recheck", item),
       inspectConnector: (instance) => ipcRenderer.invoke("veloom:core:inspectConnector", instance),
       clearSource: (source, revision) => ipcRenderer.invoke("veloom:core:clearSource", source, revision),
       resetSourceClear: (source, revision) =>
         ipcRenderer.invoke("veloom:core:resetSourceClear", source, revision),
-      planWork: (input) => ipcRenderer.invoke("veloom:core:planWork", input),
-      exportDocuments: (input) => ipcRenderer.invoke("veloom:core:exportDocuments", input),
-      arrange: (input) => ipcRenderer.invoke("veloom:core:arrange", input),
-      remember: (input) => ipcRenderer.invoke("veloom:core:remember", input),
       deliveryBatch: (input) => ipcRenderer.invoke("veloom:core:deliveryBatch", input),
       deliveryIssue: (input) => ipcRenderer.invoke("veloom:core:deliveryIssue", input),
       deliveryList: () => ipcRenderer.invoke("veloom:core:deliveryList"),
@@ -540,56 +535,11 @@ const api: VeloomApi = {
       deliveryReview: (item) => ipcRenderer.invoke("veloom:core:deliveryReview", item),
       cancel: () => ipcRenderer.invoke("veloom:core:cancel"),
       controlBackground: (action) => ipcRenderer.invoke("veloom:core:controlBackground", action),
-      history: (id) => ipcRenderer.invoke("veloom:core:history", id),
-      inspect: (id, ref) => ipcRenderer.invoke("veloom:core:inspect", id, ref),
-      edit: (input) => ipcRenderer.invoke("veloom:core:edit", input),
-      decide: (input) => ipcRenderer.invoke("veloom:core:decide", input),
-      editPreview: (input) => ipcRenderer.invoke("veloom:core:editPreview", input),
-      checkPreview: (id, revision, proposal) =>
-        ipcRenderer.invoke("veloom:core:checkPreview", id, revision, proposal),
       saveQuote: (input) => ipcRenderer.invoke("veloom:core:saveQuote", input),
       previewBriefExport: (input) => ipcRenderer.invoke("veloom:core:previewBriefExport", input),
       exportBrief: (input) => ipcRenderer.invoke("veloom:core:exportBrief", input),
     },
     createManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "create" }),
-    updateManualTodo: (input) => ipcRenderer.invoke("veloom:core:manual", { ...input, op: "update" }),
-    updateActionDomain: (actionId, domainScope) =>
-      ipcRenderer.invoke("veloom:core:manual", { op: "domain", actionId, domainScope }),
-    snoozeAction: (actionId, until) =>
-      ipcRenderer.invoke("veloom:core:manual", { op: "snooze", actionId, until }),
-    reopenAction: (actionId) => ipcRenderer.invoke("veloom:core:manual", { op: "reopen", actionId }),
-    markProposalViewed: async (actionId) => {
-      await ipcRenderer.invoke("veloom:core:manual", { op: "view", actionId });
-      return { ok: true };
-    },
-    pinProposal: async (actionId, locked) => {
-      await ipcRenderer.invoke("veloom:core:manual", { op: locked ? "pin" : "unpin", actionId });
-      return { ok: true, locked };
-    },
-    dismissCloseHint: async (actionId, hint) => {
-      await ipcRenderer.invoke("veloom:core:manual", { op: "dismissCloseHint", actionId, hint });
-      return { ok: true };
-    },
-    deleteAction: async (_projectId, actionId) => {
-      await ipcRenderer.invoke("veloom:core:manual", { op: "delete", actionId });
-      return { deleted: true };
-    },
-    completeActionManually: async (_projectId, actionId, note) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", {
-        op: "complete",
-        actionId,
-        ...(typeof note === "string" && note.trim() ? { note: note.trim() } : {}),
-      }),
-      clearedBlockingEdgeIds: [],
-    }),
-    dismissAction: async (_projectId, { actionId, suppressCategory }) => ({
-      action: await ipcRenderer.invoke("veloom:core:manual", {
-        op: "dismiss",
-        actionId,
-        ...(suppressCategory ? { suppressCategory: true } : {}),
-      }),
-      createdRule: null,
-    }),
     listAttachableFiles: (domain?: "work" | "personal") =>
       ipcRenderer.invoke("veloom:core:listAttachableFiles", domain),
     onUpdated: (listener: (payload: { projectId: string; reason: string }) => void) => {

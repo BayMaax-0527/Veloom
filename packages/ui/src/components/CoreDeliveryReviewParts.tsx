@@ -1,16 +1,6 @@
 import { formatLocaleDateTime, type I18nKey, t as translate } from "@veloom/shared/I18n.js";
-import {
-  AlertTriangle,
-  Calendar,
-  CircleCheck,
-  Clock3,
-  FilePenLine,
-  Mail,
-  Search,
-  Send,
-  Undo2,
-} from "lucide-react";
-import type { CoreDocument, CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
+import { Calendar, FilePenLine, Mail, Send } from "lucide-react";
+import type { CoreProposal } from "../../../shared/src/LoomCoreTypes.js";
 import type {
   DeliveryIssue,
   DeliveryReceipt,
@@ -18,11 +8,8 @@ import type {
   DeliveryStatus,
   LoomDeliveryBridge,
 } from "../../../shared/src/LoomDelivery.js";
-import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
-import { previewIdentity } from "./CorePreviewAccess.js";
 import { DisclosureNotice } from "./CoreRedaction.js";
-import { CoreDeliveryImpact } from "./CoreDeliveryImpact.js";
 import { formatAttachmentSize } from "./MailDraftExtras.js";
 
 export const deliveryLimit = 8;
@@ -39,9 +26,6 @@ export type ReviewMaterial = {
     "id" | "kind" | "state" | "targetRef" | "refs" | "body" | "target" | "title" | "risk" | "edited"
   >;
 };
-export type Reviewed = { proposal: CoreProposal; view: DeliveryReview; basis?: string };
-export const reviewBasis = (doc: CoreDocument, p: CoreProposal) =>
-  JSON.stringify([previewIdentity(doc, p), p.taskId, p.body, p.documentRefs, p.risk, p.edited, doc.risk]);
 
 const minute = 60000;
 const horizon = 24 * 60 * minute;
@@ -92,38 +76,6 @@ export const canRevoke = (s: DeliveryStatus) => s === "authorized" || s === "att
 export const canVerify = (s: DeliveryStatus) => s === "unknown" || s === "accepted";
 export const needsAttention = (r: DeliveryReceipt) => canRevoke(r.status) || canVerify(r.status);
 
-export function candidates(doc: CoreDocument, receipts: DeliveryReceipt[]) {
-  if (doc.status !== "current" || doc.pendingStage) return [];
-  return doc.proposals.filter(
-    (p) =>
-      (p.kind === "draft" || p.kind === "patch") &&
-      p.state === "preview" &&
-      !!p.target &&
-      !!p.targetRef &&
-      p.refs.includes(p.targetRef) &&
-      !!p.body.trim() &&
-      !receipts.some(
-        (r) =>
-          r.item.id === doc.id &&
-          r.item.proposal === p.id &&
-          (needsAttention(r) ||
-            (r.amendment && r.amendment.reviewRevision !== doc.revision) ||
-            ((r.status === "verified" || (r.status === "rejected" && !r.amendment)) &&
-              (p.kind === "draft" || r.item.revision === doc.revision)))
-      )
-  );
-}
-
-export function isPluginChannelProposal(doc: CoreDocument, p: CoreProposal): boolean {
-  if (p.kind !== "draft") return false;
-  const targetRef = p.targetRef ? doc.evidence.find((e) => e.id === p.targetRef) : undefined;
-  if (targetRef && (targetRef.source.startsWith("cli:") || targetRef.source.startsWith("mcp:"))) {
-    return true;
-  }
-  const head = p.target.split(" · ")[0]?.trim() ?? "";
-  return Boolean(head && !head.includes("@"));
-}
-
 export function isPluginChannelView(view: Pick<DeliveryReview, "kind" | "channel">): boolean {
   return view.channel === "plugin_cli" || view.channel === "plugin_mcp";
 }
@@ -133,105 +85,6 @@ export function targetLabel(p: Pick<CoreProposal, "kind" | "target">) {
 }
 export const itemLabel = (p: Pick<CoreProposal, "kind" | "target" | "title">) =>
   p.title + " · " + targetLabel(p);
-
-export async function readReviews(
-  core: Pick<LoomDeliveryBridge, "deliveryReview">,
-  doc: CoreDocument,
-  choices: CoreProposal[]
-) {
-  const results = await Promise.allSettled(
-    choices.map(async (proposal) => {
-      const view = await core.deliveryReview({ id: doc.id, revision: doc.revision, proposal: proposal.id });
-      if (
-        view.item.id !== doc.id ||
-        view.item.revision !== doc.revision ||
-        view.item.proposal !== proposal.id ||
-        view.kind !== proposal.kind ||
-        view.title !== proposal.title ||
-        view.body !== proposal.body ||
-        !view.reviewId ||
-        !view.from ||
-        !view.target ||
-        !view.subject ||
-        !Number.isFinite(Date.parse(view.expiresAt)) ||
-        (view.kind === "patch" &&
-          !view.target.replaceAll("\\", "/").endsWith("/" + proposal.target.replaceAll("\\", "/"))) ||
-        (view.kind === "draft" &&
-          ((!view.channel && !view.thread) ||
-            (view.channel === "mail_reply" && !view.thread) ||
-            (isPluginChannelView(view)
-              ? !(view.target === targetLabel(proposal) || view.target === proposal.target)
-              : view.target !== targetLabel(proposal))))
-      ) {
-        throw new Error(translate("dr.err.contentChangedRefresh"));
-      }
-      return { proposal, view };
-    })
-  );
-  const ready: Reviewed[] = [];
-  const errors: string[] = [];
-  results.forEach((result, i) => {
-    if (result.status === "fulfilled") ready.push(result.value);
-    else
-      errors.push(
-        itemLabel(choices[i]) +
-          " · " +
-          formatIpcError(result.reason, translate("dr.err.cannotVerifyRefreshLoom"))
-      );
-  });
-  return { ready, errors };
-}
-
-// A sibling edit increments the whole context revision. Never reuse an old
-// authorization or silently adopt a new body. Only retain unchanged selections
-// after fresh host checks, with the original time limit and another confirmation.
-export async function recheckReviews(
-  core: Pick<LoomDeliveryBridge, "deliveryReview">,
-  doc: CoreDocument,
-  available: CoreProposal[],
-  previous: Reviewed[],
-  now: number
-) {
-  const matches = previous.flatMap((row) => {
-    const p = available.find((p) => p.id === row.proposal.id);
-    return p &&
-      row.basis === reviewBasis(doc, p) &&
-      Date.parse(row.view.expiresAt) > now &&
-      doc.revision >= row.view.item.revision
-      ? [p]
-      : [];
-  });
-  const checked = await readReviews(core, doc, matches);
-  const ready: Reviewed[] = [];
-  for (const { proposal, view } of checked.ready) {
-    const old = previous.find((r) => r.proposal.id === proposal.id)!.view;
-    if (
-      view.target !== old.target ||
-      view.channel !== old.channel ||
-      view.from !== old.from ||
-      view.subject !== old.subject ||
-      view.thread !== old.thread ||
-      view.body !== old.body ||
-      view.title !== old.title ||
-      view.kind !== old.kind ||
-      view.risk !== old.risk ||
-      view.pendingSubject !== old.pendingSubject ||
-      JSON.stringify(view.cc ?? []) !== JSON.stringify(old.cc ?? []) ||
-      JSON.stringify(view.attachmentNames ?? []) !== JSON.stringify(old.attachmentNames ?? []) ||
-      JSON.stringify(view.attachmentVersions ?? []) !== JSON.stringify(old.attachmentVersions ?? []) ||
-      JSON.stringify(view.attachmentSizes ?? []) !== JSON.stringify(old.attachmentSizes ?? []) ||
-      view.pluginActionLabel !== old.pluginActionLabel ||
-      JSON.stringify(view.pluginTaskMeta ?? null) !== JSON.stringify(old.pluginTaskMeta ?? null) ||
-      JSON.stringify(view.pluginTargetMeta ?? null) !== JSON.stringify(old.pluginTargetMeta ?? null) ||
-      JSON.stringify(view.calendarMeta ?? null) !== JSON.stringify(old.calendarMeta ?? null)
-    )
-      continue;
-    const expiresAt = new Date(Math.min(Date.parse(view.expiresAt), Date.parse(old.expiresAt))).toISOString();
-    ready.push({ proposal, view: { ...view, expiresAt }, basis: reviewBasis(doc, proposal) });
-  }
-  const count = previous.length - ready.length;
-  return { ready, errors: count ? [translate("dr.err.recheckRemoved", { count })] : [] };
-}
 
 // The host alone derives the condition. A title, suggested recipient or a
 // free-form instruction must never create, widen or substitute for one.
@@ -590,106 +443,3 @@ export const statuses: Record<DeliveryStatus, string> = {
     return translate(STATUS_KEYS.changed);
   },
 };
-
-export function ReceiptLine({
-  doc,
-  receipt: r,
-  waiting,
-  disabled,
-  act,
-  open,
-}: {
-  doc: CoreDocument;
-  receipt: DeliveryReceipt;
-  waiting: boolean;
-  disabled: boolean;
-  act: (r: DeliveryReceipt) => void;
-  open?: (id: string) => void;
-}) {
-  const { t } = useT();
-  const mail = r.kind === "draft";
-  const matched =
-    r.status === "authorized" &&
-    mail &&
-    r.matchingRevision === doc.revision &&
-    r.item.revision < doc.revision;
-  const p =
-    r.item.id === doc.id && (doc.revision === r.item.revision || matched) && doc.status === "current"
-      ? doc.proposals.find((p) => p.id === r.item.proposal && p.kind === r.kind)
-      : undefined;
-  const matchedProposal = p ?? doc.proposals.find((item) => item.id === r.item.proposal);
-  const pluginChannel = matchedProposal ? isPluginChannelProposal(doc, matchedProposal) : false;
-  const name = p
-    ? itemLabel(p)
-    : pluginChannel
-      ? t("dr.receipt.channelSend")
-      : mail
-        ? t("dr.receipt.mailReply")
-        : t("dr.receipt.fileEdit");
-  const verify = r.readback !== "manual" && canVerify(r.status);
-  const canCancel = canRevoke(r.status);
-  const status = t(STATUS_KEYS[r.status]);
-  const zhStatus = translate(STATUS_KEYS[r.status], undefined, "zh-CN");
-  const detail = r.detail.startsWith(status + "，")
-    ? r.detail.slice(status.length + 1)
-    : r.detail.startsWith(zhStatus + "，")
-      ? r.detail.slice(zhStatus.length + 1)
-      : r.detail;
-  const action = verify
-    ? pluginChannel
-      ? t("dr.receipt.verifyChannel")
-      : mail
-        ? t("dr.receipt.verifyMail")
-        : t("dr.receipt.verifyFile")
-    : r.status === "attempting"
-      ? t("dr.receipt.tryRevoke")
-      : t("dr.receipt.revokeAuth");
-  return (
-    <div className="lc-delivery-receipt" data-state={r.status}>
-      <div className="lc-delivery-result">
-        <div className="lc-delivery-title">
-          <b>{name}</b>
-          <small>
-            v{r.item.revision} · {time(r.updatedAt)}
-          </small>
-        </div>
-        <strong className="lc-delivery-state">
-          {r.status === "verified" ? (
-            <CircleCheck size={15} />
-          ) : canCancel ? (
-            <Clock3 size={15} />
-          ) : (
-            (r.status === "unknown" || r.status === "rejected") && <AlertTriangle size={15} />
-          )}
-          {status}
-        </strong>
-        {(canCancel || r.pendingSubject) && (
-          <small>{t("dr.receipt.windowLocal", { start: time(r.notBefore), end: time(r.expiresAt) })}</small>
-        )}
-        {r.pendingSubject && (
-          <small>
-            {t("dr.receipt.onlyIfPendingPre")}
-            <bdi>{r.pendingSubject}</bdi>
-            {t("dr.receipt.onlyIfPendingPost")}
-          </small>
-        )}
-        <small>{detail}</small>
-        {r.readback === "manual" && <small>{t("dr.receipt.manualCheck")}</small>}
-        {r.impact && <CoreDeliveryImpact doc={doc} receipt={r} open={open} />}
-      </div>
-      {(verify || canCancel) && (
-        <button
-          type="button"
-          className="vl-modal-pill-btn"
-          disabled={waiting || (disabled && verify)}
-          aria-label={action + " · " + name}
-          aria-busy={waiting}
-          onClick={() => act(r)}
-        >
-          {verify ? <Search size={14} /> : <Undo2 size={14} />}
-          {waiting ? (verify ? t("dr.receipt.verifying") : t("dr.receipt.revoking")) : action}
-        </button>
-      )}
-    </div>
-  );
-}

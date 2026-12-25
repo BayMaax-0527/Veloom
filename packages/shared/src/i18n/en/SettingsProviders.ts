@@ -18,34 +18,8 @@ export const EN_SETTINGS_PROVIDERS = {
   "sp.common.unreported": "Unreported",
 
   // UsageStatsSidebar
-  "sp.usage.navAria": "Usage & stats navigation",
-  "sp.usage.navTitle": "Usage & Stats",
-  "sp.usage.navViewsGroup": "Views",
-  "sp.usage.navOverview": "Overview & Trends",
-  "sp.usage.navClis": "Official CLI Status",
-  "sp.usage.navBreakdown": "Engines & Models",
-  "sp.usage.navScopeGroup": "Local Ledger Scope",
-  "sp.usage.allProjects": "All Projects",
-  "sp.usage.openProjectHint": "Open a local project first",
-  "sp.usage.noProject": "No project open",
 
   // UsageStatsView
-  "sp.usage.titleOverview": "Usage Overview",
-  "sp.usage.titleClis": "Official CLI Live Status",
-  "sp.usage.thisDevice": "This Device",
-  "sp.usage.rangeGroupAria": "Time range",
-  "sp.usage.refreshLedger": "Refresh Ledger",
-  "sp.usage.selectProjectPrompt": "Select a project or switch to All Projects.",
-  "sp.usage.loadingLedger": "Loading ledger…",
-  "sp.usage.loadLedgerError": "Unable to load ledger. {error}",
-  "sp.usage.totalTokens": "Total Tokens",
-  "sp.usage.engineReportedTurns": "Reported · {reported}/{turns} turns",
-  "sp.usage.tokensSummaryDesc":
-    "Aggregates token usage reported by Official CLI (ACP) and Direct API engines in this range.",
-  "sp.usage.tokensBreakdown": "Input {input} · Output {output} · Cached {cached}",
-  "sp.usage.turnsSummary": "Chat {chat} · Schedules {schedule} · Loomi {loom}",
-  "sp.usage.turnsDesc":
-    "Each run counts as one turn in the local ledger. This range also includes {sessions} new sessions and {messages} assistant replies.",
 
   // UsageStatsDetails
   "sp.usage.peakTokens": "Peak {value}",

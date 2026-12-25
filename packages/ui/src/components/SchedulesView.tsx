@@ -35,10 +35,11 @@ import {
 } from "./ScheduleRunDetails.js";
 import { ScheduleTaskEditor } from "./ScheduleTaskEditor.js";
 import { scheduleFrequencyLabel } from "./ScheduleTiming.js";
-import type { ScheduleSidebarView } from "./SchedulesSidebar.js";
 import { confirmAction } from "./ConfirmDialog.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { ViewFilterStrip } from "./ViewFilterStrip.js";
+
+export type ScheduleSidebarView = "all" | "enabled" | "paused" | "history";
 
 interface Props {
   project: ProjectRecord | null;

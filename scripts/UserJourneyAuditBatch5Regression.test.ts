@@ -6,15 +6,8 @@ import test from "node:test";
 import { chatBinding, readChat } from "../apps/desktop/src/CoreChatSource.js";
 import { projectBinding, readProject } from "../apps/desktop/src/CoreSources.js";
 import { VeloomDatabase } from "../apps/desktop/src/Database.js";
-import { hash, key, type StoredOriginal } from "../packages/context-loom/src/core/Contracts.js";
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { Documents } from "../packages/context-loom/src/core/Documents.js";
-import {
-  canonicalTopicStem,
-  groupObservations,
-  type Claim,
-  type Observation,
-} from "../packages/context-loom/src/core/Evidence.js";
 import { Journal } from "../packages/context-loom/src/core/Journal.js";
 import { changeTask, listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import {
@@ -24,10 +17,6 @@ import {
 } from "../packages/shared/src/ChatUserTextFilter.js";
 import type { CoreDocument, CoreProposal } from "../packages/shared/src/LoomCoreTypes.js";
 import { formatUserFacingLoomIssue } from "../packages/shared/src/LoomIssueFormatter.js";
-import {
-  TODO_CATEGORY_LABEL,
-  type TodoSidebarCategory,
-} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 
 test("P0-7: extractPureUserChatTextForLoom & CoreChatSource strip auto-injected workspace/mindmap excerpts while preserving user-typed statements", async () => {
   const pureRewriteNoTyped = [
@@ -112,107 +101,7 @@ test("P0-7: extractPureUserChatTextForLoom & CoreChatSource strip auto-injected 
   }
 });
 
-test("P1-25 & P1-8: cross-channel mail + workspace receipt merge into one Matter and skipped Office files surface setting hint", async () => {
-  assert.equal(canonicalTopicStem("蓝杉项目结算签收单"), "蓝杉项目结算");
-
-  const mkObs = (
-    category: "mail" | "workspace",
-    source: string,
-    origin: string,
-    topic: string,
-    kind: Claim["kind"],
-    subject: string,
-    value: string,
-    quote: string
-  ): Observation => {
-    const o: StoredOriginal = {
-      id: key(source, origin),
-      source,
-      category,
-      account: "owner@example.test",
-      domain: "work",
-      object: origin,
-      origin,
-      version: hash(quote),
-      title: topic,
-      actor: category === "mail" ? "partner@example.test" : "",
-      locator: origin,
-      text: quote,
-      when: "2026-12-14T02:00:00.000Z",
-      collected: "2026-12-14T03:00:00.000Z",
-      ...(category === "mail"
-        ? {
-            mail: {
-              direct: true,
-              sentBySelf: false,
-              message: "<msg-1@example.test>",
-              replyTo: "",
-              recipient: "owner@example.test",
-            },
-          }
-        : {}),
-    };
-    const claim: Claim = {
-      topic,
-      group: "",
-      period: "",
-      subject,
-      attribute: "结算确认",
-      value,
-      kind,
-      quote,
-      effective: "",
-      start: 0,
-      end: quote.length,
-    };
-    return {
-      original: o,
-      claim,
-      alternatives: [o.id],
-      view: {
-        ...claim,
-        id: key(o.id, kind, value),
-        source,
-        origin: o.id,
-        version: o.version,
-        locator: o.locator,
-        positions: [o.locator],
-        title: o.title,
-        when: o.when,
-        actor: o.actor,
-        type: kind,
-      },
-    };
-  };
-
-  const mailAsk = mkObs(
-    "mail",
-    "mail:m1",
-    "INBOX/101",
-    "蓝杉项目结算",
-    "request",
-    "陈澈",
-    "120万元",
-    "陈澈，请收到材料后回复邮件确认蓝杉项目结算120万元无误。"
-  );
-  const wsReceipt = mkObs(
-    "workspace",
-    "workspace:w1",
-    "签收记录.md",
-    "蓝杉项目结算签收单",
-    "result",
-    "",
-    "120万元",
-    "蓝杉项目结算120万元材料已签收。"
-  );
-
-  const matters = groupObservations([mailAsk, wsReceipt]);
-  assert.equal(
-    matters.length,
-    1,
-    "Mail request and workspace receipt for 蓝杉项目结算 must merge into 1 Matter"
-  );
-
+test("P1-8: skipped Office files surface setting hint", async () => {
   // P1-8: workspace with only Office file surfaces explicit Office setting hint
   const dir = await realpath(await mkdtemp(join(tmpdir(), "vl-b5-ws-")));
   try {
@@ -233,11 +122,7 @@ test("P1-25 & P1-8: cross-channel mail + workspace receipt merge into one Matter
   }
 });
 
-test("P1-19, P2-7, P0-11 & P2-8: cross-matter self-commitment dedup, pure AI reminder completion loop, deliveries category, and friendly issue formatting", async () => {
-  // P0-11 category check
-  const cat: TodoSidebarCategory = "deliveries";
-  assert.equal(TODO_CATEGORY_LABEL[cat], "签发与执行");
-
+test("P1-19, P2-7 & P2-8: cross-matter self-commitment dedup, pure AI reminder completion loop, and friendly issue formatting", async () => {
   // P2-8 friendly issue formatting
   const formatted = formatUserFacingLoomIssue("文档未写入 · 工作日历 · 请归纳意义，不能直接照搬原句");
   assert.ok(formatted.includes("文档未写入"));

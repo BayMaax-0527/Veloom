@@ -18,7 +18,6 @@ import {
 } from "../components/ComposerInteractionTakeover.js";
 import { ErrorBoundary } from "../components/ErrorBoundary.js";
 import { GoalBar } from "../components/GoalBar.js";
-import { LibrarySuggestion } from "../components/LibrarySuggestion.js";
 import { pushFloatingToast } from "../components/FloatingToast.js";
 import { SessionActivityPanel } from "../components/SessionActivityPanel.js";
 import { SubagentActivitySection } from "../components/SubagentActivitySection.js";
@@ -355,28 +354,9 @@ function AppChatComposerSeat({
           projectName={activeProject?.name ?? null}
           onPickProject={() => void actions.handlePickProject()}
           loomEnabled={loom.loomEnabled}
-          loomOverview={loom.loomOverview}
           loomSpaceDir={loom.loom2Snapshot?.spaceDir ?? null}
           loomDocs={loom.loom2Snapshot?.docs ?? []}
           libraryState={state}
-          librarySuggestion={
-            !inline &&
-            canReference &&
-            activeProjectId &&
-            activeProject?.id === activeProjectId &&
-            state && (
-              <LibrarySuggestion
-                key={JSON.stringify([activeSessionId, activeProjectId, state.options.revision])}
-                state={state}
-                input={input}
-                projectId={activeProjectId}
-                providerId={currentProviderId}
-                modelId={visibleModel}
-                blocked={isStreaming || loadingConfig || !!attachments.length || !!actions.sendingKey}
-                onPick={(item) => setAttachments((prev) => (prev.length ? prev : [item]))}
-              />
-            )
-          }
           loomReferenceEnabled={canReference}
           onToggleLoomReference={() => void actions.handleToggleLoomReference()}
           availableCommands={
@@ -537,8 +517,6 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         onExportMessageToSpace={(id) => void actions.handleExportConversation(id)}
         onDistillToLoom={loom.handleDistillContentToLoom}
         onOpenLoomDoc={(docId) => {
-          loom.setLoomSubView("docs");
-          loom.setLoomSelectedDocId(docId);
           void nav.setNavTab("loom").then((ok) => {
             if (!ok) return;
             if (docId.startsWith("card:")) {

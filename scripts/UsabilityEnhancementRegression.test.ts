@@ -20,11 +20,6 @@ import { createDefaultMindMap } from "../packages/shared/src/Mindmap.js";
 import { applyStreamEventToBlocks } from "../packages/shared/src/Timeline.js";
 import { formatIpcError } from "../packages/ui/src/app/ErrorMessages.js";
 import { findMatchingChatMessageIds } from "../packages/ui/src/components/ChatInPageSearchBar.js";
-import { sortTodoActions } from "../packages/ui/src/components/TodoCatalogControls.js";
-import {
-  computeDuePresetDate,
-  computeSnoozeUntilIso,
-} from "../packages/ui/src/components/TodoReviewHubHelpers.js";
 
 test("FullTextIndexer and searchProjectContent index and match inside DOCX, XLSX, PPTX, MindMap, and Markdown", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "veloom-fulltext-")));
@@ -274,99 +269,7 @@ test("QuietHours midnight wrap, diagnostics redaction, and Timeline image_block 
   assert.equal(formatIpcError("   ", "默认错误"), "默认错误");
 });
 
-test("Todo sort modes, due/snooze presets, and in-chat message search match accurately", () => {
-  const base = {
-    projectId: "p1",
-    actionKind: "todo" as const,
-    origin: "user" as const,
-    domainScope: "work" as const,
-    status: "pending" as const,
-    dueAt: null as string | null,
-    snoozedUntil: null as string | null,
-    title: "",
-    shortLabel: "待办",
-    ownerPrincipal: "u_me",
-    reasoningView: {
-      origin: "",
-      goal: "",
-      considerations: "",
-      appliedRules: [],
-      risks: [],
-      simulationCheck: "",
-    },
-    compiledAnchorIds: [],
-    compiledInferenceIds: [],
-    compiledRuleIds: [],
-    evidenceVersionIds: [],
-    conflictSlotKey: null,
-    threadKey: null,
-    fingerprint: "fp",
-    staleNeedsRefresh: false,
-    staleReason: null,
-    approvalHash: null,
-    aiDraftText: null,
-    draftText: null,
-    dispatchPreview: null,
-    aiExecutionPlan: null,
-    executionPlan: null,
-    linkedSessionId: null,
-    executionSummary: null,
-    producedArtifacts: [],
-    decisionOptions: [],
-    chosenOptionId: null,
-    chosenSummary: null,
-    createdAt: "2026-12-01T10:00:00.000Z",
-    updatedAt: "2026-12-01T10:00:00.000Z",
-  };
-  const items = [
-    {
-      ...base,
-      actionId: "a1",
-      title: "最早截止人工待办",
-      origin: "user" as const,
-      dueAt: "2026-12-09T18:00:00",
-      updatedAt: "2026-12-01T10:00:00.000Z",
-    },
-    {
-      ...base,
-      actionId: "a2",
-      title: "AI 建议待办",
-      origin: "ai" as const,
-      dueAt: "2026-12-20T18:00:00",
-      updatedAt: "2026-12-04T10:00:00.000Z",
-    },
-    {
-      ...base,
-      actionId: "a3",
-      title: "最新无截止人工待办",
-      origin: "user" as const,
-      dueAt: null,
-      updatedAt: "2026-12-08T10:00:00.000Z",
-    },
-  ];
-
-  assert.deepEqual(
-    sortTodoActions(items, "due").map((x) => x.actionId),
-    ["a1", "a2", "a3"]
-  );
-  assert.deepEqual(
-    sortTodoActions(items, "updated").map((x) => x.actionId),
-    ["a3", "a2", "a1"]
-  );
-  assert.deepEqual(
-    sortTodoActions(items, "ai").map((x) => x.actionId),
-    ["a2", "a3", "a1"]
-  );
-
-  const today = computeDuePresetDate("today");
-  const tomorrow = computeDuePresetDate("tomorrow");
-  assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
-  assert.match(tomorrow, /^\d{4}-\d{2}-\d{2}$/);
-  assert.notEqual(today, tomorrow);
-
-  const snoozeIso = computeSnoozeUntilIso("tomorrow_morning");
-  assert.ok(Date.parse(snoozeIso) > Date.now());
-
+test("In-chat message search matches accurately", () => {
   const matched = findMatchingChatMessageIds(
     [
       {

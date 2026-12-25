@@ -17,14 +17,7 @@ function makeBaseInput(
     pluginsNavView: { kind: "marketplace" },
     installedPluginEntries: [{ key: "github", displayName: "GitHub" }],
     marketplaceCatalog: { items: [{ id: "figma", displayName: "Figma" } as never] },
-    loomSubView: "graph",
-    loom2Snapshot: { docs: [{ docId: "doc-1", title: "架构笔记" } as never] },
-    loomSelectedDocId: null,
-    todoSelectedTitle: null,
-    todoCreating: false,
     onBrowseSpaceBreadcrumb: () => {},
-    onReturnTodoList: () => {},
-    onReturnLoomHome: () => {},
     onOpenPluginHome: () => {},
     ...overrides,
   };
@@ -45,15 +38,9 @@ test("buildTitlebarBreadcrumbs keeps root views single-level without repeating c
     ["待办"]
   );
 
-  const loomGraph = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "graph" }));
+  const loomRoot = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom" }));
   assert.deepEqual(
-    loomGraph.items.map((i) => i.label),
-    ["Loomi"]
-  );
-
-  const loomDocsList = buildTitlebarBreadcrumbs(makeBaseInput({ navTab: "loom", loomSubView: "docs" }));
-  assert.deepEqual(
-    loomDocsList.items.map((i) => i.label),
+    loomRoot.items.map((i) => i.label),
     ["Loomi"]
   );
 
@@ -115,57 +102,6 @@ test("buildTitlebarBreadcrumbs builds clickable ancestor paths for nested Space,
     ["对话归档/2026", undefined],
   ]);
 
-  let todoReturned = 0;
-  const todoCreate = buildTitlebarBreadcrumbs(
-    makeBaseInput({
-      navTab: "todo",
-      todoCreating: true,
-      onReturnTodoList: () => {
-        todoReturned += 1;
-      },
-    })
-  );
-  assert.deepEqual(
-    todoCreate.items.map((i) => i.label),
-    ["待办", "新建待办"]
-  );
-  todoCreate.items[0].onClick?.();
-  assert.equal(todoReturned, 1);
-
-  const todoDetail = buildTitlebarBreadcrumbs(
-    makeBaseInput({
-      navTab: "todo",
-      todoSelectedTitle: "整理周报",
-      onReturnTodoList: () => {
-        todoReturned += 1;
-      },
-    })
-  );
-  assert.deepEqual(
-    todoDetail.items.map((i) => i.label),
-    ["待办", "整理周报"]
-  );
-  todoDetail.items[0].onClick?.();
-  assert.equal(todoReturned, 2);
-
-  let loomReturned = 0;
-  const loomDoc = buildTitlebarBreadcrumbs(
-    makeBaseInput({
-      navTab: "loom",
-      loomSubView: "docs",
-      loomSelectedDocId: "doc-1",
-      onReturnLoomHome: () => {
-        loomReturned += 1;
-      },
-    })
-  );
-  assert.deepEqual(
-    loomDoc.items.map((i) => i.label),
-    ["Loomi", "架构笔记"]
-  );
-  loomDoc.items[0].onClick?.();
-  assert.equal(loomReturned, 1);
-
   let pluginReturned = 0;
   const pluginCategory = buildTitlebarBreadcrumbs(
     makeBaseInput({
@@ -212,24 +148,6 @@ test("AppTitlebar hides the right-pane toggle on non-chat tabs and removes the f
   assert.doesNotMatch(titlebarSrc, /SquarePen/);
   assert.doesNotMatch(titlebarSrc, /aria-label="新建对话"/);
   assert.doesNotMatch(titlebarSrc + sidebarSrc, /onOpenQuickCapture|快捷收集|<Inbox/);
-});
-
-test("Loom and task breadcrumbs do not copy a sensitive title into labels or tooltips", () => {
-  const title = "密钥：EXAMPLE_PRIVATE_FIXTURE";
-  const loom = buildTitlebarBreadcrumbs(
-    makeBaseInput({
-      navTab: "loom",
-      loomSubView: "matters",
-      loomSelectedDocId: "track:1",
-      loom2Snapshot: { docs: [], matters: [{ id: "track:1", title } as never] },
-    })
-  );
-  const todo = buildTitlebarBreadcrumbs(
-    makeBaseInput({ navTab: "todo", todoSelectedTitle: "请联系 member@example.test" })
-  );
-  assert.equal(loom.items.length, 2);
-  assert.equal(todo.items.length, 2);
-  assert.doesNotMatch(JSON.stringify([loom, todo]), /@example|EXAMPLE_PRIVATE_FIXTURE/);
 });
 
 test("AppTitlebar mounts after .vl-workbench in DOM order so collapsed leading buttons stay no-drag on macOS", async () => {

@@ -11,7 +11,6 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
-  Layers,
   Mail,
   Search,
   Terminal,
@@ -177,7 +176,6 @@ export interface LoomiMattersPanelProps {
   active?: boolean;
   pendingDraftsCount?: number;
   onOpenFiles?: () => void;
-  onOpenCatalog?: () => void;
   onOpenChanges?: () => void;
   onOpenTerminal?: () => void;
   onOpenGlobalSearch?: () => void;
@@ -190,7 +188,6 @@ export function LoomiMattersPanel({
   active = true,
   pendingDraftsCount = 0,
   onOpenFiles,
-  onOpenCatalog,
   onOpenChanges,
   onOpenTerminal,
   onOpenGlobalSearch,
@@ -235,7 +232,7 @@ export function LoomiMattersPanel({
     return r.kind === "draft" ? t("lc.mat.receiptDraft") : t("lc.mat.receiptFile");
   }
 
-  const hasTools = Boolean(onOpenFiles || onOpenCatalog || onOpenChanges || onOpenTerminal);
+  const hasTools = Boolean(onOpenFiles || onOpenChanges || onOpenTerminal);
 
   return (
     <div className={styles.root} style={{ display: active ? "flex" : "none" }}>
@@ -507,12 +504,6 @@ export function LoomiMattersPanel({
               <button type="button" className={styles.toolChip} onClick={onOpenFiles}>
                 <FolderOpen size={13} />
                 <span>{t("lc.mat.localFiles")}</span>
-              </button>
-            )}
-            {onOpenCatalog && (
-              <button type="button" className={styles.toolChip} onClick={onOpenCatalog}>
-                <Layers size={13} />
-                <span>{t("lc.mat.contentCatalog")}</span>
               </button>
             )}
             {onOpenChanges && (

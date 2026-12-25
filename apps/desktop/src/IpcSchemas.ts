@@ -24,73 +24,6 @@ const finiteNum = z.number().finite();
 const emptyTuple = z.tuple([]);
 const domainScopeEnum = z.enum(["work", "personal"]);
 
-const briefRefSchema = z.looseObject({
-  id: boundedId,
-  matter: boundedId,
-  revision: finiteNum,
-});
-
-const memoryInputSchema = z.union([
-  z.looseObject({
-    requestId: boundedId,
-    id: boundedId,
-    revision: finiteNum,
-    kind: z.enum(["correction", "preference", "goal", "adopted", "sent", "success", "failure"]),
-    text: z.string().min(1).max(20_000),
-    proposal: z.string().max(512).optional(),
-  }),
-  z.looseObject({
-    requestId: boundedId,
-    id: boundedId,
-    revision: finiteNum,
-    kind: z.literal("undo"),
-    entry: boundedId,
-  }),
-]);
-
-const planWorkRequestSchema = z.looseObject({
-  id: boundedId,
-  revision: finiteNum,
-  proposal: boundedId,
-  op: z.enum(["review", "produce", "accept", "reveal"]),
-  basis: z.string().max(512).optional(),
-  fileId: z.string().max(512).optional(),
-});
-
-const exportRequestSchema = z.looseObject({
-  documents: z
-    .array(
-      z.looseObject({
-        id: boundedId,
-        revision: finiteNum,
-        proposal: z.string().max(512).optional(),
-      })
-    )
-    .max(500),
-});
-
-const briefCommandSchema = z.discriminatedUnion("op", [
-  z.looseObject({
-    op: z.literal("seen"),
-    id: boundedId,
-    section: z.enum(["visible", "changes"]).optional(),
-    aside: z.string().max(512).optional(),
-  }),
-  z.looseObject({
-    op: z.literal("restore"),
-    item: briefRefSchema,
-  }),
-  z.looseObject({
-    op: z.literal("arrange"),
-    snapshot: z.looseObject({
-      id: boundedId,
-      scope: finiteNum,
-      items: z.array(briefRefSchema).max(200),
-    }),
-    instruction: z.string().min(1).max(4000),
-  }),
-]);
-
 const deliveryIssueSchema = z.looseObject({
   onlyIfPending: z.literal(true).optional(),
   reviewId: boundedId,
@@ -587,12 +520,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
     z.string().min(1).max(128).optional(),
   ]),
   "veloom:core:retry": z.tuple([z.array(z.string().min(1).max(512)).max(128)]),
-  "veloom:core:recheck": z.tuple([z.looseObject({ id: nonEmptyStr })]),
   "veloom:core:inspectConnector": z.tuple([nonEmptyStr]),
-  "veloom:core:remember": z.tuple([memoryInputSchema]),
-  "veloom:core:planWork": z.tuple([planWorkRequestSchema]),
-  "veloom:core:exportDocuments": z.tuple([exportRequestSchema]),
-  "veloom:core:arrange": z.tuple([briefCommandSchema]),
   "veloom:core:clearSource": z.tuple([nonEmptyStr, finiteNum]),
   "veloom:core:resetSourceClear": z.tuple([nonEmptyStr, finiteNum]),
   "veloom:core:deliveryIssue": z.tuple([deliveryIssueSchema]),
@@ -600,35 +528,6 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:core:deliveryVerify": z.tuple([nonEmptyStr]),
   "veloom:core:deliveryRevoke": z.tuple([nonEmptyStr]),
   "veloom:core:deliveryReview": z.tuple([deliverySelectionSchema]),
-  "veloom:core:history": z.tuple([nonEmptyStr]),
-  "veloom:core:inspect": z.tuple([nonEmptyStr, nonEmptyStr]),
-  "veloom:core:edit": z.tuple([
-    z.looseObject({
-      requestId: nonEmptyStr,
-      id: nonEmptyStr,
-      revision: finiteNum,
-      title: z.string(),
-      body: z.string(),
-    }),
-  ]),
-  "veloom:core:decide": z.tuple([
-    z.looseObject({
-      requestId: nonEmptyStr,
-      id: nonEmptyStr,
-      revision: finiteNum,
-      proposal: nonEmptyStr,
-      choice: finiteNum,
-    }),
-  ]),
-  "veloom:core:editPreview": z.tuple([
-    z.looseObject({
-      requestId: nonEmptyStr,
-      id: nonEmptyStr,
-      revision: finiteNum,
-      proposal: nonEmptyStr,
-    }),
-  ]),
-  "veloom:core:checkPreview": z.tuple([nonEmptyStr, finiteNum, nonEmptyStr]),
   "veloom:core:saveQuote": z.tuple([selectionQuoteSaveRequestSchema]),
   "veloom:core:previewBriefExport": z.tuple([loomBriefExportPreviewRequestSchema]),
   "veloom:core:exportBrief": z.tuple([loomBriefExportRequestSchema]),

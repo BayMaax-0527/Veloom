@@ -266,10 +266,10 @@ test("100% of parameterized desktop IPC channels have Zod argsSchema coverage", 
   // Also confirm every parameterized CoreLoomIpc channel has a schema in DEFAULT_IPC_ARGS_SCHEMAS
   for (const coreCh of [
     "veloom:core:configure",
-    "veloom:core:edit",
-    "veloom:core:decide",
     "veloom:core:manual",
+    "veloom:core:deliveryReview",
     "veloom:core:deliveryIssue",
+    "veloom:core:deliveryBatch",
     "veloom:core:clearSource",
   ]) {
     assert.ok(DEFAULT_IPC_ARGS_SCHEMAS[coreCh], `Missing CoreLoomIpc schema for ${coreCh}`);

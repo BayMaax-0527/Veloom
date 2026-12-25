@@ -1,7 +1,6 @@
 import { createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
-import { UsageStatsView } from "../../packages/ui/src/components/UsageStatsView.js";
 import type {
   AppPreferences,
   OfficialCliUsageProbe,
@@ -215,20 +214,6 @@ function settings(project: ProjectRecord | null) {
     )
   );
 }
-function full(tab: "overview" | "clis") {
-  root.render(
-    createElement(
-      StrictMode,
-      null,
-      createElement(UsageStatsView, {
-        activeTab: tab,
-        scope: "all",
-        activeProject: projectB,
-        providers: [provider],
-      })
-    )
-  );
-}
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -318,9 +303,8 @@ async function verifyUsageSettings() {
   check(probesCalled === 0, "opening diagnostics launched CLI commands");
   click("探测本机 CLI");
   await until(() => Boolean(waitForProbe), "probe started");
-  full("clis");
-  await until(() => visible("正在探测本机 CLI"), "full view subscribed to pending probe");
-  check(Number(probesCalled) === 1, "two usage surfaces duplicated the probe");
+  await until(() => visible("正在探测本机 CLI"), "settings view subscribed to pending probe");
+  check(Number(probesCalled) === 1, "usage surface duplicated the probe");
   waitForProbe!();
   await until(() => visible("未返回任何 CLI"), "successful empty probe");
   failProbe = true;
@@ -356,6 +340,8 @@ async function verifyUsageSettings() {
     () => visible("0 个（1/2 个 CLI 上报）") && visible("codex login status"),
     "real zero CLI archive and original commands"
   );
+  root.render(null);
+  await sleep();
   settings(projectB);
   await until(() => Boolean(val()), "settings remounted");
   const details = Array.from(document.querySelectorAll("summary")).find((el) =>

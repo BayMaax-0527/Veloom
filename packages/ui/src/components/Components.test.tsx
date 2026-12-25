@@ -15,11 +15,9 @@ import { ErrorBoundary } from "./ErrorBoundary.js";
 import { OnboardingWizard } from "./OnboardingWizard.js";
 import { PluginsHttpMcpAuthFields } from "./PluginsMcpAuthFields.js";
 import { PluginAvatar } from "./PluginsSidebar.js";
-import { RightContentCatalog } from "./RightContentCatalog.js";
 import { useChatSessionMemory, useChatText } from "../app/UseChatSessionMemory.js";
 import { SettingsCliAuthPanel } from "./SettingsCliAuthPanel.js";
 import { useSpeechRecorder } from "./UseSpeechRecorder.js";
-import { SPACE_FILE_CATEGORIES } from "./SpaceViewHelpers.js";
 
 afterEach(() => {
   cleanup();
@@ -274,81 +272,6 @@ describe("Veloom production UI components (Wave 5)", () => {
       />
     );
     expect(screen.getByRole("alert").textContent).toContain("今日费用已达上限");
-  });
-
-  it("RightContentCatalog aligns all 6 file categories and classification rules with SpaceViewHelpers SSOT", async () => {
-    const sampleFiles = [
-      {
-        name: "spec.markdown",
-        path: "/demo/spec.markdown",
-        relativePath: "spec.markdown",
-        ext: ".markdown",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-      {
-        name: "plan.vmap",
-        path: "/demo/plan.vmap",
-        relativePath: "plan.vmap",
-        ext: ".vmap",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-      {
-        name: "brief.docx",
-        path: "/demo/brief.docx",
-        relativePath: "brief.docx",
-        ext: ".docx",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-      {
-        name: "metrics.tsv",
-        path: "/demo/metrics.tsv",
-        relativePath: "metrics.tsv",
-        ext: ".tsv",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-      {
-        name: "cover.png",
-        path: "/demo/cover.png",
-        relativePath: "cover.png",
-        ext: ".png",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-      {
-        name: "script.ts",
-        path: "/demo/script.ts",
-        relativePath: "script.ts",
-        ext: ".ts",
-        size: 120,
-        isDirectory: false,
-        mtimeMs: 1,
-      },
-    ];
-    const { restore } = installMockVeloomClient({
-      files: { listProjectFiles: vi.fn(async () => sampleFiles) },
-    });
-    try {
-      const { container } = render(
-        <RightContentCatalog projectRoot="/demo" projectName="测试" onOpenFile={vi.fn()} />
-      );
-      await waitFor(() => {
-        const labels = Array.from(container.querySelectorAll(".rcat-cat-label")).map((el) =>
-          el.textContent?.trim()
-        );
-        expect(labels).toEqual(SPACE_FILE_CATEGORIES.map((c) => c.label));
-      });
-    } finally {
-      restore();
-    }
   });
 
   it("PluginAvatar routes remote HTTPS icons through veloom-media local cache while preserving inline data URIs", () => {

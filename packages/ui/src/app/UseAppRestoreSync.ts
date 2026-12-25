@@ -381,7 +381,6 @@ export interface AppStateRestoreSyncInput {
   setMessages: React.Dispatch<React.SetStateAction<MessageRecord[]>>;
   refreshProviders: () => Promise<void>;
   refreshLoom2State: (projectId?: string | null) => Promise<void>;
-  refreshLoomOverview: () => Promise<void>;
   reloadExtensions: () => Promise<void>;
   refreshDrafts: () => Promise<void>;
 }
@@ -433,7 +432,6 @@ export async function syncAppStateAfterRestore(input: AppStateRestoreSyncInput):
     }
     await Promise.all([
       input.refreshLoom2State(targetProjectId),
-      input.refreshLoomOverview(),
       input.reloadExtensions(),
       input.refreshDrafts(),
     ]);

@@ -184,13 +184,10 @@ test("AI draft accept-all uses snapshot + ref-backed latest buffer across Revisi
   assert.equal(step2, "ALPHA\nbeta\nGAMMA");
 });
 
-test("UseLoomState flushes loom autosaves directly without dead loomDirtyRef gate and focuses Todo by real category", () => {
+test("UseLoomState flushes loom autosaves directly without dead loomDirtyRef gate", () => {
   const src = readSource("packages/ui/src/app/UseLoomState.ts");
   assert.doesNotMatch(src, /if\s*\(\s*!loomDirtyRef\.current\s*\)/);
   assert.match(src, /flushAllAutoSaves\("loom"\)/);
-  assert.match(src, /const focusTodoAction\s*=\s*useCallback/);
-  assert.match(src, /setTodoCategory\("closed"\)/);
-  assert.match(src, /setTodoCategory\("snoozed"\)/);
 });
 
 test("SpaceView notifies onNavigationCancelled on open failure/cancel and RightWorkbenchPane flushes before rename", () => {
@@ -214,16 +211,7 @@ test("SpaceView notifies onNavigationCancelled on open failure/cancel and RightW
   assert.ok(setActiveIdx > setTabsIdx && setActiveIdx > renameSection.lastIndexOf(");") - 60);
 });
 
-test("LoomWorkbenchV2DocDetail, RightLoomV2Tab, UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppModalsHost & UseAppNavigation guards", () => {
-  const docDetail = readSource("packages/ui/src/components/LoomWorkbenchV2DocDetail.tsx");
-  assert.match(docDetail, /activeDocIdRef\.current\s*!==\s*targetDocId/);
-  assert.match(docDetail, /historySeq\.current\s*===\s*seq\s*&&\s*activeDocIdRef\.current\s*===\s*doc\.id/);
-  assert.match(docDetail, /historySeq\.current\+\+/);
-  assert.doesNotMatch(docDetail, /rewriteDoc/);
-
-  const rightLoom = readSource("packages/ui/src/components/RightLoomV2Tab.tsx");
-  assert.match(rightLoom, /loadSeqRef\.current\s*!==\s*seq/);
-
+test("UseWorkspaceBootstrap, RightBrowserTab, PdfPreview, RightTerminalTab, AppModalsHost & UseAppNavigation guards", () => {
   const bootstrap = readSource("packages/ui/src/app/UseWorkspaceBootstrap.ts");
   assert.match(bootstrap, /let cancelled\s*=\s*false;[\s\S]*window\.veloom\.schedules/);
   assert.match(bootstrap, /if\s*\(\s*!projectChanged\s*&&\s*filteringByQuery\s*&&\s*cur\s*\)\s*return\s+cur/);
@@ -248,7 +236,5 @@ test("LoomWorkbenchV2DocDetail, RightLoomV2Tab, UseWorkspaceBootstrap, RightBrow
   const nav = readSource("packages/ui/src/app/UseAppNavigation.ts");
   assert.match(nav, /openSpaceFileInProject/);
   assert.match(nav, /resizeCleanupRef\.current\?\.\(\)/);
-  assert.match(nav, /setLoomSubView\(destination\.loomSubView\)/);
-  assert.match(nav, /setTodoCategory\(destination\.todoCategory\)/);
   assert.doesNotMatch(nav, /setInput\(saved\?\.input\s*\?\?\s*""\)/);
 });

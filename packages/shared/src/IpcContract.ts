@@ -167,12 +167,7 @@ export interface VeloomInvokeContractMap {
   "veloom:core:configure": FnContract<VeloomApi["loom2"]["core"]["configure"]>;
   "veloom:core:run": FnContract<VeloomApi["loom2"]["core"]["run"]>;
   "veloom:core:retry": FnContract<VeloomApi["loom2"]["core"]["retry"]>;
-  "veloom:core:recheck": FnContract<VeloomApi["loom2"]["core"]["recheck"]>;
   "veloom:core:inspectConnector": FnContract<VeloomApi["loom2"]["core"]["inspectConnector"]>;
-  "veloom:core:remember": FnContract<VeloomApi["loom2"]["core"]["remember"]>;
-  "veloom:core:planWork": FnContract<VeloomApi["loom2"]["core"]["planWork"]>;
-  "veloom:core:exportDocuments": FnContract<VeloomApi["loom2"]["core"]["exportDocuments"]>;
-  "veloom:core:arrange": FnContract<VeloomApi["loom2"]["core"]["arrange"]>;
   "veloom:core:clearSource": FnContract<VeloomApi["loom2"]["core"]["clearSource"]>;
   "veloom:core:resetSourceClear": FnContract<VeloomApi["loom2"]["core"]["resetSourceClear"]>;
   "veloom:core:deliveryIssue": FnContract<VeloomApi["loom2"]["core"]["deliveryIssue"]>;
@@ -183,12 +178,6 @@ export interface VeloomInvokeContractMap {
   "veloom:core:deliveryReview": FnContract<VeloomApi["loom2"]["core"]["deliveryReview"]>;
   "veloom:core:controlBackground": FnContract<VeloomApi["loom2"]["core"]["controlBackground"]>;
   "veloom:core:cancel": FnContract<VeloomApi["loom2"]["core"]["cancel"]>;
-  "veloom:core:history": FnContract<VeloomApi["loom2"]["core"]["history"]>;
-  "veloom:core:inspect": FnContract<VeloomApi["loom2"]["core"]["inspect"]>;
-  "veloom:core:edit": FnContract<VeloomApi["loom2"]["core"]["edit"]>;
-  "veloom:core:decide": FnContract<VeloomApi["loom2"]["core"]["decide"]>;
-  "veloom:core:editPreview": FnContract<VeloomApi["loom2"]["core"]["editPreview"]>;
-  "veloom:core:checkPreview": FnContract<VeloomApi["loom2"]["core"]["checkPreview"]>;
   "veloom:core:saveQuote": FnContract<VeloomApi["loom2"]["core"]["saveQuote"]>;
   "veloom:core:previewBriefExport": FnContract<VeloomApi["loom2"]["core"]["previewBriefExport"]>;
   "veloom:core:exportBrief": FnContract<VeloomApi["loom2"]["core"]["exportBrief"]>;

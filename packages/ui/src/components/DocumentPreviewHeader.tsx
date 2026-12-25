@@ -6,7 +6,6 @@ import {
   FolderOpen,
   FolderTree,
   Image as ImageIcon,
-  Layers,
   Maximize2,
   RefreshCw,
   ZoomIn,
@@ -29,7 +28,6 @@ export interface DocumentPreviewFileActionsProps {
   projectRoot: string;
   dirty: boolean;
   onOpenInSpace?: (filePath: string) => void;
-  onOpenCatalog?: () => void;
   onOpenFileTree?: () => void;
   onReloadFromDisk: () => Promise<void>;
 }
@@ -39,7 +37,6 @@ export function DocumentPreviewFileActions({
   projectRoot,
   dirty,
   onOpenInSpace,
-  onOpenCatalog,
   onOpenFileTree,
   onReloadFromDisk,
 }: DocumentPreviewFileActionsProps) {
@@ -50,12 +47,6 @@ export function DocumentPreviewFileActions({
         <button type="button" onClick={() => onOpenInSpace(entry.path)}>
           <Maximize2 size={14} />
           {t("cc.preview.openInSpace")}
-        </button>
-      )}
-      {onOpenCatalog && (
-        <button type="button" onClick={onOpenCatalog}>
-          <Layers size={14} />
-          {t("cc.preview.catalog")}
         </button>
       )}
       {onOpenFileTree && (

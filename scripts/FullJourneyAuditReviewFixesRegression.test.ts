@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import JSZip from "jszip";
-import { extractSafeGlossaryTerms } from "../apps/desktop/src/LoomGlossaryTerms.js";
+import { extractLiteGlossaryTerms } from "../apps/desktop/src/LoomGlossaryTerms.js";
 import { formatRuntimePrerequisiteGuidance } from "../apps/desktop/src/PluginRuntimePrerequisites.js";
 import { fetchPublicImageDataUrl } from "../apps/desktop/src/RemoteImagePrefetch.js";
 import { buildScheduledPrompt } from "../apps/desktop/src/ScheduledContext.js";
@@ -163,16 +163,9 @@ test("P0-8: buildMindMapDocument supports flat nodes with parentId, empty nodes 
 });
 
 test("P0-9, P0-10 & P0-11: glossary filters non-current/localReadingOnly docs, calendar snapshot frames untrusted data, and ChatUserTextFilter strips all UI excerpts without eating normal prose", async () => {
-  // P0-9: extractSafeGlossaryTerms filters archived and localReadingOnly library entries
-  const terms = extractSafeGlossaryTerms(
-    [],
-    [
-      { domain: "work", status: "current", localReadingOnly: false, title: "星云计划" },
-      { domain: "work", status: "superseded", localReadingOnly: false, title: "已归档旧项" },
-      { domain: "work", status: "current", localReadingOnly: true, title: "仅本机只读机密" },
-    ]
-  );
-  assert.deepEqual(terms, ["星云计划"]);
+  // P0-9: extractLiteGlossaryTerms keeps only clean proper-noun terms without digits or punctuation
+  const terms = extractLiteGlossaryTerms(["星云计划", "12345", "a/b.ts", "机密@内网", "蓝杉项目"]);
+  assert.deepEqual(terms, ["星云计划", "蓝杉项目"]);
 
   // P0-11: ChatUserTextFilter strips browser/git/terminal/PDF excerpts, preserves multi-line user text & normal prose
   const browserPrompt =

@@ -12,7 +12,6 @@ import type {
   SessionRecord,
 } from "../../../packages/shared/src/Types.js";
 import { formatMatterReference } from "./ChatAttachments.js";
-import { libraryReference } from "./ChatLibrary.js";
 import type { LiveSessionEntry, MainRuntime } from "./MainRuntime.js";
 
 export interface ChatMatterReferences {
@@ -250,15 +249,9 @@ export async function prepareChatMatters(
     for (const ref of refs) {
       const { id, brief: pin } = ref;
       const matter = id.slice("loom2:".length);
-      if (matter.startsWith("doc:")) {
-        if (rows.has(id)) throw new Error(changed);
-        const resolved = libraryReference(state, destination, ref, question, attachments.length === 1);
-        rows.set(id, resolved.prompt);
-        bases.set(id, resolved.basis);
-        if (resolved.sensitive) labels.set(id, "可能含敏感信息");
-        continue;
+      if (matter.startsWith("doc:") || matter.startsWith("track:") || ref.library !== undefined) {
+        throw new Error(changed);
       }
-      if (matter.startsWith("track:") || ref.library !== undefined) throw new Error(changed);
       if (!pin) {
         rows.set(id, formatMatterReference(matter, documents));
         continue;

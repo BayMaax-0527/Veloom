@@ -8,7 +8,7 @@ import { check, date, hash, iso, requireItem, type Authorization } from "../core
 import type { DeliveryCommand, DeliveryResult, Verification } from "../core/Delivery.js";
 import { deliveryKeys } from "../core/DeliveryGuards.js";
 import { receiptCutoff } from "../core/DeliveryTrail.js";
-import { checkWindow, ticketId, timeWindow, type DeliveryMaterial } from "../core/DeliveryMaterial.js";
+import { checkWindow, ticketId, timeWindow, type DeliveryMaterial } from "../core/DeliveryPrimitives.js";
 
 // Deliberately separate from the six history tables. Restoring, editing or deleting a
 // card must never restore an approval, erase the replay fence or resend an unknown action.

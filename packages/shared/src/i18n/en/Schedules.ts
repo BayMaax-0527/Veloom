@@ -1,7 +1,5 @@
 export const EN_SCHEDULES = {
-  "sk.sidebarNavAria": "Schedules navigation",
   "sk.title": "Schedules",
-  "sk.taskManagement": "Task Management",
   "sk.viewsAria": "Scheduled task views",
   "sk.taskList": "Tasks",
   "sk.runHistory": "Run History",

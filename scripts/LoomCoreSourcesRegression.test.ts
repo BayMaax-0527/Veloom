@@ -23,7 +23,6 @@ import type {
 import { CoreDatabase } from "../packages/context-loom/src/core/Database.js";
 import { dayMs, Journal } from "../packages/context-loom/src/core/Journal.js";
 import { Pipeline } from "../packages/context-loom/src/core/Pipeline.js";
-import { batches, extractRequest } from "../packages/context-loom/src/core/Evidence.js";
 import { names, setUp } from "./fixtures/CoreHarness.js";
 import { fixtureModel } from "./fixtures/CoreReplay.js";
 import { mailboxServer } from "./fixtures/CoreMailbox.js";
@@ -167,19 +166,13 @@ test("T7 real, hidden, backup and legacy roots, symlinks, hard links, unsupporte
   assert.ok(!(await verifyWorkspaceVersion(other.item, binding.source, "plain.md", r.items[0].version)));
 });
 
-test("T7 S1 sees current priority first and shallower days 8–30, no fresh credits on missing stream", async (t) => {
+test("T7 no fresh credits on missing stream and failed listing keeps previous membership", async (t) => {
   const h = setUp(t, [workspace]);
   const items = [7, 30, 0, 2, 6.99].map((age, i) =>
     original("work" + i, String(i), { when: when(age).toISOString() })
   );
   const grant = h.journal.start(fixtureModel, h.db.auth.revision);
   h.journal.receive(grant, page(workspace, items), new Set(), "");
-  const blocks = batches(h.db, noon).flat();
-  const request = extractRequest(blocks, noon);
-  assert.deepEqual(
-    JSON.parse(request.input).blocks.map((b: { depth: string }) => b.depth),
-    ["full", "full", "full", "overview", "overview"]
-  );
   h.journal.cancel();
   const result = await h.run({ ...h.service, async *read() {} });
   assert.equal(result.status, "partial");

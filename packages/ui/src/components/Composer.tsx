@@ -8,7 +8,6 @@ import type {
   EnterKeyMode,
   FileEntry,
   LoomDocSummaryCard,
-  LoomOverview,
   PromptAttachment,
   ProviderConfigState,
   ProviderId,
@@ -26,7 +25,6 @@ import {
   installDocumentDropEvents,
   isOsPathDropTransfer,
 } from "./ChatAttachments.js";
-import { ChatCorrection } from "./MatterCorrection.js";
 import {
   ComposerQuickBarRow,
   ComposerStandardInput,
@@ -75,7 +73,6 @@ interface ComposerProps {
   projectName: string | null;
   onPickProject?: () => void;
   loomEnabled: boolean;
-  loomOverview: LoomOverview | null;
   loomSpaceDir?: string | null;
   loomDocs?: LoomDocSummaryCard[];
   libraryState?: import("../../../shared/src/LoomCoreTypes.js").CoreState | null;
@@ -141,7 +138,6 @@ export function Composer({
   projectName,
   onPickProject,
   loomEnabled,
-  loomOverview,
   loomSpaceDir = null,
   loomDocs = [],
   libraryState,
@@ -307,9 +303,9 @@ export function Composer({
   const allLoomCandidates = useMemo(
     () =>
       loomReferenceEnabled
-        ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, loomOverview, libraryState, t)
+        ? buildLoomMentionCandidates(loomDocs, loomSpaceDir, loomEnabled, libraryState, t)
         : [],
-    [loomDocs, loomSpaceDir, loomEnabled, loomOverview, loomReferenceEnabled, libraryState, t]
+    [loomDocs, loomSpaceDir, loomEnabled, loomReferenceEnabled, libraryState, t]
   );
 
   const allFileCandidates = useMemo(
@@ -702,18 +698,6 @@ export function Composer({
         )}
 
         {quickSourcesSlot}
-        {!autocomplete.activePopoverMode && loomEnabled && loomReferenceEnabled && librarySuggestion}
-        {quickMode &&
-          loomEnabled &&
-          loomReferenceEnabled &&
-          contextSources?.map(
-            (source) =>
-              source.kind === "loom" &&
-              source.reference?.kind === "loom_note" &&
-              !attachments.some((a) => a.id === source.reference!.id) && (
-                <ChatCorrection key={source.reference.id} item={source.reference} showTitle />
-              )
-          )}
 
         <SelectionQuoteBar
           items={attachments.flatMap((a) =>

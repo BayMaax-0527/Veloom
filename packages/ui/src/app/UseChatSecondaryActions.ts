@@ -13,7 +13,6 @@ import type {
   SessionRecord,
 } from "@veloom/shared/Types.js";
 import { confirmAction } from "../components/ConfirmDialog.js";
-import type { LoomSubView } from "../components/LoomWorkbenchV2View.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
 import type { AppNavTab } from "./AppTypes.js";
 import type { SetChatAttachments } from "./UseMatterDrafts.js";
@@ -56,16 +55,10 @@ export interface UseChatSecondaryActionsParams {
   setNavTab: (tab: AppNavTab, projectId?: string | null) => Promise<boolean>;
   recordVisit: () => void;
   openSpaceFile: (filePath: string, projectId?: string | null, location?: SearchLocation) => void;
-  handleSelectLoomFile: (relPath: string) => Promise<void>;
-  setLoomSelectedDocId: React.Dispatch<React.SetStateAction<string | null>>;
-  setLoomHighlightedAnchorId: (id: string | null) => void;
-  setLoomDocReturnTarget?: (value: "list" | "graph") => void;
   openInboxDate: (date: string) => void;
-  setLoomSubView: React.Dispatch<React.SetStateAction<LoomSubView>>;
   focusTodoAction: (actionId: string) => void;
   focusLoomSelection?: (target?: AgentSelection) => void;
   focusLoomTurn?: (target: AgentTurnTarget) => Promise<{ found: boolean }>;
-  setTodoFilter: React.Dispatch<React.SetStateAction<"open" | "snoozed" | "closed" | "all">>;
   flashSessionToast: (msg: string) => void;
 }
 
@@ -102,14 +95,8 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     setNavTab,
     recordVisit,
     openSpaceFile,
-    handleSelectLoomFile,
-    setLoomSelectedDocId,
-    setLoomHighlightedAnchorId,
-    setLoomDocReturnTarget,
     openInboxDate,
-    setLoomSubView,
     focusTodoAction,
-    setTodoFilter,
     flashSessionToast,
   } = params;
 
@@ -479,7 +466,6 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     }
     if (item.kind === "todo") {
       if (!(await setNavTab("loom"))) return;
-      setTodoFilter("all");
       focusTodoAction(item.targetId);
       setShowRightPane(true);
       return;
@@ -491,10 +477,6 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     if (item.kind === "loom_note") {
       if (!(await setNavTab("loom"))) return;
       if (item.id.startsWith("loom2:")) {
-        setLoomSelectedDocId(item.targetId);
-        setLoomHighlightedAnchorId(item.anchorId ?? null);
-        setLoomDocReturnTarget?.("list");
-        setLoomSubView(item.targetId.startsWith("track:") ? "matters" : "docs");
         const turnId =
           item.turnId || (item.targetId.startsWith("turn:") ? item.targetId.slice("turn:".length) : "");
         if (turnId && params.focusLoomTurn) {
@@ -526,9 +508,7 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
         } else {
           params.focusLoomSelection?.(undefined);
         }
-        return;
       }
-      await handleSelectLoomFile(item.targetId);
     }
   }
 

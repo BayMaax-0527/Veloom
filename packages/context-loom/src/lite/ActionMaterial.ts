@@ -23,7 +23,7 @@ import {
   safeLine,
   type DeliveryMaterial,
   type SourceCheck,
-} from "../core/DeliveryMaterial.js";
+} from "../core/DeliveryPrimitives.js";
 import { dayMs } from "../core/WindowAging.js";
 import { allowsIsolatedNonTargetGaps } from "../core/SourceVerification.js";
 import { bodyWarning, disclosure, ownerProhibitsMail } from "../core/Disclosure.js";

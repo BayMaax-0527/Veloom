@@ -83,7 +83,6 @@ function ComposerHarness({
       projectRoot={projectName ? "/workspace/proc" : null}
       projectName={projectName}
       loomEnabled={false}
-      loomOverview={null}
       availableCommands={[]}
       skills={skills}
       promptTemplates={templates}

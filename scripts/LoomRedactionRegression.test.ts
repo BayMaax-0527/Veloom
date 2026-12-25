@@ -6,7 +6,6 @@ import { markDisclosures, ownerProhibitsMail } from "../packages/context-loom/sr
 import { listTasks } from "../packages/context-loom/src/core/Tasks.js";
 import { findRedactions, redactionPreview } from "../packages/shared/src/LoomRedaction.js";
 import { CoreRedaction } from "../packages/ui/src/components/CoreRedaction.js";
-import { previewUndo } from "../packages/ui/src/components/CoreReprepare.js";
 import { setUp, task } from "./fixtures/CoreHarness.js";
 
 const mailbox = "ops.review+v2@east.example.test";
@@ -168,10 +167,7 @@ test("D15 choosing the preview is a normal edit. Its previous version can be res
   const next = save(proposed.masked);
   assert.equal(next.editedPreview?.before, original);
   assert.equal(next.editedPreview?.body, masked);
-  const current = read();
-  const undo = previewUndo(current, current.proposals[0], h.docs.history(current.id));
-  assert.equal(undo?.before, original);
-  const restored = save(undo!.before);
+  const restored = save(next.editedPreview!.before);
   assert.equal(read().proposals[0].body, original);
   assert.equal(restored.revision, hand.revision + 2);
   assert.equal(h.service.calls.length, calls);

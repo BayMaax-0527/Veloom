@@ -5,7 +5,7 @@ import { AppModalsHost } from "./app/AppModalsHost.js";
 import { AppQuickChat } from "./app/AppQuickChat.js";
 import { AppRightPaneHost } from "./app/AppRightPaneHost.js";
 import { AppTitlebar } from "./app/AppTitlebar.js";
-import { buildProjectReference, LOOM_OVERVIEW_PATH } from "./app/AppTypes.js";
+import { buildProjectReference } from "./app/AppTypes.js";
 import { AppUnifiedSidebar } from "./app/AppUnifiedSidebar.js";
 import { AppPluginsPage, ProactiveAgentView, SchedulesView, SpaceView } from "./app/LazyAppViews.js";
 import { useAppState } from "./app/UseAppState.js";
@@ -13,7 +13,6 @@ import { useT } from "./app/UseLocale.js";
 import { ComputerUseLiveOverlay } from "./components/ComputerUseLiveOverlay.js";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { FloatingToastViewport } from "./components/FloatingToast.js";
-import { MatterCorrectionProvider } from "./components/MatterCorrection.js";
 import { normalizeSettingsTarget } from "./components/SettingsSectionMeta.js";
 
 type NavTab = "chat" | "todo" | "space" | "loom" | "schedules" | "plugins";
@@ -159,7 +158,7 @@ export function App() {
   }, [navTab, app.requestScope]);
 
   return (
-    <MatterCorrectionProvider app={app}>
+    <>
       <HistoryPreview />
       <div
         className={`vl-shell ${nav.draggingSide ? "vl-resizing" : ""}`}
@@ -304,7 +303,7 @@ export function App() {
                   void nav.setNavTab("loom").then((ok) => {
                     if (!ok) return;
                     agent.setFilter("all");
-                    if (id && id !== LOOM_OVERVIEW_PATH) {
+                    if (id && id !== "SUMMARY.md") {
                       agent.focusWork(id);
                       setShowRightPane(true);
                     } else {
@@ -494,6 +493,6 @@ export function App() {
         </ErrorBoundary>
         <FloatingToastViewport scope="app" />
       </div>
-    </MatterCorrectionProvider>
+    </>
   );
 }

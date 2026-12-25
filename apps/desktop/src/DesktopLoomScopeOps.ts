@@ -2,7 +2,6 @@ import { check, hash } from "@veloom/context-loom/core/Contracts.js";
 import type { CoreSelection } from "@veloom/shared/LoomCoreTypes.js";
 import { findAccess, type Access } from "./CoreAccess.js";
 import { inspectConnectorReads } from "./CoreConnectors.js";
-import { invalidateCoreExports } from "./CoreExport.js";
 import { approvedTool, checkRetainedSources, preserveChoices, reviewAutomation } from "./CoreScope.js";
 import type { CoreWorkerClient } from "./CoreWorkerClient.js";
 import type { MainRuntime } from "./MainRuntime.js";
@@ -46,7 +45,6 @@ export async function configureDesktopLoomScope(params: {
     params;
   // Read the previously displayed selection without writing an intermediate scope. Compare and
   // commit once below. A concurrent settings or identity change still invalidates this revision.
-  invalidateCoreExports(rt);
   const existing = await client.call("auth");
   check(existing.revision === revision, "授权范围已经变化，请重新打开设置");
   const before = await findAccess(rt, existing.selection, revision, false, existing);
