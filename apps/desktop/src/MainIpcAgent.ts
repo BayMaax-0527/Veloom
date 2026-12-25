@@ -128,9 +128,7 @@ export function registerAgentIpc(rt: MainRuntime): void {
       };
     }
     const snapshot = rt.sessionWorkflows.setPlanMode(sessionId, enabled);
-    if (snapshot.planMode) {
-      await syncLiveAcpSessionForPlanMode(rt, sessionId, true);
-    }
+    await syncLiveAcpSessionForPlanMode(rt, sessionId, snapshot.planMode);
     const updatedSession = rt.db.getSession(sessionId);
     if (updatedSession) {
       sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
@@ -138,16 +136,20 @@ export function registerAgentIpc(rt: MainRuntime): void {
     return { ok: true, planMode: snapshot.planMode, snapshot };
   });
 
-  handle("veloom:agent:resolvePlanReview", (_event, sessionId: string, decision: PlanReviewDecisionInput) => {
-    const res = rt.sessionWorkflows.resolvePlanReview(sessionId, decision);
-    if (res.ok && decision.action === "approve") {
-      const updatedSession = rt.db.getSession(sessionId);
-      if (updatedSession) {
-        sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+  handle(
+    "veloom:agent:resolvePlanReview",
+    async (_event, sessionId: string, decision: PlanReviewDecisionInput) => {
+      const res = rt.sessionWorkflows.resolvePlanReview(sessionId, decision);
+      if (res.ok && decision.action === "approve") {
+        await syncLiveAcpSessionForPlanMode(rt, sessionId, false);
+        const updatedSession = rt.db.getSession(sessionId);
+        if (updatedSession) {
+          sendEvent(rt, { type: "session_updated", sessionId, session: updatedSession });
+        }
       }
+      return res;
     }
-    return res;
-  });
+  );
 
   handle(
     "veloom:agent:resolveActionCard",

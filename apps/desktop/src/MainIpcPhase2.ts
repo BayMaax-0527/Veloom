@@ -14,17 +14,15 @@ import {
   invalidateTaskApprovals,
   type MainRuntime,
 } from "./MainRuntime.js";
+import { hasProxyEnvConfigured, resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import {
   buildTurnWebSearchScope,
   canonicalLoomiWebSearchScope,
   resolveRuntimeWebSearchStatus,
 } from "./WebSearchTurnRuntime.js";
+import { resolveWebSearchProbeUrl } from "./WorkspaceToolsExtra.js";
 import { testHostWebSearch } from "./WorkspaceWebSearch.js";
-
-function isProxyConfigured(_rt: MainRuntime): boolean {
-  return Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
-}
 
 async function isProjectLocalOnly(rt: MainRuntime, projectId: string): Promise<boolean> {
   try {
@@ -72,16 +70,18 @@ export function registerPhase2Ipc(rt: MainRuntime): void {
         ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl || undefined } : {}),
         ...(input.searchEngineId !== undefined ? { searchEngineId: input.searchEngineId || undefined } : {}),
       };
-      const proxyActive = isProxyConfigured(rt);
+      const mergedConfig = {
+        ...stored,
+        providers: {
+          ...stored.providers,
+          [input.providerId]: mergedProvider,
+        },
+      };
+      const probeUrl = resolveWebSearchProbeUrl(input.providerId, mergedConfig);
+      const proxyActive = probeUrl ? await resolveSystemProxyActive(probeUrl) : hasProxyEnvConfigured();
       return testHostWebSearch({
         provider: input.providerId,
-        config: {
-          ...stored,
-          providers: {
-            ...stored.providers,
-            [input.providerId]: mergedProvider,
-          },
-        },
+        config: mergedConfig,
         proxyActive,
         fetchImpl: proxyActive ? electronFetch : undefined,
       });

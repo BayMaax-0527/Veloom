@@ -12,8 +12,11 @@ import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import {
   applyAcpMode,
   buildMcpServersForSession,
+  clearPrePlanAcpMode,
+  getPrePlanAcpMode,
   isPermissiveAcpMode,
   probeProviderConfig,
+  rememberPrePlanAcpMode,
   selectPlanSafeAcpMode,
   syncLiveAcpSessionForPlanMode,
 } from "./MainAcpConfig.js";
@@ -21,8 +24,11 @@ import {
 export {
   applyAcpMode,
   buildMcpServersForSession,
+  clearPrePlanAcpMode,
+  getPrePlanAcpMode,
   isPermissiveAcpMode,
   probeProviderConfig,
+  rememberPrePlanAcpMode,
   selectPlanSafeAcpMode,
   syncLiveAcpSessionForPlanMode,
 };
@@ -70,6 +76,64 @@ import {
   recordNativeCuaSignal,
   resolveAcpExtraMcpServersWithCua,
 } from "./NativeCuaDetector.js";
+
+/**
+ * Guards unsolicited ACP mode updates (`config_option_update` / `current_mode_update`):
+ * - While Plan Mode is active, blocks any escalation into a permissive mode by refusing to persist it,
+ *   aborting the active turn, and disconnecting the live session.
+ * - While Plan Mode is active with a non-permissive mode update, avoids overwriting the user's
+ *   persisted `sessions.mode_id` in SQLite so exiting Plan Mode cleanly restores the original mode.
+ */
+export function handleLiveAcpModeNotification(params: {
+  rt: MainRuntime;
+  sessionId: string;
+  entry: LiveSessionEntry;
+  foreground: boolean;
+  nextConfig: LiveSessionEntry["configState"];
+  nextModeId: string | null | undefined;
+  onSelectionChanged?: (previous: LiveSessionEntry["configState"]) => void;
+}): { rejected: boolean } {
+  const { rt, sessionId, entry, foreground, nextConfig, nextModeId, onSelectionChanged } = params;
+  const eventSessionId = entry.activeEventSessionId ?? sessionId;
+  const planModeActive =
+    !foreground &&
+    !isLoomiSessionId(eventSessionId) &&
+    !isLoomiSessionId(sessionId) &&
+    Boolean(rt.sessionWorkflows?.getPlanMode(eventSessionId) || rt.sessionWorkflows?.getPlanMode(sessionId));
+
+  if (planModeActive && isPermissiveAcpMode(nextModeId)) {
+    const activeTurn = rt.activeTurns?.get(eventSessionId) ?? rt.activeTurns?.get(sessionId);
+    activeTurn?.abort(new Error("计划模式下引擎尝试切换为宽松授权模式，已自动断开以保护工作区。"));
+    if (rt.liveSessions?.get(sessionId) === entry) {
+      void closeLiveSession(rt, sessionId).catch(() => {});
+    } else {
+      void entry.client?.close?.().catch(() => {});
+    }
+    sendEvent(rt, {
+      type: "notice",
+      sessionId: eventSessionId,
+      severity: "warning",
+      title: "计划模式已阻止授权提权",
+      description: `引擎尝试切换至「${nextModeId}」宽松模式，已中止并断开连接。`,
+    });
+    return { rejected: true };
+  }
+
+  const previous = entry.configState;
+  entry.configState = nextConfig;
+  onSelectionChanged?.(previous);
+
+  if (!planModeActive && !foreground && rt.liveSessions?.get(sessionId) === entry && nextModeId) {
+    try {
+      const updated = rt.db.updateSessionConfig(sessionId, { modeId: nextModeId });
+      sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+    } catch {
+      // session may have been deleted while ACP notification was in flight
+    }
+  }
+  sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
+  return { rejected: false };
+}
 
 export async function ensureLiveSession(
   rt: MainRuntime,
@@ -120,10 +184,17 @@ export async function ensureLiveSession(
   if (revision !== rt.liveSessionRevision || sessionRev !== (rt.sessionRevisions.get(sessionId) ?? 0)) {
     throw new Error("插件或会话配置已变更，请重新连接");
   }
-  const existing = rt.liveSessions.get(sessionId);
   const deferredReload = rt.deferredSessionReloads.has(sessionId);
   const planModeActive =
     !foreground && !isLoomiSessionId(sessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(sessionId));
+  if (!foreground && !planModeActive && getPrePlanAcpMode(rt, sessionId)) {
+    await syncLiveAcpSessionForPlanMode(rt, sessionId, false);
+    if (!sessionOverride) {
+      const refreshed = rt.db.getSession(sessionId);
+      if (refreshed) sess.modeId = refreshed.modeId;
+    }
+  }
+  const existing = rt.liveSessions.get(sessionId);
   const effectiveWantedMode = planModeActive && isPermissiveAcpMode(sess.modeId) ? null : sess.modeId;
   const baseMatch = Boolean(
     existing &&
@@ -251,42 +322,38 @@ export async function ensureLiveSession(
         mcpTracker.observe(update, client.sessionId);
       }
       if (ev.type === "config_option_update") {
-        const previous = entry.configState;
-        entry.configState = extractProviderConfigState(
+        const nextConfig = extractProviderConfigState(
           entry.providerId,
           ev.configOptions,
           undefined,
           entry.configState
         );
-        checkChangedSelection(previous);
-        if (!foreground && rt.liveSessions.get(sessionId) === entry && entry.configState.currentModeId) {
-          try {
-            const updated = rt.db.updateSessionConfig(sessionId, { modeId: entry.configState.currentModeId });
-            sendEvent(rt, { type: "session_updated", sessionId, session: updated });
-          } catch {
-            // session may have been deleted while ACP notification was in flight
-          }
-        }
-        sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
+        handleLiveAcpModeNotification({
+          rt,
+          sessionId,
+          entry,
+          foreground: Boolean(foreground),
+          nextConfig,
+          nextModeId: nextConfig.currentModeId,
+          onSelectionChanged: checkChangedSelection,
+        });
         return;
       }
 
       if (ev.type === "current_mode_update") {
-        const previous = entry.configState;
-        entry.configState = {
+        const nextConfig = {
           ...entry.configState,
           currentModeId: ev.currentModeId,
         };
-        checkChangedSelection(previous);
-        if (!foreground && rt.liveSessions.get(sessionId) === entry) {
-          try {
-            const updated = rt.db.updateSessionConfig(sessionId, { modeId: ev.currentModeId });
-            sendEvent(rt, { type: "session_updated", sessionId, session: updated });
-          } catch {
-            // session may have been deleted while ACP notification was in flight
-          }
-        }
-        sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
+        handleLiveAcpModeNotification({
+          rt,
+          sessionId,
+          entry,
+          foreground: Boolean(foreground),
+          nextConfig,
+          nextModeId: ev.currentModeId,
+          onSelectionChanged: checkChangedSelection,
+        });
         return;
       }
 
@@ -724,6 +791,12 @@ export async function ensureLiveSession(
       ? (sess.modeId ?? null)
       : (sess.modeId ?? rt.cachedPreferences.defaultModesByProvider?.[sess.providerId] ?? null);
     if (planModeActive) {
+      rememberPrePlanAcpMode(
+        rt,
+        sessionId,
+        desiredModeId ?? entry.configState.currentModeId,
+        sess.providerId
+      );
       const safeMode = selectPlanSafeAcpMode(entry.configState.modes, entry.configState.currentModeId);
       const candidateMode = desiredModeId && !isPermissiveAcpMode(desiredModeId) ? desiredModeId : safeMode;
       if (

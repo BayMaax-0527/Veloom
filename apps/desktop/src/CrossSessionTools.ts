@@ -174,7 +174,10 @@ export class CrossSessionDispatchGuard {
   }
 
   getActiveHopDepth(sessionId: string): number {
-    return this.activeHopBySession.get(sessionId) ?? this.pendingHopBySession.get(sessionId) ?? 0;
+    return Math.max(
+      this.activeHopBySession.get(sessionId) ?? 0,
+      this.pendingHopBySession.get(sessionId) ?? 0
+    );
   }
 
   getConsecutiveWakeCount(sessionId: string): number {
@@ -194,11 +197,11 @@ export class CrossSessionDispatchGuard {
     callerHopDepth?: number;
     targetActive?: boolean;
   }): CrossSessionDispatchDecision {
-    const currentHop = Math.max(
-      0,
-      Math.trunc(params.callerHopDepth ?? 0),
-      this.getActiveHopDepth(params.callerSessionId)
-    );
+    const safeCallerHop =
+      typeof params.callerHopDepth === "number" && Number.isFinite(params.callerHopDepth)
+        ? Math.max(0, Math.trunc(params.callerHopDepth))
+        : 0;
+    const currentHop = Math.max(safeCallerHop, this.getActiveHopDepth(params.callerSessionId));
     const nextHopDepth = currentHop + 1;
     if (nextHopDepth > this.maxHopDepth) {
       return {
@@ -282,6 +285,9 @@ export interface WorkspaceCrossSessionBinding {
   callerTitle: string;
   currentProjectId?: string;
   currentHopDepth?: number;
+  getCurrentHopDepth?: () => number;
+  isCallerPlanMode?: () => boolean;
+  isSendAllowed?: () => boolean;
   guard?: CrossSessionDispatchGuard;
   db: Pick<
     VeloomDatabase,
@@ -544,6 +550,23 @@ export function executeCrossSessionTool(
   }
 
   if (name === SESSION_SEND_MESSAGE_TOOL_NAME) {
+    const callerPlanMode = Boolean(
+      binding.isCallerPlanMode?.() ?? db.getSession?.(callerSessionId)?.planMode
+    );
+    if (callerPlanMode) {
+      return {
+        isError: true,
+        outputText:
+          "Rejected: cannot send cross-session messages while Plan Mode is active (read-only research).",
+      };
+    }
+    if (binding.isSendAllowed && !binding.isSendAllowed()) {
+      return {
+        isError: true,
+        outputText:
+          "Rejected: cross-session message dispatch is disabled for read-only or no-commands turns.",
+      };
+    }
     const targetSessionId = typeof args.sessionId === "string" ? args.sessionId.trim() : "";
     const message = typeof args.message === "string" ? args.message.trim() : "";
     if (!targetSessionId) {
@@ -583,10 +606,19 @@ export function executeCrossSessionTool(
 
     const targetActive = binding.isSessionActive(targetSessionId);
     const guard = getGuardForBinding(binding);
+    const staticHop =
+      typeof binding.currentHopDepth === "number" && Number.isFinite(binding.currentHopDepth)
+        ? Math.max(0, Math.trunc(binding.currentHopDepth))
+        : 0;
+    const rawDynamicHop = binding.getCurrentHopDepth?.();
+    const dynamicHop =
+      typeof rawDynamicHop === "number" && Number.isFinite(rawDynamicHop)
+        ? Math.max(0, Math.trunc(rawDynamicHop))
+        : 0;
     const decision = guard.tryRecordDispatch({
       callerSessionId,
       targetSessionId,
-      callerHopDepth: binding.currentHopDepth,
+      callerHopDepth: Math.max(staticHop, dynamicHop),
       targetActive,
     });
     if (!decision.ok) {

@@ -40,6 +40,7 @@ import {
   type MainRuntime,
   type LiveSessionEntry,
 } from "./MainRuntime.js";
+import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { extractCrossSessionHopDepth } from "./CrossSessionTools.js";
 import { buildPromptBlocks, promptImages, promptMaterials, promptText } from "./MainPromptBuilder.js";
@@ -192,6 +193,18 @@ export async function openDirectWorkspace({
               rt.crossSessionGuard?.getActiveHopDepth(sessionId) ?? 0,
               extractCrossSessionHopDepth(trimmed)
             ),
+            getCurrentHopDepth: () =>
+              Math.max(
+                rt.crossSessionGuard?.getActiveHopDepth(sessionId) ?? 0,
+                extractCrossSessionHopDepth(trimmed)
+              ),
+            isCallerPlanMode: () => Boolean(rt.sessionWorkflows?.getPlanMode(sessionId)),
+            isSendAllowed: () =>
+              !(
+                access?.readOnly ||
+                access?.noCommands ||
+                Boolean(rt.sessionWorkflows?.getPlanMode(sessionId))
+              ),
             guard: rt.crossSessionGuard,
             db: rt.db,
             getInbox: (targetId) => getOrCreateTurnInbox(rt, targetId),
@@ -221,7 +234,7 @@ export async function openDirectWorkspace({
     draftsDir: isLoomiTurn ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
-    proxyEnabled: false,
+    resolveProxyActive: resolveSystemProxyActive,
     webSearch,
     workflow:
       !isLoomiTurn && !managed && rt.sessionWorkflows
@@ -322,6 +335,9 @@ export async function openDirectWorkspace({
   });
   const toolset = {
     ...rawToolset,
+    get tools() {
+      return rawToolset.getTools();
+    },
     dispose: async () => {
       signal.removeEventListener("abort", onTurnAbortReleaseConstraints);
       releaseSubagentConstraints?.();

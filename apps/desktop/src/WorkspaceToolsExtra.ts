@@ -23,6 +23,7 @@ import {
 import { z } from "zod";
 import { readEditableText, resolveProjectPath, saveEditableText } from "@veloom/shared/ProjectFiles.js";
 import type { PermissionPolicy } from "@veloom/shared/Types.js";
+import type { WebSearchProviderId, WebSearchStoredConfig } from "@veloom/shared/WebSearchTypes.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import { editDocxInPlace, editXlsxInPlace, type DocxEditOp, type XlsxEditOp } from "./OfficeInPlaceEditor.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
@@ -206,6 +207,79 @@ export const EXTRA_WORKSPACE_TOOLS: ApiToolDefinition[] = [
 ];
 
 export type LookupAddressesFn = (hostname: string) => Promise<Array<{ address: string }>>;
+
+export function hasProxyEnvVars(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(
+    env.HTTPS_PROXY?.trim() ||
+      env.HTTP_PROXY?.trim() ||
+      env.ALL_PROXY?.trim() ||
+      env.https_proxy?.trim() ||
+      env.http_proxy?.trim() ||
+      env.all_proxy?.trim()
+  );
+}
+
+export function resolveWebSearchProbeUrl(
+  provider: WebSearchProviderId,
+  config?: WebSearchStoredConfig
+): string {
+  switch (provider) {
+    case "brave":
+      return "https://api.search.brave.com/res/v1/web/search";
+    case "tavily":
+      return "https://api.tavily.com/search";
+    case "exa":
+      return "https://api.exa.ai/search";
+    case "google_cse":
+      return "https://www.googleapis.com/customsearch/v1";
+    case "duckduckgo":
+      return "https://html.duckduckgo.com/html/";
+    case "searxng": {
+      const rawBase = config?.providers?.searxng?.baseUrl?.trim();
+      if (!rawBase) return "";
+      const cleanBase = rawBase.replace(/\/+$/, "");
+      return cleanBase.endsWith("/search") ? cleanBase : `${cleanBase}/search`;
+    }
+  }
+}
+
+async function detectElectronSystemProxy(targetUrl: string): Promise<boolean> {
+  if (!process.versions.electron) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  } catch {
+    return false;
+  }
+  try {
+    const electronMod = await import("electron");
+    if (typeof electronMod.app?.isReady === "function" && !electronMod.app.isReady()) return false;
+    const pac = await electronMod.session?.defaultSession?.resolveProxy(parsed.href);
+    if (typeof pac !== "string") return false;
+    const firstDirective = pac
+      .split(";")
+      .map((part) => part.trim())
+      .find(Boolean);
+    return Boolean(firstDirective && !/^DIRECT(?:\s|$)/i.test(firstDirective));
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveEffectiveProxyActive(params: {
+  targetUrl: string;
+  proxyEnabled?: boolean;
+  resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
+}): Promise<boolean> {
+  if (params.proxyEnabled || hasProxyEnvVars()) return true;
+  const trimmed = params.targetUrl.trim();
+  if (!trimmed) return false;
+  if (params.resolveProxyActive) {
+    return Boolean(await params.resolveProxyActive(trimmed).catch(() => false));
+  }
+  return await detectElectronSystemProxy(trimmed);
+}
 
 const defaultLookup: LookupAddressesFn = async (hostname) => {
   const results = await dnsLookup(hostname, { all: true, verbatim: true });
@@ -457,6 +531,7 @@ export async function fetchPublicWebPage(params: {
   allowRedirects?: boolean;
   verifyProxyDns?: boolean;
   allowProxyDnsFallback?: boolean;
+  resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
   signal?: AbortSignal;
 }): Promise<{
   url: string;
@@ -484,24 +559,35 @@ export async function fetchPublicWebPage(params: {
     : timeoutController.signal;
 
   try {
-    const usePinnedSocket = Boolean(params.pinResolvedIp && !params.allowProxyDnsFallback);
-    const resolveTarget = (url: string) =>
-      resolveSafePublicHttpTarget(
+    const resolveHopProxy = async (href: string): Promise<boolean> => {
+      if (params.allowProxyDnsFallback) return true;
+      if (params.resolveProxyActive) {
+        return Boolean(await params.resolveProxyActive(href).catch(() => false));
+      }
+      return false;
+    };
+    const resolveTarget = (url: string, hopProxy: boolean) => {
+      const hopPinned = Boolean(params.pinResolvedIp && !hopProxy);
+      return resolveSafePublicHttpTarget(
         url,
         params.lookupImpl,
-        Boolean(params.allowProxyDnsFallback),
-        usePinnedSocket && params.verifyProxyDns ? combinedSignal : undefined
+        hopProxy,
+        hopPinned && params.verifyProxyDns ? combinedSignal : undefined
       );
-    let target = await resolveTarget(params.url);
-    const redirectTarget = (location: string) => {
+    };
+    let hopProxyActive = await resolveHopProxy(params.url);
+    let target = await resolveTarget(params.url, hopProxyActive);
+    const redirectTarget = async (location: string) => {
       const next = new URL(location, target.url);
       if (next.origin !== target.url.origin) throw new Error("出于安全限制，网页读取不自动跟随跨来源重定向");
-      return resolveTarget(next.href);
+      hopProxyActive = await resolveHopProxy(next.href);
+      return resolveTarget(next.href, hopProxyActive);
     };
     let status = 0;
     let respHeaders: Headers | null = null;
     let rawText = "";
     for (let hop = 0; hop <= WEB_FETCH_MAX_REDIRECTS; hop += 1) {
+      const usePinnedSocket = Boolean(params.pinResolvedIp && !hopProxyActive);
       if (usePinnedSocket && target.pinnedAddress) {
         const pinnedRes = await pinnedDirectHttpGet(
           target.url,
@@ -602,6 +688,7 @@ export interface ExtraWorkspaceToolContext {
   permissionPolicy?: PermissionPolicy;
   fetchImpl?: typeof fetch;
   proxyEnabled?: boolean;
+  resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
   verifyProxyDns?: boolean;
   signal?: AbortSignal;
   permit: (request: ToolPermission) => Promise<boolean>;
@@ -723,9 +810,11 @@ export async function executeExtraWorkspaceTool(
   if (name === "web_fetch") {
     const url = typeof args.url === "string" ? args.url.trim() : "";
     if (!url) return { outputText: "请提供有效的 http/https URL", isError: true };
-    const proxyActive = Boolean(
-      ctx.proxyEnabled || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY
-    );
+    const proxyActive = await resolveEffectiveProxyActive({
+      targetUrl: url,
+      proxyEnabled: ctx.proxyEnabled,
+      resolveProxyActive: ctx.resolveProxyActive,
+    });
     const result = await fetchPublicWebPage({
       url,
       maxChars: typeof args.maxChars === "number" ? args.maxChars : undefined,
@@ -733,6 +822,7 @@ export async function executeExtraWorkspaceTool(
       pinResolvedIp: !proxyActive,
       verifyProxyDns: ctx.verifyProxyDns,
       allowProxyDnsFallback: proxyActive,
+      resolveProxyActive: ctx.resolveProxyActive,
       signal: ctx.signal,
     });
     return {

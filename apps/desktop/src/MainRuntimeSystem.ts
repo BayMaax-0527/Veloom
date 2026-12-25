@@ -96,6 +96,66 @@ function restoreEnvKey(key: keyof typeof INITIAL_PROXY_ENV): void {
   else process.env[key] = orig;
 }
 
+export function isProxyPacResultActive(pacResult: string | null | undefined): boolean {
+  if (typeof pacResult !== "string") return false;
+  const firstDirective = pacResult
+    .split(";")
+    .map((part) => part.trim())
+    .find(Boolean);
+  if (!firstDirective) return false;
+  return !/^DIRECT(?:\s|$)/i.test(firstDirective);
+}
+
+export function hasProxyEnvConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(
+    env.HTTPS_PROXY?.trim() ||
+      env.HTTP_PROXY?.trim() ||
+      env.ALL_PROXY?.trim() ||
+      env.https_proxy?.trim() ||
+      env.http_proxy?.trim() ||
+      env.all_proxy?.trim()
+  );
+}
+
+export async function resolveSystemProxyActive(
+  targetUrl: string,
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    resolveProxy?: (url: string) => Promise<string>;
+  }
+): Promise<boolean> {
+  if (hasProxyEnvConfigured(options?.env)) return true;
+  const trimmed = targetUrl.trim();
+  if (!trimmed) return false;
+  let normalizedHref: string;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    normalizedHref = parsed.href;
+  } catch {
+    return false;
+  }
+  let resolver = options?.resolveProxy ?? null;
+  if (!resolver) {
+    try {
+      if (typeof app?.isReady === "function" && !app.isReady()) return false;
+      const defaultSess = session?.defaultSession;
+      if (typeof defaultSess?.resolveProxy === "function") {
+        resolver = (url: string) => defaultSess.resolveProxy(url);
+      }
+    } catch {
+      return false;
+    }
+  }
+  if (!resolver) return false;
+  try {
+    const pac = await resolver(normalizedHref);
+    return isProxyPacResultActive(pac);
+  } catch {
+    return false;
+  }
+}
+
 export async function testNetworkProxy(
   rawUrl: string
 ): Promise<{ ok: boolean; latencyMs: number; error?: string }> {

@@ -137,9 +137,11 @@ export async function resolvePresentableFile(
   }
 
   const relativePath = canonicalRel.split(sep).join("/");
+  const realDataDir = dataDir ? await realpath(resolve(dataDir)).catch(() => resolve(dataDir)) : null;
   const hostSensitive = isBlockedSensitiveHostPath({
     realTargetPath: realTarget,
     dataDir,
+    allowedDataSubdirs: realDataDir && realRoot !== realDataDir ? [realRoot] : [],
     protectedFilePatterns,
   });
   if (hostSensitive.blocked) {

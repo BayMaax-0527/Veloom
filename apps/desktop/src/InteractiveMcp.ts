@@ -1,5 +1,7 @@
 import { dirname, join, relative } from "node:path";
 import type { McpServerConfig } from "@veloom/shared/Types.js";
+import type { ToolPermission } from "./ExternalToolPermissions.js";
+import { isLoomiSessionId } from "./LoomiSessionPool.js";
 import { openDesktopMcp } from "./ScheduledMcp.js";
 import { requestDirectPermission } from "./DirectPermission.js";
 import {
@@ -9,6 +11,48 @@ import {
   type MainRuntime,
   type LiveSessionEntry,
 } from "./MainRuntime.js";
+
+/**
+ * Resolves the active interactive turn and enforces Plan Mode + foreground/turn invariants
+ * before authorizing any external MCP tool call relayed into an ACP session.
+ */
+export function createInteractiveMcpTurnResolver(
+  rt: MainRuntime,
+  sessionId: string,
+  entry: LiveSessionEntry
+) {
+  const isPlanModeBlocked = (activeId: string): boolean =>
+    (!isLoomiSessionId(activeId) && Boolean(rt.sessionWorkflows?.getPlanMode(activeId))) ||
+    (!isLoomiSessionId(sessionId) && Boolean(rt.sessionWorkflows?.getPlanMode(sessionId)));
+
+  return () => {
+    const id = entry.activeEventSessionId ?? sessionId;
+    const turn = rt.activeTurns.get(id);
+    if (
+      !turn ||
+      !entry.connectorTurn ||
+      !entry.inTurn ||
+      rt.liveSessions.get(sessionId) !== entry ||
+      isPlanModeBlocked(id) ||
+      Array.from(entry.activeDocumentScopes?.values() ?? []).some((scope) => scope.allowedNodeIds)
+    )
+      return;
+    const signal = AbortSignal.any([turn.signal, entry.connectorTurn.signal]);
+    return {
+      signal,
+      authorize: async (request: ToolPermission, callSignal?: AbortSignal) => {
+        if (isPlanModeBlocked(id)) return false;
+        await entry.foregroundHooks?.verify();
+        if (isPlanModeBlocked(id)) return false;
+        const approvalCacheKey = id.startsWith("loomi:") ? id : sessionId;
+        if (!(await requestDirectPermission(rt, id, request, callSignal, approvalCacheKey))) return false;
+        await entry.foregroundHooks?.verify();
+        if (isPlanModeBlocked(id)) return false;
+        return entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry;
+      },
+    };
+  };
+}
 
 /** Bind the approval to the current turn, even when a native session serves multiple Loomi requests. */
 export async function attachInteractiveMcp(
@@ -27,31 +71,7 @@ export async function attachInteractiveMcp(
     {
       scheduled: false,
       startup: turnSignal,
-      currentTurn: () => {
-        const id = entry.activeEventSessionId ?? sessionId;
-        const turn = rt.activeTurns.get(id);
-        if (
-          !turn ||
-          !entry.connectorTurn ||
-          !entry.inTurn ||
-          rt.liveSessions.get(sessionId) !== entry ||
-          Array.from(entry.activeDocumentScopes?.values() ?? []).some((scope) => scope.allowedNodeIds)
-        )
-          return;
-        const signal = AbortSignal.any([turn.signal, entry.connectorTurn.signal]);
-        return {
-          signal,
-          authorize: async (request, callSignal) => {
-            await entry.foregroundHooks?.verify();
-            const approvalCacheKey = id.startsWith("loomi:") ? id : sessionId;
-            if (!(await requestDirectPermission(rt, id, request, callSignal, approvalCacheKey))) return false;
-            await entry.foregroundHooks?.verify();
-            return (
-              entry.inTurn && rt.activeTurns.get(id) === turn && rt.liveSessions.get(sessionId) === entry
-            );
-          },
-        };
-      },
+      currentTurn: createInteractiveMcpTurnResolver(rt, sessionId, entry),
     },
     electronFetch,
     {

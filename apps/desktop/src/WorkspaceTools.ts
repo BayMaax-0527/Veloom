@@ -46,6 +46,7 @@ import {
   isCollabTool,
   type WorkspaceCollabBindings,
 } from "./CollabToolsRegistry.js";
+import { SESSION_SEND_MESSAGE_TOOL_NAME } from "./CrossSessionTools.js";
 import { callExternalTool, type ToolPermission } from "./ExternalToolPermissions.js";
 import { executeJobTool, isJobTool, JOB_TOOL_DEFINITIONS, type WorkspaceJobBinding } from "./JobTools.js";
 import { LOAD_MCP_TOOLS_NAME, McpToolLoader, type OfferedMcpToolEntry } from "./McpToolLoader.js";
@@ -69,7 +70,11 @@ import {
   executeWorkspaceRunCommand,
   walkProjectFiles,
 } from "./WorkspaceToolsCommand.js";
-import { executeExtraWorkspaceTool } from "./WorkspaceToolsExtra.js";
+import {
+  executeExtraWorkspaceTool,
+  resolveEffectiveProxyActive,
+  resolveWebSearchProbeUrl,
+} from "./WorkspaceToolsExtra.js";
 import { BASE_WORKSPACE_TOOLS } from "./WorkspaceToolSchemas.js";
 import {
   isRecognizedSearchMcpServer,
@@ -131,6 +136,7 @@ interface WorkspaceToolsInput {
   ) => Promise<boolean>;
   confirmExternal?: (permission: ToolPermission, signal?: AbortSignal) => Promise<boolean>;
   proxyEnabled?: boolean;
+  resolveProxyActive?: (targetUrl: string) => Promise<boolean>;
   webSearch?: WorkspaceWebSearchBinding;
   workflow?: WorkspaceWorkflowBinding;
   jobs?: WorkspaceJobBinding;
@@ -348,6 +354,16 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         const bypassErr = checkSearchOffBypass(name, args, isSearchEngineSerpUrl);
         if (bypassErr) return { outputText: bypassErr, isError: true };
       }
+      if (
+        input.workflow?.manager.getPlanMode(input.workflow.sessionId) &&
+        (mcpBridge.hasTool(name) || isPlanModeBlockedMutation(name, tool))
+      ) {
+        return {
+          isError: true,
+          outputText:
+            "Plan mode is active (read-only research). Draft your plan and call veloom_exit_plan_mode for user approval before modifying files or running commands.",
+        };
+      }
       if (input.workflow && isAgentWorkflowTool(name)) {
         if (
           name === PRESENT_FILES_TOOL_NAME &&
@@ -362,16 +378,6 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
           dataDir: input.dataDir,
           signal: activeSignal,
         });
-      }
-      if (
-        input.workflow?.manager.getPlanMode(input.workflow.sessionId) &&
-        isPlanModeBlockedMutation(name, tool)
-      ) {
-        return {
-          isError: true,
-          outputText:
-            "Plan mode is active (read-only research). Draft your plan and call veloom_exit_plan_mode for user approval before modifying files or running commands.",
-        };
       }
       if (
         input.documentScopes &&
@@ -450,9 +456,15 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         ) {
           return denied();
         }
-        const proxyActive = Boolean(
-          input.proxyEnabled || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY
+        const searchProbeUrl = resolveWebSearchProbeUrl(
+          activeWebSearchPlan.hostProvider,
+          input.webSearch.config
         );
+        const proxyActive = await resolveEffectiveProxyActive({
+          targetUrl: searchProbeUrl,
+          proxyEnabled: input.proxyEnabled,
+          resolveProxyActive: input.resolveProxyActive,
+        });
         return await executeWorkspaceWebSearchTool({
           args,
           provider: activeWebSearchPlan.hostProvider,
@@ -595,6 +607,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         dataDir: input.dataDir,
         permissionPolicy: input.permissionPolicy,
         proxyEnabled: input.proxyEnabled,
+        resolveProxyActive: input.resolveProxyActive,
         verifyProxyDns: !task,
         fetchImpl: input.mcpFetch,
         signal: activeSignal,
@@ -819,6 +832,11 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
     }
   };
 
+  const getExposedTools = () =>
+    input.workflow?.manager.getPlanMode(input.workflow.sessionId)
+      ? exposedTools.filter((item) => item.name !== SESSION_SEND_MESSAGE_TOOL_NAME)
+      : [...exposedTools];
+
   const activateFallbackSearch = async (
     fallbackService: WebSearchServiceDescriptor
   ): Promise<{
@@ -843,7 +861,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
         allowedTools.set(WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_DEFINITION);
       }
       return {
-        tools: [...exposedTools],
+        tools: getExposedTools(),
         executeTool,
         fallbackLabel: fallbackService.label,
         fallbackProvider: fallbackService.providerKey,
@@ -877,7 +895,7 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
       }
       if (!addedSearchTool) return null;
       return {
-        tools: [...exposedTools],
+        tools: getExposedTools(),
         executeTool,
         fallbackLabel: fallbackService.label,
         fallbackProvider: fallbackService.mcpServerId,
@@ -888,8 +906,10 @@ export async function buildApiWorkspaceToolset(input: WorkspaceToolsInput) {
   };
 
   return {
-    tools: exposedTools,
-    getTools: () => [...exposedTools],
+    get tools() {
+      return getExposedTools();
+    },
+    getTools: getExposedTools,
     mcpCatalogPrompt,
     executeTool,
     activateFallbackSearch,

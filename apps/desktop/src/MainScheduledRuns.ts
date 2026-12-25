@@ -18,6 +18,7 @@ import {
   showDesktopNotification,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { assertApiProfileCredentialsAvailable } from "./PluginRuntimePrerequisites.js";
 import { createScheduledAcpRelayGuard } from "./ScheduledAcpRelay.js";
 import { buildScheduledPrompt } from "./ScheduledContext.js";
@@ -211,7 +212,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       task,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
-      proxyEnabled: false,
+      resolveProxyActive: resolveSystemProxyActive,
       webSearch: preparedWebSearch.workspaceBinding,
       draftsDir: rt.draftsDir,
       signal,

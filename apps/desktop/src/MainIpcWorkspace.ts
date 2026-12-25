@@ -39,6 +39,7 @@ import {
   unwatchProjectFile,
   watchProjectFile,
 } from "./MainRuntime.js";
+import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { fetchPublicImageDataUrl } from "./RemoteImagePrefetch.js";
 import { readOfficePreviewData } from "./OfficePreview.js";
 import { registerOfficeEditIpc } from "./OfficeEditIpc.js";
@@ -165,7 +166,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:fetchRemoteImageDataUrl",
     async (_e, rawUrl: string) => {
-      const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
+      const proxyActive = await resolveSystemProxyActive(rawUrl);
       return fetchPublicImageDataUrl({
         url: rawUrl,
         fetchImpl: electronFetch,

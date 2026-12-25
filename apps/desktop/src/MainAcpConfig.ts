@@ -14,6 +14,7 @@ import {
   closeLiveSession,
   emptyProviderConfig,
   engineSpawnEnv,
+  sendEvent,
   type LiveSessionEntry,
   type MainRuntime,
 } from "./MainRuntime.js";
@@ -226,13 +227,124 @@ export function selectPlanSafeAcpMode(
   return safeOptions[0]?.value ?? null;
 }
 
+interface SavedPrePlanMode {
+  providerId?: ProviderId | null;
+  modeId: string;
+}
+
+const prePlanModesByRuntime = new WeakMap<object, Map<string, SavedPrePlanMode>>();
+
+function getPrePlanModeMap(rt: MainRuntime): Map<string, SavedPrePlanMode> {
+  let map = prePlanModesByRuntime.get(rt);
+  if (!map) {
+    map = new Map<string, SavedPrePlanMode>();
+    prePlanModesByRuntime.set(rt, map);
+  }
+  return map;
+}
+
+export function rememberPrePlanAcpMode(
+  rt: MainRuntime,
+  sessionId: string,
+  modeId?: string | null,
+  providerId?: ProviderId | null
+): void {
+  const trimmed = modeId?.trim();
+  if (!trimmed) return;
+  const map = getPrePlanModeMap(rt);
+  if (map.has(sessionId)) return;
+  map.set(sessionId, { providerId: providerId ?? null, modeId: trimmed });
+}
+
+export function getPrePlanAcpMode(rt: MainRuntime, sessionId: string): SavedPrePlanMode | null {
+  return prePlanModesByRuntime.get(rt)?.get(sessionId) ?? null;
+}
+
+export function clearPrePlanAcpMode(rt: MainRuntime, sessionId: string): void {
+  prePlanModesByRuntime.get(rt)?.delete(sessionId);
+}
+
+function persistRestoredSessionMode(rt: MainRuntime, sessionId: string, modeId: string): void {
+  if (!rt.db?.getSession || !rt.db?.updateSessionConfig) return;
+  try {
+    const existing = rt.db.getSession(sessionId);
+    if (!existing || existing.modeId === modeId) return;
+    const updated = rt.db.updateSessionConfig(sessionId, { modeId });
+    sendEvent(rt, { type: "session_updated", sessionId, session: updated });
+  } catch {
+    // Session may have been deleted while mode restoration was in flight.
+  }
+}
+
 export async function syncLiveAcpSessionForPlanMode(
   rt: MainRuntime,
   sessionId: string,
   enabled: boolean
 ): Promise<void> {
-  if (!enabled) return;
   const live = rt.liveSessions?.get(sessionId);
+  const dbSess = rt.db?.getSession?.(sessionId) ?? null;
+  const activeProviderId = live?.providerId ?? dbSess?.providerId ?? null;
+
+  if (!enabled) {
+    const saved = getPrePlanAcpMode(rt, sessionId);
+    clearPrePlanAcpMode(rt, sessionId);
+    const compatibleSavedMode =
+      saved && (!saved.providerId || !activeProviderId || saved.providerId === activeProviderId)
+        ? saved.modeId
+        : null;
+    const defaultMode = activeProviderId
+      ? (rt.cachedPreferences?.defaultModesByProvider?.[activeProviderId] ?? null)
+      : null;
+    const restoreMode = compatibleSavedMode ?? dbSess?.modeId ?? defaultMode ?? null;
+
+    if (!live || !live.client?.isConnected) {
+      if (compatibleSavedMode) {
+        persistRestoredSessionMode(rt, sessionId, compatibleSavedMode);
+      }
+      return;
+    }
+
+    const currentMode = live.configState?.currentModeId ?? null;
+    if (restoreMode && restoreMode !== currentMode) {
+      const modes = live.configState?.modes;
+      const modeSupported = !modes?.length || modes.some((option) => option.value === restoreMode);
+      if (modeSupported) {
+        persistRestoredSessionMode(rt, sessionId, restoreMode);
+      }
+      if (live.inTurn || rt.activeTurns?.has(sessionId)) {
+        live.pendingCloseAfterTurn = true;
+        return;
+      }
+      if (modeSupported) {
+        try {
+          await applyAcpMode(live, restoreMode);
+          sendEvent(rt, { type: "config_updated", sessionId, config: live.configState });
+          return;
+        } catch {
+          // Fall through to closeLiveSession so the session does not stay stuck read-only.
+        }
+      }
+      await closeLiveSession(rt, sessionId).catch(() => {});
+      return;
+    }
+
+    if (!restoreMode && currentMode && /^plan(?:[-_:\s/]|$)/i.test(currentMode)) {
+      if (live.inTurn || rt.activeTurns?.has(sessionId)) {
+        live.pendingCloseAfterTurn = true;
+        return;
+      }
+      await closeLiveSession(rt, sessionId).catch(() => {});
+    }
+    return;
+  }
+
+  const liveCurrentMode = live?.client?.isConnected ? (live.configState?.currentModeId ?? null) : null;
+  const priorMode =
+    liveCurrentMode ??
+    dbSess?.modeId ??
+    (activeProviderId ? (rt.cachedPreferences?.defaultModesByProvider?.[activeProviderId] ?? null) : null);
+  rememberPrePlanAcpMode(rt, sessionId, priorMode, activeProviderId);
+
   if (!live || !live.client?.isConnected) return;
   const currentMode = live.configState?.currentModeId ?? null;
   const safeMode = selectPlanSafeAcpMode(live.configState?.modes, currentMode);
@@ -248,7 +360,10 @@ export async function syncLiveAcpSessionForPlanMode(
   if (safeMode && safeMode !== currentMode) {
     try {
       await applyAcpMode(live, safeMode);
-      if (!isPermissiveAcpMode(live.configState?.currentModeId)) return;
+      if (!isPermissiveAcpMode(live.configState?.currentModeId)) {
+        sendEvent(rt, { type: "config_updated", sessionId, config: live.configState });
+        return;
+      }
     } catch {
       // Fall through to closeLiveSession so no permissive session stays alive.
     }
