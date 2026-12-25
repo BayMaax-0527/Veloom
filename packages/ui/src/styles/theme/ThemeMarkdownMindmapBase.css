@@ -489,6 +489,17 @@
   white-space: nowrap;
 }
 
+.sheet-table td[data-editing="true"] {
+  padding: 0;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: none;
+}
+
+.sheet-table td[data-dirty="true"]:not([data-editing="true"]) {
+  background: var(--vl-accent-soft);
+}
+
 .sheet-table th {
   position: sticky;
   top: 0;

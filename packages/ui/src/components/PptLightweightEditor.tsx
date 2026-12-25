@@ -20,6 +20,7 @@ import {
 import type { PptBlockPreview, PptSlidePreview, PptxEditOp } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
 import { PptSlideThumbSwatch } from "./PptSlideCanvas.js";
@@ -55,6 +56,7 @@ interface PptEditHistory {
   current: PptEditSnapshot;
   undoStack: PptEditSnapshot[];
   redoStack: PptEditSnapshot[];
+  lastCoalesceKey: string | null;
 }
 
 function normalizeMatch(raw: string): string {
@@ -109,6 +111,7 @@ function createInitialPptHistory(slides: PptSlidePreview[], initialIndex: number
     },
     undoStack: [],
     redoStack: [],
+    lastCoalesceKey: null,
   };
 }
 
@@ -252,6 +255,7 @@ export interface PptLightweightEditorProps {
   onBack?: () => void;
   backLabel: string;
   fileActions?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
   onExitEditMode: (finalSlideIndex: number) => void;
   onSaved: (finalSlideIndex: number) => Promise<void> | void;
 }
@@ -267,6 +271,7 @@ export function PptLightweightEditor({
   onBack,
   backLabel,
   fileActions,
+  onDirtyChange,
   onExitEditMode,
   onSaved,
 }: PptLightweightEditorProps) {
@@ -276,12 +281,12 @@ export function PptLightweightEditor({
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-  const lastEditKeyRef = useRef<string | null>(null);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
 
   useEffect(() => {
     setHistory(createInitialPptHistory(slides, initialSlideIndex));
     setSaveError("");
-    lastEditKeyRef.current = null;
   }, [filePath]);
 
   const currentSlides = history.current.slides;
@@ -290,6 +295,17 @@ export function PptLightweightEditor({
 
   const allOps = useMemo(() => compilePptSnapshotOps(history.current), [history.current]);
   const unsavedCount = allOps.length;
+  const isDirty = unsavedCount > 0;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
 
   const setActiveIndex = useCallback((idx: number) => {
     setHistory((prev) => ({
@@ -298,6 +314,7 @@ export function PptLightweightEditor({
         ...prev.current,
         activeIndex: Math.max(0, Math.min(prev.current.slides.length - 1, idx)),
       },
+      lastCoalesceKey: null,
     }));
   }, []);
 
@@ -307,12 +324,12 @@ export function PptLightweightEditor({
       const s = next.slides[next.activeIndex];
       if (!s) return prev;
       updater(s);
-      const recordUndo = lastEditKeyRef.current !== coalesceKey;
-      lastEditKeyRef.current = coalesceKey;
+      const recordUndo = prev.lastCoalesceKey !== coalesceKey;
       return {
         current: next,
         undoStack: recordUndo ? [...prev.undoStack.slice(-49), cloneSnapshot(prev.current)] : prev.undoStack,
         redoStack: [],
+        lastCoalesceKey: coalesceKey,
       };
     });
     setSaveError("");
@@ -320,7 +337,6 @@ export function PptLightweightEditor({
 
   const applyStructuralOp = useCallback(
     (mutator: (next: PptEditSnapshot) => void, freezeSlideUid?: string) => {
-      lastEditKeyRef.current = null;
       setHistory((prev) => {
         const flushed = flushTextEditsIntoSnapshot(prev.current, freezeSlideUid);
         mutator(flushed);
@@ -329,6 +345,7 @@ export function PptLightweightEditor({
           current: flushed,
           undoStack: [...prev.undoStack.slice(-49), cloneSnapshot(prev.current)],
           redoStack: [],
+          lastCoalesceKey: null,
         };
       });
       setSaveError("");
@@ -415,7 +432,6 @@ export function PptLightweightEditor({
   }, [applyStructuralOp, currentSlide, currentSlides.length]);
 
   const handleUndo = useCallback(() => {
-    lastEditKeyRef.current = null;
     setHistory((prev) => {
       if (prev.undoStack.length === 0) return prev;
       const previous = prev.undoStack[prev.undoStack.length - 1]!;
@@ -423,13 +439,13 @@ export function PptLightweightEditor({
         current: previous,
         undoStack: prev.undoStack.slice(0, -1),
         redoStack: [...prev.redoStack, prev.current],
+        lastCoalesceKey: null,
       };
     });
     setSaveError("");
   }, []);
 
   const handleRedo = useCallback(() => {
-    lastEditKeyRef.current = null;
     setHistory((prev) => {
       if (prev.redoStack.length === 0) return prev;
       const next = prev.redoStack[prev.redoStack.length - 1]!;
@@ -437,10 +453,43 @@ export function PptLightweightEditor({
         current: next,
         undoStack: [...prev.undoStack, prev.current],
         redoStack: prev.redoStack.slice(0, -1),
+        lastCoalesceKey: null,
       };
     });
     setSaveError("");
   }, []);
+
+  const handleRequestExitEdit = useCallback(async () => {
+    if (saving) return;
+    if (unsavedCount > 0) {
+      const confirmed = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardConfirm"),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    onDirtyChangeRef.current?.(false);
+    onExitEditMode(slideIdx);
+  }, [onExitEditMode, saving, slideIdx, t, unsavedCount]);
+
+  const handleRequestBack = useCallback(async () => {
+    if (!onBack) return;
+    if (unsavedCount > 0) {
+      const confirmed = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardBackConfirm", { count: unsavedCount }),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    onDirtyChangeRef.current?.(false);
+    onBack();
+  }, [onBack, t, unsavedCount]);
 
   const handleSave = useCallback(async () => {
     if (saving || allOps.length === 0) return;
@@ -477,6 +526,7 @@ export function PptLightweightEditor({
       if (!res?.ok) {
         throw new Error(res?.error || t("sf.officeEdit.saveFailed"));
       }
+      onDirtyChangeRef.current?.(false);
       await onSaved(slideIdx);
     } catch (err) {
       setSaveError(formatIpcError(err, t("sf.officeEdit.saveFailed")));
@@ -536,7 +586,10 @@ export function PptLightweightEditor({
       icon: <X size={14} />,
       display: "pill",
       priority: 8,
-      onSelect: () => onExitEditMode(slideIdx),
+      disabled: saving,
+      onSelect: () => {
+        void handleRequestExitEdit();
+      },
     },
   ];
 
@@ -581,7 +634,7 @@ export function PptLightweightEditor({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={backLabel}
               aria-label={backLabel}
-              onClick={onBack}
+              onClick={() => void handleRequestBack()}
             >
               <ArrowLeft size={15} />
             </button>
@@ -830,7 +883,17 @@ export function PptLightweightEditor({
             })}
           </span>
         </span>
-        <span className="vl-viewer-statusbar-right">{t("sf.officeEdit.cleanStatus")}</span>
+        <span className="vl-viewer-statusbar-right">
+          {saving ? (
+            <span className={editStyles.editStatusBadge}>{t("sf.officeEdit.saving")}</span>
+          ) : unsavedCount > 0 ? (
+            <span className={editStyles.editStatusBadge}>
+              {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
+            </span>
+          ) : (
+            t("sf.officeEdit.cleanStatus")
+          )}
+        </span>
       </footer>
     </div>
   );

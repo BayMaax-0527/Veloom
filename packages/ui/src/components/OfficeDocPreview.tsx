@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -60,6 +60,7 @@ interface Props {
   filePath?: string;
   projectRoot?: string;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
+  onDirtyChange?: (dirty: boolean) => void;
   data: OfficePreviewData;
   location?: SearchLocation;
   compact?: boolean;
@@ -77,6 +78,7 @@ export function OfficeDocPreview({
   filePath,
   projectRoot,
   onReloadFromDisk,
+  onDirtyChange,
   data,
   location,
   compact = false,
@@ -120,7 +122,32 @@ export function OfficeDocPreview({
   const selectedElement = useRef<HTMLDivElement>(null);
   const pptStageRef = useRef<HTMLDivElement>(null);
   const prevPathRef = useRef<string | null>(null);
+  const prevLocationRef = useRef<SearchLocation | undefined>(location);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const childDirtyRef = useRef(false);
+  const wordEditModeRef = useRef(false);
+  const pptEditModeRef = useRef(pptEditMode);
+  pptEditModeRef.current = pptEditMode;
   const notifyAnchor = useEffectEvent(onAnchorChange);
+
+  const handleChildDirtyChange = useCallback((dirty: boolean) => {
+    childDirtyRef.current = dirty;
+    onDirtyChangeRef.current?.(dirty);
+  }, []);
+
+  const handleWordEditModeChange = useCallback((editing: boolean) => {
+    wordEditModeRef.current = editing;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      childDirtyRef.current = false;
+      wordEditModeRef.current = false;
+      pptEditModeRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (data.kind !== "ppt" || viewMode === "pdf") return;
@@ -136,7 +163,26 @@ export function OfficeDocPreview({
 
   useEffect(() => {
     const isSameFile = prevPathRef.current === relativePath;
+    const locationChanged = prevLocationRef.current !== location;
     prevPathRef.current = relativePath;
+    prevLocationRef.current = location;
+
+    // Never tear down an active Word/PPT lightweight editing session on same-file external disk refresh
+    if (
+      isSameFile &&
+      !locationChanged &&
+      (childDirtyRef.current || pptEditModeRef.current || wordEditModeRef.current)
+    ) {
+      return;
+    }
+
+    if (!isSameFile) {
+      childDirtyRef.current = false;
+      wordEditModeRef.current = false;
+      pptEditModeRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    }
+
     const word =
       location?.kind === "word" ? data.wordBlocks?.find((b) => b.index === location.block) : undefined;
     const slide =
@@ -231,9 +277,11 @@ export function OfficeDocPreview({
           title={t("sf.officeEdit.editTitle")}
           onClick={() => {
             if (canEditDocx) {
+              wordEditModeRef.current = true;
               setWordEditPending(true);
               setViewMode("structured");
             } else if (canEditPptx) {
+              pptEditModeRef.current = true;
               setPptEditMode(true);
               setViewMode("structured");
             }
@@ -297,6 +345,8 @@ export function OfficeDocPreview({
         filePath={filePath}
         projectRoot={projectRoot}
         onReloadFromDisk={onReloadFromDisk}
+        onDirtyChange={handleChildDirtyChange}
+        onEditModeChange={handleWordEditModeChange}
         initialEditMode={wordEditPending}
         onConsumeInitialEditMode={() => setWordEditPending(false)}
         blocks={data.wordBlocks ?? []}
@@ -330,11 +380,18 @@ export function OfficeDocPreview({
         onBack={onBack}
         backLabel={resolvedBackLabel}
         fileActions={fileActions}
+        onDirtyChange={handleChildDirtyChange}
         onExitEditMode={(finalIdx) => {
+          pptEditModeRef.current = false;
+          childDirtyRef.current = false;
+          onDirtyChangeRef.current?.(false);
           setSlideIdx(finalIdx);
           setPptEditMode(false);
         }}
         onSaved={async (finalIdx) => {
+          pptEditModeRef.current = false;
+          childDirtyRef.current = false;
+          onDirtyChangeRef.current?.(false);
           setSlideIdx(finalIdx);
           setPptEditMode(false);
           await onReloadFromDisk?.();
@@ -592,6 +649,7 @@ export function OfficeDocPreview({
                         setSelectedSlideBlock(null);
                         setAnchorWholeSlide(false);
                         onAnchorChange(null);
+                        pptEditModeRef.current = true;
                         setPptEditMode(true);
                       }}
                     >

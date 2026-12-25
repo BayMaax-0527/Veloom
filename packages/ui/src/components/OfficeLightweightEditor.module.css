@@ -208,12 +208,16 @@
     box-sizing: border-box;
   }
 
-  .cellDirty {
+  :global(.sheet-table) td.cellDirty {
     background: var(--vl-accent-soft);
   }
 
-  .cellEditing {
+  :global(.sheet-table) td.cellEditing {
     padding: 0;
+    overflow: visible;
+    text-overflow: clip;
+    max-width: none;
+    background: var(--vl-input-major);
   }
 
   /* ── Word Structured Block Editor ── */

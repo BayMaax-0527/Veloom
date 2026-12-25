@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { FilePlus2, PencilLine, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import styles from "./OfficeLightweightEditor.module.css";
+import { type ExcelSheetNameError, validateExcelSheetName } from "./SpreadsheetEditHelpers.js";
 
 export interface SpreadsheetEditorBarProps {
   compact?: boolean;
+  formulaInputRef?: React.RefObject<HTMLInputElement | null>;
   cellRefLabel: string;
   formulaValue: string;
   canCommitCell: boolean;
@@ -32,6 +34,7 @@ export interface SpreadsheetEditorBarProps {
 
 export function SpreadsheetEditorBar({
   compact = false,
+  formulaInputRef,
   cellRefLabel,
   formulaValue,
   canCommitCell,
@@ -70,13 +73,31 @@ export function SpreadsheetEditorBar({
     return () => cancelAnimationFrame(frame);
   }, [sheetPromptMode]);
 
+  function formatSheetNameError(code: ExcelSheetNameError | undefined): string {
+    switch (code) {
+      case "empty":
+        return t("sf.officeEdit.xlsx.sheetNameEmpty");
+      case "too_long":
+        return t("sf.officeEdit.xlsx.sheetNameTooLong");
+      case "invalid_chars":
+        return t("sf.officeEdit.xlsx.sheetNameInvalidChars");
+      case "edge_quote":
+        return t("sf.officeEdit.xlsx.sheetNameEdgeQuote");
+      case "reserved_history":
+        return t("sf.officeEdit.xlsx.sheetNameReserved");
+      default:
+        return t("sf.officeEdit.xlsx.sheetExists");
+    }
+  }
+
   function openSheetPrompt(mode: "add" | "rename") {
     setSheetNameError("");
     if (mode === "rename") {
       setSheetNameDraft(currentSheetName);
     } else {
       let idx = sheetNames.length + 1;
-      while (sheetNames.includes(`Sheet${idx}`)) idx += 1;
+      const lowerNames = new Set(sheetNames.map((n) => n.toLowerCase()));
+      while (lowerNames.has(`sheet${idx}`)) idx += 1;
       setSheetNameDraft(`Sheet${idx}`);
     }
     setSheetPromptMode(mode);
@@ -84,20 +105,19 @@ export function SpreadsheetEditorBar({
 
   function submitSheetPrompt(e?: React.FormEvent) {
     e?.preventDefault();
-    const cleaned = sheetNameDraft.trim().slice(0, 31);
-    if (!cleaned) return;
+    const validation = validateExcelSheetName(
+      sheetNameDraft,
+      sheetNames,
+      sheetPromptMode === "rename" ? currentSheetName : undefined
+    );
+    if (!validation.ok) {
+      setSheetNameError(formatSheetNameError(validation.error));
+      return;
+    }
     if (sheetPromptMode === "add") {
-      if (sheetNames.includes(cleaned)) {
-        setSheetNameError(t("sf.officeEdit.xlsx.sheetExists"));
-        return;
-      }
-      onAddSheet(cleaned);
+      onAddSheet(validation.cleaned);
     } else if (sheetPromptMode === "rename") {
-      if (cleaned !== currentSheetName && sheetNames.includes(cleaned)) {
-        setSheetNameError(t("sf.officeEdit.xlsx.sheetExists"));
-        return;
-      }
-      if (cleaned !== currentSheetName) onRenameSheet(cleaned);
+      if (validation.cleaned !== currentSheetName) onRenameSheet(validation.cleaned);
     }
     setSheetPromptMode(null);
     setSheetNameError("");
@@ -115,6 +135,7 @@ export function SpreadsheetEditorBar({
             {cellRefLabel || "—"}
           </span>
           <input
+            ref={formulaInputRef}
             type="text"
             className={styles.formulaInput}
             value={formulaValue}
@@ -123,7 +144,7 @@ export function SpreadsheetEditorBar({
             aria-label={t("sf.officeEdit.xlsx.formulaBarAria")}
             onChange={(e) => onChangeFormula(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 onCommitFormula("down");
@@ -206,7 +227,9 @@ export function SpreadsheetEditorBar({
           </button>
         </div>
 
-        {unsavedCount > 0 ? (
+        {saving ? (
+          <span className={styles.editStatusBadge}>{t("sf.officeEdit.saving")}</span>
+        ) : unsavedCount > 0 ? (
           <span className={styles.editStatusBadge}>
             {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
           </span>
@@ -232,6 +255,7 @@ export function SpreadsheetEditorBar({
               setSheetNameError("");
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Escape") {
                 e.preventDefault();
                 setSheetPromptMode(null);

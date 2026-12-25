@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import {
   colIndexToLetter,
   createSpreadsheetEditHistory,
@@ -10,6 +11,7 @@ import {
   redoXlsxEdit,
   type SpreadsheetEditHistory,
   undoXlsxEdit,
+  validateExcelSheetName,
 } from "./SpreadsheetEditHelpers.js";
 
 export interface DisplayedRowItem {
@@ -53,6 +55,7 @@ export function useSpreadsheetEdit({
   const [saveError, setSaveError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
+  const prevDataRef = useRef(data);
 
   useEffect(() => {
     return () => {
@@ -60,13 +63,24 @@ export function useSpreadsheetEdit({
     };
   }, []);
 
-  // Reset history when switching files or receiving fresh disk data while clean
+  // Reset history only when leaving edit mode or receiving fresh disk data with no pending undo/redo history
   useEffect(() => {
-    if (!editMode || history.current.ops.length === 0) {
+    const dataChanged = prevDataRef.current !== data;
+    prevDataRef.current = data;
+    if (!editMode) {
       setHistory(createSpreadsheetEditHistory(data));
       setEditingCell(null);
+      return;
     }
-  }, [data, editMode, history.current.ops.length]);
+    if (dataChanged) {
+      setHistory((prev) => {
+        if (prev.current.ops.length === 0 && prev.redoStack.length === 0) {
+          return createSpreadsheetEditHistory(data);
+        }
+        return prev;
+      });
+    }
+  }, [data, editMode]);
 
   useEffect(() => {
     setEditMode(false);
@@ -97,13 +111,28 @@ export function useSpreadsheetEdit({
     onSelectCell(0, 0);
   }, [canEditXlsx, data, onPrepareEnterEdit, onSelectCell]);
 
-  const exitEditMode = useCallback(() => {
-    setEditMode(false);
-    setEditingCell(null);
-    setSaveError("");
-    setSavedNotice(false);
-    setHistory(createSpreadsheetEditHistory(data));
-  }, [data]);
+  const exitEditMode = useCallback(
+    async (hasPendingDraft = false): Promise<boolean> => {
+      if (saving) return false;
+      if (unsavedCount > 0 || hasPendingDraft) {
+        const confirmed = await confirmAction({
+          title: t("sf.officeEdit.discardConfirmTitle"),
+          description: t("sf.officeEdit.discardConfirm"),
+          confirmLabel: t("sf.officeEdit.cancelDiscard"),
+          cancelLabel: t("sf.officeEdit.keepEditing"),
+          tone: "danger",
+        });
+        if (!confirmed) return false;
+      }
+      setEditMode(false);
+      setEditingCell(null);
+      setSaveError("");
+      setSavedNotice(false);
+      setHistory(createSpreadsheetEditHistory(data));
+      return true;
+    },
+    [data, saving, t, unsavedCount]
+  );
 
   const startInlineEdit = useCallback((r: number, c: number, currentVal: string) => {
     setEditingCell({ r, c });
@@ -203,22 +232,28 @@ export function useSpreadsheetEdit({
 
   const addSheet = useCallback(
     (name: string) => {
+      const existingNames = history.current.data.sheets.map((s) => s.name);
+      const validation = validateExcelSheetName(name, existingNames);
+      if (!validation.ok) return;
       setEditingCell(null);
       const nextIdx = history.current.data.sheets.length;
-      pushOp({ op: "add_sheet", name });
+      pushOp({ op: "add_sheet", name: validation.cleaned });
       onSelectSheetIndex(nextIdx);
       onSelectCell(0, 0);
     },
-    [history.current.data.sheets.length, onSelectCell, onSelectSheetIndex, pushOp]
+    [history.current.data.sheets, onSelectCell, onSelectSheetIndex, pushOp]
   );
 
   const renameSheet = useCallback(
     (oldName: string, newName: string) => {
       if (!oldName || !newName || oldName === newName) return;
+      const existingNames = history.current.data.sheets.map((s) => s.name);
+      const validation = validateExcelSheetName(newName, existingNames, oldName);
+      if (!validation.ok || validation.cleaned === oldName) return;
       setEditingCell(null);
-      pushOp({ op: "rename_sheet", from: oldName, to: newName });
+      pushOp({ op: "rename_sheet", from: oldName, to: validation.cleaned });
     },
-    [pushOp]
+    [history.current.data.sheets, pushOp]
   );
 
   const saveChanges = useCallback(
@@ -311,5 +346,235 @@ export function useSpreadsheetEdit({
     addSheet,
     renameSheet,
     saveChanges,
+  };
+}
+
+export interface UseSpreadsheetFormulaSessionOptions {
+  edit: ReturnType<typeof useSpreadsheetEdit>;
+  sheet: SpreadsheetPreviewData["sheets"][number] | undefined;
+  displayedRows: DisplayedRowItem[];
+  selection: SpreadsheetSelectionBounds | null;
+  colCount: number;
+  sheetIdx: number;
+  activeCellValue: string;
+  activeCellRefLabel: string;
+  onSelectCell: (r: number, c: number) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onBack?: () => void;
+}
+
+export function useSpreadsheetFormulaSession({
+  edit,
+  sheet,
+  displayedRows,
+  selection,
+  colCount,
+  sheetIdx,
+  activeCellValue,
+  activeCellRefLabel,
+  onSelectCell,
+  onDirtyChange,
+  onBack,
+}: UseSpreadsheetFormulaSessionOptions) {
+  const { t } = useT();
+  const [formulaDraft, setFormulaDraft] = useState("");
+  const formulaDraftRef = useRef("");
+  const formulaInputRef = useRef<HTMLInputElement>(null);
+  const formulaDirtyTargetRef = useRef<{ sheetName: string; r: number; c: number } | null>(null);
+  const [hasPendingFormulaEdit, setHasPendingFormulaEdit] = useState(false);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+
+  const hasPendingInlineEdit = Boolean(
+    edit.editMode &&
+      edit.editingCell &&
+      (displayedRows[edit.editingCell.r]?.cells[edit.editingCell.c] ?? "") !== edit.cellDraft
+  );
+  const hasPendingDraft = hasPendingInlineEdit || hasPendingFormulaEdit;
+  const totalUnsavedCount = edit.unsavedCount + (hasPendingDraft ? 1 : 0);
+  const isDirty = edit.editMode && totalUnsavedCount > 0;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  const clearPendingFormulaTarget = useCallback(() => {
+    formulaDirtyTargetRef.current = null;
+    setHasPendingFormulaEdit(false);
+  }, []);
+
+  const syncFormulaDraft = useCallback((val: string) => {
+    setFormulaDraft(val);
+    formulaDraftRef.current = val;
+  }, []);
+
+  useEffect(() => {
+    if (!edit.editMode) {
+      formulaDirtyTargetRef.current = null;
+      setHasPendingFormulaEdit(false);
+      return;
+    }
+    const nextVal = edit.editingCell ? edit.cellDraft : activeCellValue;
+    setFormulaDraft(nextVal);
+    formulaDraftRef.current = nextVal;
+    if (!edit.editingCell) {
+      formulaDirtyTargetRef.current = null;
+      setHasPendingFormulaEdit(false);
+    }
+  }, [
+    activeCellRefLabel,
+    activeCellValue,
+    edit.cellDraft,
+    edit.editMode,
+    edit.editingCell,
+    selection?.c1,
+    selection?.r1,
+    sheetIdx,
+  ]);
+
+  const commitPendingEditsBeforeNavigation = useCallback(() => {
+    if (!edit.editMode) return;
+    if (edit.editingCell) {
+      edit.commitCellEdit(
+        sheet,
+        displayedRows,
+        edit.editingCell.r,
+        edit.editingCell.c,
+        edit.cellDraft,
+        "none",
+        colCount
+      );
+      clearPendingFormulaTarget();
+      return;
+    }
+    const pendingTarget = formulaDirtyTargetRef.current;
+    if (pendingTarget && sheet && pendingTarget.sheetName === sheet.name) {
+      clearPendingFormulaTarget();
+      edit.commitCellEdit(
+        sheet,
+        displayedRows,
+        pendingTarget.r,
+        pendingTarget.c,
+        formulaDraftRef.current,
+        "none",
+        colCount
+      );
+    }
+    if (formulaInputRef.current && document.activeElement === formulaInputRef.current) {
+      formulaInputRef.current.blur();
+    }
+  }, [clearPendingFormulaTarget, colCount, displayedRows, edit, sheet]);
+
+  const handleFormulaChange = useCallback(
+    (val: string) => {
+      syncFormulaDraft(val);
+      if (edit.editingCell) {
+        edit.setCellDraft(val);
+      } else if (selection && sheet) {
+        if (val !== activeCellValue) {
+          formulaDirtyTargetRef.current = { sheetName: sheet.name, r: selection.r1, c: selection.c1 };
+          setHasPendingFormulaEdit(true);
+        } else {
+          clearPendingFormulaTarget();
+        }
+      }
+    },
+    [activeCellValue, clearPendingFormulaTarget, edit, selection, sheet, syncFormulaDraft]
+  );
+
+  const handleFormulaCommit = useCallback(
+    (advance: "down" | "right" | "none" = "none") => {
+      if (edit.editingCell) {
+        edit.commitCellEdit(
+          sheet,
+          displayedRows,
+          edit.editingCell.r,
+          edit.editingCell.c,
+          formulaDraftRef.current,
+          advance,
+          colCount
+        );
+        clearPendingFormulaTarget();
+        return;
+      }
+      const pendingTarget = formulaDirtyTargetRef.current;
+      if (pendingTarget && sheet && pendingTarget.sheetName === sheet.name) {
+        clearPendingFormulaTarget();
+        edit.commitCellEdit(
+          sheet,
+          displayedRows,
+          pendingTarget.r,
+          pendingTarget.c,
+          formulaDraftRef.current,
+          advance,
+          colCount
+        );
+        return;
+      }
+      if (advance !== "none" && selection) {
+        const nextR =
+          advance === "down"
+            ? Math.min(Math.max(0, displayedRows.length - 1), selection.r1 + 1)
+            : selection.r1;
+        const nextC =
+          advance === "right" ? Math.min(Math.max(0, colCount - 1), selection.c1 + 1) : selection.c1;
+        onSelectCell(nextR, nextC);
+      }
+    },
+    [clearPendingFormulaTarget, colCount, displayedRows, edit, onSelectCell, selection, sheet]
+  );
+
+  const handleFormulaRevert = useCallback(() => {
+    clearPendingFormulaTarget();
+    syncFormulaDraft(activeCellValue);
+    edit.cancelInlineEdit();
+  }, [activeCellValue, clearPendingFormulaTarget, edit, syncFormulaDraft]);
+
+  const handleSave = useCallback(() => {
+    clearPendingFormulaTarget();
+    void edit.saveChanges(sheet, displayedRows, selection, formulaDraftRef.current);
+  }, [clearPendingFormulaTarget, displayedRows, edit, selection, sheet]);
+
+  const handleRequestExitEdit = useCallback(() => {
+    void edit.exitEditMode(hasPendingDraft).then((exited) => {
+      if (exited) clearPendingFormulaTarget();
+    });
+  }, [clearPendingFormulaTarget, edit, hasPendingDraft]);
+
+  const handleRequestBack = useCallback(async () => {
+    if (!onBack) return;
+    if (edit.editMode && totalUnsavedCount > 0) {
+      const confirmed = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardBackConfirm", { count: totalUnsavedCount }),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    onDirtyChangeRef.current?.(false);
+    onBack();
+  }, [edit.editMode, onBack, t, totalUnsavedCount]);
+
+  return {
+    formulaInputRef,
+    formulaDraft,
+    totalUnsavedCount,
+    syncFormulaDraft,
+    clearPendingFormulaTarget,
+    commitPendingEditsBeforeNavigation,
+    handleFormulaChange,
+    handleFormulaCommit,
+    handleFormulaRevert,
+    handleSave,
+    handleRequestExitEdit,
+    handleRequestBack,
   };
 }

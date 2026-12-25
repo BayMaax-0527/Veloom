@@ -1,5 +1,130 @@
 import type { SpreadsheetPreviewData, XlsxEditOp } from "../../../shared/src/Types.js";
 
+export type ExcelSheetNameError =
+  "empty" | "too_long" | "invalid_chars" | "edge_quote" | "reserved_history" | "exists";
+
+export interface ExcelSheetNameValidationResult {
+  ok: boolean;
+  cleaned: string;
+  error?: ExcelSheetNameError;
+}
+
+export const EXCEL_SHEET_NAME_MAX_LEN = 31;
+const EXCEL_SHEET_NAME_INVALID_RE = /[\\/?*[\]:\u0000-\u001f]/;
+
+/**
+ * Strict Excel worksheet name validator aligned with OOXML / OfficeInPlaceEditor rules:
+ * non-empty, <= 31 chars, no `: \ / ? * [ ]` or control chars, no leading/trailing `'`,
+ * not reserved `"History"` (case-insensitive), and case-insensitively unique among sheets.
+ */
+export function validateExcelSheetName(
+  raw: string,
+  existingNames: readonly string[],
+  currentName?: string
+): ExcelSheetNameValidationResult {
+  const cleaned = raw.trim();
+  if (!cleaned) {
+    return { ok: false, cleaned, error: "empty" };
+  }
+  if (cleaned.length > EXCEL_SHEET_NAME_MAX_LEN) {
+    return { ok: false, cleaned, error: "too_long" };
+  }
+  if (EXCEL_SHEET_NAME_INVALID_RE.test(cleaned)) {
+    return { ok: false, cleaned, error: "invalid_chars" };
+  }
+  if (/^'|'$/.test(cleaned)) {
+    return { ok: false, cleaned, error: "edge_quote" };
+  }
+  if (cleaned.toLowerCase() === "history") {
+    return { ok: false, cleaned, error: "reserved_history" };
+  }
+  const lower = cleaned.toLowerCase();
+  const hasConflict = existingNames.some((name) => {
+    if (currentName !== undefined && name === currentName) return false;
+    return name.toLowerCase() === lower;
+  });
+  if (hasConflict) {
+    return { ok: false, cleaned, error: "exists" };
+  }
+  return { ok: true, cleaned };
+}
+
+export interface SpreadsheetComputedSelection {
+  r1: number;
+  r2: number;
+  c1: number;
+  c2: number;
+  range: string;
+  previewText: string;
+}
+
+export function computeSpreadsheetSelection(
+  sheet: SpreadsheetPreviewData["sheets"][number] | undefined,
+  startCell: { r: number; c: number } | null,
+  endCell: { r: number; c: number } | null,
+  selMode: "cells" | "rows" | "cols" | "all",
+  displayedRows: ReadonlyArray<{ origRow: number; cells: string[] }>,
+  colCount: number,
+  columnOffset: number,
+  rowOffset: number
+): SpreadsheetComputedSelection | null {
+  if (!sheet || !startCell || displayedRows.length === 0 || colCount === 0) return null;
+  const maxR = displayedRows.length - 1;
+  const maxC = colCount - 1;
+  const end = endCell ?? startCell;
+  const clampR = (v: number) => Math.max(0, Math.min(maxR, v));
+  const clampC = (v: number) => Math.max(0, Math.min(maxC, v));
+
+  let r1 = clampR(Math.min(startCell.r, end.r));
+  let r2 = clampR(Math.max(startCell.r, end.r));
+  let c1 = clampC(Math.min(startCell.c, end.c));
+  let c2 = clampC(Math.max(startCell.c, end.c));
+
+  if (selMode === "rows") {
+    c1 = 0;
+    c2 = maxC;
+  } else if (selMode === "cols") {
+    r1 = 0;
+    r2 = maxR;
+  } else if (selMode === "all") {
+    r1 = 0;
+    r2 = maxR;
+    c1 = 0;
+    c2 = maxC;
+  }
+
+  const colStart = colIndexToLetter(c1 + columnOffset);
+  const colEnd = colIndexToLetter(c2 + columnOffset);
+  const rowStartNum = (displayedRows[r1]?.origRow ?? r1) + rowOffset + 1;
+  const rowEndNum = (displayedRows[r2]?.origRow ?? r2) + rowOffset + 1;
+
+  let range: string;
+  if (selMode === "cols") {
+    range =
+      colStart === colEnd ? `${sheet.name}!${colStart}:${colStart}` : `${sheet.name}!${colStart}:${colEnd}`;
+  } else if (selMode === "rows") {
+    range =
+      rowStartNum === rowEndNum
+        ? `${sheet.name}!${rowStartNum}:${rowStartNum}`
+        : `${sheet.name}!${rowStartNum}:${rowEndNum}`;
+  } else {
+    const refStart = `${colStart}${rowStartNum}`;
+    const refEnd = `${colEnd}${rowEndNum}`;
+    range = refStart === refEnd ? `${sheet.name}!${refStart}` : `${sheet.name}!${refStart}:${refEnd}`;
+  }
+
+  const lines: string[] = [];
+  for (let r = r1; r <= r2 && lines.length < 40; r += 1) {
+    const cells = displayedRows[r]?.cells ?? [];
+    const rowVals: string[] = [];
+    for (let c = c1; c <= c2; c += 1) {
+      rowVals.push(cells[c] ?? "");
+    }
+    lines.push(rowVals.join("\t"));
+  }
+  return { r1, r2, c1, c2, range, previewText: lines.join("\n") };
+}
+
 export interface SpreadsheetEditSnapshot {
   data: SpreadsheetPreviewData;
   ops: XlsxEditOp[];
@@ -143,12 +268,16 @@ export function applyLocalXlsxOp(
   }
 
   if (op.op === "add_sheet") {
-    const nextName = (op.name ?? op.sheet ?? "").trim();
-    if (nextName && !next.sheets.some((s) => s.name === nextName)) {
+    const rawName = op.name ?? op.sheet ?? "";
+    const validation = validateExcelSheetName(
+      rawName,
+      next.sheets.map((s) => s.name)
+    );
+    if (validation.ok) {
       const colCount = Math.max(4, next.sheets[0]?.totalCols ?? 4);
       const initialRows = Array.from({ length: 8 }, () => new Array<string>(colCount).fill(""));
       next.sheets.push({
-        name: nextName,
+        name: validation.cleaned,
         rows: initialRows,
         totalRows: initialRows.length,
         totalCols: colCount,
@@ -159,10 +288,17 @@ export function applyLocalXlsxOp(
 
   if (op.op === "rename_sheet") {
     const fromName = (op.from ?? op.sheet ?? "").trim();
-    const toName = (op.to ?? op.newName ?? "").trim();
+    const rawToName = op.to ?? op.newName ?? "";
     const target = fromName ? next.sheets.find((s) => s.name === fromName) : undefined;
-    if (target && toName && !next.sheets.some((s) => s.name === toName)) {
-      target.name = toName;
+    if (target) {
+      const validation = validateExcelSheetName(
+        rawToName,
+        next.sheets.map((s) => s.name),
+        fromName
+      );
+      if (validation.ok) {
+        target.name = validation.cleaned;
+      }
     }
     return { data: next };
   }
@@ -170,11 +306,102 @@ export function applyLocalXlsxOp(
   return { data: next };
 }
 
+function parseDirtyCellKey(key: string): { sheet: string; cell: string; row: number; col: number } | null {
+  const sep = key.lastIndexOf("!");
+  if (sep <= 0) return null;
+  const sheet = key.slice(0, sep);
+  const cell = key.slice(sep + 1);
+  const parsed = parseA1CellRef(cell);
+  if (!parsed) return null;
+  return { sheet, cell: cell.toUpperCase(), row: parsed.row, col: parsed.col };
+}
+
+export function remapDirtyCellsForXlsxOp(
+  prevDirtyCells: readonly string[],
+  prevData: SpreadsheetPreviewData,
+  op: XlsxEditOp,
+  addedDirtyKey?: string
+): string[] {
+  if (op.op === "set_cell") {
+    return addedDirtyKey ? Array.from(new Set([...prevDirtyCells, addedDirtyKey])) : [...prevDirtyCells];
+  }
+
+  if (op.op === "rename_sheet") {
+    const fromName = (op.from ?? op.sheet ?? "").trim();
+    const rawToName = op.to ?? op.newName ?? "";
+    const target = fromName ? prevData.sheets.find((s) => s.name === fromName) : undefined;
+    if (!target) return [...prevDirtyCells];
+    const validation = validateExcelSheetName(
+      rawToName,
+      prevData.sheets.map((s) => s.name),
+      fromName
+    );
+    if (!validation.ok || validation.cleaned === fromName) return [...prevDirtyCells];
+    const toName = validation.cleaned;
+    return Array.from(
+      new Set(
+        prevDirtyCells.map((key) => {
+          const sep = key.lastIndexOf("!");
+          if (sep > 0 && key.slice(0, sep) === fromName) {
+            return `${toName}!${key.slice(sep + 1)}`;
+          }
+          return key;
+        })
+      )
+    );
+  }
+
+  if (op.op === "insert_rows") {
+    const target = prevData.sheets.find((s) => s.name === op.sheet);
+    if (!target) return [...prevDirtyCells];
+    const count = Math.max(1, Math.min(200, Math.floor(op.count ?? op.rows?.length ?? 1)));
+    const beforeRow = op.beforeRow ?? op.startRow ?? target.totalRows + 1;
+    return Array.from(
+      new Set(
+        prevDirtyCells.map((key) => {
+          const parsed = parseDirtyCellKey(key);
+          if (!parsed || parsed.sheet !== target.name) return key;
+          const row1 = parsed.row + 1;
+          if (row1 >= beforeRow) {
+            return `${parsed.sheet}!${colIndexToLetter(parsed.col)}${row1 + count}`;
+          }
+          return key;
+        })
+      )
+    );
+  }
+
+  if (op.op === "delete_rows") {
+    const target = prevData.sheets.find((s) => s.name === op.sheet);
+    if (!target) return [...prevDirtyCells];
+    const count = Math.max(1, Math.min(200, Math.floor(op.count ?? 1)));
+    const startRow = op.startRow;
+    const remapped: string[] = [];
+    for (const key of prevDirtyCells) {
+      const parsed = parseDirtyCellKey(key);
+      if (!parsed || parsed.sheet !== target.name) {
+        remapped.push(key);
+        continue;
+      }
+      const row1 = parsed.row + 1;
+      if (row1 >= startRow && row1 < startRow + count) {
+        continue;
+      }
+      if (row1 >= startRow + count) {
+        remapped.push(`${parsed.sheet}!${colIndexToLetter(parsed.col)}${row1 - count}`);
+      } else {
+        remapped.push(key);
+      }
+    }
+    return Array.from(new Set(remapped));
+  }
+
+  return [...prevDirtyCells];
+}
+
 export function pushXlsxEditOp(history: SpreadsheetEditHistory, op: XlsxEditOp): SpreadsheetEditHistory {
   const { data, dirtyKey } = applyLocalXlsxOp(history.current.data, op);
-  const nextDirty = dirtyKey
-    ? Array.from(new Set([...history.current.dirtyCells, dirtyKey]))
-    : history.current.dirtyCells;
+  const nextDirty = remapDirtyCellsForXlsxOp(history.current.dirtyCells, history.current.data, op, dirtyKey);
   return {
     current: {
       data,

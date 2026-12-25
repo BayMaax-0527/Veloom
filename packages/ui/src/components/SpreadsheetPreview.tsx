@@ -18,10 +18,10 @@ import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import editStyles from "./OfficeLightweightEditor.module.css";
-import { colIndexToLetter } from "./SpreadsheetEditHelpers.js";
+import { colIndexToLetter, computeSpreadsheetSelection } from "./SpreadsheetEditHelpers.js";
 import { SpreadsheetEditorBar } from "./SpreadsheetEditorBar.js";
 import { SpreadsheetFloatingSelection, SpreadsheetFooter } from "./SpreadsheetFooter.js";
-import { useSpreadsheetEdit } from "./UseSpreadsheetEdit.js";
+import { useSpreadsheetEdit, useSpreadsheetFormulaSession } from "./UseSpreadsheetEdit.js";
 
 interface Props {
   relativePath: string;
@@ -32,6 +32,7 @@ interface Props {
   filePath: string;
   projectRoot: string;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
+  onDirtyChange?: (dirty: boolean) => void;
   compact?: boolean;
   askLabel?: string;
   onBack?: () => void;
@@ -155,6 +156,7 @@ function SpreadsheetGrid({
   filePath,
   projectRoot,
   onReloadFromDisk,
+  onDirtyChange,
   compact = false,
   askLabel,
   onBack,
@@ -183,7 +185,6 @@ function SpreadsheetGrid({
   const [filterExpanded, setFilterExpanded] = useState(false);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [formulaDraft, setFormulaDraft] = useState("");
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   const handlePrepareEnterEdit = useCallback(() => {
@@ -300,63 +301,20 @@ function SpreadsheetGrid({
     return header ? [header, ...body] : body;
   }, [sheet, edit.editMode, hasHeader, filterText, sortCol, sortDir]);
 
-  const selection = useMemo(() => {
-    if (!sheet || !startCell || displayedRows.length === 0 || colCount === 0) return null;
-    const maxR = displayedRows.length - 1;
-    const maxC = colCount - 1;
-    const end = endCell ?? startCell;
-    const clampR = (v: number) => Math.max(0, Math.min(maxR, v));
-    const clampC = (v: number) => Math.max(0, Math.min(maxC, v));
-
-    let r1 = clampR(Math.min(startCell.r, end.r));
-    let r2 = clampR(Math.max(startCell.r, end.r));
-    let c1 = clampC(Math.min(startCell.c, end.c));
-    let c2 = clampC(Math.max(startCell.c, end.c));
-
-    if (selMode === "rows") {
-      c1 = 0;
-      c2 = maxC;
-    } else if (selMode === "cols") {
-      r1 = 0;
-      r2 = maxR;
-    } else if (selMode === "all") {
-      r1 = 0;
-      r2 = maxR;
-      c1 = 0;
-      c2 = maxC;
-    }
-
-    const colStart = colIndexToLetter(c1 + columnOffset);
-    const colEnd = colIndexToLetter(c2 + columnOffset);
-    const rowStartNum = (displayedRows[r1]?.origRow ?? r1) + rowOffset + 1;
-    const rowEndNum = (displayedRows[r2]?.origRow ?? r2) + rowOffset + 1;
-
-    let range: string;
-    if (selMode === "cols") {
-      range =
-        colStart === colEnd ? `${sheet.name}!${colStart}:${colStart}` : `${sheet.name}!${colStart}:${colEnd}`;
-    } else if (selMode === "rows") {
-      range =
-        rowStartNum === rowEndNum
-          ? `${sheet.name}!${rowStartNum}:${rowStartNum}`
-          : `${sheet.name}!${rowStartNum}:${rowEndNum}`;
-    } else {
-      const refStart = `${colStart}${rowStartNum}`;
-      const refEnd = `${colEnd}${rowEndNum}`;
-      range = refStart === refEnd ? `${sheet.name}!${refStart}` : `${sheet.name}!${refStart}:${refEnd}`;
-    }
-
-    const lines: string[] = [];
-    for (let r = r1; r <= r2 && lines.length < 40; r += 1) {
-      const cells = displayedRows[r]?.cells ?? [];
-      const rowVals: string[] = [];
-      for (let c = c1; c <= c2; c += 1) {
-        rowVals.push(cells[c] ?? "");
-      }
-      lines.push(rowVals.join("\t"));
-    }
-    return { r1, r2, c1, c2, range, previewText: lines.join("\n") };
-  }, [sheet, startCell, endCell, selMode, displayedRows, colCount, columnOffset, rowOffset]);
+  const selection = useMemo(
+    () =>
+      computeSpreadsheetSelection(
+        sheet,
+        startCell,
+        endCell,
+        selMode,
+        displayedRows,
+        colCount,
+        columnOffset,
+        rowOffset
+      ),
+    [sheet, startCell, endCell, selMode, displayedRows, colCount, columnOffset, rowOffset]
+  );
 
   useEffect(() => {
     if (dragMode) return;
@@ -376,10 +334,19 @@ function SpreadsheetGrid({
     return `${colIndexToLetter(selection.c1 + columnOffset)}${absRow}`;
   }, [columnOffset, displayedRows, rowOffset, selection]);
 
-  useEffect(() => {
-    if (!edit.editMode) return;
-    setFormulaDraft(edit.editingCell ? edit.cellDraft : activeCellValue);
-  }, [activeCellValue, edit.cellDraft, edit.editMode, edit.editingCell, sheetIdx]);
+  const formula = useSpreadsheetFormulaSession({
+    edit,
+    sheet,
+    displayedRows,
+    selection,
+    colCount,
+    sheetIdx,
+    activeCellValue,
+    activeCellRefLabel,
+    onSelectCell: handleSelectCell,
+    onDirtyChange,
+    onBack,
+  });
 
   function beginCellSelection(dispRow: number, c: number, shiftKey: boolean) {
     if (shiftKey && startCell) {
@@ -495,11 +462,13 @@ function SpreadsheetGrid({
       ? [
           {
             id: "xlsx-exit-edit",
-            label: edit.unsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
+            label:
+              formula.totalUnsavedCount > 0 ? t("sf.officeEdit.cancelDiscard") : t("sf.officeEdit.cancel"),
             icon: <X size={14} />,
             display: "pill" as const,
             priority: 8,
-            onSelect: edit.exitEditMode,
+            disabled: edit.saving,
+            onSelect: formula.handleRequestExitEdit,
           },
         ]
       : []),
@@ -510,11 +479,9 @@ function SpreadsheetGrid({
       <button
         type="button"
         className="vl-capsule-pill vl-capsule-primary"
-        disabled={
-          edit.saving || (edit.unsavedCount === 0 && !edit.editingCell && formulaDraft === activeCellValue)
-        }
+        disabled={edit.saving || formula.totalUnsavedCount === 0}
         title={t("sf.officeEdit.saveTitle")}
-        onClick={() => void edit.saveChanges(sheet, displayedRows, selection, formulaDraft)}
+        onClick={formula.handleSave}
       >
         {edit.saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
         <span>{edit.saving ? t("sf.officeEdit.saving") : t("sf.officeEdit.save")}</span>
@@ -541,11 +508,17 @@ function SpreadsheetGrid({
         const mod = e.metaKey || e.ctrlKey;
         if (mod && e.key.toLowerCase() === "s") {
           e.preventDefault();
-          void edit.saveChanges(sheet, displayedRows, selection, formulaDraft);
+          formula.handleSave();
           return;
         }
-        if (mod && e.key.toLowerCase() === "z" && !edit.editingCell) {
+        if (
+          mod &&
+          e.key.toLowerCase() === "z" &&
+          !edit.editingCell &&
+          document.activeElement?.tagName !== "INPUT"
+        ) {
           e.preventDefault();
+          formula.clearPendingFormulaTarget();
           if (e.shiftKey) edit.handleRedo();
           else edit.handleUndo();
           return;
@@ -569,7 +542,7 @@ function SpreadsheetGrid({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={t("cm.sheet.backToFiles")}
               aria-label={t("cm.sheet.backToFiles")}
-              onClick={onBack}
+              onClick={() => void formula.handleRequestBack()}
             >
               <ArrowLeft size={15} />
             </button>
@@ -618,6 +591,7 @@ function SpreadsheetGrid({
                     if (!filterText.trim()) setFilterExpanded(false);
                   }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Escape") {
                       e.preventDefault();
                       setFilterText("");
@@ -655,44 +629,46 @@ function SpreadsheetGrid({
       {edit.editMode && (
         <SpreadsheetEditorBar
           compact={compact}
+          formulaInputRef={formula.formulaInputRef}
           cellRefLabel={activeCellRefLabel}
-          formulaValue={formulaDraft}
+          formulaValue={formula.formulaDraft}
           canCommitCell={Boolean(selection)}
           canDeleteRow={Boolean(selection && sheet.totalRows > 1)}
           canUndo={edit.canUndo}
           canRedo={edit.canRedo}
-          unsavedCount={edit.unsavedCount}
+          unsavedCount={formula.totalUnsavedCount}
           savedNotice={edit.savedNotice}
           saveError={edit.saveError}
           sheetNames={activeData.sheets.map((s) => s.name)}
           currentSheetName={sheet.name}
           saving={edit.saving}
-          onChangeFormula={(val) => {
-            setFormulaDraft(val);
-            if (edit.editingCell) edit.setCellDraft(val);
+          onChangeFormula={formula.handleFormulaChange}
+          onCommitFormula={formula.handleFormulaCommit}
+          onRevertFormula={formula.handleFormulaRevert}
+          onUndo={() => {
+            formula.clearPendingFormulaTarget();
+            edit.handleUndo();
           }}
-          onCommitFormula={(advance = "none") => {
-            if (!selection) return;
-            edit.commitCellEdit(
-              sheet,
-              displayedRows,
-              selection.r1,
-              selection.c1,
-              formulaDraft,
-              advance,
-              colCount
-            );
+          onRedo={() => {
+            formula.clearPendingFormulaTarget();
+            edit.handleRedo();
           }}
-          onRevertFormula={() => {
-            setFormulaDraft(activeCellValue);
-            edit.cancelInlineEdit();
+          onInsertRow={() => {
+            formula.commitPendingEditsBeforeNavigation();
+            edit.insertRow(sheet, displayedRows, selection);
           }}
-          onUndo={edit.handleUndo}
-          onRedo={edit.handleRedo}
-          onInsertRow={() => edit.insertRow(sheet, displayedRows, selection)}
-          onDeleteRow={() => edit.deleteSelectedRows(sheet, displayedRows, selection)}
-          onAddSheet={edit.addSheet}
-          onRenameSheet={(nextName) => edit.renameSheet(sheet.name, nextName)}
+          onDeleteRow={() => {
+            formula.commitPendingEditsBeforeNavigation();
+            edit.deleteSelectedRows(sheet, displayedRows, selection);
+          }}
+          onAddSheet={(name) => {
+            formula.commitPendingEditsBeforeNavigation();
+            edit.addSheet(name);
+          }}
+          onRenameSheet={(nextName) => {
+            formula.commitPendingEditsBeforeNavigation();
+            edit.renameSheet(sheet.name, nextName);
+          }}
           onClearError={() => edit.setSaveError("")}
         />
       )}
@@ -706,6 +682,7 @@ function SpreadsheetGrid({
                 onMouseDown={(e) => {
                   if (e.button !== 0) return;
                   e.preventDefault();
+                  formula.commitPendingEditsBeforeNavigation();
                   selectAllDisplayed();
                 }}
               />
@@ -719,6 +696,7 @@ function SpreadsheetGrid({
                     onMouseDown={(e) => {
                       if (e.button !== 0) return;
                       e.preventDefault();
+                      formula.commitPendingEditsBeforeNavigation();
                       beginColSelection(c, e.shiftKey);
                     }}
                     onMouseEnter={() => extendDragSelection(Math.max(0, displayedRows.length - 1), c)}
@@ -763,6 +741,7 @@ function SpreadsheetGrid({
                     onMouseDown={(e) => {
                       if (e.button !== 0) return;
                       e.preventDefault();
+                      formula.commitPendingEditsBeforeNavigation();
                       beginRowSelection(dispRow, e.shiftKey);
                     }}
                     onMouseEnter={() => extendDragSelection(dispRow, Math.max(0, colCount - 1))}
@@ -800,26 +779,19 @@ function SpreadsheetGrid({
                         data-row={origRow}
                         data-disp-row={dispRow}
                         data-col={c}
+                        data-editing={isEditingThis ? "true" : undefined}
+                        data-dirty={isDirty ? "true" : undefined}
                         className={cellClasses}
                         onMouseDown={(e) => {
                           if (isEditingThis) return;
                           if (e.button !== 0) return;
                           e.preventDefault();
-                          if (edit.editingCell) {
-                            edit.commitCellEdit(
-                              sheet,
-                              displayedRows,
-                              edit.editingCell.r,
-                              edit.editingCell.c,
-                              edit.cellDraft,
-                              "none",
-                              colCount
-                            );
-                          }
+                          formula.commitPendingEditsBeforeNavigation();
                           beginCellSelection(dispRow, c, e.shiftKey);
                         }}
                         onDoubleClick={() => {
                           if (!edit.editMode) return;
+                          formula.commitPendingEditsBeforeNavigation();
                           edit.startInlineEdit(dispRow, c, cell);
                         }}
                         onMouseEnter={() => extendDragSelection(dispRow, c)}
@@ -833,7 +805,7 @@ function SpreadsheetGrid({
                             value={edit.cellDraft}
                             onChange={(e) => {
                               edit.setCellDraft(e.target.value);
-                              setFormulaDraft(e.target.value);
+                              formula.syncFormulaDraft(e.target.value);
                             }}
                             onBlur={() =>
                               edit.commitCellEdit(
@@ -847,7 +819,7 @@ function SpreadsheetGrid({
                               )
                             }
                             onKeyDown={(e) => {
-                              if (e.nativeEvent.isComposing) return;
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                               if (e.key === "Enter") {
                                 e.preventDefault();
                                 edit.commitCellEdit(
@@ -873,7 +845,7 @@ function SpreadsheetGrid({
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
                                 edit.cancelInlineEdit();
-                                setFormulaDraft(cell);
+                                formula.syncFormulaDraft(cell);
                               }
                             }}
                           />
@@ -916,6 +888,7 @@ function SpreadsheetGrid({
         pagingBusy={pagingBusy}
         pagingError={pagingError}
         onSelectSheet={(idx) => {
+          formula.commitPendingEditsBeforeNavigation();
           edit.cancelInlineEdit();
           setSheetIdx(idx);
           clearSelection();

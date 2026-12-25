@@ -18,6 +18,7 @@ import {
 import type { WordBlockPreview } from "../../../shared/src/Types.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { useT } from "../app/UseLocale.js";
+import { confirmAction } from "./ConfirmDialog.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import {
   FloatingSelectionBar,
@@ -52,6 +53,8 @@ export interface WordDocPreviewProps {
   filePath?: string;
   projectRoot?: string;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onEditModeChange?: (editing: boolean) => void;
   initialEditMode?: boolean;
   onConsumeInitialEditMode?: () => void;
   blocks: WordBlockPreview[];
@@ -74,6 +77,8 @@ export function WordDocPreview({
   filePath,
   projectRoot,
   onReloadFromDisk,
+  onDirtyChange,
+  onEditModeChange,
   initialEditMode = false,
   onConsumeInitialEditMode,
   blocks,
@@ -96,8 +101,11 @@ export function WordDocPreview({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
-  const lastEditKeyRef = useRef<string | null>(null);
   const savedTimerRef = useRef<number | null>(null);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const onEditModeChangeRef = useRef(onEditModeChange);
+  onEditModeChangeRef.current = onEditModeChange;
 
   const [wordPhrase, setWordPhrase] = useState("");
   const [wordSelectionCtx, setWordSelectionCtx] = useState<{
@@ -130,7 +138,6 @@ export function WordDocPreview({
     setSaveError("");
     setSavedNotice(false);
     setDraftHistory(buildInitialWordDraft(blocks));
-    lastEditKeyRef.current = null;
   }, [relativePath, filePath]);
 
   useEffect(() => {
@@ -153,6 +160,22 @@ export function WordDocPreview({
 
   const compiledOps = useMemo(() => compileWordDraftOps(draftHistory.current), [draftHistory.current]);
   const unsavedCount = compiledOps.length;
+  const isDirty = editMode && unsavedCount > 0;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => {
+    onEditModeChangeRef.current?.(editMode);
+  }, [editMode]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+      onEditModeChangeRef.current?.(false);
+    };
+  }, []);
 
   const enterEditMode = useCallback(() => {
     if (!canEditDocx) return;
@@ -163,7 +186,6 @@ export function WordDocPreview({
     setDraftHistory(buildInitialWordDraft(blocks));
     setSaveError("");
     setSavedNotice(false);
-    lastEditKeyRef.current = null;
     setEditMode(true);
   }, [blocks, canEditDocx]);
 
@@ -172,17 +194,48 @@ export function WordDocPreview({
     setSaveError("");
     setSavedNotice(false);
     setDraftHistory(buildInitialWordDraft(blocks));
-    lastEditKeyRef.current = null;
   }, [blocks]);
+
+  const handleRequestExitEdit = useCallback(async () => {
+    if (saving) return;
+    if (unsavedCount > 0) {
+      const confirmed = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardConfirm"),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    exitEditMode();
+  }, [exitEditMode, saving, t, unsavedCount]);
+
+  const handleRequestBack = useCallback(async () => {
+    if (!onBack) return;
+    if (editMode && unsavedCount > 0) {
+      const confirmed = await confirmAction({
+        title: t("sf.officeEdit.discardConfirmTitle"),
+        description: t("sf.officeEdit.discardBackConfirm", { count: unsavedCount }),
+        confirmLabel: t("sf.officeEdit.cancelDiscard"),
+        cancelLabel: t("sf.officeEdit.keepEditing"),
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+    onDirtyChangeRef.current?.(false);
+    onEditModeChangeRef.current?.(false);
+    onBack();
+  }, [editMode, onBack, t, unsavedCount]);
 
   const mutateDraft = useCallback(
     (updater: (next: ReturnType<typeof cloneWordDraftState>) => void, coalesceKey?: string) => {
       setDraftHistory((prev) => {
         const next = cloneWordDraftState(prev.current);
         updater(next);
-        const recordUndo = !coalesceKey || lastEditKeyRef.current !== coalesceKey;
-        lastEditKeyRef.current = coalesceKey ?? null;
-        return pushWordDraftState(prev, next, recordUndo);
+        const nextKey = coalesceKey ?? null;
+        const recordUndo = !nextKey || prev.lastCoalesceKey !== nextKey;
+        return pushWordDraftState(prev, next, recordUndo, nextKey);
       });
       setSavedNotice(false);
       setSaveError("");
@@ -272,13 +325,11 @@ export function WordDocPreview({
   );
 
   const handleUndo = useCallback(() => {
-    lastEditKeyRef.current = null;
     setDraftHistory((prev) => undoWordDraft(prev));
     setSaveError("");
   }, []);
 
   const handleRedo = useCallback(() => {
-    lastEditKeyRef.current = null;
     setDraftHistory((prev) => redoWordDraft(prev));
     setSaveError("");
   }, []);
@@ -448,7 +499,10 @@ export function WordDocPreview({
             icon: <X size={14} />,
             display: "pill" as const,
             priority: 8,
-            onSelect: exitEditMode,
+            disabled: saving,
+            onSelect: () => {
+              void handleRequestExitEdit();
+            },
           },
         ]
       : []),
@@ -519,7 +573,7 @@ export function WordDocPreview({
               className="vl-capsule-pill vl-capsule-neutral vl-capsule-icon"
               title={backLabel}
               aria-label={backLabel}
-              onClick={onBack}
+              onClick={() => void handleRequestBack()}
             >
               <ArrowLeft size={15} />
             </button>
@@ -832,7 +886,13 @@ export function WordDocPreview({
           </span>
         </span>
         <span className="vl-viewer-statusbar-right">
-          {savedNotice ? (
+          {saving ? (
+            <span className={editStyles.editStatusBadge}>{t("sf.officeEdit.saving")}</span>
+          ) : editMode && unsavedCount > 0 ? (
+            <span className={editStyles.editStatusBadge}>
+              {t("sf.officeEdit.unsavedCount", { count: unsavedCount })}
+            </span>
+          ) : savedNotice ? (
             <span className={`${editStyles.editStatusBadge} ${editStyles.editStatusSaved}`}>
               {t("sf.officeEdit.saved")}
             </span>
