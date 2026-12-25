@@ -1,7 +1,7 @@
 import { t } from "@veloom/shared/I18n.js";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ExternalLink, HelpCircle } from "lucide-react";
+import { AlertTriangle, ExternalLink, HelpCircle, ShieldAlert } from "lucide-react";
 import { useT } from "../app/UseLocale.js";
 import type {
   ElicitationContentValue,
@@ -9,13 +9,51 @@ import type {
   ElicitationFieldSpec,
   ElicitationRequestPayload,
 } from "../../../shared/src/Types.js";
+import { isSafeElicitationRegex, sanitizeTrustDisplayText } from "./ComputerUseAuthCard.js";
+
+export { isSafeElicitationRegex };
 
 export type FormDraftValue = string | boolean | string[];
 
 const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_FORMAT_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const NESTED_QUANTIFIER_RE = /\([^()]*[+*][^()]*\)[+*{]/;
+const MAX_PATTERN_TEST_INPUT_LEN = 1024;
+
+type ElicitationRequestWithOptionalOrigin = ElicitationRequestPayload & {
+  sourceLabel?: string;
+  serverName?: string;
+  toolName?: string;
+};
+
+function resolveElicitationOrigin(
+  request: ElicitationRequestWithOptionalOrigin,
+  tr: (key: Parameters<typeof t>[0], vars?: Record<string, string | number>) => string
+): { label: string; verified: boolean; strippedCount: number } {
+  const rawSourceLabel = typeof request.sourceLabel === "string" ? request.sourceLabel.trim() : "";
+  if (rawSourceLabel) {
+    const clean = sanitizeTrustDisplayText(rawSourceLabel);
+    if (clean.text.trim())
+      return { label: clean.text.trim(), verified: true, strippedCount: clean.strippedCount };
+  }
+  const rawServer = typeof request.serverName === "string" ? request.serverName.trim() : "";
+  const rawTool = typeof request.toolName === "string" ? request.toolName.trim() : "";
+  if (rawServer) {
+    const combined = rawTool ? `${rawServer} / ${rawTool}` : rawServer;
+    const clean = sanitizeTrustDisplayText(combined);
+    if (clean.text.trim())
+      return { label: clean.text.trim(), verified: true, strippedCount: clean.strippedCount };
+  }
+  if (request.toolCallId?.trim()) {
+    const cleanId = sanitizeTrustDisplayText(request.toolCallId.trim());
+    return {
+      label: tr("chat.elicit.sourceToolCall", { id: cleanId.text }),
+      verified: false,
+      strippedCount: cleanId.strippedCount,
+    };
+  }
+  return { label: tr("chat.elicit.sourceExternalUnknown"), verified: false, strippedCount: 0 };
+}
 
 function rfc3339ToLocalInput(raw: string): string {
   const trimmed = raw.trim();
@@ -176,10 +214,13 @@ export function validateAndCollect(
         error: t("cm.elicit.errMaxLength", { title: field.title, count: field.maxLength }),
       };
     }
-    if (field.pattern && field.pattern.length <= 256 && !NESTED_QUANTIFIER_RE.test(field.pattern)) {
+    if (field.pattern && text.length <= MAX_PATTERN_TEST_INPUT_LEN && isSafeElicitationRegex(field.pattern)) {
       try {
         if (!new RegExp(field.pattern).test(text)) {
-          return { ok: false, error: t("cm.elicit.errPattern", { title: field.title }) };
+          return {
+            ok: false,
+            error: t("cm.elicit.errPattern", { title: sanitizeTrustDisplayText(field.title).text }),
+          };
         }
       } catch {
         // Ignore malformed server regex patterns rather than blocking submission
@@ -197,9 +238,9 @@ function inspectDisplayUrl(
   try {
     const parsed = new URL(rawUrl);
     return {
-      host: parsed.host,
+      host: sanitizeTrustDisplayText(parsed.host).text,
       isPunycode: parsed.hostname.split(".").some((part) => part.toLowerCase().startsWith("xn--")),
-      href: parsed.href,
+      href: sanitizeTrustDisplayText(parsed.href).text,
     };
   } catch {
     return null;
@@ -222,8 +263,39 @@ export function ElicitationCard({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openedExternal, setOpenedExternal] = useState(false);
+  const submittingRef = useRef(false);
 
   const parsedUrl = useMemo(() => inspectDisplayUrl(request.url), [request.url]);
+  const originInfo = useMemo(
+    () => resolveElicitationOrigin(request as ElicitationRequestWithOptionalOrigin, tr),
+    [request, tr]
+  );
+  const safeTitle = useMemo(() => sanitizeTrustDisplayText(request.title), [request.title]);
+  const safeMessage = useMemo(
+    () => sanitizeTrustDisplayText(request.message, { multiline: true }),
+    [request.message]
+  );
+  const safeDescription = useMemo(
+    () => (request.description ? sanitizeTrustDisplayText(request.description, { multiline: true }) : null),
+    [request.description]
+  );
+  const hasSecretField = useMemo(() => Boolean(request.fields?.some((f) => f.secret)), [request.fields]);
+  const totalStripped = useMemo(() => {
+    let count =
+      originInfo.strippedCount +
+      safeTitle.strippedCount +
+      safeMessage.strippedCount +
+      (safeDescription?.strippedCount ?? 0);
+    for (const f of request.fields ?? []) {
+      count += sanitizeTrustDisplayText(f.title).strippedCount;
+      if (f.description) count += sanitizeTrustDisplayText(f.description, { multiline: true }).strippedCount;
+      for (const opt of f.options ?? []) {
+        count += sanitizeTrustDisplayText(opt.label).strippedCount;
+        if (opt.description) count += sanitizeTrustDisplayText(opt.description).strippedCount;
+      }
+    }
+    return count;
+  }, [originInfo.strippedCount, safeTitle, safeMessage, safeDescription, request.fields]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -234,7 +306,8 @@ export function ElicitationCard({
   }, []);
 
   async function submitDecision(decision: ElicitationDecisionPayload) {
-    if (submitting) return;
+    if (submitting || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -244,6 +317,7 @@ export function ElicitationCard({
         setError(err instanceof Error ? err.message : tr("cm.elicit.submitFailed"));
       }
     } finally {
+      submittingRef.current = false;
       if (mountedRef.current) setSubmitting(false);
     }
   }
@@ -290,15 +364,39 @@ export function ElicitationCard({
     }
   }
 
+  const originBanner = (
+    <div
+      className="elicit-url-origin-row"
+      data-elicit-source-banner="true"
+      data-elicit-source-verified={originInfo.verified ? "true" : "false"}
+      style={{
+        padding: "var(--vl-space-1) var(--vl-space-2)",
+        borderRadius: "var(--vl-radius-sm)",
+        background: "var(--vl-subtle)",
+        border: "var(--vl-border-width) solid var(--vl-border-l2)",
+      }}
+    >
+      <ShieldAlert size={13} aria-hidden="true" />
+      <span className="elicit-url-origin-label">{tr("chat.elicit.originLabel")}</span>
+      <strong className="elicit-url-host">{originInfo.label}</strong>
+      {totalStripped > 0 && (
+        <span className="elicit-url-punycode-warn" data-bidi-sanitized="true">
+          {tr("permission.bidiSanitizedNotice", { count: totalStripped })}
+        </span>
+      )}
+    </div>
+  );
+
   if (request.mode === "url") {
     return (
-      <div className="perm-card elicit-card" role="region" aria-label={request.title}>
+      <div className="perm-card elicit-card" role="region" aria-label={safeTitle.text}>
+        {originBanner}
         <div className="perm-title">
           <ExternalLink size={16} />
-          <span>{request.title}</span>
+          <span>{safeTitle.text}</span>
           {queueCount > 1 && <span className="elicit-queue-badge">1 / {queueCount}</span>}
         </div>
-        <div className="perm-summary">{request.message}</div>
+        <div className="perm-summary">{safeMessage.text}</div>
         {parsedUrl && (
           <div className="elicit-url-panel">
             <div className="elicit-url-origin-row">
@@ -359,18 +457,38 @@ export function ElicitationCard({
 
   return (
     <form className="perm-card elicit-card" noValidate onSubmit={handleFormSubmit}>
+      {originBanner}
       <div className="perm-title">
         <HelpCircle size={16} />
-        <span>{request.title}</span>
+        <span>{safeTitle.text}</span>
         {queueCount > 1 && <span className="elicit-queue-badge">1 / {queueCount}</span>}
       </div>
-      <div className="perm-summary">{request.message}</div>
-      {request.description && <div className="elicit-desc">{request.description}</div>}
+      <div className="perm-summary">{safeMessage.text}</div>
+      {safeDescription?.text && <div className="elicit-desc">{safeDescription.text}</div>}
+      {hasSecretField && (
+        <div
+          className="elicit-url-punycode-warn"
+          data-elicit-secret-warning="true"
+          role="note"
+          style={{
+            borderRadius: "var(--vl-radius-sm)",
+            padding: "var(--vl-space-2) var(--vl-space-3)",
+            alignItems: "flex-start",
+          }}
+        >
+          <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{tr("chat.elicit.secretFieldWarning", { source: originInfo.label })}</span>
+        </div>
+      )}
 
       <div className="elicit-fields">
         {(request.fields ?? []).map((field) => {
           const val = draft[field.name];
           const fieldId = `elicit-${request.requestId}-${field.name}`;
+          const fieldTitle = sanitizeTrustDisplayText(field.title).text;
+          const fieldDesc = field.description
+            ? sanitizeTrustDisplayText(field.description, { multiline: true }).text
+            : undefined;
 
           if (field.type === "boolean") {
             return (
@@ -384,10 +502,10 @@ export function ElicitationCard({
                 />
                 <span className="elicit-bool-body">
                   <span className="elicit-label">
-                    {field.title}
+                    {fieldTitle}
                     {field.required && <span className="elicit-req">*</span>}
                   </span>
-                  {field.description && <span className="elicit-hint">{field.description}</span>}
+                  {fieldDesc && <span className="elicit-hint">{fieldDesc}</span>}
                 </span>
               </label>
             );
@@ -398,13 +516,17 @@ export function ElicitationCard({
             return (
               <div className="elicit-field" key={field.name}>
                 <div className="elicit-label">
-                  {field.title}
+                  {fieldTitle}
                   {field.required && <span className="elicit-req">*</span>}
                 </div>
-                {field.description && <div className="elicit-hint">{field.description}</div>}
+                {fieldDesc && <div className="elicit-hint">{fieldDesc}</div>}
                 <div className="elicit-options">
                   {field.options.map((opt) => {
                     const checked = selected.includes(opt.value);
+                    const optLabel = sanitizeTrustDisplayText(opt.label).text;
+                    const optDesc = opt.description
+                      ? sanitizeTrustDisplayText(opt.description).text
+                      : undefined;
                     return (
                       <button
                         type="button"
@@ -414,8 +536,8 @@ export function ElicitationCard({
                         className={`elicit-option-chip${checked ? " is-selected" : ""}`}
                         onClick={() => toggleArrayOption(field.name, opt.value)}
                       >
-                        <span>{opt.label}</span>
-                        {opt.description && <span className="elicit-option-desc">{opt.description}</span>}
+                        <span>{optLabel}</span>
+                        {optDesc && <span className="elicit-option-desc">{optDesc}</span>}
                       </button>
                     );
                   })}
@@ -428,10 +550,10 @@ export function ElicitationCard({
             return (
               <div className="elicit-field" key={field.name}>
                 <label className="elicit-label" htmlFor={fieldId}>
-                  {field.title}
+                  {fieldTitle}
                   {field.required && <span className="elicit-req">*</span>}
                 </label>
-                {field.description && <div className="elicit-hint">{field.description}</div>}
+                {fieldDesc && <div className="elicit-hint">{fieldDesc}</div>}
                 <textarea
                   id={fieldId}
                   rows={2}
@@ -450,14 +572,18 @@ export function ElicitationCard({
             return (
               <div className="elicit-field" key={field.name}>
                 <label className="elicit-label" htmlFor={fieldId}>
-                  {field.title}
+                  {fieldTitle}
                   {field.required && <span className="elicit-req">*</span>}
                 </label>
-                {field.description && <div className="elicit-hint">{field.description}</div>}
+                {fieldDesc && <div className="elicit-hint">{fieldDesc}</div>}
                 {field.options.length <= 5 ? (
                   <div className="elicit-options">
                     {field.options.map((opt) => {
                       const selected = strVal === opt.value;
+                      const optLabel = sanitizeTrustDisplayText(opt.label).text;
+                      const optDesc = opt.description
+                        ? sanitizeTrustDisplayText(opt.description).text
+                        : undefined;
                       return (
                         <button
                           type="button"
@@ -469,8 +595,8 @@ export function ElicitationCard({
                             updateField(field.name, !field.required && selected ? "" : opt.value)
                           }
                         >
-                          <span>{opt.label}</span>
-                          {opt.description && <span className="elicit-option-desc">{opt.description}</span>}
+                          <span>{optLabel}</span>
+                          {optDesc && <span className="elicit-option-desc">{optDesc}</span>}
                         </button>
                       );
                     })}
@@ -486,7 +612,7 @@ export function ElicitationCard({
                     <option value="">{tr("cm.elicit.selectPlaceholder")}</option>
                     {field.options.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {sanitizeTrustDisplayText(opt.label).text}
                       </option>
                     ))}
                   </select>
@@ -512,10 +638,10 @@ export function ElicitationCard({
           return (
             <div className="elicit-field" key={field.name}>
               <label className="elicit-label" htmlFor={fieldId}>
-                {field.title}
+                {fieldTitle}
                 {field.required && <span className="elicit-req">*</span>}
               </label>
-              {field.description && <div className="elicit-hint">{field.description}</div>}
+              {fieldDesc && <div className="elicit-hint">{fieldDesc}</div>}
               <input
                 id={fieldId}
                 type={inputType}

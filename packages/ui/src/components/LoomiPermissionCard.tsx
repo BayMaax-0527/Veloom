@@ -1,17 +1,20 @@
 import type { PermissionRequestPayload } from "@veloom/shared/Types";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import {
   extractCuaTargetAppName,
   formatCuaPermissionOptionLabel,
   isComputerUsePermissionRequest,
+  sanitizeTrustDisplayText,
+  summarizeApprovalPayload,
+  usePermissionActionGuard,
 } from "./ComputerUseAuthCard.js";
 import styles from "./LoomiCards.module.css";
 
 export interface LoomiPermissionCardProps {
   request: PermissionRequestPayload;
   queueCount?: number;
+  cooldownMs?: number;
   onRespond: (sessionId: string, requestId: string, optionId: string | null) => Promise<void>;
 }
 
@@ -21,48 +24,40 @@ function optionButtonClass(kind: string): string {
   return `${styles.btn} ${styles.btnDanger}`;
 }
 
-export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: LoomiPermissionCardProps) {
+export function LoomiPermissionCard({
+  request,
+  queueCount = 1,
+  cooldownMs = 0,
+  onRespond,
+}: LoomiPermissionCardProps) {
   const { locale, t } = useT();
-  const [submitting, setSubmitting] = useState(false);
-  const isHighRisk =
-    Boolean(request.cua?.highRisk) ||
-    // i18n-allow-cjk: protocol prefix match from backend permission request title
-    request.title.startsWith("高危确认") ||
-    /^high[-\s]?risk/i.test(request.title);
-  const isCuaRequest = Boolean(request.cua) || isHighRisk || isComputerUsePermissionRequest(request);
-  const targetApp = isCuaRequest ? extractCuaTargetAppName(request.title, request.cua) : null;
-  const displaySummary = request.summary
-    ? request.summary
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .join(" ")
-    : "";
+  const { inCooldown, buttonsDisabled, runGuarded } = usePermissionActionGuard(request.requestId, cooldownMs);
+
+  // CUA & high-risk classification relies strictly on host-authenticated `request.cua`.
+  const isCuaRequest = isComputerUsePermissionRequest(request);
+  const isHighRisk = Boolean(request.cua?.highRisk);
+  const safeTitle = sanitizeTrustDisplayText(request.title);
+  const targetApp = isCuaRequest ? extractCuaTargetAppName(safeTitle.text, request.cua) : null;
+  const summaryInfo = summarizeApprovalPayload(request.summary);
+  const totalStripped = safeTitle.strippedCount + summaryInfo.strippedCount;
 
   function optionLabel(opt: PermissionRequestPayload["options"][number]): string {
     if (isCuaRequest) return formatCuaPermissionOptionLabel(opt, locale);
-    if (opt.name?.trim()) return opt.name;
+    const cleaned = sanitizeTrustDisplayText(opt.name?.trim()).text.trim();
+    if (cleaned) return cleaned;
     if (opt.kind === "allow_once") return t("permission.allowOnce");
     if (opt.kind === "allow_always") return t("permission.allowAlways");
     if (opt.kind === "reject_always") return t("permission.rejectAlways");
     return t("permission.reject");
   }
 
-  async function decide(optionId: string | null) {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      await onRespond(request.sessionId, request.requestId, optionId);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   return (
     <section
       className={`${styles.card} ${isHighRisk ? styles.cardHighRisk : ""}`}
-      aria-label={t("permission.aria", { title: request.title })}
+      aria-label={t("permission.aria", { title: safeTitle.text })}
       data-loomi-permission-card="true"
+      data-permission-request-id={request.requestId}
+      data-permission-cooldown={inCooldown ? "true" : undefined}
       data-loomi-permission-high-risk={isHighRisk ? "true" : undefined}
     >
       <div className={styles.head}>
@@ -70,7 +65,7 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
           {isHighRisk ? <ShieldAlert size={15} /> : <ShieldCheck size={15} />}
         </span>
         <div className={styles.headMain}>
-          <span className={styles.title}>{request.title}</span>
+          <span className={styles.title}>{safeTitle.text}</span>
           <div className={styles.metaRow}>
             <span className={`${styles.tag} ${isHighRisk ? styles.tagWarn : styles.tagAccent}`}>
               <span className={styles.statusDot} />
@@ -86,32 +81,65 @@ export function LoomiPermissionCard({ request, queueCount = 1, onRespond }: Loom
             {queueCount > 1 && (
               <span className={styles.tag}>{t("permission.queueTag", { count: queueCount })}</span>
             )}
+            {totalStripped > 0 && (
+              <span className={`${styles.tag} ${styles.tagWarn}`} data-bidi-sanitized="true">
+                {t("permission.bidiSanitizedNotice", { count: totalStripped })}
+              </span>
+            )}
           </div>
         </div>
       </div>
-      {displaySummary && (
+      {summaryInfo.text && (
         <div className={styles.body}>
-          <div className={styles.summary2L}>{displaySummary}</div>
-          {(displaySummary.length > 100 || (request.summary?.split("\n").length ?? 0) > 2) && (
-            <details>
-              <summary>{t("lc.viewDetails")}</summary>
-              {request.summary}
-            </details>
+          {(summaryInfo.lineCount > 1 || summaryInfo.charCount > 120) && (
+            <div className={styles.metaRow} style={{ marginTop: 0, fontFamily: "var(--mono)" }}>
+              <span>
+                {t("permission.payloadMeta", {
+                  lines: summaryInfo.lineCount,
+                  chars: summaryInfo.charCount,
+                })}
+              </span>
+            </div>
           )}
+          <pre
+            style={{
+              margin: 0,
+              padding: "var(--vl-space-2) var(--vl-space-3)",
+              borderRadius: "var(--vl-radius-sm)",
+              border: "var(--vl-border-width) solid var(--vl-border-l1)",
+              background: "var(--vl-loomi-card-inset)",
+              color: "var(--vl-ink-2)",
+              fontFamily: "var(--mono)",
+              fontSize: "var(--vl-text-xs)",
+              lineHeight: 1.55,
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+              maxHeight: 240,
+              overflowY: "auto",
+            }}
+          >
+            {summaryInfo.text}
+          </pre>
         </div>
       )}
       <div className={styles.foot}>
         <div className={styles.footLeft}>
-          {isHighRisk ? t("permission.highRiskFoot") : t("permission.confirmFoot")}
+          {inCooldown
+            ? t("permission.cooldownHint")
+            : isHighRisk
+              ? t("permission.highRiskFoot")
+              : t("permission.confirmFoot")}
         </div>
         <div className={styles.footRight}>
           {request.options.map((opt) => (
             <button
               key={opt.optionId}
               type="button"
-              disabled={submitting}
+              disabled={buttonsDisabled}
               className={optionButtonClass(opt.kind)}
-              onClick={() => void decide(opt.optionId)}
+              onClick={() =>
+                void runGuarded(() => onRespond(request.sessionId, request.requestId, opt.optionId))
+              }
             >
               {optionLabel(opt)}
             </button>

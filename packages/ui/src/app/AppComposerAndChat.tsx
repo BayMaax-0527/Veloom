@@ -458,6 +458,12 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
     handlePreviewArtifact,
     getProviderLabel,
   } = app;
+  const pendingPermissionCount = activeSession?.id
+    ? (app.stream.pendingPermissionsBySession[activeSession.id]?.length ?? (pendingPermission ? 1 : 0))
+    : pendingPermission
+      ? 1
+      : 0;
+  const noNetwork = Boolean(app.taskMenu?.value?.noNetwork);
 
   return (
     <ErrorBoundary
@@ -473,8 +479,10 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
         activeProject={activeProject}
         activeSession={activeSession}
         pendingPermission={pendingPermission}
+        pendingPermissionCount={pendingPermissionCount}
         pendingElicitation={pendingElicitation}
         pendingElicitationCount={pendingElicitationCount}
+        noNetwork={noNetwork}
         cuaMonitor={app.cuaMonitor}
         isStreaming={isStreaming}
         loomEnabled={loom.loomEnabled}
@@ -588,7 +596,7 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
               : t(domain === "personal" ? "ah.quote.savedPersonalLoomi" : "ah.quote.savedWorkLoomi")
           );
         }}
-        onPermissionDecision={(optionId) => void actions.handlePermissionDecision(optionId)}
+        onPermissionDecision={(optionId, requestId) => actions.handlePermissionDecision(optionId, requestId)}
         onElicitationDecision={handleElicitationDecision}
         onOpenExternalUrl={async (url) => {
           const res = await window.veloom.files.openExternalUrl(url);
@@ -601,23 +609,18 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
               projectRoot={activeProject?.path ?? null}
               onOpenFile={(filePath, line) => void handleOpenLocalFile(filePath, line)}
               onSendPrompt={(promptText) => {
+                // Never auto-send untrusted ActionCard prompts as a user turn; prefill composer for review.
                 const sid = activeSession.id;
-                if (isStreaming) {
-                  const behavior = app.prefs.preferences.agentRuntime?.busyEnterBehavior ?? "steer";
-                  void (
-                    behavior === "queue"
-                      ? app.agentWorkflow.queueFollowup(sid, promptText)
-                      : app.agentWorkflow.steer(sid, promptText)
-                  ).then((res) => {
-                    if (!res.ok) pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
-                  });
-                  return;
-                }
-                void getVeloomClient()
-                  .chat.send(sid, promptText)
-                  .then((res) => {
-                    if (!res.ok) pushFloatingToast(res.error || t("ah.sendFailed"), { tone: "error" });
-                  });
+                if (app.activeSessionRef.current !== sid) return;
+                app.setInput((prev) => {
+                  const next = prev.trim() ? `${prev}\n${promptText}` : promptText;
+                  saveSessionDraft(activeProject?.id ?? null, sid, next);
+                  return next;
+                });
+                pushFloatingToast(t("chat.actionCard.promptPrefilledToast"));
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLTextAreaElement>(".vl-main .composer-textarea")?.focus()
+                );
               }}
               onOpenSettings={(section) => {
                 const target = normalizeSettingsTarget(section ?? "chat");

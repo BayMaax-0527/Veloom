@@ -177,13 +177,50 @@ export function isRelativeDocumentImage(url: string): boolean {
   return /\.(?:png|jpe?g|webp|gif|bmp|svg)(?:[?#].*)?$/i.test(trimmed);
 }
 
+const UNSAFE_REMOTE_IMAGE_URL_CHARS_RE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+
+export function isRemoteDocumentImage(url: string): string | null {
+  const trimmed = (url || "").trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isSafeRemoteHttpsImage(url: string): string | null {
+  const trimmed = (url || "").trim();
+  if (!trimmed || UNSAFE_REMOTE_IMAGE_URL_CHARS_RE.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function getRemoteImageDisplayHost(url: string): string {
+  const trimmed = (url || "").trim().replace(UNSAFE_REMOTE_IMAGE_URL_CHARS_RE, "");
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.host || trimmed.slice(0, 64);
+  } catch {
+    return trimmed.slice(0, 64);
+  }
+}
+
 export function isSafeDocumentImage(url: string): string | null {
   const trimmed = (url || "").trim();
   if (!trimmed) return null;
   if (/^data:image\/(?:png|jpeg|jpg|webp|gif|bmp|avif|x-icon|svg\+xml);base64,/i.test(trimmed)) {
     return trimmed;
   }
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return null;
 }
 

@@ -29,7 +29,12 @@ import {
   type MDXEditorMethods,
 } from "@mdxeditor/editor";
 import "../../styles/vendor/VendorMdxEditor.css";
-import { isSafeDocumentUrl, resolveDocumentImagePreviewUrl, richMarkdownPlugin } from "./RichFormatting.js";
+import {
+  isRemoteDocumentImage,
+  isSafeDocumentUrl,
+  resolveDocumentImagePreviewUrl,
+  richMarkdownPlugin,
+} from "./RichFormatting.js";
 import { VeloomImageDialog, VeloomImageTools } from "./ImageControls.js";
 import { createVeloomLinkDialog } from "./LinkControls.js";
 import { getVeloomCodeLanguages, VeloomCodeBlock } from "./CodeBlockSurface.js";
@@ -258,8 +263,8 @@ export const RichMarkdownSurface = forwardRef<RichMarkdownSurfaceHandle, RichMar
               },
           allowSetImageDimensions: true,
           imagePreviewHandler: async (src) => {
-            // Imported memories may contain untrusted or local image URLs.
-            if (isolateResources) return "data:,";
+            // Block untrusted/isolated images and prevent zero-click remote HTTP(S) exfiltration.
+            if (isolateResources || isRemoteDocumentImage(src)) return "data:,";
             const { documentFilePath: docPath, projectRoot: rootDir } = fileContextRef.current;
             return (await resolveDocumentImagePreviewUrl(src, docPath, rootDir)) ?? "data:,";
           },

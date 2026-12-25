@@ -4,6 +4,7 @@ import { useReactFlow, type Edge, type Node } from "@xyflow/react";
 import { buildLocalMediaUrl } from "../../../../shared/src/MediaPortals.js";
 import type { MindMapDocument, MindMapNode, MindMapRef } from "../../../../shared/src/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
+import { isSafeDocumentImage } from "../markdown/RichFormatting.js";
 import type { PickedAttachmentItem } from "../WorkspaceAttachmentPicker.js";
 import { resolveMindMapImageAbsPath } from "./Export.js";
 import { branchColor, branchPath, crossPath, frameBounds, layoutMindMap, pathMidpoint } from "./Layout.js";
@@ -290,13 +291,18 @@ export function useMindMapGraph(params: UseMindMapGraphParams) {
       changeCaption,
       finishCaption,
       resolveImageSrc: (raw) => {
-        if (!raw) return "";
-        if (/^(?:data:|https?:|veloom-media:|blob:)/i.test(raw.trim())) return raw;
+        const trimmed = (raw || "").trim();
+        if (!trimmed) return "";
+        const safeDataUrl = isSafeDocumentImage(trimmed);
+        if (safeDataUrl) return safeDataUrl;
+        if (/^(?:veloom-media:|blob:)/i.test(trimmed)) return trimmed;
+        // Never auto-load remote HTTP(S) or unknown-scheme image URLs (prevents zero-click exfiltration).
+        if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("//")) return "";
         if (projectRoot) {
-          const absPath = resolveMindMapImageAbsPath(raw, filePath, projectRoot);
+          const absPath = resolveMindMapImageAbsPath(trimmed, filePath, projectRoot);
           if (absPath) return buildLocalMediaUrl(projectRoot, absPath);
         }
-        return raw;
+        return "";
       },
       openUrl: (url) => {
         if (onOpenWebUrl) onOpenWebUrl(url);

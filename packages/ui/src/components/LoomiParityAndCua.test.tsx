@@ -627,6 +627,7 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       kind: "execute" as const,
       title: "允许桌面操控「日历」",
       summary: "请求访问日历窗口",
+      cua: { targetApp: "日历", highRisk: false },
       options: [
         { optionId: "allow_once", name: "本次允许", kind: "allow_once" as const },
         { optionId: "allow_always", name: "本会话同类操作始终允许", kind: "allow_always" as const },
@@ -644,6 +645,7 @@ describe("Loomi Phase 1 互通与 Phase 2 Computer Use UI", () => {
       ...stdReq,
       requestId: "r2",
       title: "高危确认：操控「系统设置」",
+      cua: { targetApp: "系统设置", highRisk: true },
       options: [
         { optionId: "allow_once", name: "本次允许", kind: "allow_once" as const },
         { optionId: "reject", name: "拒绝", kind: "reject_once" as const },

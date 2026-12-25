@@ -14,6 +14,7 @@ import {
   isRelativeDocumentImage,
   isSafeDocumentImage,
   isSafeDocumentUrl,
+  isSafeRemoteHttpsImage,
   parseAlignmentStyle,
   parseDocumentImageSize,
   parseRichMarkdownAst,
@@ -213,7 +214,7 @@ export function buildStandaloneDocumentHtml(title: string, markdown: string): st
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:;"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none';"/>
 <title>${safeTitle}</title>
 <style>
 :root{color:#16191d;background:#ffffff;font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
@@ -405,6 +406,8 @@ async function rasterizeDataUrlToPng(dataUrl: string): Promise<string | null> {
 
 export interface InlineExportImageOptions {
   forDocx?: boolean;
+  /** Remote HTTPS images are NEVER fetched during export unless explicitly confirmed by caller. */
+  allowRemoteImages?: boolean;
   fetchRemoteImage?: (url: string) => Promise<string | null>;
   rasterizeToPng?: (dataUrl: string) => Promise<string | null>;
 }
@@ -415,7 +418,7 @@ export async function inlineLocalImagesForExport(
   projectRoot?: string,
   options?: InlineExportImageOptions
 ): Promise<string> {
-  if (!markdown || (!markdown.includes("![") && !/<img\b/i.test(markdown))) return markdown;
+  if (!markdown || !markdown.includes("![")) return markdown;
 
   const fetchRemote =
     options?.fetchRemoteImage ??
@@ -439,15 +442,24 @@ export async function inlineLocalImagesForExport(
     if (resolvedCache.has(cacheKey)) return resolvedCache.get(cacheKey) ?? null;
 
     let dataUrl: string | null = null;
-    if (/^data:image\//i.test(clean)) {
-      dataUrl = clean;
+    const safeInlineDataUrl = isSafeDocumentImage(clean);
+    if (safeInlineDataUrl) {
+      dataUrl = safeInlineDataUrl;
     } else if (/^https?:\/\//i.test(clean)) {
-      if (remoteFetchedCount < MAX_REMOTE_EXPORT_IMAGES && remoteFetchedChars < MAX_REMOTE_EXPORT_CHARS) {
-        remoteFetchedCount += 1;
-        const fetched = await fetchRemote(clean);
-        if (fetched && remoteFetchedChars + fetched.length <= MAX_REMOTE_EXPORT_CHARS) {
-          remoteFetchedChars += fetched.length;
-          dataUrl = fetched;
+      if (options?.allowRemoteImages) {
+        const safeHttpsUrl = isSafeRemoteHttpsImage(clean);
+        if (
+          safeHttpsUrl &&
+          remoteFetchedCount < MAX_REMOTE_EXPORT_IMAGES &&
+          remoteFetchedChars < MAX_REMOTE_EXPORT_CHARS
+        ) {
+          remoteFetchedCount += 1;
+          const fetched = await fetchRemote(safeHttpsUrl);
+          const verifiedDataUrl = fetched ? isSafeDocumentImage(fetched) : null;
+          if (verifiedDataUrl && remoteFetchedChars + verifiedDataUrl.length <= MAX_REMOTE_EXPORT_CHARS) {
+            remoteFetchedChars += verifiedDataUrl.length;
+            dataUrl = verifiedDataUrl;
+          }
         }
       }
     } else if (documentFilePath && projectRoot && isRelativeDocumentImage(clean)) {
@@ -547,43 +559,8 @@ export async function inlineLocalImagesForExport(
       cursor = j;
     }
 
-    // 2) Convert non-fenced HTML <img ... src="..." ...> into resolved Markdown images
-    if (/<img\b/i.test(lineAfterMd)) {
-      const htmlImgRe = /<img\b[^>]*\bsrc=(?:"([^"]+)"|'([^']+)')[^>]*\/?>/gi;
-      let htmlOut = "";
-      let hCursor = 0;
-      let m: RegExpExecArray | null;
-      while ((m = htmlImgRe.exec(lineAfterMd)) !== null) {
-        htmlOut += lineAfterMd.slice(hCursor, m.index);
-        hCursor = m.index + m[0].length;
-        const tag = m[0];
-        const rawSrc = (m[1] ?? m[2] ?? "").trim();
-        const altMatch = /\balt=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-        const titleMatch = /\btitle=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-        const wMatch = /\bwidth=(?:"(\d+)"|'(\d+)'|(\d+))/i.exec(tag);
-        const hMatch = /\bheight=(?:"(\d+)"|'(\d+)'|(\d+))/i.exec(tag);
-        const alt = (altMatch?.[1] ?? altMatch?.[2] ?? "").replace(/[\]\r\n]/g, " ").trim();
-        const baseTitle = (titleMatch?.[1] ?? titleMatch?.[2] ?? "").replace(/["\r\n]/g, " ").trim();
-        const w = Number(wMatch?.[1] ?? wMatch?.[2] ?? wMatch?.[3] ?? 0);
-        const h = Number(hMatch?.[1] ?? hMatch?.[2] ?? hMatch?.[3] ?? 0);
-        const sizeMarker = w > 0 && h > 0 ? `[veloom-image-size=${w}x${h}]` : "";
-        const fullTitle = [baseTitle, sizeMarker].filter(Boolean).join(" ");
-        const titleSuffix = fullTitle ? ` "${fullTitle}"` : "";
-
-        const inlined = await resolveImageUrl(rawSrc);
-        const finalSrc = inlined ?? (isSafeDocumentImage(rawSrc) ? rawSrc : null);
-        if (finalSrc) {
-          const wrappedSrc = /[ ()]/.test(finalSrc) ? `<${finalSrc}>` : finalSrc;
-          htmlOut += `![${alt}](${wrappedSrc}${titleSuffix})`;
-        } else {
-          htmlOut += tag;
-        }
-      }
-      htmlOut += lineAfterMd.slice(hCursor);
-      outLines.push(htmlOut);
-    } else {
-      outLines.push(lineAfterMd);
-    }
+    // Keep raw HTML <img> tags inert (matching MarkdownView / RichMarkdownSurface) instead of reviving them.
+    outLines.push(lineAfterMd);
   }
 
   return outLines.join("\n");

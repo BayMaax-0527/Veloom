@@ -3,7 +3,7 @@ import type { SurfaceBridge } from "./surface/SurfaceSession.js";
 import type { SurfaceOwner } from "@veloom/shared/surface/SurfaceStorage.js";
 import type { SearchLocation } from "@veloom/shared/Types.js";
 import type { PreviewArtifact } from "./RightWorkbenchTypes.js";
-import React, { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import React, { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { Check, Copy, Eye, Play, Square } from "lucide-react";
 import {
   DOC_TIMESTAMP_TOKEN_RE,
@@ -37,10 +37,13 @@ import {
   tryPrepareVeloomChart,
 } from "./charts/VeloomChartCard.js";
 import {
+  getRemoteImageDisplayHost,
   isBlockAnchor,
   isRelativeDocumentImage,
+  isRemoteDocumentImage,
   isSafeDocumentImage,
   isSafeDocumentUrl,
+  isSafeRemoteHttpsImage,
   parseAlignmentStyle,
   parseDocumentImageSize,
   parseInlineCssObject,
@@ -57,6 +60,8 @@ interface MarkdownViewProps extends RenderContext {
   trailingCursor?: boolean;
 }
 
+export const MarkdownNetworkPolicyContext = createContext<{ noNetwork?: boolean }>({});
+
 interface RenderContext {
   surface?: SurfaceBridge & { owner?: SurfaceOwner; allowApp?: boolean };
   sourceLines?: string[];
@@ -64,6 +69,8 @@ interface RenderContext {
   proseGroupClassName?: string;
   /** Quoted material can use formatting but must not open files or load resources. */
   passive?: boolean;
+  /** Explicitly blocks click-to-load remote images (e.g. TaskAccess.noNetwork / localOnly). */
+  disableRemoteImages?: boolean;
   isStreaming?: boolean;
   trackSourcePositions?: boolean;
   enableTimestampLinks?: boolean;
@@ -187,18 +194,30 @@ function DocumentImage({
   title,
   documentFilePath,
   projectRoot,
+  disableRemoteImages = false,
+  isStreaming = false,
 }: {
   url: string;
   alt: string;
   title?: string | null;
   documentFilePath?: string;
   projectRoot?: string;
+  disableRemoteImages?: boolean;
+  isStreaming?: boolean;
 }) {
   const { t: tr } = useT();
+  const networkPolicy = useContext(MarkdownNetworkPolicyContext);
+  const noNetwork = Boolean(disableRemoteImages || networkPolicy.noNetwork);
   const direct = isSafeDocumentImage(url);
+  const remoteUrl = direct ? null : isRemoteDocumentImage(url);
+  const safeHttpsRemoteUrl = remoteUrl ? isSafeRemoteHttpsImage(remoteUrl) : null;
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(direct);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  const [remoteLoadFailed, setRemoteLoadFailed] = useState(false);
 
   useEffect(() => {
+    setLoadingRemote(false);
+    setRemoteLoadFailed(false);
     if (direct) {
       setResolvedSrc(direct);
       return;
@@ -216,7 +235,68 @@ function DocumentImage({
     };
   }, [url, direct, documentFilePath, projectRoot]);
 
+  async function handleExplicitLoadRemote() {
+    if (!safeHttpsRemoteUrl || noNetwork || loadingRemote) return;
+    const fetchFn = typeof window !== "undefined" ? window.veloom?.files?.fetchRemoteImageDataUrl : undefined;
+    if (typeof fetchFn !== "function") return;
+    setLoadingRemote(true);
+    setRemoteLoadFailed(false);
+    try {
+      const res = await fetchFn(safeHttpsRemoteUrl);
+      const safeDataUrl = res?.dataUrl ? isSafeDocumentImage(res.dataUrl) : null;
+      if (safeDataUrl) {
+        setResolvedSrc(safeDataUrl);
+      } else {
+        setRemoteLoadFailed(true);
+      }
+    } catch {
+      setRemoteLoadFailed(true);
+    } finally {
+      setLoadingRemote(false);
+    }
+  }
+
   if (!resolvedSrc) {
+    if (remoteUrl) {
+      const host = getRemoteImageDisplayHost(remoteUrl);
+      const canExplicitLoad =
+        Boolean(safeHttpsRemoteUrl) &&
+        !noNetwork &&
+        !isStreaming &&
+        typeof window !== "undefined" &&
+        typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function";
+      const blockedText = !safeHttpsRemoteUrl
+        ? tr("chat.remoteImage.blockedPlaintext", { host })
+        : noNetwork
+          ? tr("chat.remoteImage.blockedOffline", { host })
+          : tr("chat.remoteImage.blockedTitle", { host });
+      return (
+        <span
+          className="md-inline-code"
+          data-remote-image-blocked="true"
+          data-remote-image-host={host}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "var(--vl-space-2)",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>{alt ? `${blockedText} (${alt})` : blockedText}</span>
+          {canExplicitLoad && (
+            <button
+              type="button"
+              className="md-code-copy"
+              disabled={loadingRemote}
+              onClick={() => void handleExplicitLoadRemote()}
+            >
+              {loadingRemote ? tr("chat.remoteImage.loading") : tr("chat.remoteImage.loadOnce")}
+            </button>
+          )}
+          {remoteLoadFailed && <span>{tr("chat.remoteImage.loadFailed")}</span>}
+        </span>
+      );
+    }
     return <span className="md-inline-code">{tr("cm.md.imageFallback", { label: alt || url })}</span>;
   }
   const sized = parseDocumentImageSize(title);
@@ -465,6 +545,8 @@ function renderInlineNodes(
             title={img.title}
             documentFilePath={ctx.documentFilePath}
             projectRoot={ctx.projectRoot}
+            disableRemoteImages={ctx.disableRemoteImages}
+            isStreaming={ctx.isStreaming}
           />
         );
       }

@@ -526,35 +526,33 @@ export function createChatSecondaryActions(params: UseChatSecondaryActionsParams
     }
   }
 
-  async function handlePermissionDecision(optionId: string | null) {
+  async function handlePermissionDecision(optionId: string | null, expectedRequestId?: string) {
     if (!pendingPermission) return;
     const itemToResolve = pendingPermission;
     const { requestId, sessionId } = itemToResolve;
-    const restoreItem = () => {
-      setPendingPermissionsBySession((prev) => {
-        const queue = prev[sessionId] ?? [];
-        if (queue.some((item) => item.requestId === requestId)) return prev;
-        return { ...prev, [sessionId]: [itemToResolve, ...queue] };
-      });
-    };
-    setPendingPermissionsBySession((prev) => {
-      const queue = prev[sessionId];
-      if (!queue) return prev;
-      const remaining = queue.filter((item) => item.requestId !== requestId);
-      const next = { ...prev };
-      if (remaining.length === 0) delete next[sessionId];
-      else next[sessionId] = remaining;
-      return next;
-    });
+    if (expectedRequestId && requestId !== expectedRequestId) return;
+    const lockKey = `perm:${requestId}`;
+    if (sendingRef.current.has(lockKey)) return;
+    sendingRef.current.add(lockKey);
     try {
       const res = await window.veloom.chat.respondPermission(requestId, optionId);
       if (res && typeof res === "object" && "ok" in res && !res.ok) {
-        restoreItem();
         setErrorText(t("ah.chat.permissionDecisionFailed"));
+        return;
       }
+      setPendingPermissionsBySession((prev) => {
+        const queue = prev[sessionId];
+        if (!queue) return prev;
+        const remaining = queue.filter((item) => item.requestId !== requestId);
+        const next = { ...prev };
+        if (remaining.length === 0) delete next[sessionId];
+        else next[sessionId] = remaining;
+        return next;
+      });
     } catch (err) {
-      restoreItem();
       setErrorText(err instanceof Error ? err.message : t("ah.chat.permissionDecisionFailed"));
+    } finally {
+      sendingRef.current.delete(lockKey);
     }
   }
 

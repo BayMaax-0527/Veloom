@@ -1,5 +1,5 @@
 import type React from "react";
-import { useContext, useEffect, useMemo, useRef } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   BaseEdge,
   Handle,
@@ -16,6 +16,12 @@ import {
   type MindMapNode,
 } from "../../../../shared/src/Mindmap.js";
 import { useT } from "../../app/UseLocale.js";
+import {
+  getRemoteImageDisplayHost,
+  isRemoteDocumentImage,
+  isSafeDocumentImage,
+  isSafeRemoteHttpsImage,
+} from "../markdown/RichFormatting.js";
 import { branchColor, pathMidpoint } from "./Layout.js";
 import { CanvasApiContext, getNodeFileRefs, type TopicNodeData, type WireEdgeData } from "./MindMapTypes.js";
 
@@ -60,6 +66,8 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
   const isSelected = Boolean(api?.selected.includes(n.id));
   const isEditing = api?.typing?.id === n.id;
   const isNoteOpen = api?.noteId === n.id;
+  const [loadedRemoteImage, setLoadedRemoteImage] = useState<{ raw: string; dataUrl: string } | null>(null);
+  const [loadingRemoteImage, setLoadingRemoteImage] = useState(false);
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -72,6 +80,28 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
 
   const foldDir = box.direction === "catalog" ? "down" : box.direction;
   const bColor = branchColor(api.doc, box.branch);
+  const directImageSrc = n.image ? api.resolveImageSrc(n.image) : "";
+  const remoteImageUrl = n.image && !directImageSrc ? isRemoteDocumentImage(n.image) : null;
+  const safeHttpsRemoteImage = remoteImageUrl ? isSafeRemoteHttpsImage(remoteImageUrl) : null;
+  const effectiveImageSrc =
+    directImageSrc ||
+    (loadedRemoteImage && loadedRemoteImage.raw === n.image ? loadedRemoteImage.dataUrl : "");
+
+  async function handleLoadRemoteMindMapImage() {
+    if (!n.image || !safeHttpsRemoteImage || loadingRemoteImage) return;
+    const fetchFn = typeof window !== "undefined" ? window.veloom?.files?.fetchRemoteImageDataUrl : undefined;
+    if (typeof fetchFn !== "function") return;
+    setLoadingRemoteImage(true);
+    try {
+      const res = await fetchFn(safeHttpsRemoteImage);
+      const safeDataUrl = res?.dataUrl ? isSafeDocumentImage(res.dataUrl) : null;
+      if (safeDataUrl) {
+        setLoadedRemoteImage({ raw: n.image, dataUrl: safeDataUrl });
+      }
+    } finally {
+      setLoadingRemoteImage(false);
+    }
+  }
 
   return (
     <div
@@ -92,14 +122,49 @@ export function TopicNode({ data }: NodeProps<Node<TopicNodeData>>) {
       <Handle type="target" position={Position.Left} isConnectable={false} className="mm-port" />
       <Handle type="source" position={Position.Right} isConnectable={false} className="mm-port" />
 
-      {n.image && (
+      {effectiveImageSrc ? (
         <img
           className="mm-topic-image"
-          src={api.resolveImageSrc(n.image)}
+          src={effectiveImageSrc}
           alt={n.imageName || t("ms.mm.nodeImageAlt")}
           draggable={false}
         />
-      )}
+      ) : remoteImageUrl ? (
+        <div
+          className="mm-topic-image nodrag nopan"
+          data-remote-image-blocked="true"
+          data-remote-image-host={getRemoteImageDisplayHost(remoteImageUrl)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "var(--vl-space-1)",
+            padding: "var(--vl-space-1) var(--vl-space-2)",
+            fontSize: "var(--vl-text-2xs)",
+            color: "var(--vl-muted)",
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span>
+            {safeHttpsRemoteImage
+              ? t("chat.remoteImage.blockedTitle", { host: getRemoteImageDisplayHost(remoteImageUrl) })
+              : t("chat.remoteImage.blockedPlaintext", { host: getRemoteImageDisplayHost(remoteImageUrl) })}
+          </span>
+          {safeHttpsRemoteImage &&
+            typeof window !== "undefined" &&
+            typeof window.veloom?.files?.fetchRemoteImageDataUrl === "function" && (
+              <button
+                type="button"
+                className="mm-topic-badge nodrag nopan"
+                disabled={loadingRemoteImage}
+                onClick={() => void handleLoadRemoteMindMapImage()}
+              >
+                {loadingRemoteImage ? t("chat.remoteImage.loading") : t("chat.remoteImage.loadOnce")}
+              </button>
+            )}
+        </div>
+      ) : null}
 
       <div className="mm-topic-row">
         {isEditing ? (

@@ -71,7 +71,7 @@ export function computeInlineHtmlScale(input: {
 }
 
 export const ISOLATED_PDF_CSP =
-  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;";
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; object-src 'none';";
 
 /**
  * Injects strict offline CSP into HTML so isolated PDF/PNG rendering can never fetch
@@ -276,7 +276,7 @@ export function buildHostWindowCsp(options?: { devUrl?: string | null }): string
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: veloom-media: https:",
+    "img-src 'self' data: blob: veloom-media:",
     "media-src 'self' data: blob: veloom-media:",
     "font-src 'self' data:",
     "worker-src 'self' blob:",
