@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { FilePlus2, PencilLine, Plus, Redo2, Trash2, Undo2, X } from "lucide-react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import styles from "./OfficeLightweightEditor.module.css";
 import { type ExcelSheetNameError, validateExcelSheetName } from "./SpreadsheetEditHelpers.js";
@@ -144,7 +145,7 @@ export function SpreadsheetEditorBar({
             aria-label={t("sf.officeEdit.xlsx.formulaBarAria")}
             onChange={(e) => onChangeFormula(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 onCommitFormula("down");
@@ -255,7 +256,10 @@ export function SpreadsheetEditorBar({
               setSheetNameError("");
             }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (isImeComposing(e)) {
+                if (e.key === "Enter") e.preventDefault();
+                return;
+              }
               if (e.key === "Escape") {
                 e.preventDefault();
                 setSheetPromptMode(null);

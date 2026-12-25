@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import type { MessageRecord } from "../../../shared/src/Types.js";
 
@@ -87,6 +88,7 @@ export function ChatInPageSearchBar({
           onChangeActiveIndex(0);
         }}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             onClose();

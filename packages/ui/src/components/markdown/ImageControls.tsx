@@ -1,5 +1,4 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { createPortal } from "react-dom";
 import {
   $isImageNode,
   activeEditor$,
@@ -14,8 +13,17 @@ import {
   type SaveImageParameters,
 } from "@mdxeditor/editor";
 import { $getNodeByKey, getNearestEditorFromDOMNode } from "lexical";
-import { ImagePlus, Pencil, Trash2, X } from "lucide-react";
+import { ImagePlus, Pencil, Trash2 } from "lucide-react";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../primitives/Dialog.js";
 import { isAcceptedDocumentImageSource } from "./RichFormatting.js";
 
 function ImageModalForm({
@@ -61,106 +69,114 @@ function ImageModalForm({
     });
   }
 
-  return createPortal(
-    <div
-      className="mm-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
       }}
     >
-      <div
-        className="mm-modal-box"
-        role="dialog"
+      <DialogContent
+        size="sm"
         aria-modal="true"
-        aria-label={editing ? t("mr.image.edit") : t("mr.insert.image")}
+        aria-describedby={undefined}
+        onEscapeKeyDown={(e) => {
+          if (busy || isImeComposing(e)) e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          if (busy) e.preventDefault();
+        }}
       >
-        <div className="mm-modal-head">
-          <span>{editing ? t("mr.image.edit") : t("mr.insert.image")}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            onClick={onClose}
-            disabled={busy}
-            title={t("mr.common.close")}
+        <DialogHeader showClose={!busy} closeLabel={t("mr.common.close")}>
+          <DialogTitle>{editing ? t("mr.image.edit") : t("mr.insert.image")}</DialogTitle>
+        </DialogHeader>
+
+        <DialogBody>
+          <form
+            id={id}
+            className="mm-modal-body"
+            style={{ padding: 0 }}
+            onSubmit={handleSubmit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && isImeComposing(e)) {
+                e.preventDefault();
+              }
+            }}
           >
-            <X size={14} />
-          </button>
-        </div>
+            <div className="vl-img-file-row">
+              <input
+                ref={pickerRef}
+                type="file"
+                hidden
+                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                onChange={(e) => {
+                  if (!e.currentTarget.files?.length) return;
+                  setFile(e.currentTarget.files);
+                  setSource("");
+                  setInvalidAddress(false);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-ghost mm-tool-btn"
+                disabled={busy}
+                onClick={() => pickerRef.current?.click()}
+              >
+                <ImagePlus size={13} />
+                <span>{t("mr.image.chooseLocal")}</span>
+              </button>
+              <span className="vl-img-file-hint">
+                {file?.[0]?.name ?? (embedded ? t("mr.image.embeddedHint") : t("mr.image.formatHint"))}
+              </span>
+            </div>
 
-        <form id={id} className="mm-modal-body" onSubmit={handleSubmit}>
-          <div className="vl-img-file-row">
-            <input
-              ref={pickerRef}
-              type="file"
-              hidden
-              accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
-              onChange={(e) => {
-                if (!e.currentTarget.files?.length) return;
-                setFile(e.currentTarget.files);
-                setSource("");
-                setInvalidAddress(false);
-              }}
-            />
-            <button
-              type="button"
-              className="btn-ghost mm-tool-btn"
-              disabled={busy}
-              onClick={() => pickerRef.current?.click()}
-            >
-              <ImagePlus size={13} />
-              <span>{t("mr.image.chooseLocal")}</span>
-            </button>
-            <span className="vl-img-file-hint">
-              {file?.[0]?.name ?? (embedded ? t("mr.image.embeddedHint") : t("mr.image.formatHint"))}
-            </span>
-          </div>
+            <label className="vl-field-group">
+              <span>{t("mr.image.srcLabel")}</span>
+              <input
+                className="text-input"
+                placeholder={t("mr.image.srcPlaceholder")}
+                value={source}
+                disabled={busy}
+                autoFocus
+                onChange={(e) => {
+                  setSource(e.target.value);
+                  setFile(undefined);
+                  setInvalidAddress(false);
+                  if (pickerRef.current) pickerRef.current.value = "";
+                }}
+              />
+            </label>
 
-          <label className="vl-field-group">
-            <span>{t("mr.image.srcLabel")}</span>
-            <input
-              className="text-input"
-              placeholder={t("mr.image.srcPlaceholder")}
-              value={source}
-              disabled={busy}
-              autoFocus
-              onChange={(e) => {
-                setSource(e.target.value);
-                setFile(undefined);
-                setInvalidAddress(false);
-                if (pickerRef.current) pickerRef.current.value = "";
-              }}
-            />
-          </label>
+            <label className="vl-field-group">
+              <span>{t("mr.image.altLabel")}</span>
+              <input
+                className="text-input"
+                placeholder={t("mr.image.altPlaceholder")}
+                value={altText}
+                disabled={busy}
+                onChange={(e) => setAltText(e.target.value)}
+              />
+            </label>
 
-          <label className="vl-field-group">
-            <span>{t("mr.image.altLabel")}</span>
-            <input
-              className="text-input"
-              placeholder={t("mr.image.altPlaceholder")}
-              value={altText}
-              disabled={busy}
-              onChange={(e) => setAltText(e.target.value)}
-            />
-          </label>
+            <label className="vl-field-group">
+              <span>{t("mr.image.titleLabel")}</span>
+              <input
+                className="text-input"
+                placeholder={t("mr.image.titlePlaceholder")}
+                value={title}
+                disabled={busy}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
 
-          <label className="vl-field-group">
-            <span>{t("mr.image.titleLabel")}</span>
-            <input
-              className="text-input"
-              placeholder={t("mr.image.titlePlaceholder")}
-              value={title}
-              disabled={busy}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </label>
+            {invalidAddress && <div className="mm-modal-error">{t("mr.image.invalidSrc")}</div>}
+            {upload === "error" && file?.length ? (
+              <div className="mm-modal-error">{t("mr.image.uploadError")}</div>
+            ) : null}
+          </form>
+        </DialogBody>
 
-          {invalidAddress && <div className="mm-modal-error">{t("mr.image.invalidSrc")}</div>}
-          {upload === "error" && file?.length ? (
-            <div className="mm-modal-error">{t("mr.image.uploadError")}</div>
-          ) : null}
-        </form>
-
-        <div className="mm-modal-foot">
+        <DialogFooter>
           <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
             {t("mr.common.cancel")}
           </button>
@@ -172,10 +188,9 @@ function ImageModalForm({
           >
             {busy ? t("mr.image.reading") : t("mr.common.save")}
           </button>
-        </div>
-      </div>
-    </div>,
-    document.body
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -246,6 +261,7 @@ export function VeloomImageTools({
         type="button"
         className="vl-block-tool-btn"
         title={t("mr.image.edit")}
+        aria-label={t("mr.image.edit")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleEdit}
       >
@@ -255,6 +271,7 @@ export function VeloomImageTools({
         type="button"
         className="vl-block-tool-btn danger"
         title={t("mr.image.delete")}
+        aria-label={t("mr.image.delete")}
         onMouseDown={(e) => e.preventDefault()}
         onClick={handleRemove}
       >

@@ -3,6 +3,7 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, X } from "lucide-react";
 import type { FileEntry, ProjectRecord } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { naturalCollator } from "./SpaceViewHelpers.js";
 import styles from "./SpaceOrganizerPanel.module.css";
@@ -332,6 +333,7 @@ export function SpaceOrganizerPanel({
               if (hasSub) toggleFolder(dir.path);
             }}
             onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
               if ((event.key === "Enter" || event.key === " ") && hasSub) {
                 event.preventDefault();
                 toggleFolder(dir.path);
@@ -442,6 +444,7 @@ export function SpaceOrganizerPanel({
                 value={newFolderName}
                 onChange={(event) => setNewFolderName(event.target.value)}
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if (event.key === "Enter" && newFolderName.trim()) {
                     void handleCreateSubmit();
                   } else if (event.key === "Escape") {

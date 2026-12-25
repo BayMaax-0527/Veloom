@@ -64,6 +64,18 @@ interface LayoutOrMasterData {
   masterPath?: string;
 }
 
+function resolveContrastingInk(
+  surfaceBg: string | undefined,
+  preferredInk: string | undefined,
+  fallbackDark = DEFAULT_THEME_COLORS.dk1
+): string {
+  const bgIsDark = isColorDark(surfaceBg);
+  if (bgIsDark) {
+    return preferredInk && !isColorDark(preferredInk) ? preferredInk : "#FFFFFF";
+  }
+  return preferredInk && isColorDark(preferredInk) ? preferredInk : fallbackDark;
+}
+
 async function extractSpTreeBlocks(opts: {
   spTree: Element | null;
   slideW: number;
@@ -175,9 +187,7 @@ async function extractSpTreeBlocks(opts: {
       const fontRef = directChild(styleEl, "fontRef");
       const styleFontColor = fontRef ? resolveColorNode(fontRef, theme, colorMap) : undefined;
       const surfaceBg = fill ?? opts.slideBg;
-      const defaultInk = isColorDark(surfaceBg)
-        ? "#FFFFFF"
-        : (theme.colors[colorMap.tx1 ?? "dk1"] ?? DEFAULT_THEME_COLORS.dk1);
+      const defaultInk = resolveContrastingInk(surfaceBg, theme.colors[colorMap.tx1 ?? "dk1"]);
 
       const defaultFontPt = isTitle ? 32 : isSubTitle ? 20 : 16;
       const parsedText = parseParagraphs(
@@ -233,9 +243,7 @@ async function extractSpTreeBlocks(opts: {
       const xfrmRes = parseXfrm(directChild(node, "xfrm"), slideW, slideH, opts.group);
       const tbl = elementsByLocal(node, "tbl")[0];
       if (tbl) {
-        const defaultInk = isColorDark(opts.slideBg)
-          ? "#FFFFFF"
-          : (theme.colors[colorMap.tx1 ?? "dk1"] ?? DEFAULT_THEME_COLORS.dk1);
+        const defaultInk = resolveContrastingInk(opts.slideBg, theme.colors[colorMap.tx1 ?? "dk1"]);
         const { rows, styledRows, colWidths } = parseTable(tbl, theme, colorMap, defaultInk);
         if (rows.length > 0) {
           opts.seq.n += 1;
@@ -272,6 +280,8 @@ async function extractSpTreeBlocks(opts: {
           }
         }
         const label = chartTitle ? `图表：${chartTitle}` : "嵌入式数据图表";
+        const chartFill = theme.colors[colorMap.bg2 ?? "lt2"] ?? DEFAULT_THEME_COLORS.lt2;
+        const chartInk = resolveContrastingInk(chartFill, theme.colors[colorMap.tx1 ?? "dk1"]);
         opts.seq.n += 1;
         opts.out.push({
           id: `${idPrefix}-b${opts.seq.n}`,
@@ -279,7 +289,7 @@ async function extractSpTreeBlocks(opts: {
           text: label,
           box: xfrmRes.box,
           shapeKind: "roundRect",
-          fill: theme.colors[colorMap.bg2 ?? "lt2"] ?? DEFAULT_THEME_COLORS.lt2,
+          fill: chartFill,
           borderColor: theme.colors[colorMap.accent1 ?? "accent1"] ?? DEFAULT_THEME_COLORS.accent1,
           borderWidthPt: 1,
           verticalAlign: "middle",
@@ -292,7 +302,7 @@ async function extractSpTreeBlocks(opts: {
                   text: label,
                   fontSizePt: 14,
                   bold: true,
-                  color: theme.colors[colorMap.tx1 ?? "dk1"] ?? DEFAULT_THEME_COLORS.dk1,
+                  color: chartInk,
                 },
               ],
             },

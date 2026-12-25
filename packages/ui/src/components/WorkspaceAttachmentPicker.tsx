@@ -1,6 +1,15 @@
 import { getActiveLocale, type I18nKey } from "@veloom/shared/I18n.js";
 import { useEffect, useMemo, useState } from "react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../primitives/Dialog.js";
 import {
   BarChart3,
   Check,
@@ -208,18 +217,6 @@ export function WorkspaceAttachmentPicker({
     };
   }, [open, projectRoot, excludeFilePath]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose]);
-
   const countsByCategory = useMemo(() => {
     const counts: Record<AttachmentPickerCategory, number> = {
       all: files.length,
@@ -254,8 +251,6 @@ export function WorkspaceAttachmentPicker({
       })
       .slice(0, 150);
   }, [files, category, query, t]);
-
-  if (!open) return null;
 
   const isSelected = (file: FileEntry): boolean => {
     if (mode === "manage") {
@@ -331,228 +326,244 @@ export function WorkspaceAttachmentPicker({
   const canPickExternal = typeof window.veloom?.files?.pickLocalAttachments === "function";
 
   return (
-    <div className="mm-modal-backdrop" onMouseDown={onClose}>
-      <div
-        className="mm-modal-box is-wide vl-att-picker"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="mm-modal-head">
-          <div className="vl-att-picker-title-group">
-            <Paperclip size={14} />
-            <strong>{title}</strong>
-          </div>
-          <button type="button" className="icon-btn-sm" title={t("sf.common.close")} onClick={onClose}>
-            <X size={13} />
-          </button>
-        </div>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      {open && (
+        <DialogContent
+          size="lg"
+          className="vl-att-picker"
+          aria-modal="true"
+          aria-describedby={undefined}
+          onEscapeKeyDown={(e) => {
+            if (isImeComposing(e)) e.preventDefault();
+          }}
+        >
+          <DialogHeader closeLabel={t("sf.common.close")}>
+            <DialogTitle className="vl-att-picker-title-group">
+              <Paperclip size={14} aria-hidden="true" />
+              <span>{title}</span>
+            </DialogTitle>
+          </DialogHeader>
 
-        <div className="mm-modal-body">
-          {/* Top bar: project vs external entry */}
-          <div className="vl-att-picker-top-bar">
-            <span className="vl-att-picker-subtitle">{subtitle || t("sf.picker.defaultSubtitle")}</span>
-            {canPickExternal && (
-              <button
-                type="button"
-                className="btn-ghost mm-tool-btn vl-att-picker-ext-btn"
-                disabled={pickingExternal}
-                onClick={() => void handlePickExternalFiles()}
-              >
-                <FolderOpen size={13} />
-                <span>{pickingExternal ? t("sf.picker.opening") : t("sf.picker.pickExternal")}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Mounted chips (manage mode) */}
-          {mode === "manage" && (
-            <div className="mm-ref-section">
-              <div className="mm-ref-section-head">
-                <span>{t("sf.picker.mountedCount", { count: mountedItems.length })}</span>
-              </div>
-              {mountedItems.length > 0 ? (
-                <div className="mm-ref-chips">
-                  {mountedItems.map((item) => {
-                    const kindBadge =
-                      item.kind === "loom_note"
-                        ? t("sf.picker.loomNoteBadge")
-                        : localizeAttachmentKindLabel(item.target || item.label, t);
-                    return (
-                      <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
-                        {item.kind === "loom_note" ? (
-                          <LoomGraphIcon size={12} />
-                        ) : (
-                          <AttachmentKindIcon nameOrPath={item.target || item.label} size={12} />
-                        )}
-                        <span className="mm-ref-chip-label" title={item.target}>
-                          {item.label}
-                        </span>
-                        <span className="vl-att-kind-tag">{kindBadge}</span>
-                        <span className="mm-ref-chip-path" title={item.target}>
-                          {item.target}
-                        </span>
-                        {item.isExternal && (
-                          <span className="vl-att-ext-tag">{t("sf.picker.externalBadge")}</span>
-                        )}
-                        <button
-                          type="button"
-                          className="icon-btn-sm"
-                          title={t("sf.picker.removeMounted")}
-                          onClick={() => onToggleItem?.(item)}
-                        >
-                          <X size={11} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="mm-ref-empty">{t("sf.picker.noMounted")}</div>
-              )}
-            </div>
-          )}
-
-          {/* Project files browser: instant search + category tabs + scrollable list */}
-          {projectRoot ? (
-            <div className="mm-ref-section">
-              <div className="mm-ref-search">
-                <Search size={13} />
-                <input
-                  className="mm-ref-search-input"
-                  autoFocus
-                  placeholder={t("sf.picker.searchPlaceholder")}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing && mode === "insert") {
-                      if (draftSelection.length > 0) {
-                        e.preventDefault();
-                        handleConfirmInsert();
-                      } else if (filteredFiles.length === 1) {
-                        e.preventDefault();
-                        handleRowDoubleClick(filteredFiles[0]);
-                      }
-                    }
-                  }}
-                />
-                {query && (
+          <DialogBody>
+            <div className="mm-modal-body" style={{ padding: 0 }}>
+              {/* Top bar: project vs external entry */}
+              <div className="vl-att-picker-top-bar">
+                <span className="vl-att-picker-subtitle">{subtitle || t("sf.picker.defaultSubtitle")}</span>
+                {canPickExternal && (
                   <button
                     type="button"
-                    className="icon-btn-sm"
-                    title={t("sf.common.clearSearch")}
-                    onClick={() => setQuery("")}
+                    className="btn-ghost mm-tool-btn vl-att-picker-ext-btn"
+                    disabled={pickingExternal}
+                    onClick={() => void handlePickExternalFiles()}
                   >
-                    <X size={12} />
+                    <FolderOpen size={13} />
+                    <span>{pickingExternal ? t("sf.picker.opening") : t("sf.picker.pickExternal")}</span>
                   </button>
                 )}
               </div>
 
-              <div className="vl-att-cat-tabs" role="tablist" aria-label={t("sf.picker.categoryTabsAria")}>
-                {ATTACHMENT_PICKER_CATEGORIES.map((cat) => {
-                  const count = countsByCategory[cat.id];
-                  if (cat.id !== "all" && count === 0) return null;
-                  const active = category === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      className={`vl-att-cat-pill${active ? " is-active" : ""}`}
-                      onClick={() => setCategory(cat.id)}
-                    >
-                      <span>{t(PICKER_CATEGORY_KEYS[cat.id])}</span>
-                      <span className="vl-att-cat-count">{count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mm-ref-picker-list vl-att-picker-list">
-                {loading ? (
-                  <div className="mm-ref-empty">{t("sf.picker.scanning")}</div>
-                ) : filteredFiles.length === 0 ? (
-                  <div className="mm-ref-empty">
-                    {query.trim()
-                      ? t("sf.picker.noSearchMatches", { query: query.trim() })
-                      : t("sf.picker.emptyCategory")}
+              {/* Mounted chips (manage mode) */}
+              {mode === "manage" && (
+                <div className="mm-ref-section">
+                  <div className="mm-ref-section-head">
+                    <span>{t("sf.picker.mountedCount", { count: mountedItems.length })}</span>
                   </div>
-                ) : (
-                  filteredFiles.map((file) => {
-                    const selected = isSelected(file);
-                    const folderPart = file.relativePath.includes("/")
-                      ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
-                      : t("sf.picker.projectRoot");
-                    const sizeText = formatSize(file.size);
-                    const kindBadge = localizeAttachmentKindLabel(file.name, t);
-                    return (
-                      <button
-                        key={file.path}
-                        type="button"
-                        className={`mm-ref-picker-row${selected ? " is-selected" : ""}`}
-                        onClick={() => handleRowClick(file)}
-                        onDoubleClick={() => handleRowDoubleClick(file)}
-                        title={
-                          mode === "insert"
-                            ? t("sf.picker.rowInsertTitle", { path: file.relativePath })
-                            : t("sf.picker.rowManageTitle", { path: file.relativePath })
+                  {mountedItems.length > 0 ? (
+                    <div className="mm-ref-chips">
+                      {mountedItems.map((item) => {
+                        const kindBadge =
+                          item.kind === "loom_note"
+                            ? t("sf.picker.loomNoteBadge")
+                            : localizeAttachmentKindLabel(item.target || item.label, t);
+                        return (
+                          <div key={`${item.kind}:${item.target}`} className="mm-ref-chip">
+                            {item.kind === "loom_note" ? (
+                              <LoomGraphIcon size={12} />
+                            ) : (
+                              <AttachmentKindIcon nameOrPath={item.target || item.label} size={12} />
+                            )}
+                            <span className="mm-ref-chip-label" title={item.target}>
+                              {item.label}
+                            </span>
+                            <span className="vl-att-kind-tag">{kindBadge}</span>
+                            <span className="mm-ref-chip-path" title={item.target}>
+                              {item.target}
+                            </span>
+                            {item.isExternal && (
+                              <span className="vl-att-ext-tag">{t("sf.picker.externalBadge")}</span>
+                            )}
+                            <button
+                              type="button"
+                              className="icon-btn-sm"
+                              title={t("sf.picker.removeMounted")}
+                              aria-label={t("sf.picker.removeMounted")}
+                              onClick={() => onToggleItem?.(item)}
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="mm-ref-empty">{t("sf.picker.noMounted")}</div>
+                  )}
+                </div>
+              )}
+
+              {/* Project files browser: instant search + category tabs + scrollable list */}
+              {projectRoot ? (
+                <div className="mm-ref-section">
+                  <div className="mm-ref-search">
+                    <Search size={13} />
+                    <input
+                      className="mm-ref-search-input"
+                      autoFocus
+                      placeholder={t("sf.picker.searchPlaceholder")}
+                      aria-label={t("sf.picker.searchPlaceholder")}
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (isImeComposing(e)) return;
+                        if (e.key === "Enter" && mode === "insert") {
+                          if (draftSelection.length > 0) {
+                            e.preventDefault();
+                            handleConfirmInsert();
+                          } else if (filteredFiles.length === 1) {
+                            e.preventDefault();
+                            handleRowDoubleClick(filteredFiles[0]);
+                          }
                         }
+                      }}
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        className="icon-btn-sm"
+                        title={t("sf.common.clearSearch")}
+                        aria-label={t("sf.common.clearSearch")}
+                        onClick={() => setQuery("")}
                       >
-                        <AttachmentKindIcon nameOrPath={file.name} size={13} />
-                        <span className="mm-ref-picker-name">{file.name}</span>
-                        <span className="vl-att-kind-tag">{kindBadge}</span>
-                        <span className="mm-ref-picker-rel">{folderPart}</span>
-                        {sizeText && <span className="vl-att-picker-size">{sizeText}</span>}
-                        {selected && <Check size={13} className="mm-ref-picker-check" />}
+                        <X size={12} />
                       </button>
-                    );
-                  })
-                )}
-              </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="vl-att-cat-tabs"
+                    role="tablist"
+                    aria-label={t("sf.picker.categoryTabsAria")}
+                  >
+                    {ATTACHMENT_PICKER_CATEGORIES.map((cat) => {
+                      const count = countsByCategory[cat.id];
+                      if (cat.id !== "all" && count === 0) return null;
+                      const active = category === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          className={`vl-att-cat-pill${active ? " is-active" : ""}`}
+                          onClick={() => setCategory(cat.id)}
+                        >
+                          <span>{t(PICKER_CATEGORY_KEYS[cat.id])}</span>
+                          <span className="vl-att-cat-count">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mm-ref-picker-list vl-att-picker-list">
+                    {loading ? (
+                      <div className="mm-ref-empty">{t("sf.picker.scanning")}</div>
+                    ) : filteredFiles.length === 0 ? (
+                      <div className="mm-ref-empty">
+                        {query.trim()
+                          ? t("sf.picker.noSearchMatches", { query: query.trim() })
+                          : t("sf.picker.emptyCategory")}
+                      </div>
+                    ) : (
+                      filteredFiles.map((file) => {
+                        const selected = isSelected(file);
+                        const folderPart = file.relativePath.includes("/")
+                          ? file.relativePath.slice(0, file.relativePath.lastIndexOf("/"))
+                          : t("sf.picker.projectRoot");
+                        const sizeText = formatSize(file.size);
+                        const kindBadge = localizeAttachmentKindLabel(file.name, t);
+                        return (
+                          <button
+                            key={file.path}
+                            type="button"
+                            className={`mm-ref-picker-row${selected ? " is-selected" : ""}`}
+                            onClick={() => handleRowClick(file)}
+                            onDoubleClick={() => handleRowDoubleClick(file)}
+                            title={
+                              mode === "insert"
+                                ? t("sf.picker.rowInsertTitle", { path: file.relativePath })
+                                : t("sf.picker.rowManageTitle", { path: file.relativePath })
+                            }
+                          >
+                            <AttachmentKindIcon nameOrPath={file.name} size={13} />
+                            <span className="mm-ref-picker-name">{file.name}</span>
+                            <span className="vl-att-kind-tag">{kindBadge}</span>
+                            <span className="mm-ref-picker-rel">{folderPart}</span>
+                            {sizeText && <span className="vl-att-picker-size">{sizeText}</span>}
+                            {selected && <Check size={13} className="mm-ref-picker-check" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="mm-ref-empty">{t("sf.picker.noProjectBound")}</div>
+              )}
+
+              {errorText && <div className="mm-modal-error">{errorText}</div>}
             </div>
-          ) : (
-            <div className="mm-ref-empty">{t("sf.picker.noProjectBound")}</div>
-          )}
+          </DialogBody>
 
-          {errorText && <div className="mm-modal-error">{errorText}</div>}
-        </div>
-
-        <div className="mm-modal-foot vl-att-picker-foot">
-          {mode === "insert" ? (
-            <>
-              <span className="vl-att-picker-foot-hint">
-                {draftSelection.length > 0
-                  ? t("sf.picker.selectedCount", { count: draftSelection.length })
-                  : t("sf.picker.insertHint")}
-              </span>
-              <div className="vl-att-picker-foot-actions">
-                <button type="button" className="btn-ghost" onClick={onClose}>
-                  {t("sf.common.cancel")}
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={draftSelection.length === 0}
-                  onClick={handleConfirmInsert}
-                >
+          <DialogFooter className="vl-att-picker-foot">
+            {mode === "insert" ? (
+              <>
+                <span className="vl-att-picker-foot-hint">
                   {draftSelection.length > 0
-                    ? t("sf.picker.insertWithCount", { count: draftSelection.length })
-                    : t("sf.picker.insertBtn")}
+                    ? t("sf.picker.selectedCount", { count: draftSelection.length })
+                    : t("sf.picker.insertHint")}
+                </span>
+                <div className="vl-att-picker-foot-actions">
+                  <button type="button" className="btn-ghost" onClick={onClose}>
+                    {t("sf.common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={draftSelection.length === 0}
+                    onClick={handleConfirmInsert}
+                  >
+                    {draftSelection.length > 0
+                      ? t("sf.picker.insertWithCount", { count: draftSelection.length })
+                      : t("sf.picker.insertBtn")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="vl-att-picker-foot-hint">{t("sf.picker.manageHint")}</span>
+                <button type="button" className="btn-primary" onClick={onClose}>
+                  {t("sf.common.done")}
                 </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="vl-att-picker-foot-hint">{t("sf.picker.manageHint")}</span>
-              <button type="button" className="btn-primary" onClick={onClose}>
-                {t("sf.common.done")}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
   );
 }

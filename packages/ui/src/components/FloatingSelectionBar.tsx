@@ -86,9 +86,17 @@ export function FloatingSelectionBar({
   const barRef = useRef<HTMLDivElement | null>(null);
   const getAnchorRef = useRef(getAnchor);
   getAnchorRef.current = getAnchor;
-  const [layout, setLayout] = useState<{ top: number; left: number; visible: boolean }>({
+  const [layout, setLayout] = useState<{
+    top: number;
+    left: number;
+    maxWidth?: number;
+    narrow: boolean;
+    visible: boolean;
+  }>({
     top: -9999,
     left: -9999,
+    maxWidth: undefined,
+    narrow: false,
     visible: false,
   });
 
@@ -100,37 +108,48 @@ export function FloatingSelectionBar({
     const hostEl = boundaryEl ?? originRef.current?.parentElement ?? null;
     if (isHostHidden(hostEl)) {
       setLayout((prev) =>
-        prev.visible || prev.top !== -9999 ? { top: -9999, left: -9999, visible: false } : prev
+        prev.visible || prev.top !== -9999
+          ? { top: -9999, left: -9999, maxWidth: undefined, narrow: false, visible: false }
+          : prev
       );
       return;
     }
 
     const rawAnchor = getAnchorRef.current ? getAnchorRef.current() : anchor;
     const barRect = bar.getBoundingClientRect();
-    const barW = barRect.width || 240;
+    const rawBarW = barRect.width || 240;
     const barH = barRect.height || 38;
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
 
     const bRect = boundaryEl ? boundaryEl.getBoundingClientRect() : null;
     const hasRealBoundary = Boolean(bRect && bRect.width > 0 && bRect.height > 0);
+    const boundaryMaxWidth =
+      hasRealBoundary && bRect ? Math.floor(Math.min(640, Math.max(160, bRect.width - 16))) : undefined;
+    const narrow = Boolean(boundaryMaxWidth !== undefined && boundaryMaxWidth < 460);
+    const barW = boundaryMaxWidth !== undefined ? Math.min(rawBarW, boundaryMaxWidth) : rawBarW;
 
     if (!rawAnchor) {
       if (hasRealBoundary && bRect) {
-        const left = Math.max(
-          EDGE_MARGIN_PX,
-          Math.min(vw - barW - EDGE_MARGIN_PX, Math.round(bRect.left + (bRect.width - barW) / 2))
-        );
+        const minL = Math.max(EDGE_MARGIN_PX, bRect.left + 8);
+        const maxL = Math.min(vw - barW - EDGE_MARGIN_PX, bRect.right - barW - 8);
+        const centered = Math.round(bRect.left + (bRect.width - barW) / 2);
+        const left =
+          maxL >= minL
+            ? Math.max(minL, Math.min(maxL, centered))
+            : Math.max(EDGE_MARGIN_PX, Math.min(vw - barW - EDGE_MARGIN_PX, centered));
         const top = Math.max(56, Math.min(vh - barH - 20, Math.round(bRect.top + 16)));
-        setLayout({ top, left, visible: true });
+        setLayout({ top, left, maxWidth: boundaryMaxWidth, narrow, visible: true });
       } else if (isRealLayoutViewport() && boundaryEl) {
         // Real viewport where boundary collapsed to 0x0 — keep hidden instead of parking top-left
         setLayout((prev) =>
-          prev.visible || prev.top !== -9999 ? { top: -9999, left: -9999, visible: false } : prev
+          prev.visible || prev.top !== -9999
+            ? { top: -9999, left: -9999, maxWidth: undefined, narrow: false, visible: false }
+            : prev
         );
       } else {
         // Standalone / jsdom fallback
-        setLayout({ top: 64, left: 24, visible: true });
+        setLayout({ top: 64, left: 24, maxWidth: boundaryMaxWidth, narrow, visible: true });
       }
       return;
     }
@@ -139,7 +158,9 @@ export function FloatingSelectionBar({
       // Hide gracefully when the anchored selection scrolls completely outside the stage viewport
       if (rawAnchor.bottom < bRect.top + 2 || rawAnchor.top > bRect.bottom - 2) {
         setLayout((prev) =>
-          prev.visible || prev.top !== -9999 ? { top: -9999, left: -9999, visible: false } : prev
+          prev.visible || prev.top !== -9999
+            ? { top: -9999, left: -9999, maxWidth: undefined, narrow: false, visible: false }
+            : prev
         );
         return;
       }
@@ -154,7 +175,7 @@ export function FloatingSelectionBar({
     const left = Math.round(
       maxLeft >= minLeft
         ? Math.max(minLeft, Math.min(maxLeft, centerLeft))
-        : Math.max(EDGE_MARGIN_PX, Math.min(vw - barW - EDGE_MARGIN_PX, centerLeft))
+        : Math.max(minLeft, Math.min(vw - barW - EDGE_MARGIN_PX, centerLeft))
     );
 
     const minTop = hasRealBoundary && bRect ? Math.max(52, bRect.top + 8) : 52;
@@ -166,7 +187,7 @@ export function FloatingSelectionBar({
     const chosenTop = aboveTop >= minTop ? aboveTop : belowTop <= maxTop ? belowTop : aboveTop;
     const top = Math.round(Math.max(minTop, Math.min(Math.max(minTop, maxTop), chosenTop)));
 
-    setLayout({ top, left, visible: true });
+    setLayout({ top, left, maxWidth: boundaryMaxWidth, narrow, visible: true });
   }, [anchor, boundaryRef]);
 
   useLayoutEffect(() => {
@@ -184,6 +205,7 @@ export function FloatingSelectionBar({
     };
     const boundaryEl = boundaryRef?.current ?? null;
     const hostEl = boundaryEl ?? originRef.current?.parentElement ?? null;
+    updatePosition();
 
     boundaryEl?.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("scroll", schedule, { passive: true, capture: true });
@@ -237,8 +259,12 @@ export function FloatingSelectionBar({
       role="toolbar"
       aria-label={ariaLabel}
       aria-hidden={!layout.visible || undefined}
-      className={`vl-doc-selection-float${layout.visible ? "" : " is-hidden"}${className ? ` ${className}` : ""}`}
-      style={{ top: layout.top, left: layout.left }}
+      className={`vl-doc-selection-float${layout.visible ? "" : " is-hidden"}${layout.narrow ? " is-narrow" : ""}${className ? ` ${className}` : ""}`}
+      style={{
+        top: layout.top,
+        left: layout.left,
+        ...(layout.maxWidth !== undefined ? { maxWidth: layout.maxWidth } : {}),
+      }}
       onMouseDown={handleMouseDown}
     >
       {children}

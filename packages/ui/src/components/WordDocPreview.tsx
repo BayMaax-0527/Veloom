@@ -830,6 +830,7 @@ export function WordDocPreview({
         <FloatingSelectionBar
           boundaryRef={wordScrollRef}
           repositionKey={`${wordSelectionCtx?.index ?? "multi"}:${wordPhrase.length}`}
+          ariaLabel={t("cm.quote.toolbarAria")}
           getAnchor={() => getWindowSelectionAnchor() ?? wordAnchorRectRef.current}
         >
           <span className="vl-doc-selection-float-label" title={anchorLabel}>
@@ -869,6 +870,7 @@ export function WordDocPreview({
                 onAnchorChange(null);
               }}
               title={t("sf.common.clearAnchor")}
+              aria-label={t("sf.common.clearAnchor")}
             >
               <X size={13} />
             </button>

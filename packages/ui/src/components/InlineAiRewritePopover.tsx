@@ -1,6 +1,7 @@
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronRight, FolderOpen, X } from "lucide-react";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 
 export interface InlineAiRewritePopoverProps {
@@ -85,6 +86,7 @@ export function InlineAiRewritePopover({
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -138,6 +140,11 @@ export function InlineAiRewritePopover({
           value={instruction}
           readOnly={requesting}
           onChange={(e) => setInstruction(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && isImeComposing(e)) {
+              e.preventDefault();
+            }
+          }}
         />
 
         <button

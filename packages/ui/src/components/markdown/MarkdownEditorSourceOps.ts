@@ -1,5 +1,6 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
 import type { RichMarkdownSurfaceHandle } from "./RichMarkdownSurface.js";
 import {
@@ -271,6 +272,7 @@ export function useMarkdownSourceOps({
   }
 
   function handleEditorKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (isImeComposing(e)) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "s") {
       e.preventDefault();

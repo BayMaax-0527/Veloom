@@ -25,6 +25,8 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
   const [internalZoom, setInternalZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [fitScale, setFitScale] = useState(1);
+  const fitModeRef = useRef(fitMode);
+  fitModeRef.current = fitMode;
   const activeZoom = zoom ?? internalZoom;
   const lastEmittedZoomRef = useRef<number | undefined>(zoom);
 
@@ -38,29 +40,53 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
     [onZoomChange]
   );
 
-  // Sync controlled zoom changes from external header buttons: leave fit mode when externally changed
+  // Reset to fit mode when switching image sources; leave fit mode only on external zoom changes for the same image
+  const prevSrcRef = useRef(src);
   useEffect(() => {
+    if (src !== prevSrcRef.current) {
+      prevSrcRef.current = src;
+      lastEmittedZoomRef.current = zoom;
+      fitModeRef.current = true;
+      setFitMode(true);
+      return;
+    }
     if (zoom !== undefined && zoom !== lastEmittedZoomRef.current) {
       lastEmittedZoomRef.current = zoom;
+      fitModeRef.current = false;
       setFitMode(false);
     }
-  }, [zoom]);
+  }, [src, zoom]);
 
-  const recomputeFit = useCallback(() => {
+  const computeFitScale = useCallback((): number | null => {
     const stage = stageRef.current;
     const img = imgRef.current;
-    if (!stage || !img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+    if (!stage || !img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
     const pad = compact ? 24 : 32;
     const availW = Math.max(80, stage.clientWidth - pad);
     const availH = Math.max(80, stage.clientHeight - pad);
     const ratio = Math.min(1, availW / img.naturalWidth, availH / img.naturalHeight);
-    setFitScale(clampZoom(ratio));
+    return clampZoom(ratio);
   }, [compact]);
+
+  const recomputeFit = useCallback(
+    (forceSync = false): number | null => {
+      const nextFit = computeFitScale();
+      if (nextFit === null) return null;
+      setFitScale(nextFit);
+      if (forceSync || fitModeRef.current) {
+        setZoomValue(nextFit);
+      }
+      return nextFit;
+    },
+    [computeFitScale, setZoomValue]
+  );
 
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(recomputeFit);
+    const ro = new ResizeObserver(() => {
+      recomputeFit();
+    });
     ro.observe(stage);
     return () => ro.disconnect();
   }, [recomputeFit]);
@@ -69,25 +95,31 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
 
   const handleZoomIn = () => {
     const base = fitMode ? fitScale : activeZoom;
+    fitModeRef.current = false;
     setFitMode(false);
     setZoomValue(base + STEP);
   };
 
   const handleZoomOut = () => {
     const base = fitMode ? fitScale : activeZoom;
+    fitModeRef.current = false;
     setFitMode(false);
     setZoomValue(base - STEP);
   };
 
   const handleReset = () => {
+    fitModeRef.current = false;
     setFitMode(false);
     setZoomValue(1);
   };
 
   const handleFit = () => {
-    recomputeFit();
+    fitModeRef.current = true;
     setFitMode(true);
-    setZoomValue(1);
+    const computed = recomputeFit(true);
+    if (computed === null) {
+      setZoomValue(fitScale);
+    }
   };
 
   return (
@@ -97,7 +129,9 @@ export function ImageZoomStage({ src, alt, compact = false, zoom, onZoomChange }
           ref={imgRef}
           src={src}
           alt={alt}
-          onLoad={recomputeFit}
+          onLoad={() => {
+            recomputeFit();
+          }}
           className={`${styles.imageStageImg}${fitMode ? ` ${styles.imageStageImgFit}` : ""}`}
           style={fitMode ? undefined : { zoom: activeZoom }}
         />

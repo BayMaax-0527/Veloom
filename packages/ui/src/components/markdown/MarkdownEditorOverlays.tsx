@@ -11,7 +11,17 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../primitives/Dialog.js";
 import { FloatingSelectionBar, type FloatingSelectionAnchor } from "../FloatingSelectionBar.js";
 import type { HeadingItem } from "./MarkdownEditorHelpers.js";
 
@@ -80,9 +90,11 @@ export function MarkdownFindReplaceBar({
           className="text-input mm-input"
           style={{ flex: 1 }}
           placeholder={t("mr.find.placeholder")}
+          aria-label={t("mr.find.placeholder")}
           value={findQuery}
           onChange={(e) => onFindQueryChange(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") onJumpMatch(e.shiftKey ? -1 : 1);
             if (e.key === "Escape") onClose();
           }}
@@ -97,6 +109,7 @@ export function MarkdownFindReplaceBar({
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(-1)}
           title={t("mr.common.prev")}
+          aria-label={t("mr.common.prev")}
         >
           <ChevronUp size={13} />
         </button>
@@ -106,10 +119,17 @@ export function MarkdownFindReplaceBar({
           disabled={matchCount === 0}
           onClick={() => onJumpMatch(1)}
           title={t("mr.common.next")}
+          aria-label={t("mr.common.next")}
         >
           <ChevronDown size={13} />
         </button>
-        <button type="button" className="icon-btn-sm" onClick={onClose} title={t("mr.common.close")}>
+        <button
+          type="button"
+          className="icon-btn-sm"
+          onClick={onClose}
+          title={t("mr.common.close")}
+          aria-label={t("mr.common.close")}
+        >
           <X size={13} />
         </button>
       </div>
@@ -118,6 +138,7 @@ export function MarkdownFindReplaceBar({
           className="text-input mm-input"
           style={{ flex: 1 }}
           placeholder={t("mr.find.replacePlaceholder")}
+          aria-label={t("mr.find.replacePlaceholder")}
           value={replaceQuery}
           onChange={(e) => onReplaceQueryChange(e.target.value)}
         />
@@ -196,45 +217,39 @@ export function MarkdownRevisionExitModal({
   const { t } = useT();
   const [beforeCount, afterCount] = t("mr.overlay.exitRevisionBody", { count: "\u0000" }).split("\u0000");
   return (
-    <div
-      className="mm-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancel();
       }}
     >
-      <div
-        className="mm-modal-box"
-        role="dialog"
+      <DialogContent
+        size="sm"
         aria-modal="true"
-        aria-label={t("mr.overlay.exitRevisionTitle")}
+        onEscapeKeyDown={(e) => {
+          if (isImeComposing(e)) e.preventDefault();
+        }}
       >
-        <div className="mm-modal-head">
-          <span>{t("mr.overlay.exitRevisionTitle")}</span>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title={t("mr.common.close")}
-            aria-label={t("mr.common.close")}
-            onClick={onCancel}
-          >
-            <X size={14} />
-          </button>
-        </div>
-        <div className="mm-modal-body">
-          {beforeCount}
-          <strong>{pendingCount}</strong>
-          {afterCount}
-        </div>
-        <div className="mm-modal-foot">
+        <DialogHeader closeLabel={t("mr.common.close")}>
+          <DialogTitle>{t("mr.overlay.exitRevisionTitle")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <DialogDescription>
+            {beforeCount}
+            <strong>{pendingCount}</strong>
+            {afterCount}
+          </DialogDescription>
+        </DialogBody>
+        <DialogFooter>
           <button type="button" className="btn-ghost" onClick={onCancel}>
             {t("mr.overlay.continueReview")}
           </button>
           <button type="button" className="btn-primary" onClick={onConfirm}>
             {t("mr.overlay.keepAndExit")}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

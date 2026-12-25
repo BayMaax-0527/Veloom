@@ -86,8 +86,40 @@ export function RightWorkbenchTabStrip({
 }: RightWorkbenchTabStripProps) {
   const { t } = useT();
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [overflowLeft, setOverflowLeft] = useState(false);
   const [overflowRight, setOverflowRight] = useState(false);
+
+  const activeIdx = tabs.findIndex((tab) => tab.id === activeTabId);
+  const focusableIdx = activeIdx >= 0 ? activeIdx : 0;
+
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+      if (tabs.length === 0) return;
+      let nextIdx: number | null = null;
+      if (e.key === "ArrowRight") {
+        nextIdx = (idx + 1) % tabs.length;
+      } else if (e.key === "ArrowLeft") {
+        nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      } else if (e.key === "Home") {
+        nextIdx = 0;
+      } else if (e.key === "End") {
+        nextIdx = tabs.length - 1;
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const current = tabs[idx];
+        if (current) onSelectTab(current.id);
+        return;
+      }
+      if (nextIdx === null) return;
+      e.preventDefault();
+      const targetTab = tabs[nextIdx];
+      if (!targetTab) return;
+      onSelectTab(targetTab.id);
+      tabRefs.current[targetTab.id]?.focus();
+    },
+    [tabs, onSelectTab]
+  );
 
   // Sync horizontal overflow fade indicators on the dockkit tab strip
   const syncTabOverflow = useCallback(() => {
@@ -118,10 +150,12 @@ export function RightWorkbenchTabStrip({
   }, [activeTabId, tabs.length, visible, syncTabOverflow]);
 
   return (
-    <div className="rp-tabstrip" role="tablist" aria-label={t("dr.strip.tabListAria")}>
+    <div className="rp-tabstrip">
       <div
         ref={tabsScrollRef}
         className="rp-tabs-scroll"
+        role="tablist"
+        aria-label={t("dr.strip.tabListAria")}
         data-overflow-left={overflowLeft ? "true" : undefined}
         data-overflow-right={overflowRight ? "true" : undefined}
         onScroll={syncTabOverflow}
@@ -134,11 +168,27 @@ export function RightWorkbenchTabStrip({
       >
         {tabs.map((tab, idx) => {
           const isActive = tab.id === activeTabId;
+          const isFocusable = idx === focusableIdx;
           const nextIsActive = tabs[idx + 1]?.id === activeTabId;
           const isSoleGuide = tabs.length === 1 && tab.kind === "guide";
           const canClose = !isSoleGuide;
           const displayTitle =
             tab.kind === "guide" ? (loomiMode ? t("dr.matters") : t("dr.newTab")) : tab.title;
+          const tabTitle =
+            tab.kind === "agent" ||
+            tab.kind === "plan_preview" ||
+            tab.kind === "sidechat" ||
+            tab.kind === "subagent"
+              ? tab.title
+              : tab.kind === "browser"
+                ? tab.currentUrl || t("dr.builtinBrowser")
+                : tab.kind === "preview"
+                  ? tab.entry.relativePath
+                  : tab.kind === "files"
+                    ? t("dr.strip.filesTitle")
+                    : loomiMode
+                      ? t("dr.strip.loomiGuideTitle")
+                      : t("dr.strip.startTitle");
           return (
             <div
               key={tab.id}
@@ -149,42 +199,46 @@ export function RightWorkbenchTabStrip({
               data-quiet={isSoleGuide ? "true" : undefined}
             >
               <div
-                role="tab"
-                tabIndex={isActive ? 0 : -1}
-                aria-selected={isActive}
                 className={`rp-tab ${isActive ? "active" : ""} ${isSoleGuide ? "quiet" : ""}`}
-                onClick={() => onSelectTab(tab.id)}
                 onAuxClick={(e) => {
                   if (e.button === 1 && canClose) {
                     e.preventDefault();
                     onCloseTab(tab.id);
                   }
                 }}
-                title={
-                  tab.kind === "agent" ||
-                  tab.kind === "plan_preview" ||
-                  tab.kind === "sidechat" ||
-                  tab.kind === "subagent"
-                    ? tab.title
-                    : tab.kind === "browser"
-                      ? tab.currentUrl || t("dr.builtinBrowser")
-                      : tab.kind === "preview"
-                        ? tab.entry.relativePath
-                        : tab.kind === "files"
-                          ? t("dr.strip.filesTitle")
-                          : loomiMode
-                            ? t("dr.strip.loomiGuideTitle")
-                            : t("dr.strip.startTitle")
-                }
               >
-                <span className="rp-tab-icon" data-tab-kind={tab.kind}>
-                  <TabIcon tab={tab} loomiMode={loomiMode} />
-                </span>
-                <span className="rp-tab-title">{displayTitle}</span>
+                <button
+                  ref={(el) => {
+                    tabRefs.current[tab.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  tabIndex={isFocusable ? 0 : -1}
+                  aria-selected={isActive}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    flex: 1,
+                    minWidth: 0,
+                    height: "100%",
+                    textAlign: "left",
+                    cursor: "inherit",
+                  }}
+                  onClick={() => onSelectTab(tab.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  title={tabTitle}
+                >
+                  <span className="rp-tab-icon" data-tab-kind={tab.kind}>
+                    <TabIcon tab={tab} loomiMode={loomiMode} />
+                  </span>
+                  <span className="rp-tab-title">{displayTitle}</span>
+                </button>
                 {canClose && (
                   <button
                     type="button"
                     className="rp-tab-close"
+                    tabIndex={isFocusable ? 0 : -1}
                     title={t("dr.strip.closeTab", { title: displayTitle })}
                     aria-label={t("dr.strip.closeTab", { title: displayTitle })}
                     onClick={(e) => {

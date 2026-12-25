@@ -413,6 +413,7 @@ export function MarkdownEditorHeader({
             className="mde-fmt-btn"
             disabled={!canUndo}
             title={t("mr.format.undoShortcut")}
+            aria-label={t("mr.format.undoShortcut")}
             onClick={onUndo}
           >
             <Undo2 size={13} />
@@ -423,6 +424,7 @@ export function MarkdownEditorHeader({
             className="mde-fmt-btn"
             disabled={!canRedo}
             title={t("mr.format.redoShortcut")}
+            aria-label={t("mr.format.redoShortcut")}
             onClick={onRedo}
           >
             <Redo2 size={13} />
@@ -436,6 +438,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="h1"
                 className="mde-fmt-btn"
                 title={t("mr.block.heading1")}
+                aria-label={t("mr.block.heading1")}
                 onClick={() => onApplyLinePrefix("# ")}
               >
                 <Heading1 size={13} />
@@ -445,6 +448,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="h2"
                 className="mde-fmt-btn"
                 title={t("mr.block.heading2")}
+                aria-label={t("mr.block.heading2")}
                 onClick={() => onApplyLinePrefix("## ")}
               >
                 <Heading2 size={13} />
@@ -454,6 +458,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="h3"
                 className="mde-fmt-btn"
                 title={t("mr.block.heading3")}
+                aria-label={t("mr.block.heading3")}
                 onClick={() => onApplyLinePrefix("### ")}
               >
                 <Heading3 size={13} />
@@ -465,6 +470,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="bold"
                 className="mde-fmt-btn"
                 title={t("mr.format.boldSourceShortcut")}
+                aria-label={t("mr.format.boldSourceShortcut")}
                 onClick={() => onApplyWrap("**", "**", t("mr.source.sampleBold"))}
               >
                 <Bold size={13} />
@@ -474,6 +480,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="italic"
                 className="mde-fmt-btn"
                 title={t("mr.format.italicShortcut")}
+                aria-label={t("mr.format.italicShortcut")}
                 onClick={() => onApplyWrap("*", "*", t("mr.source.sampleItalic"))}
               >
                 <Italic size={13} />
@@ -483,6 +490,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="underline"
                 className="mde-fmt-btn"
                 title={t("mr.format.underlineShortcut")}
+                aria-label={t("mr.format.underlineShortcut")}
                 onClick={() => onApplyWrap("<u>", "</u>", t("mr.source.sampleUnderline"))}
               >
                 <Underline size={13} />
@@ -492,6 +500,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="strike"
                 className="mde-fmt-btn"
                 title={t("mr.format.strikethrough")}
+                aria-label={t("mr.format.strikethrough")}
                 onClick={() => onApplyWrap("~~", "~~", t("mr.source.sampleStrike"))}
               >
                 <Strikethrough size={13} />
@@ -501,6 +510,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="highlight"
                 className="mde-fmt-btn"
                 title={t("mr.format.highlight")}
+                aria-label={t("mr.format.highlight")}
                 onClick={() => onApplyWrap("==", "==", t("mr.source.sampleHighlight"))}
               >
                 <Highlighter size={13} />
@@ -510,6 +520,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="code"
                 className="mde-fmt-btn"
                 title={t("mr.format.inlineCodeShortcut")}
+                aria-label={t("mr.format.inlineCodeShortcut")}
                 onClick={() => onApplyWrap("`", "`", "code")}
               >
                 <Code size={13} />
@@ -521,6 +532,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="align"
                 className="mde-fmt-btn"
                 title={t("mr.align.centerBlock")}
+                aria-label={t("mr.align.centerBlock")}
                 onClick={() =>
                   onApplyWrap(
                     '<div style="text-align: center">\n\n',
@@ -536,6 +548,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="list"
                 className="mde-fmt-btn"
                 title={t("mr.block.bulletList")}
+                aria-label={t("mr.block.bulletList")}
                 onClick={() => onApplyLinePrefix("- ")}
               >
                 <List size={13} />
@@ -545,6 +558,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="list-ordered"
                 className="mde-fmt-btn"
                 title={t("mr.block.numberList")}
+                aria-label={t("mr.block.numberList")}
                 onClick={() => onApplyLinePrefix("1. ")}
               >
                 <ListOrdered size={13} />
@@ -554,6 +568,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="check"
                 className="mde-fmt-btn"
                 title={t("mr.block.todoList")}
+                aria-label={t("mr.block.todoList")}
                 onClick={() => onApplyLinePrefix("- [ ] ")}
               >
                 <CheckSquare size={13} />
@@ -563,6 +578,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="quote"
                 className="mde-fmt-btn"
                 title={t("mr.block.quote")}
+                aria-label={t("mr.block.quote")}
                 onClick={() => onApplyLinePrefix("> ")}
               >
                 <Quote size={13} />
@@ -572,6 +588,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="codeblock"
                 className="mde-fmt-btn"
                 title={t("mr.block.codeBlock")}
+                aria-label={t("mr.block.codeBlock")}
                 onClick={() => onInsertSnippet("```\n\n```\n")}
               >
                 <Code2 size={13} />
@@ -581,6 +598,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="table"
                 className="mde-fmt-btn"
                 title={t("mr.insert.table")}
+                aria-label={t("mr.insert.table")}
                 onClick={() => onInsertSnippet(t("mr.source.tableSnippet"))}
               >
                 <Table2 size={13} />
@@ -590,6 +608,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="link"
                 className="mde-fmt-btn"
                 title={t("mr.insert.link")}
+                aria-label={t("mr.insert.link")}
                 onClick={() => onApplyWrap("[", "](https://)", t("mr.source.sampleLinkText"))}
               >
                 <Link2 size={13} />
@@ -600,6 +619,7 @@ export function MarkdownEditorHeader({
                   data-tool-id="attachment"
                   className="mde-fmt-btn"
                   title={t("mr.insert.attachmentHint")}
+                  aria-label={t("mr.insert.attachmentHint")}
                   onClick={onOpenAttachmentPicker}
                 >
                   <Paperclip size={13} />
@@ -611,6 +631,7 @@ export function MarkdownEditorHeader({
                   data-tool-id="image"
                   className="mde-fmt-btn"
                   title={t("mr.insert.localImage")}
+                  aria-label={t("mr.insert.localImage")}
                   onClick={onOpenImageUpload}
                 >
                   <ImagePlus size={13} />
@@ -621,6 +642,7 @@ export function MarkdownEditorHeader({
                 data-tool-id="hr"
                 className="mde-fmt-btn"
                 title={t("mr.block.divider")}
+                aria-label={t("mr.block.divider")}
                 onClick={() => onInsertSnippet("---\n")}
               >
                 <Minus size={13} />

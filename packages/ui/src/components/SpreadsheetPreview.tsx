@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { SpreadsheetPreviewData, SpreadsheetSearchLocation } from "../../../shared/src/Types.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { formatIpcError } from "../app/ErrorMessages.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -504,31 +505,26 @@ function SpreadsheetGrid({
       className={`sheet-wrap${compact ? " compact" : ""}`}
       tabIndex={edit.editMode ? -1 : undefined}
       onKeyDown={(e) => {
-        if (!edit.editMode) return;
+        if (!edit.editMode || isImeComposing(e)) return;
         const mod = e.metaKey || e.ctrlKey;
+        const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const targetEl = e.target instanceof HTMLElement ? e.target : null;
+        const isEditableField = (el: HTMLElement | null) =>
+          Boolean(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable));
+        const inTextField = isEditableField(activeEl) || isEditableField(targetEl);
         if (mod && e.key.toLowerCase() === "s") {
           e.preventDefault();
           formula.handleSave();
           return;
         }
-        if (
-          mod &&
-          e.key.toLowerCase() === "z" &&
-          !edit.editingCell &&
-          document.activeElement?.tagName !== "INPUT"
-        ) {
+        if (mod && e.key.toLowerCase() === "z" && !edit.editingCell && !inTextField) {
           e.preventDefault();
           formula.clearPendingFormulaTarget();
           if (e.shiftKey) edit.handleRedo();
           else edit.handleUndo();
           return;
         }
-        if (
-          !edit.editingCell &&
-          selection &&
-          (e.key === "Enter" || e.key === "F2") &&
-          document.activeElement?.tagName !== "INPUT"
-        ) {
+        if (!edit.editingCell && selection && (e.key === "Enter" || e.key === "F2") && !inTextField) {
           e.preventDefault();
           edit.startInlineEdit(selection.r1, selection.c1, activeCellValue);
         }
@@ -591,7 +587,7 @@ function SpreadsheetGrid({
                     if (!filterText.trim()) setFilterExpanded(false);
                   }}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (isImeComposing(e)) return;
                     if (e.key === "Escape") {
                       e.preventDefault();
                       setFilterText("");
@@ -819,7 +815,7 @@ function SpreadsheetGrid({
                               )
                             }
                             onKeyDown={(e) => {
-                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                              if (isImeComposing(e)) return;
                               if (e.key === "Enter") {
                                 e.preventDefault();
                                 edit.commitCellEdit(

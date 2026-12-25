@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { BrowserBridgeControlState, PromptAttachment } from "../../../shared/src/Types.js";
 import type { ElectronWebviewElement } from "../Global.d.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
 import { useFloatingToast } from "./FloatingToast.js";
@@ -256,6 +257,7 @@ export function RightBrowserTab({
       setOpenPopover(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       if (e.key === "Escape") setOpenPopover(null);
     };
     const onBlur = () => setOpenPopover(null);
@@ -591,6 +593,11 @@ export function RightBrowserTab({
             value={addressInput}
             onChange={(e) => setAddressInput(e.target.value)}
             onFocus={(e) => e.currentTarget.select()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && isImeComposing(e)) {
+                e.preventDefault();
+              }
+            }}
           />
         </form>
 

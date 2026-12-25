@@ -12,6 +12,7 @@ import { extractDroppedPayload } from "../components/ChatAttachments.js";
 import { QuickConversationOptions } from "../components/QuickConversationOptions.js";
 import { VeloomBrandMark } from "../components/VeloomBrandMark.js";
 import type { QuickSourceItem } from "./AppTypes.js";
+import { isImeComposing } from "./ImeGuard.js";
 import { useT } from "./UseLocale.js";
 
 export interface AppQuickChatProps {
@@ -164,6 +165,7 @@ export function AppQuickChat(props: AppQuickChatProps) {
       data-pinned={quickDocked || undefined}
       onPointerDownCapture={onRememberQuickFocus}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key !== "Escape" || e.defaultPrevented || !quickVisible) return;
         e.stopPropagation();
         onCollapseQuick();

@@ -8,14 +8,12 @@ import {
   Image as ImageIcon,
   Maximize2,
   RefreshCw,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useT } from "../app/UseLocale.js";
 import { getVeloomClient } from "../services/VeloomClient.js";
 import { confirmAction } from "./ConfirmDialog.js";
-import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
+import { ResponsiveToolbarActions } from "./EditorTools.js";
 
 export function formatPreviewFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -91,12 +89,12 @@ export interface DocumentPreviewHeaderProps {
   isSheet: boolean;
   isVideo: boolean;
   isImage: boolean;
-  hasImageData: boolean;
-  loading: boolean;
-  errorText: string | null;
+  hasImageData?: boolean;
+  loading?: boolean;
+  errorText?: string | null;
   mediaMeta: string | null;
-  imageZoom: number;
-  setImageZoom: React.Dispatch<React.SetStateAction<number>>;
+  imageZoom?: number;
+  setImageZoom?: React.Dispatch<React.SetStateAction<number>>;
   fileActions: ReactNode;
 }
 
@@ -105,69 +103,10 @@ export function DocumentPreviewHeader({
   isSheet,
   isVideo,
   isImage,
-  hasImageData,
-  loading,
-  errorText,
   mediaMeta,
-  imageZoom,
-  setImageZoom,
   fileActions,
 }: DocumentPreviewHeaderProps) {
   const { t } = useT();
-  const zoomPercent = Math.round(imageZoom * 100);
-  const previewToolbarItems: ToolbarActionItem[] =
-    isImage && hasImageData && !loading && !errorText
-      ? [
-          {
-            id: "img-zoom",
-            label: t("cc.preview.zoomLabel", { percent: zoomPercent }),
-            icon: <ZoomIn size={14} />,
-            priority: 10,
-            control: (
-              <div className="vl-capsule-view" role="group" aria-label={t("cc.preview.imageZoomAria")}>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title={t("cc.preview.zoomOut")}
-                  aria-label={t("cc.preview.zoomOut")}
-                  onClick={() => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                >
-                  <ZoomOut size={13} />
-                </button>
-                <span className="dp-zoom-label">{zoomPercent}%</span>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title={t("cc.preview.zoomIn")}
-                  aria-label={t("cc.preview.zoomIn")}
-                  onClick={() => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                >
-                  <ZoomIn size={13} />
-                </button>
-              </div>
-            ),
-            submenu: [
-              {
-                id: "img-zoom-in",
-                label: t("cc.preview.zoomInPercent", { percent: zoomPercent }),
-                icon: <ZoomIn size={14} />,
-                onSelect: () => setImageZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
-              },
-              {
-                id: "img-zoom-out",
-                label: t("cc.preview.zoomOut"),
-                icon: <ZoomOut size={14} />,
-                onSelect: () => setImageZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
-              },
-              {
-                id: "img-zoom-reset",
-                label: t("cc.preview.zoomReset"),
-                onSelect: () => setImageZoom(1),
-              },
-            ],
-          },
-        ]
-      : [];
 
   return (
     <header className="rp-subtoolbar" role="toolbar" aria-label={t("cc.preview.toolbarAria")}>
@@ -202,7 +141,7 @@ export function DocumentPreviewHeader({
       </div>
       <div className="rp-subtoolbar-actions">
         <ResponsiveToolbarActions
-          items={previewToolbarItems}
+          items={[]}
           menuLabel={t("cc.preview.moreFileActions")}
           extraMenuChildren={fileActions}
         />

@@ -8,7 +8,7 @@
     flex-shrink: 0;
     border-radius: var(--vl-radius-lg);
     overflow: hidden;
-    background: var(--vl-surface);
+    background: var(--vl-paper-canvas-bg);
     border: var(--vl-border-width) solid var(--vl-border-l1);
     box-shadow: var(--vl-elevation-panel);
     transition:
@@ -28,12 +28,25 @@
     top: 0;
     left: 0;
     transform-origin: top left;
-    background-color: var(--vl-surface);
+    background-color: var(--vl-paper-canvas-bg);
+    color: var(--vl-on-light-highlight);
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
     overflow: hidden;
     user-select: text;
+  }
+
+  .stageDark {
+    color: var(--vl-on-vivid);
+  }
+
+  .blockOnLight {
+    color: var(--vl-on-light-highlight);
+  }
+
+  .blockOnDark {
+    color: var(--vl-on-vivid);
   }
 
   .block {
@@ -131,7 +144,7 @@
   }
 
   .tableCell {
-    border: var(--vl-border-width) solid var(--vl-border-l2);
+    border: var(--vl-border-width) solid color-mix(in srgb, currentColor 20%, transparent);
     padding: 4px 8px;
     vertical-align: middle;
     word-break: break-word;
@@ -145,7 +158,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--vl-muted);
+    color: color-mix(in srgb, currentColor 65%, transparent);
     font-size: var(--vl-text-md);
   }
 
@@ -154,6 +167,7 @@
     height: 14px;
     border-radius: var(--vl-radius-xs);
     border: var(--vl-border-width) solid var(--vl-border-l2);
+    background-color: var(--vl-paper-canvas-bg);
     flex-shrink: 0;
     background-size: cover;
     background-position: center;

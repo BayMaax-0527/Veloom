@@ -10,7 +10,14 @@
 
 /* Keep the collapsed launcher off confirmation controls. Preserve any open conversation. */
 body:has(.lc-delivery-submit) .vl-quick-chat:not([data-pinned], [data-expanded]),
-body:has(.vl-settings-mask, .vl-dialog-overlay, .vl-cli-dialog-mask, .cmdk-backdrop, .schedule-detail)
+body:has(
+    .vl-settings-mask,
+    .vl-dialog-overlay,
+    .vl-cli-dialog-mask,
+    .cmdk-backdrop,
+    .schedule-detail,
+    [role="dialog"][aria-modal="true"]
+  )
   .vl-quick-chat:not([data-pinned]) {
   opacity: 0;
   visibility: hidden;

@@ -668,7 +668,6 @@ export function PdfPreview({
               pageNumber,
               numPages,
               pageInput,
-              zoom,
               searchOpen,
               canEdit: isEditable,
               editMode: workbench.editMode,
@@ -679,7 +678,6 @@ export function PdfPreview({
               onCommitPageInput: commitPageInput,
               onResetPageInput: () => setPageInput(String(pageNumber)),
               onGoPage: goPage,
-              onZoomChange: setZoom,
               onToggleSearch: () => {
                 if (searchOpen) setSearchOpen(false);
                 else openSearchBar();

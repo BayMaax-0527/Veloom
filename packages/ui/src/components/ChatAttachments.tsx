@@ -1,3 +1,4 @@
+import * as RadixDialog from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,7 +21,17 @@ import {
   X,
 } from "lucide-react";
 import { t } from "@veloom/shared/I18n.js";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../primitives/Dialog.js";
 import { MindMapBranchLabel } from "./mindmap/MindMapBranchSelection.js";
 import { matterCaption } from "./CoreOverview.js";
 import { LoomGraphIcon } from "./LoomGraphIcon.js";
@@ -494,37 +505,56 @@ export function AttachmentImageLightbox({
   onClose: () => void;
 }) {
   const { t: tr } = useT();
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      className="vl-lightbox"
-      role="dialog"
-      aria-modal="true"
-      aria-label={tr("cm.att.imagePreviewAria", { alt })}
-      onClick={onClose}
+  const titleText = tr("cm.att.imagePreviewAria", { alt });
+  return (
+    <RadixDialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
     >
-      <button
-        type="button"
-        className="vl-lightbox-close"
-        title={tr("cm.att.closeImagePreview")}
-        aria-label={tr("cm.att.closeImagePreview")}
-        onClick={(e) => {
-          e.stopPropagation();
-          onClose();
-        }}
-      >
-        <X size={18} />
-      </button>
-      <img className="vl-lightbox-img" src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
-    </div>,
-    document.body
+      <RadixDialog.Portal>
+        <RadixDialog.Content
+          className="vl-lightbox"
+          aria-modal="true"
+          aria-label={titleText}
+          aria-describedby={undefined}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (isImeComposing(e)) e.preventDefault();
+          }}
+        >
+          <RadixDialog.Title
+            style={{
+              position: "absolute",
+              width: 1,
+              height: 1,
+              padding: 0,
+              margin: -1,
+              overflow: "hidden",
+              clip: "rect(0, 0, 0, 0)",
+              whiteSpace: "nowrap",
+              border: 0,
+            }}
+          >
+            {titleText}
+          </RadixDialog.Title>
+          <RadixDialog.Close asChild>
+            <button
+              type="button"
+              className="vl-lightbox-close"
+              title={tr("cm.att.closeImagePreview")}
+              aria-label={tr("cm.att.closeImagePreview")}
+            >
+              <X size={18} />
+            </button>
+          </RadixDialog.Close>
+          <img className="vl-lightbox-img" src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
+        </RadixDialog.Content>
+      </RadixDialog.Portal>
+    </RadixDialog.Root>
   );
 }
 
@@ -676,14 +706,8 @@ export function ComposerAttachmentRail({
                   ? tr("cm.att.typeFolder")
                   : tr("cm.att.typeFile");
             const removeLabel = tr("cm.att.removeTyped", { type: removeType, name: att.name });
-            return (
-              <div
-                className={`vl-att-item vl-att-file-card${isPasted ? " is-clickable" : ""}`}
-                key={matterSelectionKey(att)}
-                title={tooltip}
-                data-att-category={cat}
-                onClick={isPasted ? () => setPreviewPasted(att) : undefined}
-              >
+            const cardContent = (
+              <>
                 <span className={`vl-att-file-icon is-${cat}`} aria-hidden="true">
                   <AttachmentTypeGlyph attachment={att} size={18} />
                 </span>
@@ -705,6 +729,35 @@ export function ComposerAttachmentRail({
                     )}
                   </span>
                 </span>
+              </>
+            );
+            return (
+              <div
+                className={`vl-att-item vl-att-file-card${isPasted ? " is-clickable" : ""}`}
+                key={matterSelectionKey(att)}
+                title={tooltip}
+                data-att-category={cat}
+              >
+                {isPasted ? (
+                  <button
+                    type="button"
+                    aria-label={tooltip}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 10,
+                      flex: 1,
+                      minWidth: 0,
+                      height: "100%",
+                      textAlign: "left",
+                    }}
+                    onClick={() => setPreviewPasted(att)}
+                  >
+                    {cardContent}
+                  </button>
+                ) : (
+                  cardContent
+                )}
                 <button
                   type="button"
                   className="vl-att-remove"
@@ -741,58 +794,52 @@ export function ComposerAttachmentRail({
           onClose={() => setPreviewImg(null)}
         />
       )}
-      {previewPasted &&
-        createPortal(
-          <div className="vl-pasted-preview-backdrop" onMouseDown={() => setPreviewPasted(null)}>
-            <div
-              className="vl-pasted-preview-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label={previewPasted.name}
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="vl-pasted-preview-head">
-                <div>
-                  <strong>{previewPasted.name}</strong>
-                  <span>{attachmentMetaText(previewPasted)}</span>
-                </div>
-                <button
-                  type="button"
-                  className="icon-btn-sm"
-                  data-tooltip={tr("cm.common.closePreview")}
-                  aria-label={tr("cm.common.closePreview")}
-                  onClick={() => setPreviewPasted(null)}
-                >
-                  <X size={15} />
-                </button>
-              </div>
+      <Dialog
+        open={Boolean(previewPasted)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewPasted(null);
+        }}
+      >
+        {previewPasted && (
+          <DialogContent
+            size="lg"
+            aria-modal="true"
+            onEscapeKeyDown={(e) => {
+              if (isImeComposing(e)) e.preventDefault();
+            }}
+          >
+            <DialogHeader closeLabel={tr("cm.common.closePreview")}>
+              <DialogTitle>{previewPasted.name}</DialogTitle>
+              <DialogDescription>{attachmentMetaText(previewPasted)}</DialogDescription>
+            </DialogHeader>
+            <DialogBody>
               <pre className="vl-pasted-preview-body">{previewPasted.previewText ?? ""}</pre>
-              <div className="vl-pasted-preview-foot">
-                {onExpandPastedText && (
-                  <button
-                    type="button"
-                    className="vl-capsule-pill vl-capsule-neutral"
-                    onClick={() => {
-                      const target = previewPasted;
-                      setPreviewPasted(null);
-                      onExpandPastedText(target);
-                    }}
-                  >
-                    {tr("cm.att.expandToInput")}
-                  </button>
-                )}
+            </DialogBody>
+            <DialogFooter>
+              {onExpandPastedText && (
                 <button
                   type="button"
-                  className="vl-capsule-pill vl-capsule-primary"
-                  onClick={() => setPreviewPasted(null)}
+                  className="vl-capsule-pill vl-capsule-neutral"
+                  onClick={() => {
+                    const target = previewPasted;
+                    setPreviewPasted(null);
+                    onExpandPastedText(target);
+                  }}
                 >
-                  {tr("common.close")}
+                  {tr("cm.att.expandToInput")}
                 </button>
-              </div>
-            </div>
-          </div>,
-          document.body
+              )}
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-primary"
+                onClick={() => setPreviewPasted(null)}
+              >
+                {tr("common.close")}
+              </button>
+            </DialogFooter>
+          </DialogContent>
         )}
+      </Dialog>
     </>
   );
 }

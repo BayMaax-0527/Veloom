@@ -840,6 +840,25 @@ body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage .selection
   width: min(460px, calc(100vw - 24px));
 }
 
+.vl-doc-selection-float.is-narrow {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  border-radius: var(--vl-radius-lg);
+}
+
+.vl-doc-selection-float.is-narrow .vl-doc-selection-float-label {
+  max-width: 120px;
+}
+
+.vl-doc-selection-float.is-narrow .vl-doc-selection-float-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vl-doc-selection-float.is-narrow .vl-doc-selection-float-input {
+  min-width: 96px;
+}
+
 .vl-doc-selection-float-label {
   font-size: var(--vl-text-xs);
   font-weight: 500;

@@ -1,8 +1,16 @@
 import React from "react";
-import { X } from "lucide-react";
 import { formatAttachmentKindLabel } from "../../../../shared/src/AttachmentTypes.js";
 import type { MindMapDocument, MindMapRef } from "../../../../shared/src/Mindmap.js";
+import { isImeComposing } from "../../app/ImeGuard.js";
 import { useT } from "../../app/UseLocale.js";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../primitives/Dialog.js";
 import {
   AttachmentKindIcon,
   WorkspaceAttachmentPicker,
@@ -94,156 +102,168 @@ export function MindMapModals(props: MindMapModalsProps) {
     );
   }
 
+  const modalTitle =
+    dialog.kind === "url"
+      ? t("ms.mm.insertWebLink")
+      : dialog.kind === "fileView"
+        ? t("ms.mm.modal.refsTitle")
+        : dialog.kind === "keys"
+          ? t("ms.mm.modal.shortcutsTitle")
+          : dialog.kind === "aiRewrite"
+            ? t("ms.mm.aiRewriteSelected")
+            : t("ms.mm.modal.analysisTitle");
+
   return (
-    <div className="mm-modal-backdrop" onMouseDown={onClose}>
-      <div className="mm-modal-box" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="mm-modal-head">
-          <strong>
-            {dialog.kind === "url"
-              ? t("ms.mm.insertWebLink")
-              : dialog.kind === "fileView"
-                ? t("ms.mm.modal.refsTitle")
-                : dialog.kind === "keys"
-                  ? t("ms.mm.modal.shortcutsTitle")
-                  : dialog.kind === "aiRewrite"
-                    ? t("ms.mm.aiRewriteSelected")
-                    : t("ms.mm.modal.analysisTitle")}
-          </strong>
-          <button
-            type="button"
-            className="icon-btn-sm"
-            title={t("ms.common.close")}
-            aria-label={t("ms.common.close")}
-            onClick={onClose}
-          >
-            <X size={13} />
-          </button>
-        </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        size={dialog.kind === "fileView" || dialog.kind === "keys" ? "md" : "sm"}
+        aria-modal="true"
+        aria-describedby={undefined}
+        onEscapeKeyDown={(e) => {
+          if (isImeComposing(e)) e.preventDefault();
+        }}
+      >
+        <DialogHeader closeLabel={t("ms.common.close")}>
+          <DialogTitle>{modalTitle}</DialogTitle>
+        </DialogHeader>
 
-        <div className="mm-modal-body">
-          {dialog.kind === "url" && (
-            <>
-              <input
-                className="text-input mm-modal-input-full"
-                placeholder="https://..."
-                value={dialogValue}
-                autoFocus
-                onChange={(e) => onSetDialogValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) onSubmitUrl();
-                }}
-              />
-              {dialogError && <div className="mm-modal-error">{dialogError}</div>}
-            </>
-          )}
+        <DialogBody>
+          <div className="mm-modal-body" style={{ padding: 0 }}>
+            {dialog.kind === "url" && (
+              <>
+                <input
+                  className="text-input mm-modal-input-full"
+                  placeholder="https://..."
+                  value={dialogValue}
+                  autoFocus
+                  onChange={(e) => onSetDialogValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter") onSubmitUrl();
+                  }}
+                />
+                {dialogError && <div className="mm-modal-error">{dialogError}</div>}
+              </>
+            )}
 
-          {dialog.kind === "fileView" && (
-            <>
-              <div className="mm-ref-view-title">{dialog.nodeName}</div>
-              <div className="mm-ref-view-list">
-                {dialog.refs.map((ref) => {
-                  const kindBadge =
-                    ref.kind === "loom_note"
-                      ? t("ms.mm.loomNoteBadge")
-                      : formatAttachmentKindLabel(ref.target || ref.label);
-                  return (
-                    <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
-                      <AttachmentKindIcon nameOrPath={ref.target || ref.label} size={15} />
-                      <div className="mm-ref-view-meta">
-                        <div className="mm-ref-view-name-row">
-                          <strong>{ref.label}</strong>
-                          <span className="vl-att-kind-tag">{kindBadge}</span>
+            {dialog.kind === "fileView" && (
+              <>
+                <div className="mm-ref-view-title">{dialog.nodeName}</div>
+                <div className="mm-ref-view-list">
+                  {dialog.refs.map((ref) => {
+                    const kindBadge =
+                      ref.kind === "loom_note"
+                        ? t("ms.mm.loomNoteBadge")
+                        : formatAttachmentKindLabel(ref.target || ref.label);
+                    return (
+                      <div key={`${ref.kind}:${ref.target}`} className="mm-ref-view-item">
+                        <AttachmentKindIcon nameOrPath={ref.target || ref.label} size={15} />
+                        <div className="mm-ref-view-meta">
+                          <div className="mm-ref-view-name-row">
+                            <strong>{ref.label}</strong>
+                            <span className="vl-att-kind-tag">{kindBadge}</span>
+                          </div>
+                          <code>{ref.target}</code>
                         </div>
-                        <code>{ref.target}</code>
+                        <button
+                          type="button"
+                          className="btn-ghost mm-tool-btn"
+                          onClick={() => onOpenSingleRef(ref)}
+                        >
+                          {ref.kind === "file" && hasOpenLocalFile
+                            ? t("ms.common.open")
+                            : t("ms.common.copy")}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className="btn-ghost mm-tool-btn"
-                        onClick={() => onOpenSingleRef(ref)}
-                      >
-                        {ref.kind === "file" && hasOpenLocalFile ? t("ms.common.open") : t("ms.common.copy")}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
-          {dialog.kind === "keys" && (
-            <dl className="mm-key-grid">
-              {[
-                [t("ms.mm.key.dblClickNode"), t("ms.mm.key.dblClickNodeDesc")],
-                ["Tab / Enter", t("ms.mm.key.tabEnterDesc")],
-                ["F2 / Delete", t("ms.mm.key.f2DeleteDesc")],
-                [t("ms.mm.key.multiSelect"), t("ms.mm.key.multiSelectDesc")],
-                [t("ms.mm.key.clickEdgeFrame"), t("ms.mm.key.clickEdgeFrameDesc")],
-                [t("ms.mm.key.deleteEdgeFrame"), t("ms.mm.key.deleteEdgeFrameDesc")],
-                ["Cmd / Ctrl + Z / Shift+Z", t("ms.mm.key.undoRedoDesc")],
-                ["Cmd / Ctrl + S", t("ms.mm.key.saveDesc")],
-                [t("ms.mm.key.panZoom"), t("ms.mm.key.panZoomDesc")],
-              ].map(([k, v]) => (
-                <React.Fragment key={k}>
-                  <dt>{v}</dt>
-                  <dd>{k}</dd>
-                </React.Fragment>
-              ))}
-            </dl>
-          )}
+            {dialog.kind === "keys" && (
+              <dl className="mm-key-grid">
+                {[
+                  [t("ms.mm.key.dblClickNode"), t("ms.mm.key.dblClickNodeDesc")],
+                  ["Tab / Enter", t("ms.mm.key.tabEnterDesc")],
+                  ["F2 / Delete", t("ms.mm.key.f2DeleteDesc")],
+                  [t("ms.mm.key.multiSelect"), t("ms.mm.key.multiSelectDesc")],
+                  [t("ms.mm.key.clickEdgeFrame"), t("ms.mm.key.clickEdgeFrameDesc")],
+                  [t("ms.mm.key.deleteEdgeFrame"), t("ms.mm.key.deleteEdgeFrameDesc")],
+                  ["Cmd / Ctrl + Z / Shift+Z", t("ms.mm.key.undoRedoDesc")],
+                  ["Cmd / Ctrl + S", t("ms.mm.key.saveDesc")],
+                  [t("ms.mm.key.panZoom"), t("ms.mm.key.panZoomDesc")],
+                ].map(([k, v]) => (
+                  <React.Fragment key={k}>
+                    <dt>{v}</dt>
+                    <dd>{k}</dd>
+                  </React.Fragment>
+                ))}
+              </dl>
+            )}
 
-          {dialog.kind === "analysis" && (
-            <>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button
-                  type="button"
-                  className={analysisScope === "map" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
-                  onClick={() => onSetAnalysisScope("map")}
-                >
-                  {t("ms.mm.scopeFullMap")}
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedCount === 0}
-                  className={analysisScope === "branch" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
-                  onClick={() => onSetAnalysisScope("branch")}
-                >
-                  {t("ms.mm.scopeSelectedBranchCount", { count: selectedCount })}
-                </button>
-              </div>
-              <textarea
-                className="mm-note-textarea"
-                rows={4}
-                value={dialogValue}
-                autoFocus
-                onChange={(e) => onSetDialogValue(e.target.value)}
-              />
-            </>
-          )}
+            {dialog.kind === "analysis" && (
+              <>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className={analysisScope === "map" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"}
+                    onClick={() => onSetAnalysisScope("map")}
+                  >
+                    {t("ms.mm.scopeFullMap")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedCount === 0}
+                    className={
+                      analysisScope === "branch" ? "btn-primary mm-tool-btn" : "btn-ghost mm-tool-btn"
+                    }
+                    onClick={() => onSetAnalysisScope("branch")}
+                  >
+                    {t("ms.mm.scopeSelectedBranchCount", { count: selectedCount })}
+                  </button>
+                </div>
+                <textarea
+                  className="mm-note-textarea"
+                  rows={4}
+                  value={dialogValue}
+                  autoFocus
+                  onChange={(e) => onSetDialogValue(e.target.value)}
+                />
+              </>
+            )}
 
-          {dialog.kind === "aiRewrite" && (
-            <>
-              <div style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
-                {t("ms.mm.selectedNodesExcerpt", {
-                  count: dialog.nodeIds.length,
-                  excerpt: dialog.excerpt.slice(0, 120),
-                })}
-              </div>
-              <textarea
-                className="mm-note-textarea"
-                rows={3}
-                placeholder={t("ms.mm.aiRewritePlaceholder")}
-                value={dialogValue}
-                autoFocus
-                onChange={(e) => onSetDialogValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") onSubmitAiPrompt();
-                }}
-              />
-            </>
-          )}
-        </div>
+            {dialog.kind === "aiRewrite" && (
+              <>
+                <div style={{ fontSize: "var(--vl-text-xs)", color: "var(--vl-muted)" }}>
+                  {t("ms.mm.selectedNodesExcerpt", {
+                    count: dialog.nodeIds.length,
+                    excerpt: dialog.excerpt.slice(0, 120),
+                  })}
+                </div>
+                <textarea
+                  className="mm-note-textarea"
+                  rows={3}
+                  placeholder={t("ms.mm.aiRewritePlaceholder")}
+                  value={dialogValue}
+                  autoFocus
+                  onChange={(e) => onSetDialogValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") onSubmitAiPrompt();
+                  }}
+                />
+              </>
+            )}
+          </div>
+        </DialogBody>
 
-        <div className="mm-modal-foot">
+        <DialogFooter>
           {dialog.kind === "url" && (
             <>
               <button type="button" className="btn-ghost" onClick={onClose}>
@@ -286,8 +306,8 @@ export function MindMapModals(props: MindMapModalsProps) {
               </button>
             </>
           )}
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

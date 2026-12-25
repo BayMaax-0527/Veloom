@@ -16,10 +16,9 @@ import {
   Sparkles,
   Stamp,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import type { PdfRegionRect } from "@veloom/shared";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { useT } from "../app/UseLocale.js";
 import type { ToolbarActionItem } from "./EditorTools.js";
 import { FloatingSelectionBar, type FloatingSelectionAnchor } from "./FloatingSelectionBar.js";
@@ -79,7 +78,7 @@ export function PdfSearchBar({
           value={searchQuery}
           onChange={(e) => onChangeQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               onJumpHit(e.shiftKey ? -1 : 1);
@@ -102,6 +101,7 @@ export function PdfSearchBar({
           className="icon-btn-sm"
           disabled={searchHitsCount === 0}
           title={t("sf.pdf.prevHit")}
+          aria-label={t("sf.pdf.prevHit")}
           onClick={() => onJumpHit(-1)}
         >
           <ChevronUp size={13} />
@@ -111,11 +111,18 @@ export function PdfSearchBar({
           className="icon-btn-sm"
           disabled={searchHitsCount === 0}
           title={t("sf.pdf.nextHit")}
+          aria-label={t("sf.pdf.nextHit")}
           onClick={() => onJumpHit(1)}
         >
           <ChevronDown size={13} />
         </button>
-        <button type="button" className="icon-btn-sm" title={t("sf.pdf.closeSearch")} onClick={onClose}>
+        <button
+          type="button"
+          className="icon-btn-sm"
+          title={t("sf.pdf.closeSearch")}
+          aria-label={t("sf.pdf.closeSearch")}
+          onClick={onClose}
+        >
           <X size={13} />
         </button>
       </div>
@@ -263,7 +270,7 @@ export function PdfAnchorSelectionBar({
             disabled={saving}
             onChange={(e) => setNoteText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void submitNote();
@@ -285,6 +292,7 @@ export function PdfAnchorSelectionBar({
             type="button"
             className="icon-btn-sm"
             title={t("sf.pdf.cancelBtn")}
+            aria-label={t("sf.pdf.cancelBtn")}
             onClick={() => setNoteOpen(false)}
           >
             <X size={13} />
@@ -349,6 +357,7 @@ export function PdfAnchorSelectionBar({
               className="icon-btn-sm"
               onClick={onClear}
               title={t("sf.common.clearAnchor")}
+              aria-label={t("sf.common.clearAnchor")}
             >
               <X size={13} />
             </button>
@@ -364,7 +373,6 @@ export interface BuildPdfToolbarItemsArgs {
   pageNumber: number;
   numPages: number;
   pageInput: string;
-  zoom: number;
   searchOpen: boolean;
   canEdit: boolean;
   editMode: boolean;
@@ -375,7 +383,6 @@ export interface BuildPdfToolbarItemsArgs {
   onCommitPageInput: () => void;
   onResetPageInput: () => void;
   onGoPage: (next: number) => void;
-  onZoomChange: (updater: (prev: number) => number) => void;
   onToggleSearch: () => void;
   onTogglePanel: (panel: Exclude<PdfEditPanel, "none">) => void;
   onAskHere?: () => void;
@@ -387,7 +394,6 @@ export function buildPdfToolbarItems({
   pageNumber,
   numPages,
   pageInput,
-  zoom,
   searchOpen,
   canEdit,
   editMode,
@@ -398,13 +404,11 @@ export function buildPdfToolbarItems({
   onCommitPageInput,
   onResetPageInput,
   onGoPage,
-  onZoomChange,
   onToggleSearch,
   onTogglePanel,
   onAskHere,
   onAnchorFullPage,
 }: BuildPdfToolbarItemsArgs): ToolbarActionItem[] {
-  const zoomPct = Math.round(zoom * 100);
   const editTools: ToolbarActionItem[] =
     canEdit && editMode
       ? [
@@ -474,6 +478,7 @@ export function buildPdfToolbarItems({
               onChange={(e) => onChangePageInput(e.target.value.replace(/[^\d]/g, ""))}
               onBlur={onCommitPageInput}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   onCommitPageInput();
@@ -516,54 +521,6 @@ export function buildPdfToolbarItems({
       ],
     },
     ...editTools,
-    {
-      id: "pdf-zoom",
-      label: t("sf.common.zoomPct", { pct: zoomPct }),
-      icon: <ZoomIn size={14} />,
-      priority: 30,
-      control: (
-        <div className="vl-capsule-view pdf-zoom-capsule" role="group" aria-label={t("sf.pdf.zoomAria")}>
-          <button
-            type="button"
-            className="vl-capsule-view-btn"
-            onClick={() => onZoomChange((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-            title={t("sf.common.zoomOut")}
-            aria-label={t("sf.common.zoomOut")}
-          >
-            <ZoomOut size={13} />
-          </button>
-          <span className="dp-zoom-label">{zoomPct}%</span>
-          <button
-            type="button"
-            className="vl-capsule-view-btn"
-            onClick={() => onZoomChange((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-            title={t("sf.common.zoomIn")}
-            aria-label={t("sf.common.zoomIn")}
-          >
-            <ZoomIn size={13} />
-          </button>
-        </div>
-      ),
-      submenu: [
-        {
-          id: "pdf-zoom-in",
-          label: t("sf.common.zoomInPct", { pct: zoomPct }),
-          icon: <ZoomIn size={14} />,
-          onSelect: () => onZoomChange((z) => Math.min(2.2, Number((z + 0.15).toFixed(2)))),
-        },
-        {
-          id: "pdf-zoom-out",
-          label: t("sf.common.zoomOut"),
-          icon: <ZoomOut size={14} />,
-          onSelect: () => onZoomChange((z) => Math.max(0.5, Number((z - 0.15).toFixed(2)))),
-        },
-        {
-          id: "pdf-zoom-reset",
-          label: t("sf.common.zoomReset"),
-          onSelect: () => onZoomChange(() => 1),
-        },
-      ],
-    },
     {
       id: "pdf-search",
       label: t("sf.pdf.searchLabel"),

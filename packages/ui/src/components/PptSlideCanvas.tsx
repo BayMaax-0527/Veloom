@@ -26,6 +26,44 @@ function isCssGradient(value: string | undefined): boolean {
   return Boolean(value && /gradient\(/i.test(value));
 }
 
+function parseRgbFromCssColor(value: string | undefined): [number, number, number] | null {
+  if (!value) return null;
+  const hex6 = /#([0-9a-f]{6})(?:[0-9a-f]{2})?\b/i.exec(value);
+  if (hex6?.[1]) {
+    const h = hex6[1];
+    return [
+      Number.parseInt(h.slice(0, 2), 16),
+      Number.parseInt(h.slice(2, 4), 16),
+      Number.parseInt(h.slice(4, 6), 16),
+    ];
+  }
+  const hex3 = /#([0-9a-f]{3})\b/i.exec(value);
+  if (hex3?.[1]) {
+    const h = hex3[1];
+    return [
+      Number.parseInt(h[0]! + h[0]!, 16),
+      Number.parseInt(h[1]! + h[1]!, 16),
+      Number.parseInt(h[2]! + h[2]!, 16),
+    ];
+  }
+  const rgb = /rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/i.exec(value);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+  return null;
+}
+
+export function isDarkSlideSurface(value: string | undefined): boolean | null {
+  const rgb = parseRgbFromCssColor(value);
+  if (!rgb) return null;
+  const toLinear = (c: number) => {
+    const s = Math.max(0, Math.min(255, c)) / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
+  return lum < 0.179;
+}
+
 function buildSurfaceStyle(
   fill?: string,
   imageDataUrl?: string
@@ -106,6 +144,7 @@ export function PptSlideCanvas({
         }
       : { aspectRatio: String(baseW / baseH) };
 
+  const slideIsDark = isDarkSlideSurface(slide.background) === true;
   const stageStyle: React.CSSProperties = {
     width: baseW,
     height: baseH,
@@ -123,7 +162,11 @@ export function PptSlideCanvas({
       data-ppt-canvas="true"
       data-slide-number={slide.slideNumber}
     >
-      <div className={styles.stage} style={stageStyle}>
+      <div
+        className={`${styles.stage}${slideIsDark ? ` ${styles.stageDark}` : ""}`}
+        data-slide-surface={slideIsDark ? "dark" : "light"}
+        style={stageStyle}
+      >
         {!hasVisibleBlocks && slide.blocks.length === 0 ? (
           <div className={styles.emptySlide}>{t("cc.ppt.emptySlide")}</div>
         ) : (
@@ -146,9 +189,11 @@ export function PptSlideCanvas({
                     ? styles.blockLine
                     : "";
 
+            const fillIsDark = !isLine ? isDarkSlideSurface(block.fill) : null;
             const blockClasses = [
               styles.block,
               shapeClass,
+              fillIsDark === true ? styles.blockOnDark : fillIsDark === false ? styles.blockOnLight : "",
               isDecorative ? styles.blockDecorative : styles.blockInteractive,
               isSelected ? styles.blockSelected : "",
             ]
@@ -227,6 +272,17 @@ export function PptSlideCanvas({
                               <tr key={ri}>
                                 {row.map((cell, ci) => {
                                   const cellFontPx = ptToPx(cell.fontSizePt, 13);
+                                  const cellFillDark = !cell.color ? isDarkSlideSurface(cell.fill) : null;
+                                  const cellClassName = [
+                                    styles.tableCell,
+                                    cellFillDark === true
+                                      ? styles.blockOnDark
+                                      : cellFillDark === false
+                                        ? styles.blockOnLight
+                                        : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" ");
                                   const cellStyle: React.CSSProperties = {
                                     backgroundColor: cell.fill,
                                     color: cell.color,
@@ -239,7 +295,7 @@ export function PptSlideCanvas({
                                       key={ci}
                                       colSpan={cell.colSpan}
                                       rowSpan={cell.rowSpan}
-                                      className={styles.tableCell}
+                                      className={cellClassName}
                                       style={cellStyle}
                                     >
                                       {cell.text}
@@ -270,9 +326,17 @@ export function PptSlideCanvas({
                         marginBottom: para.spaceAfterPt ? `${ptToPx(para.spaceAfterPt, 0)}px` : undefined,
                         lineHeight: para.lineHeight,
                       };
+                      const bulletColor = para.runs.find((run) => Boolean(run.color))?.color;
                       return (
                         <p key={pi} className={styles.paragraph} style={pStyle}>
-                          {para.bullet && <span className={styles.bullet}>{para.bullet}</span>}
+                          {para.bullet && (
+                            <span
+                              className={styles.bullet}
+                              style={bulletColor ? { color: bulletColor } : undefined}
+                            >
+                              {para.bullet}
+                            </span>
+                          )}
                           {para.runs.map((run, ri) => {
                             const runPx = ptToPx(run.fontSizePt, block.kind === "title" ? 32 : 16);
                             const deco = [run.underline ? "underline" : "", run.strike ? "line-through" : ""]

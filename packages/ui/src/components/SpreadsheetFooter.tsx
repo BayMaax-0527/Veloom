@@ -37,6 +37,7 @@ export function SpreadsheetFloatingSelection({
     <FloatingSelectionBar
       boundaryRef={sheetScrollRef}
       repositionKey={`${sheetIdx}:${selection.range}`}
+      ariaLabel={t("cm.quote.toolbarAria")}
       getAnchor={() => {
         const table = gridRef.current;
         if (!table) return null;

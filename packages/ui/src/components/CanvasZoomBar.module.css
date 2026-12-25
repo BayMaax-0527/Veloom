@@ -36,6 +36,13 @@
     padding: 0 4px;
   }
 
+  /* Clear bottom-right unpinned Quick Chat V-orb in Space & Loom views */
+  :global(body:has(.vl-quick-chat:not([data-pinned])) .space-page) .zoomDock,
+  :global(body:has(.vl-quick-chat:not([data-pinned])) .lv2-page) .zoomDock,
+  :global(body:has(.vl-quick-chat:not([data-pinned])) .vl-loom-doc-editor-stage) .zoomDock {
+    right: 72px;
+  }
+
   .zoomDockCollapsed {
     padding: 0 4px;
   }

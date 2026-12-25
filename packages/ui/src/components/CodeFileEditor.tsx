@@ -17,10 +17,9 @@ import {
   Sparkles,
   WrapText,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { Compartment, EditorState } from "@codemirror/state";
+import { isImeComposing } from "../app/ImeGuard.js";
 import { exportHtmlDocument, openLocalHtmlInBrowser } from "./CodeFileHtmlActions.js";
 import { HtmlPreviewStage } from "./HtmlPreviewStage.js";
 import { ImageZoomStage } from "./ImageZoomStage.js";
@@ -497,52 +496,6 @@ export function CodeFileEditor({
           ),
         ]
       : []),
-    ...(isSvg && viewKind === "preview"
-      ? [
-          {
-            id: "svg-zoom",
-            label: t("sf.common.zoomPct", { pct: Math.round(svgZoom * 100) }),
-            icon: <ZoomIn size={14} />,
-            priority: 25,
-            control: (
-              <div className="vl-capsule-view" role="group" aria-label={t("sf.code.svgZoomAria")}>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title={t("sf.common.zoomOut")}
-                  onClick={() => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-                >
-                  <ZoomOut size={13} />
-                </button>
-                <span className="dp-zoom-label">{Math.round(svgZoom * 100)}%</span>
-                <button
-                  type="button"
-                  className="vl-capsule-view-btn"
-                  title={t("sf.common.zoomIn")}
-                  onClick={() => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2)))}
-                >
-                  <ZoomIn size={13} />
-                </button>
-              </div>
-            ),
-            submenu: [
-              {
-                id: "svg-zoom-in",
-                label: t("sf.common.zoomIn"),
-                icon: <ZoomIn size={14} />,
-                onSelect: () => setSvgZoom((z) => Math.min(4, +(z + 0.25).toFixed(2))),
-              },
-              {
-                id: "svg-zoom-out",
-                label: t("sf.common.zoomOut"),
-                icon: <ZoomOut size={14} />,
-                onSelect: () => setSvgZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2))),
-              },
-              { id: "svg-zoom-reset", label: t("sf.common.zoomResetShort"), onSelect: () => setSvgZoom(1) },
-            ],
-          },
-        ]
-      : []),
     ...(isHtml && viewKind === "preview"
       ? [
           {
@@ -854,6 +807,7 @@ export function CodeFileEditor({
       {viewKind === "source" && selectionAnchor && onAskAiForSelection && (
         <FloatingSelectionBar
           className="is-input-open"
+          ariaLabel={t("cm.quote.toolbarAria")}
           boundaryRef={hostRef}
           repositionKey={`${selectionAnchor.startLine}-${selectionAnchor.endLine}`}
           getAnchor={() => {
@@ -889,7 +843,8 @@ export function CodeFileEditor({
             placeholder={t("sf.code.selectionInputPlaceholder")}
             aria-label={t("sf.code.selectionInputAria")}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (isImeComposing(e)) return;
+              if (e.key === "Enter") {
                 e.preventDefault();
                 submitSelectionPrompt();
               } else if (e.key === "Escape") {
