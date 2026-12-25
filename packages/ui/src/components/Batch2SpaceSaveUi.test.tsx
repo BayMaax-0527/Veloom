@@ -802,16 +802,37 @@ describe("R1-P1-13 (host side): Office/Spreadsheet dirty protection against exte
 
     // Clean Office editor allows space flush
     expect(await flushAllAutoSaves("space")).toBe(true);
-    unmount();
 
-    // Verify DocumentPreviewTab cancels late watchFile on unmount and does not clobber Office on clean silent reload
+    // R1-P1-13 wired: editing Word doc propagates dirty -> blocks space flush until saved/clean
+    fireEvent.click(await screen.findByRole("button", { name: /^编辑$|^Edit$/i }));
+    fireEvent.change(screen.getByDisplayValue("Original paragraph"), {
+      target: { value: "Unsaved Space Word Edit" },
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(await flushAllAutoSaves("space")).toBe(false);
+    unmount();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    // Verify DocumentPreviewTab wires Office dirty guard & cancels late watchFile on unmount
     const watchDeferred = createDeferred<{ ok: boolean }>();
     const unwatchFile = vi.fn(async () => ({ ok: true }));
-    const readOfficePreview = vi.fn(async () => makeWordData("Disk v1"));
+    const editOffice = vi.fn(async (input: { ops: unknown[] }) => ({
+      ok: true,
+      appliedOps: input.ops.length,
+    }));
+    const tableAndParaWord: OfficePreviewData = {
+      kind: "word",
+      wordBlocks: [
+        { id: "t-0", index: 1, type: "table", text: "A | B", rows: [["A", "B"]] },
+        { id: "p-1", index: 2, type: "paragraph", text: "Disk v1" },
+      ],
+    };
+    const readOfficePreview = vi.fn(async () => tableAndParaWord);
     restoreClient();
     restoreClient = installMockVeloomClient({
       files: {
         readOfficePreview,
+        editOffice,
         watchFile: () => watchDeferred.promise,
         unwatchFile,
         setActiveCanvas: async () => ({ ok: true }),
@@ -822,6 +843,26 @@ describe("R1-P1-13 (host side): Office/Spreadsheet dirty protection against exte
       <DocumentPreviewTab projectRoot={projectA.path} entry={docx} active onAskAiForSelection={noop} />
     );
     await waitFor(() => expect(readOfficePreview).toHaveBeenCalledTimes(1));
+    expect(await flushAllAutoSaves("workbench")).toBe(true);
+
+    // R1-P1-13 + R1-P1-14 wired: insert paragraph after table marks workbench dirty, then saves afterTableIndex: 0
+    fireEvent.click(await screen.findByRole("button", { name: /^编辑$|^Edit$/i }));
+    const insertBtns = screen.getAllByRole("button", { name: /下方插入|Insert Below/i });
+    fireEvent.click(insertBtns[0]!);
+    const insertedBox = screen
+      .getAllByPlaceholderText(/输入段落内容|Enter paragraph text/i)
+      .find((el) => (el as HTMLTextAreaElement).value === "");
+    expect(insertedBox).toBeTruthy();
+    fireEvent.change(insertedBox!, { target: { value: "Inserted After Table" } });
+    expect(await flushAllAutoSaves("workbench")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /^保存$|^Save$/i }));
+    await waitFor(() => expect(editOffice).toHaveBeenCalledTimes(1));
+    expect(editOffice.mock.calls[0]![0]).toMatchObject({
+      kind: "docx",
+      ops: [{ op: "insert_paragraph_after", afterTableIndex: 0, text: "Inserted After Table" }],
+    });
+    await waitFor(() => expect(readOfficePreview).toHaveBeenCalledTimes(2));
     expect(await flushAllAutoSaves("workbench")).toBe(true);
 
     preview.unmount();

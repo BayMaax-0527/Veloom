@@ -223,6 +223,10 @@ test("P0-4 & P0-5: Hardened Runtime entitlements, PDF.js cmaps/standard_fonts, c
   const fonts = assets.files.filter((a) => a.startsWith("node_modules/pdfjs-dist/standard_fonts/"));
   assert.ok(cmaps.length >= 100, `expected >= 100 pdfjs cmaps, got ${cmaps.length}`);
   assert.ok(fonts.length >= 10, `expected >= 10 pdfjs standard_fonts, got ${fonts.length}`);
+  const uiCmaps = assets.files.filter((a) => a.startsWith("dist/ui/pdfjs/cmaps/"));
+  const uiFonts = assets.files.filter((a) => a.startsWith("dist/ui/pdfjs/standard_fonts/"));
+  assert.ok(uiCmaps.length >= 100, `expected >= 100 UI pdfjs cmaps, got ${uiCmaps.length}`);
+  assert.ok(uiFonts.length >= 10, `expected >= 10 UI pdfjs standard_fonts, got ${uiFonts.length}`);
   assert.ok(assets.files.includes("apps/desktop/assets/icons/icon.ico"), "Windows icon.ico must be packaged");
   assert.ok(
     assets.files.includes("apps/desktop/assets/icons/tray-white.png"),

@@ -154,12 +154,16 @@ test("DocumentPreviewTab syncs revisionRef/lastSelfSaveAtRef on AI draft accept 
 test("Space only discards a draft after accepting the current disk snapshot", () => {
   const stage = readSource("packages/ui/src/components/SpaceViewEditorStage.tsx");
   const space = readSource("packages/ui/src/components/SpaceView.tsx");
-  const acceptIdx = space.indexOf(
-    "if (sequence !== readSequence.current) return false;",
-    space.indexOf("const snapshot = text ?")
-  );
+  assert.match(space, /const isStale = \(\) =>\s*sequence !== readSequence\.current/);
+  const snapshotIdx = space.indexOf("const snapshot = text");
+  const acceptIdx = space.indexOf("if (isStale()) return false;", snapshotIdx);
   const clearIdx = space.indexOf("if (snapshot) clearEditorDraft(");
-  assert.ok(acceptIdx > 0 && clearIdx > acceptIdx && clearIdx < space.indexOf("setDiskReloadVersion((v)"));
+  assert.ok(
+    snapshotIdx > 0 &&
+      acceptIdx > snapshotIdx &&
+      clearIdx > acceptIdx &&
+      clearIdx < space.indexOf("setDiskReloadVersion((v)")
+  );
   assert.doesNotMatch(stage, /clearEditorDraft/);
   assert.match(stage, /if \(!replaced\) \{\s*reloading\.current = false/);
 });

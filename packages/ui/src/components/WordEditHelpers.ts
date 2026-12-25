@@ -556,23 +556,9 @@ export function compileWordDraftDetailedOps(state: WordDraftState): CompiledWord
 }
 
 /**
- * Compiles the current draft state into lossless, occurrence-safe `DocxEditOp[]`.
- * NOTE (R1-P1-14 post-merge 1-line wire for b2-integrator):
- * Once `b2-office-be` lands `afterTableIndex?: number` and `atStart?: boolean` on
- * `DocxEditOp`'s `insert_paragraph_after` variant in `OfficeEditTypes.ts`, replace the
- * projection below with `return compileWordDraftDetailedOps(state);`.
+ * Compiles the current draft state into lossless, occurrence-safe `DocxEditOp[]`,
+ * including table-anchored (`afterTableIndex`) and document-start (`atStart`) insertions.
  */
 export function compileWordDraftOps(state: WordDraftState): DocxEditOp[] {
-  return compileWordDraftDetailedOps(state).map((op): DocxEditOp => {
-    if (op.op === "insert_paragraph_after") {
-      return {
-        op: "insert_paragraph_after",
-        text: op.text,
-        ...(op.afterMatchText !== undefined ? { afterMatchText: op.afterMatchText } : {}),
-        ...(op.occurrence !== undefined ? { occurrence: op.occurrence } : {}),
-        ...(op.headingLevel ? { headingLevel: op.headingLevel } : {}),
-      };
-    }
-    return op;
-  });
+  return compileWordDraftDetailedOps(state);
 }

@@ -393,7 +393,7 @@ test("R4-P1-04: PdfJsNodeOptions returns pure filesystem paths with trailing '/'
   const workerOutput = await new Promise<{ text: string; partial: boolean } | null>(
     (resolvePromise, reject) => {
       const worker = new Worker(workerPath, {
-        execArgv: ["--import", "tsx"],
+        execArgv: [],
         workerData: { type: ".pdf", bytes: new Uint8Array(cidBytes) },
       });
       worker.once("message", (msg) => resolvePromise(msg));

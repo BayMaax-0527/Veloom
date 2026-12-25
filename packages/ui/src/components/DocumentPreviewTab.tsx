@@ -772,7 +772,7 @@ function DocumentPreviewFile({
             }
             onRangeSelected={handleSheetRange}
             onAskAiForRange={onAskAiForSelection}
-            /* R1-P1-13(b2-integrator): onDirtyChange={handleDirtyChange} */
+            onDirtyChange={handleDirtyChange}
           />
         ) : isOffice && officeData ? (
           <OfficeDocPreview
@@ -791,7 +791,7 @@ function DocumentPreviewFile({
             fileActions={fileActions}
             onAnchorChange={handleOfficeAnchor}
             onAskAi={onAskAiForSelection}
-            /* R1-P1-13(b2-integrator): onDirtyChange={handleDirtyChange} */
+            onDirtyChange={handleDirtyChange}
           />
         ) : isImage && imageData ? (
           <div className="dp-image-view">

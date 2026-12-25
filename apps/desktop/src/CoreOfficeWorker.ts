@@ -1,9 +1,51 @@
-// Runs in its own bounded thread. No file names, URLs, model input or private environment are supplied.
-import { posix } from "node:path";
+// Runs in its own bounded thread with execArgv: [] (native Node TS stripping in dev, bundled JS in prod).
+// Keep zero local `./` imports so Node's native type-stripping loader works without tsx.
+// No file names, URLs, model input or private environment are supplied.
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, posix } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { crc32, inflateRawSync } from "node:zlib";
 import { DOMParser } from "@xmldom/xmldom";
-import { resolvePdfJsNodeAssetOptions } from "./PdfJsNodeOptions.js";
+
+function resolvePdfJsWorkerAssets(): {
+  cMapUrl?: string;
+  cMapPacked?: true;
+  standardFontDataUrl?: string;
+} {
+  const candidates: string[] = [];
+  const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resPath) {
+    candidates.push(
+      join(resPath, "pdfjs"),
+      join(resPath, "app.asar.unpacked", "node_modules", "pdfjs-dist"),
+      join(resPath, "app", "node_modules", "pdfjs-dist")
+    );
+  }
+  try {
+    const req = createRequire(import.meta.url);
+    candidates.push(dirname(req.resolve("pdfjs-dist/package.json")));
+  } catch {
+    // pdfjs-dist resolution unavailable
+  }
+  let cMapUrl: string | undefined;
+  let standardFontDataUrl: string | undefined;
+  for (const dir of candidates) {
+    if (!cMapUrl) {
+      const cmapsDir = join(dir, "cmaps");
+      if (existsSync(cmapsDir)) cMapUrl = `${cmapsDir.replace(/[\\/]+$/, "")}/`;
+    }
+    if (!standardFontDataUrl) {
+      const fontsDir = join(dir, "standard_fonts");
+      if (existsSync(fontsDir)) standardFontDataUrl = `${fontsDir.replace(/[\\/]+$/, "")}/`;
+    }
+    if (cMapUrl && standardFontDataUrl) break;
+  }
+  return {
+    ...(cMapUrl ? { cMapUrl, cMapPacked: true as const } : {}),
+    ...(standardFontDataUrl ? { standardFontDataUrl } : {}),
+  };
+}
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const limit = 128000;
@@ -410,7 +452,7 @@ function presentation(parts: Parts, out: Text) {
 
 async function pdf(bytes: Uint8Array, out: Text) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = resolvePdfJsNodeAssetOptions();
+  const assets = resolvePdfJsWorkerAssets();
   const job = pdfjs.getDocument({
     data: bytes,
     ...assets,

@@ -586,7 +586,7 @@ export function SpaceViewEditorStage({
             onAnchorChange={onHandleOfficeAnchor}
             onAskAi={(prompt) => onAskAiInChat(prompt, openFile.path)}
             onAskHere={() => askAboutFile(onAskAiInChat)}
-            /* R1-P1-13(b2-integrator): onDirtyChange={reportDirty} */
+            onDirtyChange={reportDirty}
           />
         ) : kind === "spreadsheet" && csvSourceActive ? (
           <CodeFileEditor
@@ -668,7 +668,7 @@ export function SpaceViewEditorStage({
               onRecordAnchor({ sheetRange: anchor?.range, selectedText: anchor?.previewText })
             }
             onAskAiForRange={(prompt) => onAskAiInChat(prompt, openFile.path)}
-            /* R1-P1-13(b2-integrator): onDirtyChange={reportDirty} */
+            onDirtyChange={reportDirty}
           />
         ) : kind === "media" && !isSvg ? (
           <div className="dp-image-view">

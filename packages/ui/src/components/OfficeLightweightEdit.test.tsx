@@ -16,12 +16,7 @@ import {
   validateExcelSheetName,
 } from "./SpreadsheetEditHelpers.js";
 import { SpreadsheetPreview } from "./SpreadsheetPreview.js";
-import {
-  buildInitialWordDraft,
-  compileWordDraftDetailedOps,
-  compileWordDraftOps,
-  nextWordDraftUid,
-} from "./WordEditHelpers.js";
+import { buildInitialWordDraft, compileWordDraftOps, nextWordDraftUid } from "./WordEditHelpers.js";
 
 function installMockVeloomEditOffice(
   impl?: (input: OfficeWorkbenchEditInput) => Promise<OfficeWorkbenchEditResult>
@@ -723,7 +718,7 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
       text: "Dup",
       origin: { kind: "inserted" },
     });
-    expect(compileWordDraftDetailedOps(h1.current)).toEqual([
+    expect(compileWordDraftOps(h1.current)).toEqual([
       { op: "replace_block_text", matchText: "Dup", occurrence: 1, newText: "Bottom" },
       { op: "insert_paragraph_after", afterTableIndex: 0, text: "Dup" },
       { op: "replace_block_text", matchText: "Dup", occurrence: 0, newText: "Top" },
@@ -745,7 +740,7 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
       },
       { uid: nextWordDraftUid(), type: "heading", level: 2, text: "Between 2", origin: { kind: "inserted" } }
     );
-    expect(compileWordDraftDetailedOps(h2.current)).toEqual([
+    expect(compileWordDraftOps(h2.current)).toEqual([
       { op: "insert_paragraph_after", afterTableIndex: 0, text: "Between 2", headingLevel: 2 },
       { op: "insert_paragraph_after", afterTableIndex: 0, text: "Between 1" },
     ]);
@@ -769,7 +764,7 @@ describe("Batch 2 Office Lightweight Editor UI Regressions (8 P1s)", () => {
       text: "New Top",
       origin: { kind: "inserted" },
     });
-    expect(compileWordDraftDetailedOps(h3.current)).toEqual([
+    expect(compileWordDraftOps(h3.current)).toEqual([
       { op: "delete_paragraph", matchText: "First", occurrence: 0 },
       { op: "insert_paragraph_after", atStart: true, text: "New Top", headingLevel: 1 },
     ]);

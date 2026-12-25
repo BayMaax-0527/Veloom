@@ -171,16 +171,47 @@ export function requireFile(root: string, file: string) {
   return absolute;
 }
 
+const UI_PDFJS_RESOURCE_RE =
+  /^dist\/ui\/pdfjs\/(?:cmaps\/[^/.][^/]*\.bcmap|standard_fonts\/[^/.][^/]*\.(?:pfb|ttf|otf))$/;
+
+function collectUiPdfjsResourceFiles(root: string): string[] {
+  const out: string[] = [];
+  for (const subdir of ["cmaps", "standard_fonts"] as const) {
+    const relDir = `dist/ui/pdfjs/${subdir}`;
+    const absDir = join(root, relDir);
+    if (!existsSync(absDir)) {
+      throw new Error(`缺少前端 PDF 运行时资源目录 ${relDir}`);
+    }
+    for (const entry of readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )) {
+      if (!entry.isFile()) continue;
+      const rel = `${relDir}/${entry.name}`;
+      if (UI_PDFJS_RESOURCE_RE.test(rel)) {
+        out.push(rel);
+      }
+    }
+  }
+  if (!out.some((f) => f.includes("/cmaps/") && f.endsWith(".bcmap"))) {
+    throw new Error("缺少 dist/ui/pdfjs/cmaps/*.bcmap 字体映射文件");
+  }
+  if (!out.some((f) => f.includes("/standard_fonts/") && /\.(?:pfb|ttf|otf)$/.test(f))) {
+    throw new Error("缺少 dist/ui/pdfjs/standard_fonts 标准字体文件");
+  }
+  return out;
+}
+
 // Follow the actual index and Vite's static, lazy and worker references, ignoring unreferenced
 // chunks and any stray files under dist. Vite emits JS strings with several quote styles.
-export function uiFiles(load: (file: string) => string) {
+export function uiFiles(load: (file: string) => string, root?: string) {
   const files = new Set(["dist/ui/index.html"]);
   const references = /(?:^|["'\x60/])([A-Za-z0-9_][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8}\.(?:m?js|css))["'\x60]/g;
   for (const file of files) {
     for (const match of load(file).matchAll(references)) files.add("dist/ui/assets/" + match[1]);
   }
   if (![...files].some((file) => /\/index-[\w-]{8}\.js$/.test(file))) throw new Error("缺少 Vite 页面入口");
-  return [...files, "dist/ui/favicon-light.svg", "dist/ui/favicon-dark.svg"];
+  const pdfjsAssets = root ? collectUiPdfjsResourceFiles(root) : [];
+  return [...files, "dist/ui/favicon-light.svg", "dist/ui/favicon-dark.svg", ...pdfjsAssets];
 }
 
 const license = /^(?:licen[cs]e|notice|copying)(?:[_-][a-z0-9]+)?(?:\.(?:md|txt))?$/i;
@@ -320,7 +351,7 @@ export function checkContent(file: string, data: string) {
 
 export async function desktopAssets(root: string) {
   const { modules, packages } = await nodeFiles(root);
-  const ui = uiFiles((path) => readFileSync(requireFile(root, path), "utf8"));
+  const ui = uiFiles((path) => readFileSync(requireFile(root, path), "utf8"), root);
   const files = [
     ...desktopEntries,
     "dist/desktop/CodexEphemeral.mjs",

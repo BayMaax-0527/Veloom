@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -66,6 +66,24 @@ test("development package traces referenced Vite workers and lazy chunks without
   assert.ok(files.includes("dist/ui/assets/pdf.worker.min-45_-7890.mjs"));
   assert.ok(files.every((file) => !/unreferenced|server\.env/.test(file)));
   assert.throws(() => uiFiles(() => "<html></html>"));
+});
+
+test("R5-P1-17: uiFiles packages allowlisted dist/ui/pdfjs cmaps and standard_fonts while ignoring stray files", (t) => {
+  const sandbox = isolatedRoot(t);
+  mkdirSync(join(sandbox, "dist/ui/pdfjs/cmaps"), { recursive: true });
+  mkdirSync(join(sandbox, "dist/ui/pdfjs/standard_fonts"), { recursive: true });
+  writeFileSync(join(sandbox, "dist/ui/pdfjs/cmaps/UniGB-UTF16-H.bcmap"), "bcmap");
+  writeFileSync(join(sandbox, "dist/ui/pdfjs/cmaps/stray.env"), "secret");
+  writeFileSync(join(sandbox, "dist/ui/pdfjs/standard_fonts/FoxitSans.pfb"), "pfb");
+  writeFileSync(join(sandbox, "dist/ui/pdfjs/standard_fonts/.hidden.ttf"), "hidden");
+  const source = new Map([
+    ["dist/ui/index.html", '<script src="./assets/index-abc12345.js"></script>'],
+    ["dist/ui/assets/index-abc12345.js", "console.log(1);"],
+  ]);
+  const files = uiFiles((path) => source.get(path)!, sandbox);
+  assert.ok(files.includes("dist/ui/pdfjs/cmaps/UniGB-UTF16-H.bcmap"));
+  assert.ok(files.includes("dist/ui/pdfjs/standard_fonts/FoxitSans.pfb"));
+  assert.ok(files.every((f) => !f.includes("stray.env") && !f.includes(".hidden.ttf")));
 });
 
 test("packaged roots cover Office, MCP, bundled connectors and their skills", () => {
