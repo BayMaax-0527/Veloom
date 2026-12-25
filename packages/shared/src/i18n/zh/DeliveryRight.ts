@@ -425,6 +425,14 @@ export const ZH_DELIVERY_RIGHT = {
   "dr.browser.startDescPre": "在上方地址栏输入网址或搜索词，即可预览公网页面或本地 ",
   "dr.browser.startDescPost": " 服务；支持提取网页正文、截图附入对话与历史记录。",
   "dr.browser.quickLinks": "快捷入口",
+  "dr.browser.bridgeControlling": "AI 正在协同操作当前页面",
+  "dr.browser.bridgeControllingAction": "AI 操控中 · {action}",
+  "dr.browser.bridgePaused": "已暂停 AI 操控，你现在可以直接操作页面",
+  "dr.browser.bridgeAwaitingHuman": "需要你接管：{reason}",
+  "dr.browser.bridgeDefaultHumanReason": "请在页面完成登录或校验后点击继续",
+  "dr.browser.bridgeTakeover": "暂停 / 我来接管",
+  "dr.browser.bridgeResume": "恢复 AI 继续",
+  "dr.browser.bridgeDoneContinue": "我已完成，继续",
 
   // RightContentCatalog
 

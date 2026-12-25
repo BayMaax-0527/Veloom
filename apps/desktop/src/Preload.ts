@@ -677,6 +677,13 @@ const api: VeloomApi = {
     uninstall: () => invokeContract("veloom:runtime:uninstall"),
     onInstallProgress: (listener) => subscribePushEvent("veloom:runtime:installProgress", listener),
   },
+  browserBridge: {
+    getState: () => invokeContract("veloom:browserBridge:getState"),
+    pause: () => invokeContract("veloom:browserBridge:pause"),
+    resume: () => invokeContract("veloom:browserBridge:resume"),
+    cancel: () => invokeContract("veloom:browserBridge:cancel"),
+    onStateChange: (listener) => subscribePushEvent("veloom:browserBridge:state", listener),
+  },
   computerUse: {
     getStatus: () => invokeContract("veloom:cua:getStatus"),
     installRuntime: () => invokeContract("veloom:cua:installRuntime"),

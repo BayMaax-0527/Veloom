@@ -27,6 +27,7 @@ export type {
 export * from "./OfficeConnectorTypes.js";
 export * from "./SpeechTypes.js";
 export * from "./PortableRuntimeTypes.js";
+export * from "./BrowserBridgeTypes.js";
 export * from "./LoomiTypes.js";
 export * from "./ModelRegistry.js";
 export * from "./StructuredLogger.js";

@@ -6,12 +6,14 @@ import {
   Camera,
   ExternalLink,
   Globe,
+  Hand,
   History,
   Loader2,
+  Play,
   RotateCw,
   X,
 } from "lucide-react";
-import type { PromptAttachment } from "../../../shared/src/Types.js";
+import type { BrowserBridgeControlState, PromptAttachment } from "../../../shared/src/Types.js";
 import type { ElectronWebviewElement } from "../Global.d.js";
 import { useT } from "../app/UseLocale.js";
 import { ResponsiveToolbarActions, type ToolbarActionItem } from "./EditorTools.js";
@@ -148,6 +150,7 @@ export function RightBrowserTab({
   );
   const [addressInput, setAddressInput] = useState<string>(committedUrl);
   const [latestDownload, setLatestDownload] = useState<BrowserDownloadState | null>(null);
+  const [bridgeState, setBridgeState] = useState<BrowserBridgeControlState | null>(null);
   useEffect(() => {
     const onDl = (ev: Event) => {
       const detail = (ev as CustomEvent<BrowserDownloadState>).detail;
@@ -155,6 +158,15 @@ export function RightBrowserTab({
     };
     window.addEventListener("veloom:browser-download", onDl);
     return () => window.removeEventListener("veloom:browser-download", onDl);
+  }, []);
+  useEffect(() => {
+    if (typeof window.veloom?.browserBridge?.getState !== "function") return;
+    void window.veloom.browserBridge
+      .getState()
+      .then((next) => setBridgeState(next))
+      .catch(() => {});
+    if (typeof window.veloom?.browserBridge?.onStateChange !== "function") return;
+    return window.veloom.browserBridge.onStateChange((next) => setBridgeState(next));
   }, []);
   const [pageTitle, setPageTitle] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -583,6 +595,65 @@ export function RightBrowserTab({
           )}
         </div>
       </div>
+
+      {bridgeState && bridgeState.phase !== "idle" && (
+        <div
+          className={`rb-bridge-bar${bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            className={`rb-bridge-dot${bridgeState.phase === "paused_by_user" ? " is-paused" : bridgeState.phase === "awaiting_human" ? " is-human" : ""}`}
+            aria-hidden="true"
+          />
+          <span className="rb-bridge-copy">
+            {bridgeState.phase === "awaiting_human"
+              ? t("dr.browser.bridgeAwaitingHuman", {
+                  reason: bridgeState.reason || t("dr.browser.bridgeDefaultHumanReason"),
+                })
+              : bridgeState.phase === "paused_by_user"
+                ? t("dr.browser.bridgePaused")
+                : bridgeState.activeAction
+                  ? t("dr.browser.bridgeControllingAction", { action: bridgeState.activeAction })
+                  : t("dr.browser.bridgeControlling")}
+          </span>
+          <div className="rb-bridge-actions">
+            {bridgeState.phase === "controlling" ? (
+              <button
+                type="button"
+                className="vl-capsule-pill vl-capsule-neutral"
+                onClick={() => void window.veloom?.browserBridge?.pause?.()}
+              >
+                <Hand size={12} />
+                <span>{t("dr.browser.bridgeTakeover")}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-primary"
+                  onClick={() => void window.veloom?.browserBridge?.resume?.()}
+                >
+                  <Play size={11} />
+                  <span>
+                    {bridgeState.phase === "awaiting_human"
+                      ? t("dr.browser.bridgeDoneContinue")
+                      : t("dr.browser.bridgeResume")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="vl-capsule-pill vl-capsule-neutral"
+                  onClick={() => void window.veloom?.browserBridge?.cancel?.()}
+                >
+                  <X size={12} />
+                  <span>{t("common.stop")}</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="disk-conflict-banner">

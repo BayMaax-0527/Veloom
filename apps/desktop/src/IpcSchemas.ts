@@ -834,6 +834,12 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:runtime:cancelInstall": emptyTuple,
   "veloom:runtime:uninstall": emptyTuple,
 
+  // --- BrowserBridgeIpc ---
+  "veloom:browserBridge:getState": emptyTuple,
+  "veloom:browserBridge:pause": emptyTuple,
+  "veloom:browserBridge:resume": emptyTuple,
+  "veloom:browserBridge:cancel": emptyTuple,
+
   // --- Diagnostics / Renderer Error Telemetry ---
   "veloom:diagnostics:reportRendererError": z.tuple([
     z.object({

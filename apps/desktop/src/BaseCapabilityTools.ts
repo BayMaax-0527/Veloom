@@ -5,6 +5,12 @@ import {
   AUDIO_TRANSCRIBE_TOOL_NAME,
   executeAudioTranscribeTool,
 } from "./AudioTranscribeTool.js";
+import type { BrowserBridge } from "./BrowserBridge.js";
+import {
+  BROWSER_BRIDGE_TOOL_DEFINITIONS,
+  executeBrowserBridgeTool,
+  isBrowserBridgeTool,
+} from "./BrowserBridgeTools.js";
 import type { ToolPermission } from "./ExternalToolPermissions.js";
 import type { JobRegistry } from "./JobRegistry.js";
 import type { PortableRuntimeService } from "./PortableRuntimeService.js";
@@ -23,6 +29,7 @@ export interface BaseCapabilityBindings {
   sessionId?: string;
   jobRegistry?: JobRegistry;
   portableRuntime?: PortableRuntimeService;
+  browserBridge?: BrowserBridge;
   transcribeAudioFile?: (
     filePath: string,
     opts?: { language?: SpeechLanguage }
@@ -48,6 +55,9 @@ export function getBaseCapabilityToolDefinitions(bindings?: BaseCapabilityBindin
   if (bindings?.portableRuntime) {
     defs.push(PORTABLE_PYTHON_TOOL_DEFINITION);
   }
+  if (bindings?.browserBridge && bindings.sessionId) {
+    defs.push(...BROWSER_BRIDGE_TOOL_DEFINITIONS);
+  }
   return defs;
 }
 
@@ -70,6 +80,16 @@ export async function executeBaseCapabilityTool(
       sessionId: ctx.bindings?.sessionId,
       jobRegistry: ctx.bindings?.jobRegistry,
       runtimeService: ctx.bindings?.portableRuntime,
+      signal: ctx.signal,
+      permit: ctx.permit,
+      denied: ctx.denied,
+    });
+  }
+  if (isBrowserBridgeTool(name) && ctx.bindings?.browserBridge && ctx.bindings.sessionId) {
+    return executeBrowserBridgeTool(name, args, {
+      sessionId: ctx.bindings.sessionId,
+      projectRoot: ctx.projectRoot,
+      bridge: ctx.bindings.browserBridge,
       signal: ctx.signal,
       permit: ctx.permit,
       denied: ctx.denied,

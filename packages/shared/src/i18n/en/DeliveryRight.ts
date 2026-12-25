@@ -434,6 +434,14 @@ export const EN_DELIVERY_RIGHT = {
   "dr.browser.startDescPost":
     " servers. Supports page extraction, screenshots to chat, and browsing history.",
   "dr.browser.quickLinks": "Quick Links",
+  "dr.browser.bridgeControlling": "AI is operating this page",
+  "dr.browser.bridgeControllingAction": "AI active · {action}",
+  "dr.browser.bridgePaused": "AI paused — you can interact with the page directly",
+  "dr.browser.bridgeAwaitingHuman": "Your turn: {reason}",
+  "dr.browser.bridgeDefaultHumanReason": "Complete login or verification in the page, then click Continue",
+  "dr.browser.bridgeTakeover": "Pause / Take over",
+  "dr.browser.bridgeResume": "Resume AI",
+  "dr.browser.bridgeDoneContinue": "Done, continue",
 
   // RightContentCatalog
 

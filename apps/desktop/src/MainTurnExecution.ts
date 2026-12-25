@@ -195,6 +195,7 @@ export async function executeChatTurn(
       rt.activeTurns.delete(sessionId);
       rt.crossSessionGuard?.endTurn(sessionId);
       rt.onComputerUseTurnEnded?.(sessionId);
+      rt.browserBridge?.endSessionControl(sessionId);
       if (turnEnteredRunning) {
         rt.sessionWorkflows?.onTurnFinished(sessionId, turnOutcome, turnErrorMessage);
       }

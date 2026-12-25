@@ -56,6 +56,7 @@ import type { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import type { GoalDriver } from "./GoalDriver.js";
 import type { SubagentService } from "./SubagentService.js";
 import { getOrCreateTurnInbox, initAgentRuntimeServices } from "./MainRuntimeAgent.js";
+import type { BrowserBridge } from "./BrowserBridge.js";
 import type { PortableRuntimeService } from "./PortableRuntimeService.js";
 import type { SpeechService } from "./SpeechService.js";
 import { disposeLoomiSessionPool } from "./LoomiSessionPool.js";
@@ -228,6 +229,7 @@ export interface MainRuntime {
   loomCore: import("./DesktopLoom.js").DesktopLoom;
   speechService: SpeechService;
   portableRuntimeService: PortableRuntimeService;
+  browserBridge: BrowserBridge;
   canvasUpdates: Promise<void>;
   activeFileWatcher: ActiveFileWatcher | null;
   fileWatchers: Map<string, ActiveFileWatcher>;
@@ -307,6 +309,7 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     loomCore: undefined as unknown as MainRuntime["loomCore"],
     speechService: undefined as unknown as SpeechService,
     portableRuntimeService: undefined as unknown as PortableRuntimeService,
+    browserBridge: undefined as unknown as BrowserBridge,
     canvasUpdates: Promise.resolve(),
     activeFileWatcher: null,
     fileWatchers: new Map<string, ActiveFileWatcher>(),

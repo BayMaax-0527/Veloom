@@ -88,7 +88,7 @@
     1. 默认 HTML 预览（工作区 `.html`、聊天 HTML 代码块、Loomi HTML 卡片）不切入带持久化登录态与联网权限的右栏 `<webview>`（`persist:veloom-browser`），而是复用现有离线自定义协议 [SurfaceSandbox.ts](../apps/desktop/src/SurfaceSandbox.ts)（新增不注入 `AppBlock` 默认样式的 `raw` 模式并放行 `allow-forms`），以独立离线 HTTP CSP 响应头脱离父窗口继承，保留「预览 ↔ 源码」切换、AI 修订确认卡与零外网泄露隔离；
     2. **标准 HTML 反向接入对话内 Surface/AppBlock（已定案）**：完整 `html` 文档不再刷屏源码，**全部默认先呈轻态封面、均需手动点击「运行」再加载**；落盘 `.html` 文件成品卡保持紧凑外观（默认右栏打开）并附「原地展开」按钮在对话内操作；展开态采用**统一宽度 + 随窗口高度动态适配的克制舞台**（`clamp(320px, 48vh, 540px)`，绝不按长度擅自切去右栏），内置**有界自适应微缩算法**（`[0.75, 1.0]` 步长 `0.05`，仅对横向略宽或纵向 `1.0x–1.45x` 可一屏容纳的页面微缩，长滚动画布不强压，缩至下限后仍装不下必须保留横向+纵向双向滚动严禁裁切，顶栏附 `自动 ↔ 100%` 切换；`veloom-ui` 对话态采用紧凑密度档）；需要全幅操作时点既有的「在右栏展开」切入右栏；普通短 HTML 片段保留代码块并附「原地运行」按钮；
     3. 对确实依赖外网 CDN 资源或需调试的 HTML，后续仅在预览顶栏提供显式次级入口「在浏览器中打开」交由右栏浏览器承接；并同步用 Electron `printToPDF` / 截页为 HTML 与 Markdown 补齐一键导出排版级 PDF / 长图。
-- [ ] **VEL-BASE-BROWSER-BRIDGE · 右栏内置浏览器的受控 DOM 原子读写（原生 CDP，非 Playwright 端口暴露）**
+- [x] **VEL-BASE-BROWSER-BRIDGE · 右栏内置浏览器的受控 DOM 原子读写（原生 CDP，非 Playwright 端口暴露）**（2026-12-25 已合入 `main`）
   - **为什么不接 Playwright 端口**：不对外暴露 Electron 全局 `--remote-debugging-port`（防本机进程接管主窗安全风险），也不引入重型 Playwright / 额外 Chromium；直接基于 [RightBrowserTab.tsx](../packages/ui/src/components/RightBrowserTab.tsx) 与 [MainWindow.ts](../apps/desktop/src/MainWindow.ts) `did-attach-webview` 已持有的 `guest: WebContents`，通过 Electron 原生 `guest.debugger`（CDP）提供等价于 Playwright MCP 精髓的原子工具（无障碍树编号快照、导航、点击、输入、下拉/滚动、截屏、读取控制台/网络异常）。
   - **四个关键体验闭环**：
     1. **人机接管与状态指示**：AI 操控中在右栏顶栏展示轻量运行态与一键「暂停 / 我来接管」；

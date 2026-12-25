@@ -17,6 +17,7 @@ export interface VeloomPushEventMap {
   "veloom:speech:installProgress": ListenerPayload<VeloomApi["speech"]["onInstallProgress"]>;
   "veloom:speech:event": ListenerPayload<VeloomApi["speech"]["onSessionEvent"]>;
   "veloom:runtime:installProgress": ListenerPayload<VeloomApi["portableRuntime"]["onInstallProgress"]>;
+  "veloom:browserBridge:state": ListenerPayload<VeloomApi["browserBridge"]["onStateChange"]>;
   "veloom:cua:monitor": ListenerPayload<VeloomApi["computerUse"]["onMonitorSnapshot"]>;
   "veloom:loomi:externalSelection": ListenerPayload<
     NonNullable<VeloomApi["loomiPopup"]["onExternalSelection"]>
@@ -151,6 +152,10 @@ export interface VeloomInvokeContractMap {
   "veloom:runtime:install": FnContract<VeloomApi["portableRuntime"]["install"]>;
   "veloom:runtime:cancelInstall": FnContract<VeloomApi["portableRuntime"]["cancelInstall"]>;
   "veloom:runtime:uninstall": FnContract<VeloomApi["portableRuntime"]["uninstall"]>;
+  "veloom:browserBridge:getState": FnContract<VeloomApi["browserBridge"]["getState"]>;
+  "veloom:browserBridge:pause": FnContract<VeloomApi["browserBridge"]["pause"]>;
+  "veloom:browserBridge:resume": FnContract<VeloomApi["browserBridge"]["resume"]>;
+  "veloom:browserBridge:cancel": FnContract<VeloomApi["browserBridge"]["cancel"]>;
   "veloom:cua:getStatus": FnContract<VeloomApi["computerUse"]["getStatus"]>;
   "veloom:cua:installRuntime": FnContract<VeloomApi["computerUse"]["installRuntime"]>;
   "veloom:cua:openPermissionSettings": FnContract<VeloomApi["computerUse"]["openPermissionSettings"]>;

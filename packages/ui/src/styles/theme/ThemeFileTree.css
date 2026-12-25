@@ -363,6 +363,55 @@
   flex: 1;
 }
 
+.rb-bridge-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: var(--vl-border-width) solid var(--vl-border);
+  background: var(--vl-surface);
+  color: var(--vl-ink);
+  font-size: var(--vl-text-xs);
+  flex-shrink: 0;
+}
+
+.rb-bridge-bar.is-human {
+  background: var(--vl-warn-soft);
+  color: var(--vl-warning-ink);
+  border-bottom-color: var(--vl-warn-border);
+}
+
+.rb-bridge-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--vl-radius-pill);
+  background: var(--vl-accent);
+  flex-shrink: 0;
+}
+
+.rb-bridge-dot.is-paused {
+  background: var(--vl-muted);
+}
+
+.rb-bridge-dot.is-human {
+  background: var(--vl-warn);
+}
+
+.rb-bridge-copy {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rb-bridge-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 /* Document & Image Preview Tab */
 .dp-root {
   flex: 1;

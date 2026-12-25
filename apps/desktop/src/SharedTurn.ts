@@ -190,6 +190,7 @@ export async function openDirectWorkspace({
       sessionId: !isLoomiTurn && !managed ? sessionId : undefined,
       jobRegistry: !isLoomiTurn && !managed ? rt.jobRegistry : undefined,
       portableRuntime: !isLoomiTurn && !managed ? rt.portableRuntimeService : undefined,
+      browserBridge: !isLoomiTurn && !managed && !access?.noNetwork ? rt.browserBridge : undefined,
       transcribeAudioFile: (filePath, opts) => rt.speechService.transcribeAudioFile(filePath, opts),
     },
     mcpLoadedTools: rt.mcpLoadedTools,

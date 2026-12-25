@@ -11,6 +11,7 @@ import {
   resolveSystemAppearance,
   syncDesktopSystemIcons,
 } from "./AppIcons.js";
+import { ALLOWED_BROWSER_BRIDGE_PARTITION } from "./BrowserBridgePolicy.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { isAllowedGuestUrl, registerVeloomMediaProtocol } from "./MediaSession.js";
 import {
@@ -72,20 +73,14 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
     callback(false);
   });
   guestSession.setPermissionCheckHandler(() => false);
-  guestSession.on("will-download", (_event, item) => {
+  guestSession.on("will-download", (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const rawFileName = item.getFilename() || t("rt.download.fallbackName");
     const safeFileName =
       basename(rawFileName)
         .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")
         .trim() || "download";
-    if (typeof item.setSaveDialogOptions === "function") {
-      try {
-        item.setSaveDialogOptions({ defaultPath: safeFileName });
-      } catch {
-        // ignore if save path is already configured
-      }
-    }
+    const guestId = webContents && !webContents.isDestroyed() ? webContents.id : null;
     const emit = (state: "progressing" | "completed" | "cancelled" | "interrupted") => {
       const savePath = item.getSavePath() || undefined;
       sendEvent(rt, {
@@ -98,7 +93,20 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
         state,
       });
     };
-    emit("progressing");
+    const managePromise =
+      guestId !== null && rt.browserBridge
+        ? rt.browserBridge.handleManagedDownload(guestId, item).catch(() => ({ managed: false }))
+        : Promise.resolve({ managed: false });
+    void managePromise.then((res) => {
+      if (!res.managed && typeof item.setSaveDialogOptions === "function") {
+        try {
+          item.setSaveDialogOptions({ defaultPath: safeFileName });
+        } catch {
+          // ignore if save path is already configured
+        }
+      }
+      emit("progressing");
+    });
     item.on("updated", (_e, state) => {
       emit(state === "interrupted" ? "interrupted" : "progressing");
     });
@@ -484,6 +492,10 @@ export function createWindow(rt: MainRuntime): void {
   });
 
   rt.mainWindow.webContents.on("did-attach-webview", (_event, guest) => {
+    const browserSession = session.fromPartition(ALLOWED_BROWSER_BRIDGE_PARTITION);
+    if (guest.session === browserSession) {
+      rt.browserBridge?.registerGuest(guest, ALLOWED_BROWSER_BRIDGE_PARTITION);
+    }
     guest.on("will-attach-webview", (e) => e.preventDefault());
     guest.on("will-navigate", (e, url) => {
       if (!isAllowedGuestUrl(url)) e.preventDefault();

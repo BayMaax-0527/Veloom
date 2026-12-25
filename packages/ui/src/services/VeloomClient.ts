@@ -602,6 +602,56 @@ export function createMockVeloomClient(overrides: VeloomClientOverrides = {}): V
       },
       overrides.portableRuntime
     ),
+    browserBridge: makeNamespaceProxy<VeloomApi["browserBridge"]>(
+      {
+        getState: async () => ({
+          phase: "idle",
+          sessionId: null,
+          tabWebContentsId: null,
+          url: "",
+          title: "",
+          activeAction: null,
+          reason: null,
+          lastDownloadRelativePath: null,
+          updatedAt: 0,
+        }),
+        pause: async () => ({
+          phase: "paused_by_user",
+          sessionId: null,
+          tabWebContentsId: null,
+          url: "",
+          title: "",
+          activeAction: null,
+          reason: null,
+          lastDownloadRelativePath: null,
+          updatedAt: 0,
+        }),
+        resume: async () => ({
+          phase: "controlling",
+          sessionId: null,
+          tabWebContentsId: null,
+          url: "",
+          title: "",
+          activeAction: null,
+          reason: null,
+          lastDownloadRelativePath: null,
+          updatedAt: 0,
+        }),
+        cancel: async () => ({
+          phase: "idle",
+          sessionId: null,
+          tabWebContentsId: null,
+          url: "",
+          title: "",
+          activeAction: null,
+          reason: null,
+          lastDownloadRelativePath: null,
+          updatedAt: 0,
+        }),
+        onStateChange: () => () => {},
+      },
+      overrides.browserBridge
+    ),
     computerUse: makeNamespaceProxy<VeloomApi["computerUse"]>(
       {
         getStatus: async () => ({

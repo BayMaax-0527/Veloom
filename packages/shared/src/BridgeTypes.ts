@@ -736,6 +736,15 @@ export interface VeloomApi {
       listener: (progress: import("./PortableRuntimeTypes.js").PortableRuntimeProgress) => void
     ) => () => void;
   };
+  browserBridge: {
+    getState: () => Promise<import("./BrowserBridgeTypes.js").BrowserBridgeControlState>;
+    pause: () => Promise<import("./BrowserBridgeTypes.js").BrowserBridgeControlState>;
+    resume: () => Promise<import("./BrowserBridgeTypes.js").BrowserBridgeControlState>;
+    cancel: () => Promise<import("./BrowserBridgeTypes.js").BrowserBridgeControlState>;
+    onStateChange: (
+      listener: (state: import("./BrowserBridgeTypes.js").BrowserBridgeControlState) => void
+    ) => () => void;
+  };
   computerUse: {
     getStatus: () => Promise<import("./ComputerUseTypes.js").ComputerUseStatusSnapshot>;
     installRuntime: () => Promise<{
