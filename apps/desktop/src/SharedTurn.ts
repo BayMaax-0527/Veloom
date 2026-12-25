@@ -178,7 +178,7 @@ export async function openDirectWorkspace({
     draftsDir: isLoomiTurn ? "" : rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
-    proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
+    proxyEnabled: false,
     webSearch,
     workflow:
       !isLoomiTurn && !managed && rt.sessionWorkflows

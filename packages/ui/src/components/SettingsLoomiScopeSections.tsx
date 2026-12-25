@@ -19,6 +19,7 @@ interface Props {
   loomiName?: string;
   state: CoreState | null;
   onRefresh?: () => Promise<void>;
+  defaultSourcesOpen?: boolean;
 }
 
 const SOURCE_TABS: Array<{ id: "all" | ScopeCategory; labelKey: I18nKey }> = [
@@ -39,7 +40,12 @@ const STATUS_META = {
   disabled: { labelKey: "sc.scope.statusDisabled" as I18nKey, cls: "" },
 } as const;
 
-export function SettingsLoomiScopeSections({ state, onRefresh, loomiName }: Props) {
+export function SettingsLoomiScopeSections({
+  state,
+  onRefresh,
+  loomiName,
+  defaultSourcesOpen = false,
+}: Props) {
   const { locale, t } = useT();
   const options = state?.options;
   const [category, setCategory] = useState<"all" | ScopeCategory>("all");
@@ -172,7 +178,7 @@ export function SettingsLoomiScopeSections({ state, onRefresh, loomiName }: Prop
           </div>
         </details>
 
-        <details className="vl-settings-disclosure">
+        <details className="vl-settings-disclosure" open={defaultSourcesOpen ? true : undefined}>
           <summary>
             <div className="vl-disclosure-summary-copy">
               <span className="vl-setting-label">{t("sc.scope.sourcesTitle")}</span>

@@ -22,13 +22,8 @@ import {
 } from "./WebSearchTurnRuntime.js";
 import { testHostWebSearch } from "./WorkspaceWebSearch.js";
 
-function isProxyConfigured(rt: MainRuntime): boolean {
-  return Boolean(
-    rt.cachedPreferences.networkProxy?.enabled ||
-      process.env.HTTPS_PROXY ||
-      process.env.HTTP_PROXY ||
-      process.env.ALL_PROXY
-  );
+function isProxyConfigured(_rt: MainRuntime): boolean {
+  return Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
 }
 
 async function isProjectLocalOnly(rt: MainRuntime, projectId: string): Promise<boolean> {

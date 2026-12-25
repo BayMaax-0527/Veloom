@@ -236,11 +236,7 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ...buildCliSpawnEnv(null, extraDirs, customPath),
     };
     const tools = await Promise.all(RUNTIME_PROBES.map((spec) => probeSingleTool(spec, spawnEnv)));
-    const sanitizedProxyUrl = prefs.networkProxy?.url
-      ? prefs.networkProxy.url.replace(/\b((?:https?|socks4|socks5h?):\/\/)([^/\s:@]+:[^/\s@]+@)/gi, "$1***@")
-      : "";
-    const proxySummary =
-      prefs.networkProxy?.enabled && sanitizedProxyUrl ? `自定义代理：${sanitizedProxyUrl}` : "跟随系统网络";
+    const proxySummary = "跟随系统网络";
     return {
       appVersion: app.getVersion(),
       platform: process.platform,

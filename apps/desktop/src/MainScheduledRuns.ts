@@ -211,7 +211,7 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       task,
       permissionPolicy,
       runtimeEnv: rt.cachedPreferences.runtimeEnv,
-      proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
+      proxyEnabled: false,
       webSearch: preparedWebSearch.workspaceBinding,
       draftsDir: rt.draftsDir,
       signal,

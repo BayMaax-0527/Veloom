@@ -164,12 +164,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
   handle(
     "veloom:files:fetchRemoteImageDataUrl",
     async (_e, rawUrl: string) => {
-      const proxyActive = Boolean(
-        rt.cachedPreferences?.networkProxy?.enabled ||
-          process.env.HTTPS_PROXY ||
-          process.env.HTTP_PROXY ||
-          process.env.ALL_PROXY
-      );
+      const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
       return fetchPublicImageDataUrl({
         url: rawUrl,
         fetchImpl: electronFetch,

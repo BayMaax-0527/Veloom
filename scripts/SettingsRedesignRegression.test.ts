@@ -33,49 +33,68 @@ const { SettingsSpeechSection } = await import("../packages/ui/src/components/Se
 const { SettingsNotificationsSection } = await import(
   "../packages/ui/src/components/SettingsNotificationsSection.js"
 );
-const { SettingsLoomiSection } = await import("../packages/ui/src/components/SettingsLoomiSection.js");
+const { SettingsLoomiModelsSection, SettingsLoomiSection } = await import(
+  "../packages/ui/src/components/SettingsLoomiSection.js"
+);
+const { SettingsNetworkEnvSection } = await import(
+  "../packages/ui/src/components/SettingsNetworkEnvSection.js"
+);
 const { SettingsApiProfileForm } = await import("../packages/ui/src/components/SettingsApiProfileForm.js");
 hooks.deregister();
 
-test("normalizeSettingsSection and normalizeSettingsTarget map legacy section ids cleanly to the 7-section IA", () => {
+test("normalizeSettingsSection and normalizeSettingsTarget map legacy section ids cleanly to the 13-section 4-group IA", () => {
   assert.equal(normalizeSettingsSection("engines"), "providers");
   assert.equal(normalizeSettingsSection("providers"), "providers");
   assert.equal(normalizeSettingsSection("usage"), "providers");
   assert.equal(normalizeSettingsSection("agent"), "chat");
   assert.equal(normalizeSettingsSection("chat"), "chat");
-  assert.equal(normalizeSettingsSection("speech"), "chat");
+  assert.equal(normalizeSettingsSection("speech"), "speech");
+  assert.equal(normalizeSettingsSection("templates"), "templates");
+  assert.equal(normalizeSettingsSection("websearch"), "websearch");
   assert.equal(normalizeSettingsSection("loom"), "loomi");
   assert.equal(normalizeSettingsSection("velo"), "loomi");
   assert.equal(normalizeSettingsSection("loomi"), "loomi");
-  assert.equal(normalizeSettingsSection("network"), "data");
+  assert.equal(normalizeSettingsSection("loomi_sources"), "loomi_sources");
+  assert.equal(normalizeSettingsSection("loomi_models"), "loomi_models");
+  assert.equal(normalizeSettingsSection("network"), "runtime");
+  assert.equal(normalizeSettingsSection("runtime"), "runtime");
   assert.equal(normalizeSettingsSection("data"), "data");
   assert.equal(normalizeSettingsSection("unknown"), "general");
   assert.equal(normalizeSettingsSection(undefined), "general");
 
   assert.deepEqual(normalizeSettingsTarget("usage"), { section: "providers", modelsTab: "usage" });
-  assert.deepEqual(normalizeSettingsTarget("network"), { section: "data", dataTab: "network" });
+  assert.deepEqual(normalizeSettingsTarget("network"), { section: "runtime" });
   assert.deepEqual(normalizeSettingsTarget("loom"), { section: "loomi" });
 });
 
-test("SettingsLoomiSection hosts expanded Loomi models, appearance, reminders, domain default, and outbound lock", () => {
-  const html = renderToStaticMarkup(
+test("SettingsLoomiSection and SettingsLoomiModelsSection cleanly separate Loomi overview/behavior from models/readers", () => {
+  const overviewHtml = renderToStaticMarkup(
     createElement(SettingsLoomiSection, {
       preferences: DEFAULT_APP_PREFERENCES,
-      providers: [],
       onUpdatePreferences: async () => {},
-      onOpenProviders: () => {},
       onOpenLoomiScope: () => {},
       onNotice: () => {},
     })
   );
-  assert.match(html, /Loomi 主动助理/);
-  assert.match(html, /打开视野/);
-  assert.match(html, /Loomi 模型.*初筛模型.*整理模型/);
-  assert.match(html, /管理接入通道/);
-  assert.match(html, /提醒节拍.*及时提醒.*每天汇总/);
-  assert.match(html, /新对话默认开启「Loomi」引用/);
-  assert.match(html, /快捷新建待办默认归属域/);
-  assert.match(html, /禁止 Loomi 外发消息和邮件/);
+  assert.match(overviewHtml, /Loomi 主动助理/);
+  assert.match(overviewHtml, /打开视野/);
+  assert.match(overviewHtml, /提醒节拍.*及时提醒.*每天汇总/);
+  assert.match(overviewHtml, /新对话默认开启「Loomi」引用/);
+  assert.match(overviewHtml, /快捷新建待办默认归属域/);
+  assert.match(overviewHtml, /禁止 Loomi 外发消息和邮件/);
+  assert.doesNotMatch(overviewHtml, /Loomi 模型.*初筛模型/);
+
+  const modelsHtml = renderToStaticMarkup(
+    createElement(SettingsLoomiModelsSection, {
+      preferences: DEFAULT_APP_PREFERENCES,
+      providers: [],
+      onUpdatePreferences: async () => {},
+      onOpenProviders: () => {},
+      onNotice: () => {},
+    })
+  );
+  assert.match(modelsHtml, /Loomi 模型.*初筛模型.*整理模型/);
+  assert.match(modelsHtml, /管理接入通道/);
 });
 
 test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage without Loomi model clutter", () => {
@@ -110,7 +129,7 @@ test("SettingsProvidersSection focuses cleanly on ACP, Direct API, and Usage wit
   assert.match(apiHtml, /查看全部 20\+ 厂商或接入自定义兼容网关/);
 });
 
-test("SettingsChatAgentSection unites chat defaults, collapsible instructions, embedded speech, and collapsible compaction", () => {
+test("SettingsChatAgentSection focuses on chat defaults, instructions, execution concurrency, and compaction without speech/template clutter", () => {
   const html = renderToStaticMarkup(
     createElement(SettingsChatAgentSection, {
       preferences: DEFAULT_APP_PREFERENCES,
@@ -122,13 +141,23 @@ test("SettingsChatAgentSection unites chat defaults, collapsible instructions, e
   assert.match(html, /默认对话模型/);
   assert.match(html, /管理接入通道/);
   assert.match(html, /全局自定义指令/);
-  assert.match(html, /语音输入/);
+  assert.doesNotMatch(html, /离线语音包状态/);
   assert.match(html, /长对话上下文与执行上限/);
   assert.match(html, /自动上下文压缩/);
   assert.match(html, /对话摘要与上下文压缩专用模型/);
   assert.match(html, /单轮最大工具调用步数/);
   assert.doesNotMatch(html, /脉络整理模型/);
   assert.doesNotMatch(html, /快捷新建待办默认归属域/);
+
+  const runtimeHtml = renderToStaticMarkup(
+    createElement(SettingsNetworkEnvSection, {
+      preferences: DEFAULT_APP_PREFERENCES,
+      onUpdatePreferences: async () => {},
+    })
+  );
+  assert.match(runtimeHtml, /运行环境/);
+  assert.match(runtimeHtml, /本机运行环境自检/);
+  assert.doesNotMatch(runtimeHtml, /网络代理|启用应用内网络代理/);
 });
 
 test("SettingsGeneralSection stays focused on appearance/window/shortcuts; Speech hides local pack in cloud mode; Notifications stays calm", () => {

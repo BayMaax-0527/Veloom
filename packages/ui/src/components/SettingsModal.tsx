@@ -5,12 +5,18 @@ import {
   ArrowUpRight,
   Bell,
   Blocks,
+  Compass,
   Cpu,
   Database,
+  FileText,
+  Globe,
   MessageSquare,
+  Mic,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import type { CoreState } from "../../../shared/src/LoomCoreTypes.js";
@@ -68,26 +74,44 @@ interface NavItemSpec {
   Icon?: NavIcon;
 }
 
-const NAV_GROUP_SPECS: ReadonlyArray<{ labelKey: I18nKey; items: ReadonlyArray<NavItemSpec> }> = [
+interface NavGroupSpec {
+  labelKey: I18nKey;
+  isLoomiGroup?: boolean;
+  items: ReadonlyArray<NavItemSpec>;
+}
+
+const NAV_GROUP_SPECS: ReadonlyArray<NavGroupSpec> = [
   {
     labelKey: "settings.group.preferences",
     items: [
       { id: "general", labelKey: "settings.section.general", Icon: SlidersHorizontal },
-      { id: "loomi", labelKey: "settings.section.loomi" },
-      { id: "chat", labelKey: "settings.section.chat", Icon: MessageSquare },
+      { id: "notifications", labelKey: "settings.section.notifications", Icon: Bell },
+      { id: "speech", labelKey: "settings.section.speech", Icon: Mic },
     ],
   },
   {
-    labelKey: "settings.group.engines",
+    labelKey: "settings.group.chatModels",
     items: [
       { id: "providers", labelKey: "settings.section.providers", Icon: Cpu },
-      { id: "security", labelKey: "settings.section.security", Icon: ShieldCheck },
+      { id: "chat", labelKey: "settings.section.chat", Icon: MessageSquare },
+      { id: "templates", labelKey: "settings.section.templates", Icon: FileText },
+      { id: "websearch", labelKey: "settings.section.websearch", Icon: Globe },
+    ],
+  },
+  {
+    labelKey: "settings.group.loomi",
+    isLoomiGroup: true,
+    items: [
+      { id: "loomi", labelKey: "settings.section.loomiOverview" },
+      { id: "loomi_sources", labelKey: "settings.section.loomiSources", Icon: Compass },
+      { id: "loomi_models", labelKey: "settings.section.loomiModels", Icon: Sparkles },
     ],
   },
   {
     labelKey: "settings.group.system",
     items: [
-      { id: "notifications", labelKey: "settings.section.notifications", Icon: Bell },
+      { id: "security", labelKey: "settings.section.security", Icon: ShieldCheck },
+      { id: "runtime", labelKey: "settings.section.runtime", Icon: Terminal },
       { id: "data", labelKey: "settings.section.data", Icon: Database },
     ],
   },
@@ -136,7 +160,13 @@ export function SettingsModal({
   }, [open]);
 
   const activeNavItem = ALL_NAV_ITEMS.find((item) => item.id === section) ?? ALL_NAV_ITEMS[0];
-  const activeNavLabel = activeNavItem.id === "loomi" ? loomiName : t(activeNavItem.labelKey);
+  const isLoomiSection =
+    activeNavItem.id === "loomi" ||
+    activeNavItem.id === "loomi_sources" ||
+    activeNavItem.id === "loomi_models";
+  const activeNavLabel = isLoomiSection
+    ? `${loomiName} · ${t(activeNavItem.labelKey)}`
+    : t(activeNavItem.labelKey);
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const searchIndex = useMemo(() => getSettingsSearchIndex(locale), [locale]);
@@ -247,10 +277,12 @@ export function SettingsModal({
             <div className="vl-settings-nav-list">
               {NAV_GROUP_SPECS.map((group) => (
                 <div className="vl-settings-nav-group" key={group.labelKey}>
-                  <div className="vl-settings-nav-group-label">{t(group.labelKey)}</div>
+                  <div className="vl-settings-nav-group-label">
+                    {group.isLoomiGroup ? loomiName : t(group.labelKey)}
+                  </div>
                   {group.items.map(({ id, labelKey, Icon }) => {
                     const active = !trimmedQuery && section === id;
-                    const navLabel = id === "loomi" ? loomiName : t(labelKey);
+                    const navLabel = t(labelKey);
                     return (
                       <button
                         key={id}

@@ -165,12 +165,7 @@ export async function resolveRuntimeWebSearchStatus(params: {
     profile,
   });
   const sessionGrant = params.rt.webSearchGrants?.getValidGrant(scope) ?? null;
-  const proxyActive = Boolean(
-    params.rt.cachedPreferences?.networkProxy?.enabled ||
-      process.env.HTTPS_PROXY ||
-      process.env.HTTP_PROXY ||
-      process.env.ALL_PROXY
-  );
+  const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
   return buildWebSearchStatusSnapshot({
     providerId: params.providerId,
     modelId: effectiveModel,
@@ -244,12 +239,7 @@ export async function prepareTurnWebSearch(params: {
         ? params.resolveLocalOnlyMaterial().catch(() => true)
         : Promise.resolve(false),
   ]);
-  const proxyActive = Boolean(
-    params.rt.cachedPreferences?.networkProxy?.enabled ||
-      process.env.HTTPS_PROXY ||
-      process.env.HTTP_PROXY ||
-      process.env.ALL_PROXY
-  );
+  const proxyActive = Boolean(process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY);
   const plan = resolveWebSearchTurnPlan({
     providerId: params.providerId,
     modelId: effectiveModel,

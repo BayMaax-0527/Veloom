@@ -155,11 +155,14 @@ function setup(section: SettingsSection, requestedDate?: string, name?: string) 
   };
 }
 
-it("keeps Loomi models expanded on the dedicated Loomi page and edits only one mail direction", async () => {
+it("keeps Loomi models expanded on the dedicated Loomi models page and edits only one mail direction", async () => {
   expect(normalizeSettingsSection("loom")).toBe("loomi");
+  expect(normalizeSettingsSection("speech")).toBe("speech");
+  expect(normalizeSettingsSection("templates")).toBe("templates");
+  expect(normalizeSettingsSection("websearch")).toBe("websearch");
   expect(normalizeSettingsTarget("usage")).toEqual({ section: "providers", modelsTab: "usage" });
-  expect(normalizeSettingsTarget("network")).toEqual({ section: "data", dataTab: "network" });
-  const { configure, settings, update } = setup("loomi");
+  expect(normalizeSettingsTarget("network")).toEqual({ section: "runtime" });
+  const { configure, settings, update } = setup("loomi_models");
   const provider = screen.getByLabelText("Loomi 初筛引擎");
   expect(
     provider.compareDocumentPosition(screen.getByLabelText("后台 Loomi 整理引擎")) &
@@ -306,7 +309,7 @@ it("keeps the MCP write policy separate from Loomi delivery approval on the Secu
   expect(configure).not.toHaveBeenCalled();
 });
 
-it("SettingsModal renders the 3-group 7-item nav and jumps directly via live search", () => {
+it("SettingsModal renders the 4-group 13-item nav with Loomi group, omits built-in proxy, and jumps via live search", () => {
   const onNavigate = vi.fn();
   const client = installMockVeloomClient();
   restore = client.restore;
@@ -328,14 +331,31 @@ it("SettingsModal renders the 3-group 7-item nav and jumps directly via live sea
   );
 
   expect(screen.getByText("偏好")).toBeTruthy();
-  expect(screen.getByText("引擎与边界")).toBeTruthy();
-  expect(screen.getByText("系统")).toBeTruthy();
+  expect(screen.getByText("对话与模型")).toBeTruthy();
+  expect(screen.getByText("Loomi")).toBeTruthy();
+  expect(screen.getByText("系统与安全")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "语音输入" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "提示词模板" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "联网搜索" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "记忆来源" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "模型与阅读器" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "运行环境" })).toBeTruthy();
 
-  const searchInput = screen.getByPlaceholderText("搜索设置（如 代理、热键）");
+  const searchInput = screen.getByPlaceholderText("搜索设置（如 模型、热键）");
   fireEvent.change(searchInput, { target: { value: "代理" } });
-  const hit = screen.getByRole("button", { name: /网络代理/ });
+  expect(screen.queryByRole("button", { name: /网络代理/ })).toBeNull();
+
+  fireEvent.change(searchInput, { target: { value: "便携" } });
+  const hit = screen.getByRole("button", { name: /便携 Python/ });
   fireEvent.click(hit);
-  expect(onNavigate).toHaveBeenCalledWith("data", { providersTab: undefined, dataTab: "network" });
+  expect(onNavigate).toHaveBeenCalledWith("runtime", { providersTab: undefined, dataTab: undefined });
+});
+
+it("Runtime & Env page omits built-in network proxy controls", () => {
+  setup("runtime");
+  expect(screen.queryByText("网络代理")).toBeNull();
+  expect(screen.queryByLabelText("启用应用内网络代理")).toBeNull();
+  expect(screen.getByText("本机运行环境自检")).toBeTruthy();
 });
 
 it("changes rolling collection quota and separate opt-ins without implicitly granting notifications or reads", async () => {

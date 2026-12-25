@@ -273,7 +273,6 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     render(
       <SettingsLoomiSection
         preferences={{ ...DEFAULT_PREFERENCES, loomiImportExternalSelection: false }}
-        providers={[]}
         onUpdatePreferences={onUpdatePreferences}
         onNotice={vi.fn()}
       />
@@ -358,11 +357,15 @@ describe("Standalone UI (B3-01 External Selection & B4-03 Bilingual Task Path)",
     expect(document.documentElement.lang).toBe("en-US");
     expect(onUpdatePreferences).toHaveBeenCalledWith({ locale: "en-US" });
     expect(screen.getAllByRole("heading", { level: 2, name: "General" }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("button", { name: "Chat & Input" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Chat & Execution" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Models & Usage" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Voice Input" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Prompt Templates" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Web Search" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Permissions & Security" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Notifications & DND" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Data & Environment" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Runtime & Env" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Storage & Backup" })).toBeTruthy();
 
     // Bilingual search works in English
     const searchInput = screen.getByRole("searchbox", { name: "Search settings" });

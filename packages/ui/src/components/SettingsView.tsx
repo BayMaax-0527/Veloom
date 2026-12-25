@@ -8,11 +8,20 @@ import type {
   ProviderInfo,
   ThemePreference,
 } from "../../../shared/src/Types.js";
+import { useT } from "../app/UseLocale.js";
 import { useFloatingToast } from "./FloatingToast.js";
 import { SettingsChatAgentSection } from "./SettingsChatAgentSection.js";
 import { SettingsDataStorageSection } from "./SettingsDataStorageSection.js";
 import { SettingsGeneralSection } from "./SettingsGeneralSection.js";
+import { useLoomiSettings } from "./SettingsLoomiControls.js";
+import {
+  SettingsLoomiModelsSection,
+  SettingsLoomiSection,
+  SettingsLoomiSourcesSection,
+} from "./SettingsLoomiSection.js";
+import { SettingsNetworkEnvSection } from "./SettingsNetworkEnvSection.js";
 import { SettingsNotificationsSection } from "./SettingsNotificationsSection.js";
+import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
 import { type ProvidersSubTab, SettingsProvidersSection } from "./SettingsProvidersSection.js";
 import {
   normalizeSettingsSection,
@@ -21,8 +30,8 @@ import {
   type SettingsSection,
 } from "./SettingsSectionMeta.js";
 import { SettingsSecuritySection } from "./SettingsSecuritySection.js";
-import { useLoomiSettings } from "./SettingsLoomiControls.js";
-import { SettingsLoomiSection } from "./SettingsLoomiSection.js";
+import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
+import { SettingsWebSearchSection } from "./SettingsWebSearchSection.js";
 
 export type { ProvidersSubTab };
 export { normalizeSettingsSection, normalizeSettingsTarget, type SettingsDataTab, type SettingsSection };
@@ -65,7 +74,6 @@ export function SettingsView({
   providersTab = "acp",
   repairProfileId,
   onCredentialsSaved,
-  dataTab = "storage",
   navSeq,
   loomRequestedDate,
   loomState = null,
@@ -83,6 +91,7 @@ export function SettingsView({
   onPickProject,
   onReopenOnboarding,
 }: Props) {
+  const { t } = useT();
   const toast = useFloatingToast();
   const handleNotice = useCallback(
     (msg: string | null) => {
@@ -93,7 +102,10 @@ export function SettingsView({
 
   const loomiDisplayName = getLoomiDisplayName(preferences.loomiAppearance);
   const loomi = useLoomiSettings(
-    section === "loomi" || section === "providers",
+    section === "loomi" ||
+      section === "loomi_sources" ||
+      section === "loomi_models" ||
+      section === "providers",
     loomState,
     onRefreshLoom,
     handleNotice,
@@ -121,32 +133,20 @@ export function SettingsView({
           />
         )}
 
-        {section === "loomi" && (
-          <SettingsLoomiSection
-            loomi={loomi}
-            loomState={loomState}
-            onRefreshLoom={onRefreshLoom}
+        {section === "notifications" && (
+          <SettingsNotificationsSection
             preferences={preferences}
-            providers={providers}
             onUpdatePreferences={onUpdatePreferences}
-            onOpenProviders={
-              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "acp" }) : undefined
-            }
-            onOpenLoomiScope={onOpenLoomiScope}
-            onNotice={handleNotice}
+            onOpenLoomi={onNavigateSection ? () => onNavigateSection("loomi") : undefined}
           />
         )}
 
-        {section === "chat" && (
-          <SettingsChatAgentSection
+        {section === "speech" && (
+          <SettingsSpeechSection
             preferences={preferences}
-            providers={providers}
-            projectPath={project?.path ?? null}
-            onUpdatePreferences={updateChatPreferences}
-            onOpenProviders={
-              onNavigateSection
-                ? (tab) => onNavigateSection("providers", tab ? { providersTab: tab } : undefined)
-                : undefined
+            onUpdatePreferences={onUpdatePreferences}
+            onOpenApiProviders={
+              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "api" }) : undefined
             }
             onNotice={handleNotice}
           />
@@ -168,6 +168,76 @@ export function SettingsView({
           />
         )}
 
+        {section === "chat" && (
+          <SettingsChatAgentSection
+            preferences={preferences}
+            providers={providers}
+            onUpdatePreferences={updateChatPreferences}
+            onOpenProviders={
+              onNavigateSection
+                ? (tab) => onNavigateSection("providers", tab ? { providersTab: tab } : undefined)
+                : undefined
+            }
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "templates" && (
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head">
+              <h2>{t("settings.section.templates")}</h2>
+            </header>
+            <SettingsPromptTemplatesSection
+              preferences={preferences}
+              onUpdatePreferences={onUpdatePreferences}
+              projectPath={project?.path ?? null}
+              onNotice={handleNotice}
+            />
+          </div>
+        )}
+
+        {section === "websearch" && (
+          <div className="vl-settings-stack">
+            <header className="vl-settings-page-head">
+              <h2>{t("settings.section.websearch")}</h2>
+            </header>
+            <SettingsWebSearchSection onNotice={handleNotice} />
+          </div>
+        )}
+
+        {section === "loomi" && (
+          <SettingsLoomiSection
+            loomi={loomi}
+            loomState={loomState}
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            onOpenLoomiScope={onOpenLoomiScope}
+            onNotice={handleNotice}
+          />
+        )}
+
+        {section === "loomi_sources" && (
+          <SettingsLoomiSourcesSection
+            loomState={loomState}
+            onRefreshLoom={onRefreshLoom}
+            preferences={preferences}
+            onOpenLoomiScope={onOpenLoomiScope}
+          />
+        )}
+
+        {section === "loomi_models" && (
+          <SettingsLoomiModelsSection
+            loomi={loomi}
+            preferences={preferences}
+            providers={providers}
+            onUpdatePreferences={onUpdatePreferences}
+            onOpenProviders={
+              onNavigateSection ? () => onNavigateSection("providers", { providersTab: "acp" }) : undefined
+            }
+            onNotice={handleNotice}
+          />
+        )}
+
         {section === "security" && (
           <SettingsSecuritySection
             loomiName={loomiDisplayName}
@@ -176,18 +246,16 @@ export function SettingsView({
           />
         )}
 
-        {section === "notifications" && (
-          <SettingsNotificationsSection
+        {section === "runtime" && (
+          <SettingsNetworkEnvSection
             preferences={preferences}
             onUpdatePreferences={onUpdatePreferences}
-            onOpenLoomi={onNavigateSection ? () => onNavigateSection("loomi") : undefined}
+            onNotice={handleNotice}
           />
         )}
 
         {section === "data" && (
           <SettingsDataStorageSection
-            initialTab={dataTab}
-            navSeq={navSeq}
             requestedDate={loomRequestedDate}
             refreshSignal={loomRefreshSignal}
             preferences={preferences}

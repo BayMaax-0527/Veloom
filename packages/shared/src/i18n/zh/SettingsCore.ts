@@ -10,7 +10,7 @@ export const ZH_SETTINGS_CORE = {
   "sc.modal.searchCountOne": "匹配到 {count} 项设置",
   "sc.modal.searchCountOther": "匹配到 {count} 项设置",
   "sc.modal.searchNoMatch":
-    "未找到与「{query}」相关的设置项，试试搜索「模型」「代理」「快捷键」或「Loomi」。",
+    "未找到与「{query}」相关的设置项，试试搜索「模型」「语音」「快捷键」或「Loomi」。",
 
   // SettingsPromptTemplatesSection
   "sc.tpl.hintPrefix": "在常规对话或 Loomi（含小窗）输入 ",

@@ -53,7 +53,7 @@ export async function runDesktopDirectSubagent(
     draftsDir: rt.draftsDir,
     permissionPolicy,
     runtimeEnv: rt.cachedPreferences.runtimeEnv,
-    proxyEnabled: Boolean(rt.cachedPreferences.networkProxy?.enabled),
+    proxyEnabled: false,
     skills: skillContext.skills,
     cliPlugins: skillContext.cli,
     jobs: rt.jobRegistry ? { sessionId: params.rootSessionId, registry: rt.jobRegistry } : undefined,

@@ -14,6 +14,10 @@ import { useT } from "../app/UseLocale.js";
 import { tryGetVeloomClient } from "../services/VeloomClient.js";
 import { CoreSettingsModels } from "./CoreSettingsModels.js";
 import { included } from "./CoreSettingsScope.js";
+import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
+import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
+import { getLoomiPaletteLabel, LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
+import { LoomiShortcut } from "./LoomiShortcut.js";
 import {
   canConfigureLoomi,
   LoomiBackground,
@@ -24,19 +28,12 @@ import {
 } from "./SettingsLoomiControls.js";
 import { SettingsLoomiReaders } from "./SettingsLoomiReaders.js";
 import { SettingsLoomiScopeSections } from "./SettingsLoomiScopeSections.js";
-import { LoomiAppearancePicker } from "./LoomiAppearancePicker.js";
-import { LoomiAvatar, LoomiSwatch } from "./LoomiAvatar.js";
-import { getLoomiPaletteLabel, LOOMI_PALETTE_CATALOG } from "./LoomiCatalog.js";
-import { LoomiShortcut } from "./LoomiShortcut.js";
 
 interface SettingsLoomiSectionProps {
   loomi?: LoomiSettings;
   loomState?: CoreState | null;
-  onRefreshLoom?: () => Promise<void>;
   preferences: AppPreferences;
-  providers: ProviderInfo[];
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
-  onOpenProviders?: () => void;
   onOpenLoomiScope?: () => void;
   onNotice: (message: string | null) => void;
 }
@@ -44,18 +41,14 @@ interface SettingsLoomiSectionProps {
 export function SettingsLoomiSection({
   loomi,
   loomState = null,
-  onRefreshLoom,
   preferences,
-  providers,
   onUpdatePreferences: updatePreferences,
-  onOpenProviders,
   onOpenLoomiScope,
   onNotice,
 }: SettingsLoomiSectionProps) {
   const { locale, t } = useT();
   const [togglingEnabled, setTogglingEnabled] = useState(false);
 
-  const visibleProviders = providers.filter((p) => !p.hidden);
   const appearance = normalizeLoomiAppearance(preferences.loomiAppearance);
   const loomiName = getLoomiDisplayName(appearance);
   const options = loomi?.options;
@@ -63,12 +56,6 @@ export function SettingsLoomiSection({
   const authorizedSourceCount = options
     ? (options.sources ?? []).filter((s) => included(options.selection, s)).length
     : 0;
-
-  const onUpdatePreferences = async (patch: AppPreferencesPatch) => {
-    const result = await updatePreferences(patch);
-    await loomi?.refresh?.();
-    return result;
-  };
 
   async function handleToggleEnabled(next: boolean) {
     const veloom = tryGetVeloomClient();
@@ -90,7 +77,9 @@ export function SettingsLoomiSection({
   return (
     <div className="vl-settings-stack">
       <header className="vl-settings-page-head">
-        <h2>{loomiName}</h2>
+        <h2>
+          {loomiName} · {t("settings.section.loomiOverview")}
+        </h2>
       </header>
 
       <section className="vl-settings-section">
@@ -176,34 +165,6 @@ export function SettingsLoomiSection({
               />
             </div>
           </details>
-        </div>
-      </section>
-
-      <SettingsLoomiScopeSections loomiName={loomiName} state={loomState} onRefresh={onRefreshLoom} />
-
-      <section className="vl-settings-section vl-loomi-models">
-        <header>
-          <div>
-            <h3>{t("settings.loomi.modelsGroup", { loomiName })}</h3>
-            <p className="vl-settings-section-note">{t("sc.loomi.modelsNote")}</p>
-          </div>
-          {onOpenProviders && (
-            <button type="button" className="vl-modal-text-btn" onClick={onOpenProviders}>
-              <span>{t("settings.loomi.manageChannels")}</span>
-              <ArrowUpRight size={12} />
-            </button>
-          )}
-        </header>
-        <div className="vl-settings-list">
-          <CoreSettingsModels
-            providers={visibleProviders}
-            preferences={preferences}
-            effective={loomi?.options}
-            disabled={loomi?.saving}
-            onUpdatePreferences={onUpdatePreferences}
-            onNotice={onNotice}
-          />
-          <SettingsLoomiReaders loomi={loomi} />
         </div>
       </section>
 
@@ -309,6 +270,109 @@ export function SettingsLoomiSection({
             </Switch.Root>
           </div>
           <LoomiUnavailable loomi={loomi} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+interface SettingsLoomiSourcesSectionProps {
+  loomState?: CoreState | null;
+  onRefreshLoom?: () => Promise<void>;
+  preferences: AppPreferences;
+  onOpenLoomiScope?: () => void;
+}
+
+export function SettingsLoomiSourcesSection({
+  loomState = null,
+  onRefreshLoom,
+  preferences,
+  onOpenLoomiScope,
+}: SettingsLoomiSourcesSectionProps) {
+  const { t } = useT();
+  const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
+
+  return (
+    <div className="vl-settings-stack">
+      <header className="vl-settings-page-head">
+        <h2>
+          {loomiName} · {t("settings.section.loomiSources")}
+        </h2>
+        {onOpenLoomiScope && (
+          <button type="button" className="vl-modal-pill-btn" onClick={onOpenLoomiScope}>
+            <span>{t("settings.loomi.openScope")}</span>
+            <ArrowUpRight size={13} />
+          </button>
+        )}
+      </header>
+      <SettingsLoomiScopeSections
+        loomiName={loomiName}
+        state={loomState}
+        onRefresh={onRefreshLoom}
+        defaultSourcesOpen
+      />
+    </div>
+  );
+}
+
+interface SettingsLoomiModelsSectionProps {
+  loomi?: LoomiSettings;
+  preferences: AppPreferences;
+  providers: ProviderInfo[];
+  onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
+  onOpenProviders?: () => void;
+  onNotice: (message: string | null) => void;
+}
+
+export function SettingsLoomiModelsSection({
+  loomi,
+  preferences,
+  providers,
+  onUpdatePreferences: updatePreferences,
+  onOpenProviders,
+  onNotice,
+}: SettingsLoomiModelsSectionProps) {
+  const { t } = useT();
+  const visibleProviders = providers.filter((p) => !p.hidden);
+  const loomiName = getLoomiDisplayName(preferences.loomiAppearance);
+
+  const onUpdatePreferences = async (patch: AppPreferencesPatch) => {
+    const result = await updatePreferences(patch);
+    await loomi?.refresh?.();
+    return result;
+  };
+
+  return (
+    <div className="vl-settings-stack">
+      <header className="vl-settings-page-head">
+        <h2>
+          {loomiName} · {t("settings.section.loomiModels")}
+        </h2>
+      </header>
+
+      <section className="vl-settings-section vl-loomi-models">
+        <header>
+          <div>
+            <h3>{t("settings.loomi.modelsGroup", { loomiName })}</h3>
+            <p className="vl-settings-section-note">{t("sc.loomi.modelsNote")}</p>
+          </div>
+          {onOpenProviders && (
+            <button type="button" className="vl-modal-text-btn" onClick={onOpenProviders}>
+              <span>{t("settings.loomi.manageChannels")}</span>
+              <ArrowUpRight size={12} />
+            </button>
+          )}
+        </header>
+        <div className="vl-settings-list">
+          <CoreSettingsModels
+            providers={visibleProviders}
+            preferences={preferences}
+            effective={loomi?.options}
+            disabled={loomi?.saving}
+            onUpdatePreferences={onUpdatePreferences}
+            onNotice={onNotice}
+          />
+          <SettingsLoomiReaders loomi={loomi} />
         </div>
       </section>
     </div>

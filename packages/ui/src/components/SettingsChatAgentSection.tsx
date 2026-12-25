@@ -14,9 +14,7 @@ import { thoughtLevelsForModel } from "../../../shared/src/CoreTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { Select } from "../primitives/Index.js";
 import { useDebouncedAutoSave } from "./AutoSaveRegistry.js";
-import { SettingsPromptTemplatesSection } from "./SettingsPromptTemplatesSection.js";
 import type { ProvidersSubTab } from "./SettingsProvidersSection.js";
-import { SettingsSpeechSection } from "./SettingsSpeechSection.js";
 
 const INSTRUCTION_PRESET_SPECS: ReadonlyArray<{ id: string; labelKey: I18nKey; textKey: I18nKey }> = [
   { id: "office", labelKey: "sc.chat.presetOfficeLabel", textKey: "sc.chat.presetOfficeText" },
@@ -27,7 +25,6 @@ const INSTRUCTION_PRESET_SPECS: ReadonlyArray<{ id: string; labelKey: I18nKey; t
 interface SettingsChatAgentSectionProps {
   preferences: AppPreferences;
   providers: ProviderInfo[];
-  projectPath?: string | null;
   onUpdatePreferences: (patch: AppPreferencesPatch) => Promise<AppPreferences | void>;
   onOpenProviders?: (tab?: ProvidersSubTab) => void;
   onNotice?: (message: string | null) => void;
@@ -36,7 +33,6 @@ interface SettingsChatAgentSectionProps {
 export function SettingsChatAgentSection({
   preferences,
   providers,
-  projectPath = null,
   onUpdatePreferences,
   onOpenProviders,
   onNotice,
@@ -368,22 +364,6 @@ export function SettingsChatAgentSection({
           </details>
         </div>
       </section>
-
-      <SettingsPromptTemplatesSection
-        preferences={preferences}
-        onUpdatePreferences={onUpdatePreferences}
-        projectPath={projectPath}
-        engineCommands={defaultProviderCfg?.commands}
-        onNotice={onNotice}
-      />
-
-      <SettingsSpeechSection
-        embedded
-        preferences={preferences}
-        onUpdatePreferences={onUpdatePreferences}
-        onOpenApiProviders={onOpenProviders ? () => onOpenProviders("api") : undefined}
-        onNotice={onNotice}
-      />
 
       <section className="vl-settings-section">
         <header>

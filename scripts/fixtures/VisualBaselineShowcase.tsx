@@ -10,6 +10,7 @@ import { AppTitlebar } from "../../packages/ui/src/app/AppTitlebar.js";
 import { ChatWelcomeLaunchpad } from "../../packages/ui/src/components/ChatWelcomeLaunchpad.js";
 import { DisclosureNotice } from "../../packages/ui/src/components/CoreRedaction.js";
 import { OnboardingWizard } from "../../packages/ui/src/components/OnboardingWizard.js";
+import type { SettingsSection } from "../../packages/ui/src/components/SettingsSectionMeta.js";
 import { SettingsModal } from "../../packages/ui/src/components/SettingsModal.js";
 import { LoomiNavIcon } from "../../packages/ui/src/components/LoomiNavIcon.js";
 import {
@@ -328,10 +329,9 @@ function SceneSettingsModal({
   section: SettingsShowcaseSection;
   locale?: "zh-CN" | "en-US";
 }) {
-  const initialSection = section === "usage" ? "providers" : section;
-  const [cur, setCur] = useState<
-    "general" | "loomi" | "chat" | "providers" | "security" | "notifications" | "data"
-  >(initialSection);
+  const initialSection: SettingsSection =
+    section === "usage" ? "providers" : section === "loomi" ? "loomi_models" : section;
+  const [cur, setCur] = useState<SettingsSection>(initialSection);
   const [providersTab, setProvidersTab] = useState<"acp" | "api" | "usage">(
     section === "usage" ? "usage" : "acp"
   );

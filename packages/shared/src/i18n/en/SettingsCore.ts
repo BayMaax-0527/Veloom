@@ -9,7 +9,7 @@ export const EN_SETTINGS_CORE = {
   "sc.modal.pluginsExtensions": "Plugins & Extensions",
   "sc.modal.searchCountOne": "{count} matching setting",
   "sc.modal.searchCountOther": "{count} matching settings",
-  "sc.modal.searchNoMatch": "No settings matched “{query}”. Try “model”, “proxy”, “shortcut”, or “Loomi”.",
+  "sc.modal.searchNoMatch": "No settings matched “{query}”. Try “model”, “voice”, “shortcut”, or “Loomi”.",
 
   // SettingsPromptTemplatesSection
   "sc.tpl.hintPrefix": "Type ",

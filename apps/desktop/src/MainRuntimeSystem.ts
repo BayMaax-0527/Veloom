@@ -145,33 +145,20 @@ export async function testNetworkProxy(
   });
 }
 
-async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promise<void> {
-  const activeUrl = proxy?.enabled && proxy.url?.trim() ? proxy.url.trim() : "";
-  const bypass = proxy?.bypass?.trim() || "localhost,127.0.0.1,::1";
-  if (activeUrl) {
-    process.env.HTTP_PROXY = activeUrl;
-    process.env.HTTPS_PROXY = activeUrl;
-    process.env.ALL_PROXY = activeUrl;
-    process.env.NO_PROXY = bypass;
-    process.env.http_proxy = activeUrl;
-    process.env.https_proxy = activeUrl;
-    process.env.all_proxy = activeUrl;
-    process.env.no_proxy = bypass;
-  } else {
-    restoreEnvKey("HTTP_PROXY");
-    restoreEnvKey("HTTPS_PROXY");
-    restoreEnvKey("ALL_PROXY");
-    restoreEnvKey("NO_PROXY");
-    restoreEnvKey("http_proxy");
-    restoreEnvKey("https_proxy");
-    restoreEnvKey("all_proxy");
-    restoreEnvKey("no_proxy");
-  }
+async function applyNetworkProxy(): Promise<void> {
+  // Built-in in-app proxy settings have been removed: always restore inherited env
+  // and configure Electron sessions to follow the operating system network proxy.
+  restoreEnvKey("HTTP_PROXY");
+  restoreEnvKey("HTTPS_PROXY");
+  restoreEnvKey("ALL_PROXY");
+  restoreEnvKey("NO_PROXY");
+  restoreEnvKey("http_proxy");
+  restoreEnvKey("https_proxy");
+  restoreEnvKey("all_proxy");
+  restoreEnvKey("no_proxy");
   try {
     if (app.isReady()) {
-      const config: Electron.ProxyConfig = activeUrl
-        ? { proxyRules: activeUrl, proxyBypassRules: bypass }
-        : { mode: "system" };
+      const config: Electron.ProxyConfig = { mode: "system" };
       await Promise.all(
         [session.defaultSession, session.fromPartition("persist:veloom-browser")].map((target) =>
           target.setProxy(config)
@@ -182,14 +169,14 @@ async function applyNetworkProxy(proxy?: AppPreferences["networkProxy"]): Promis
     appendRuntimeDiagnostic(
       "warn",
       "network_proxy",
-      `代理配置应用失败：${err instanceof Error ? err.message : String(err)}`
+      `系统代理模式同步失败：${err instanceof Error ? err.message : String(err)}`
     );
   }
 }
 
 export async function applyServicePreferences(prefs: AppPreferences): Promise<void> {
   activeQuietHours = prefs.quietHours;
-  await applyNetworkProxy(prefs.networkProxy);
+  await applyNetworkProxy();
 }
 
 let preferencesSideEffectsQueue: Promise<void> = Promise.resolve();
@@ -201,7 +188,7 @@ export function applyPreferencesSideEffects(prefs: AppPreferences, syncShortcut 
       nativeTheme.themeSource = prefs.theme;
       activeQuietHours = prefs.quietHours;
       if (syncShortcut) syncGlobalShortcut(prefs.globalShortcut);
-      await applyNetworkProxy(prefs.networkProxy);
+      await applyNetworkProxy();
       try {
         if (
           process.env.VELOOM_SMOKE_TEST !== "1" &&
