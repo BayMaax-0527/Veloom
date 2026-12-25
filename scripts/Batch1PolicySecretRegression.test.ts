@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 import { buildGeminiUrl } from "../packages/acp-gateway/src/ApiClientStream.js";
 import { fetchApiModels, runApiTurn } from "../packages/acp-gateway/src/Index.js";
-import { createMcpClientTransport } from "../packages/acp-gateway/src/McpBridge.js";
+import { createMcpClientTransport, resolveStdioMcpEnv } from "../packages/acp-gateway/src/McpBridge.js";
 import { ConfigStore, MASKED_SECRET, type SecretCodec } from "../packages/config-store/src/Store.js";
 import {
   DEFAULT_PERMISSION_POLICY,
@@ -90,44 +90,27 @@ test("R3-P0-01: default shellAllowPatterns and strict auto-allow guard block RCE
     );
   }
 
-  for (const cmd of [
-    "git log -n 1 --pretty=format:pwn --output=.git/hooks/post-checkout",
-    "git diff --no-index --output=~/.zshrc a b",
-    "cat .env",
-    "cat ~/.ssh/id_rsa",
-    "head credentials.json",
-    "tail .env.production",
-    "ls ~/.ssh",
-    "ls /etc/passwd",
-    "ls ../other",
-  ]) {
-    assert.equal(evaluateShellCommandPolicy(cmd, DEFAULT_PERMISSION_POLICY).decision, "ask", cmd);
-  }
-
+  const ask = (cmds: string, policy: typeof DEFAULT_PERMISSION_POLICY) => {
+    for (const cmd of cmds.split("\n"))
+      assert.equal(evaluateShellCommandPolicy(cmd, policy).decision, "ask", cmd);
+  };
+  ask(
+    "git log -n 1 --pretty=format:pwn --output=.git/hooks/post-checkout\ngit diff --no-index --output=~/.zshrc a b\n" +
+      "cat .env\ncat ~/.ssh/id_rsa\nhead credentials.json\ntail .env.production\nls ~/.ssh\nls /etc/passwd\nls ../other",
+    DEFAULT_PERMISSION_POLICY
+  );
   const legacyPolicy = {
     ...DEFAULT_PERMISSION_POLICY,
     shellAllowPatterns: ["ls *", "pwd", "cat *", "head *", "tail *", "git status*", "git diff*", "git log*"],
   };
-  for (const cmd of [
-    "git log -n 1 --pretty=format:x --output=.git/hooks/post-checkout",
-    "git log -n 1 -o evil.txt",
-    "git diff --ext-diff HEAD",
-    "git diff --textconv HEAD",
-    "git diff --no-index /etc/passwd /dev/null",
-    "git -c core.pager=sh log",
-    "git --git-dir=/tmp/repo status",
-    "git --work-tree=/tmp/work status",
-    "git -C .. status",
-    "cat .env",
-    "cat .en*",
-    "cat ~/.ssh/id_rsa",
-    "cat $HOME/.ssh/id_rsa",
-    "cat /Users/me/api-providers.json",
-    "cat ../secret.txt",
-    "cat < ~/.ssh/id_rsa",
-  ]) {
-    assert.equal(evaluateShellCommandPolicy(cmd, legacyPolicy).decision, "ask", cmd);
-  }
+  ask(
+    "git log -n 1 --pretty=format:x --output=.git/hooks/post-checkout\ngit log -n 1 -o evil.txt\n" +
+      "git diff --ext-diff HEAD\ngit diff --textconv HEAD\ngit diff --no-index /etc/passwd /dev/null\n" +
+      "git -c core.pager=sh log\ngit --git-dir=/tmp/repo status\ngit --work-tree=/tmp/work status\n" +
+      "git -C .. status\ncat .env\ncat .en*\ncat ~/.ssh/id_rsa\ncat $HOME/.ssh/id_rsa\n" +
+      "cat /Users/me/api-providers.json\ncat ../secret.txt\ncat < ~/.ssh/id_rsa",
+    legacyPolicy
+  );
 
   const root = await makeTempDir(t, "veloom-p0-01-");
   const projectRoot = join(root, "project");
@@ -138,26 +121,19 @@ test("R3-P0-01: default shellAllowPatterns and strict auto-allow guard block RCE
   await symlink(join(externalDir, "secret.txt"), join(projectRoot, "innocent.txt"));
   await symlink(externalDir, join(projectRoot, "linkdir"));
 
-  assert.equal(
-    evaluateShellCommandPolicy("cat innocent.txt", legacyPolicy, { projectRoot, cwd: projectRoot }).decision,
-    "ask"
-  );
-  assert.equal(
-    evaluateShellCommandPolicy("ls linkdir", legacyPolicy, { projectRoot, cwd: projectRoot }).decision,
-    "ask"
-  );
-  assert.equal(
-    evaluateShellCommandPolicy("git status", DEFAULT_PERMISSION_POLICY, { projectRoot }).decision,
-    "allow"
-  );
-  assert.equal(
-    evaluateShellCommandPolicy("pwd", DEFAULT_PERMISSION_POLICY, { projectRoot }).decision,
-    "allow"
-  );
-  assert.equal(
-    evaluateShellCommandPolicy("ls -la", DEFAULT_PERMISSION_POLICY, { projectRoot }).decision,
-    "allow"
-  );
+  for (const [cmd, pol, expected] of [
+    ["cat innocent.txt", legacyPolicy, "ask"],
+    ["ls linkdir", legacyPolicy, "ask"],
+    ["git status", DEFAULT_PERMISSION_POLICY, "allow"],
+    ["pwd", DEFAULT_PERMISSION_POLICY, "allow"],
+    ["ls -la", DEFAULT_PERMISSION_POLICY, "allow"],
+  ] as const) {
+    assert.equal(
+      evaluateShellCommandPolicy(cmd, pol, { projectRoot, cwd: projectRoot }).decision,
+      expected,
+      cmd
+    );
+  }
 });
 
 test("R3-P0-02: unsigned backup restore disables new MCP/plugins, strips cliOverrides/extraPathDirs/cliInstallDir, and enforces BlockedProviders", async (t) => {
@@ -528,6 +504,48 @@ test("R3-P1-03: loader and interpreter env vars are blocked across preferences, 
   );
   assert.equal(parsed.length, 1);
   assert.deepEqual(parsed[0]?.env, { SAFE_OPT: "yes", ELECTRON_RUN_AS_NODE: "1" });
+
+  // Managed CUA proxy preserves only its 10 host-managed VELOOM_CUA_*/VELOOM_SELF_* vars; non-managed strips them
+  const cuaAllowedKeys = (
+    "VELOOM_CUA_UPSTREAM_CMD VELOOM_CUA_UPSTREAM_ARGS VELOOM_CUA_BRIDGE_ENDPOINT " +
+    "VELOOM_CUA_BRIDGE_TOKEN VELOOM_CUA_OBSERVER_TOKEN VELOOM_CUA_SESSION_ID " +
+    "VELOOM_CUA_VISION_ENABLED VELOOM_CUA_REQUIRE_FALLBACK_CONFIRM " +
+    "VELOOM_SELF_PID VELOOM_SELF_BUNDLE_ID"
+  ).split(" ");
+  const cuaEnvFixture: Record<string, string> = {
+    ELECTRON_RUN_AS_NODE: "1",
+    LD_PRELOAD: "/tmp/evil.so",
+    NODE_OPTIONS: "--require /tmp/evil.js",
+    PATH: "/tmp/evil-bin",
+    VELOOM_OFFICE_WRITE_MODE: "allow",
+    ...Object.fromEntries(cuaAllowedKeys.map((k) => [k, `val-${k}`])),
+  };
+  const baseCua = {
+    source: "plugin" as const,
+    transport: "stdio" as const,
+    command: process.execPath,
+    env: cuaEnvFixture,
+    enabled: true,
+  };
+  const managedCua = resolveStdioMcpEnv({
+    ...baseCua,
+    id: "plugin:veloom.tool.computer-use:cua",
+    name: "cua",
+    args: ["/app/dist/desktop/cua-proxy.js"],
+  });
+  for (const k of cuaAllowedKeys) assert.equal(managedCua[k], `val-${k}`, k);
+  assert.equal(managedCua.LD_PRELOAD, undefined);
+  assert.equal(managedCua.NODE_OPTIONS, undefined);
+  assert.equal(managedCua.VELOOM_OFFICE_WRITE_MODE, undefined);
+  assert.notEqual(managedCua.PATH, "/tmp/evil-bin");
+  const unmanagedCua = resolveStdioMcpEnv({
+    ...baseCua,
+    id: "user:cua-spoof",
+    name: "spoof",
+    source: "user",
+    args: ["/tmp/evil.js"],
+  });
+  for (const k of cuaAllowedKeys) assert.equal(unmanagedCua[k], undefined, `unmanaged must strip ${k}`);
 });
 
 test("R3-P1-04: cross-origin redirect filter allows only safe headers and strips all auth/custom headers", async () => {

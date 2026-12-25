@@ -98,6 +98,57 @@ function startupError(transport: ReturnType<typeof createMcpClientTransport>, er
   return "本机 MCP 未完成连接，请检查启动命令、依赖和环境变量";
 }
 
+const MANAGED_CUA_ENV_KEYS = (
+  "VELOOM_CUA_UPSTREAM_CMD VELOOM_CUA_UPSTREAM_ARGS VELOOM_CUA_BRIDGE_ENDPOINT " +
+  "VELOOM_CUA_BRIDGE_TOKEN VELOOM_CUA_OBSERVER_TOKEN VELOOM_CUA_SESSION_ID " +
+  "VELOOM_CUA_VISION_ENABLED VELOOM_CUA_REQUIRE_FALLBACK_CONFIRM " +
+  "VELOOM_SELF_PID VELOOM_SELF_BUNDLE_ID"
+).split(" ");
+
+export function resolveStdioMcpEnv(server: McpServerConfig): Record<string, string> {
+  const env = getDefaultEnvironment();
+  for (const key of PROXY_ENV_KEYS) {
+    const val = process.env[key];
+    if (val && !(key in env)) env[key] = val;
+  }
+  if (process.platform !== "win32") {
+    env.PATH = [
+      ...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...collectExtraUnixBinDirs()]),
+    ].join(delimiter);
+  }
+  const safeServerEnv = sanitizeRuntimeEnvVars(server.env, {
+    blockPath: true,
+    allowNonControlVeloom: true,
+  });
+  const isHostNodePlugin =
+    server.source === "plugin" &&
+    server.command?.trim() === process.execPath &&
+    server.env?.ELECTRON_RUN_AS_NODE === "1";
+  const isBoundChartsPlugin =
+    server.source === "plugin" &&
+    server.id === `plugin:${VELOOM_CHARTS_PLUGIN_ID}:charts` &&
+    typeof server.env?.VELOOM_PROJECT_ROOT === "string";
+  const isManagedCuaProxy =
+    isHostNodePlugin &&
+    server.id === "plugin:veloom.tool.computer-use:cua" &&
+    typeof server.args?.[0] === "string" &&
+    /(?:^|[\\/])cua-proxy\.js$/i.test(server.args[0]);
+  const managedCuaEnv: Record<string, string> = {};
+  if (isManagedCuaProxy && server.env) {
+    for (const key of MANAGED_CUA_ENV_KEYS) {
+      const value = server.env[key];
+      if (typeof value === "string") managedCuaEnv[key] = value;
+    }
+  }
+  return {
+    ...env,
+    ...safeServerEnv,
+    ...(isHostNodePlugin ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ...(isBoundChartsPlugin ? { VELOOM_PROJECT_ROOT: server.env!.VELOOM_PROJECT_ROOT } : {}),
+    ...managedCuaEnv,
+  };
+}
+
 export function createMcpClientTransport(
   server: McpServerConfig,
   fetchImpl?: typeof fetch,
@@ -117,34 +168,7 @@ export function createMcpClientTransport(
     });
   }
   if (server.transport !== "stdio" || !server.command?.trim()) throw new Error("缺少有效的 MCP 启动命令");
-  const env = getDefaultEnvironment();
-  for (const key of PROXY_ENV_KEYS) {
-    const val = process.env[key];
-    if (val && !(key in env)) env[key] = val;
-  }
-  if (process.platform !== "win32") {
-    env.PATH = [
-      ...new Set([...(env.PATH ?? "").split(delimiter).filter(Boolean), ...collectExtraUnixBinDirs()]),
-    ].join(delimiter);
-  }
-  const safeServerEnv = sanitizeRuntimeEnvVars(server.env, {
-    blockPath: true,
-    allowNonControlVeloom: true,
-  });
-  const isHostNodePlugin =
-    server.source === "plugin" &&
-    server.command.trim() === process.execPath &&
-    server.env?.ELECTRON_RUN_AS_NODE === "1";
-  const isBoundChartsPlugin =
-    server.source === "plugin" &&
-    server.id === `plugin:${VELOOM_CHARTS_PLUGIN_ID}:charts` &&
-    typeof server.env?.VELOOM_PROJECT_ROOT === "string";
-  const mergedEnv: Record<string, string> = {
-    ...env,
-    ...safeServerEnv,
-    ...(isHostNodePlugin ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-    ...(isBoundChartsPlugin ? { VELOOM_PROJECT_ROOT: server.env!.VELOOM_PROJECT_ROOT } : {}),
-  };
+  const mergedEnv = resolveStdioMcpEnv(server);
   const transport = new StdioClientTransport({
     command: server.command.trim(),
     args: server.args ?? [],
