@@ -210,6 +210,12 @@ export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxI
     .join("\n\n");
 }
 
+export type QueuedFollowupRunner = (
+  text: string,
+  attachments?: PromptAttachment[],
+  options?: { isSteer?: boolean }
+) => Promise<{ ok: boolean; error?: string }>;
+
 /**
  * Schedules draining any leftover `nextStep` steer/inject items (e.g. from ACP turns that
  * cannot consume mid-turn steers) or the next queued `nextTurn` follow-up after an active
@@ -219,7 +225,7 @@ export function formatTurnInboxItemsForStandaloneTurn(items: readonly TurnInboxI
 export function scheduleQueuedFollowupTurn(
   rt: MainRuntime,
   sessionId: string,
-  runFollowup: (text: string) => Promise<{ ok: boolean; error?: string }>
+  runFollowup: QueuedFollowupRunner
 ): boolean {
   if (rt.isQuitting || isRuntimeQuiescing(rt) || isSessionTearingDown(rt, sessionId)) return false;
   const inbox = rt.turnInboxes?.get(sessionId);
@@ -229,7 +235,9 @@ export function scheduleQueuedFollowupTurn(
     const claimedClearGen = inbox.clearGeneration;
     const claimedIds = stepItems.map((item) => item.id);
     const combinedText = formatTurnInboxItemsForStandaloneTurn(stepItems).trim();
-    if (stepItems.length > 0 && combinedText) {
+    const combinedAttachments = stepItems.flatMap((item) => item.attachments ?? []);
+    const isSteer = stepItems.some((item) => item.kind === "steer");
+    if (stepItems.length > 0 && (combinedText || combinedAttachments.length > 0)) {
       queueMicrotask(() => {
         if (inbox.clearGeneration !== claimedClearGen) return;
         if (
@@ -242,7 +250,11 @@ export function scheduleQueuedFollowupTurn(
           inbox.returnClaims(stepItems, "nextStep");
           return;
         }
-        const runPromise = runFollowup(combinedText);
+        const runPromise = runFollowup(
+          combinedText,
+          combinedAttachments.length > 0 ? combinedAttachments : undefined,
+          isSteer ? { isSteer: true } : undefined
+        );
         const reserved = rt.activeTurns.has(sessionId);
         if (reserved) inbox.settleClaims(claimedIds);
         void runPromise.then(
@@ -310,7 +322,8 @@ export function scheduleQueuedFollowupTurn(
         inbox.settleClaims([nextItem.id]);
         return;
       }
-      const runPromise = runFollowup(nextItem.text);
+      const nextAttachments = nextItem.attachments?.length ? nextItem.attachments : undefined;
+      const runPromise = runFollowup(nextItem.text, nextAttachments);
       const reserved = rt.activeTurns.has(sessionId);
       if (reserved) inbox.settleClaims([nextItem.id]);
       void runPromise.then(
@@ -419,8 +432,12 @@ export function handleTurnSettledAutomation(
   sessionId: string,
   outcome: "completed" | "cancelled" | "error",
   aborted: boolean,
-  runFollowup: (text: string) => Promise<{ ok: boolean; error?: string }>
+  runFollowup: QueuedFollowupRunner,
+  options?: { isSteerInterrupt?: boolean }
 ): boolean {
+  if (options?.isSteerInterrupt && (outcome === "cancelled" || aborted)) {
+    return scheduleQueuedFollowupTurn(rt, sessionId, runFollowup);
+  }
   if (outcome === "cancelled" || aborted) {
     rt.goalDriver?.onTurnSettled(sessionId, "cancelled");
     return false;

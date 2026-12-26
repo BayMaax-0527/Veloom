@@ -80,6 +80,8 @@ export interface VeloomInvokeContractMap {
   "veloom:chat:retryWithModel": FnContract<VeloomApi["chat"]["retryWithModel"]>;
   "veloom:agent:steer": FnContract<VeloomApi["agent"]["steer"]>;
   "veloom:agent:queueFollowup": FnContract<VeloomApi["agent"]["queueFollowup"]>;
+  "veloom:agent:editQueued": FnContract<VeloomApi["agent"]["editQueued"]>;
+  "veloom:agent:promoteQueued": FnContract<VeloomApi["agent"]["promoteQueued"]>;
   "veloom:agent:removeQueued": FnContract<VeloomApi["agent"]["removeQueued"]>;
   "veloom:agent:clearQueue": FnContract<VeloomApi["agent"]["clearQueue"]>;
   "veloom:agent:getQueue": FnContract<VeloomApi["agent"]["getQueue"]>;

@@ -1,0 +1,108 @@
+@layer tokens, base, vendor, components, themes, overrides;
+
+@layer components {
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vl-space-3);
+  }
+
+  .row {
+    gap: var(--vl-space-1);
+  }
+
+  .attachments {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--vl-space-1);
+    max-width: min(calc(var(--vl-chat-content-width, 748px) * 0.702), 82%);
+  }
+
+  .attChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    padding: 2px var(--vl-space-2);
+    border-radius: var(--vl-radius-sm);
+    border: var(--vl-border-width) solid var(--vl-border-l1);
+    background: var(--vl-surface);
+    color: var(--vl-ink-2);
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    max-width: 240px;
+  }
+
+  .attName {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bubble {
+    border: var(--vl-border-width) dashed var(--vl-accent-border);
+    opacity: 0.92;
+  }
+
+  .metaBar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+  }
+
+  .statusPill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1-5);
+    font-size: var(--vl-text-xs);
+    line-height: var(--vl-leading-snug);
+    color: var(--vl-muted);
+  }
+
+  .pulseDot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--vl-radius-pill);
+    background: var(--vl-accent);
+    animation: vl-steer-pulse 1400ms ease-in-out infinite;
+  }
+
+  .withdrawBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--vl-radius-sm);
+    background: transparent;
+    color: var(--vl-icon);
+    cursor: pointer;
+    transition:
+      background-color var(--vl-duration-fast) var(--vl-ease),
+      color var(--vl-duration-fast) var(--vl-ease);
+  }
+
+  .withdrawBtn:hover {
+    background: var(--vl-hover);
+    color: var(--vl-ink);
+  }
+
+  .withdrawBtn:focus-visible {
+    outline: 2px solid var(--vl-focus-ring);
+    outline-offset: 1px;
+  }
+
+  @keyframes vl-steer-pulse {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.85);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}

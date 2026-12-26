@@ -106,6 +106,19 @@ export interface RunApiTurnOptions {
   callbacks?: ApiTurnCallbacks;
   signal?: AbortSignal;
   inbox?: import("./TurnInbox.js").TurnInbox;
+  /**
+   * When true, a user `steer` arriving while the model is streaming prose/thought
+   * (before tool execution) immediately aborts the in-flight LLM stream, preserves
+   * emitted partial text in wire history, and starts the steered step right away.
+   */
+  abortOnMidStreamSteer?: boolean;
+  /**
+   * Optional async resolver that converts claimed `TurnInboxItem`s (including
+   * attachments/images/quotes) into an `ApiChatTurnMessage` for the next model step.
+   */
+  resolveInboxItemsForModel?: (
+    items: readonly import("../../shared/src/Types.js").TurnInboxItem[]
+  ) => Promise<ApiChatTurnMessage | null>;
   maxParallelToolCalls?: number;
   defaultToolTimeoutMs?: number;
   repeatToolOptions?: import("./TurnGuards.js").RepeatToolTrackerOptions;
@@ -116,7 +129,7 @@ export interface RunApiTurnOptions {
     round: number;
     calls: ReadonlyArray<{ id: string; name: string }>;
   }) => void | Promise<void>;
-  onInboxClaimed?: (items: readonly import("../../shared/src/Types.js").TurnInboxItem[]) => void;
+  onInboxClaimed?: (items: readonly import("../../shared/src/Types.js").TurnInboxItem[]) => unknown;
   maxToolRounds?: number;
   /** Budget for external dispatches only. Local delivery of authorized bytes is not a tool call. */
   toolDispatchBudget?: number;

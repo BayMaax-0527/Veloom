@@ -180,14 +180,36 @@ export function createMockAgentBridge(overrides?: Partial<VeloomApi["agent"]>): 
 
   return makeNamespaceProxy<VeloomApi["agent"]>(
     {
-      steer: async (_sessionId, text) => ({
+      steer: async (_sessionId, text, attachments) => ({
         ok: true,
-        item: { id: "mock-steer", kind: "steer", text, createdAt: Date.now() },
+        item: {
+          id: "mock-steer",
+          kind: "steer",
+          text,
+          ...(attachments?.length ? { attachments } : {}),
+          createdAt: Date.now(),
+        },
         snapshot: { nextStep: [], nextTurn: [] },
       }),
-      queueFollowup: async (_sessionId, text) => ({
+      queueFollowup: async (_sessionId, text, attachments) => ({
         ok: true,
-        item: { id: "mock-followup", kind: "followup", text, createdAt: Date.now() },
+        item: {
+          id: "mock-followup",
+          kind: "followup",
+          text,
+          ...(attachments?.length ? { attachments } : {}),
+          createdAt: Date.now(),
+        },
+        snapshot: { nextStep: [], nextTurn: [] },
+      }),
+      editQueued: async (_sessionId, itemId, text) => ({
+        ok: true,
+        item: { id: itemId, kind: "followup", text, createdAt: Date.now() },
+        snapshot: { nextStep: [], nextTurn: [] },
+      }),
+      promoteQueued: async (_sessionId, itemId) => ({
+        ok: true,
+        item: { id: itemId, kind: "steer", text: "", createdAt: Date.now() },
         snapshot: { nextStep: [], nextTurn: [] },
       }),
       removeQueued: async () => ({ ok: true, removed: false, snapshot: { nextStep: [], nextTurn: [] } }),

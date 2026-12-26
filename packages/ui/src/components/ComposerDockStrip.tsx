@@ -1,17 +1,23 @@
-import type { SessionTodoItem, TurnInboxItem, TurnInboxSnapshot } from "@veloom/shared";
+import type { SessionTodoItem, TurnInboxItem, TurnInboxSnapshot, TurnSteerMode } from "@veloom/shared";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Circle,
   CircleDot,
+  CircleStop,
   Clock,
+  CornerDownRight,
   ListChecks,
+  Paperclip,
+  Pencil,
+  SendHorizontal,
   X,
   XCircle,
 } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../app/UseLocale.js";
 import { Badge, Button } from "../primitives/Index.js";
 import styles from "./ComposerDockStrip.module.css";
@@ -132,21 +138,71 @@ export function TodoDock({ todos, defaultExpanded = false }: TodoDockProps) {
 
 export interface QueueDockProps {
   queue: TurnInboxSnapshot;
+  isStreaming?: boolean;
+  steerMode?: TurnSteerMode;
+  onEditItem?: (itemId: string, text: string) => Promise<void> | void;
+  onPromoteItem?: (itemId: string) => Promise<void> | void;
   onRemoveItem: (itemId: string) => void;
   onClearAll: () => void;
 }
 
-export function QueueDock({ queue, onRemoveItem, onClearAll }: QueueDockProps) {
+export function QueueDock({
+  queue,
+  isStreaming = false,
+  steerMode = "inject",
+  onEditItem,
+  onPromoteItem,
+  onRemoveItem,
+  onClearAll,
+}: QueueDockProps) {
   const { t } = useT();
-  const entries = useMemo<Array<{ lane: "steer" | "followup"; item: TurnInboxItem }>>(
-    () => [
-      ...queue.nextStep.map((item) => ({ lane: "steer" as const, item })),
-      ...queue.nextTurn.map((item) => ({ lane: "followup" as const, item })),
-    ],
-    [queue.nextStep, queue.nextTurn]
-  );
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const entries = queue.nextTurn;
+
+  useEffect(() => {
+    if (!editingId) return;
+    if (!entries.some((item) => item.id === editingId)) {
+      setEditingId(null);
+      setEditingText("");
+      return;
+    }
+    requestAnimationFrame(() => editInputRef.current?.focus());
+  }, [editingId, entries]);
 
   if (entries.length === 0) return null;
+
+  const promoteLabel = !isStreaming
+    ? t("aw.queue.promoteIdleAria")
+    : steerMode === "interrupt_restart"
+      ? t("aw.queue.promoteInterruptAria")
+      : t("aw.queue.promoteSteerAria");
+
+  const startEditing = (item: TurnInboxItem) => {
+    setEditingId(item.id);
+    setEditingText(item.text);
+  };
+
+  const commitEdit = (item: TurnInboxItem) => {
+    const trimmed = editingText.trim();
+    const hasAttachments = Boolean(item.attachments && item.attachments.length > 0);
+    if (!trimmed && !hasAttachments) {
+      setEditingId(null);
+      setEditingText("");
+      return;
+    }
+    if (trimmed !== item.text.trim()) {
+      void onEditItem?.(item.id, trimmed);
+    }
+    setEditingId(null);
+    setEditingText("");
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditingText("");
+  };
 
   return (
     <div className={styles.panel} role="region" aria-label={t("aw.queue.regionAria")}>
@@ -160,27 +216,122 @@ export function QueueDock({ queue, onRemoveItem, onClearAll }: QueueDockProps) {
         </Button>
       </div>
       <div className={styles.queueList}>
-        {entries.map(({ lane, item }) => {
+        {entries.map((item) => {
+          const isEditing = editingId === item.id;
           const singleLine = item.text.trim().replace(/\s+/g, " ");
+          const attCount = item.attachments?.length ?? 0;
           return (
             <div key={item.id} className={styles.queueItem}>
-              <Badge tone={lane === "steer" ? "accent" : "neutral"} size="sm">
-                {lane === "steer" ? t("aw.queue.steerBadge") : t("aw.queue.followupBadge")}
+              <Badge tone="neutral" size="sm">
+                {t("aw.queue.followupBadge")}
               </Badge>
-              <span className={styles.queueText} title={item.text}>
-                {singleLine}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                className={styles.queueRemoveBtn}
-                title={t("aw.queue.removeAria")}
-                aria-label={t("aw.queue.removeAria")}
-                onClick={() => onRemoveItem(item.id)}
-              >
-                <X size={12} />
-              </Button>
+              {isEditing ? (
+                <input
+                  ref={editInputRef}
+                  type="text"
+                  className={styles.queueEditInput}
+                  aria-label={t("aw.queue.editAria")}
+                  value={editingText}
+                  onChange={(e) => setEditingText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitEdit(item);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      cancelEdit();
+                    }
+                  }}
+                />
+              ) : (
+                <span className={styles.queueText} title={item.text}>
+                  {singleLine || (attCount > 0 ? t("aw.queue.attachmentsCount", { count: attCount }) : "")}
+                </span>
+              )}
+              {!isEditing && attCount > 0 && (
+                <span
+                  className={styles.queueAttBadge}
+                  title={t("aw.queue.attachmentsCount", { count: attCount })}
+                >
+                  <Paperclip size={11} aria-hidden="true" />
+                  <span>{attCount}</span>
+                </span>
+              )}
+              <div className={styles.queueActions}>
+                {isEditing ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      className={styles.queueActionBtn}
+                      title={t("aw.queue.saveAria")}
+                      aria-label={t("aw.queue.saveAria")}
+                      onClick={() => commitEdit(item)}
+                    >
+                      <Check size={12} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      className={styles.queueActionBtn}
+                      title={t("aw.queue.cancelEditAria")}
+                      aria-label={t("aw.queue.cancelEditAria")}
+                      onClick={cancelEdit}
+                    >
+                      <X size={12} />
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    {onPromoteItem && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        className={styles.queueActionBtn}
+                        title={promoteLabel}
+                        aria-label={promoteLabel}
+                        onClick={() => void onPromoteItem(item.id)}
+                      >
+                        {!isStreaming ? (
+                          <SendHorizontal size={12} />
+                        ) : steerMode === "interrupt_restart" ? (
+                          <CircleStop size={12} />
+                        ) : (
+                          <CornerDownRight size={12} />
+                        )}
+                      </Button>
+                    )}
+                    {onEditItem && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        className={styles.queueActionBtn}
+                        title={t("aw.queue.editAria")}
+                        aria-label={t("aw.queue.editAria")}
+                        onClick={() => startEditing(item)}
+                      >
+                        <Pencil size={12} />
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      className={styles.queueActionBtn}
+                      title={t("aw.queue.removeAria")}
+                      aria-label={t("aw.queue.removeAria")}
+                      onClick={() => onRemoveItem(item.id)}
+                    >
+                      <X size={12} />
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           );
         })}
@@ -192,6 +343,10 @@ export function QueueDock({ queue, onRemoveItem, onClearAll }: QueueDockProps) {
 export interface ComposerDockStripProps {
   todos: readonly SessionTodoItem[];
   queue: TurnInboxSnapshot;
+  isStreaming?: boolean;
+  steerMode?: TurnSteerMode;
+  onEditQueued?: (itemId: string, text: string) => Promise<void> | void;
+  onPromoteQueued?: (itemId: string) => Promise<void> | void;
   onRemoveQueued: (itemId: string) => void;
   onClearQueue: () => void;
   /** Extensible slot reserved for Phase 4 GoalBar. */
@@ -201,12 +356,16 @@ export interface ComposerDockStripProps {
 export function ComposerDockStrip({
   todos,
   queue,
+  isStreaming = false,
+  steerMode,
+  onEditQueued,
+  onPromoteQueued,
   onRemoveQueued,
   onClearQueue,
   goalSlot,
 }: ComposerDockStripProps) {
   const hasTodos = todos.length > 0;
-  const hasQueue = queue.nextStep.length > 0 || queue.nextTurn.length > 0;
+  const hasQueue = queue.nextTurn.length > 0;
   if (!goalSlot && !hasTodos && !hasQueue) return null;
 
   return (
@@ -214,7 +373,17 @@ export function ComposerDockStrip({
       <div className={styles.dockCard}>
         {goalSlot}
         {hasTodos && <TodoDock todos={todos} />}
-        {hasQueue && <QueueDock queue={queue} onRemoveItem={onRemoveQueued} onClearAll={onClearQueue} />}
+        {hasQueue && (
+          <QueueDock
+            queue={queue}
+            isStreaming={isStreaming}
+            steerMode={steerMode ?? queue.steerMode}
+            onEditItem={onEditQueued}
+            onPromoteItem={onPromoteQueued}
+            onRemoveItem={onRemoveQueued}
+            onClearAll={onClearQueue}
+          />
+        )}
       </div>
     </div>
   );

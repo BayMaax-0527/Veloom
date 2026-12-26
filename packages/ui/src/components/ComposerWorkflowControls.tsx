@@ -50,38 +50,3 @@ export function MinimizedQuestionPill({ visible, onReopen }: MinimizedQuestionPi
     </button>
   );
 }
-
-export interface BusySubmitModeToggleProps {
-  mode: "steer" | "queue";
-  onChange: (mode: "steer" | "queue") => void;
-}
-
-export function BusySubmitModeToggle({ mode, onChange }: BusySubmitModeToggleProps) {
-  const { t } = useT();
-  return (
-    <div className={`vl-segmented ${styles.busyToggle}`} role="group" aria-label={t("aw.busy.modeGroupAria")}>
-      <button
-        type="button"
-        aria-pressed={mode === "steer"}
-        title={t("aw.busy.steerTooltip")}
-        className={[styles.busyOption, mode === "steer" ? styles.busyOptionActive : ""]
-          .filter(Boolean)
-          .join(" ")}
-        onClick={() => onChange("steer")}
-      >
-        {t("aw.busy.steerLabel")}
-      </button>
-      <button
-        type="button"
-        aria-pressed={mode === "queue"}
-        title={t("aw.busy.queueTooltip")}
-        className={[styles.busyOption, mode === "queue" ? styles.busyOptionActive : ""]
-          .filter(Boolean)
-          .join(" ")}
-        onClick={() => onChange("queue")}
-      >
-        {t("aw.busy.queueLabel")}
-      </button>
-    </div>
-  );
-}

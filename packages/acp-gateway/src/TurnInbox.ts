@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { TurnInboxItem, TurnInboxItemKind, TurnInboxSnapshot } from "@veloom/shared/Types.js";
+import type {
+  PromptAttachment,
+  TurnInboxItem,
+  TurnInboxItemKind,
+  TurnInboxSnapshot,
+} from "@veloom/shared/Types.js";
 
 export type TurnInboxQueueTarget = "nextStep" | "nextTurn";
 export type TurnInboxChangeListener = (snapshot: TurnInboxSnapshot) => void;
@@ -41,16 +46,20 @@ export class TurnInbox {
     return this.nextStepQueue.length > 0;
   }
 
+  get hasUserSteer(): boolean {
+    return this.nextStepQueue.some((item) => item.kind === "steer");
+  }
+
   get hasNextTurn(): boolean {
     return this.nextTurnQueue.length > 0;
   }
 
-  steer(text: string, source?: string): TurnInboxItem {
-    return this.enqueue("nextStep", "steer", text, source);
+  steer(text: string, source?: string, attachments?: readonly PromptAttachment[]): TurnInboxItem {
+    return this.enqueue("nextStep", "steer", text, source, attachments);
   }
 
-  followup(text: string, source?: string): TurnInboxItem {
-    return this.enqueue("nextTurn", "followup", text, source);
+  followup(text: string, source?: string, attachments?: readonly PromptAttachment[]): TurnInboxItem {
+    return this.enqueue("nextTurn", "followup", text, source, attachments);
   }
 
   inject(text: string, source?: string): TurnInboxItem {
@@ -153,6 +162,38 @@ export class TurnInbox {
     return removed.map((item) => ({ ...item }));
   }
 
+  replace(id: string, rawText: string): TurnInboxItem | null {
+    const text = rawText.trim();
+    const updateIn = (queue: TurnInboxItem[]): TurnInboxItem | null => {
+      const idx = queue.findIndex((item) => item.id === id);
+      if (idx < 0) return null;
+      const existing = queue[idx]!;
+      if (!text && !(existing.attachments && existing.attachments.length > 0)) {
+        throw new Error("TurnInbox item text must not be empty");
+      }
+      const updated: TurnInboxItem = { ...existing, text };
+      queue[idx] = updated;
+      this.notify();
+      return { ...updated, ...(updated.attachments ? { attachments: [...updated.attachments] } : {}) };
+    };
+    return updateIn(this.nextTurnQueue) ?? updateIn(this.nextStepQueue);
+  }
+
+  promoteToSteer(id: string): TurnInboxItem | null {
+    const turnIdx = this.nextTurnQueue.findIndex((item) => item.id === id);
+    if (turnIdx < 0) return null;
+    const [existing] = this.nextTurnQueue.splice(turnIdx, 1);
+    if (!existing) return null;
+    const promoted: TurnInboxItem = {
+      ...existing,
+      kind: "steer",
+      createdAt: Date.now(),
+    };
+    this.nextStepQueue.push(promoted);
+    this.notify();
+    return { ...promoted, ...(promoted.attachments ? { attachments: [...promoted.attachments] } : {}) };
+  }
+
   remove(id: string): boolean {
     const stepIdx = this.nextStepQueue.findIndex((item) => item.id === id);
     if (stepIdx >= 0) {
@@ -182,8 +223,14 @@ export class TurnInbox {
 
   snapshot(): TurnInboxSnapshot {
     return {
-      nextStep: this.nextStepQueue.map((item) => ({ ...item })),
-      nextTurn: this.nextTurnQueue.map((item) => ({ ...item })),
+      nextStep: this.nextStepQueue.map((item) => ({
+        ...item,
+        ...(item.attachments ? { attachments: [...item.attachments] } : {}),
+      })),
+      nextTurn: this.nextTurnQueue.map((item) => ({
+        ...item,
+        ...(item.attachments ? { attachments: [...item.attachments] } : {}),
+      })),
     };
   }
 
@@ -191,23 +238,26 @@ export class TurnInbox {
     target: TurnInboxQueueTarget,
     kind: TurnInboxItemKind,
     rawText: string,
-    source?: string
+    source?: string,
+    attachments?: readonly PromptAttachment[]
   ): TurnInboxItem {
     const text = rawText.trim();
-    if (!text) {
+    const validAttachments = attachments && attachments.length > 0 ? [...attachments] : undefined;
+    if (!text && !validAttachments) {
       throw new Error("TurnInbox item text must not be empty");
     }
     const item: TurnInboxItem = {
       id: randomUUID(),
       kind,
       text,
+      ...(validAttachments ? { attachments: validAttachments } : {}),
       createdAt: Date.now(),
       ...(source ? { source } : {}),
     };
     const queue = target === "nextStep" ? this.nextStepQueue : this.nextTurnQueue;
     queue.push(item);
     this.notify();
-    return { ...item };
+    return { ...item, ...(validAttachments ? { attachments: [...validAttachments] } : {}) };
   }
 
   private notify(): void {

@@ -40,10 +40,11 @@ export interface UseComposerAutocompleteParams {
   isStreaming: boolean;
   canSend: boolean;
   canQueue: boolean;
+  busySubmitMode?: "steer" | "queue";
   isSpeechRecording: boolean;
   onCancelSpeech: () => void;
   onSend: () => void;
-  onQueueSend?: () => void;
+  onQueueSend?: (modeOverride?: "steer" | "queue") => void;
 }
 
 export function useComposerAutocomplete({
@@ -63,6 +64,7 @@ export function useComposerAutocomplete({
   isStreaming,
   canSend,
   canQueue,
+  busySubmitMode,
   isSpeechRecording,
   onCancelSpeech,
   onSend,
@@ -325,12 +327,34 @@ export function useComposerAutocomplete({
         });
         return;
       }
+      if (isStreaming) {
+        const isModEnter = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey;
+        const isShiftEnter = e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+        const isPlainEnter = !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+        if (busySubmitMode === "queue") {
+          if (isShiftEnter) {
+            e.preventDefault();
+            if (canQueue) onQueueSend?.("steer");
+            return;
+          }
+          const shouldQueue = enterKeyMode === "cmd_enter" ? isModEnter : isPlainEnter;
+          if (shouldQueue) {
+            e.preventDefault();
+            if (canQueue) onQueueSend?.("queue");
+          }
+          return;
+        }
+        const shouldSteer = enterKeyMode === "cmd_enter" ? isModEnter : isPlainEnter;
+        if (shouldSteer) {
+          e.preventDefault();
+          if (canQueue) onQueueSend?.("steer");
+        }
+        return;
+      }
       const shouldSend = enterKeyMode === "cmd_enter" ? e.metaKey || e.ctrlKey : !e.shiftKey && !e.altKey;
       if (shouldSend) {
         e.preventDefault();
-        if (isStreaming) {
-          if (canQueue) onQueueSend?.();
-        } else if (canSend) {
+        if (canSend) {
           onSend();
         }
       }

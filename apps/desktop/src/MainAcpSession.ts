@@ -1,7 +1,11 @@
 import { veloomLogger } from "./VeloomLogger.js";
 import { randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
-import { AcpGatewaySession, extractProviderConfigState } from "../../../packages/acp-gateway/src/Index.js";
+import {
+  AcpGatewaySession,
+  detectAcpSteerStrategy,
+  extractProviderConfigState,
+} from "../../../packages/acp-gateway/src/Index.js";
 import { assertAllowedCliProvider } from "@veloom/shared/BlockedProviders.js";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { toProjectRelativePosixPath } from "@veloom/shared/WinFsHelpers.js";
@@ -73,6 +77,7 @@ import {
   sendEvent,
   syncNewDraftsFromDisk,
 } from "./MainRuntime.js";
+import { pushSessionInboxSnapshot } from "./MainRuntimeAgent.js";
 import { acpTurnEvent } from "./TurnEvents.js";
 import { normalizeAcpPlanEntriesToTodos, parseMarkdownChecklistToTodos } from "./SessionWorkflowState.js";
 import {
@@ -657,6 +662,7 @@ export async function ensureLiveSession(
   turnSignal?.addEventListener("abort", onStartupAbort, { once: true });
   try {
     const initialized = await client.connect();
+    entry.steerStrategy = detectAcpSteerStrategy(sess.providerId, initialized);
     if (emitStartupStages) {
       emitStage(rt, sessionId, entry, "creating_session", t("rt.stage.creatingAcpSession"));
     }
@@ -852,6 +858,7 @@ export async function ensureLiveSession(
     if (!foreground && !staged) rt.db.updateSessionAcpId(sessionId, created.sessionId);
     turnSignal?.removeEventListener("abort", onStartupAbort);
     rt.liveSessions.set(sessionId, entry);
+    if (!foreground) pushSessionInboxSnapshot(rt, sessionId);
     sendEvent(rt, { type: "config_updated", sessionId, config: entry.configState });
     return entry;
   } catch (error) {

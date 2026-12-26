@@ -3,6 +3,7 @@ import { ApiMaterials, type ApiMaterialProgress } from "@veloom/acp-gateway";
 import { t } from "@veloom/shared/I18nRuntime.js";
 import { applyStreamEventToBlocks } from "@veloom/shared/Timeline.js";
 import { promptImages, promptMaterials, promptText } from "./DocumentPromptBlocks.js";
+import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { sendEvent, type MainRuntime, type LiveSessionEntry } from "./MainRuntime.js";
 
 // Only an input rejection before the agent produced an event can start the
@@ -14,7 +15,9 @@ export async function promptNative(
   blocks: ContentBlock[],
   signal: AbortSignal,
   verify: () => Promise<void>,
-  onMaterialProgress?: (p: ApiMaterialProgress) => void
+  onMaterialProgress?: (p: ApiMaterialProgress) => void,
+  concurrentPrompts?: ConcurrentPromptTracker,
+  onPromptStarted?: () => void
 ) {
   const content = promptText(blocks);
   const materials = new ApiMaterials(
@@ -61,7 +64,11 @@ export async function promptNative(
     let reply = "";
     const blocksBefore = entry.currentBlocks.length;
     try {
-      result = await entry.client.prompt(input, signal);
+      const initialPrompt = entry.client.prompt(input, signal);
+      onPromptStarted?.();
+      result = concurrentPrompts
+        ? await concurrentPrompts.awaitLatest(initialPrompt, signal)
+        : await initialPrompt;
       reply = entry.materialReply ?? "";
     } catch (error) {
       const emittedNonThought = entry.currentBlocks.slice(blocksBefore).some((b) => b.type !== "thought");

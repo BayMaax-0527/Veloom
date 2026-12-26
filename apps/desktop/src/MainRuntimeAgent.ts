@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { TurnInbox } from "@veloom/acp-gateway";
+import { acpSteerStrategyToUiMode, TurnInbox } from "@veloom/acp-gateway";
+import { inferDefaultSteerMode, type TurnInboxSnapshot, type TurnSteerMode } from "@veloom/shared/Types.js";
 import { AgentTeamBoard } from "./AgentTeamBoard.js";
 import { CrossSessionDispatchGuard } from "./CrossSessionTools.js";
 import { GoalDriver } from "./GoalDriver.js";
@@ -26,11 +27,48 @@ async function isProjectLocalOnly(rt: MainRuntime, projectId: string): Promise<b
   }
 }
 
+export function resolveSessionSteerMode(rt: MainRuntime, sessionId: string): TurnSteerMode {
+  const liveStrategy = rt.liveSessions?.get(sessionId)?.steerStrategy;
+  if (liveStrategy) return acpSteerStrategyToUiMode(liveStrategy);
+  let providerId: string | undefined;
+  try {
+    providerId = rt.db?.getSession?.(sessionId)?.providerId;
+  } catch {
+    providerId = undefined;
+  }
+  return inferDefaultSteerMode(providerId);
+}
+
+export function enrichInboxSnapshot(
+  rt: MainRuntime,
+  sessionId: string,
+  snapshot: TurnInboxSnapshot
+): TurnInboxSnapshot {
+  return {
+    ...snapshot,
+    steerMode: resolveSessionSteerMode(rt, sessionId),
+  };
+}
+
+export function pushSessionInboxSnapshot(rt: MainRuntime, sessionId: string): void {
+  const base: TurnInboxSnapshot = rt.turnInboxes?.get(sessionId)?.snapshot() ?? {
+    nextStep: [],
+    nextTurn: [],
+  };
+  sendTypedRendererEvent(rt.mainWindow, "veloom:agent:inboxUpdated", {
+    sessionId,
+    snapshot: enrichInboxSnapshot(rt, sessionId, base),
+  });
+}
+
 export function getOrCreateTurnInbox(rt: MainRuntime, sessionId: string): TurnInbox {
   let inbox = rt.turnInboxes.get(sessionId);
   if (!inbox) {
     inbox = new TurnInbox((snapshot) => {
-      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:inboxUpdated", { sessionId, snapshot });
+      sendTypedRendererEvent(rt.mainWindow, "veloom:agent:inboxUpdated", {
+        sessionId,
+        snapshot: enrichInboxSnapshot(rt, sessionId, snapshot),
+      });
     });
     rt.turnInboxes.set(sessionId, inbox);
   }

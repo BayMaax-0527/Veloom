@@ -16,6 +16,7 @@ import type {
   SessionRecord,
   SessionReferenceCandidate,
   SkillInfo,
+  TurnSteerMode,
 } from "../../../shared/src/Types.js";
 import { useOptionalVeloomClient } from "../services/VeloomClient.js";
 import {
@@ -102,7 +103,7 @@ interface ComposerProps {
   onOpenEngineSettings?: () => void;
   onOpenSpeechSettings?: () => void;
   onSend: () => void;
-  onQueueSend?: () => void;
+  onQueueSend?: (modeOverride?: "steer" | "queue") => void;
   onCancel: () => void;
   planMode?: boolean;
   onTogglePlanMode?: () => void;
@@ -112,7 +113,7 @@ interface ComposerProps {
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
-  onBusySubmitModeChange?: (mode: "steer" | "queue") => void;
+  steerMode?: TurnSteerMode;
 }
 
 export function Composer({
@@ -177,7 +178,7 @@ export function Composer({
   minimizedQuestion = false,
   onReopenQuestion,
   busySubmitMode,
-  onBusySubmitModeChange,
+  steerMode,
 }: ComposerProps) {
   const { t } = useT();
   const client = useOptionalVeloomClient();
@@ -386,6 +387,7 @@ export function Composer({
     isStreaming,
     canSend,
     canQueue,
+    busySubmitMode,
     isSpeechRecording: speech.phase === "recording",
     onCancelSpeech: () => {
       void speech.cancel();
@@ -444,7 +446,7 @@ export function Composer({
     [floatingToast]
   );
 
-  const canAcceptDrop = !isStreaming && !sending;
+  const canAcceptDrop = (!isStreaming || Boolean(onQueueSend)) && !sending;
 
   const activeEffectiveModelId = selectedModelId || config?.currentModelId || null;
 
@@ -649,7 +651,7 @@ export function Composer({
     minimizedQuestion,
     onReopenQuestion,
     busySubmitMode,
-    onBusySubmitModeChange,
+    steerMode,
   };
 
   return (

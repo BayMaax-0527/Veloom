@@ -23,11 +23,13 @@ import type {
   TurnInboxSnapshot,
   UserQuestionSubmitInput,
 } from "./AgentRuntimeTypes.js";
+import type { PromptAttachment } from "./CoreTypes.js";
 
 export interface VeloomAgentBridge {
   steer: (
     sessionId: string,
-    text: string
+    text: string,
+    attachments?: PromptAttachment[]
   ) => Promise<{
     ok: boolean;
     item?: TurnInboxItem;
@@ -36,7 +38,27 @@ export interface VeloomAgentBridge {
   }>;
   queueFollowup: (
     sessionId: string,
+    text: string,
+    attachments?: PromptAttachment[]
+  ) => Promise<{
+    ok: boolean;
+    item?: TurnInboxItem;
+    snapshot: TurnInboxSnapshot;
+    error?: string;
+  }>;
+  editQueued: (
+    sessionId: string,
+    itemId: string,
     text: string
+  ) => Promise<{
+    ok: boolean;
+    item?: TurnInboxItem;
+    snapshot: TurnInboxSnapshot;
+    error?: string;
+  }>;
+  promoteQueued: (
+    sessionId: string,
+    itemId: string
   ) => Promise<{
     ok: boolean;
     item?: TurnInboxItem;

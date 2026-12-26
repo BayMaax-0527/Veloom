@@ -1,9 +1,18 @@
 import { z } from "zod";
 import { AGENT_COLLAB_IPC_SCHEMAS } from "./IpcAgentCollabSchemas.js";
 import { AGENT_POWER_IPC_SCHEMAS } from "./IpcAgentPowerSchemas.js";
+import { promptAttachmentSchema } from "./IpcAttachmentSchema.js";
 
 const boundedId = z.string().min(1).max(512);
 const boundedPromptText = z.string().trim().min(1).max(200_000);
+const optionalPromptText = z.string().max(200_000);
+const optionalPromptAttachments = z.array(promptAttachmentSchema).max(64).optional();
+const busySubmitArgsSchema = z
+  .tuple([boundedId, optionalPromptText, optionalPromptAttachments])
+  .refine(
+    ([, text, attachments]) => text.trim().length > 0 || Boolean(attachments && attachments.length > 0),
+    { message: "消息内容或附件不能同时为空" }
+  );
 const emptyTuple = z.tuple([]);
 
 const userQuestionSubmitSchema = z.strictObject({
@@ -35,8 +44,10 @@ export const agentRuntimePreferencesSchema = z
   .optional();
 
 export const AGENT_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
-  "veloom:agent:steer": z.tuple([boundedId, boundedPromptText]),
-  "veloom:agent:queueFollowup": z.tuple([boundedId, boundedPromptText]),
+  "veloom:agent:steer": busySubmitArgsSchema,
+  "veloom:agent:queueFollowup": busySubmitArgsSchema,
+  "veloom:agent:editQueued": z.tuple([boundedId, boundedId, boundedPromptText]),
+  "veloom:agent:promoteQueued": z.tuple([boundedId, boundedId]),
   "veloom:agent:removeQueued": z.tuple([boundedId, boundedId]),
   "veloom:agent:clearQueue": z.tuple([boundedId]),
   "veloom:agent:getQueue": z.tuple([boundedId]),

@@ -83,48 +83,4 @@
     outline: 2px solid var(--vl-focus-ring);
     outline-offset: 2px;
   }
-
-  .busyToggle {
-    display: inline-flex;
-    align-items: center;
-    height: var(--vl-control-md);
-    box-sizing: border-box;
-    padding: 2px;
-    border-radius: var(--vl-radius-pill);
-    border: var(--vl-border-width) solid var(--vl-border-l2);
-    background: var(--vl-subtle);
-    flex-shrink: 0;
-  }
-
-  .busyOption {
-    height: 100%;
-    padding: 0 var(--vl-space-2);
-    border: 0;
-    border-radius: var(--vl-radius-pill);
-    background: transparent;
-    color: var(--vl-muted);
-    font-size: var(--vl-text-2xs);
-    font-weight: var(--vl-weight-medium);
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      background-color var(--vl-duration-fast) var(--vl-ease),
-      color var(--vl-duration-fast) var(--vl-ease);
-  }
-
-  .busyOption:hover {
-    color: var(--vl-ink);
-  }
-
-  .busyOption:focus-visible {
-    outline: 2px solid var(--vl-focus-ring);
-    outline-offset: 1px;
-  }
-
-  .busyOptionActive {
-    background: var(--vl-capsule-thumb-bg);
-    color: var(--vl-ink);
-    box-shadow: var(--vl-capsule-thumb-shadow);
-  }
 }

@@ -1,14 +1,15 @@
 import type React from "react";
-import { ArrowUp, CornerDownLeft, SendHorizontal, Square } from "lucide-react";
+import { ArrowUp, CircleStop, CornerDownLeft, SendHorizontal, Square } from "lucide-react";
 import type {
   EnterKeyMode,
   ProviderConfigState,
   ProviderId,
   ProviderInfo,
+  TurnSteerMode,
 } from "../../../shared/src/Types.js";
 import { useT } from "../app/UseLocale.js";
 import { ComposerAddMenu } from "./ComposerMenus.js";
-import { BusySubmitModeToggle, MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
+import { MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
 import { EnginePicker } from "./EnginePicker.js";
 import { SpeechMicButton, SpeechVoiceCapsule } from "./SpeechVoiceBar.js";
 import type { SpeechRecorderController } from "./UseSpeechRecorder.js";
@@ -48,7 +49,7 @@ export interface ComposerInputAreaProps {
   speech: SpeechRecorderController;
   isSpeechCapsuleActive: boolean;
   onSend: () => void;
-  onQueueSend?: () => void;
+  onQueueSend?: (modeOverride?: "steer" | "queue") => void;
   onCancel: () => void;
   planMode?: boolean;
   onTogglePlanMode?: () => void;
@@ -58,7 +59,7 @@ export interface ComposerInputAreaProps {
   minimizedQuestion?: boolean;
   onReopenQuestion?: () => void;
   busySubmitMode?: "steer" | "queue";
-  onBusySubmitModeChange?: (mode: "steer" | "queue") => void;
+  steerMode?: TurnSteerMode;
 }
 
 export function ComposerQuickBarRow(
@@ -246,7 +247,7 @@ export function ComposerStandardInput(
     minimizedQuestion = false,
     onReopenQuestion,
     busySubmitMode,
-    onBusySubmitModeChange,
+    steerMode = "inject",
     isQuickPanel,
     acceptDocumentDrop,
     dragActive,
@@ -255,16 +256,23 @@ export function ComposerStandardInput(
   } = props;
   const { t } = useT();
 
+  const resolvedPlaceholder =
+    placeholder ??
+    (isStreaming && busySubmitMode === "queue"
+      ? enterKeyMode === "cmd_enter"
+        ? t("aw.busy.queuePlaceholderCmdEnter")
+        : t("aw.busy.queuePlaceholderEnter")
+      : projectRoot
+        ? t("composer.standardPlaceholderProject")
+        : t("composer.placeholderEmpty"));
+
   return (
     <>
       <textarea
         ref={textareaRef}
         className="composer-textarea"
         aria-label={t("composer.inputAria")}
-        placeholder={
-          placeholder ??
-          (projectRoot ? t("composer.standardPlaceholderProject") : t("composer.placeholderEmpty"))
-        }
+        placeholder={resolvedPlaceholder}
         value={value}
         onChange={(e) => onInputChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
         onSelect={(e) => onCaretChange((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
@@ -278,8 +286,8 @@ export function ComposerStandardInput(
             open={addOpen}
             onOpenChange={setAddOpen}
             onBeforeOpen={onBeforeOpenAdd}
-            disabled={isStreaming && !onTogglePlanMode && !onToggleTeamMode}
-            attachDisabled={isStreaming}
+            disabled={isStreaming && !onQueueSend && !onTogglePlanMode && !onToggleTeamMode}
+            attachDisabled={isStreaming && !onQueueSend}
             buttonClassName="composer-tool-btn is-primary-add"
             iconSize={15}
             onPickLocalFiles={onPickLocalFiles}
@@ -342,31 +350,36 @@ export function ComposerStandardInput(
 
           {isStreaming ? (
             <>
-              {busySubmitMode && onBusySubmitModeChange && (
-                <BusySubmitModeToggle mode={busySubmitMode} onChange={onBusySubmitModeChange} />
-              )}
               {canQueue && (
                 <button
                   type="button"
                   className="composer-send-circle is-queue"
                   title={
                     busySubmitMode === "steer"
-                      ? t("aw.busy.steerTooltip")
+                      ? steerMode === "interrupt_restart"
+                        ? t("aw.busy.interruptTooltip")
+                        : t("aw.busy.steerTooltip")
                       : busySubmitMode === "queue"
                         ? t("aw.busy.queueTooltip")
                         : t("composer.queueTooltip")
                   }
                   aria-label={
                     busySubmitMode === "steer"
-                      ? t("aw.busy.steerAria")
+                      ? steerMode === "interrupt_restart"
+                        ? t("aw.busy.interruptAria")
+                        : t("aw.busy.steerAria")
                       : busySubmitMode === "queue"
                         ? t("aw.busy.queueAria")
                         : t("composer.queueAria")
                   }
-                  onClick={onQueueSend}
+                  onClick={() => onQueueSend?.()}
                 >
                   {busySubmitMode === "steer" ? (
-                    <SendHorizontal size={14} strokeWidth={2.1} />
+                    steerMode === "interrupt_restart" ? (
+                      <CircleStop size={14} strokeWidth={2.1} />
+                    ) : (
+                      <SendHorizontal size={14} strokeWidth={2.1} />
+                    )
                   ) : (
                     <CornerDownLeft size={14} strokeWidth={2.2} />
                   )}

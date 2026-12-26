@@ -52,6 +52,7 @@ import {
 } from "./AgentWorkflowTools.js";
 import { buildBackgroundJobsPrompt } from "./JobTools.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
+import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
 import { relative } from "node:path";
 
@@ -434,12 +435,16 @@ export function executeDirect(
     signal: AbortSignal;
     callbacks: ApiTurnCallbacks;
     inbox?: import("@veloom/acp-gateway").TurnInbox;
+    abortOnMidStreamSteer?: boolean;
+    resolveInboxItemsForModel?: (
+      items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]
+    ) => Promise<ApiChatTurnMessage | null>;
     onBeforeLlmStep?: (info: { round: number; model: string }) => void | Promise<void>;
     onBeforeToolExecute?: (info: {
       round: number;
       calls: ReadonlyArray<{ id: string; name: string }>;
     }) => void | Promise<void>;
-    onInboxClaimed?: (items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]) => void;
+    onInboxClaimed?: (items: readonly import("@veloom/shared/Types.js").TurnInboxItem[]) => unknown;
     fetchImpl?: typeof fetch;
     brief?: boolean;
   }
@@ -478,6 +483,8 @@ export async function executeNative({
   requireFullHistory,
   verifyAcp,
   onMaterialProgress,
+  concurrentPrompts,
+  onPromptStarted,
   instructions,
   strictProjectFiles,
 }: TurnInput & {
@@ -488,6 +495,8 @@ export async function executeNative({
   matters?: ChatMatterReferences;
   verifyAcp?: () => void | Promise<void>;
   onMaterialProgress?: import("@veloom/acp-gateway").ApiTurnCallbacks["onMaterialProgress"];
+  concurrentPrompts?: ConcurrentPromptTracker;
+  onPromptStarted?: () => void;
   instructions?: string;
   strictProjectFiles?: boolean;
 }) {
@@ -567,7 +576,9 @@ export async function executeNative({
         entry.connectorTurn = connectorTurn;
         entry.inTurn = true;
       },
-      onMaterialProgress
+      onMaterialProgress,
+      concurrentPrompts,
+      onPromptStarted
     );
     if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
       entry.handoffInjected = true;

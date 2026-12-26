@@ -359,8 +359,17 @@ const api: VeloomApi = {
     onEvent: (listener) => subscribePushEvent("veloom:event", listener),
   },
   agent: {
-    steer: (sessionId, text) => invokeContract("veloom:agent:steer", sessionId, text),
-    queueFollowup: (sessionId, text) => invokeContract("veloom:agent:queueFollowup", sessionId, text),
+    steer: (sessionId, text, attachments) =>
+      attachments !== undefined
+        ? invokeContract("veloom:agent:steer", sessionId, text, attachments)
+        : invokeContract("veloom:agent:steer", sessionId, text),
+    queueFollowup: (sessionId, text, attachments) =>
+      attachments !== undefined
+        ? invokeContract("veloom:agent:queueFollowup", sessionId, text, attachments)
+        : invokeContract("veloom:agent:queueFollowup", sessionId, text),
+    editQueued: (sessionId, itemId, text) =>
+      invokeContract("veloom:agent:editQueued", sessionId, itemId, text),
+    promoteQueued: (sessionId, itemId) => invokeContract("veloom:agent:promoteQueued", sessionId, itemId),
     removeQueued: (sessionId, itemId) => invokeContract("veloom:agent:removeQueued", sessionId, itemId),
     clearQueue: (sessionId) => invokeContract("veloom:agent:clearQueue", sessionId),
     getQueue: (sessionId) => invokeContract("veloom:agent:getQueue", sessionId),

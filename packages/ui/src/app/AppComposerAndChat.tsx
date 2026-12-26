@@ -1,7 +1,11 @@
 import { t } from "@veloom/shared/I18n.js";
 import { SurfaceReferenceBar } from "../components/surface/SurfaceReferenceBar.js";
 import { chatScope } from "../components/surface/SurfaceReferences.js";
-import { isPluginCompatibleWithEngine } from "@veloom/shared/Types.js";
+import {
+  inferDefaultSteerMode,
+  isPluginCompatibleWithEngine,
+  type TurnSteerMode,
+} from "@veloom/shared/Types.js";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionCardTail } from "../components/ActionCardTail.js";
@@ -105,21 +109,10 @@ function AppChatComposerSeat({
     });
   }, [activeSessionId, agentCollab, teamMode, tr]);
 
-  const preferredBusyBehavior: "steer" | "queue" =
+  const effectiveBusyMode: "steer" | "queue" =
     prefs.preferences.agentRuntime?.busyEnterBehavior === "queue" ? "queue" : "steer";
-  const busyModeScope = `${activeSessionId ?? ""}:${preferredBusyBehavior}`;
-  const [busyModeOverride, setBusyModeOverride] = useState<{
-    scope: string;
-    mode: "steer" | "queue";
-  } | null>(null);
-  const effectiveBusyMode =
-    busyModeOverride?.scope === busyModeScope ? busyModeOverride.mode : preferredBusyBehavior;
-  const handleBusyModeChange = useCallback(
-    (mode: "steer" | "queue") => {
-      setBusyModeOverride({ scope: busyModeScope, mode });
-    },
-    [busyModeScope]
-  );
+  const effectiveSteerMode: TurnSteerMode =
+    agentWorkflow?.queue?.steerMode ?? inferDefaultSteerMode(currentProviderId);
 
   const [minimizedQuestionId, setMinimizedQuestionId] = useState<string | null>(null);
   useEffect(() => {
@@ -182,117 +175,145 @@ function AppChatComposerSeat({
     [setInput]
   );
 
-  const handleBusySubmit = useCallback(() => {
-    if (inline) return;
-    const rawInput = input;
-    const trimmed = rawInput.trim();
-    const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
-    if (sideMatch && app.handleStartSidechat) {
-      if (!activeSessionId) {
-        pushFloatingToast(tr("apt.sidechat.noSessionToast"));
-        return;
-      }
-      if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
-      const targetProjectId = activeProjectId;
-      const targetSessionId = activeSessionId;
-      busySubmittingSessionsRef.current.add(targetSessionId);
-      void Promise.resolve(app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined }))
-        .then((rawRes: unknown) => {
-          if (rawRes && typeof rawRes === "object" && "ok" in rawRes && !(rawRes as { ok?: boolean }).ok) {
-            const errMsg =
-              "error" in rawRes && typeof (rawRes as { error?: unknown }).error === "string"
-                ? (rawRes as { error: string }).error
-                : tr("ah.sendFailed");
-            pushFloatingToast(errMsg, { tone: "error" });
-            return;
-          }
-          clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
-        })
-        .catch((err) => {
-          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-        })
-        .finally(() => {
-          busySubmittingSessionsRef.current.delete(targetSessionId);
-        });
-      return;
-    }
-    if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
-      if (!activeSessionId) {
-        void Promise.resolve(app.handleControlSlashCommand(trimmed)).catch((err) => {
-          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-        });
-        return;
-      }
-      if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
-      const targetProjectId = activeProjectId;
-      const targetSessionId = activeSessionId;
-      busySubmittingSessionsRef.current.add(targetSessionId);
-      void Promise.resolve(app.handleControlSlashCommand(trimmed))
-        .then((handled) => {
-          if (handled) {
-            clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
-          }
-        })
-        .catch((err) => {
-          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-        })
-        .finally(() => {
-          busySubmittingSessionsRef.current.delete(targetSessionId);
-        });
-      return;
-    }
-    const canRouteNativeInbox = Boolean(
-      activeSessionId && agentWorkflow && trimmed.length > 0 && attachments.length === 0
-    );
-    if (!canRouteNativeInbox || !agentWorkflow) {
-      chatMemory.enqueueFollowUp();
-      return;
-    }
-    const targetProjectId = activeProjectId;
-    const sid = activeSessionId!;
-    if (busySubmittingSessionsRef.current.has(sid)) return;
-    const mode = effectiveBusyMode;
-    const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
-    const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
-    busySubmittingSessionsRef.current.add(sid);
-    const promise = (async () => {
-      if (planPromptCmd) {
-        const planRes = await agentWorkflow.setPlanMode(sid, true);
-        if (!planRes.ok) return planRes;
-      }
-      return mode === "queue"
-        ? agentWorkflow.queueFollowup(sid, outgoingText)
-        : agentWorkflow.steer(sid, outgoingText);
-    })();
-    void promise
-      .then((res) => {
-        if (!res.ok) {
-          pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
+  const handleBusySubmit = useCallback(
+    (modeOverride?: "steer" | "queue") => {
+      if (inline) return;
+      const rawInput = input;
+      const trimmed = rawInput.trim();
+      const sideMatch = attachments.length === 0 ? /^\/side(?:\s+([\s\S]*))?$/i.exec(trimmed) : null;
+      if (sideMatch && app.handleStartSidechat) {
+        if (!activeSessionId) {
+          pushFloatingToast(tr("apt.sidechat.noSessionToast"));
           return;
         }
-        clearSubmittedDraft(targetProjectId, sid, rawInput);
-        pushFloatingToast(tr(mode === "queue" ? "aw.busy.queuedToast" : "aw.busy.steeredToast"));
-      })
-      .catch((err) => {
-        pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
-      })
-      .finally(() => {
-        busySubmittingSessionsRef.current.delete(sid);
-      });
-  }, [
-    inline,
-    input,
-    activeSessionId,
-    attachments.length,
-    chatMemory,
-    effectiveBusyMode,
-    clearSubmittedDraft,
-    activeProjectId,
-    agentWorkflow,
-    app.handleStartSidechat,
-    app.handleControlSlashCommand,
-    tr,
-  ]);
+        if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
+        const targetProjectId = activeProjectId;
+        const targetSessionId = activeSessionId;
+        busySubmittingSessionsRef.current.add(targetSessionId);
+        void Promise.resolve(app.handleStartSidechat({ initialPrompt: sideMatch[1]?.trim() || undefined }))
+          .then((rawRes: unknown) => {
+            if (rawRes && typeof rawRes === "object" && "ok" in rawRes && !(rawRes as { ok?: boolean }).ok) {
+              const errMsg =
+                "error" in rawRes && typeof (rawRes as { error?: unknown }).error === "string"
+                  ? (rawRes as { error: string }).error
+                  : tr("ah.sendFailed");
+              pushFloatingToast(errMsg, { tone: "error" });
+              return;
+            }
+            clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
+          })
+          .catch((err) => {
+            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+          })
+          .finally(() => {
+            busySubmittingSessionsRef.current.delete(targetSessionId);
+          });
+        return;
+      }
+      if (attachments.length === 0 && parseControlSlashCommand(trimmed) && app.handleControlSlashCommand) {
+        if (!activeSessionId) {
+          void Promise.resolve(app.handleControlSlashCommand(trimmed)).catch((err) => {
+            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+          });
+          return;
+        }
+        if (busySubmittingSessionsRef.current.has(activeSessionId)) return;
+        const targetProjectId = activeProjectId;
+        const targetSessionId = activeSessionId;
+        busySubmittingSessionsRef.current.add(targetSessionId);
+        void Promise.resolve(app.handleControlSlashCommand(trimmed))
+          .then((handled) => {
+            if (handled) {
+              clearSubmittedDraft(targetProjectId, targetSessionId, rawInput);
+            }
+          })
+          .catch((err) => {
+            pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+          })
+          .finally(() => {
+            busySubmittingSessionsRef.current.delete(targetSessionId);
+          });
+        return;
+      }
+      const hasLoomNoteAttachments = attachments.some((a) => a.kind === "loom_note");
+      const canRouteNativeInbox = Boolean(
+        activeSessionId &&
+          agentWorkflow &&
+          !hasLoomNoteAttachments &&
+          (trimmed.length > 0 || attachments.length > 0)
+      );
+      if (!canRouteNativeInbox || !agentWorkflow) {
+        chatMemory.enqueueFollowUp();
+        return;
+      }
+      const targetProjectId = activeProjectId;
+      const sid = activeSessionId!;
+      if (busySubmittingSessionsRef.current.has(sid)) return;
+      const mode = modeOverride ?? effectiveBusyMode;
+      const planPromptCmd = parsePlanPromptSlashCommand(trimmed);
+      const outgoingText = planPromptCmd ? planPromptCmd.prompt : trimmed;
+      const outgoingAttachments = attachments.length > 0 ? [...attachments] : undefined;
+      busySubmittingSessionsRef.current.add(sid);
+      const promise = (async () => {
+        if (planPromptCmd) {
+          const planRes = await agentWorkflow.setPlanMode(sid, true);
+          if (!planRes.ok) return planRes;
+        }
+        return mode === "queue"
+          ? outgoingAttachments
+            ? agentWorkflow.queueFollowup(sid, outgoingText, outgoingAttachments)
+            : agentWorkflow.queueFollowup(sid, outgoingText)
+          : outgoingAttachments
+            ? agentWorkflow.steer(sid, outgoingText, outgoingAttachments)
+            : agentWorkflow.steer(sid, outgoingText);
+      })();
+      void promise
+        .then((res) => {
+          if (!res.ok) {
+            pushFloatingToast(res.error || tr("ah.sendFailed"), { tone: "error" });
+            return;
+          }
+          clearSubmittedDraft(targetProjectId, sid, rawInput);
+          if (
+            outgoingAttachments &&
+            mountedRef.current &&
+            activeProjectIdRef.current === targetProjectId &&
+            activeSessionIdRef.current === sid
+          ) {
+            setAttachments([]);
+          }
+          const toastKey =
+            mode === "queue"
+              ? "aw.busy.queuedToast"
+              : effectiveSteerMode === "interrupt_restart"
+                ? "aw.busy.interruptedToast"
+                : "aw.busy.steeredToast";
+          pushFloatingToast(tr(toastKey));
+        })
+        .catch((err) => {
+          pushFloatingToast(err instanceof Error ? err.message : tr("ah.sendFailed"), { tone: "error" });
+        })
+        .finally(() => {
+          busySubmittingSessionsRef.current.delete(sid);
+        });
+    },
+    [
+      inline,
+      input,
+      activeSessionId,
+      attachments,
+      setAttachments,
+      chatMemory,
+      effectiveBusyMode,
+      effectiveSteerMode,
+      clearSubmittedDraft,
+      activeProjectId,
+      agentWorkflow,
+      app.handleStartSidechat,
+      app.handleControlSlashCommand,
+      tr,
+    ]
+  );
 
   const canReference = activeSessionId
     ? activeSession?.id === activeSessionId &&
@@ -330,6 +351,18 @@ function AppChatComposerSeat({
         goalSlot={goalSlot}
         todos={workflow?.todos ?? []}
         queue={agentWorkflow.queue}
+        isStreaming={isStreaming}
+        steerMode={effectiveSteerMode}
+        onEditQueued={(itemId, nextText) =>
+          void agentWorkflow.editQueued(activeSessionId, itemId, nextText).then((res) => {
+            if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
+          })
+        }
+        onPromoteQueued={(itemId) =>
+          void agentWorkflow.promoteQueued(activeSessionId, itemId).then((res) => {
+            if (!res.ok && res.error) pushFloatingToast(res.error, { tone: "error" });
+          })
+        }
         onRemoveQueued={(itemId) => void agentWorkflow.removeQueued(activeSessionId, itemId)}
         onClearQueue={() => void agentWorkflow.clearQueue(activeSessionId)}
       />
@@ -480,7 +513,7 @@ function AppChatComposerSeat({
           minimizedQuestion={!inline && isQuestionMinimized}
           onReopenQuestion={!inline && pendingQuestion ? () => setMinimizedQuestionId(null) : undefined}
           busySubmitMode={!inline ? effectiveBusyMode : undefined}
-          onBusySubmitModeChange={!inline ? handleBusyModeChange : undefined}
+          steerMode={!inline ? effectiveSteerMode : undefined}
         />
       </TaskMenuContext.Provider>
     </ErrorBoundary>
@@ -677,6 +710,13 @@ export function renderAppTimeline(app: AppState, inline = false): React.ReactNod
           const res = await window.veloom.files.openExternalUrl(url);
           return Boolean(res?.ok);
         }}
+        pendingSteers={!inline ? app.agentWorkflow?.queue?.nextStep : undefined}
+        steerMode={app.agentWorkflow?.queue?.steerMode ?? inferDefaultSteerMode(app.currentProviderId)}
+        onWithdrawSteer={
+          !inline && activeSession && app.agentWorkflow
+            ? (itemId) => void app.agentWorkflow.removeQueued(activeSession.id, itemId)
+            : undefined
+        }
         actionCardsSlot={
           !inline && activeSession && (app.agentWorkflow.workflow?.actionCards.length ?? 0) > 0 ? (
             <ActionCardTail

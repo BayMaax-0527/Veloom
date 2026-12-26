@@ -19,6 +19,7 @@ import {
   VeloomClientProvider,
 } from "../services/VeloomClient.js";
 import { ActionCardTail } from "./ActionCardTail.js";
+import { Composer } from "./Composer.js";
 import { ComposerDockStrip, QueueDock, TodoDock } from "./ComposerDockStrip.js";
 import {
   ComposerInteractionTakeover,
@@ -27,7 +28,8 @@ import {
   RecoveryBannerCard,
   resolveComposerTakeoverKind,
 } from "./ComposerInteractionTakeover.js";
-import { BusySubmitModeToggle, MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
+import { MinimizedQuestionPill, PlanModeChip } from "./ComposerWorkflowControls.js";
+import { PendingSteerBubbles } from "./PendingSteerBubbles.js";
 import { PlanPreviewTab } from "./PlanPreviewTab.js";
 import {
   filterTabsForSession,
@@ -146,28 +148,169 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     expect(screen.queryByText("Inspect IPC schema")).toBeNull();
   });
 
-  it("renders QueueDock steer/followup items and supports individual remove and clear all", () => {
+  it("renders QueueDock exclusively for nextTurn followups with inline edit, promote, attachments, remove, and clear", () => {
     const onRemove = vi.fn();
     const onClear = vi.fn();
+    const onEdit = vi.fn();
+    const onPromote = vi.fn();
     const queue: TurnInboxSnapshot = {
       nextStep: [{ id: "s1", kind: "steer", text: "Prioritize tests first", createdAt: 1 }],
-      nextTurn: [{ id: "f1", kind: "followup", text: "Summarize final diff", createdAt: 2 }],
+      nextTurn: [
+        {
+          id: "f1",
+          kind: "followup",
+          text: "Summarize final diff",
+          attachments: [{ id: "a1", kind: "file", name: "README.md" }],
+          createdAt: 2,
+        },
+      ],
+      steerMode: "inject",
     };
 
-    render(<QueueDock queue={queue} onRemoveItem={onRemove} onClearAll={onClear} />);
+    const { rerender } = render(
+      <QueueDock
+        queue={queue}
+        isStreaming
+        steerMode="inject"
+        onEditItem={onEdit}
+        onPromoteItem={onPromote}
+        onRemoveItem={onRemove}
+        onClearAll={onClear}
+      />
+    );
 
-    expect(screen.getByText("插话")).toBeTruthy();
+    // nextStep steer must NOT render inside QueueDock (it lives in chat timeline)
+    expect(screen.queryByText("Prioritize tests first")).toBeNull();
     expect(screen.getByText("排队")).toBeTruthy();
-    expect(screen.getByText("Prioritize tests first")).toBeTruthy();
     expect(screen.getByText("Summarize final diff")).toBeTruthy();
+    expect(screen.getByText("1")).toBeTruthy();
 
-    const removeButtons = screen.getAllByRole("button", { name: "移除待发消息" });
-    expect(removeButtons).toHaveLength(2);
-    fireEvent.click(removeButtons[0]!);
-    expect(onRemove).toHaveBeenCalledWith("s1");
+    // Promote button reflects engine steer mode honestly
+    fireEvent.click(screen.getByRole("button", { name: "立即插话发送" }));
+    expect(onPromote).toHaveBeenCalledWith("f1");
+
+    // Inline edit with IME guard
+    fireEvent.click(screen.getByRole("button", { name: "编辑排队消息" }));
+    const editInput = screen.getByRole("textbox", { name: "编辑排队消息" });
+    fireEvent.change(editInput, { target: { value: "Summarize diff + perf" } });
+    fireEvent.keyDown(editInput, { key: "Enter", isComposing: true, keyCode: 229 });
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.keyDown(editInput, { key: "Enter", isComposing: false });
+    expect(onEdit).toHaveBeenCalledWith("f1", "Summarize diff + perf");
+
+    // Re-render in interrupt_restart mode -> promote button switches label honestly
+    rerender(
+      <QueueDock
+        queue={{ ...queue, steerMode: "interrupt_restart" }}
+        isStreaming
+        steerMode="interrupt_restart"
+        onEditItem={onEdit}
+        onPromoteItem={onPromote}
+        onRemoveItem={onRemove}
+        onClearAll={onClear}
+      />
+    );
+    expect(screen.getByRole("button", { name: "立即打断并发送" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除排队消息" }));
+    expect(onRemove).toHaveBeenCalledWith("f1");
 
     fireEvent.click(screen.getByRole("button", { name: "清空" }));
     expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders PendingSteerBubbles in chat timeline and handles settings-driven busy composer shortcuts without toggle chrome", () => {
+    const onWithdraw = vi.fn();
+    const { rerender } = render(
+      <PendingSteerBubbles
+        items={[
+          { id: "sys-1", kind: "inject", text: "<system_reminder>hidden</system_reminder>", createdAt: 1 },
+          {
+            id: "s1",
+            kind: "steer",
+            text: "Use pnpm instead of npm",
+            attachments: [{ id: "att-1", kind: "file", name: "package.json" }],
+            createdAt: 2,
+          },
+        ]}
+        steerMode="inject"
+        onWithdraw={onWithdraw}
+      />
+    );
+
+    expect(screen.queryByText(/hidden/)).toBeNull();
+    expect(screen.getByText("Use pnpm instead of npm")).toBeTruthy();
+    expect(screen.getByText("package.json")).toBeTruthy();
+    expect(screen.getByText("等待切入…")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "撤回插话" }));
+    expect(onWithdraw).toHaveBeenCalledWith("s1");
+
+    rerender(
+      <PendingSteerBubbles
+        items={[{ id: "s2", kind: "steer", text: "Stop and pivot", createdAt: 3 }]}
+        steerMode="interrupt_restart"
+        onWithdraw={onWithdraw}
+      />
+    );
+    expect(screen.getByText("正在打断并发送…")).toBeTruthy();
+    cleanup();
+
+    // Queue default mode: no in-composer toggle button, shows placeholder hint, Enter queues, Shift+Enter sends immediately
+    const prevVeloom = window.veloom;
+    window.veloom = createMockVeloomClient() as unknown as typeof window.veloom;
+    try {
+      const onQueueSend = vi.fn();
+      const baseComposerProps = {
+        value: "",
+        onChange: vi.fn(),
+        attachments: [],
+        onChangeAttachments: vi.fn(),
+        projectRoot: "/tmp/proj",
+        projectName: "proj",
+        loomEnabled: false,
+        availableCommands: [],
+        skills: [],
+        providers: [],
+        providerId: "api:default" as const,
+        config: null,
+        selectedModelId: null,
+        selectedThoughtLevel: null,
+        loadingConfig: false,
+        isStreaming: true,
+        enterKeyMode: "enter" as const,
+        onSelectProvider: vi.fn(),
+        onSelectModel: vi.fn(),
+        onSelectThoughtLevel: vi.fn(),
+        onSend: vi.fn(),
+        onQueueSend,
+        onCancel: vi.fn(),
+        busySubmitMode: "queue" as const,
+        steerMode: "inject" as const,
+      };
+      const { rerender: rerenderComposer } = render(<Composer {...baseComposerProps} />);
+      expect(screen.queryByRole("group", { name: "运行中发送方式" })).toBeNull();
+      const textarea = screen.getByRole("textbox");
+      expect(textarea.getAttribute("placeholder")).toBe(
+        "输入完成后，按 Enter 进入排队发送，按 Shift+Enter 立即发送"
+      );
+
+      rerenderComposer(<Composer {...baseComposerProps} value="Next task" />);
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+      expect(onQueueSend).toHaveBeenLastCalledWith("queue");
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", shiftKey: true });
+      expect(onQueueSend).toHaveBeenLastCalledWith("steer");
+
+      // Steer default mode: no queue placeholder hint, Enter steers directly
+      onQueueSend.mockClear();
+      rerenderComposer(<Composer {...baseComposerProps} busySubmitMode="steer" value="" />);
+      expect(screen.getByRole("textbox").getAttribute("placeholder")).not.toContain("进入排队发送");
+      rerenderComposer(<Composer {...baseComposerProps} busySubmitMode="steer" value="Adjust now" />);
+      fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+      expect(onQueueSend).toHaveBeenLastCalledWith("steer");
+    } finally {
+      window.veloom = prevVeloom;
+    }
   });
 
   it("supports open-ended QuestionComposerCard with timed-out badge, IME guard, and minimize/reopen", () => {
@@ -455,18 +598,9 @@ describe("Phase 2B DSH 5-Surface V3 UI", () => {
     expect(screen.queryByText("Migrate workflow surfaces")).toBeNull();
 
     const onExitPlan = vi.fn();
-    const onModeChange = vi.fn();
-    render(
-      <>
-        <PlanModeChip active onExit={onExitPlan} />
-        <BusySubmitModeToggle mode="steer" onChange={onModeChange} />
-      </>
-    );
+    render(<PlanModeChip active onExit={onExitPlan} />);
     fireEvent.click(screen.getByRole("button", { name: "退出规划模式" }));
     expect(onExitPlan).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "排队" }));
-    expect(onModeChange).toHaveBeenCalledWith("queue");
   });
 
   it("scopes plan_preview/sidechat/subagent workbench tabs by sessionId without mutating pending plan state", () => {

@@ -42,9 +42,11 @@ export function saveCancelledAssistant(params: {
   providerId: ProviderId;
   rawBlocks: TimelineBlock[];
   handoffNotice?: TimelineBlock;
+  silentSteerInterrupt?: boolean;
   commitCancelled: () => void;
 }) {
-  const { rt, sessionId, providerId, rawBlocks, handoffNotice, commitCancelled } = params;
+  const { rt, sessionId, providerId, rawBlocks, handoffNotice, silentSteerInterrupt, commitCancelled } =
+    params;
   const skippedRecord = {
     id: "",
     sessionId,
@@ -69,9 +71,24 @@ export function saveCancelledAssistant(params: {
     return skippedRecord;
   }
   const sanitized = sanitizeBlocksForPersistence(rawBlocks);
-  const persistedBlocks = appendCancelledNoticeBlock(
-    handoffNotice ? [handoffNotice, ...sanitized] : sanitized
-  );
+  const baseBlocks = handoffNotice ? [handoffNotice, ...sanitized] : sanitized;
+  if (silentSteerInterrupt) {
+    commitCancelled();
+    if (baseBlocks.length === 0) return skippedRecord;
+    const summary = extractLegacySummaryFromBlocks(baseBlocks);
+    const saved = rt.db.addMessage({
+      sessionId,
+      role: "assistant",
+      content: summary.content || "",
+      thought: summary.thought,
+      toolCalls: summary.toolCalls,
+      blocks: baseBlocks,
+      providerId,
+    });
+    sendEvent(rt, { type: "turn_completed", sessionId, stopReason: "cancelled", message: saved });
+    return saved;
+  }
+  const persistedBlocks = appendCancelledNoticeBlock(baseBlocks);
   const summary = extractLegacySummaryFromBlocks(persistedBlocks);
   commitCancelled();
   const saved = rt.db.addMessage({

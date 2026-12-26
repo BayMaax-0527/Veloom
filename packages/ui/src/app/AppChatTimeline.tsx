@@ -15,18 +15,21 @@ import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerUseMonitorSnapshot } from "../../../shared/src/ComputerUseTypes.js";
 import { getRenderableBlocks } from "../../../shared/src/Timeline.js";
-import type {
-  ElicitationDecisionPayload,
-  ElicitationRequestPayload,
-  MessageRecord,
-  ModelRetryExecuteRequest,
-  PermissionRequestPayload,
-  ProjectRecord,
-  ProviderId,
-  SessionBranchLink,
-  SessionRecord,
-  TimelineBlock,
-  UsageInfo,
+import {
+  USER_STEER_MESSAGE_BLOCK_ID,
+  type ElicitationDecisionPayload,
+  type ElicitationRequestPayload,
+  type MessageRecord,
+  type ModelRetryExecuteRequest,
+  type PermissionRequestPayload,
+  type ProjectRecord,
+  type ProviderId,
+  type SessionBranchLink,
+  type SessionRecord,
+  type TimelineBlock,
+  type TurnInboxItem,
+  type TurnSteerMode,
+  type UsageInfo,
 } from "@veloom/shared/Types.js";
 import {
   AttachmentTypeGlyph,
@@ -47,6 +50,8 @@ import { ElicitationCard } from "../components/ElicitationCard.js";
 import { MarkdownNetworkPolicyContext } from "../components/MarkdownView.js";
 import { MessageTimeline } from "../components/MessageTimeline.js";
 import { BranchOriginBanner, ChildBranchesStrip, ModelRetryMenu } from "../components/ModelRetryMenu.js";
+import { PendingSteerBubbles } from "../components/PendingSteerBubbles.js";
+import { Badge } from "../primitives/Index.js";
 import type { SelectionQuotePayload, SelectionQuoteSaveTarget } from "@veloom/shared/SelectionQuote.js";
 import { SelectionActionPopover } from "../components/SelectionActionPopover.js";
 import { getVeloomClient, tryGetVeloomClient } from "../services/VeloomClient.js";
@@ -104,6 +109,9 @@ export interface AppChatTimelineProps {
   onPermissionDecision: (optionId: string | null, requestId?: string) => Promise<void> | void;
   onElicitationDecision: (requestId: string, decision: ElicitationDecisionPayload) => Promise<void> | void;
   onOpenExternalUrl: (url: string) => Promise<boolean> | void;
+  pendingSteers?: readonly TurnInboxItem[];
+  steerMode?: TurnSteerMode;
+  onWithdrawSteer?: (itemId: string) => void;
   actionCardsSlot?: React.ReactNode;
 }
 
@@ -155,6 +163,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     onPermissionDecision,
     onElicitationDecision,
     onOpenExternalUrl,
+    pendingSteers,
+    steerMode,
+    onWithdrawSteer,
     actionCardsSlot,
   } = props;
   const networkPolicyValue = useMemo(() => ({ noNetwork }), [noNetwork]);
@@ -545,6 +556,11 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                         </div>
                       )}
                       <div className="msg-actions-bar user-side">
+                        {m.blocks?.some((b) => b.id === USER_STEER_MESSAGE_BLOCK_ID) && (
+                          <Badge tone="accent" size="sm">
+                            {t("aw.steer.deliveredBadge")}
+                          </Badge>
+                        )}
                         {m.content && (
                           <button
                             type="button"
@@ -746,6 +762,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                   </div>
                 );
               })()}
+
+            {pendingSteers && pendingSteers.length > 0 && onWithdrawSteer && (
+              <PendingSteerBubbles items={pendingSteers} steerMode={steerMode} onWithdraw={onWithdrawSteer} />
+            )}
 
             {pendingPermission &&
               (isComputerUsePermissionRequest(pendingPermission) ? (

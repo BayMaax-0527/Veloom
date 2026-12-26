@@ -1,9 +1,23 @@
+import type { PromptAttachment } from "./CoreTypes.js";
+
 export type TurnInboxItemKind = "steer" | "followup" | "inject";
+
+export type TurnSteerMode = "inject" | "interrupt_restart";
+
+export const USER_STEER_MESSAGE_BLOCK_ID = "user-steer-marker";
+
+export function inferDefaultSteerMode(providerId?: string | null): TurnSteerMode {
+  if (!providerId) return "inject";
+  if (providerId.startsWith("api:")) return "inject";
+  if (providerId === "antigravity") return "inject";
+  return "interrupt_restart";
+}
 
 export interface TurnInboxItem {
   id: string;
   kind: TurnInboxItemKind;
   text: string;
+  attachments?: PromptAttachment[];
   createdAt: number;
   source?: string;
 }
@@ -11,6 +25,7 @@ export interface TurnInboxItem {
 export interface TurnInboxSnapshot {
   nextStep: TurnInboxItem[];
   nextTurn: TurnInboxItem[];
+  steerMode?: TurnSteerMode;
 }
 
 export type SessionTodoStatus = "pending" | "in_progress" | "completed" | "cancelled";

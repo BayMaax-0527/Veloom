@@ -2,6 +2,7 @@ import type {
   InterruptedSessionRecord,
   PlanReviewDecisionInput,
   PlanReviewStatus,
+  PromptAttachment,
   SessionStatusInfo,
   SessionWorkflowSnapshot,
   TurnInboxSnapshot,
@@ -52,8 +53,18 @@ export interface AgentWorkflowController {
   interruptedSessions: InterruptedSessionRecord[];
   activeInterrupted: InterruptedSessionRecord | null;
   lastResolvedPlanReview: ResolvedPlanReviewEvent | null;
-  steer: (sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
-  queueFollowup: (sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  steer: (
+    sessionId: string,
+    text: string,
+    attachments?: PromptAttachment[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  queueFollowup: (
+    sessionId: string,
+    text: string,
+    attachments?: PromptAttachment[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  editQueued: (sessionId: string, itemId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  promoteQueued: (sessionId: string, itemId: string) => Promise<{ ok: boolean; error?: string }>;
   removeQueued: (sessionId: string, itemId: string) => Promise<{ ok: boolean }>;
   clearQueue: (sessionId: string) => Promise<{ ok: boolean }>;
   answerQuestion: (
@@ -350,9 +361,11 @@ export function useAgentWorkflow(
   }, []);
 
   const steer = useCallback(
-    async (sessionId: string, text: string) => {
+    async (sessionId: string, text: string, attachments?: PromptAttachment[]) => {
       if (!agent || typeof agent.steer !== "function") return { ok: false, error: "unavailable" };
-      const res = await agent.steer(sessionId, text);
+      const res = attachments?.length
+        ? await agent.steer(sessionId, text, attachments)
+        : await agent.steer(sessionId, text);
       if (res?.snapshot) applyQueueResult(sessionId, res.snapshot);
       return { ok: Boolean(res?.ok), error: res?.error };
     },
@@ -360,9 +373,31 @@ export function useAgentWorkflow(
   );
 
   const queueFollowup = useCallback(
-    async (sessionId: string, text: string) => {
+    async (sessionId: string, text: string, attachments?: PromptAttachment[]) => {
       if (!agent || typeof agent.queueFollowup !== "function") return { ok: false, error: "unavailable" };
-      const res = await agent.queueFollowup(sessionId, text);
+      const res = attachments?.length
+        ? await agent.queueFollowup(sessionId, text, attachments)
+        : await agent.queueFollowup(sessionId, text);
+      if (res?.snapshot) applyQueueResult(sessionId, res.snapshot);
+      return { ok: Boolean(res?.ok), error: res?.error };
+    },
+    [agent, applyQueueResult]
+  );
+
+  const editQueued = useCallback(
+    async (sessionId: string, itemId: string, text: string) => {
+      if (!agent || typeof agent.editQueued !== "function") return { ok: false, error: "unavailable" };
+      const res = await agent.editQueued(sessionId, itemId, text);
+      if (res?.snapshot) applyQueueResult(sessionId, res.snapshot);
+      return { ok: Boolean(res?.ok), error: res?.error };
+    },
+    [agent, applyQueueResult]
+  );
+
+  const promoteQueued = useCallback(
+    async (sessionId: string, itemId: string) => {
+      if (!agent || typeof agent.promoteQueued !== "function") return { ok: false, error: "unavailable" };
+      const res = await agent.promoteQueued(sessionId, itemId);
       if (res?.snapshot) applyQueueResult(sessionId, res.snapshot);
       return { ok: Boolean(res?.ok), error: res?.error };
     },
@@ -490,6 +525,8 @@ export function useAgentWorkflow(
       lastResolvedPlanReview,
       steer,
       queueFollowup,
+      editQueued,
+      promoteQueued,
       removeQueued,
       clearQueue,
       answerQuestion,
@@ -509,6 +546,8 @@ export function useAgentWorkflow(
       lastResolvedPlanReview,
       steer,
       queueFollowup,
+      editQueued,
+      promoteQueued,
       removeQueued,
       clearQueue,
       answerQuestion,

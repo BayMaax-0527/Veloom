@@ -1,0 +1,279 @@
+import { randomUUID } from "node:crypto";
+import type * as acp from "@agentclientprotocol/sdk";
+import { acpSteerStrategyToUiMode, detectAcpSteerStrategy, isApiProviderId } from "@veloom/acp-gateway";
+import { resolveProjectPath } from "@veloom/shared/ProjectFiles.js";
+import { writeStateJson } from "@veloom/shared/StateFiles.js";
+import { extractLegacySummaryFromBlocks, sanitizeBlocksForPersistence } from "@veloom/shared/Timeline.js";
+import type { PromptAttachment, TimelineBlock, TurnInboxItem } from "@veloom/shared/Types.js";
+import { restoreChatImageAttachments } from "./ChatImageHistory.js";
+import { buildUserSteerMarkerBlocks } from "./DirectTurnSteer.js";
+import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
+import { buildPromptBlocks } from "./MainPromptBuilder.js";
+import { sendEvent, type LiveSessionEntry, type MainRuntime } from "./MainRuntime.js";
+import { sendTypedRendererEvent } from "./SecureIpcPush.js";
+import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
+import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
+import { veloomLogger } from "./VeloomLogger.js";
+
+export interface ConcurrentPromptTracker {
+  register: (promise: Promise<acp.PromptResponse>) => void;
+  awaitLatest: (initial: Promise<acp.PromptResponse>, signal: AbortSignal) => Promise<acp.PromptResponse>;
+}
+
+export function createConcurrentPromptTracker(): ConcurrentPromptTracker {
+  let latest: Promise<acp.PromptResponse> | null = null;
+  return {
+    register(promise) {
+      promise.catch(() => {});
+      latest = promise;
+    },
+    async awaitLatest(initial, signal) {
+      let current = initial;
+      for (;;) {
+        try {
+          const res = await current;
+          if (latest && latest !== current) {
+            current = latest;
+            continue;
+          }
+          return res;
+        } catch (error) {
+          if (!signal.aborted && latest && latest !== current) {
+            current = latest;
+            continue;
+          }
+          throw error;
+        }
+      }
+    },
+  };
+}
+
+export interface AcpActiveSteerContext {
+  rt: MainRuntime;
+  sessionId: string;
+  projectId: string;
+  projectRoot: string;
+  entry: LiveSessionEntry;
+  loomReferenceEnabled: boolean;
+  isRetry: boolean;
+  signal: AbortSignal;
+  handoffNotice?: TimelineBlock;
+  consumeHandoffNotice: () => void;
+  imageAccess: Parameters<typeof restoreChatImageAttachments>[1];
+  resolveMentions: (
+    attachments: PromptAttachment[],
+    isRetry: boolean,
+    strict?: boolean
+  ) => Promise<PromptAttachment[]>;
+  sessionAuthorizedPaths: Set<string>;
+  onUserMessageSaved: (messageId: string) => void;
+  concurrentTracker: ConcurrentPromptTracker;
+  strictProjectFiles?: boolean;
+}
+
+export function createAcpActiveSteerHandler(
+  ctx: AcpActiveSteerContext
+): (item: TurnInboxItem) => Promise<"handled" | "fallback_interrupt"> {
+  let handoffNoticeConsumed = false;
+  let chain: Promise<"handled" | "fallback_interrupt"> = Promise.resolve("handled");
+
+  const runSingle = async (item: TurnInboxItem): Promise<"handled" | "fallback_interrupt"> => {
+    if (ctx.isRetry || ctx.signal.aborted || !ctx.entry.inTurn) return "fallback_interrupt";
+    const inbox = ctx.rt.turnInboxes?.get(ctx.sessionId);
+    if (!inbox?.snapshot().nextStep.some((s) => s.id === item.id)) {
+      return "handled";
+    }
+    const strategy =
+      ctx.entry.steerStrategy ??
+      detectAcpSteerStrategy(ctx.entry.providerId, ctx.entry.client.getInitializeResult?.() ?? null);
+    if (strategy === "interrupt_restart") return "fallback_interrupt";
+
+    let safeAttachments: PromptAttachment[] = [];
+    const rawAttachments = item.attachments ?? [];
+    if (rawAttachments.length > 0) {
+      await assertProjectFileIdentities(rawAttachments, ctx.imageAccess);
+      await assertMindMapBranches(rawAttachments, ctx.imageAccess);
+      assertVerifiedQuoteAttachments(
+        {
+          chatDb: ctx.rt.db,
+          loomDb: ctx.rt.loomCore?.loomDb,
+          activeSessionId: ctx.sessionId,
+          externalModel: true,
+        },
+        rawAttachments
+      );
+      safeAttachments = await ctx.resolveMentions(
+        await restoreChatImageAttachments(rawAttachments, ctx.imageAccess),
+        false,
+        true
+      );
+      for (const att of safeAttachments) {
+        if (att.path) ctx.sessionAuthorizedPaths.add(att.path);
+      }
+      if (ctx.entry.authorizationFile) {
+        await writeStateJson(ctx.entry.authorizationFile, {
+          paths: [...ctx.sessionAuthorizedPaths],
+          turnId: randomUUID(),
+          scopes: ctx.entry.activeDocumentScopes ? Object.fromEntries(ctx.entry.activeDocumentScopes) : {},
+        }).catch(() => {});
+      }
+    }
+
+    const blocks = await buildPromptBlocks(ctx.rt, {
+      text: item.text.trim(),
+      assertInsideProject: ctx.strictProjectFiles
+        ? (path, root) => resolveProjectPath(root, path)
+        : undefined,
+      attachments: safeAttachments,
+      projectRoot: ctx.projectRoot,
+      projectId: ctx.projectId,
+      model: ctx.entry.configState?.currentModelId ?? undefined,
+      signal: ctx.signal,
+      authorizedLocalPaths: ctx.sessionAuthorizedPaths,
+    });
+
+    const commitToTimeline = (): boolean => {
+      if (!inbox.remove(item.id)) return false;
+      let existingSession: ReturnType<MainRuntime["db"]["getSession"]> = null;
+      try {
+        existingSession = ctx.rt.db?.getSession?.(ctx.sessionId) ?? null;
+      } catch {
+        existingSession = null;
+      }
+      if (!existingSession || existingSession.archived) return true;
+
+      const sanitizedPre = sanitizeBlocksForPersistence(ctx.entry.currentBlocks);
+      const attachedNotice = !handoffNoticeConsumed && ctx.handoffNotice ? ctx.handoffNotice : undefined;
+      const preBlocks = attachedNotice ? [attachedNotice, ...sanitizedPre] : sanitizedPre;
+      let savedPreAssistant: ReturnType<MainRuntime["db"]["addMessage"]> | undefined;
+      if (preBlocks.length > 0) {
+        const summary = extractLegacySummaryFromBlocks(preBlocks);
+        savedPreAssistant = ctx.rt.db.addMessage({
+          sessionId: ctx.sessionId,
+          role: "assistant",
+          content: summary.content || "",
+          thought: summary.thought,
+          toolCalls: summary.toolCalls,
+          blocks: preBlocks,
+          providerId: ctx.entry.providerId,
+        });
+        if (attachedNotice) {
+          handoffNoticeConsumed = true;
+          ctx.consumeHandoffNotice();
+        }
+        ctx.entry.currentBlocks = [];
+      }
+
+      const savedSteerUser = ctx.rt.db.addMessage({
+        sessionId: ctx.sessionId,
+        role: "user",
+        content: item.text.trim(),
+        attachments: safeAttachments.length > 0 ? safeAttachments : undefined,
+        blocks: buildUserSteerMarkerBlocks(),
+        providerId: ctx.entry.providerId,
+      });
+      ctx.onUserMessageSaved(savedSteerUser.id);
+      if (ctx.loomReferenceEnabled) {
+        ctx.rt.loomCore?.conversationSaved?.(ctx.sessionId, savedSteerUser.id);
+      }
+      sendEvent(ctx.rt, {
+        type: "turn_steer_committed",
+        sessionId: ctx.sessionId,
+        ...(savedPreAssistant ? { assistantMessage: savedPreAssistant } : {}),
+        userMessage: savedSteerUser,
+        providerId: ctx.entry.providerId,
+        startedAt: Date.now(),
+      });
+      sendEvent(ctx.rt, {
+        type: "turn_stage",
+        sessionId: ctx.sessionId,
+        stage: "waiting_response",
+        label: "正在结合你的补充继续回复…",
+      });
+      return true;
+    };
+
+    if (strategy === "extension") {
+      if (typeof ctx.entry.client.steerExtension !== "function") return "fallback_interrupt";
+      const outcome = await ctx.entry.client.steerExtension(blocks);
+      if (outcome === "injected") {
+        commitToTimeline();
+        return "handled";
+      }
+      if (outcome === "unsupported") {
+        ctx.entry.steerStrategy = "interrupt_restart";
+        sendTypedRendererEvent(ctx.rt.mainWindow, "veloom:agent:inboxUpdated", {
+          sessionId: ctx.sessionId,
+          snapshot: {
+            ...inbox.snapshot(),
+            steerMode: acpSteerStrategyToUiMode("interrupt_restart"),
+          },
+        });
+      }
+      return "fallback_interrupt";
+    }
+
+    // Tier 2: concurrent_prompt (e.g. antigravity / agy acp)
+    if (typeof ctx.entry.client.promptConcurrent !== "function") return "fallback_interrupt";
+    if (!commitToTimeline()) return "handled";
+    const nextPrompt = ctx.entry.client.promptConcurrent(blocks, ctx.signal);
+    ctx.concurrentTracker.register(nextPrompt);
+    return "handled";
+  };
+
+  return (item) => {
+    const next = chain.then(
+      () => runSingle(item),
+      () => runSingle(item)
+    );
+    chain = next;
+    return next;
+  };
+}
+
+export async function dispatchLiveAcpSteer(
+  rt: MainRuntime,
+  sessionId: string,
+  item?: TurnInboxItem
+): Promise<void> {
+  if (!rt.activeTurns.has(sessionId)) return;
+  let sess: ReturnType<MainRuntime["db"]["getSession"]> = null;
+  try {
+    sess = rt.db?.getSession?.(sessionId) ?? null;
+  } catch {
+    sess = null;
+  }
+  if (!sess || isApiProviderId(sess.providerId)) return;
+  const inbox = rt.turnInboxes?.get(sessionId);
+  const targetItem = item ?? inbox?.snapshot().nextStep.find((entryItem) => entryItem.kind === "steer");
+  if (!targetItem) return;
+
+  const entry = rt.liveSessions.get(sessionId);
+  if (!entry?.inTurn) {
+    // Still launching CLI / creating ACP session; onTurnEntered will dispatch once active.
+    return;
+  }
+  if (entry.activeSteerHandler) {
+    try {
+      const outcome = await entry.activeSteerHandler(targetItem);
+      if (outcome === "handled") return;
+    } catch (error) {
+      veloomLogger.warn("acp-steer", "ACP 实时插话失败，降级为打断重发", { sessionId, error });
+    }
+  }
+  if (!rt.activeTurns.has(sessionId) || !inbox?.hasUserSteer) return;
+  rt.steerInterruptSessions?.add(sessionId);
+  rt.activeTurns.get(sessionId)?.abort(new Error("steer_interrupt"));
+}
+
+export async function dispatchPendingAcpSteers(rt: MainRuntime, sessionId: string): Promise<void> {
+  const inbox = rt.turnInboxes?.get(sessionId);
+  if (!inbox?.hasUserSteer) return;
+  const steers = inbox.snapshot().nextStep.filter((item) => item.kind === "steer");
+  for (const item of steers) {
+    if (!rt.activeTurns.has(sessionId)) break;
+    await dispatchLiveAcpSteer(rt, sessionId, item);
+    if (rt.steerInterruptSessions?.has(sessionId)) break;
+  }
+}

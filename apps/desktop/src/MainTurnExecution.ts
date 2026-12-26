@@ -7,7 +7,6 @@ import {
   isLikelyNativeSlashCommand,
   markUserTurnMessageFailed,
   maybeScheduleFirstReplyAutoTitle,
-  recordAcpTurnUsage,
   recordDirectTurnUsage,
   saveCancelledAssistant,
   saveTurnAssistant,
@@ -17,7 +16,6 @@ import {
   extractApiProfileId,
   isApiProviderId,
   isContextOverflowError,
-  markCliAuthNeedsLogin,
 } from "../../../packages/acp-gateway/src/Index.js";
 import {
   briefTurnIssue,
@@ -35,19 +33,19 @@ import type { MessageRecord, PromptAttachment, StreamEvent } from "../../../pack
 import { bindDocumentScopes, buildApiChatHistory, restoreChatImageAttachments } from "./ChatImageHistory.js";
 import { bindMatterDestination, type MatterDestination, prepareChatMatters } from "./ChatMatterReferences.js";
 import { createChatMentionResolver } from "./ChatMentionReferences.js";
-import { invalidateCoreAcpProviderCache } from "./CoreAcpCache.js";
 import { captureApiRecipient } from "./ChatRecipient.js";
 import { prepareHandoff } from "./ChatHandoff.js";
 import type { MessageInput } from "./Database.js";
+import { buildUserSteerMarkerBlocks, createDirectSteerHandlers } from "./DirectTurnSteer.js";
+import { runAcpTurnBranch } from "./AcpTurnExecution.js";
 import { assertMindMapBranches } from "./DocumentPromptCompiler.js";
 import { assertProjectFileIdentities } from "./ProjectFileIdentity.js";
 import { assertVerifiedQuoteAttachments } from "./SelectionQuoteHost.js";
-import { apiPrompt, executeDirect, executeNative, openDirectWorkspace } from "./SharedTurn.js";
+import { apiPrompt, executeDirect, openDirectWorkspace } from "./SharedTurn.js";
 
 import { notifyCompletedReply } from "./LoomNotification.js";
 
 import { scopedTools } from "./LiteTools.js";
-import { ensureLiveSession } from "./MainAcpSession.js";
 import { buildPromptBlocks } from "./MainPromptBuilder.js";
 import {
   assertInsideProject,
@@ -55,7 +53,6 @@ import {
   closeLiveSession,
   electronFetch,
   getOrCreateTurnInbox,
-  type LiveSessionEntry,
   type MainRuntime,
   sendEvent,
   syncNewDraftsFromDisk,
@@ -67,7 +64,6 @@ import {
   emitTurnErrorIfSessionPresent,
   handleTurnSettledAutomation,
   handleTurnSlashCommands,
-  isCliAuthFailureMessage,
   isRuntimeQuiescing,
   isSessionTearingDown,
   recordTurnToolBatchStep,
@@ -106,7 +102,8 @@ export async function executeChatTurn(
   retry?: RetryTurn,
   expected?: MatterTurnTarget,
   webSearchRequest?: WebSearchTurnRequest,
-  access?: TaskAccess
+  access?: TaskAccess,
+  turnOptions?: { isSteer?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   if (rt.isQuitting || isRuntimeQuiescing(rt)) {
     return { ok: false, error: "当前正在恢复备份或退出，请稍候再试" };
@@ -134,8 +131,18 @@ export async function executeChatTurn(
       releaseTrackedTurn();
     }
     if (!controller.signal.aborted) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
-        executeChatTurn(rt, sessionId, followupText)
+      scheduleQueuedFollowupTurn(rt, sessionId, (followupText, followupAttachments, followupOpts) =>
+        executeChatTurn(
+          rt,
+          sessionId,
+          followupText,
+          followupAttachments,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          followupOpts
+        )
       );
     }
     return { ok: true };
@@ -194,7 +201,8 @@ export async function executeChatTurn(
       access,
       () => {
         turnEnteredRunning = true;
-      }
+      },
+      turnOptions
     );
     succeeded = result.ok;
     turnOutcome =
@@ -210,11 +218,12 @@ export async function executeChatTurn(
     emitTurnErrorIfSessionPresent(rt, sessionId, message);
     return { ok: false, error: message };
   } finally {
+    const isSteerInterrupt = Boolean(rt.steerInterruptSessions?.delete(sessionId));
     try {
       try {
         clearTurnPermissions(rt, sessionId);
         rt.sessionRecovery?.clearTurnRunning(sessionId);
-        if (!succeeded || turnOutcome === "cancelled" || forceCloseLiveSession)
+        if (!succeeded || forceCloseLiveSession || (turnOutcome === "cancelled" && !isSteerInterrupt))
           await closeLiveSession(rt, sessionId);
       } finally {
         if (rt.activeTurns.get(sessionId) === controller) rt.activeTurns.delete(sessionId);
@@ -232,7 +241,19 @@ export async function executeChatTurn(
           sessionId,
           turnOutcome,
           controller.signal.aborted,
-          (followupText) => executeChatTurn(rt, sessionId, followupText)
+          (followupText, followupAttachments, followupOpts) =>
+            executeChatTurn(
+              rt,
+              sessionId,
+              followupText,
+              followupAttachments,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              followupOpts
+            ),
+          { isSteerInterrupt }
         );
         if (
           !drainedFollowup &&
@@ -263,7 +284,8 @@ async function executeReservedChatTurn(
   destination?: MatterDestination,
   webSearchRequest?: WebSearchTurnRequest,
   access?: TaskAccess,
-  onMarkStarted?: () => void
+  onMarkStarted?: () => void,
+  turnOptions?: { isSteer?: boolean }
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -400,6 +422,7 @@ async function executeReservedChatTurn(
     role: "user",
     content: trimmed,
     attachments: recorded.length > 0 ? recorded : undefined,
+    ...(turnOptions?.isSteer ? { blocks: buildUserSteerMarkerBlocks() } : {}),
     providerId: sess.providerId,
   };
   let savedUserMessageId: string | null = null;
@@ -469,8 +492,9 @@ async function executeReservedChatTurn(
   } else if (retry.appendToExistingAnchor) {
     savedUserMessageId = retry.messages[retry.fromIndex]?.id ?? null;
   }
+  let handoffNoticePending = handoff.notice;
   function saveAssistant(assistant: MessageInput, stopReason: string, acpSessionId?: string) {
-    if (handoff.notice) assistant.blocks = [handoff.notice, ...(assistant.blocks ?? [])];
+    if (handoffNoticePending) assistant.blocks = [handoffNoticePending, ...(assistant.blocks ?? [])];
     return saveTurnAssistant(
       rt,
       sessionId,
@@ -646,6 +670,29 @@ async function executeReservedChatTurn(
       };
 
       const confirmRecipient = captureApiRecipient(rt, sess, profile);
+      const directSteer = createDirectSteerHandlers({
+        rt,
+        sessionId,
+        projectId: project.id,
+        projectRoot: project.path,
+        providerId: sess.providerId,
+        modelId: sess.modelId || profile.defaultModel || profile.models[0],
+        loomReferenceEnabled: !brief && Boolean(sess.loomReferenceEnabled),
+        brief,
+        isRetry: Boolean(retry),
+        signal,
+        blockAccumulator,
+        handoffNotice: handoffNoticePending,
+        consumeHandoffNotice: () => {
+          handoffNoticePending = undefined;
+        },
+        imageAccess,
+        resolveMentions,
+        sessionAuthorizedPaths,
+        onUserMessageSaved: (id) => {
+          savedUserMessageId = id;
+        },
+      });
       const executeDirectTurn = (turnMessages: typeof history, chatSessionKeyOverride?: string) => {
         // Compaction summaries and attachment renderings can be encoded as
         // user-role API messages. Only intact original user text is authority.
@@ -669,22 +716,15 @@ async function executeReservedChatTurn(
           brief,
           signal,
           inbox: !brief && rt.turnInboxes ? getOrCreateTurnInbox(rt, sessionId) : undefined,
+          abortOnMidStreamSteer: !brief && !retry,
           onBeforeLlmStep: () => {
             rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "llm" });
           },
           onBeforeToolExecute: ({ calls }) => {
             recordTurnToolBatchStep(rt, sessionId, calls);
           },
-          onInboxClaimed: (items) => {
-            if (items.some((item) => item.kind === "steer")) {
-              sendEvent(rt, {
-                type: "turn_stage",
-                sessionId,
-                stage: "waiting_response",
-                label: "正在结合你的补充继续回复…",
-              });
-            }
-          },
+          onInboxClaimed: directSteer.onInboxClaimed,
+          resolveInboxItemsForModel: directSteer.resolveInboxItemsForModel,
           fetchImpl: guardedFetch,
           callbacks: turnCallbacks,
         });
@@ -737,7 +777,7 @@ async function executeReservedChatTurn(
           sessionId,
           providerId: sess.providerId,
           rawBlocks: currentBlocks,
-          handoffNotice: handoff.notice,
+          handoffNotice: handoffNoticePending,
           commitCancelled: () => commitDirectScope({ unverified: true }),
         });
         return { ok: true, outcome: "cancelled" };
@@ -791,7 +831,7 @@ async function executeReservedChatTurn(
           sessionId,
           providerId: sess.providerId,
           rawBlocks: blockAccumulator.getBlocks(),
-          handoffNotice: handoff.notice,
+          handoffNotice: handoffNoticePending,
           commitCancelled: () => commitDirectScope({ unverified: true }),
         });
         return { ok: true, outcome: "cancelled" };
@@ -807,131 +847,32 @@ async function executeReservedChatTurn(
     }
   }
 
-  let entry: LiveSessionEntry | null = null;
-  try {
-    if (handoff.needFreshAcpSession && rt.liveSessions.has(sessionId)) {
-      await closeLiveSession(rt, sessionId);
-    }
-    entry = await ensureLiveSession(
-      rt,
-      sessionId,
-      true,
-      Boolean(retry),
-      signal,
-      undefined,
-      retry?.targetOverride
-    );
-    const verifyAcp = destination?.bindAcp(entry);
-    signal.throwIfAborted();
-    if (handoff.notice && handoff.restrictsHistory) {
-      handoff.commit({ model: sess.modelId || entry.configState?.currentModelId || null });
-    }
-    rt.sessionRecovery?.checkpointTurn(sessionId, { phase: "acp" });
-    const sessionRefCtx = buildSessionReferenceContext(rt, sessionId, trimmed);
-    const result = await executeNative({
-      rt,
-      sessionId,
-      project,
-      trimmed,
-      signal,
-      sessionAuthorizedPaths,
-      documentScopes,
-      entry,
-      safeAttachments,
-      matters,
-      prior,
-      requireFullHistory: !!handoff.notice,
-      verifyAcp,
-      ...(sessionRefCtx ? { instructions: sessionRefCtx } : {}),
-    });
-    const blocks = sanitizeBlocksForPersistence(entry.currentBlocks);
-    const summary = extractLegacySummaryFromBlocks(blocks);
-    const wasCancelled = signal.aborted || result.stopReason === "cancelled";
-    if (wasCancelled) {
-      if (retry) throw new Error("已停止重新生成，原对话仍可继续使用");
-      saveCancelledAssistant({
-        rt,
-        sessionId,
-        providerId: entry.providerId,
-        rawBlocks: entry.currentBlocks,
-        handoffNotice: handoff.notice,
-        commitCancelled: () =>
-          handoff.commit({
-            unverified: true,
-            model: sess.modelId || entry?.configState?.currentModelId || null,
-          }),
-      });
-      return { ok: true, outcome: "cancelled" };
-    }
-    const confirmedAcpModel = sess.modelId || entry.configState?.currentModelId || null;
-    if (!sess.modelId && confirmedAcpModel) {
-      rt.db.updateSessionConfig(sessionId, { modelId: confirmedAcpModel });
-    }
-    const saved = saveAssistant(
-      {
-        sessionId,
-        role: "assistant",
-        content: summary.content || (retry || blocks.length > 0 ? "" : t("rt.turn.completedEmpty")),
-        thought: summary.thought,
-        toolCalls: summary.toolCalls,
-        blocks,
-        providerId: entry.providerId,
-      },
-      result.stopReason,
-      entry.client.sessionId ?? undefined
-    );
-    if (entry.handoffInjected || prior.length === 0) handoff.commit({ model: confirmedAcpModel });
-    recordAcpTurnUsage(rt, {
-      sessionId,
-      projectId: project.id,
-      providerId: entry.providerId,
-      modelId: sess.modelId || entry.configState?.currentModelId || null,
-      result,
-      lastTurnUsage: entry.lastTurnUsage,
-      acpSessionId: entry.client.sessionId,
-      startedAt: turnStartedAt,
-    });
-    sendEvent(rt, {
-      type: "turn_completed",
-      sessionId,
-      stopReason: result.stopReason,
-      message: saved,
-    });
-    notifyCompletedReply(rt, sess.title || t("rt.turn.replyDoneFallback"), () =>
-      sendAppNavigate(rt, { tab: "chat", projectId: sess.projectId, sessionId })
-    );
-    return { ok: true, outcome: "completed" };
-  } catch (error) {
-    if (entry) {
-      await entry.mediaWorkQueue.catch(() => {});
-      entry.inTurn = false;
-    }
-    if (!retry && signal.aborted && entry) {
-      saveCancelledAssistant({
-        rt,
-        sessionId,
-        providerId: entry.providerId,
-        rawBlocks: entry.currentBlocks,
-        handoffNotice: handoff.notice,
-        commitCancelled: () =>
-          handoff.commit({
-            unverified: true,
-            model: sess.modelId || entry?.configState?.currentModelId || null,
-          }),
-      });
-      return {
-        ok: true,
-        outcome: "cancelled",
-        forceCloseLiveSession: Boolean(entry.client.cancelTimedOut),
-      };
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    if (isCliAuthFailureMessage(message)) {
-      markCliAuthNeedsLogin(sess.providerId, message);
-      invalidateCoreAcpProviderCache(rt);
-    }
-    markSavedUserTurnFailed(message);
-    emitTurnErrorIfSessionPresent(rt, sessionId, message);
-    return { ok: false, error: message, outcome: "error" };
-  }
+  return await runAcpTurnBranch({
+    rt,
+    sessionId,
+    project,
+    sess,
+    trimmed,
+    signal,
+    retry,
+    handoff,
+    getHandoffNotice: () => handoffNoticePending,
+    consumeHandoffNotice: () => {
+      handoffNoticePending = undefined;
+    },
+    destination,
+    safeAttachments,
+    matters,
+    prior,
+    sessionAuthorizedPaths,
+    documentScopes,
+    imageAccess,
+    resolveMentions,
+    turnStartedAt,
+    onUserMessageSaved: (id) => {
+      savedUserMessageId = id;
+    },
+    saveAssistant,
+    markSavedUserTurnFailed,
+  });
 }

@@ -1,9 +1,12 @@
 import type {
   PlanReviewDecisionInput,
+  PromptAttachment,
   TurnInboxSnapshot,
   UserQuestionSubmitInput,
 } from "@veloom/shared/Types.js";
+import { dispatchLiveAcpSteer } from "./AcpTurnSteer.js";
 import { getOrCreateTurnInbox, sendEvent, type MainRuntime } from "./MainRuntime.js";
+import { enrichInboxSnapshot } from "./MainRuntimeAgent.js";
 import { syncLiveAcpSessionForPlanMode } from "./MainAcpConfig.js";
 import { registerAgentCollabIpc } from "./MainIpcAgentCollab.js";
 import { registerAgentPowerIpc } from "./MainIpcAgentPower.js";
@@ -15,71 +18,123 @@ const EMPTY_SNAPSHOT: TurnInboxSnapshot = { nextStep: [], nextTurn: [] };
 
 export function registerAgentIpc(rt: MainRuntime): void {
   const handle = createScopedIpcRegistrar(rt, "main-only");
+  const snapshotFor = (sessionId: string): TurnInboxSnapshot =>
+    enrichInboxSnapshot(rt, sessionId, rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT);
+  const runFollowup = (
+    sessionId: string,
+    followupText: string,
+    followupAttachments?: PromptAttachment[],
+    followupOpts?: { isSteer?: boolean }
+  ) =>
+    executeChatTurn(
+      rt,
+      sessionId,
+      followupText,
+      followupAttachments,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      followupOpts
+    );
 
-  handle("veloom:agent:steer", (_event, sessionId: string, text: string) => {
-    if (!rt.db.getSession(sessionId)) {
-      return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
+  handle(
+    "veloom:agent:steer",
+    (_event, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+      if (!rt.db.getSession(sessionId)) {
+        return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
+      }
+      const trimmed = text.trim();
+      const validAttachments = Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined;
+      if (!trimmed && !validAttachments) {
+        return {
+          ok: false,
+          snapshot: snapshotFor(sessionId),
+          error: "插话内容不能为空",
+        };
+      }
+      const inbox = getOrCreateTurnInbox(rt, sessionId);
+      rt.jobRegistry?.resetWakeCounter(sessionId);
+      rt.crossSessionGuard?.onHumanTurn(sessionId);
+      const item = inbox.steer(trimmed, "user", validAttachments);
+      if (!rt.activeTurns.has(sessionId)) {
+        scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+      } else {
+        void dispatchLiveAcpSteer(rt, sessionId, item);
+      }
+      return { ok: true, item, snapshot: snapshotFor(sessionId) };
     }
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return {
-        ok: false,
-        snapshot: rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT,
-        error: "插话内容不能为空",
-      };
+  );
+
+  handle(
+    "veloom:agent:queueFollowup",
+    (_event, sessionId: string, text: string, attachments?: PromptAttachment[]) => {
+      if (!rt.db.getSession(sessionId)) {
+        return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
+      }
+      const trimmed = text.trim();
+      const validAttachments = Array.isArray(attachments) && attachments.length > 0 ? attachments : undefined;
+      if (!trimmed && !validAttachments) {
+        return {
+          ok: false,
+          snapshot: snapshotFor(sessionId),
+          error: "排队消息不能为空",
+        };
+      }
+      const inbox = getOrCreateTurnInbox(rt, sessionId);
+      rt.jobRegistry?.resetWakeCounter(sessionId);
+      rt.crossSessionGuard?.onHumanTurn(sessionId);
+      const item = inbox.followup(trimmed, "user", validAttachments);
+      if (!rt.activeTurns.has(sessionId)) {
+        scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+      }
+      return { ok: true, item, snapshot: snapshotFor(sessionId) };
     }
-    const inbox = getOrCreateTurnInbox(rt, sessionId);
-    rt.jobRegistry?.resetWakeCounter(sessionId);
-    rt.crossSessionGuard?.onHumanTurn(sessionId);
-    const item = inbox.steer(trimmed, "user");
-    if (!rt.activeTurns.has(sessionId)) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
-        executeChatTurn(rt, sessionId, followupText)
-      );
+  );
+
+  handle("veloom:agent:editQueued", (_event, sessionId: string, itemId: string, text: string) => {
+    const inbox = rt.turnInboxes.get(sessionId);
+    if (!inbox) return { ok: false, snapshot: snapshotFor(sessionId), error: "队列中没有该消息" };
+    const item = inbox.replace(itemId, text);
+    if (!item) {
+      return { ok: false, snapshot: snapshotFor(sessionId), error: "无法更新该排队消息" };
     }
-    return { ok: true, item, snapshot: inbox.snapshot() };
+    return { ok: true, item, snapshot: snapshotFor(sessionId) };
   });
 
-  handle("veloom:agent:queueFollowup", (_event, sessionId: string, text: string) => {
-    if (!rt.db.getSession(sessionId)) {
-      return { ok: false, snapshot: EMPTY_SNAPSHOT, error: "会话不存在" };
+  handle("veloom:agent:promoteQueued", (_event, sessionId: string, itemId: string) => {
+    const inbox = rt.turnInboxes.get(sessionId);
+    if (!inbox) return { ok: false, snapshot: snapshotFor(sessionId), error: "队列中没有该消息" };
+    const promoted = inbox.promoteToSteer(itemId);
+    if (!promoted) {
+      return { ok: false, snapshot: snapshotFor(sessionId), error: "无法立即发送该排队消息" };
     }
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return {
-        ok: false,
-        snapshot: rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT,
-        error: "排队消息不能为空",
-      };
-    }
-    const inbox = getOrCreateTurnInbox(rt, sessionId);
     rt.jobRegistry?.resetWakeCounter(sessionId);
     rt.crossSessionGuard?.onHumanTurn(sessionId);
-    const item = inbox.followup(trimmed, "user");
     if (!rt.activeTurns.has(sessionId)) {
-      scheduleQueuedFollowupTurn(rt, sessionId, (followupText) =>
-        executeChatTurn(rt, sessionId, followupText)
-      );
+      scheduleQueuedFollowupTurn(rt, sessionId, (t, a, o) => runFollowup(sessionId, t, a, o));
+    } else {
+      void dispatchLiveAcpSteer(rt, sessionId, promoted);
     }
-    return { ok: true, item, snapshot: inbox.snapshot() };
+    return { ok: true, item: promoted, snapshot: snapshotFor(sessionId) };
   });
 
   handle("veloom:agent:removeQueued", (_event, sessionId: string, itemId: string) => {
     const inbox = rt.turnInboxes.get(sessionId);
-    if (!inbox) return { ok: true, removed: false, snapshot: EMPTY_SNAPSHOT };
+    if (!inbox) return { ok: true, removed: false, snapshot: snapshotFor(sessionId) };
     const removed = inbox.remove(itemId);
-    return { ok: true, removed, snapshot: inbox.snapshot() };
+    return { ok: true, removed, snapshot: snapshotFor(sessionId) };
   });
 
   handle("veloom:agent:clearQueue", (_event, sessionId: string) => {
     const inbox = rt.turnInboxes.get(sessionId);
-    if (!inbox) return { ok: true, snapshot: EMPTY_SNAPSHOT };
+    if (!inbox) return { ok: true, snapshot: snapshotFor(sessionId) };
     inbox.clear();
-    return { ok: true, snapshot: inbox.snapshot() };
+    return { ok: true, snapshot: snapshotFor(sessionId) };
   });
 
   handle("veloom:agent:getQueue", (_event, sessionId: string) => {
-    return rt.turnInboxes.get(sessionId)?.snapshot() ?? EMPTY_SNAPSHOT;
+    return snapshotFor(sessionId);
   });
 
   handle("veloom:agent:listInterrupted", () => rt.sessionRecovery.list());

@@ -491,6 +491,14 @@ export type StreamEvent =
   | { type: "session_compacted"; sessionId: string }
   | { type: "config_updated"; sessionId: string; config: ProviderConfigState }
   | { type: "turn_completed"; sessionId: string; stopReason: string; message: MessageRecord }
+  | {
+      type: "turn_steer_committed";
+      sessionId: string;
+      assistantMessage?: MessageRecord;
+      userMessage: MessageRecord;
+      providerId: ProviderId;
+      startedAt: number;
+    }
   | { type: "turn_released"; sessionId: string; outcome?: "completed" | "cancelled" | "error" }
   | { type: "turn_error"; sessionId: string; error: string }
   | { type: "app_state_restored" }

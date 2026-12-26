@@ -321,6 +321,50 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         return;
       }
 
+      if (ev.type === "turn_steer_committed") {
+        const nextLiveState: LiveTurnState = {
+          providerId: ev.providerId,
+          startedAt: ev.startedAt,
+          stage: "waiting_response",
+          stageLabel: t("ah.stream.connecting"),
+          blocks: [],
+        };
+        liveTurnsRef.current = { ...liveTurnsRef.current, [ev.sessionId]: nextLiveState };
+        setLiveTurns((prev) => ({
+          ...prev,
+          [ev.sessionId]: nextLiveState,
+        }));
+        if (ev.sessionId === activeSessionRef.current) {
+          messagesFetchSeqRef.current += 1;
+          setMessages((prev) => {
+            const next = [...prev];
+            if (ev.assistantMessage && !next.some((m) => m.id === ev.assistantMessage!.id)) {
+              next.push(ev.assistantMessage);
+            }
+            if (!next.some((m) => m.id === ev.userMessage.id)) {
+              next.push(ev.userMessage);
+            }
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (ev.type === "turn_released") {
+        if (ev.outcome === "cancelled" && ev.sessionId in liveTurnsRef.current) {
+          const nextRef = { ...liveTurnsRef.current };
+          delete nextRef[ev.sessionId];
+          liveTurnsRef.current = nextRef;
+          setLiveTurns((prev) => {
+            if (!(ev.sessionId in prev)) return prev;
+            const next = { ...prev };
+            delete next[ev.sessionId];
+            return next;
+          });
+        }
+        return;
+      }
+
       if (ev.type === "turn_stage") {
         const curRef = liveTurnsRef.current[ev.sessionId];
         if (curRef) {

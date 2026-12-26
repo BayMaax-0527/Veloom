@@ -41,6 +41,13 @@ type Wire = Record<string, unknown>;
 type ToolReply = { call: ApiToolRequest; error: boolean; payload: () => Payload };
 const reader = "veloom_read_document";
 
+class SteerCutInError extends Error {
+  constructor() {
+    super("steer_cut_in");
+    this.name = "SteerCutInError";
+  }
+}
+
 function plainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
@@ -219,27 +226,50 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     options.inbox?.returnClaims();
   }
 
-  function notifyClaimedInbox(claimed: readonly import("@veloom/shared/Types.js").TurnInboxItem[]): void {
+  async function notifyClaimedInbox(
+    claimed: readonly import("@veloom/shared/Types.js").TurnInboxItem[]
+  ): Promise<void> {
     const fresh = claimed.filter((item) => !notifiedInboxItemIds.has(item.id));
     if (fresh.length === 0) return;
     for (const item of fresh) notifiedInboxItemIds.add(item.id);
-    options.onInboxClaimed?.(fresh);
+    await options.onInboxClaimed?.(fresh);
   }
 
-  function claimAndAppendStepInbox(): boolean {
+  async function appendResolvedInboxItems(
+    claimed: readonly import("@veloom/shared/Types.js").TurnInboxItem[]
+  ): Promise<boolean> {
+    if (options.resolveInboxItemsForModel) {
+      const resolved = await options.resolveInboxItemsForModel(claimed);
+      if (resolved) {
+        const payload = materials.message(resolved);
+        history.push(() => {
+          const data = payload();
+          return data.text.trim() || data.images.length ? [chatMessage(protocol, "user", data)] : [];
+        });
+        unsettledInboxHistoryCount += 1;
+        return true;
+      }
+    }
+    const formatted = formatTurnInboxItemsForModel(claimed);
+    if (!formatted) return false;
+    history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
+    unsettledInboxHistoryCount += 1;
+    return true;
+  }
+
+  async function claimAndAppendStepInbox(): Promise<boolean> {
     const claimed = options.inbox?.claimStep() ?? [];
     if (claimed.length === 0) return false;
     if (claimed.some((item) => item.kind === "steer")) {
       repeatTracker.resetOnUserInput();
       requestedReaderKeys.clear();
     }
-    notifyClaimedInbox(claimed);
-    const formatted = formatTurnInboxItemsForModel(claimed);
-    if (formatted) {
-      history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
-      unsettledInboxHistoryCount += 1;
+    await notifyClaimedInbox(claimed);
+    const appended = await appendResolvedInboxItems(claimed);
+    if (!appended) {
+      options.inbox?.settleClaims(claimed.map((item) => item.id));
     }
-    return true;
+    return appended;
   }
 
   function finish(stopReason: string) {
@@ -278,7 +308,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     }
     // Pick up any queued or returned next-step items before opening this step (including after retries).
     if (options.inbox?.hasNextStep) {
-      claimAndAppendStepInbox();
+      await claimAndAppendStepInbox();
     }
     const readerDefinition = activeTools?.find((tool) => tool.name === reader);
     const canContinue = round < maxRounds && !paused;
@@ -318,6 +348,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
 
     let raw = "";
     let emitted = false;
+    let streamedText = "";
     callbacks?.onStage?.(
       "waiting_response",
       materials.segmented
@@ -328,9 +359,42 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
     );
     let step: Awaited<ReturnType<typeof requestCompletion>>;
     const roundTools = canDispatch && native ? activeTools : undefined;
+    let stepAbort: AbortController | null = null;
+    let unsubSteerAbort: (() => void) | null = null;
+    let onTurnAbort: (() => void) | null = null;
+    let steeredMidStream = false;
+    if (
+      options.abortOnMidStreamSteer &&
+      options.inbox &&
+      canContinue &&
+      typeof options.inbox.onChange === "function"
+    ) {
+      stepAbort = new AbortController();
+      if (signal) {
+        onTurnAbort = () => stepAbort?.abort(signal.reason);
+        if (signal.aborted) stepAbort.abort(signal.reason);
+        else signal.addEventListener("abort", onTurnAbort, { once: true });
+      }
+      const triggerCutIn = () => {
+        if (steeredMidStream || signal?.aborted || stepAbort?.signal.aborted) return;
+        steeredMidStream = true;
+        stepAbort?.abort(new SteerCutInError());
+      };
+      if (options.inbox.hasUserSteer) {
+        triggerCutIn();
+      } else {
+        unsubSteerAbort = options.inbox.onChange((snap) => {
+          if (snap.nextStep.some((item) => item.kind === "steer")) {
+            triggerCutIn();
+          }
+        });
+      }
+    }
+    const requestSignal = stepAbort ? stepAbort.signal : signal;
     try {
       step = await requestCompletion({
         ...options,
+        signal: requestSignal,
         wireMessages: safeWire,
         features,
         tools: roundTools,
@@ -344,6 +408,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           },
           onTextDelta: (chunk) => {
             emitted = true;
+            streamedText += chunk;
             if (structured) raw += chunk;
             else callbacks?.onTextDelta?.(chunk);
           },
@@ -354,6 +419,18 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
         },
       });
     } catch (error) {
+      if (steeredMidStream && !signal?.aborted) {
+        if (raw) callbacks?.onTextDelta?.(raw);
+        options.inbox?.settleClaims();
+        unsettledInboxHistoryCount = 0;
+        if (streamedText.trim()) {
+          const partialText = streamedText;
+          history.push(() => [chatMessage(protocol, "assistant", { text: partialText, images: [] })]);
+        }
+        await claimAndAppendStepInbox();
+        round += 1;
+        continue;
+      }
       if (!emitted) rollbackUnsettledInbox();
       else {
         options.inbox?.settleClaims();
@@ -427,6 +504,27 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
       }
       if (!materials.recover(error)) throw error;
       callbacks?.onStage?.("waiting_response", t("rt.stage.reorganizingUndelivered"));
+      continue;
+    } finally {
+      unsubSteerAbort?.();
+      if (onTurnAbort) signal?.removeEventListener("abort", onTurnAbort);
+    }
+    if (steeredMidStream && !signal?.aborted) {
+      if (raw) callbacks?.onTextDelta?.(raw);
+      options.inbox?.settleClaims();
+      unsettledInboxHistoryCount = 0;
+      materials.accept();
+      if (streamedText.trim()) {
+        const partialText = streamedText;
+        history.push(() => [chatMessage(protocol, "assistant", { text: partialText, images: [] })]);
+      } else {
+        const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
+        if (assistantRecord && !step.calls?.length) {
+          history.push(() => [assistantRecord]);
+        }
+      }
+      await claimAndAppendStepInbox();
+      round += 1;
       continue;
     }
     if (signal?.aborted || step.stopReason === "cancelled") {
@@ -523,7 +621,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
 
       const assistant = step.assistant;
       history.push(() => [assistant, ...toolMessages(protocol, model, enrichedReplies)]);
-      claimAndAppendStepInbox();
+      await claimAndAppendStepInbox();
       round += 1;
       continue;
     }
@@ -575,7 +673,7 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
           });
         }
       }
-      claimAndAppendStepInbox();
+      await claimAndAppendStepInbox();
       round += 1;
       continue;
     }
@@ -596,19 +694,19 @@ export async function runModelLoop(options: RunApiTurnOptions): Promise<{ stopRe
             repeatTracker.resetOnUserInput();
             requestedReaderKeys.clear();
           }
-          notifyClaimedInbox(claimed);
+          await notifyClaimedInbox(claimed);
           const assistantRecord = sanitizeTextOnlyAssistant(protocol, step.assistant);
-          const formatted = formatTurnInboxItemsForModel(claimed);
-          if (formatted) {
-            if (assistantRecord) {
-              history.push(() => [assistantRecord]);
-            }
-            history.push(() => [chatMessage(protocol, "user", { text: formatted, images: [] })]);
-            unsettledInboxHistoryCount += 1;
+          const priorHistoryLen = history.length;
+          if (assistantRecord) {
+            history.push(() => [assistantRecord]);
+          }
+          const appended = await appendResolvedInboxItems(claimed);
+          if (appended) {
             round += 1;
             continue;
           }
-          options.inbox.settleClaims();
+          history.length = priorHistoryLen;
+          options.inbox.settleClaims(claimed.map((item) => item.id));
         } else {
           options.inbox.returnClaims(claimed, "nextTurn");
         }

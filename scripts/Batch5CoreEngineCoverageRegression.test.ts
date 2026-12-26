@@ -751,7 +751,11 @@ test("R4-P2-05 [MainIpcAgent]: inbox queue, recovery, workflow, plan mode/review
     true
   );
   await call("veloom:agent:clearQueue", session.id);
-  assert.deepEqual(await call("veloom:agent:getQueue", session.id), { nextStep: [], nextTurn: [] });
+  assert.deepEqual(await call("veloom:agent:getQueue", session.id), {
+    nextStep: [],
+    nextTurn: [],
+    steerMode: "interrupt_restart",
+  });
   assert.equal((await call<unknown[]>("veloom:agent:listInterrupted")).length, 1);
   assert.equal(
     (await call<{ dismissed: boolean }>("veloom:agent:dismissInterrupted", session.id)).dismissed,

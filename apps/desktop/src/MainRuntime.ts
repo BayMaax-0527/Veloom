@@ -5,6 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { app, type BrowserWindow, type Tray } from "electron";
 import {
   type AcpGatewaySession,
+  type AcpSteerStrategy,
   EndpointCircuitBreaker,
   type TurnInbox,
   expandSearchBinDirs,
@@ -21,6 +22,7 @@ import type {
   ProviderId,
   TimelineBlock,
   ToolCallItem,
+  TurnInboxItem,
   TurnStage,
   UsageInfo,
 } from "../../../packages/shared/src/Types.js";
@@ -126,6 +128,8 @@ export interface LiveSessionEntry {
   projectPath: string;
   client: AcpGatewaySession;
   configState: ProviderConfigState;
+  steerStrategy?: AcpSteerStrategy;
+  activeSteerHandler?: (item: TurnInboxItem) => Promise<"handled" | "fallback_interrupt">;
   inTurn: boolean;
   pendingCloseAfterTurn?: boolean;
   loomInjected: boolean;
@@ -169,6 +173,7 @@ export interface MainRuntime {
   readonly liveSessions: Map<string, LiveSessionEntry>;
   readonly loomiStreams?: Map<string, (event: import("@veloom/shared/Types.js").StreamEvent) => void>;
   readonly activeTurns: Map<string, AbortController>;
+  readonly steerInterruptSessions?: Set<string>;
   readonly turnInboxes: Map<string, TurnInbox>;
   readonly sessionRecovery: SessionRecoveryManager;
   readonly sessionWorkflows: SessionWorkflowManager;
@@ -267,10 +272,11 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     authorizedChatLocalPaths: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.authorizedChatLocalPaths),
     knownDraftIds: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.knownDraftIds),
     resolvingDrafts: new Set<string>(),
-    liveSessions: new Map<string, LiveSessionEntry>(),
+    liveSessions: new Map(),
     loomiStreams: new Map(),
-    activeTurns: new Map<string, AbortController>(),
-    turnInboxes: new Map<string, TurnInbox>(),
+    activeTurns: new Map(),
+    steerInterruptSessions: new Set(),
+    turnInboxes: new Map(),
     sessionRecovery: undefined as unknown as SessionRecoveryManager,
     sessionWorkflows: undefined as unknown as SessionWorkflowManager,
     jobRegistry: undefined as unknown as JobRegistry,
@@ -283,14 +289,8 @@ export function createMainRuntime(appRoot: string): MainRuntime {
     apiSessionApprovedPermissions: new Map<string, Set<string>>(),
     webSearchGrants: new WebSearchSessionGrantRegistry(),
     mailOAuth: undefined as unknown as MailOAuthCredentialManager,
-    pendingPermissions: new Map<
-      string,
-      { sessionId: string; lifecycleOwned?: boolean; resolve: (optionId: string | null) => void }
-    >(),
-    pendingElicitations: new Map<
-      string,
-      { sessionId: string; elicitationId?: string; resolve: (decision: ElicitationDecisionPayload) => void }
-    >(),
+    pendingPermissions: new Map(),
+    pendingElicitations: new Map(),
     providerConfigCache: new ProviderConfigCache(),
     sessionConfigUpdates: new Map(),
     autoTitleEligibleSessions: new BoundedLruSet<string>(RUNTIME_LRU_LIMITS.autoTitleEligibleSessions),

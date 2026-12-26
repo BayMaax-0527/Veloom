@@ -1,5 +1,15 @@
 export { ApiMaterials } from "./ApiMaterials.js";
 export {
+  ACP_STEERING_EXTENSION_METHOD,
+  acpSteerStrategyToUiMode,
+  detectAcpSteerStrategy,
+  isAcpMethodNotFoundError,
+  parseAcpExtensionSteerOutcome,
+  supportsAcpSteeringExtension,
+  type AcpExtensionSteerOutcome,
+  type AcpSteerStrategy,
+} from "./AcpSteering.js";
+export {
   AcpGatewaySession,
   MAX_TOOL_OUTPUT_IMAGES,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_CHARS,
