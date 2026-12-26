@@ -522,6 +522,8 @@ const api: VeloomApi = {
     getBudgetStatus: () => ipcRenderer.invoke("veloom:settings:getBudgetStatus"),
     listEgressLedger: (options?: { sessionId?: string | null; limit?: number }) =>
       ipcRenderer.invoke("veloom:security:listEgressLedger", options),
+    getUpdaterStatus: () => ipcRenderer.invoke("veloom:updater:getStatus"),
+    checkForUpdates: () => ipcRenderer.invoke("veloom:updater:check"),
     onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   usage: {

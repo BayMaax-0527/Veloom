@@ -549,6 +549,8 @@ export interface VeloomApi {
         createdAt: string;
       }>
     >;
+    getUpdaterStatus?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
+    checkForUpdates?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
     onLocaleChanged?: (
       listener: (payload: {
         preference: import("./I18n.js").LocalePreference;

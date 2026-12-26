@@ -1,4 +1,5 @@
 import { matterSelectionKey } from "../../../shared/src/MatterAttachment.js";
+import { convertClipboardHtmlToMarkdown } from "@veloom/shared/HtmlToMarkdownPaste.js";
 import type React from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuickSourceItem } from "../app/AppTypes.js";
@@ -567,7 +568,15 @@ export function Composer({
       void intakeFiles(files);
       return;
     }
-    const pastedText = e.clipboardData?.getData("text/plain") ?? "";
+    const plainText = e.clipboardData?.getData("text/plain") ?? "";
+    const htmlText = e.clipboardData?.getData("text/html") ?? "";
+    const richMarkdown = htmlText ? convertClipboardHtmlToMarkdown(htmlText) : null;
+    const useRichMarkdown = Boolean(
+      richMarkdown &&
+        richMarkdown !== plainText.trim() &&
+        /(?:^|\n)(?:#{1,6} |\|.+\||- |\d+\. |> |```)|\[.+\]\(https?:\/\//i.test(richMarkdown)
+    );
+    const pastedText = useRichMarkdown && richMarkdown ? richMarkdown : plainText;
     const lineCount = pastedText ? pastedText.split(/\r?\n/).length : 0;
     if (pastedText.length >= 1800 || lineCount >= 35) {
       e.preventDefault();
@@ -586,6 +595,18 @@ export function Composer({
       };
       onChangeAttachments([...attachmentsRef.current, nextAtt]);
       floatingToast.info(t("cc.composer.foldedLongText", { count: pastedText.length }));
+    } else if (useRichMarkdown && richMarkdown) {
+      e.preventDefault();
+      const el = textareaRef.current;
+      const start = el?.selectionStart ?? value.length;
+      const end = el?.selectionEnd ?? value.length;
+      const nextValue = `${value.slice(0, start)}${richMarkdown}${value.slice(end)}`;
+      onChange(nextValue);
+      const nextCaret = start + richMarkdown.length;
+      autocomplete.setCaretPos(nextCaret);
+      requestAnimationFrame(() => {
+        textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
     }
   }
 

@@ -33,6 +33,7 @@ import { sendAppNavigate } from "./MainWindow.js";
 import { platformAdapter } from "./PlatformAdapter.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { listEgressLedger } from "./EgressLedgerService.js";
+import { AppAutoUpdater } from "./AppAutoUpdater.js";
 import { sweepLongTermStorage } from "./StorageHygiene.js";
 
 const execFileAsync = promisify(execFile);
@@ -369,6 +370,18 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       ]),
     }
   );
+  const autoUpdater = new AppAutoUpdater({
+    currentVersion: app.getVersion(),
+    dataDir: rt.dataDir,
+    feedUrl: process.env.VELOOM_UPDATE_FEED_URL ?? null,
+    fetchImpl: electronFetch,
+  });
+  handle("veloom:updater:getStatus", () => autoUpdater.getStatus(), {
+    argsSchema: z.tuple([]),
+  });
+  handle("veloom:updater:check", () => autoUpdater.checkForUpdates(), {
+    argsSchema: z.tuple([]),
+  });
 }
 
 const notifiedDueKeys = new Set<string>();

@@ -1,0 +1,161 @@
+import { isBlockedApiProfile, isBlockedModelId } from "@veloom/shared/BlockedProviders.js";
+import type { ApiProviderProfile, ModelRoutingConfig } from "@veloom/shared/Types.js";
+
+export type EndpointPrivacyTier = "local" | "cloud";
+
+export interface FailoverCandidate {
+  profile: ApiProviderProfile;
+  modelId: string;
+  tier: EndpointPrivacyTier;
+}
+
+export interface FailoverOutcome<T> {
+  value: T;
+  candidate: FailoverCandidate;
+  switchedFrom: { profileId: string; modelId: string } | null;
+  attempts: number;
+}
+
+function isLocalHostname(rawHostname: string): boolean {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!host) return false;
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0") return true;
+  if (host.endsWith(".local") || host.endsWith(".localhost")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10 || a === 127) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+export function classifyProfilePrivacyTier(
+  profile: Pick<ApiProviderProfile, "baseUrl">
+): EndpointPrivacyTier {
+  const trimmed = (profile.baseUrl || "").trim();
+  if (!trimmed) return "cloud";
+  try {
+    const parsed = new URL(trimmed);
+    return isLocalHostname(parsed.hostname) ? "local" : "cloud";
+  } catch {
+    try {
+      const parsed = new URL(`https://${trimmed}`);
+      return isLocalHostname(parsed.hostname) ? "local" : "cloud";
+    } catch {
+      return "cloud";
+    }
+  }
+}
+
+export function isFailoverEligibleError(err: unknown): boolean {
+  if (!err) return false;
+  const record = err as {
+    name?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  if (record.name === "AbortError") return false;
+  const status =
+    typeof record.status === "number"
+      ? record.status
+      : typeof record.statusCode === "number"
+        ? record.statusCode
+        : null;
+  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) return false;
+  if (status === 429 || status === 502 || status === 503 || status === 504) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/\b(?:abort(?:ed)?|cancelled|canceled)\b/i.test(msg)) return false;
+  if (/\b(?:400|401|403|404|422|invalid[_\s-]?api[_\s-]?key|unauthorized|forbidden)\b/i.test(msg)) {
+    return false;
+  }
+  return /\b(?:429|502|503|504|rate[\s_-]?limit|overloaded|circuit[\s_-]?(?:is\s+)?open|quota[\s_-]?exceeded|service[\s_-]?unavailable|temporarily[\s_-]?unavailable)\b/i.test(
+    msg
+  );
+}
+
+function hasUsableProfileKey(profile: ApiProviderProfile, tier: EndpointPrivacyTier): boolean {
+  if (tier === "local") return true;
+  if (profile.apiKey?.trim()) return true;
+  return false;
+}
+
+export function resolveFailoverCandidates(params: {
+  primaryProfile: ApiProviderProfile;
+  primaryModelId?: string | null;
+  allProfiles: readonly ApiProviderProfile[];
+  routing?: ModelRoutingConfig | null;
+}): FailoverCandidate[] {
+  const primaryTier = classifyProfilePrivacyTier(params.primaryProfile);
+  const primaryModel =
+    params.primaryModelId?.trim() ||
+    params.primaryProfile.defaultModel?.trim() ||
+    (Array.isArray(params.primaryProfile.models) ? params.primaryProfile.models[0]?.trim() : "") ||
+    "";
+  const result: FailoverCandidate[] = [];
+  const seen = new Set<string>();
+
+  const pushCandidate = (profile: ApiProviderProfile, modelId: string) => {
+    if (!profile.enabled || !modelId) return;
+    if (isBlockedApiProfile(profile) || isBlockedModelId(modelId)) return;
+    const tier = classifyProfilePrivacyTier(profile);
+    // HARD PRIVACY INVARIANT: local endpoints NEVER silently fail over to cloud endpoints.
+    if (primaryTier === "local" && tier !== "local") return;
+    if (!hasUsableProfileKey(profile, tier)) return;
+    const key = `${profile.id}\u0000${modelId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({ profile, modelId, tier });
+  };
+
+  pushCandidate(params.primaryProfile, primaryModel);
+
+  const byId = new Map(params.allProfiles.map((p) => [p.id, p]));
+  for (const entry of params.routing?.fallbackChain ?? []) {
+    const profile = byId.get(entry.profileId);
+    if (!profile) continue;
+    pushCandidate(profile, entry.modelId);
+  }
+  return result;
+}
+
+export async function runWithSamePrivacyFailover<T>(
+  candidates: readonly FailoverCandidate[],
+  fn: (candidate: FailoverCandidate, attemptIndex: number) => Promise<T>,
+  opts?: {
+    signal?: AbortSignal;
+    onSwitch?: (from: FailoverCandidate, to: FailoverCandidate, error: unknown) => void;
+  }
+): Promise<FailoverOutcome<T>> {
+  if (candidates.length === 0) {
+    throw new Error("No eligible failover model candidates available.");
+  }
+  const primary = candidates[0]!;
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    opts?.signal?.throwIfAborted();
+    const candidate = candidates[i]!;
+    try {
+      const value = await fn(candidate, i);
+      return {
+        value,
+        candidate,
+        switchedFrom: i > 0 ? { profileId: primary.profile.id, modelId: primary.modelId } : null,
+        attempts: i + 1,
+      };
+    } catch (err) {
+      lastError = err;
+      if (opts?.signal?.aborted) throw err;
+      if (i + 1 >= candidates.length || !isFailoverEligibleError(err)) throw err;
+      opts?.onSwitch?.(candidate, candidates[i + 1]!, err);
+    }
+  }
+  throw lastError;
+}

@@ -16,6 +16,7 @@ import type {
 } from "../components/RightWorkbenchPane.js";
 import type { ScheduleSidebarView } from "../components/SchedulesView.js";
 import type { AppNavTab } from "./AppTypes.js";
+import { loadPersistedRightPaneScopes, savePersistedRightPaneScopes } from "./WorkspaceScenePersistence.js";
 
 export interface WebUrlRequest {
   url: string;
@@ -93,7 +94,12 @@ export function useRightPaneState({
     }
   }, [activeProjectId]);
 
-  const [rightPaneOpenByScope, setRightPaneOpenByScope] = useState<Record<string, boolean>>({});
+  const [rightPaneOpenByScope, setRightPaneOpenByScope] = useState<Record<string, boolean>>(() =>
+    loadPersistedRightPaneScopes()
+  );
+  useEffect(() => {
+    savePersistedRightPaneScopes(rightPaneOpenByScope);
+  }, [rightPaneOpenByScope]);
   const currentRightPaneScope = resolveRightPaneScopeKey(navTab, activeProjectId, activeSessionId);
   const showRightPane = currentRightPaneScope ? Boolean(rightPaneOpenByScope[currentRightPaneScope]) : false;
 

@@ -10,6 +10,7 @@ import { BrowserWindow, nativeTheme, screen } from "electron";
 import { readComputerUsePolicy } from "./ComputerUseRuntime.js";
 import { attachWindowResilience } from "./CrashGuard.js";
 import { ExternalSelectionEpochGate, readMacExternalSelection } from "./MacExternalSelection.js";
+import { readWinExternalSelection } from "./WinExternalSelection.js";
 import { sendEvent, type MainRuntime } from "./MainRuntime.js";
 import { resolvePoolEventSession } from "./MainRuntimeWorkspace.js";
 import { installHostSessionCsp } from "./MainWindow.js";
@@ -403,17 +404,27 @@ export function toggleLoomiPopup(rt: MainRuntime) {
   const epoch = state.gate.beginShow();
   state.activeSelection = null;
   sendTypedRendererEvent(win, "veloom:loomi:externalSelection", { epoch, snapshot: null });
-  if (rt.cachedPreferences.loomiImportExternalSelection === true && process.platform === "darwin") {
+  if (
+    rt.cachedPreferences.loomiImportExternalSelection === true &&
+    (process.platform === "darwin" || process.platform === "win32")
+  ) {
     state.opening = true;
     void (async () => {
       try {
         const policy = await readComputerUsePolicy(rt.dataDir).catch(() => ({ appRules: [] }));
-        const probe = await readMacExternalSelection({
-          epoch,
-          appRules: policy.appRules,
-          selfPid: process.pid,
-          selfBundleId: "com.veloom.desktop",
-        });
+        const probe =
+          process.platform === "darwin"
+            ? await readMacExternalSelection({
+                epoch,
+                appRules: policy.appRules,
+                selfPid: process.pid,
+                selfBundleId: "com.veloom.desktop",
+              })
+            : await readWinExternalSelection({
+                epoch,
+                appRules: policy.appRules,
+                selfPid: process.pid,
+              });
         if (!state.gate.canDeliver(epoch) || rt.isQuitting || rt.pickingLoomiFile || win.isDestroyed()) {
           return;
         }

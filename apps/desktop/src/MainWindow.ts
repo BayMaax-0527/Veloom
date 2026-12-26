@@ -480,8 +480,9 @@ export function createWindow(rt: MainRuntime): void {
     : undefined;
   const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
   const hidden = headlessSmoke();
+  const initialBackgroundColor = nativeTheme.shouldUseDarkColors ? "#141518" : "#f7f7f7";
   rt.mainWindow = new BrowserWindow({
-    show: !hidden,
+    show: false,
     focusable: !hidden,
     skipTaskbar: hidden,
     x: savedBounds.x,
@@ -494,7 +495,7 @@ export function createWindow(rt: MainRuntime): void {
     icon: windowIcon,
     titleBarStyle: platformAdapter.titleBarStyle,
     trafficLightPosition: platformAdapter.trafficLightPosition,
-    backgroundColor: "#f7f7f7",
+    backgroundColor: initialBackgroundColor,
     webPreferences: {
       preload: join(rt.appRoot, "dist", "desktop", "preload.cjs"),
       backgroundThrottling: !hidden,
@@ -505,8 +506,25 @@ export function createWindow(rt: MainRuntime): void {
       navigateOnDragDrop: false,
     },
   });
-  if (!hidden && savedBounds.maximized) {
-    rt.mainWindow.maximize();
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  if (!hidden) {
+    let revealed = false;
+    const revealWindow = () => {
+      if (revealed) return;
+      revealed = true;
+      if (revealFallbackTimer) {
+        clearTimeout(revealFallbackTimer);
+        revealFallbackTimer = null;
+      }
+      if (!rt.mainWindow || rt.mainWindow.isDestroyed()) return;
+      if (savedBounds.maximized) {
+        rt.mainWindow.maximize();
+      }
+      rt.mainWindow.show();
+    };
+    rt.mainWindow.once("ready-to-show", revealWindow);
+    revealFallbackTimer = setTimeout(revealWindow, 1200);
+    revealFallbackTimer.unref?.();
   }
   if (rt.dataDir) {
     attachWindowStatePersistence(rt.dataDir, rt.mainWindow);
@@ -642,6 +660,10 @@ export function createWindow(rt: MainRuntime): void {
   const createdWin = rt.mainWindow;
   guardSurfaceNavigation(createdWin.webContents);
   createdWin.on("closed", () => {
+    if (revealFallbackTimer) {
+      clearTimeout(revealFallbackTimer);
+      revealFallbackTimer = null;
+    }
     stopActiveFileWatcher(rt);
     rt.terminalManager?.disposeAll();
     if (rt.mainWindow === createdWin) rt.mainWindow = null;

@@ -54,6 +54,7 @@ import { buildBackgroundJobsPrompt } from "./JobTools.js";
 import { recordArtifactLineage } from "./ArtifactLineageService.js";
 import { createTurnCheckpointRecorder } from "./TurnCheckpointService.js";
 import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
+import { loadWorkspaceInstructions } from "./WorkspaceInstructionsLoader.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
@@ -460,6 +461,13 @@ export async function openDirectWorkspace({
   if (toolset.builtinToolsPromptHint) {
     systemParts.push(toolset.builtinToolsPromptHint);
   }
+  const workspaceInstructions = await loadWorkspaceInstructions({
+    projectRoot: project.path,
+    focusPaths: [...sessionAuthorizedPaths],
+  }).catch(() => ({ prompt: "", sources: [] }));
+  if (workspaceInstructions.prompt) {
+    systemParts.push(workspaceInstructions.prompt);
+  }
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   if (customInstructions) {
     systemParts.push(`<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`);
@@ -595,13 +603,20 @@ export async function executeNative({
     !nativeCommand && !isLoomiSession && rt.sessionWorkflows
       ? buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId))
       : "";
+  const workspaceInstructions = await loadWorkspaceInstructions({
+    projectRoot: project.path,
+    focusPaths: [...sessionAuthorizedPaths],
+  }).catch(() => ({ prompt: "", sources: [] }));
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   const customPrefix =
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
+  const workspacePrefix =
+    !nativeCommand && !entry.customInstructionsInjected ? workspaceInstructions.prompt : "";
   const injectedLead = [
     planPrompt,
+    workspacePrefix,
     customPrefix,
     skillContext?.prompt ?? "",
     surfaceGuide(skillContext?.skills ?? []),

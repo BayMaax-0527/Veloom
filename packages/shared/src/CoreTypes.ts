@@ -566,9 +566,29 @@ export interface AppPreferences {
   promptTemplatesCustomized?: boolean;
   egressPiiShield?: boolean;
   projectReadOnlyMounts?: Record<string, string[]>;
+  modelRouting?: ModelRoutingConfig;
   loomiImportExternalSelection?: boolean;
   locale?: import("./I18n.js").LocalePreference;
   onboardingCompleted?: boolean;
+}
+
+export interface ModelRoutingConfig {
+  lightProfileId?: string;
+  lightModelId?: string;
+  visionFallbackProfileId?: string;
+  visionFallbackModelId?: string;
+  fallbackChain?: Array<{ profileId: string; modelId: string }>;
+}
+
+export interface AppUpdaterStatus {
+  state: "idle" | "checking" | "available" | "up_to_date" | "downloading" | "downloaded" | "error";
+  currentVersion: string;
+  availableVersion?: string;
+  releaseDate?: string;
+  notes?: string;
+  downloadedPath?: string;
+  checkedAt?: string;
+  error?: string;
 }
 
 export type AppPreferencesPatch = Partial<

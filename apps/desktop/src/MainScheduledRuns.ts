@@ -39,6 +39,11 @@ import { veloomLogger } from "./VeloomLogger.js";
 import { isRecognizedSearchMcpServer } from "./WebSearchPolicy.js";
 import { prepareTurnWebSearch } from "./WebSearchTurnRuntime.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
+import {
+  classifyProfilePrivacyTier,
+  resolveFailoverCandidates,
+  runWithSamePrivacyFailover,
+} from "./ModelFailoverRouter.js";
 
 export async function discardCollectionCheckpoint(rt: MainRuntime, taskId: string): Promise<void> {
   try {
@@ -95,11 +100,22 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   if (isApiProviderId(task.providerId)) {
     const profileId = extractApiProfileId(task.providerId);
-    const profile = (await rt.configStore.listApiProfiles()).find(
-      (item) => item.id === profileId && item.enabled
-    );
+    const allProfiles = await rt.configStore.listApiProfiles();
+    const profile = allProfiles.find((item) => item.id === profileId && item.enabled);
     if (!profile) throw new Error(`未找到已启用的 API 模型配置「${profileId}」`);
     assertApiProfileCredentialsAvailable(profile, "schedule");
+    const failoverCandidates = resolveFailoverCandidates({
+      primaryProfile: profile,
+      primaryModelId: task.modelId,
+      allProfiles,
+      routing: rt.cachedPreferences.modelRouting,
+    });
+    let usedProviderId = task.providerId;
+    let usedModelId: string | null =
+      task.modelId ||
+      profile.defaultModel ||
+      (Array.isArray(profile.models) ? profile.models[0] : null) ||
+      null;
     let tokensReported = false;
     let accInput = 0;
     let accOutput = 0;
@@ -143,8 +159,8 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           sessionId: run.id,
           projectId: project.id,
           source: "schedule",
-          providerId: task.providerId,
-          modelId: task.modelId || profile.defaultModel || profile.models[0] || null,
+          providerId: usedProviderId,
+          modelId: usedModelId,
           tokensReported,
           inputTokens: accInput,
           outputTokens: accOutput,
@@ -240,34 +256,67 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
       }
       const baseCallbacks = apiTurnEvents(run.id, emit);
       turnStarted = true;
-      const result = await runApiTurn({
-        profile,
-        modelId: task.modelId,
-        thoughtLevel: task.thoughtLevel,
-        signal,
-        // The API gateway can retry or continue with tools. Revalidate before every transmission.
-        fetchImpl: async (input, init) => {
-          await checkCalendarAccess?.();
-          return electronFetch(input, init);
+      const activeCandidates =
+        failoverCandidates.length > 0
+          ? failoverCandidates
+          : [
+              {
+                profile,
+                modelId:
+                  task.modelId ||
+                  profile.defaultModel ||
+                  (Array.isArray(profile.models) ? profile.models[0] : "") ||
+                  "",
+                tier: classifyProfilePrivacyTier(profile),
+              },
+            ];
+      const outcome = await runWithSamePrivacyFailover(
+        activeCandidates,
+        (candidate) => {
+          usedProviderId = `api:${candidate.profile.id}`;
+          usedModelId = candidate.modelId;
+          return runApiTurn({
+            profile: candidate.profile,
+            modelId: candidate.modelId,
+            thoughtLevel: task.thoughtLevel,
+            signal,
+            // The API gateway can retry or continue with tools. Revalidate before every transmission.
+            fetchImpl: async (input, init) => {
+              await checkCalendarAccess?.();
+              return electronFetch(input, init);
+            },
+            breaker: rt.backgroundLlmCircuitBreaker,
+            systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
+              .filter(Boolean)
+              .join("\n\n"),
+            messages: [{ role: "user", content: prompt }],
+            tools: toolset.tools,
+            executeTool: toolset.executeTool,
+            nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
+            callbacks: {
+              ...baseCallbacks,
+              onUsageProgress: baseCallbacks.onUsage,
+              onUsage: (u) => {
+                baseCallbacks.onUsage?.(u);
+                captureUsage(u);
+              },
+            },
+          });
         },
-        breaker: rt.backgroundLlmCircuitBreaker,
-        systemPrompt: [`你是 Veloom 定时任务执行器。当前项目：${project.name}`, skillContext.prompt]
-          .filter(Boolean)
-          .join("\n\n"),
-        messages: [{ role: "user", content: prompt }],
-        tools: toolset.tools,
-        executeTool: toolset.executeTool,
-        nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
-        callbacks: {
-          ...baseCallbacks,
-          onUsageProgress: baseCallbacks.onUsage,
-          onUsage: (u) => {
-            baseCallbacks.onUsage?.(u);
-            captureUsage(u);
+        {
+          signal,
+          onSwitch: (from, to) => {
+            emit({
+              type: "notice",
+              sessionId: run.id,
+              severity: "warning",
+              title: "已切换备用模型重试",
+              description: `${from.modelId} 暂时不可用，已切换至同隐私级别备用模型 ${to.modelId}。`,
+            });
           },
-        },
-      });
-      if (result.stopReason === "cancelled") throw new Error("引擎已停止执行");
+        }
+      );
+      if (outcome.value.stopReason === "cancelled") throw new Error("引擎已停止执行");
     } finally {
       if (turnStarted || tokensReported || accCostAmount > 0) recordScheduleApiUsage();
       await toolset.dispose();

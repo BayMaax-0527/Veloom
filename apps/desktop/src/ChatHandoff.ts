@@ -49,21 +49,95 @@ export function localExcerpt(items: MessageRecord[]) {
     .filter(Boolean)
     .join("\n\n");
 }
+export function buildStructuredContinuationHandoff(items: MessageRecord[], maxChars = 6000): string {
+  const limit = Math.max(200, Math.floor(maxChars));
+  const userGoals = items
+    .filter((m) => m.role === "user")
+    .slice(-3)
+    .map((m) => {
+      const body = historyText(m).trim();
+      return body.length > 280 ? `${body.slice(0, 280)}…` : body;
+    })
+    .filter(Boolean);
+  const assistantNotes = items
+    .filter((m) => m.role === "assistant")
+    .slice(-2)
+    .map((m) => {
+      const body = historyText(m).trim();
+      return body.length > 600 ? `${body.slice(0, 600)}…` : body;
+    })
+    .filter(Boolean);
+  const fileRefs = Array.from(
+    new Set(
+      items.flatMap((m) =>
+        (m.attachments ?? [])
+          .filter((a) => typeof a.relativePath === "string" || typeof a.path === "string")
+          .map((a) => a.relativePath || a.path || "")
+          .filter(Boolean)
+      )
+    )
+  ).slice(0, 24);
+  const sections: string[] = [];
+  if (userGoals.length > 0) {
+    sections.push(["## Goals", ...userGoals.map((g) => `- ${g}`)].join("\n"));
+  }
+  if (assistantNotes.length > 0) {
+    sections.push(["## Recent Conclusions", ...assistantNotes.map((n) => `- ${n}`)].join("\n"));
+  }
+  if (fileRefs.length > 0) {
+    sections.push(["## Referenced Files", ...fileRefs.map((f) => `- ${f}`)].join("\n"));
+  }
+  const combined = sections.join("\n\n").trim();
+  if (!combined) return "";
+  return combined.length > limit ? `${combined.slice(0, limit - 1)}…` : combined;
+}
 async function decide(rt: MainRuntime, event: HistoryPreviewEvent, signal: AbortSignal) {
   signal.throwIfAborted();
   const { requestId, sessionId } = event;
+  const notifTag = `handoff:${requestId}`;
+  let dismissNotif: ((tag: string) => boolean) | undefined;
+  let finished = false;
   const raw = await new Promise<string | null>((resolve) => {
     const cancel = () => finish(null);
     const timer = setTimeout(cancel, 180000);
     function finish(value: string | null) {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
+      dismissNotif?.(notifTag);
       if (rt.pendingPermissions.delete(requestId))
         sendEvent(rt, { type: "permission_resolved", sessionId, requestId });
       resolve(value);
     }
     rt.pendingPermissions.set(requestId, { sessionId, resolve: finish });
     signal.addEventListener("abort", cancel, { once: true });
+    if (
+      rt.mainWindow &&
+      !rt.mainWindow.isDestroyed() &&
+      (!rt.mainWindow.isFocused() || rt.mainWindow.isMinimized())
+    ) {
+      void import("./MainRuntimeSystem.js")
+        .then((sys) => {
+          if (finished) return;
+          dismissNotif = sys.dismissDesktopNotification;
+          sys.showDesktopNotification?.(
+            event.sessionTitle || "Veloom",
+            event.target,
+            () => {
+              if (rt.mainWindow && !rt.mainWindow.isDestroyed()) {
+                if (rt.mainWindow.isMinimized()) rt.mainWindow.restore();
+                rt.mainWindow.show();
+                rt.mainWindow.focus();
+              }
+            },
+            undefined,
+            undefined,
+            { tag: notifTag }
+          );
+        })
+        .catch(() => {});
+    }
     sendEvent(rt, event);
   });
   signal.throwIfAborted();
@@ -116,7 +190,7 @@ export async function prepareHandoff(
     (outside ||
       ((visible.length > 0 || retry) &&
         ((source && source !== session.providerId) ||
-          (previous && (previous.model !== model || previous.recipient !== recipient(salt, profile))))));
+          (previous && previous.recipient !== recipient(salt, profile)))));
   const stream = changed || retry ? randomUUID() : old;
   const scope: HistoryScope = {
     ...previous,

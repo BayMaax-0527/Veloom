@@ -662,7 +662,8 @@ export async function exchangeMcpAuthorization(
   verifier: string,
   fetchImpl: typeof fetch,
   signal: AbortSignal,
-  clientSecret?: string
+  clientSecret?: string,
+  options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ): Promise<McpOAuthGrant> {
   const form = new URLSearchParams({
     grant_type: "authorization_code",
@@ -676,7 +677,7 @@ export async function exchangeMcpAuthorization(
   if (trimmedSecret) form.set("client_secret", trimmedSecret);
   const resource = oauth.resource ? oauthUrl(oauth.resource) : undefined;
   return {
-    ...(await exchange(form, oauth.tokenEndpoint, fetchImpl, signal, resource)),
+    ...(await exchange(form, oauth.tokenEndpoint, fetchImpl, signal, resource, options)),
     resource: oauth.resource,
     tokenEndpoint: oauth.tokenEndpoint,
     clientId,
@@ -687,7 +688,8 @@ export async function exchangeMcpAuthorization(
 export async function refreshRemoteMcpGrant(
   grant: McpOAuthGrant,
   fetchImpl: typeof fetch,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { lookupImpl?: OAuthDnsLookup; pinResolvedIp?: boolean }
 ): Promise<McpOAuthGrant> {
   if (!grant.refreshToken || !grant.clientId || !grant.tokenEndpoint) throw new Error("该授权需要重新登录");
   try {
@@ -700,7 +702,7 @@ export async function refreshRemoteMcpGrant(
     });
     if (grant.clientSecret?.trim()) form.set("client_secret", grant.clientSecret.trim());
     if (grant.resource) form.set("resource", grant.resource);
-    const next = await exchange(form, endpoint.href, fetchImpl, signal, resource);
+    const next = await exchange(form, endpoint.href, fetchImpl, signal, resource, options);
     return { ...grant, ...next, refreshToken: next.refreshToken ?? grant.refreshToken };
   } catch (error) {
     if (signal?.aborted) throw new DOMException("已取消插件续期", "AbortError");
@@ -730,12 +732,14 @@ export async function probeHttpMcpAuthState(params: {
   tested: McpTestResult;
   fetchImpl: typeof fetch;
   authOptional?: boolean;
+  lookupImpl?: OAuthDnsLookup;
 }): Promise<PluginAuthProbeResult> {
-  const { pluginKey, target, tested, fetchImpl, authOptional } = params;
+  const { pluginKey, target, tested, fetchImpl, authOptional, lookupImpl } = params;
   const url = target.url ?? "";
   if (target.credentialsUnavailable) {
     const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
       staticClientId: target.oauthClientId,
+      lookupImpl,
     });
     return {
       pluginKey,
@@ -768,6 +772,7 @@ export async function probeHttpMcpAuthState(params: {
     const disc = await discoverRemoteMcpOAuth(url, fetchImpl, undefined, target.headers, {
       checkProtectedResourceOnOk: true,
       staticClientId: target.oauthClientId,
+      lookupImpl,
     });
     if (!disc.requiresAuth) {
       return {

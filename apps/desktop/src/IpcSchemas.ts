@@ -207,6 +207,18 @@ const appPreferencesPatchSchema = z.looseObject({
   promptTemplatesCustomized: z.boolean().optional(),
   egressPiiShield: z.boolean().optional(),
   projectReadOnlyMounts: z.record(z.string().max(256), z.array(z.string().max(4096)).max(32)).optional(),
+  modelRouting: z
+    .strictObject({
+      lightProfileId: z.string().max(120).optional(),
+      lightModelId: z.string().max(200).optional(),
+      visionFallbackProfileId: z.string().max(120).optional(),
+      visionFallbackModelId: z.string().max(200).optional(),
+      fallbackChain: z
+        .array(z.strictObject({ profileId: z.string().min(1).max(120), modelId: z.string().min(1).max(200) }))
+        .max(8)
+        .optional(),
+    })
+    .optional(),
   loomiImportExternalSelection: z.boolean().optional(),
   locale: z.enum(["system", "zh-CN", "en-US"]).optional(),
   onboardingCompleted: z.boolean().optional(),

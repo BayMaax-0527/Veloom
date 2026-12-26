@@ -12,7 +12,8 @@ const fixture =
     export const transport = {};
     export const electronFetch = (...args) => transport.send(...args);
     export const no = () => {}, clearTurnPermissions = no, emitStage = no, assertInsideProject = no,
-      markAppWritten = no, showDesktopNotification = no, syncNewDraftsFromDisk = no,
+      markAppWritten = no, showDesktopNotification = no, dismissDesktopNotification = no,
+      updatePendingAttentionBadge = no, syncNewDraftsFromDisk = no,
       sendAppNavigate = no, requestDirectPermission = no;
     export const sendEvent = (rt, event) => {
       rt.events.push(event.type);

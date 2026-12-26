@@ -1,0 +1,306 @@
+import { createHash } from "node:crypto";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { moveToSystemTrash } from "@veloom/shared/SafeTrash.js";
+import type { AppUpdaterStatus } from "@veloom/shared/Types.js";
+
+export interface UpdatePlatformAsset {
+  url: string;
+  sha256: string;
+  size: number;
+}
+
+export interface UpdateFeedManifest {
+  version: string;
+  releaseDate: string;
+  notes?: string;
+  platforms: Record<string, UpdatePlatformAsset>;
+}
+
+export interface AppAutoUpdaterOptions {
+  currentVersion: string;
+  dataDir: string;
+  feedUrl?: string | null;
+  platformKey?: string;
+  fetchImpl?: typeof fetch;
+  allowLoopbackHttp?: boolean;
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const SHA256_RE = /^[a-f0-9]{64}$/i;
+const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const match = SEMVER_RE.exec(raw.trim());
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".").filter(Boolean) : [],
+  };
+}
+
+/**
+ * Compares two semver strings (including prerelease tags like `-alpha.1`, `-beta.2`).
+ * Returns 1 if a > b, -1 if a < b, 0 if equal.
+ */
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return a.localeCompare(b);
+  if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+  if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+  if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
+  if (pa.prerelease.length === 0) return 1;
+  if (pb.prerelease.length === 0) return -1;
+  const maxLen = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const ai = pa.prerelease[i];
+    const bi = pb.prerelease[i];
+    if (ai === undefined) return -1;
+    if (bi === undefined) return 1;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) {
+      const diff = Number(ai) - Number(bi);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+    } else if (aNum !== bNum) {
+      return aNum ? -1 : 1;
+    } else if (ai !== bi) {
+      return ai.localeCompare(bi) > 0 ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function isDisallowedUpdateHost(rawHostname: string): boolean {
+  const host = rawHostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "0.0.0.0" ||
+    host === "metadata.google.internal" ||
+    host.endsWith(".metadata.google.internal") ||
+    host.endsWith(".local") ||
+    host.endsWith(".localhost")
+  ) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+export function validateUpdateFeedUrl(rawUrl: string, allowLoopbackHttp = false): string {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Invalid update feed URL");
+  }
+  const host = parsed.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+  if (allowLoopbackHttp && isLoopback && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+    return parsed.href;
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Update feed URL must use HTTPS");
+  }
+  if (isDisallowedUpdateHost(host)) {
+    throw new Error("Update feed URL must not target private, loopback, or metadata hosts");
+  }
+  return parsed.href;
+}
+
+export function parseUpdateManifest(raw: unknown): UpdateFeedManifest {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Invalid update manifest payload");
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.version !== "string" || !parseSemver(obj.version)) {
+    throw new Error("Invalid update manifest version");
+  }
+  if (typeof obj.releaseDate !== "string" || !obj.releaseDate.trim()) {
+    throw new Error("Invalid update manifest releaseDate");
+  }
+  if (!obj.platforms || typeof obj.platforms !== "object" || Array.isArray(obj.platforms)) {
+    throw new Error("Invalid update manifest platforms");
+  }
+  const platforms: Record<string, UpdatePlatformAsset> = {};
+  for (const [key, val] of Object.entries(obj.platforms as Record<string, unknown>)) {
+    if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+    const item = val as Record<string, unknown>;
+    if (typeof item.url !== "string" || typeof item.sha256 !== "string" || !SHA256_RE.test(item.sha256)) {
+      continue;
+    }
+    const size =
+      typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0 ? item.size : 0;
+    platforms[key] = {
+      url: item.url,
+      sha256: item.sha256.toLowerCase(),
+      size,
+    };
+  }
+  return {
+    version: obj.version.trim(),
+    releaseDate: obj.releaseDate.trim(),
+    ...(typeof obj.notes === "string" ? { notes: obj.notes.slice(0, 8000) } : {}),
+    platforms,
+  };
+}
+
+export class AppAutoUpdater {
+  private readonly currentVersion: string;
+  private readonly dataDir: string;
+  private readonly feedUrl: string | null;
+  private readonly platformKey: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly allowLoopbackHttp: boolean;
+  private status: AppUpdaterStatus;
+  private latestAsset: UpdatePlatformAsset | null = null;
+
+  constructor(options: AppAutoUpdaterOptions) {
+    this.currentVersion = options.currentVersion;
+    this.dataDir = options.dataDir;
+    this.feedUrl = options.feedUrl?.trim() || null;
+    this.platformKey = options.platformKey ?? `${process.platform}-${process.arch}`;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.allowLoopbackHttp = Boolean(options.allowLoopbackHttp);
+    this.status = {
+      state: "idle",
+      currentVersion: this.currentVersion,
+    };
+  }
+
+  getStatus(): AppUpdaterStatus {
+    return { ...this.status };
+  }
+
+  async checkForUpdates(signal?: AbortSignal): Promise<AppUpdaterStatus> {
+    if (!this.feedUrl) {
+      this.status = {
+        state: "idle",
+        currentVersion: this.currentVersion,
+      };
+      return this.getStatus();
+    }
+    this.status = {
+      state: "checking",
+      currentVersion: this.currentVersion,
+    };
+    try {
+      const safeUrl = validateUpdateFeedUrl(this.feedUrl, this.allowLoopbackHttp);
+      const res = await this.fetchImpl(safeUrl, { signal, redirect: "error" });
+      if (!res.ok) {
+        throw new Error(`Update check failed with HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as unknown;
+      const manifest = parseUpdateManifest(json);
+      const checkedAt = new Date().toISOString();
+      const asset = manifest.platforms[this.platformKey] ?? null;
+      if (compareSemver(manifest.version, this.currentVersion) > 0 && asset) {
+        validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+        this.latestAsset = asset;
+        this.status = {
+          state: "available",
+          currentVersion: this.currentVersion,
+          availableVersion: manifest.version,
+          releaseDate: manifest.releaseDate,
+          notes: manifest.notes,
+          checkedAt,
+        };
+      } else {
+        this.latestAsset = null;
+        this.status = {
+          state: "up_to_date",
+          currentVersion: this.currentVersion,
+          checkedAt,
+        };
+      }
+      return this.getStatus();
+    } catch (err) {
+      this.latestAsset = null;
+      this.status = {
+        state: "error",
+        currentVersion: this.currentVersion,
+        checkedAt: new Date().toISOString(),
+        error: err instanceof Error ? err.message : String(err),
+      };
+      return this.getStatus();
+    }
+  }
+
+  async downloadAvailableUpdate(signal?: AbortSignal): Promise<AppUpdaterStatus> {
+    if (this.status.state !== "available" || !this.latestAsset || !this.status.availableVersion) {
+      return this.getStatus();
+    }
+    const version = this.status.availableVersion;
+    const asset = this.latestAsset;
+    const safeAssetUrl = validateUpdateFeedUrl(asset.url, this.allowLoopbackHttp);
+    this.status = {
+      ...this.status,
+      state: "downloading",
+    };
+    const updateDir = join(this.dataDir, "updates", version.replace(/[^0-9A-Za-z._-]/g, "_"));
+    await mkdir(updateDir, { recursive: true });
+    const parsed = new URL(safeAssetUrl);
+    const safeName = basename(parsed.pathname || `veloom-${version}.bin`).replace(/[^0-9A-Za-z._-]/g, "_");
+    const tempPath = join(updateDir, `${safeName}.tmp`);
+    const finalPath = join(updateDir, safeName);
+    try {
+      const res = await this.fetchImpl(safeAssetUrl, { signal, redirect: "error" });
+      if (!res.ok) throw new Error(`Update download failed with HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0 || buf.length > MAX_DOWNLOAD_BYTES) {
+        throw new Error("Update payload size out of bounds");
+      }
+      const actualHash = createHash("sha256").update(buf).digest("hex").toLowerCase();
+      await writeFile(tempPath, buf, { mode: 0o600 });
+      if (actualHash !== asset.sha256.toLowerCase()) {
+        await moveToSystemTrash(tempPath).catch(() => {});
+        throw new Error("Update SHA-256 verification failed");
+      }
+      await rename(tempPath, finalPath);
+      this.status = {
+        ...this.status,
+        state: "downloaded",
+        downloadedPath: finalPath,
+      };
+      return this.getStatus();
+    } catch (err) {
+      await moveToSystemTrash(tempPath).catch(() => {});
+      this.status = {
+        ...this.status,
+        state: "error",
+        error: err instanceof Error ? err.message : String(err),
+      };
+      return this.getStatus();
+    }
+  }
+}

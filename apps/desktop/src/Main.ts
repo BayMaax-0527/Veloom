@@ -11,6 +11,11 @@ import { installMainProcessCrashGuards } from "./CrashGuard.js";
 import { quarantineCorruptedDatabase, VeloomDatabase } from "./Database.js";
 import { resetAfterSystemResume } from "./AcpSessionPool.js";
 import { DesktopLoom } from "./DesktopLoom.js";
+import {
+  LocalCliSocketServer,
+  parseVeloomDeepLink,
+  type VeloomDeepLinkAction,
+} from "./DeepLinkAndLocalCli.js";
 import { warmLoginShellEnvSnapshot } from "./LoginShellEnv.js";
 import { applySqliteWalHygiene } from "./StorageHygiene.js";
 import { registerCliAgentIpc } from "./MainIpcCliAgents.js";
@@ -71,6 +76,32 @@ let service = process.argv.includes(serviceFlag);
 let shutdownFromOS = false;
 let ready: Promise<void>;
 let serviceWatch: ReturnType<typeof setInterval> | undefined;
+let pendingDeepLink: VeloomDeepLinkAction | null = null;
+let localCliServer: LocalCliSocketServer | null = null;
+function dispatchDeepLinkAction(action: VeloomDeepLinkAction) {
+  if (rt.isQuitting) return;
+  if (action.type === "loomi") {
+    sendAppNavigate(rt, { tab: "loom" });
+    return;
+  }
+  if (action.type === "file") {
+    sendAppNavigate(rt, { tab: "space" });
+    return;
+  }
+  const projectKey = action.project;
+  const projects = projectKey ? (rt.db?.listProjects?.() ?? []) : [];
+  const matched = projectKey ? projects.find((p) => p.id === projectKey || p.name === projectKey) : undefined;
+  sendAppNavigate(rt, { tab: "chat", ...(matched ? { projectId: matched.id } : {}) });
+}
+function handleRawDeepLink(rawUrl: string) {
+  const action = parseVeloomDeepLink(rawUrl);
+  if (!action) return;
+  if (!ready) {
+    pendingDeepLink = action;
+    return;
+  }
+  void ready.then(() => dispatchDeepLinkAction(action)).catch(() => {});
+}
 function activate() {
   void ready
     .then(() => {
@@ -96,8 +127,24 @@ function registerIpcHandlers(): void {
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 else {
+  if (app.isPackaged && process.env.VELOOM_SMOKE_TEST !== "1") {
+    try {
+      app.setAsDefaultProtocolClient("veloom");
+    } catch {
+      // ignore protocol registration errors in restricted environments
+    }
+  }
+  app.on("open-url", (event, rawUrl) => {
+    event.preventDefault();
+    handleRawDeepLink(rawUrl);
+  });
   app.on("second-instance", (_event, args) => {
-    if (!args.includes(serviceFlag)) activate();
+    const deepLinkArg = args.find((arg) => typeof arg === "string" && arg.startsWith("veloom://"));
+    if (deepLinkArg) {
+      handleRawDeepLink(deepLinkArg);
+    } else if (!args.includes(serviceFlag)) {
+      activate();
+    }
   });
   ready = app.whenReady().then(start);
   void ready.catch((error) => {
@@ -149,8 +196,8 @@ async function start() {
   await applyServicePreferences(rt.cachedPreferences);
   rt.openBrief = () => sendAppNavigate(rt, { tab: "todo", openBrief: true });
   rt.openLoomiTarget = (target) => sendAppNavigate(rt, { tab: "loom", ...target });
-  await rt.loomCore.start(service).catch((error) => veloomLogger.error("loom", "Loomi 已暂停", { error }));
   if (service) {
+    await rt.loomCore.start(true).catch((error) => veloomLogger.error("loom", "Loomi 已暂停", { error }));
     // Never bootstrap a background capability from a command line argument.
     if (!rt.loomCore.background.independent) {
       app.quit();
@@ -182,11 +229,16 @@ async function start() {
     serviceWatch = setInterval(() => {
       if (!rt.loomCore.background.independent && !rt.isQuitting && !entering) app.quit();
     }, 5000).unref();
-  } else await openInteractive();
+  } else {
+    const loomStartPromise = rt.loomCore
+      .start(false)
+      .catch((error) => veloomLogger.error("loom", "Loomi 已暂停", { error }));
+    await openInteractive(loomStartPromise);
+  }
   app.on("activate", activate);
 }
 
-async function openInteractive() {
+async function openInteractive(loomStartPromise?: Promise<unknown>) {
   rt.speechService = createSpeechService(rt);
   rt.portableRuntimeService = createPortableRuntimeService(rt);
   rt.browserBridge = createBrowserBridge(rt);
@@ -231,6 +283,23 @@ async function openInteractive() {
   registerMediaProtocol(rt);
   registerIpcHandlers();
   createWindow(rt);
+  if (loomStartPromise) await loomStartPromise;
+  if (pendingDeepLink) {
+    const action = pendingDeepLink;
+    pendingDeepLink = null;
+    dispatchDeepLinkAction(action);
+  }
+  if (process.env.VELOOM_ENABLE_LOCAL_CLI === "1" && process.env.VELOOM_SMOKE_TEST !== "1") {
+    localCliServer = new LocalCliSocketServer({
+      dataDir: rt.dataDir,
+      onDeepLink: dispatchDeepLinkAction,
+      getStatus: () => ({ ok: true, version: app.getVersion(), service }),
+    });
+    void localCliServer.start().catch((error) => {
+      veloomLogger.warn("lifecycle", "启动本地 CLI 套接字失败", { error });
+      localCliServer = null;
+    });
+  }
   await applyPreferencesSideEffects(rt.cachedPreferences, true);
   ensureTray(rt);
   syncSystemIconsForCurrentAppearance(rt);
@@ -556,6 +625,11 @@ async function shutDown(): Promise<void> {
       "关闭桌面操控审批桥"
     );
     const disposeAuth = settle(rt.cliAgentAuth.disposeAll(), "清理 CLI 认证子进程");
+    const activeCliServer = localCliServer;
+    localCliServer = null;
+    const stopLocalCli = activeCliServer
+      ? settle(activeCliServer.stop(), "关闭本地 CLI 套接字")
+      : Promise.resolve();
     await Promise.all([
       closeMatterStore,
       stopScheduler,
@@ -568,6 +642,7 @@ async function shutDown(): Promise<void> {
       disposePools,
       closeCuaBridge,
       disposeAuth,
+      stopLocalCli,
     ]);
   } catch (error) {
     veloomLogger.error("lifecycle", "关闭 Veloom 时发生错误", { error });
