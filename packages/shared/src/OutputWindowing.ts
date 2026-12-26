@@ -247,9 +247,10 @@ export function formatNumberedFileSlice(
   const startLine = Math.max(1, Math.min(totalLines, Math.floor(Number(options.startLine) || 1)));
   const reqEnd = Number(options.endLine);
   const hardEnd = Math.min(totalLines, startLine + maxLines - 1);
+  const explicitCap = options.maxLines !== undefined ? maxLines : 1000;
   const endLimit =
     Number.isFinite(reqEnd) && reqEnd >= startLine
-      ? Math.min(totalLines, Math.min(Math.floor(reqEnd), startLine + Math.max(maxLines, 1000) - 1))
+      ? Math.min(totalLines, Math.min(Math.floor(reqEnd), startLine + explicitCap - 1))
       : hardEnd;
 
   const out: string[] = [];

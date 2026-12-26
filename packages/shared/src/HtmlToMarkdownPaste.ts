@@ -160,7 +160,8 @@ export function convertClipboardHtmlToMarkdown(html: string): string | null {
 
   out = decodeHtmlEntities(out);
   for (let i = 0; i < codeBlocks.length; i += 1) {
-    out = out.replace(`\u0000CODEBLOCK_${i}\u0000`, codeBlocks[i]!);
+    const block = codeBlocks[i]!;
+    out = out.replace(`\u0000CODEBLOCK_${i}\u0000`, () => block);
   }
   const normalized = out
     .replace(/\r\n/g, "\n")

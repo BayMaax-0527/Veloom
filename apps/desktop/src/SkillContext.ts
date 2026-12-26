@@ -1,3 +1,4 @@
+import { extname } from "node:path";
 import type { ConfigStore } from "../../../packages/config-store/src/Store.js";
 import {
   isPluginCompatibleWithEngine,
@@ -22,6 +23,7 @@ export async function loadSkillContext(
     allowExternalMcp?: boolean;
     allowLoom?: boolean;
     native?: boolean;
+    attachmentPaths?: readonly string[];
   }
 ): Promise<{
   skills: SkillInfo[];
@@ -76,6 +78,24 @@ export async function loadSkillContext(
         ? "下列已启用技能可按所列路径读取规则。"
         : "使用 veloom_read_skill 按名称读取对应的完整规则。"
     );
+    const attachedExts = new Set(
+      (options.attachmentPaths ?? []).map((p) => extname(p).toLowerCase().replace(/^\./, "")).filter(Boolean)
+    );
+    const matchedSkills =
+      attachedExts.size > 0
+        ? skills.filter((skill) => {
+            const hay = `${skill.name} ${skill.description}`.toLowerCase();
+            return Array.from(attachedExts).some((ext) => hay.includes(ext));
+          })
+        : [];
+    if (matchedSkills.length > 0) {
+      lines.push(
+        `当前附件扩展名（${Array.from(attachedExts).join(", ")}）相关技能：${matchedSkills
+          .map((s) => s.name)
+          .slice(0, 5)
+          .join("、")}`
+      );
+    }
     for (const skill of skills)
       lines.push(`- ${skill.name} · ${skill.description}${options.native ? ` · ${skill.path}` : ""}`);
     const selectedName = /^\s*\/([^\s/]+)/u.exec(text)?.[1];

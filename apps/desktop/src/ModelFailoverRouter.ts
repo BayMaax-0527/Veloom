@@ -131,6 +131,7 @@ export async function runWithSamePrivacyFailover<T>(
   fn: (candidate: FailoverCandidate, attemptIndex: number) => Promise<T>,
   opts?: {
     signal?: AbortSignal;
+    canFailover?: () => boolean;
     onSwitch?: (from: FailoverCandidate, to: FailoverCandidate, error: unknown) => void;
   }
 ): Promise<FailoverOutcome<T>> {
@@ -153,6 +154,7 @@ export async function runWithSamePrivacyFailover<T>(
     } catch (err) {
       lastError = err;
       if (opts?.signal?.aborted) throw err;
+      if (opts?.canFailover && !opts.canFailover()) throw err;
       if (i + 1 >= candidates.length || !isFailoverEligibleError(err)) throw err;
       opts?.onSwitch?.(candidate, candidates[i + 1]!, err);
     }

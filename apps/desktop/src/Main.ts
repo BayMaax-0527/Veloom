@@ -85,13 +85,17 @@ function dispatchDeepLinkAction(action: VeloomDeepLinkAction) {
     return;
   }
   if (action.type === "file") {
-    sendAppNavigate(rt, { tab: "space" });
+    sendAppNavigate(rt, { tab: "space", filePath: action.path });
     return;
   }
   const projectKey = action.project;
   const projects = projectKey ? (rt.db?.listProjects?.() ?? []) : [];
   const matched = projectKey ? projects.find((p) => p.id === projectKey || p.name === projectKey) : undefined;
-  sendAppNavigate(rt, { tab: "chat", ...(matched ? { projectId: matched.id } : {}) });
+  sendAppNavigate(rt, {
+    tab: "chat",
+    ...(matched ? { projectId: matched.id } : {}),
+    ...(action.type === "chat" && action.prompt ? { prefillPrompt: action.prompt } : {}),
+  });
 }
 function handleRawDeepLink(rawUrl: string) {
   const action = parseVeloomDeepLink(rawUrl);
@@ -146,6 +150,12 @@ else {
       activate();
     }
   });
+  const coldStartDeepLink = process.argv.find(
+    (arg) => typeof arg === "string" && arg.startsWith("veloom://")
+  );
+  if (coldStartDeepLink) {
+    handleRawDeepLink(coldStartDeepLink);
+  }
   ready = app.whenReady().then(start);
   void ready.catch((error) => {
     veloomLogger.error("lifecycle", "Veloom 启动失败", { error });

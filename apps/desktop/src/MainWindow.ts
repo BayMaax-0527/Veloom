@@ -262,6 +262,8 @@ export interface AppNavigatePayload {
   scheduleTaskId?: string;
   runCycle?: boolean;
   openBrief?: boolean;
+  prefillPrompt?: string;
+  filePath?: string;
 }
 
 export function sendAppNavigate(rt: MainRuntime, payload: AppNavigatePayload): void {
@@ -484,7 +486,10 @@ export function createWindow(rt: MainRuntime): void {
     : undefined;
   const savedBounds = rt.dataDir ? loadWindowState(rt.dataDir) : { width: 1360, height: 860 };
   const hidden = headlessSmoke();
-  const initialBackgroundColor = nativeTheme.shouldUseDarkColors ? "#141518" : "#f7f7f7";
+  const themePref = rt.cachedPreferences?.theme ?? "system";
+  const useDarkBg =
+    themePref === "dark" ? true : themePref === "light" ? false : nativeTheme.shouldUseDarkColors;
+  const initialBackgroundColor = useDarkBg ? "#151517" : "#ffffff";
   rt.mainWindow = new BrowserWindow({
     show: false,
     focusable: !hidden,

@@ -645,6 +645,26 @@ export class AcpGatewaySession {
     return result;
   }
 
+  async loadSession(params: {
+    sessionId: string;
+    cwd?: string;
+    mcpServers?: acp.McpServer[];
+    timeoutMs?: number;
+  }): Promise<acp.LoadSessionResponse> {
+    if (!this.connection) throw new Error("ACP connection not started");
+    const result = await this.waitForRequest(
+      this.connection.agent.request(acp.methods.agent.session.load, {
+        sessionId: params.sessionId,
+        cwd: params.cwd ?? this.cwd,
+        mcpServers: params.mcpServers ?? [],
+      }),
+      "ACP session load",
+      params.timeoutMs ?? 45_000
+    );
+    this.sessionId = params.sessionId;
+    return result;
+  }
+
   async setConfigOption(configId: string, value: string): Promise<acp.SetSessionConfigOptionResponse> {
     if (!this.connection || !this.sessionId) {
       throw new Error("ACP session not created");

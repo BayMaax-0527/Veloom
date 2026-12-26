@@ -383,6 +383,9 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
   handle("veloom:updater:check", () => autoUpdater.checkForUpdates(), {
     argsSchema: z.tuple([]),
   });
+  handle("veloom:updater:download", () => autoUpdater.downloadAvailableUpdate(), {
+    argsSchema: z.tuple([]),
+  });
 }
 
 const notifiedDueKeys = new Set<string>();

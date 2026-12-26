@@ -123,5 +123,12 @@ export const PHASE2_IPC_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:chat:previewModelRetry": z.tuple([modelRetryPreviewRequestSchema]),
   "veloom:chat:retryWithModel": z.tuple([modelRetryExecuteRequestSchema]),
   "veloom:chat:rewindFiles": z.tuple([z.strictObject({ sessionId: boundedId, messageId: boundedId })]),
+  "veloom:chat:createContinuationSession": z.tuple([
+    z.strictObject({
+      sessionId: boundedId,
+      title: z.string().trim().min(1).max(120).optional(),
+      target: modelRetryTargetSchema.optional(),
+    }),
+  ]),
   "veloom:sessions:listBranches": z.tuple([boundedId]),
 };

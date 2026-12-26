@@ -1,4 +1,5 @@
 import { buildQuotedMaterialPromptText } from "@veloom/shared/SelectionQuote.js";
+import { modelSupportsVision } from "@veloom/shared/ModelRegistry.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
@@ -20,6 +21,7 @@ export interface ApiHistoryBudgetOptions {
   maxHistoricalImages?: number;
   maxRecentImageMessages?: number;
   maxOlderRefChars?: number;
+  modelId?: string | null;
 }
 
 const SUPPORTED_VISION_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -275,7 +277,9 @@ export async function buildApiChatHistory(
 
       if (msgAttachments.some((item) => item.kind === "image")) {
         const imgAttachments = msgAttachments.filter((item) => item.kind === "image");
-        const canAttachImages = seenUserMessagesFromEnd <= maxRecentImageMessages && remainingImages > 0;
+        const modelVisionAllowed = !budget?.modelId || modelSupportsVision(budget.modelId) !== false;
+        const canAttachImages =
+          modelVisionAllowed && seenUserMessagesFromEnd <= maxRecentImageMessages && remainingImages > 0;
         if (canAttachImages) {
           const items = await restoreChatImageAttachments(getAttachments(message), access);
           const selectedImages: NonNullable<ApiChatTurnMessage["images"]> = [];

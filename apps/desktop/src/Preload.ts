@@ -356,6 +356,7 @@ const api: VeloomApi = {
     previewModelRetry: (request) => invokeContract("veloom:chat:previewModelRetry", request),
     retryWithModel: (request) => invokeContract("veloom:chat:retryWithModel", request),
     rewindFiles: (request) => invokeContract("veloom:chat:rewindFiles", request),
+    createContinuationSession: (request) => invokeContract("veloom:chat:createContinuationSession", request),
     cancel: (sessionId: string) => ipcRenderer.invoke("veloom:chat:cancel", sessionId),
     respondPermission: (requestId: string, optionId: string | null) =>
       ipcRenderer.invoke("veloom:chat:respondPermission", requestId, optionId),
@@ -525,6 +526,7 @@ const api: VeloomApi = {
       ipcRenderer.invoke("veloom:security:listEgressLedger", options),
     getUpdaterStatus: () => ipcRenderer.invoke("veloom:updater:getStatus"),
     checkForUpdates: () => ipcRenderer.invoke("veloom:updater:check"),
+    downloadUpdate: () => ipcRenderer.invoke("veloom:updater:download"),
     onLocaleChanged: (listener) => subscribePushEvent("veloom:settings:localeChanged", listener),
   },
   usage: {

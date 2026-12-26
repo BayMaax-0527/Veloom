@@ -354,6 +354,11 @@ export interface VeloomApi {
       trashed: string[];
       skipped: Array<{ filePath: string; reason: string }>;
     }>;
+    createContinuationSession?: (request: {
+      sessionId: string;
+      title?: string;
+      target?: import("./ModelRetryTypes.js").ModelRetryTarget;
+    }) => Promise<{ ok: boolean; error?: string; session?: SessionRecord; handoffSummary?: string }>;
     cancel: (sessionId: string) => Promise<{ ok: boolean }>;
     respondPermission: (requestId: string, optionId: string | null) => Promise<{ ok: boolean }>;
     respondElicitation: (
@@ -558,6 +563,7 @@ export interface VeloomApi {
     >;
     getUpdaterStatus?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
     checkForUpdates?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
+    downloadUpdate?: () => Promise<import("./CoreTypes.js").AppUpdaterStatus>;
     onLocaleChanged?: (
       listener: (payload: {
         preference: import("./I18n.js").LocalePreference;
@@ -599,6 +605,8 @@ export interface VeloomApi {
         scheduleTaskId?: string;
         runCycle?: boolean;
         openBrief?: boolean;
+        prefillPrompt?: string;
+        filePath?: string;
       }) => void
     ) => () => void;
   };

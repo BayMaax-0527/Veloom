@@ -574,7 +574,7 @@ export function Composer({
     const useRichMarkdown = Boolean(
       richMarkdown &&
         richMarkdown !== plainText.trim() &&
-        /(?:^|\n)(?:#{1,6} |\|.+\||- |\d+\. |> |```)|\[.+\]\(https?:\/\//i.test(richMarkdown)
+        /(?:^|\n)(?:#{1,6} |\|.+\||- |\d+\. |> |```)|\[.+\]\((?:https?:\/\/|mailto:)/i.test(richMarkdown)
     );
     const pastedText = useRichMarkdown && richMarkdown ? richMarkdown : plainText;
     const lineCount = pastedText ? pastedText.split(/\r?\n/).length : 0;

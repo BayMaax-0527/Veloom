@@ -127,6 +127,13 @@ export function App() {
     }
     if (payload.openBrief) agent.setFilter("all");
     if (payload.openScope) app.requestScope((v) => v + 1);
+    if (payload.prefillPrompt) {
+      app.setInput(payload.prefillPrompt);
+    }
+    if (payload.filePath) {
+      if (targetTab === "space") nav.openSpaceFile(payload.filePath);
+      else void handleOpenLocalFile(payload.filePath);
+    }
     if (
       (payload.tab === "todo" || payload.tab === "loom") &&
       (payload.cardId || payload.workId || payload.productId || payload.actionId)

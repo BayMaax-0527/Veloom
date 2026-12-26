@@ -142,6 +142,7 @@ export async function openDirectWorkspace({
       webSearch?.localOnly
     ),
     providerId,
+    attachmentPaths: [...sessionAuthorizedPaths],
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
   const ask = async (

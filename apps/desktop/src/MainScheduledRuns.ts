@@ -285,9 +285,24 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
                 tier: classifyProfilePrivacyTier(profile),
               },
             ];
+      let attemptMutated = false;
+      const resetAttemptUsage = () => {
+        tokensReported = false;
+        accInput = 0;
+        accOutput = 0;
+        accThought = 0;
+        accCached = 0;
+        accTotal = 0;
+        accSearchCount = 0;
+        maxUsed = 0;
+        maxSize = 0;
+        accCostAmount = 0;
+        accCostCurrency = null;
+      };
       const outcome = await runWithSamePrivacyFailover(
         activeCandidates,
         (candidate) => {
+          attemptMutated = false;
           usedProviderId = `api:${candidate.profile.id}`;
           usedModelId = candidate.modelId;
           return runApiTurn({
@@ -307,10 +322,25 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
               .join("\n\n"),
             messages: [{ role: "user", content: prompt }],
             tools: toolset.tools,
-            executeTool: toolset.executeTool,
+            executeTool: async (toolName, toolArgs, toolSignal) => {
+              attemptMutated = true;
+              return toolset.executeTool(toolName, toolArgs, toolSignal);
+            },
             nativeSearch: preparedWebSearch.nativeSearchOptions((svc) => toolset.activateFallbackSearch(svc)),
             callbacks: {
               ...baseCallbacks,
+              onTextDelta: (chunk) => {
+                if (chunk) attemptMutated = true;
+                baseCallbacks.onTextDelta?.(chunk);
+              },
+              onThoughtDelta: (chunk) => {
+                if (chunk) attemptMutated = true;
+                baseCallbacks.onThoughtDelta?.(chunk);
+              },
+              onToolCall: (info) => {
+                attemptMutated = true;
+                baseCallbacks.onToolCall?.(info);
+              },
               onUsageProgress: baseCallbacks.onUsage,
               onUsage: (u) => {
                 baseCallbacks.onUsage?.(u);
@@ -321,7 +351,9 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
         },
         {
           signal,
+          canFailover: () => !attemptMutated,
           onSwitch: (from, to) => {
+            resetAttemptUsage();
             emit({
               type: "notice",
               sessionId: run.id,

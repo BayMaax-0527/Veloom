@@ -644,9 +644,12 @@ async function executeReservedChatTurn(
         }
       }
 
+      const activeModelId = sess.modelId || profile.defaultModel || profile.models[0] || null;
       const history = brief
         ? []
-        : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions);
+        : await buildApiChatHistory(prior, (msg) => handoff.attachments(msg), imageAccess, resolveMentions, {
+            modelId: activeModelId,
+          });
       const promptBlocks = await buildPromptBlocks(rt, {
         text: trimmed,
         attachments: safeAttachments,
