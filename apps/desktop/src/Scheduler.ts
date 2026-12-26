@@ -111,10 +111,15 @@ export class TaskScheduler {
   }
 
   tick(now = this.deps.now?.() ?? new Date()): void {
+    const byCron = new Map<string, string | null>();
     for (const task of this.deps.db.listAllEnabledScheduledTasks()) {
       if (scheduleBlockReason(task) || this.isRunning(task.id)) continue;
       try {
-        const slot = latestCronSlot(task.cron, now);
+        let slot = byCron.get(task.cron);
+        if (slot === undefined) {
+          slot = latestCronSlot(task.cron, now);
+          byCron.set(task.cron, slot);
+        }
         if (slot && slot > task.scheduleSince && (!task.lastScheduledAt || slot > task.lastScheduledAt)) {
           this.runTask(task.id, slot);
         }

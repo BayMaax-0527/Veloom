@@ -18,7 +18,13 @@ import {
   pathsEqual,
   safeRelativeInsideRoot,
 } from "@veloom/shared/WinFsHelpers.js";
-import { createGlobFilter, createSearchPattern, listSearchFiles, matchExcerpt } from "./DocumentSearch.js";
+import {
+  type SearchFile,
+  createGlobFilter,
+  createSearchPattern,
+  listSearchFiles,
+  matchExcerpt,
+} from "./DocumentSearch.js";
 import { detectCloudPlaceholder } from "./CloudPlaceholderGuard.js";
 import {
   groupRichHitsForProjectSearch,
@@ -137,10 +143,15 @@ export function resolveRipgrepCandidates(
   return ["/opt/homebrew/bin/rg", "/usr/local/bin/rg", "/usr/bin/rg", join(homedir(), ".cargo", "bin", "rg")];
 }
 
+interface ProjectScan {
+  files: SearchFile[];
+  signal: AbortSignal;
+}
 export async function searchProjectContent(
   safeRoot: string,
   rawQuery: string,
-  opts: ProjectContentSearchOptions = {}
+  opts: ProjectContentSearchOptions = {},
+  scan?: ProjectScan
 ): Promise<ProjectContentSearchResult> {
   const query = rawQuery.trim();
   if (!query) {
@@ -155,15 +166,24 @@ export async function searchProjectContent(
     ...resolveRipgrepCandidates(),
     ...getLoginShellPathDirs().map((d) => join(d, process.platform === "win32" ? "rg.exe" : "rg")),
   ]);
+  scan?.signal.throwIfAborted();
   let baseResult: ProjectContentSearchResult;
   if (rgBin) {
     try {
-      baseResult = await searchWithRipgrep(rgBin, safeRoot, query, opts, maxMatches, effectiveRoot);
+      baseResult = await searchWithRipgrep(
+        rgBin,
+        safeRoot,
+        query,
+        opts,
+        maxMatches,
+        effectiveRoot,
+        scan?.signal
+      );
     } catch {
-      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot);
+      baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot, scan);
     }
   } else {
-    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot);
+    baseResult = await searchWithNodeFallback(safeRoot, query, opts, maxMatches, effectiveRoot, scan);
   }
   if (opts.filesOnly) {
     for (const group of baseResult.files) {
@@ -171,16 +191,19 @@ export async function searchProjectContent(
     }
   }
 
-  if (!baseResult.truncated) {
+  if (!baseResult.truncated && !scan?.signal.aborted) {
     const remaining = maxMatches - baseResult.totalMatches;
     try {
       const scopedFiles =
         effectiveRoot !== safeRoot
-          ? (await listSearchFiles(safeRoot)).filter((f) => isInsideResolvedRoot(f.path, effectiveRoot))
-          : undefined;
+          ? (scan?.files ?? (await listSearchFiles(safeRoot, { accept: isBinaryOfficeOrRichFile }))).filter(
+              (f) => isInsideResolvedRoot(f.path, effectiveRoot)
+            )
+          : scan?.files;
       const richHits = await searchWorkspaceRichDocs(safeRoot, query, {
         ...opts,
         onlyBinaryOffice: true,
+        signal: scan?.signal,
         maxHits: remaining + 1,
         ...(opts.filesOnly ? { maxHitsPerFile: 1 } : {}),
         ...(scopedFiles ? { files: scopedFiles } : {}),
@@ -205,7 +228,8 @@ function searchWithRipgrep(
   query: string,
   opts: ProjectContentSearchOptions,
   maxMatches: number,
-  searchTarget = safeRoot
+  searchTarget = safeRoot,
+  signal?: AbortSignal
 ): Promise<ProjectContentSearchResult> {
   return new Promise((resolveResult, rejectResult) => {
     const args: string[] = [
@@ -256,6 +280,7 @@ function searchWithRipgrep(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       if (err) {
         rejectResult(err);
         return;
@@ -274,7 +299,13 @@ function searchWithRipgrep(
       finish();
     }, 8000);
 
+    const abort = () => {
+      terminateChild();
+      finish(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     const processLine = (line: string) => {
+      if (settled) return;
       if (!line.trim()) return;
       let parsed: any;
       try {
@@ -370,7 +401,8 @@ async function searchWithNodeFallback(
   query: string,
   opts: ProjectContentSearchOptions,
   maxMatches: number,
-  effectiveRoot = safeRoot
+  effectiveRoot = safeRoot,
+  scan?: ProjectScan
 ): Promise<ProjectContentSearchResult> {
   const files: ProjectContentSearchFileGroup[] = [];
   let totalMatches = 0;
@@ -381,7 +413,9 @@ async function searchWithNodeFallback(
     typeof opts.contextLines === "number" && Number.isFinite(opts.contextLines)
       ? Math.max(0, Math.min(5, Math.floor(opts.contextLines)))
       : 0;
-  for (const file of await listSearchFiles(safeRoot)) {
+  scan?.signal.throwIfAborted();
+  for (const file of scan?.files ?? (await listSearchFiles(safeRoot))) {
+    scan?.signal.throwIfAborted();
     if (effectiveRoot !== safeRoot && !isInsideResolvedRoot(file.path, effectiveRoot)) continue;
     if (!include(file) || isBinaryOfficeOrRichFile(file.name, file.ext)) continue;
     if (
@@ -397,7 +431,8 @@ async function searchWithNodeFallback(
       isPlaceholder: false,
     }));
     if (placeholder.isPlaceholder) continue;
-    const bytes = await readFile(file.path).catch(() => null);
+    scan?.signal.throwIfAborted();
+    const bytes = await readFile(file.path, { signal: scan?.signal }).catch(() => null);
     if (!bytes || bytes.includes(0)) continue;
     const lines = bytes.toString("utf8").split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();

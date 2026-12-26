@@ -309,6 +309,10 @@ export interface VeloomApi {
         linkedActionId?: string | null;
       }
     ) => Promise<{ session: SessionRecord; config: ProviderConfigState | null }>;
+    getMessagesSince?: (
+      sessionId: string,
+      token: string | null
+    ) => Promise<{ token: string; rows: MessageRecord[]; append: boolean }>;
     getMessages: (sessionId: string) => Promise<MessageRecord[]>;
     compact: (
       sessionId: string
@@ -600,6 +604,7 @@ export interface VeloomApi {
     probeOfficialClis: () => Promise<OfficialCliUsageProbe[]>;
   };
   search: {
+    cancelGlobal?: () => Promise<void>;
     global: (projectId: string | null, query: string) => Promise<GlobalSearchItem[]>;
   };
   loom2: {

@@ -1,8 +1,11 @@
+import { runFileJob } from "./FileJob.js";
+import { officeWorkerSemaphore } from "./LocalMediaLimiter.js";
 import { basename, extname, relative } from "node:path";
 import {
   generateDocxBuffer,
   generatePptxBuffer,
   generateXlsxBuffer,
+  needsStreamingWorkbook,
   markdownToPptxSlides,
   type DocxGenerationInput,
   type PptxGenerationInput,
@@ -49,7 +52,10 @@ export async function writeOfficeDeliverableToProject(
     if (!req.xlsx || !Array.isArray(req.xlsx.sheets) || req.xlsx.sheets.length === 0) {
       throw new Error("生成 Excel (.xlsx) 需要提供至少一个工作表 (sheets)");
     }
-    buf = await generateXlsxBuffer(req.xlsx);
+    const input = req.xlsx;
+    buf = needsStreamingWorkbook(input)
+      ? Buffer.from(await officeWorkerSemaphore.run(() => runFileJob({ type: "generate", input })))
+      : await generateXlsxBuffer(input);
   } else {
     buf = await generatePptxBuffer(req.pptx ?? markdownToPptxSlides(req.markdown ?? "", fallbackTitle));
   }

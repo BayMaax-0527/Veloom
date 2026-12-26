@@ -620,6 +620,7 @@ export const DEFAULT_IPC_ARGS_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   "veloom:settings:setPermissionPolicy": z.tuple([permissionPolicyPatchSchema]),
   "veloom:settings:setPreferences": z.tuple([appPreferencesPatchSchema]),
   "veloom:usage:getStats": z.tuple([nonEmptyStr, nullableStr]),
+  "veloom:search:cancelGlobal": emptyTuple,
   "veloom:search:global": z.tuple([nullableStr, z.string()]),
 
   // --- MainIpcPlugins & MainIpcPluginConnectors ---

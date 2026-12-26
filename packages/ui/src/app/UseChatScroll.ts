@@ -1,3 +1,4 @@
+import { scrollToRow } from "./UseTranscriptWindow.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   ElicitationRequestPayload,
@@ -87,7 +88,10 @@ export function useChatScroll(params: {
       return;
     }
 
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    // For a nearby append keep native smooth tracking. A distant jump
+    // must finish before virtual rows change the scrollable height.
+    if (el && el.scrollHeight - el.scrollTop > el.clientHeight * 2) el.scrollTop = el.scrollHeight;
+    else chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [
     navTab,
     messages,
@@ -142,7 +146,12 @@ export function useChatScroll(params: {
     setShowJumpBottom(false);
     setMessageTarget(null);
     if (activeSessionId) saveSessionScrollOffset(activeSessionId, 0);
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const box = chatScrollRef.current;
+    if (box)
+      box.scrollTo({
+        top: box.scrollHeight,
+        behavior: box.scrollHeight - box.scrollTop > box.clientHeight * 2 ? "instant" : "smooth",
+      });
   }
 
   useEffect(() => {
@@ -169,7 +178,8 @@ export function useChatScroll(params: {
       }
       textNode = walker.nextNode();
     }
-    target.scrollIntoView({ behavior: needle ? "auto" : "smooth", block: "center" });
+    if (chatScrollRef.current)
+      scrollToRow(chatScrollRef.current, target, "center", needle ? "auto" : "smooth");
     row.focus({ preventScroll: true });
     return () => {
       CSS.highlights.delete("message-hit");

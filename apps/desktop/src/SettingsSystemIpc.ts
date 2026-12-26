@@ -116,7 +116,7 @@ async function probeSingleTool(
   }
 }
 
-function reportedUsd(totals: UsageStatsSummary["totals"]) {
+function reportedUsd(totals: Pick<UsageStatsSummary["totals"], "turns" | "costsByCurrency">) {
   return totals.costsByCurrency?.USD ?? (totals.turns ? null : 0);
 }
 
@@ -134,8 +134,8 @@ export function computeBudgetStatus(rt: MainRuntime): BudgetStatusSnapshot {
   const budget = rt.cachedPreferences.budget;
   const dailyLimitUsd = budget?.dailyLimitUsd ?? null;
   const monthlyLimitUsd = budget?.monthlyLimitUsd ?? null;
-  const today = rt.db.getUsageStats("today", null).totals;
-  const month = rt.db.getUsageStats("30d", null).totals;
+  const today = rt.db.getUsageStats("today", null, "budget").totals;
+  const month = rt.db.getUsageStats("30d", null, "budget").totals;
   const todayUsd = reportedUsd(today),
     monthUsd = reportedUsd(month);
   const pauseBackgroundOnLimit = Boolean(budget?.pauseBackgroundOnLimit);
@@ -285,7 +285,12 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
       const databaseBytes = dbMain + dbWal + dbShm;
       const loomBytes = loomsBytes + inboxBytes;
       const cacheAndDraftsBytes = draftsBytes + canvasBytes + previewCacheBytes;
-      const allStats = rt.db.getUsageStats("all", null);
+      const counts = rt.db
+        .getRawDatabase()
+        .prepare(
+          "SELECT (SELECT COUNT(*) FROM sessions) AS sessions,(SELECT COUNT(*) FROM scheduled_task_runs) AS runs"
+        )
+        .get()!;
       const loomSessionCount = rt.db.matterChatOptions().length;
       return {
         dataDir: rt.dataDir,
@@ -294,9 +299,9 @@ export function registerSettingsSystemIpc(rt: MainRuntime): void {
         cacheAndDraftsBytes,
         backupsBytes,
         totalBytes: databaseBytes + loomBytes + cacheAndDraftsBytes + backupsBytes,
-        sessionCount: allStats.localActivity.totalSessions,
+        sessionCount: Number(counts.sessions),
         loomSessionCount,
-        scheduledRunCount: allStats.localActivity.totalScheduledRuns,
+        scheduledRunCount: Number(counts.runs),
         autoBackupCount: autoBackupFiles.count,
         lastBackupPartial: autoBackupFiles.partial,
         lastAutoBackupAt: rt.cachedPreferences.autoBackup?.lastBackupAt ?? null,

@@ -828,9 +828,12 @@ export async function readPptxSlides(filePath: string): Promise<{
   return parseStyledPptxSlides(filePath);
 }
 
-export async function readOfficePreviewData(filePath: string, cacheDir: string): Promise<OfficePreviewData> {
+export async function readOfficePreviewData(
+  filePath: string,
+  cacheDir: string,
+  binaryPdf = false
+): Promise<OfficePreviewData> {
   const ext = extname(filePath).toLowerCase();
-  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
 
   if (ext === ".pdf") {
     const info = await stat(filePath);
@@ -840,10 +843,11 @@ export async function readOfficePreviewData(filePath: string, cacheDir: string):
     const buf = await readFile(filePath);
     return {
       kind: "pdf",
-      pdfBase64: buf.toString("base64"),
+      ...(binaryPdf ? { pdfBytes: Uint8Array.from(buf).buffer } : { pdfBase64: buf.toString("base64") }),
     };
   }
 
+  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
   if (ext === ".docx" || ext === ".doc") {
     // `.doc` triggers soffice inside `readWordBlocks`, so serialize it to avoid double concurrent spawns.
     const parsed = ext === ".doc" ? await readWordBlocks(filePath) : undefined;

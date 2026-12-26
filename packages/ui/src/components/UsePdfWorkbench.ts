@@ -15,7 +15,7 @@ export interface UsePdfWorkbenchOptions {
   filePath?: string;
   projectRoot?: string;
   canEdit: boolean;
-  pdfBase64: string;
+  pdfBase64: string | ArrayBuffer;
   onReloadFromDisk?: () => Promise<boolean | void> | void;
 }
 

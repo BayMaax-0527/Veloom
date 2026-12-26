@@ -26,7 +26,10 @@ export interface PdfSearchHit {
   snippet: string;
 }
 
-export function base64ToUint8Array(base64: string): Uint8Array {
+export function base64ToUint8Array(base64: string | ArrayBuffer): Uint8Array {
+  // PDF.js transfers its input to the worker. Keep the original usable for
+  // reopening the tab and for a second effect mount.
+  if (typeof base64 !== "string") return new Uint8Array(base64.slice(0));
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {

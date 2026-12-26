@@ -422,33 +422,87 @@ export interface ResilientFetchOptions extends FetchWithRetryParams {
   limiter?: OriginConcurrencyLimiter;
 }
 
+// A fetch resolves when headers arrive. Keep the lease for an SSE stream
+// until EOF, cancellation or a read failure. Retry sleeps hold no leases.
+async function fetchAttempt(
+  options: ResilientFetchOptions,
+  url: Parameters<typeof fetch>[0],
+  init?: RequestInit
+): Promise<Response> {
+  const limiter = options.limiter ?? globalLlmConcurrencyLimiter;
+  const signal = options.signal ?? init?.signal ?? undefined;
+  const release = await limiter.acquire(options.url, options.priority, signal);
+  let streaming = false;
+  try {
+    signal?.throwIfAborted();
+    const res = await options.fetchImpl(url, init);
+    if (
+      !res.ok ||
+      !res.body ||
+      !res.headers?.get?.("content-type")?.toLowerCase().includes("text/event-stream")
+    )
+      return res;
+    const reader = res.body.getReader();
+    const finish = () => {
+      signal?.removeEventListener("abort", abort);
+      release();
+    };
+    const abort = () => {
+      void reader.cancel(signal?.reason).catch(() => {});
+      finish();
+    };
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            controller.close();
+            finish();
+          } else controller.enqueue(value);
+        } catch (error) {
+          controller.error(error);
+          finish();
+        }
+      },
+      async cancel(reason) {
+        try {
+          await reader.cancel(reason);
+        } finally {
+          finish();
+        }
+      },
+    });
+    const response = new Response(body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    streaming = true;
+    return response;
+  } finally {
+    if (!streaming) release();
+  }
+}
+
 export async function fetchWithResilience(options: ResilientFetchOptions): Promise<Response> {
   const { breaker, modelId } = options;
-  const limiter = options.limiter ?? globalLlmConcurrencyLimiter;
-  const priority = options.priority ?? "foreground";
-  return await limiter.run(
-    options.url,
-    async () => {
-      breaker?.beforeRequest(options.url, modelId);
-      try {
-        const response = await fetchWithRetry(options);
-        if (isRetryableHttpStatus(response.status)) {
-          breaker?.recordFailure(options.url, modelId);
-        } else {
-          breaker?.recordSuccess(options.url, modelId);
-        }
-        return response;
-      } catch (error) {
-        if (!options.signal?.aborted && isRetryableFetchError(error, options.signal)) {
-          breaker?.recordFailure(options.url, modelId);
-        } else if (breaker) {
-          breaker.releaseHalfOpenProbe(options.url, modelId);
-        }
-        throw error;
-      }
-    },
-    { priority, signal: options.signal }
-  );
+  breaker?.beforeRequest(options.url, modelId);
+  try {
+    const response = await fetchWithRetry({
+      ...options,
+      fetchImpl: (url, init) => fetchAttempt(options, url, init),
+    });
+    if (isRetryableHttpStatus(response.status)) breaker?.recordFailure(options.url, modelId);
+    else breaker?.recordSuccess(options.url, modelId);
+    return response;
+  } catch (error) {
+    if (!options.signal?.aborted && isRetryableFetchError(error, options.signal))
+      breaker?.recordFailure(options.url, modelId);
+    else breaker?.releaseHalfOpenProbe(options.url, modelId);
+    throw error;
+  }
 }
 
 function sliceBalancedJsonContainer(input: string): string | null {

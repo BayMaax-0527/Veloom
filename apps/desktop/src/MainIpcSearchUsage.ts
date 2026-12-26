@@ -7,7 +7,7 @@ import { listSearchFiles } from "./DocumentSearch.js";
 import { searchWorkspaceRichDocs } from "./FullTextIndexer.js";
 import { buildCliSpawnEnv, type MainRuntime } from "./MainRuntime.js";
 import { searchProjectContent } from "./ProjectDevtools.js";
-import { listQuickInboxDays, readQuickInboxDay } from "./QuickInbox.js";
+import { searchInboxDays } from "./QuickInbox.js";
 import { createScopedIpcRegistrar } from "./SecureIpc.js";
 import { isProtectedSensitiveFile } from "./SecurityRules.js";
 
@@ -33,9 +33,17 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
     );
   });
 
+  const searches = new WeakMap<object, AbortController>();
+  handle("veloom:search:cancelGlobal", (event) => {
+    searches.get(event.sender)?.abort();
+  });
   handle(
     "veloom:search:global",
     async (_e, projectId: string | null, query: string): Promise<GlobalSearchItem[]> => {
+      searches.get(_e.sender)?.abort();
+      const controller = new AbortController();
+      searches.set(_e.sender, controller);
+      const { signal } = controller;
       const q = query.trim().toLowerCase();
       const results: GlobalSearchItem[] = [];
       const seenSessionIds = new Set<string>();
@@ -76,7 +84,8 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
         if (project) {
           const policy = await rt.configStore.getPermissionPolicy().catch(() => undefined);
           const protectedPatterns = policy?.protectedFilePatterns;
-          const allFiles = await listSearchFiles(project.path);
+          const allFiles = await listSearchFiles(project.path, { signal });
+          if (signal.aborted) return [];
           const files = allFiles.filter(
             (f) => !isProtectedSensitiveFile(f.relativePath, protectedPatterns).protected
           );
@@ -101,12 +110,18 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
             const [richHits, contentRes] = await Promise.all([
               searchWorkspaceRichDocs(project.path, query.trim(), {
                 files,
+                signal,
                 maxHits: 12,
                 maxHitsPerFile: 1,
               }).catch(() => []),
-              searchProjectContent(project.path, query.trim(), {
-                maxMatches: 24,
-              }).catch(() => null),
+              searchProjectContent(
+                project.path,
+                query.trim(),
+                {
+                  maxMatches: 24,
+                },
+                { files, signal }
+              ).catch(() => null),
             ]);
             for (const hit of richHits) {
               if (isProtectedSensitiveFile(hit.relativePath, protectedPatterns).protected) continue;
@@ -187,13 +202,13 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
 
       if (q) {
         try {
-          const days = await listQuickInboxDays(rt.dataDir, GLOBAL_LOOM_ID);
+          if (signal.aborted) return [];
+          const days = searchInboxDays(rt.dataDir, GLOBAL_LOOM_ID, signal);
           let addedInbox = 0;
-          for (const day of days) {
+          for await (const day of days) {
             if (addedInbox >= 5) break;
             let snippet = "";
-            const detail = await readQuickInboxDay(rt.dataDir, GLOBAL_LOOM_ID, day.date);
-            const body = detail?.markdown ?? "";
+            const body = day.markdown;
             const idx = body.toLowerCase().indexOf(q);
             if (!day.date.toLowerCase().includes(q) && idx < 0) continue;
             if (idx >= 0) {
@@ -218,6 +233,7 @@ export function registerSearchAndUsageIpc(rt: MainRuntime): void {
         }
       }
 
+      if (signal.aborted) return [];
       if (ownsLoomFrame(rt, _e)) {
         try {
           const [state, liteHits] = await Promise.all([

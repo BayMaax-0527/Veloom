@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   ExternalMcpBridge,
   buildExposedMcpToolName,
@@ -213,7 +213,8 @@ export class SessionMcpBridgeAdapter {
     scheduled?: boolean;
     dataDir?: string | null;
   }) {
-    this.sessionKey = options.sessionKey;
+    // Scheduled turns can share definitions, never a running tool process.
+    this.sessionKey = options.scheduled ? randomUUID() : options.sessionKey;
     this.fetchImpl = options.fetchImpl;
     this.scheduled = Boolean(options.scheduled);
     this.catalogCache = getSharedMcpCatalogCache(options.dataDir);
@@ -253,7 +254,7 @@ export class SessionMcpBridgeAdapter {
         lazyEntries.push({ server: srv, toolDefs: srv.lazyToolDefs });
         continue;
       }
-      if (this.sessionKey && !this.scheduled) {
+      if (this.sessionKey && !srv.sessionScopedLazy) {
         const cached = this.catalogCache.getCachedTools(srv);
         if (cached && cached.length > 0) {
           lazyEntries.push({ server: srv, toolDefs: cached });
@@ -522,6 +523,15 @@ export class SessionMcpBridgeAdapter {
         isError: true,
       };
     }
+    const current = entry.bridge.describeTool(actualExposed);
+    if (
+      this.scheduled &&
+      (current?.readOnlyHint !== lazy.toolDef.readOnlyHint ||
+        current?.destructiveHint !== lazy.toolDef.destructiveHint)
+    ) {
+      this.catalogCache.invalidate(lazy.server.id);
+      return { outputText: "MCP 工具权限已更改，请重新获取工具列表", isError: true };
+    }
     entry.activeCalls += 1;
     clearIdle(entry);
     try {
@@ -567,6 +577,7 @@ export class SessionMcpBridgeAdapter {
   }
 
   async dispose(): Promise<void> {
+    if (this.scheduled && this.sessionKey) await disposeSessionMcpPool(this.sessionKey);
     await this.eagerBridge.dispose();
   }
 }

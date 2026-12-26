@@ -172,6 +172,69 @@ export function recordUsageEvent(
   });
 }
 
+// Budget checks only need USD receipts and their coverage, never charts or session history.
+export function getBudgetTotals(db: DatabaseSync, range: "today" | "30d") {
+  const now = new Date();
+  const since = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - (range === "today" ? 0 : 29)
+  ).toISOString();
+  const result = db
+    .prepare(`SELECT count(*) AS turns,
+   count(*) FILTER(WHERE NOT verified) AS usdUnverifiedTurns,
+   count(*) FILTER(WHERE NOT verified AND source IN ('loom_manual','loom_auto','loom_post_chat')) AS loomUsdUnverifiedTurns,
+   sum(CASE WHEN abs(amount)<10000 THEN cast(round(amount*1e9) AS INTEGER) ELSE 0 END) AS scaled,
+   sum(CASE WHEN abs(amount)<10000 THEN amount-round(amount*1e9)/1e9 ELSE amount END) AS residual
+ FROM (SELECT source,cost_amount IS NOT NULL AND upper(coalesce(cost_currency,''))='USD' AS verified,
+ CASE WHEN upper(cost_currency)='USD' THEN cost_amount END AS amount FROM usage_events WHERE created_at>=?)`)
+    .get(since)!;
+  const totals = {
+    ...emptyUsageRollup(),
+    turns: Number(result.turns),
+    usdUnverifiedTurns: Number(result.usdUnverifiedTurns),
+    loomUsdUnverifiedTurns: Number(result.loomUsdUnverifiedTurns),
+  };
+  const compensation: Record<string, number> = {};
+  if (result.residual != null)
+    addUsageReceipt(
+      totals,
+      false,
+      Number(result.scaled) / 1e9 + Number(result.residual),
+      "USD",
+      compensation
+    );
+  const extras = db
+    .prepare(
+      "SELECT b.charges FROM usage_breakdowns b JOIN usage_events u ON u.id=b.usage_id WHERE u.created_at>=?"
+    )
+    .iterate(since);
+  for (const row of extras)
+    addUsageReceipt(totals, false, parseUsageCharges(row.charges).USD ?? null, "USD", compensation);
+  return totals;
+}
+export function queryUsage(
+  this: { getRawDatabase(): DatabaseSync },
+  range: UsageRange,
+  projectId?: string | null
+): UsageStatsSummary;
+export function queryUsage(
+  this: { getRawDatabase(): DatabaseSync },
+  range: "today" | "30d",
+  projectId: null,
+  detail: "budget"
+): { totals: ReturnType<typeof getBudgetTotals> };
+export function queryUsage(
+  this: { getRawDatabase(): DatabaseSync },
+  range: UsageRange,
+  projectId?: string | null,
+  detail?: "budget"
+) {
+  const db = this.getRawDatabase();
+  if (detail === "budget" && (range === "today" || range === "30d"))
+    return { totals: getBudgetTotals(db, range) };
+  return getUsageStats(db, range, projectId);
+}
 export function getUsageStats(
   db: DatabaseSync,
   range: UsageRange,

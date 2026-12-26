@@ -17,7 +17,7 @@ import type {
   UsageInfo,
 } from "@veloom/shared";
 import type { AppNavTab, InlineAiTaskState, LiveTurnState } from "./AppTypes.js";
-import { resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
+import { fetchTranscript, resolveSharedMessagesFetchSeqRef } from "./UseWorkspaceBootstrap.js";
 
 const BROWSER_OPEN_BURST_WINDOW_MS = 5_000;
 const BROWSER_OPEN_MAX_BURST = 4;
@@ -168,17 +168,34 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       cancelDeltaRaf();
       setLiveTurns(liveTurnsRef.current);
     };
-    const scheduleDeltaFlush = () => {
+    let lastPaint = 0;
+    let burstLength = 0;
+    let lastSession = "";
+    const scheduleDeltaFlush = (sessionId: string, length: number) => {
+      // The first fragment and short responses stay responsive. As Markdown
+      // grows, batch more fragments per parse. Non-text updates always flush.
+      if (sessionId !== lastSession) {
+        lastPaint = 0;
+        burstLength = 0;
+        lastSession = sessionId;
+      }
+      burstLength += length;
       if (typeof requestAnimationFrame !== "function") {
         setLiveTurns(liveTurnsRef.current);
         return;
       }
       if (deltaRafId !== null) return;
-      deltaRafId = requestAnimationFrame(() => {
+      const paint = (now: number) => {
+        if (lastPaint > 0 && now - lastPaint < Math.min(100, 25 + burstLength / 42)) {
+          deltaRafId = requestAnimationFrame(paint);
+          return;
+        }
+        lastPaint = now;
         deltaRafId = null;
         if (!mountedRef.current) return;
         setLiveTurns(liveTurnsRef.current);
-      });
+      };
+      deltaRafId = requestAnimationFrame(paint);
     };
     const unsub = window.veloom.chat.onEvent((ev) => {
       if (ev.type === "draft_proposed") {
@@ -320,8 +337,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(null);
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions
-            .getMessages(ev.sessionId)
+          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
             .then((msgs) => {
               if (
                 mountedRef.current &&
@@ -344,6 +360,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_steer_committed") {
         cancelDeltaRaf();
+        lastSession = "";
         const nextLiveState: LiveTurnState = {
           providerId: ev.providerId,
           startedAt: ev.startedAt,
@@ -390,6 +407,9 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
 
       if (ev.type === "turn_stage") {
         const curRef = liveTurnsRef.current[ev.sessionId];
+        // Some providers emit the current stage before every text fragment.
+        // An unchanged label must not force a reparse of all pending Markdown.
+        if (curRef && curRef.stage === ev.stage && curRef.stageLabel === ev.label) return;
         if (curRef) {
           liveTurnsRef.current = {
             ...liveTurnsRef.current,
@@ -432,7 +452,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
             },
           };
           if (ev.type === "text_delta" || ev.type === "thought_delta") {
-            scheduleDeltaFlush();
+            scheduleDeltaFlush(ev.sessionId, ev.text.length);
           } else {
             flushLiveTurnsSnapshot();
           }
@@ -501,8 +521,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
       if (ev.type === "session_compacted") {
         if (ev.sessionId === activeSessionRef.current) {
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions
-            .getMessages(ev.sessionId)
+          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
             .then((msgs) => {
               if (
                 mountedRef.current &&
@@ -574,8 +593,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         });
         if (ev.sessionId === activeSessionRef.current) {
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions
-            .getMessages(ev.sessionId)
+          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
             .then((messages) => {
               if (
                 mountedRef.current &&
@@ -657,8 +675,7 @@ export function useChatStreamEvents(params: UseChatStreamEventsParams) {
         if (ev.sessionId === activeSessionRef.current) {
           setErrorText(ev.error);
           const seq = ++messagesFetchSeqRef.current;
-          void window.veloom.sessions
-            .getMessages(ev.sessionId)
+          void fetchTranscript(ev.sessionId, messagesFetchSeqRef)
             .then((msgs) => {
               if (
                 mountedRef.current &&

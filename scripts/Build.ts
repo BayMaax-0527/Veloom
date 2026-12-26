@@ -13,6 +13,18 @@ await mkdir(join(root, "dist", "workspace-mcp"), { recursive: true });
 await Promise.all([
   buildCodexAdapter(root),
   build({
+    entryPoints: ["SheetWorker", "BackupWorker"].map((name) => join(root, "apps/desktop/src", name + ".ts")),
+    outdir: join(root, "dist/desktop"),
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    minifySyntax: true,
+    minifyWhitespace: true,
+    external: ["electron", "docx", "exceljs", "jszip", "@xmldom/xmldom", "@napi-rs/canvas"],
+    sourcemap: true,
+  }),
+  build({
     entryPoints: [join(root, "apps/desktop/src/CoreOfficeWorker.ts")],
     outfile: join(root, "dist/desktop/CoreOfficeWorker.js"),
     bundle: true,

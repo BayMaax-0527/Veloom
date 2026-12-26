@@ -243,6 +243,16 @@ export async function imapCommand(
   keepBytes = IMAP_LITERAL_KEEP_BYTES
 ): Promise<{ status: "OK" | "NO" | "BAD"; lines: string[]; literals: string[] }> {
   conn.write(`${tag} ${command}\r\n`);
+  return readTaggedReply(conn, tag, command, keepBytes);
+}
+
+async function readTaggedReply(
+  conn: LineSocket,
+  tag: string,
+  command: string,
+  keepBytes: number,
+  remaining?: Set<string>
+) {
   const lines: string[] = [];
   const literals: string[] = [];
   const isXoauth2Cmd = /^AUTHENTICATE\s+XOAUTH2\b/i.test(command);
@@ -257,13 +267,17 @@ export async function imapCommand(
       conn.write("\r\n");
       continue;
     }
+    if (remaining && /^A[0-9]+ (?:OK|NO|BAD)\b/i.test(line)) {
+      tag = line.split(" ", 1)[0];
+      if (!remaining.delete(tag)) throw new Error("邮箱返回了未知的命令标识");
+    }
     if (line.startsWith(`${tag} `)) {
       const token = line
         .slice(tag.length + 1)
         .split(" ", 1)[0]
         .toUpperCase();
-      const status = token === "OK" || token === "NO" ? token : "BAD";
-      return { status, lines, literals };
+      const status: "OK" | "NO" | "BAD" = token === "OK" || token === "NO" ? token : "BAD";
+      return { tag, status, lines, literals };
     }
     lines.push(line);
     const litMatch = /\{(\d+)\}$/.exec(line);
@@ -278,6 +292,26 @@ export async function imapCommand(
       }
     }
   }
+}
+
+// Pipeline only independent, metadata-checked UID reads. The socket has one
+// reader. A tagged NO belongs to one UID, not to the whole page.
+export async function fetchBodyBatch(conn: LineSocket, uids: number[], nextTag: () => string) {
+  const tags = uids.map(() => nextTag());
+  const remaining = new Set(tags);
+  const replies = new Map<number, Awaited<ReturnType<typeof imapCommand>>>();
+  conn.write(uids.map((uid, i) => `${tags[i]} UID FETCH ${uid} (UID BODY.PEEK[])\r\n`).join(""));
+  let ambiguous = false;
+  for (let i = 0; i < tags.length; i++) {
+    const response = await readTaggedReply(conn, tags[i], "", IMAP_LITERAL_KEEP_BYTES, remaining);
+    if (response.status === "BAD") throw new Error("邮箱拒绝只读查询");
+    if (response.literals.length > 1) ambiguous = true;
+    replies.set(uids[tags.indexOf(response.tag)], response);
+  }
+  // Some servers interleave untagged responses before the first completion.
+  // Drain all tags first and re-issue ambiguous reads individually.
+  if (ambiguous) replies.clear();
+  return replies;
 }
 
 /**

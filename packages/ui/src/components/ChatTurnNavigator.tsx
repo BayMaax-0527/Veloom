@@ -64,17 +64,16 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
       return;
     }
 
-    let chosen = items[0].turn;
-    for (const item of items) {
-      const el = scroller.querySelector<HTMLElement>(`[data-turn-anchor="${CSS.escape(item.messageId)}"]`);
-      if (!el) continue;
-      const top = el.getBoundingClientRect().top;
-      if (top <= anchorY) {
-        chosen = item.turn;
-      } else {
-        break;
-      }
+    const anchors = scroller.querySelectorAll<HTMLElement>("[data-turn-anchor]");
+    let lo = 0,
+      hi = anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (anchors[mid].getBoundingClientRect().top <= anchorY) lo = mid + 1;
+      else hi = mid;
     }
+    const id = anchors[Math.max(0, lo - 1)]?.dataset.turnAnchor;
+    const chosen = items.find((it) => it.messageId === id)?.turn ?? items[0].turn;
     setActiveTurn(chosen);
   }, [items, scrollContainerRef]);
 
@@ -127,13 +126,17 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     if (center >= cur + FADE_PX && center <= cur + railViewHeight - FADE_PX) return;
     const maxScroll = Math.max(0, totalHeight - railViewHeight);
     const nextTop = Math.max(0, Math.min(maxScroll, center - railViewHeight / 2));
-    el.scrollTo({ top: nextTop, behavior: preferredScrollBehavior() });
+    // Long animated pans race the user's first pointer/keyboard action.
+    el.scrollTo({
+      top: nextTop,
+      behavior: Math.abs(nextTop - cur) > railViewHeight ? "instant" : preferredScrollBehavior(),
+    });
   }, [activeTurn, items, railViewHeight, totalHeight]);
 
   const handleNavigate = useCallback(
     (item: ChatTurnRailItem) => {
       const scroller = scrollContainerRef.current;
-      if (scroller) {
+      if (scroller && !onJumpToTurn) {
         const el = scroller.querySelector<HTMLElement>(`[data-turn-anchor="${CSS.escape(item.messageId)}"]`);
         if (el) {
           el.scrollIntoView({ behavior: preferredScrollBehavior(), block: "start" });
@@ -154,6 +157,7 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
       ? RAIL_INSET_PX + previewIndex * TURN_SPACING_PX + TURN_SPACING_PX / 2 - railScrollTop
       : 0;
 
+  const start = Math.max(0, Math.floor(railScrollTop / TURN_SPACING_PX) - 12);
   const fadeTop = railScrollTop > 1;
   const fadeBottom = railViewHeight > 0 && railScrollTop < totalHeight - railViewHeight - 1;
 
@@ -161,6 +165,7 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
     <div className="vl-turn-slot" aria-hidden={false}>
       <nav
         className="vl-turn-frame"
+        style={{ height: totalHeight }}
         aria-label={t("cc.turnNav.aria")}
         onPointerEnter={() => {
           pointerInsideRef.current = true;
@@ -176,7 +181,8 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
           onScroll={(e) => setRailScrollTop(e.currentTarget.scrollTop)}
         >
           <div className="vl-turn-marks" style={{ height: totalHeight }}>
-            {items.map((item, idx) => {
+            {items.slice(start, start + Math.ceil(railViewHeight / TURN_SPACING_PX) + 28).map((item, i) => {
+              const idx = start + i;
               const isActive = item.turn === activeTurn;
               const isPreview = item.turn === previewTurn;
               const top = RAIL_INSET_PX + idx * TURN_SPACING_PX;
@@ -193,6 +199,30 @@ export function ChatTurnNavigator({ items, scrollContainerRef, onJumpToTurn }: C
                   onMouseEnter={() => setPreviewTurn(item.turn)}
                   onPointerMove={() => setPreviewTurn(item.turn)}
                   onClick={() => handleNavigate(item)}
+                  onKeyDown={(event) => {
+                    const position =
+                      event.key === "Home"
+                        ? 0
+                        : event.key === "End"
+                          ? items.length - 1
+                          : event.key === "ArrowUp"
+                            ? idx - 1
+                            : event.key === "ArrowDown"
+                              ? idx + 1
+                              : -1;
+                    const rail = railScrollerRef.current;
+                    const next = items[position];
+                    if (!rail || !next) return;
+                    event.preventDefault();
+                    rail.scrollTop = RAIL_INSET_PX + position * TURN_SPACING_PX - rail.clientHeight / 2;
+                    setRailScrollTop(rail.scrollTop);
+                    requestAnimationFrame(() =>
+                      rail
+                        .querySelector<HTMLElement>(`[data-rail-index="${position}"]`)
+                        ?.focus({ preventScroll: true })
+                    );
+                  }}
+                  data-rail-index={idx}
                   onFocus={() => setPreviewTurn(item.turn)}
                   onBlur={() => setPreviewTurn(null)}
                 />

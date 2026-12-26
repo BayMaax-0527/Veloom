@@ -308,6 +308,8 @@ const api: VeloomApi = {
         linkedActionId?: string | null;
       }
     ) => ipcRenderer.invoke("veloom:sessions:updateConfig", sessionId, patch),
+    getMessagesSince: (sessionId: string, token: string | null) =>
+      ipcRenderer.invoke("veloom:sessions:getMessagesSince", sessionId, token),
     getMessages: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:getMessages", sessionId),
     compact: (sessionId: string) => ipcRenderer.invoke("veloom:sessions:compact", sessionId),
     exportMarkdown: (params: { sessionId: string; messageId?: string; saveToSpace?: boolean }) =>
@@ -545,6 +547,7 @@ const api: VeloomApi = {
     probeOfficialClis: () => ipcRenderer.invoke("veloom:usage:probeOfficialClis"),
   },
   search: {
+    cancelGlobal: () => ipcRenderer.invoke("veloom:search:cancelGlobal"),
     global: (projectId: string | null, query: string) =>
       ipcRenderer.invoke("veloom:search:global", projectId, query),
   },

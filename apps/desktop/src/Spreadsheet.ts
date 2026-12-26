@@ -1,6 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
-import { computeFileRevisionSha256 } from "./FileSnapshotStore.js";
+import { runFileJob } from "./FileJob.js";
+import { officeWorkerSemaphore } from "./LocalMediaLimiter.js";
+import { computeBufferSha256 } from "./FileSnapshotStore.js";
 import ExcelJS from "exceljs";
 import type JSZip from "jszip";
 import { sniffDelimitedEncoding } from "@veloom/shared/DocumentSpreadsheet.js";
@@ -111,16 +113,16 @@ export function decodeDelimitedBuffer(buf: Buffer): string {
   }
 }
 
-async function readDelimitedSheet(filePath: string, ext: string) {
-  const rawBuf = await readFile(filePath);
+async function readDelimitedSheet(source: string | Buffer, ext: string) {
+  const rawBuf = typeof source === "string" ? await readFile(source) : source;
   const rows = parseDelimitedRows(decodeDelimitedBuffer(rawBuf), ext === ".tsv" ? "\t" : ",");
   return { name: ext === ".tsv" ? "TSV" : "CSV", rows };
 }
 
 const LARGE_XLSX_OOXML_FASTPATH_BYTES = 8 * 1024 * 1024;
 
-async function readWorkbook(filePath: string): Promise<LoadedWorkbook> {
-  const rawBuf = await readFile(filePath);
+async function readWorkbook(source: string | Buffer): Promise<LoadedWorkbook> {
+  const rawBuf = typeof source === "string" ? await readFile(source) : source;
   let zip: JSZip | null = await loadBoundedOfficeZip(rawBuf);
   const tracker: ZipByteTracker = { totalUncompressedBytes: 0 };
   for (const entry of Object.values(zip.files)) {
@@ -209,12 +211,38 @@ export async function readSpreadsheetCells(filePath: string) {
   return cells;
 }
 
+// Reuse only bounded views, keyed by the digest of the exact bytes read.
+// A new read still checks access and catches external edits, even with equal mtimes.
+const previewCache = new Map<string, SpreadsheetPreviewData>();
 export async function readSpreadsheetPreview(
   filePath: string,
   target?: SpreadsheetSearchLocation
 ): Promise<SpreadsheetPreviewData> {
   await assertSpreadsheetWithinSizeLimit(filePath);
   const ext = extname(filePath).toLowerCase();
+  const bytes = await readFile(filePath);
+  if (bytes.length > MAX_SPREADSHEET_BYTES) throw new Error("表格文件超过预览大小上限");
+  const revision = computeBufferSha256(bytes);
+  const key = JSON.stringify([revision, ext, target?.sheet, target?.row, target?.column]);
+  const cached = previewCache.get(key);
+  if (cached) return structuredClone(cached);
+  const result =
+    bytes.byteLength >= 128 * 1024
+      ? await officeWorkerSemaphore.run(() => runFileJob({ type: "sheet", ext, bytes, target }))
+      : await previewSpreadsheetBytes(bytes, ext, target);
+  const view = { ...result, revision };
+  if (view.sheets.length <= 8 && JSON.stringify(view).length <= 512 * 1024) {
+    if (previewCache.size >= 4) previewCache.delete(previewCache.keys().next().value!);
+    previewCache.set(key, structuredClone(view));
+  }
+  return view;
+}
+
+export async function previewSpreadsheetBytes(
+  bytes: Buffer,
+  ext: string,
+  target?: SpreadsheetSearchLocation
+): Promise<SpreadsheetPreviewData> {
   const sheets: SpreadsheetSheetPreview[] = [];
   let truncated = false;
 
@@ -243,11 +271,11 @@ export async function readSpreadsheetPreview(
   }
 
   if (ext === ".csv" || ext === ".tsv") {
-    const sheet = await readDelimitedSheet(filePath, ext);
+    const sheet = await readDelimitedSheet(bytes, ext);
     const width = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
     preview(sheet.name, sheet.rows.length, width, (r, c) => sheet.rows[r][c] ?? "");
   } else {
-    const loaded = await readWorkbook(filePath);
+    const loaded = await readWorkbook(bytes);
     if (loaded.kind === "exceljs") {
       for (const sheet of loaded.workbook.worksheets) {
         preview(sheet.name, sheet.rowCount, sheet.columnCount, (r, c) =>
@@ -271,6 +299,5 @@ export async function readSpreadsheetPreview(
       }
     }
   }
-  const revision = await computeFileRevisionSha256(filePath).catch(() => null);
-  return { sheets, truncated, ...(revision ? { revision } : {}) };
+  return { sheets, truncated };
 }

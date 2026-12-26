@@ -278,7 +278,7 @@ export function initAgentRuntimeServices(rt: MainRuntime, dataDir: string): void
       const budget = rt.cachedPreferences.budget;
       if (!budget?.pauseBackgroundOnLimit || !rt.db) return null;
       const usdOf = (range: "today" | "30d") =>
-        rt.db.getUsageStats(range, null).totals.costsByCurrency?.USD ?? 0;
+        rt.db.getUsageStats(range, null, "budget").totals.costsByCurrency?.USD ?? 0;
       if (
         budget.dailyLimitUsd != null &&
         budget.dailyLimitUsd > 0 &&

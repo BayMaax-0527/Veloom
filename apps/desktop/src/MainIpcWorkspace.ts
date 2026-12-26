@@ -492,7 +492,7 @@ export function registerWorkspaceIpc(rt: MainRuntime): void {
     "veloom:files:readOfficePreview",
     async (_e, filePath: string, projectRoot: string) => {
       const safeFile = await assertInside(filePath, projectRoot);
-      return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"));
+      return readOfficePreviewData(safeFile, join(rt.dataDir, "preview-cache"), true);
     },
     { argsSchema: twoPathsArgs }
   );

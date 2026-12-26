@@ -1,3 +1,4 @@
+import { useTranscriptWindow } from "./UseTranscriptWindow.js";
 import { formatSessionTitle } from "@veloom/shared/I18n.js";
 import type { PreviewArtifact } from "../components/RightWorkbenchTypes.js";
 import {
@@ -288,32 +289,41 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
     setEditingUserMsgText("");
   }, [activeSession?.id]);
 
+  const { from, to, before, after, requestJump } = useTranscriptWindow(
+    messages,
+    chatScrollRef,
+    activeSession?.id,
+    messageTargetId,
+    editingUserMsgId
+  );
   const handleJumpToSearchMatch = useCallback(
     (msgId: string) => {
       stickToBottomRef.current = false;
       setFindMatchedMsgId(msgId);
-      const container = chatScrollRef.current;
-      const el = container?.querySelector(`[data-message-id="${CSS.escape(msgId)}"]`) as HTMLElement | null;
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      requestJump({ id: msgId, align: "center" });
     },
-    [chatScrollRef, stickToBottomRef]
+    [requestJump, stickToBottomRef]
   );
-
-  const turnRailItems = useMemo<ChatTurnRailItem[]>(
-    () => buildChatTurnRailItems(messages, activeLiveTurn, locale),
-    [messages, activeLiveTurn, locale]
-  );
+  const railHistory = useMemo(() => buildChatTurnRailItems(messages, null, locale), [messages, locale]);
+  const turnRailItems = useMemo<ChatTurnRailItem[]>(() => {
+    if (!activeLiveTurn || !railHistory.length) return railHistory;
+    const last = railHistory.at(-1)!;
+    const tail = messages.findLastIndex((m) => m.id === last.messageId);
+    const [item] = buildChatTurnRailItems(messages.slice(tail), activeLiveTurn, locale);
+    return [...railHistory.slice(0, -1), { ...item, turn: last.turn }];
+  }, [messages, railHistory, activeLiveTurn, locale]);
 
   const handleJumpToTurn = useCallback(
     (item: ChatTurnRailItem) => {
       stickToBottomRef.current = false;
+      requestJump({ id: item.messageId, align: "start" });
       setFlashedTurnMsgId(item.messageId);
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => {
         setFlashedTurnMsgId((cur) => (cur === item.messageId ? null : cur));
       }, 900);
     },
-    [stickToBottomRef]
+    [stickToBottomRef, requestJump]
   );
 
   const submitEditResend = async (messageId: string) => {
@@ -384,8 +394,10 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                 <div className="vl-quick-empty-sub">{t("ah.timeline.quickEmptySub")}</div>
               </div>
             )}
-            {messages.map((m, idx) =>
-              m.role === "user" ? (
+            {before > 0 && <div aria-hidden="true" style={{ height: before }} />}
+            {messages.slice(from, to).map((m, i) => {
+              const idx = i + from;
+              return m.role === "user" ? (
                 <div
                   className="msg-row user"
                   key={m.id}
@@ -704,9 +716,9 @@ export function AppChatTimeline(props: AppChatTimelineProps) {
                     }
                   />
                 </div>
-              )
-            )}
-
+              );
+            })}
+            {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
             {activeLiveTurn &&
               (() => {
                 const matchesSession =

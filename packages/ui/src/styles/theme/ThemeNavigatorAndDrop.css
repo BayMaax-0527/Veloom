@@ -7,6 +7,7 @@
   z-index: var(--vl-z-raised);
   pointer-events: none;
   container-type: inline-size;
+  overflow: clip;
 }
 
 .vl-turn-frame {
@@ -23,7 +24,7 @@
 
 .vl-turn-scroller {
   position: relative;
-  max-height: inherit;
+  max-height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
