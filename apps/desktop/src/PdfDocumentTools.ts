@@ -260,8 +260,11 @@ async function readPdfTool(
           ...(startPage > 1 ? { note: "OCR fallback currently inspects leading pages from page 1." } : {}),
         };
       }
-    } catch {
-      // ignore fallback error
+    } catch (err) {
+      if (ctx.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw err;
+      }
+      // ignore non-abort fallback error
     }
   }
 
@@ -356,6 +359,7 @@ type PreparedPdfEdit =
 
 async function runLockedPdfEditWrite(params: {
   targetPath: string;
+  sourcePath?: string;
   ctx: PdfDocumentToolContext;
   recomputeUnderLock: boolean;
   expectedRevision?: string;
@@ -372,8 +376,9 @@ async function runLockedPdfEditWrite(params: {
     params.targetPath,
     async () => {
       if (params.expectedRevision) {
-        const currentBytes = await readFile(params.targetPath).catch(() => null);
-        if (currentBytes && computeBufferSha256(currentBytes) !== params.expectedRevision) {
+        const revPath = params.sourcePath ?? params.targetPath;
+        const currentBytes = await readFile(revPath).catch(() => null);
+        if (!currentBytes || computeBufferSha256(currentBytes) !== params.expectedRevision) {
           return {
             isError: true,
             outputText: "PDF file changed on disk since last read (expectedRevision mismatch).",
@@ -525,6 +530,7 @@ async function editPdfTool(
     if (action === "split" || action === "extract_pages") {
       return await runLockedPdfEditWrite({
         targetPath: outResolved.path,
+        sourcePath: src.path,
         ctx,
         recomputeUnderLock: isInPlace,
         expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
@@ -566,6 +572,7 @@ async function editPdfTool(
     if (action === "reorder_rotate_delete") {
       return await runLockedPdfEditWrite({
         targetPath: outResolved.path,
+        sourcePath: src.path,
         ctx,
         recomputeUnderLock: isInPlace,
         expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
@@ -619,6 +626,7 @@ async function editPdfTool(
     if (action === "watermark_header_footer") {
       return await runLockedPdfEditWrite({
         targetPath: outResolved.path,
+        sourcePath: src.path,
         ctx,
         recomputeUnderLock: isInPlace,
         expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
@@ -651,6 +659,7 @@ async function editPdfTool(
     if (action === "fill_form") {
       return await runLockedPdfEditWrite({
         targetPath: outResolved.path,
+        sourcePath: src.path,
         ctx,
         recomputeUnderLock: isInPlace,
         expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
@@ -685,8 +694,10 @@ async function editPdfTool(
     }
     return await runLockedPdfEditWrite({
       targetPath: outResolved.path,
+      sourcePath: src.path,
       ctx,
       recomputeUnderLock: isInPlace,
+      expectedRevision: typeof args.expectedRevision === "string" ? args.expectedRevision : undefined,
       prepare: async () => {
         const srcBytes = await readValidatedPdfBytes(src.path, src.relativePath);
         const doc = await loadEditablePdfDocument(srcBytes, src.relativePath);

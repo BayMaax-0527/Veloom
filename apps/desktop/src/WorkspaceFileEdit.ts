@@ -71,7 +71,7 @@ function findClosestSnippet(content: string, needle: string): string {
     needleLines
       .join(" ")
       .toLowerCase()
-      .split(/[^a-z0-9_]+/)
+      .split(/[^\p{L}\p{N}_]+/u)
       .filter((t) => t.length >= 2)
   );
   if (needleTokens.size === 0) return "";

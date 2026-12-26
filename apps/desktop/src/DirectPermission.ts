@@ -37,16 +37,27 @@ export async function requestDirectPermission(
   if (!current()) return false;
   const isMcpCall = params.permKey.startsWith('["mcp",');
   if (isMcpCall) {
-    if (!params.onceOnly && params.isReadOnly && policy.autoApproveExternalMcpReads) {
+    if (
+      !params.onceOnly &&
+      !params.requireLiveConfirm &&
+      params.isReadOnly &&
+      policy.autoApproveExternalMcpReads
+    ) {
       return true;
     }
   } else {
-    if (!params.onceOnly && params.isReadOnly && policy.autoApproveProjectReads) {
+    if (
+      !params.onceOnly &&
+      !params.requireLiveConfirm &&
+      params.isReadOnly &&
+      policy.autoApproveProjectReads
+    ) {
       return true;
     }
     if (
       !isLoomi &&
       !params.onceOnly &&
+      !params.requireLiveConfirm &&
       params.kind === "edit" &&
       params.permKey.startsWith("edit::") &&
       policy.autoApproveProjectWrites
@@ -65,7 +76,8 @@ export async function requestDirectPermission(
         dataDir: rt.dataDir,
       });
       if (verdict.decision === "deny") return false;
-      if (verdict.decision === "allow" && !isLoomi && !params.onceOnly) return true;
+      if (verdict.decision === "allow" && !isLoomi && !params.onceOnly && !params.requireLiveConfirm)
+        return true;
     }
   }
   const approvedSet = rt.apiSessionApprovedPermissions.get(cacheKey) ?? new Set<string>();
@@ -73,7 +85,11 @@ export async function requestDirectPermission(
   const rememberKey = params.rememberKey ?? params.permKey;
   const unscopedCommand = params.permKey.startsWith("execute::") && !params.rememberKey;
   const allowRemember =
-    !unscopedCommand && !params.onceOnly && !skipRemember && Boolean(policy.rememberSessionApprovals);
+    !unscopedCommand &&
+    !params.onceOnly &&
+    !params.requireLiveConfirm &&
+    !skipRemember &&
+    Boolean(policy.rememberSessionApprovals);
   if (allowRemember && approvedSet.has(rememberKey)) {
     return true;
   }

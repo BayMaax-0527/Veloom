@@ -23,7 +23,11 @@ import type {
   MessageRecord,
 } from "@veloom/shared/Types.js";
 import type { LoomToolCall } from "@veloom/shared/LoomTools";
-import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomUUID } from "node:crypto";
+import { relative, resolve } from "node:path";
+import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
+import type { TurnTelemetryTracker } from "./DirectUsageCounter.js";
 import { writeStateJson } from "@veloom/shared/StateFiles.js";
 import type { DocumentScope } from "@veloom/shared/DocumentReader.js";
 import type { ChatMatterReferences } from "./ChatMatterReferences.js";
@@ -58,7 +62,6 @@ import { loadWorkspaceInstructions } from "./WorkspaceInstructionsLoader.js";
 import { buildApiWorkspaceToolset, type WorkspaceWebSearchBinding } from "./WorkspaceTools.js";
 import type { ConcurrentPromptTracker } from "./AcpTurnSteer.js";
 import { promptNative } from "./NativeMaterials.js";
-import { relative } from "node:path";
 
 type Workspace = Pick<ProjectRecord, "id" | "name" | "path">;
 export type TurnModel = Pick<SessionRecord, "providerId" | "modelId" | "thoughtLevel" | "modeId">;
@@ -97,6 +100,7 @@ export async function openDirectWorkspace({
   access,
   turnId,
   anchorMessageId,
+  telemetry,
 }: TurnInput & {
   providerId: string;
   approvalCacheKey?: string;
@@ -110,6 +114,7 @@ export async function openDirectWorkspace({
   webSearch?: WorkspaceWebSearchBinding;
   turnId?: string;
   anchorMessageId?: string | null;
+  telemetry?: TurnTelemetryTracker;
 }) {
   const revision = rt.liveSessionRevision;
   const localRevision = rt.sessionRevisions?.get(sessionId);
@@ -131,10 +136,17 @@ export async function openDirectWorkspace({
     providerId,
   });
   const permissionPolicy = await rt.configStore.getPermissionPolicy();
-  const ask = (
+  const ask = async (
     permission: import("./ExternalToolPermissions.js").ToolPermission,
     connectorSignal?: AbortSignal
-  ) => requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey);
+  ) => {
+    const started = Date.now();
+    try {
+      return await requestDirectPermission(rt, sessionId, permission, connectorSignal, approvalCacheKey);
+    } finally {
+      telemetry?.addApprovalWait(Date.now() - started);
+    }
+  };
   const task = taskAuthorization({
     root: project.path,
     access,
@@ -228,7 +240,8 @@ export async function openDirectWorkspace({
     ...(canMountGoal ? { goal: { sessionId, driver: rt.goalDriver } } : {}),
   };
   const taintGuard = new TurnTaintGuard();
-  let currentExecutingTool = "";
+  const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
+  const resolvedProjectRoot = resolve(project.path);
   const checkpointRecorder =
     !isLoomiTurn && rt.dataDir && typeof rt.db?.getRawDatabase === "function"
       ? createTurnCheckpointRecorder({
@@ -309,11 +322,17 @@ export async function openDirectWorkspace({
           })
         : undefined,
     authorize: async (permission, connectorSignal, reviewed) => {
-      const gated = applyTaintGateToPermission(taintGuard, currentExecutingTool, permission);
+      const ctx = toolExecContext.getStore();
+      const targetFilePath = permission.file?.path;
+      const isOutsideProject =
+        ctx?.isOutsideProject ||
+        Boolean(targetFilePath && !isContainedPathForPlatform(resolve(targetFilePath), resolvedProjectRoot));
+      const gated = applyTaintGateToPermission(taintGuard, ctx?.toolName ?? "", permission, isOutsideProject);
       const granted = await task.authorize(gated, connectorSignal, reviewed);
       if (granted) await verify?.();
       return granted && current();
     },
+    onMcpConnectDuration: (ms) => telemetry?.addMcpConnect(ms),
     skills: skillContext.skills,
     cliPlugins: skillContext.cli,
     listMcpServers: async () => {
@@ -382,23 +401,42 @@ export async function openDirectWorkspace({
     },
     signal,
   });
-  const origExecuteTool = rawToolset.executeTool;
-  const wrappedExecuteTool: typeof origExecuteTool = async (toolName, toolArgs, toolSignal) => {
-    const prevTool = currentExecutingTool;
-    currentExecutingTool = toolName;
-    try {
-      const res = await origExecuteTool(toolName, toolArgs, toolSignal);
-      if (!res.isError && isUntrustedExternalTool(toolName)) {
-        taintGuard.markTainted(toolName);
-      }
-      return res;
-    } finally {
-      currentExecutingTool = prevTool;
-    }
+  const wrapExecuteWithTaint = (inner: typeof rawToolset.executeTool): typeof rawToolset.executeTool => {
+    return async (toolName, toolArgs, toolSignal) => {
+      const rawPathArg =
+        typeof toolArgs.path === "string"
+          ? toolArgs.path
+          : typeof toolArgs.outputPath === "string"
+            ? toolArgs.outputPath
+            : typeof toolArgs.filePath === "string"
+              ? toolArgs.filePath
+              : "";
+      const isOutsideProject = Boolean(
+        rawPathArg.trim() &&
+          !isContainedPathForPlatform(resolve(resolvedProjectRoot, rawPathArg), resolvedProjectRoot)
+      );
+      return await toolExecContext.run({ toolName, isOutsideProject }, async () => {
+        const res = await inner(toolName, toolArgs, toolSignal);
+        if (!res.isError && isUntrustedExternalTool(toolName)) {
+          taintGuard.markTainted(toolName);
+        }
+        return res;
+      });
+    };
   };
+  const wrappedExecuteTool = wrapExecuteWithTaint(rawToolset.executeTool);
+  const origActivateFallbackSearch = rawToolset.activateFallbackSearch;
   const toolset = {
     ...rawToolset,
     executeTool: wrappedExecuteTool,
+    activateFallbackSearch: async (svc: Parameters<typeof origActivateFallbackSearch>[0]) => {
+      const activated = await origActivateFallbackSearch(svc);
+      if (!activated) return null;
+      return {
+        ...activated,
+        executeTool: wrapExecuteWithTaint(activated.executeTool),
+      };
+    },
     get tools() {
       return typeof rawToolset.getTools === "function" ? rawToolset.getTools() : rawToolset.tools;
     },
@@ -409,6 +447,8 @@ export async function openDirectWorkspace({
     },
   };
 
+  // Keep static system prompt sections first for LLM prompt-prefix cache stability;
+  // dynamic per-turn state (Plan Mode, local-only guidance, deferred catalogs) is appended at the tail.
   systemParts.push(
     `你是 Veloom 本地工作台中的 AI 助手。当前项目名称：${project.name}，项目根目录：${project.path}。`,
     `请尽量直接给出结构清晰的 Markdown 回复；需要读取 PDF（含页码范围、目录书签、AcroForm 表单字段与扫描件 OCR 回退）或对 PDF 进行合并、拆分、抽页、重排旋转删页、加水印页眉页脚、填表与标准审阅批注时优先调用 veloom_read_pdf / veloom_edit_pdf（审阅引用可用 [描述](file.pdf#p页码&quote=原文) 定位高亮）；读取 Word/Excel/PPT 或分页续读长文件时调用 veloom_read_document 或 read_project_file；需要检索、局部修改项目文件、读取公开网页或运行命令时可调用 search_project_files、edit_project_file、web_fetch、veloom_run_command 及外部 MCP 工具；修改用户正在查看的文档时优先调用 veloom_propose_edit 提交可对比采纳的草稿，修改思维导图 (.vmap) 时优先调用 veloom_propose_mindmap_edit 提交可逐项勾选的修订；需要新建正式 Word/Excel/PPT 成品时调用 veloom_generate_docx / veloom_generate_xlsx / veloom_generate_pptx，需要在保留原格式的前提下修改现有 Excel (.xlsx) 或 Word (.docx) 文件时优先调用 veloom_edit_xlsx / veloom_edit_docx。凡是新建文档、表格、演示、脑图、图表或成组文件夹且用户未明确指定存放目录时，默认统一保存至项目内的「${SPACE_INBOX_DIR_NAME}/」目录。`
@@ -416,15 +456,9 @@ export async function openDirectWorkspace({
   systemParts.push(
     "按照本轮工具清单直接调用可用工具。权限由宿主在执行时核对，不要在聊天中重复询问授权。拒绝后停止相同操作，不通过其他工具绕过。"
   );
-  if (access?.readOnly) systemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
-  if (webSearch?.plan.localOnlyGuidance) {
-    systemParts.push(webSearch.plan.localOnlyGuidance);
-  }
   systemParts.push(buildDeliverableReferencePrompt());
   if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
     systemParts.push(buildWorkflowToolsPrompt());
-    const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
-    if (planPrompt) systemParts.push(planPrompt);
   }
   if (canMountJobs) {
     systemParts.push(buildBackgroundJobsPrompt());
@@ -455,12 +489,6 @@ export async function openDirectWorkspace({
     );
   }
   systemParts.push(...buildCollabSystemPrompts(collab));
-  if (toolset.mcpCatalogPrompt) {
-    systemParts.push(toolset.mcpCatalogPrompt);
-  }
-  if (toolset.builtinToolsPromptHint) {
-    systemParts.push(toolset.builtinToolsPromptHint);
-  }
   const workspaceInstructions = await loadWorkspaceInstructions({
     projectRoot: project.path,
     focusPaths: [...sessionAuthorizedPaths],
@@ -476,8 +504,27 @@ export async function openDirectWorkspace({
   const guide = surfaceGuide(skillContext.skills);
   if (guide) systemParts.push(guide);
   if (skillContext.selectedSkillPrompt) systemParts.push(skillContext.selectedSkillPrompt);
+  // Dynamic per-turn tail (placed last to maximize upstream prompt prefix cache hits)
+  if (access?.readOnly) systemParts.push("本轮只读，不执行命令、修改文件或建立持续关注。");
+  if (webSearch?.plan.localOnlyGuidance) {
+    systemParts.push(webSearch.plan.localOnlyGuidance);
+  }
+  if (!isLoomiTurn && !managed && rt.sessionWorkflows) {
+    const planPrompt = buildPlanModeSystemPrompt(rt.sessionWorkflows.getPlanMode(sessionId));
+    if (planPrompt) systemParts.push(planPrompt);
+  }
+  if (toolset.mcpCatalogPrompt) {
+    systemParts.push(toolset.mcpCatalogPrompt);
+  }
+  if (toolset.builtinToolsPromptHint) {
+    systemParts.push(toolset.builtinToolsPromptHint);
+  }
 
-  return { toolset, systemParts };
+  return {
+    toolset,
+    systemParts,
+    markExternalTainted: (source: string) => taintGuard.markTainted(source),
+  };
 }
 
 export function apiPrompt(blocks: ContentBlock[]): ApiChatTurnMessage {
@@ -607,13 +654,18 @@ export async function executeNative({
     projectRoot: project.path,
     focusPaths: [...sessionAuthorizedPaths],
   }).catch(() => ({ prompt: "", sources: [] }));
+  const workspaceInstHash = workspaceInstructions.prompt
+    ? createHash("sha256").update(workspaceInstructions.prompt).digest("hex")
+    : "";
   const customInstructions = rt.cachedPreferences.agent?.customInstructions?.trim();
   const customPrefix =
     !nativeCommand && customInstructions && !entry.customInstructionsInjected
       ? `<veloom_user_instructions>\n${customInstructions}\n</veloom_user_instructions>`
       : "";
   const workspacePrefix =
-    !nativeCommand && !entry.customInstructionsInjected ? workspaceInstructions.prompt : "";
+    !nativeCommand && workspaceInstHash && entry.workspaceInstructionsHash !== workspaceInstHash
+      ? workspaceInstructions.prompt
+      : "";
   const injectedLead = [
     planPrompt,
     workspacePrefix,
@@ -666,6 +718,7 @@ export async function executeNative({
     if (!nativeCommand && !signal.aborted && result.stopReason !== "cancelled") {
       entry.handoffInjected = true;
       if (customPrefix) entry.customInstructionsInjected = true;
+      if (workspacePrefix && workspaceInstHash) entry.workspaceInstructionsHash = workspaceInstHash;
     }
     await entry.mediaWorkQueue.catch(() => {});
     await syncNewDraftsFromDisk(rt);

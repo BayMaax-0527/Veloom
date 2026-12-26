@@ -7,7 +7,11 @@ const CONNECTOR_BACKOFF_BASE_MS = 30_000;
 const CONNECTOR_BACKOFF_MAX_MS = 600_000;
 const CONNECTOR_QUARANTINE_FAILURES = 6;
 
-const watchFailureCounts = new WeakMap<Probe, number>();
+const watchFailureCounts = new Map<string, number>();
+
+function watchFailureKey(probe: Probe): string {
+  return probe.source ? `${probe.source}::${probe.policy}` : `policy:${probe.policy}`;
+}
 
 export function computeConnectorBackoffMs(failures: number): number {
   const step = Math.max(0, Math.min(failures - 1, 5));
@@ -40,18 +44,24 @@ export async function watchProbe(
   }
   const fail = async () => {
     if (context.listenerSignal.aborted || probe.plan !== plan || deliberate) return;
-    const failures = (watchFailureCounts.get(probe) ?? 0) + 1;
-    watchFailureCounts.set(probe, failures);
+    const key = watchFailureKey(probe);
+    const failures = (watchFailureCounts.get(key) ?? 0) + 1;
+    watchFailureCounts.delete(key);
+    watchFailureCounts.set(key, failures);
+    if (watchFailureCounts.size > 256) {
+      const oldest = watchFailureCounts.keys().next().value;
+      if (oldest !== undefined) watchFailureCounts.delete(oldest);
+    }
     const quarantined = failures >= CONNECTOR_QUARANTINE_FAILURES;
-    const delayMs = quarantined ? CONNECTOR_BACKOFF_MAX_MS : computeConnectorBackoffMs(failures);
+    const delayMs = computeConnectorBackoffMs(failures);
     await context.publish({
       status: "limited",
       review: "failed",
       changes: [],
       reason: quarantined
-        ? `原生监听连续失败 ${failures} 次，已自动降频隔离（需手动重试或修改配置）`
+        ? `原生监听连续失败 ${failures} 次，已停止自动重连并隔离（需手动重试或修改配置）`
         : "原生监听中断，将按退避策略重连并补查",
-      nextProbeAt: new Date(Date.now() + delayMs).toISOString(),
+      ...(!quarantined ? { nextProbeAt: new Date(Date.now() + delayMs).toISOString() } : {}),
     });
   };
   probe.stop = stop;
@@ -66,7 +76,7 @@ export async function watchProbe(
       session.check();
       const result = await read(quota);
       session.check();
-      watchFailureCounts.delete(probe);
+      watchFailureCounts.delete(watchFailureKey(probe));
       await context.publish(result);
     } catch {
       session.close();

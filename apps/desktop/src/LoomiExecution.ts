@@ -3,6 +3,7 @@ import { hasInlineSurface, surfaceProgress } from "@veloom/shared/surface/Surfac
 import { openLoomiTask } from "@veloom/context-loom/lite/LoomCoordination";
 import { recheckAnswer } from "./LoomiRecheck.js";
 import { basename } from "node:path";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import { check, requireItem, hash } from "@veloom/context-loom/core/Contracts";
 import type { LiteIO } from "@veloom/context-loom/lite/LoomWork";
 import type { LoomLiteDb } from "@veloom/context-loom/lite/LoomLiteDb";
@@ -348,6 +349,16 @@ export async function executeLoomi(
         pendingToolSearchCount = 0;
         pendingNativeSearchCount = 0;
         try {
+          const hasUpstreamCost =
+            typeof u.cost?.amount === "number" && Number.isFinite(u.cost.amount) && u.cost.amount > 0;
+          const estUsd =
+            !hasUpstreamCost && (u.inputTokens ?? 0) + (u.outputTokens ?? 0) > 0
+              ? estimateModelCostUsd(modelId, {
+                  inputTokens: u.inputTokens ?? 0,
+                  outputTokens: u.outputTokens ?? 0,
+                  cachedTokens: u.cachedTokens ?? 0,
+                })
+              : null;
           rt.db.recordUsageEvent({
             ...usage,
             modelId,
@@ -359,8 +370,10 @@ export async function executeLoomi(
             totalTokens: u.totalTokens ?? u.used,
             contextUsed: u.used,
             contextSize: u.size,
-            costAmount: u.cost?.amount,
-            costCurrency: u.cost?.currency,
+            costAmount: hasUpstreamCost ? u.cost?.amount : estUsd && estUsd > 0 ? estUsd : undefined,
+            costCurrency: hasUpstreamCost ? u.cost?.currency : estUsd && estUsd > 0 ? "USD" : undefined,
+            costEstimated: !hasUpstreamCost && Boolean(estUsd && estUsd > 0),
+            actorKind: "loomi",
             searchCount: roundSearchCount,
             durationMs,
           });

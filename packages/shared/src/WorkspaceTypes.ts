@@ -361,6 +361,7 @@ export interface ProjectContentSearchMatch {
   text: string;
   matchStart: number;
   matchEnd: number;
+  isContext?: boolean;
 }
 
 export interface ProjectContentSearchFileGroup {

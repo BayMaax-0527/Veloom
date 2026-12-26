@@ -1,5 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolve } from "node:path";
 import { runApiTurn } from "@veloom/acp-gateway";
 import type { TaskAccess } from "@veloom/shared/TaskAccess.js";
+import { isContainedPathForPlatform } from "@veloom/shared/WinFsHelpers.js";
 import { buildPlanModeSystemPrompt } from "./AgentWorkflowSchemas.js";
 import { buildCollabSystemPrompts, type WorkspaceCollabBindings } from "./CollabToolsRegistry.js";
 import { requestDirectPermission } from "./DirectPermission.js";
@@ -10,6 +13,7 @@ import { resolveSystemProxyActive } from "./MainRuntimeSystem.js";
 import { systemCliProxy } from "./MarketplaceActions.js";
 import { loadSkillContext } from "./SkillContext.js";
 import type { SubagentDirectRunParams } from "./SubagentService.js";
+import { applyTaintGateToPermission, isUntrustedExternalTool, TurnTaintGuard } from "./TurnTaintGuard.js";
 import { buildApiWorkspaceToolset } from "./WorkspaceTools.js";
 
 const DEFAULT_PROXY_PROBE_URL = "https://example.com";
@@ -142,7 +146,10 @@ export async function runDesktopDirectSubagent(
       : {}),
   };
 
-  const toolset = await buildApiWorkspaceToolset({
+  const taintGuard = new TurnTaintGuard();
+  const toolExecContext = new AsyncLocalStorage<{ toolName: string; isOutsideProject: boolean }>();
+  const resolvedProjectRoot = resolve(params.projectRoot);
+  const rawToolset = await buildApiWorkspaceToolset({
     access: childAccess,
     sessionKey: params.agentId,
     mcpFetch: electronFetch,
@@ -161,10 +168,24 @@ export async function runDesktopDirectSubagent(
         : undefined,
     collab,
     listMcpServers: async () => [],
-    authorize: async (permission, toolSignal) =>
-      await requestDirectPermission(rt, params.rootSessionId, permission, toolSignal, params.rootSessionId, {
-        lifecycleSignal: params.signal,
-      }),
+    authorize: async (permission, toolSignal) => {
+      const ctx = toolExecContext.getStore();
+      const targetPath = permission.file?.path;
+      const isOutsideProject =
+        ctx?.isOutsideProject ||
+        Boolean(targetPath && !isContainedPathForPlatform(resolve(targetPath), resolvedProjectRoot));
+      const gated = applyTaintGateToPermission(taintGuard, ctx?.toolName ?? "", permission, isOutsideProject);
+      return await requestDirectPermission(
+        rt,
+        params.rootSessionId,
+        gated,
+        toolSignal,
+        params.rootSessionId,
+        {
+          lifecycleSignal: params.signal,
+        }
+      );
+    },
     onDraft: () => syncNewDraftsFromDisk(rt),
     onWrite: (writtenPath) => {
       markAppWritten(rt, writtenPath);
@@ -172,9 +193,32 @@ export async function runDesktopDirectSubagent(
     },
     signal: params.signal,
   });
+  const toolset = {
+    ...rawToolset,
+    executeTool: async (toolName: string, toolArgs: Record<string, unknown>, toolSignal?: AbortSignal) => {
+      const rawPathArg =
+        typeof toolArgs.path === "string"
+          ? toolArgs.path
+          : typeof toolArgs.outputPath === "string"
+            ? toolArgs.outputPath
+            : "";
+      const isOutsideProject = Boolean(
+        rawPathArg.trim() &&
+          !isContainedPathForPlatform(resolve(resolvedProjectRoot, rawPathArg), resolvedProjectRoot)
+      );
+      return await toolExecContext.run({ toolName, isOutsideProject }, async () => {
+        const res = await rawToolset.executeTool(toolName, toolArgs, toolSignal);
+        if (!res.isError && isUntrustedExternalTool(toolName)) {
+          taintGuard.markTainted(toolName);
+        }
+        return res;
+      });
+    },
+  };
 
   const startedAt = Date.now();
   const usageCounter = new DirectUsageCounter();
+  const MAX_SUBAGENT_TOKENS = 400_000;
   try {
     const systemPrompt = [
       params.systemPrompt,
@@ -190,7 +234,10 @@ export async function runDesktopDirectSubagent(
     const baseRounds = rt.cachedPreferences.agent?.maxToolRounds ?? 12;
     const maxParallelToolCalls = rt.cachedPreferences.agentRuntime?.maxParallelToolCalls ?? 6;
     const subagentDeadline = AbortSignal.timeout(10 * 60 * 1000);
-    const runSignal = params.signal ? AbortSignal.any([params.signal, subagentDeadline]) : subagentDeadline;
+    const budgetAbort = new AbortController();
+    const runSignal = params.signal
+      ? AbortSignal.any([params.signal, subagentDeadline, budgetAbort.signal])
+      : AbortSignal.any([subagentDeadline, budgetAbort.signal]);
     const result = await runApiTurn({
       profile: params.profile,
       modelId: params.modelId,
@@ -216,6 +263,9 @@ export async function runDesktopDirectSubagent(
         },
         onUsage: (usage) => {
           usageCounter.add(usage);
+          if (usageCounter.totals.totalTokens >= MAX_SUBAGENT_TOKENS && !budgetAbort.signal.aborted) {
+            budgetAbort.abort(new Error(`Subagent token budget exceeded (${MAX_SUBAGENT_TOKENS})`));
+          }
         },
       },
     });

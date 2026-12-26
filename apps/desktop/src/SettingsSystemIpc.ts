@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
 import { getActiveLocale } from "@veloom/shared/I18nRuntime.js";
+import { resolveModelContextWindow } from "@veloom/shared/ModelRegistry.js";
 import { confirmedSummaryModel } from "./ChatRecipient.js";
 import { DirectUsageCounter, recordDirectTurnUsage } from "./DirectUsageCounter.js";
 import type {
@@ -627,14 +628,17 @@ export async function compactSessionHistory(
         .slice(0, 1200);
     };
 
-    const CHUNK_CHARS = 72_000;
+    const contextWindow = resolveModelContextWindow(modelId);
+    const CHUNK_CHARS = Math.max(12_000, Math.min(72_000, Math.floor(contextWindow * 2.2)));
     const chunks: string[] = [];
     for (let offset = 0; offset < transcript.length; offset += CHUNK_CHARS) {
       chunks.push(transcript.slice(offset, offset + CHUNK_CHARS));
     }
 
     const compactionStartedAt = Date.now();
-    const timer = setTimeout(() => abort.abort(), 45_000);
+    const timeoutAbort = new AbortController();
+    const summarySignal = AbortSignal.any([signal, timeoutAbort.signal]);
+    const timer = setTimeout(() => timeoutAbort.abort(new Error("compaction_timeout")), 45_000);
     let extractiveFallback = false;
     try {
       if (!current()) return stopped(unavailable);
@@ -656,7 +660,7 @@ export async function compactSessionHistory(
               acpProvider: provider,
             },
             { stage: "S1", system: systemPrompt, input: promptBody, hash: sessionId },
-            signal,
+            summarySignal,
             (res, charge) => {
               const hasTokens =
                 typeof res.tokens === "number" ||
@@ -701,7 +705,7 @@ export async function compactSessionHistory(
               tools: [],
               executeTool: async () => ({ outputText: "" }),
               nativeSearch: { enabled: false, forceDisable: true },
-              signal,
+              signal: summarySignal,
               fetchImpl: async (url, init) => {
                 if (!(await authorized()) || !current()) throw new Error(unavailable);
                 return electronFetch(url, { ...init, redirect: "error" });
@@ -739,13 +743,13 @@ export async function compactSessionHistory(
         } else {
           const partials: string[] = [];
           for (let i = 0; i < chunks.length; i += 1) {
-            if (options?.signal?.aborted) break;
+            if (signal.aborted || timeoutAbort.signal.aborted) break;
             const part = await runSummaryOnce(
               `请提取第 ${i + 1}/${chunks.length} 段历史记录的关键目标、结论、文件路径与待办：\n\n${chunks[i]}`
             );
             if (part) partials.push(part);
           }
-          if (partials.length > 0 && !options?.signal?.aborted) {
+          if (partials.length > 0 && !signal.aborted && !timeoutAbort.signal.aborted) {
             collected = await runSummaryOnce(
               `请将以下 ${partials.length} 段分块摘要合并为一份最终精炼摘要（500 字以内）：\n\n${partials.join("\n\n---\n\n")}`
             );
@@ -753,13 +757,13 @@ export async function compactSessionHistory(
           }
         }
       } catch {
-        if (options?.signal?.aborted) return stopped("压缩取消，已保留原文。");
+        if (signal.aborted) return stopped("压缩取消，已保留原文。");
         if (!(await authorized()) || !current()) return stopped(unavailable);
         collected = buildExtractiveSummary();
         extractiveFallback = true;
       }
 
-      if (options?.signal?.aborted) return stopped("压缩取消，已保留原文。");
+      if (signal.aborted) return stopped("压缩取消，已保留原文。");
       if (!collected.trim()) {
         if (!(await authorized()) || !current()) return stopped(unavailable);
         collected = buildExtractiveSummary();

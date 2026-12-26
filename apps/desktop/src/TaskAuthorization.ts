@@ -115,12 +115,19 @@ export function taskAuthorization({
       extensions.has(extname(path).toLowerCase()) &&
       !rel.split(sep).some((part) => part.startsWith("."));
     if (!safeNew) {
-      if (elevated) return check();
+      if (elevated && !p.requireLiveConfirm) return check();
       const ok = await askSingleEdit({ ...p, title: "核对单次修改 · " + rel }, ask, signal);
       if (!ok) refused.add(pathKey);
       return ok && check();
     }
-    const reusable = policy.rememberSessionApprovals !== false;
+    const reusable = policy.rememberSessionApprovals !== false && !p.requireLiveConfirm;
+    if (p.requireLiveConfirm) {
+      const ok = await askSingleEdit({ ...p, title: "核对单次新建 · " + rel }, ask, signal);
+      if (!ok) refused.add(pathKey);
+      if (!ok || !check()) return false;
+      writing.set(pathKey, parent);
+      return true;
+    }
     if (!directories.has(dirKey) && !managed && !elevated && !policy.autoApproveProjectWrites) {
       const existing = pending.get(dirKey);
       if (existing) {
@@ -190,7 +197,8 @@ export function taskAuthorization({
       // session preset. Neither can grant tools excluded by the workspace.
       const elevated = preset === "full" || (preset === "assist" && Boolean(reviewed));
       if (p.file) return fileDecision(p, elevated, signal);
-      if (p.kind === "edit") return !access?.readOnly && (elevated || askSingleEdit(p, ask, signal));
+      if (p.kind === "edit")
+        return !access?.readOnly && ((elevated && !p.requireLiveConfirm) || askSingleEdit(p, ask, signal));
       if (p.kind === "execute" && (access?.readOnly || access?.noCommands || access?.noNetwork)) return false;
       const key = webDecisionKey(p);
       if (refused.has(key)) return false;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { AcpGatewaySession, extractApiProfileId, isApiProviderId, runApiTurn } from "@veloom/acp-gateway";
+import { estimateModelCostUsd } from "@veloom/shared/ModelRegistry.js";
 import type { ScheduledTaskRecord, UsageInfo } from "@veloom/shared/Types.js";
 import { OFFICE_TOOL_NAMES, openOfficeWriteApproval } from "@veloom/workspace-mcp/OfficeWriteApproval.js";
 import { dialog, shell } from "electron";
@@ -154,6 +155,18 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
     const recordScheduleApiUsage = () => {
       if (usageRecorded) return;
       usageRecorded = true;
+      const estimatedUsd =
+        accCostAmount <= 0 && accInput + accOutput > 0
+          ? estimateModelCostUsd(usedModelId, {
+              inputTokens: accInput,
+              outputTokens: accOutput,
+              cachedTokens: accCached,
+            })
+          : null;
+      const finalCost =
+        accCostAmount > 0 ? accCostAmount : estimatedUsd && estimatedUsd > 0 ? estimatedUsd : null;
+      const finalCurrency =
+        accCostAmount > 0 ? (accCostCurrency ?? "USD") : finalCost !== null ? "USD" : null;
       try {
         rt.db.recordUsageEvent({
           sessionId: run.id,
@@ -169,8 +182,10 @@ export async function runScheduledTask(rt: MainRuntime, context: ScheduledRunCon
           totalTokens: accTotal,
           contextUsed: maxUsed,
           contextSize: maxSize,
-          costAmount: accCostAmount > 0 ? accCostAmount : null,
-          costCurrency: accCostAmount > 0 ? (accCostCurrency ?? "USD") : null,
+          costAmount: finalCost,
+          costCurrency: finalCurrency,
+          costEstimated: accCostAmount <= 0 && finalCost !== null,
+          actorKind: "schedule",
           searchCount: accSearchCount,
           durationMs: Date.now() - runStartedAt,
         });

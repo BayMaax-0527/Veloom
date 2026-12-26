@@ -296,12 +296,18 @@ export async function executeReadProjectFileTool(
       return { outputText: "附件已变化，请重新选择", isError: true };
     }
   }
+  const parseOptionalNum = (val: unknown): number | undefined => {
+    if (val === undefined || val === null) return undefined;
+    if (typeof val === "string" && val.trim() === "") return undefined;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : undefined;
+  };
   const sliced = formatNumberedFileSlice(rawContent, {
-    startLine: args.startLine !== undefined ? Number(args.startLine) : undefined,
-    endLine: args.endLine !== undefined ? Number(args.endLine) : undefined,
+    startLine: parseOptionalNum(args.startLine),
+    endLine: parseOptionalNum(args.endLine),
     lineNumbers: args.lineNumbers === true,
-    offset: args.offset !== undefined ? Number(args.offset) : undefined,
-    maxChars: args.maxChars !== undefined ? Number(args.maxChars) : undefined,
+    offset: parseOptionalNum(args.offset),
+    maxChars: parseOptionalNum(args.maxChars),
   });
   return {
     outputText: sliced.text,

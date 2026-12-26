@@ -113,6 +113,7 @@ export interface LiveSessionEntry {
   handoffInjected: boolean;
   requestedForegroundMode?: string | null;
   customInstructionsInjected: boolean;
+  workspaceInstructionsHash?: string;
   approvedPermissionKeys: Set<string>;
   nativeCommands: Set<string>;
   connectorTurn?: AbortController;

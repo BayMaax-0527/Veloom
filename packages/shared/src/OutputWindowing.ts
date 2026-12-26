@@ -180,20 +180,33 @@ export function formatNumberedFileSlice(
 
   if (!hasLineMode) {
     const maxChars = Math.max(1, Math.floor(Number(options.maxChars) || 32_000));
+    const maxLineChars = Math.max(120, Math.floor(options.maxLineChars ?? 2_000));
     const startOffset = snapUtf16Start(content, Number(options.offset) || 0);
-    const chunk = safeSliceUtf16(content, startOffset, startOffset + maxChars);
-    const nextOffset = startOffset + chunk.length < content.length ? startOffset + chunk.length : null;
+    const rawChunk = safeSliceUtf16(content, startOffset, startOffset + maxChars);
+    const nextOffset = startOffset + rawChunk.length < content.length ? startOffset + rawChunk.length : null;
     const totalLines = content.length === 0 ? 0 : content.split("\n").length;
+    const startLine = totalLines === 0 ? 1 : content.slice(0, startOffset).split("\n").length;
+    const chunkLines = rawChunk.split("\n");
+    const cappedChunk = chunkLines
+      .map((line) => {
+        const clean = line.replace(/\r$/, "");
+        return clean.length > maxLineChars
+          ? `${safeSliceUtf16(clean, 0, maxLineChars)}...[line truncated, ${clean.length} chars]`
+          : line;
+      })
+      .join("\n");
+    const endLine =
+      totalLines === 0 ? 0 : Math.min(totalLines, startLine + Math.max(0, chunkLines.length - 1));
     const text =
       nextOffset !== null
-        ? `${chunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
-        : chunk;
+        ? `${cappedChunk}\n…（已返回字符 ${startOffset}..${nextOffset} / 共 ${content.length}；如需继续读取，请传入 offset: ${nextOffset}）`
+        : cappedChunk;
     return {
       text,
       totalLines,
-      startLine: 1,
-      endLine: totalLines,
-      truncated: nextOffset !== null,
+      startLine,
+      endLine,
+      truncated: nextOffset !== null || cappedChunk !== rawChunk,
       nextStartLine: null,
       nextOffset,
     };
@@ -210,6 +223,20 @@ export function formatNumberedFileSlice(
       text: "",
       totalLines: 0,
       startLine: 1,
+      endLine: 0,
+      truncated: false,
+      nextStartLine: null,
+      nextOffset: null,
+    };
+  }
+
+  const requestedStart = Number(options.startLine);
+  if (Number.isFinite(requestedStart) && Math.floor(requestedStart) > totalLines) {
+    const req = Math.floor(requestedStart);
+    return {
+      text: `[startLine ${req} exceeds totalLines ${totalLines}]`,
+      totalLines,
+      startLine: req,
       endLine: 0,
       truncated: false,
       nextStartLine: null,

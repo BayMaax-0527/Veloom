@@ -295,7 +295,7 @@ export class BrowserBridge {
   handleManagedDownload(
     guestWebContentsId: number,
     item: DownloadItem
-  ): { managed: boolean; savePath?: string; relativePath?: string } {
+  ): { managed: boolean; blocked?: boolean; reason?: string; savePath?: string; relativePath?: string } {
     const guestRec = this.guests.get(guestWebContentsId);
     if (!guestRec) return { managed: false };
 

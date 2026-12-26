@@ -226,6 +226,7 @@ export function getUsageStats(
     maxContextSize: 0,
     ...emptyUsageRollup(),
     avgDurationMs: 0,
+    cacheHitRate: null as number | null,
   };
   const cliOnlyTotals = {
     turns: 0,
@@ -286,6 +287,10 @@ export function getUsageStats(
     }
   }
   totals.avgDurationMs = totals.turns > 0 ? Math.round(totalDurationMs / totals.turns) : 0;
+  totals.cacheHitRate =
+    totals.inputTokens > 0
+      ? Math.min(1, Math.round((totals.cachedTokens / totals.inputTokens) * 1000) / 1000)
+      : null;
 
   const maxCtxRow = db
     .prepare(
@@ -600,6 +605,7 @@ export function getUsageStats(
               u.context_used, u.context_size, u.cost_amount, u.cost_currency,
               COALESCE(u.cost_estimated, 0) AS cost_estimated,
               COALESCE(u.search_count, 0) AS search_count, u.duration_ms,
+              u.turn_id, u.actor_kind,
               u.ttft_ms, u.tool_duration_ms, u.approval_wait_ms, u.mcp_connect_ms, u.created_at
        FROM usage_events u
        ${whereClause}
@@ -624,6 +630,8 @@ export function getUsageStats(
     costEstimated: Boolean(r.cost_estimated),
     searchCount: Math.max(0, Math.round(Number(r.search_count ?? 0))),
     durationMs: Number(r.duration_ms ?? 0),
+    turnId: r.turn_id ? String(r.turn_id) : null,
+    actorKind: r.actor_kind ? String(r.actor_kind) : null,
     ttftMs: r.ttft_ms != null ? Number(r.ttft_ms) : null,
     toolDurationMs: r.tool_duration_ms != null ? Number(r.tool_duration_ms) : null,
     approvalWaitMs: r.approval_wait_ms != null ? Number(r.approval_wait_ms) : null,

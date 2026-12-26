@@ -13,6 +13,7 @@ const UNTRUSTED_EXTERNAL_TOOLS = new Set([
 const HIGH_RISK_EXPORT_TOOLS = new Set([
   "veloom_run_command",
   "veloom_run_python",
+  "veloom_session_send_message",
   "veloom_send_session_message",
 ]);
 
@@ -94,6 +95,7 @@ export function applyTaintGateToPermission(
   return {
     ...permission,
     onceOnly: true,
+    requireLiveConfirm: true,
     summary: permission.summary ? `${permission.summary}\n${note}` : note,
   };
 }

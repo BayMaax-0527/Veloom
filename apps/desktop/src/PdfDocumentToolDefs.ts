@@ -91,6 +91,11 @@ export const PDF_DOCUMENT_TOOL_DEFINITIONS: readonly ApiToolDefinition[] = [
           description:
             "Optional target PDF path inside the project (defaults to a new sibling filename such as '<name>_edited.pdf').",
         },
+        expectedRevision: {
+          type: "string",
+          description:
+            "Optional SHA-256 revision returned by veloom_read_pdf for optimistic concurrency checking before writing.",
+        },
         pages: {
           description:
             "1-based pages for split/extract_pages (string like '1-3,5' or array of page numbers).",

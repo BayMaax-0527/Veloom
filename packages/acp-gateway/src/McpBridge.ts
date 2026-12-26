@@ -784,30 +784,62 @@ export class ExternalMcpBridge {
   }
 }
 
+function collectPosixDescendantPids(rootPid: number, psOutput: string): number[] {
+  const childrenByParent = new Map<number, number[]>();
+  for (const line of psOutput.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid) || pid <= 0) continue;
+    const list = childrenByParent.get(ppid) ?? [];
+    list.push(pid);
+    childrenByParent.set(ppid, list);
+  }
+  const descendants: number[] = [];
+  const queue = [rootPid];
+  const seen = new Set<number>([rootPid]);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const child of childrenByParent.get(cur) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      descendants.push(child);
+      queue.push(child);
+    }
+  }
+  return descendants;
+}
+
+function sendPosixSignalSafe(targetPid: number, sig: NodeJS.Signals): void {
+  try {
+    process.kill(targetPid, sig);
+  } catch {
+    // already exited or permission denied
+  }
+}
+
 function terminateMcpProcessTree(pid: number): void {
   if (process.platform === "win32") {
     execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
     return;
   }
-  try {
-    process.kill(-pid, "SIGTERM");
-  } catch {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      return;
+  const killGroupAndList = (descendants: number[], sig: NodeJS.Signals) => {
+    for (const childPid of descendants.slice().reverse()) {
+      sendPosixSignalSafe(childPid, sig);
     }
-  }
-  const timer = setTimeout(() => {
     try {
-      process.kill(-pid, "SIGKILL");
+      process.kill(-pid, sig);
     } catch {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // already exited
-      }
+      sendPosixSignalSafe(pid, sig);
     }
-  }, 500);
-  timer.unref?.();
+  };
+  execFile("ps", ["-eo", "pid=,ppid="], { timeout: 1500, maxBuffer: 256 * 1024 }, (_err, stdout) => {
+    const descendants = stdout ? collectPosixDescendantPids(pid, stdout) : [];
+    killGroupAndList(descendants, "SIGTERM");
+    const timer = setTimeout(() => {
+      killGroupAndList(descendants, "SIGKILL");
+    }, 500);
+    timer.unref?.();
+  });
 }

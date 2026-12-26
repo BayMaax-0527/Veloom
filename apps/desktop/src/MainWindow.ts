@@ -147,7 +147,11 @@ function ensureHardenedGuestPartition(partitionName: string, rt: MainRuntime): v
     const managedRes =
       guestId !== null && rt.browserBridge
         ? rt.browserBridge.handleManagedDownload(guestId, item)
-        : { managed: false };
+        : { managed: false, blocked: false };
+    if (managedRes.blocked) {
+      emit("cancelled");
+      return;
+    }
     if (!managedRes.managed && typeof item.setSaveDialogOptions === "function") {
       try {
         item.setSaveDialogOptions({ defaultPath: safeFileName });
