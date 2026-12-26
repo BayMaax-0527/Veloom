@@ -226,6 +226,7 @@ export function App() {
               onToggleTheme={() =>
                 prefs.handleChangeThemePreference(prefs.theme === "light" ? "dark" : "light")
               }
+              providers={providers}
               onOpenUsage={() => app.openSettings("providers", { providersTab: "usage" })}
               onOpenSettings={() => app.openSettings(app.settingsSection)}
               setSessions={setSessions}

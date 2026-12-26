@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import test, { type TestContext } from "node:test";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WelcomeCardRow } from "../packages/ui/src/components/ChatWelcomeLaunchpadModel.js";
+import type { WelcomeQuickPill } from "../packages/ui/src/components/ChatWelcomeModel.js";
 import { buildApiChatHistory } from "../apps/desktop/src/ChatImageHistory.js";
 import { generateApiAutoSessionTitle } from "../apps/desktop/src/SessionAutoTitle.js";
 import type { MessageRecord, PromptAttachment } from "../packages/shared/src/Types.js";
@@ -800,36 +800,64 @@ test("Suggested matter text cleared alongside ordinary attachments cannot send a
   assert.deepEqual(h.sent, [{ id: "a", text: "", attachments: [file] }]);
 });
 
-async function chooseWelcomeCard(h: ChatFixture, prompt: string, target: WelcomeCardRow["target"]) {
-  let onInsert!: (prompt: string, row: WelcomeCardRow) => void;
+async function selectWelcomePill(h: ChatFixture, pill: WelcomeQuickPill) {
+  let onSelect!: (next: WelcomeQuickPill) => void;
+  let hasRetiredLaunchpad = false;
   function Host() {
     const hero = ChatWelcomeHero({ app: h.app, composerSlot: null, onOpenAuthTarget: noop });
     const children = hero.props.children.props.children;
-    onInsert = children.find(
-      (child: { props?: { onInsertPrompt?: unknown } }) => child?.props?.onInsertPrompt
-    ).props.onInsertPrompt;
+    hasRetiredLaunchpad = children.some((child: { props?: { onInsertPrompt?: unknown } }) =>
+      Boolean(child?.props?.onInsertPrompt)
+    );
+    onSelect = children.find((child: { props?: { onSelect?: unknown } }) => child?.props?.onSelect).props
+      .onSelect;
     return null;
   }
   renderToStaticMarkup(createElement(Host));
-  await act(async () => onInsert(prompt, { id: "test", title: "样本卡片", target }));
+  assert.equal(hasRetiredLaunchpad, false);
+  await act(async () => onSelect(pill));
 }
 
 test("Retired welcome cards cannot inject references or tasks. A workspace prompt replaces a removable suggestion", async (t) => {
   const h = await mount(t);
-  await chooseWelcomeCard(h, suggestion, { kind: "loom_doc", docId: "x" });
+  await selectWelcomePill(h, {
+    id: "loomi-pending",
+    kind: "loomi_pending",
+    tone: "accent",
+    label: "Loomi 有 1 项待处理",
+    tooltip: "查看待处理事项",
+  });
   assert.equal(h.app.input, "");
   assert.equal(h.app.attachments.length, 0);
   await insertMatter(h);
   assert.equal(h.app.input, suggestion);
   assert.equal(h.app.attachments[0].name, doc.title);
-  const task = "请帮我推进手动待办";
-  await chooseWelcomeCard(h, task, { kind: "todo", actionId: "manual" });
+  await selectWelcomePill(h, {
+    id: "loomi-pending",
+    kind: "loomi_pending",
+    tone: "accent",
+    label: "Loomi 有 1 项待处理",
+    tooltip: "查看待处理事项",
+  });
   assert.equal(h.app.input, suggestion);
-  await chooseWelcomeCard(h, task, { kind: "space_file", relativePath: "sample.md" });
+  const task = "请帮我推进手动待办";
+  await selectWelcomePill(h, {
+    id: "template:manual",
+    kind: "template",
+    tone: "neutral",
+    label: "手动待办",
+    tooltip: "手动待办",
+    template: {
+      id: "manual",
+      trigger: "manual",
+      title: "手动待办",
+      description: "",
+      body: task,
+      updatedAt: "2026-12-27T00:00:00Z",
+    },
+  });
   assert.equal(h.app.input, task);
   await act(async () => h.app.setAttachments([]));
-  assert.equal(h.app.input, task);
-  await chooseWelcomeCard(h, suggestion, { kind: "loom_doc", docId: "x" });
   assert.equal(h.app.input, task);
 });
 

@@ -1,23 +1,19 @@
+import { getLoomiDisplayName } from "@veloom/shared";
+import { expandPromptTemplate } from "@veloom/shared/PromptTemplates.js";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FileEntry } from "../../../shared/src/Types.js";
-import {
-  buildFallbackWelcomeGreetings,
-  buildWelcomeContextSnapshot,
-  selectDisplayWelcomeGreeting,
-} from "../../../shared/src/WelcomeGreetingHelpers.js";
 import type { AppState } from "../app/UseAppState.js";
 import { useLocale } from "../app/UseLocale.js";
 import { AuthAlertPill } from "./AuthAlertPill.js";
-import { ChatWelcomeLaunchpad } from "./ChatWelcomeLaunchpad.js";
+import type { WelcomeProjectRun } from "./ChatWelcomeLaunchpadModel.js";
 import {
-  buildWelcomeLaunchpadCards,
-  type WelcomeCardRow,
-  type WelcomeLaunchpadCard,
-  type WelcomeProjectRun,
-} from "./ChatWelcomeLaunchpadModel.js";
+  buildWelcomeQuickPills,
+  selectCalmWelcomeGreeting,
+  type WelcomeQuickPill,
+} from "./ChatWelcomeModel.js";
+import { ChatWelcomePills } from "./ChatWelcomePills.js";
 
-const projectAuxCache = new Map<string, { runs: WelcomeProjectRun[]; files: FileEntry[] }>();
+const projectRunsCache = new Map<string, WelcomeProjectRun[]>();
 
 let globalHeroVisitCounter = 0;
 
@@ -33,6 +29,7 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     loom,
     ext,
     nav,
+    prefs,
     stream,
     activeProject,
     activeProjectId,
@@ -40,50 +37,40 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     errorText,
     input,
     insertChatPrompt,
-    setScheduleView,
-    setSelectedScheduleTaskId,
-    setSelectedScheduleRunId,
   } = app;
 
   const projectKey = activeProjectId ?? "__personal__";
-  const [auxData, setAuxData] = useState<{ runs: WelcomeProjectRun[]; files: FileEntry[] }>(
-    () => projectAuxCache.get(projectKey) ?? { runs: [], files: [] }
+  const [recentRuns, setRecentRuns] = useState<WelcomeProjectRun[]>(
+    () => projectRunsCache.get(projectKey) ?? []
   );
   const [clockMs, setClockMs] = useState(() => Date.now());
   const [rotationSeed, setRotationSeed] = useState(() => globalHeroVisitCounter++);
-  const [lockedGreeting, setLockedGreeting] = useState<{ text: string; source: "llm" | "local" } | null>(
-    null
-  );
+  const [lockedGreeting, setLockedGreeting] = useState<string | null>(null);
   const inputRef = useRef(input);
   inputRef.current = input;
 
-  // Refresh auxiliary project signals (recent scheduled runs + workspace files) quietly without frame-0 flash
-  const latestRunId = stream.latestScheduleRun?.run.id ?? null;
+  // Refresh recent scheduled runs quietly without frame-0 flash
+  const latestRunId = stream?.latestScheduleRun?.run?.id ?? null;
   useEffect(() => {
-    const cached = projectAuxCache.get(projectKey);
-    if (cached) setAuxData(cached);
-    else setAuxData({ runs: [], files: [] });
+    const cached = projectRunsCache.get(projectKey);
+    if (cached) setRecentRuns(cached);
+    else setRecentRuns([]);
 
+    if (!activeProjectId || typeof window.veloom?.schedules?.listProjectRuns !== "function") return;
     let cancelled = false;
-    const runsPromise: Promise<WelcomeProjectRun[]> =
-      activeProjectId && typeof window.veloom?.schedules?.listProjectRuns === "function"
-        ? window.veloom.schedules.listProjectRuns(activeProjectId).catch(() => [])
-        : Promise.resolve([]);
-    const filesPromise: Promise<FileEntry[]> =
-      activeProject?.path && typeof window.veloom?.files?.listProjectFiles === "function"
-        ? window.veloom.files.listProjectFiles(activeProject.path, false).catch(() => [])
-        : Promise.resolve([]);
-
-    void Promise.all([runsPromise, filesPromise]).then(([runs, files]) => {
-      if (cancelled) return;
-      const next = { runs: runs.slice(0, 8), files: files.slice(0, 30) };
-      projectAuxCache.set(projectKey, next);
-      setAuxData(next);
-    });
+    void window.veloom.schedules
+      .listProjectRuns(activeProjectId)
+      .catch(() => [])
+      .then((runs) => {
+        if (cancelled) return;
+        const next = runs.slice(0, 8);
+        projectRunsCache.set(projectKey, next);
+        setRecentRuns(next);
+      });
     return () => {
       cancelled = true;
     };
-  }, [projectKey, activeProjectId, activeProject?.path, latestRunId]);
+  }, [projectKey, activeProjectId, latestRunId]);
 
   // Keep time period accurate if user leaves New Chat open across hours
   useEffect(() => {
@@ -102,133 +89,96 @@ export function ChatWelcomeHero({ app, composerSlot, onOpenAuthTarget }: ChatWel
     }
   }, [projectKey, activeSessionId]);
 
-  const snapshot = useMemo(
+  const ownerName = loom?.loom2Snapshot?.options?.selection?.name ?? null;
+  const greetingChoice = useMemo(
     () =>
-      buildWelcomeContextSnapshot({
-        selfAnchor: null,
-        actions: [],
-        docs: [],
-        activities: [],
+      selectCalmWelcomeGreeting({
+        ownerName,
         projectName: activeProject?.name ?? null,
-        recentRuns: auxData.runs,
         now: new Date(clockMs),
+        rotationSeed,
+        locale,
       }),
-    [activeProject?.name, auxData.runs, clockMs]
+    [ownerName, activeProject?.name, clockMs, rotationSeed, locale]
   );
 
-  const computedGreeting = useMemo(() => {
-    if (locale === "en-US") {
-      const englishByPeriod: Record<string, string> = {
-        morning: "Good morning — what shall we start with?",
-        forenoon: "What shall we move forward today?",
-        noon: "Ready for the afternoon's priorities?",
-        afternoon: "What shall we work on next?",
-        evening: "Wrapping up anything before the day ends?",
-        late_night: "Working late — how can I help?",
-      };
-      return {
-        text: englishByPeriod[snapshot.period] ?? "What shall we work on today?",
-        source: "local" as const,
-      };
-    }
-    return selectDisplayWelcomeGreeting({
-      cache: null,
-      snapshot,
-      rotationSeed,
-      nowMs: clockMs,
-    });
-  }, [locale, snapshot, rotationSeed, clockMs]);
-
-  // Keep a headline steady while typing only if it is still available in the live scope.
-  const allowedGreetings = useMemo(
-    () => (locale === "en-US" ? [computedGreeting.text] : buildFallbackWelcomeGreetings(snapshot)),
-    [locale, computedGreeting.text, snapshot]
-  );
-  const displayedGreeting =
-    lockedGreeting && allowedGreetings.includes(lockedGreeting.text) ? lockedGreeting : computedGreeting;
+  // Keep headline steady while the user is typing
+  const displayedText =
+    lockedGreeting && greetingChoice.candidates.includes(lockedGreeting)
+      ? lockedGreeting
+      : greetingChoice.text;
   useEffect(() => {
-    if (!inputRef.current.trim() || !lockedGreeting || !allowedGreetings.includes(lockedGreeting.text)) {
-      setLockedGreeting(computedGreeting);
+    if (!inputRef.current.trim() || !lockedGreeting || !greetingChoice.candidates.includes(lockedGreeting)) {
+      setLockedGreeting(greetingChoice.text);
     }
-  }, [allowedGreetings, computedGreeting, lockedGreeting]);
+  }, [greetingChoice, lockedGreeting]);
 
-  const cards = useMemo(
+  const loomiDisplayName = getLoomiDisplayName(prefs?.preferences?.loomiAppearance);
+  const pills = useMemo(
     () =>
-      buildWelcomeLaunchpadCards({
-        actions: [],
-        docs: [],
-        recentRuns: auxData.runs,
-        recentFiles: auxData.files,
+      buildWelcomeQuickPills({
+        skills: ext?.skills ?? [],
+        promptTemplates: prefs?.preferences?.promptTemplates ?? [],
+        recentRuns,
+        loomEnabled: Boolean(loom?.loomEnabled),
+        pendingLoomiCount: loom?.pendingTodoCount ?? 0,
+        loomiDisplayName,
         now: new Date(clockMs),
+        locale,
       }),
-    [auxData.runs, auxData.files, clockMs]
+    [
+      ext?.skills,
+      prefs?.preferences?.promptTemplates,
+      recentRuns,
+      loom?.loomEnabled,
+      loom?.pendingTodoCount,
+      loomiDisplayName,
+      clockMs,
+      locale,
+    ]
   );
 
-  const handleOpenHeader = useCallback(
-    (target: WelcomeLaunchpadCard["headerTarget"]) => {
-      if (target === "todo") {
-        void nav.setNavTab("todo");
-      } else if (target === "loom") {
-        void nav.setNavTab("loom");
-      } else if (target === "schedules") {
-        setScheduleView("history");
-        setSelectedScheduleTaskId(null);
-        setSelectedScheduleRunId(null);
-        void nav.setNavTab("schedules");
-      } else if (target === "space") {
-        void nav.setNavTab("space");
+  const handleSelectPill = useCallback(
+    (pill: WelcomeQuickPill) => {
+      if (pill.kind === "schedule_run") {
+        insertChatPrompt(pill.prompt, pill.runReference);
+        return;
       }
-    },
-    [nav, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
-  );
-
-  const handleOpenRow = useCallback(
-    (row: WelcomeCardRow) => {
-      const target = row.target;
-      if (target.kind === "todo") {
-        void Promise.resolve(nav.setNavTab("loom")).then((ok) => {
-          if (ok !== false) app.agent?.focusWork(target.actionId);
+      if (pill.kind === "loomi_pending") {
+        void nav.setNavTab("loom");
+        return;
+      }
+      if (pill.kind === "skill") {
+        insertChatPrompt(`/${pill.skillName} `);
+        return;
+      }
+      if (pill.kind === "template") {
+        const expanded = expandPromptTemplate(pill.template, {
+          projectName: activeProject?.name ?? undefined,
+          now: new Date(),
         });
-      } else if (target.kind === "loom_doc") {
-        void nav.setNavTab("loom");
-      } else if (target.kind === "schedule_run") {
-        setScheduleView("history");
-        setSelectedScheduleTaskId(null);
-        setSelectedScheduleRunId(target.runId);
-        void nav.setNavTab("schedules");
-      } else if (target.kind === "space_file") {
-        void nav.openSpaceFile(target.relativePath);
+        insertChatPrompt(expanded.text);
       }
     },
-    [app.agent, nav, setScheduleView, setSelectedScheduleTaskId, setSelectedScheduleRunId]
+    [activeProject?.name, insertChatPrompt, nav]
   );
 
   return (
-    <div className="chat-hero-stage" data-has-cards={cards.length > 0 ? "true" : "false"}>
+    <div className="chat-hero-stage" data-has-cards={pills.length > 0 ? "true" : "false"}>
       <div className="chat-hero-stack">
         <div className="empty-state hero vl-hero-greeting-wrap">
-          <h2 key={displayedGreeting.text} className="vl-hero-greeting">
-            {displayedGreeting.text}
+          <h2 key={displayedText} className="vl-hero-greeting">
+            {displayedText}
           </h2>
         </div>
         {errorText && <div className="error-banner">{errorText}</div>}
         <AuthAlertPill
-          refreshSignal={loom.loom2RefreshSignal}
-          pluginAuthProbes={ext.pluginAuthProbes}
+          refreshSignal={loom?.loom2RefreshSignal}
+          pluginAuthProbes={ext?.pluginAuthProbes}
           onOpenTarget={onOpenAuthTarget}
         />
         {composerSlot}
-
-        <ChatWelcomeLaunchpad
-          cards={cards}
-          onOpenHeader={handleOpenHeader}
-          onOpenRow={handleOpenRow}
-          onInsertPrompt={(prompt, row) => {
-            if (row.target.kind === "schedule_run" && row.runReference)
-              insertChatPrompt(prompt, row.runReference);
-            if (row.target.kind === "space_file") insertChatPrompt(prompt);
-          }}
-        />
+        <ChatWelcomePills pills={pills} onSelect={handleSelectPill} />
       </div>
     </div>
   );

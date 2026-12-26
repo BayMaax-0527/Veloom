@@ -1,5 +1,4 @@
 import {
-  BarChart3,
   Blocks,
   Clock,
   Folder,
@@ -19,12 +18,14 @@ import {
   getLoomiDisplayName,
   type LoomiAppearanceConfig,
   type ProjectRecord,
+  type ProviderInfo,
   type SessionRecord,
 } from "../../../shared/src/Types.js";
 import type { AppNavTab } from "../app/AppTypes.js";
 import { useT } from "../app/UseLocale.js";
 import { ConversationSidebarDialogs } from "./ConversationSidebarDialogs.js";
 import { LoomiNavIcon } from "./LoomiNavIcon.js";
+import { SidebarUsagePopover } from "./SidebarUsagePopover.js";
 import { UnifiedSidebarGroupMenu, UnifiedSidebarOrgMenu } from "./UnifiedSidebarOrgMenu.js";
 import { buildSidebarSections } from "./UnifiedSidebarSections.js";
 import {
@@ -74,6 +75,7 @@ export interface UnifiedSidebarProps {
   onRenameGroup: (groupId: string, name: string) => Promise<void>;
   onRemoveGroup: (groupId: string) => Promise<void>;
   onToggleTheme: () => void;
+  providers?: ProviderInfo[];
   onOpenUsage: () => void;
   onOpenSettings: () => void;
 }
@@ -515,16 +517,7 @@ export function UnifiedSidebar(props: UnifiedSidebarProps) {
         </button>
 
         <div className="vl-sidebar-footer-actions">
-          <button
-            type="button"
-            className="vl-icon-button vl-icon-button-xs"
-            data-tooltip={t("nav.usage")}
-            data-tooltip-pos="top"
-            aria-label={t("nav.usage")}
-            onClick={props.onOpenUsage}
-          >
-            <BarChart3 size={14} strokeWidth={1.75} />
-          </button>
+          <SidebarUsagePopover providers={props.providers} onOpenUsageSettings={props.onOpenUsage} />
           <button
             type="button"
             className="vl-icon-button vl-icon-button-xs"
